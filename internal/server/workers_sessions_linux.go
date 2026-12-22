@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
@@ -25,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 )
 
 // sessionStreams is what the sessions on workers ask of the controller's
@@ -163,25 +163,14 @@ func (h workerHosts) StateTarget() string { return h.s.state.Target }
 // the spec that create sent and files and ports were read with, and never
 // the spec, which holds the session's environment.
 func (h workerHosts) Serve(ctx context.Context, run string, generation int64, spec *hostpb.HostSpec, files *home.Config, ports map[uint32]string) error {
-	sum, err := specSum(spec)
+	if spec == nil {
+		return fmt.Errorf("server: serve the streams of session %s: no spec was sent", run)
+	}
+	sum, err := workerplacement.SpecSum(spec)
 	if err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
 	return h.s.streams.Serve(ctx, run, generation, sum, files, ports)
-}
-
-// specSum is the sum a reservation keeps of the spec its create asks for
-// (workerplacement.Reservation.Spec).
-func specSum(spec *hostpb.HostSpec) (string, error) {
-	if spec == nil {
-		return "", errors.New("no spec was sent")
-	}
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(spec)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // takes is nil for a session a worker can make the sandbox of: one

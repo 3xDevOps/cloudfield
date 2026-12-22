@@ -90,6 +90,9 @@ type streamBench struct {
 	// kept is the handover the records hold of each session's
 	// generation.
 	kept map[string]workerHandover
+	// rows is the generation a session's record names now, where that is
+	// not the one asked about.
+	rows map[string]int64
 }
 
 func madeKey(session string, generation int64) string {
@@ -130,7 +133,7 @@ func newStreamBench(t *testing.T) *streamBench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	b := &streamBench{dataDir: dir, homes: &streamTestHomes{}, links: map[string]*streamTestConn{}, made: map[string]string{}, kept: map[string]workerHandover{}}
+	b := &streamBench{dataDir: dir, homes: &streamTestHomes{}, links: map[string]*streamTestConn{}, made: map[string]string{}, rows: map[string]int64{}, kept: map[string]workerHandover{}}
 	b.restart(t)
 	return b
 }
@@ -158,11 +161,14 @@ func (b *streamBench) restart(t *testing.T) {
 			}
 			return worker, nil
 		},
-		func(session string, generation int64) (string, error) {
+		func(_ context.Context, session string, generation int64) (string, error) {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			if b.made[madeKey(session, generation)] == "" {
 				return "", errors.New("no create is reserved")
+			}
+			if row, moved := b.rows[session]; moved && row != generation {
+				return "", errors.New("the session is not placed at that generation now")
 			}
 			return specOf(session, generation), nil
 		},
@@ -1064,4 +1070,96 @@ func TestWorkerServeAgainIsTheSameAcrossARestart(t *testing.T) {
 		}
 		b.restart(t)
 	}
+}
+
+// A controller that stops after a route is stored and before its home
+// started leaves a route that serves nothing. The same Serve after the
+// restart starts the home and serves it, and another spec is still
+// refused there.
+func TestWorkerServeFinishesAfterAStopBeforeTheHomeStarted(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	conn := &streamTestConn{name: "worker-a"}
+	b.link("worker-a", conn)
+	b.make("run-a", 1, "worker-a")
+	ctx := context.Background()
+	files := &home.Config{UID: 1000, GID: 1000, Shares: []home.Share{{Source: "/srv/home"}}}
+	serve := func(spec string) error { return b.current().Serve(ctx, "run-a", 1, spec, files, nil) }
+	// What is on disk when the home's start never answered is what a
+	// start that failed leaves.
+	b.homes.fail = errors.New("the controller stopped here")
+	if err := serve(specOf("run-a", 1)); err == nil {
+		t.Fatal("served with a home that did not start")
+	}
+	b.homes.fail = nil
+	b.homes.took()
+	b.restart(t)
+	if r, ok := b.servedRoute(); !ok || !r.Stopped {
+		t.Fatalf("after the restart the route is %+v, %v; want it stored and serving nothing", r, ok)
+	}
+	nc := &refusedStream{extra: streamTarget(t, "run-a", 1, home.Port)}
+	b.current().Stream(ctx, conn, nc)
+	if nc.accepted {
+		t.Fatal("a stream was carried to a home that never started")
+	}
+	if err := serve("sum of another spec"); err == nil {
+		t.Fatal("another spec was served on the unfinished route")
+	}
+	if took := b.homes.took(); len(took) != 0 {
+		t.Fatalf("a refused Serve touched the home's unit: %v", took)
+	}
+	if err := serve(specOf("run-a", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1000 shares 1"; got != want {
+		t.Fatalf("the same Serve after the restart: %q; want %q", got, want)
+	}
+	if r, ok := b.servedRoute(); !ok || r.Stopped {
+		t.Fatalf("the route is %+v, %v; want it served", r, ok)
+	}
+	b.restart(t)
+	if r, ok := b.servedRoute(); !ok || r.Stopped {
+		t.Fatalf("after another restart the route is %+v, %v; want it served", r, ok)
+	}
+}
+
+// A Serve that arrives late for an earlier generation, or for one the
+// session's record no longer names, changes nothing of what is served.
+func TestWorkerServeNeverGoesBackAGeneration(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	b.link("worker-a", &streamTestConn{name: "worker-a"})
+	b.link("worker-b", &streamTestConn{name: "worker-b"})
+	b.make("run-a", 1, "worker-a")
+	b.make("run-a", 2, "worker-b")
+	ctx := context.Background()
+	ports := map[uint32]string{1025: "/srv/coord/run-a/coord3.sock"}
+	b.serve(t, "run-a", 2, ports)
+	first, _ := b.servedRoute()
+	stored, err := os.ReadFile(filepath.Join(b.dataDir, "routes", "run-a.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.homes.took()
+	unchanged := func(what string) {
+		t.Helper()
+		now, ok := b.servedRoute()
+		after, readErr := os.ReadFile(filepath.Join(b.dataDir, "routes", "run-a.json"))
+		if !ok || !now.serves(first) || now.Stopped || readErr != nil || string(after) != string(stored) || len(b.homes.took()) != 0 {
+			t.Fatalf("%s changed what is served: %+v, stored %s, %v", what, now, after, readErr)
+		}
+	}
+	if err = b.streams.Serve(ctx, "run-a", 1, specOf("run-a", 1), &home.Config{UID: 1000, GID: 1000}, ports); err == nil {
+		t.Fatal("an earlier generation was served over a later one")
+	}
+	unchanged("a late Serve of an earlier generation")
+
+	b.make("run-a", 3, "worker-a")
+	b.mu.Lock()
+	b.rows["run-a"] = 2
+	b.mu.Unlock()
+	if err = b.streams.Serve(ctx, "run-a", 3, specOf("run-a", 3), &home.Config{UID: 1000, GID: 1000}, ports); err == nil {
+		t.Fatal("a generation the session's record does not name was served")
+	}
+	unchanged("a Serve of a generation the record does not name")
 }

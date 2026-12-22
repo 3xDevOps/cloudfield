@@ -426,9 +426,18 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			r, madeErr := w.made(session, generation)
 			return r.Worker, madeErr
 		},
-		func(session string, generation int64) (string, error) {
+		func(ctx context.Context, session string, generation int64) (string, error) {
 			r, madeErr := w.made(session, generation)
-			return r.Spec, madeErr
+			if madeErr != nil {
+				return "", madeErr
+			}
+			switch p, rowErr := db.WorkerPlacement(ctx, domain.RunID(session)); {
+			case rowErr != nil:
+				return "", rowErr
+			case p.State != store.WorkerPlaced || p.Worker != r.Worker || p.Generation != generation:
+				return "", fmt.Errorf("session %s is not placed at generation %d on the worker that made it", session, generation)
+			}
+			return r.Spec, nil
 		}, s.handed); err != nil {
 		return nil, err
 	}
