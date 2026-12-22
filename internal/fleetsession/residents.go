@@ -34,8 +34,9 @@ import (
 // An egress list is set for the generation the checks record and no
 // other, and a list gives the controller's VMs of the recorded generation
 // and reads nothing else of the machine. A session of another team, of the team's
-// other controller and one nobody has are refused alike. The machine's
-// group is not one controller's to freeze, thaw or read.
+// other controller and one nobody has are refused alike. A controller
+// freezes nothing: it thaws its own team's VMs at the machine's fence,
+// where the machine has one (Group).
 //
 // A controller pauses, resumes and stops its own VM of the
 // generation the checks and the machine both record, and is answered a
@@ -119,6 +120,14 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	if req.GetGeneration() < 1 || made != req.GetGeneration() || req.GetGeneration() != record.Generation {
 		reply.Error = fmt.Sprintf("the session has no VM of generation %d on this machine", req.GetGeneration())
 		return reply, nil
+	}
+	// Asking for an earlier answer is no operation on the VM.
+	if req.GetOp() != "" {
+		done, heldErr := r.during(l.Team)
+		if heldErr != nil {
+			return nil, heldErr
+		}
+		defer done()
 	}
 	id := callID(record.Controller, req)
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
@@ -216,13 +225,6 @@ func (r *Residents) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.Li
 		return nil, errUnread
 	}
 	return &hostpb.ListReply{Vms: vms}, nil
-}
-
-func (r *Residents) Group(ctx context.Context, _ *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
-	if _, err := r.sessions.Team(ctx); err != nil {
-		return nil, refused(err)
-	}
-	return nil, status.Error(codes.Unimplemented, "this machine's VMs are no one controller's to freeze, thaw or read as a group")
 }
 
 // Guests is the VMs a controller may open a stream into on l, for the
@@ -355,6 +357,9 @@ func (streams) Vsock(string, int64) (string, error) {
 // stream.
 func (s streams) OpenStream(run string, generation int64, extra []byte) (ssh.Channel, context.Context, error) {
 	r := s.residents
+	if f := r.sessions.fenced(); f != nil && !f.Forwarding(s.team) {
+		return nil, nil, errors.New("the team's VMs are held on this machine")
+	}
 	r.mu.Lock()
 	outlets := maps.Clone(r.outlets)
 	r.mu.Unlock()

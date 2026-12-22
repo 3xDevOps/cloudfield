@@ -60,7 +60,8 @@ func (r *Residents) Staging(ctx context.Context, l *workercheck.Link, b hostvm.B
 //
 // It waits and keeps the session's turn, and asks of the session what
 // Staging asks, but not that the machine takes a new VM: a team that is
-// withdrawn here still discards. The VM is removed only while the machine
+// withdrawn here still discards, though not while its VMs are held at the
+// machine's fence. The VM is removed only while the machine
 // reads it as never started: one that started holds what its session
 // wrote, and leaves by a release. Once the machine holds no VM of the
 // session, the checks retire the generation, which is not made again. A
@@ -72,6 +73,11 @@ func (r *Residents) Discarding(ctx context.Context, l *workercheck.Link, b hostv
 		return err
 	}
 	defer leave()
+	done, err := r.during(l.Team)
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err = r.unmake(WithLink(ctx, l), l, b); err != nil {
 		return err
 	}

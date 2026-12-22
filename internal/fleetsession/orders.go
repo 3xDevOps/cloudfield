@@ -102,6 +102,11 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		return nil, status.FromContextError(err).Err()
 	}
 	defer leave()
+	done, err := r.during(l.Team)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 
 	// A create the checks already hold is answered from the record, also
 	// while this machine takes no new VM.
@@ -234,6 +239,11 @@ func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*ho
 		reply.Error = "the session's VM is not one that a create under a serve order was answered as made"
 		return reply, nil
 	}
+	done, err := r.during(l.Team)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	ctx = hostvm.FirstBoot(ctx, record.Generation, record.EndsAt, func() error { return r.stands(l, record) })
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: callID(record.Controller, req), RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: "boot",
