@@ -58,8 +58,8 @@ type WorkerSessions struct {
 }
 
 // WorkerBuild is the evidence a controller holds of the one build its
-// deployment runs. Every field is set, and nothing here is read from a
-// worker's link.
+// deployment runs and of the workers that run it. Every field is set, and
+// nothing here is read from a worker's link.
 type WorkerBuild struct {
 	// Artifact is the SHA-256, in hex, of the server artifact, recorded
 	// apart from the binary itself.
@@ -67,10 +67,21 @@ type WorkerBuild struct {
 	// Fleet answers the build the fleet's settings have every worker run
 	// now.
 	Fleet func(ctx context.Context) (string, error)
-	// Workers answers, for every worker a create of this team may choose
-	// now, the build that worker was last shown to run. A worker it
-	// leaves out is one no create may choose.
-	Workers func(ctx context.Context) (map[string]string, error)
+	// Eligible is every worker a create of this team may be staged on.
+	// It is fixed when the server starts: a worker outside it takes no
+	// create, whatever selects it.
+	Eligible []string
+	// Worker answers what worker, one of Eligible, was last shown to
+	// run. An error is a worker nothing is shown of.
+	Worker func(ctx context.Context, worker string) (WorkerEvidence, error)
+}
+
+// WorkerEvidence is what one worker was shown to run: its binary's
+// SHA-256 in hex, and the directory its state disks hold with where it
+// mounts one in a sandbox.
+type WorkerEvidence struct {
+	Build                 string
+	StateDir, StateTarget string
 }
 
 // workerLinks is a server's running WorkerSessions: admit is

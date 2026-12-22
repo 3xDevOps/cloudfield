@@ -156,6 +156,8 @@ type workerSite struct {
 	// what the record of calls answers.
 	selected atomic.Int32
 	used     error
+	// cfg is what the site's workers were made from.
+	cfg WorkerSessions
 	*workers[*workerEnd]
 }
 
@@ -225,7 +227,7 @@ func newWorkerSite(t *testing.T) *workerSite {
 		t.Fatal(err)
 	}
 
-	s.workers, err = newWorkers[*workerEnd](WorkerSessions{
+	s.cfg = WorkerSessions{
 		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3,
 		Reader: fleetlink.Endpoint{Pin: workersReader},
 		Source: func(r workeradmission.Reports) (workeradmission.Source, error) {
@@ -234,7 +236,8 @@ func newWorkerSite(t *testing.T) *workerSite {
 		},
 		Service:     fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:])},
 		Certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: s.host}, Path: "/test/select",
-	}, t.TempDir(), s.host, s.policy, func(context.Context, workerplacement.Scope, string, int64) error { return s.used }, func(error) {})
+	}
+	s.workers, err = newWorkers[*workerEnd](s.cfg, t.TempDir(), s.host, s.policy, func(context.Context, workerplacement.Scope, string, int64) error { return s.used }, func(error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
