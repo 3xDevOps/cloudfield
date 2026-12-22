@@ -27,6 +27,7 @@ type nftLog struct {
 	mu           sync.Mutex
 	failTeam     error
 	failFirewall error
+	failIptables error
 	team         []string
 	firewall     []string
 	other        int
@@ -37,6 +38,11 @@ type nftLog struct {
 func watchNft(e *engine) *nftLog {
 	l := &nftLog{}
 	e.run = func(_ context.Context, name string, args ...string) error {
+		if name == "iptables" {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			return l.failIptables
+		}
 		if name != "nft" {
 			return nil
 		}
@@ -693,4 +699,115 @@ func TestTeamTapsSetAddresses(t *testing.T) {
 		t.Errorf("with a proxy the firewall does not reject the address:\n%s", lastFirewall())
 	}
 	expectHeld(t, l, "team A's cut through every change", "", tapSet(tapOf(t, e, keys[1]), tapOf(t, e, teamA+"-run-b")))
+}
+
+// A change of the controllers' addresses that fails, step by step: the
+// firewall that is loaded, whatever a later boot would load, rejects every
+// address it rejected before the call, and the new ones from the load that
+// took them. Only a firewall that could not be loaded at all is without
+// the new ones, and then no VM starts. An address is given up by the last
+// load of a call, which leaves both sets when it fails. The proxy refuses
+// both sets and team A stays cut throughout.
+func TestTeamTapsSetAddressesAfterAFailedStep(t *testing.T) {
+	h, _, keys := threeVMs(t)
+	e := h.engine
+	l := watchNft(e)
+	taps := teamTaps(t, e)
+	if err := taps.Cut(teamA); err != nil {
+		t.Fatal(err)
+	}
+	var proxy []netip.Addr
+	set := func(addr string) error {
+		return taps.setAddresses(t.Context(), func(addrs []netip.Addr) { proxy = addrs }, []netip.Addr{netip.MustParseAddr(addr)})
+	}
+	const first, second, third = "192.0.2.7", "203.0.113.9", "203.0.113.10"
+	const notLoaded = "keeps the set it loaded last"
+	broken := errors.New("the step is broken")
+	expect := func(what string, loads int, loaded string, refused ...string) {
+		t.Helper()
+		if len(l.firewall) != loads {
+			t.Fatalf("%s: %d firewalls were loaded, want %d", what, len(l.firewall), loads)
+		}
+		if last := l.firewall[loads-1]; !strings.Contains(last, `iifname "aethervm*" ip daddr { `+loaded+` } reject with icmpx admin-prohibited`) {
+			t.Errorf("%s: the loaded firewall does not reject { %s } alone:\n%s", what, loaded, last)
+		}
+		want := make([]netip.Addr, len(refused))
+		for i, a := range refused {
+			want[i] = netip.MustParseAddr(a)
+		}
+		if !slices.Equal(proxy, want) {
+			t.Errorf("%s: the proxy refuses %v, want %v", what, proxy, want)
+		}
+		expectHeld(t, l, what, "", tapOf(t, e, keys[1]))
+	}
+	failed := func(what string, err error, firewallLoaded bool) {
+		t.Helper()
+		if !errors.Is(err, broken) || strings.Contains(err.Error(), notLoaded) == firewallLoaded {
+			t.Fatalf("%s = %v", what, err)
+		}
+	}
+
+	if err := set(first); err != nil {
+		t.Fatal(err)
+	}
+	expect("the first set", 1, first, first)
+
+	// The first address is withdrawn, and a step after the firewall fails.
+	l.fail(broken, nil)
+	failed("a set whose team table did not load", set(second), true)
+	expect("a set whose team table did not load", 2, first+", "+second, first, second)
+	l.fail(nil, nil)
+	l.mu.Lock()
+	l.failIptables = broken
+	l.mu.Unlock()
+	failed("a set whose iptables rule was not added", set(second), true)
+	expect("a set whose iptables rule was not added", 3, first+", "+second, first, second)
+	l.mu.Lock()
+	l.failIptables = nil
+	l.mu.Unlock()
+
+	// The firewall takes no new address: it keeps the last load, and no VM
+	// starts.
+	l.fail(nil, broken)
+	failed("a set whose firewall did not load", set(third), false)
+	expect("a set whose firewall did not load", 3, first+", "+second, first, second, third)
+	spec := sessionSpec(teamB + "-run-b")
+	if _, err := e.create(t.Context(), spec.CreationKey, spec, options{Kind: vmkind.Session}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.start(t.Context(), spec.CreationKey); !errors.Is(err, broken) {
+		t.Fatalf("the start of a VM while the firewall does not load = %v", err)
+	}
+	if up, err := e.running(t.Context(), spec.CreationKey); err != nil || up {
+		t.Fatalf("a VM runs behind a firewall without the new address: %t, %v", up, err)
+	}
+	l.fail(nil, nil)
+
+	// The firewall takes both sets, and not the new set alone.
+	firewalls := 0
+	l.mu.Lock()
+	l.onLoad = func(file string) {
+		if file != firewallFile {
+			return
+		}
+		if firewalls++; firewalls == 2 {
+			l.failFirewall = broken
+		}
+	}
+	l.mu.Unlock()
+	all := first + ", " + second + ", " + third
+	failed("a set whose last load failed", set(third), true)
+	expect("a set whose last load failed", 4, all, first, second, third)
+	l.mu.Lock()
+	l.onLoad, l.failFirewall = nil, nil
+	l.mu.Unlock()
+	if err := e.ensureNetwork(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expect("a boot after it", 5, all, first, second, third)
+
+	if err := set(third); err != nil {
+		t.Fatal(err)
+	}
+	expect("the retry", 7, third, third)
 }

@@ -250,6 +250,15 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 
 // ensureNetworkLocked is ensureNetwork for a caller holding netMu.
 func (e *engine) ensureNetworkLocked(ctx context.Context) error {
+	if err := e.loadFirewallLocked(ctx); err != nil {
+		return err
+	}
+	return e.finishNetworkLocked(ctx)
+}
+
+// loadFirewallLocked replaces the VM firewall, for a caller holding netMu.
+// The load is its last step: an error leaves the table that was loaded.
+func (e *engine) loadFirewallLocked(ctx context.Context) error {
 	if err := e.run(ctx, "sysctl", "-q", "-w", "net.ipv4.ip_forward=1"); err != nil {
 		return err
 	}
@@ -291,9 +300,12 @@ func (e *engine) ensureNetworkLocked(ctx context.Context) error {
 	if err = writeFileAtomic(e.root, path, []byte(rules.String())); err != nil {
 		return err
 	}
-	if err = e.run(ctx, "nft", "-f", path); err != nil {
-		return err
-	}
+	return e.run(ctx, "nft", "-f", path)
+}
+
+// finishNetworkLocked is what ensureNetworkLocked sets up once the firewall
+// is loaded.
+func (e *engine) finishNetworkLocked(ctx context.Context) error {
 	// A DROP policy, as Docker sets on FORWARD and ufw on INPUT, would drop
 	// what the table lets through; without the table it drops VM traffic.
 	for _, chain := range []string{"INPUT", "FORWARD"} {
@@ -301,7 +313,7 @@ func (e *engine) ensureNetworkLocked(ctx context.Context) error {
 		if e.run(ctx, "iptables", append([]string{"-w", "-t", "filter", "-C"}, rule...)...) == nil {
 			continue
 		}
-		if err = e.run(ctx, "iptables", append([]string{"-w", "-t", "filter", "-I"}, rule...)...); err != nil {
+		if err := e.run(ctx, "iptables", append([]string{"-w", "-t", "filter", "-I"}, rule...)...); err != nil {
 			return err
 		}
 	}

@@ -290,11 +290,20 @@ func (t *TeamTaps) reload(ctx context.Context) error {
 
 // SetAddresses makes addrs, every controller and service address of every
 // team, the current ones and those still being retired, what no VM of the
-// machine reaches: the VM firewall rejects them from every tap, at once and
-// at every later boot, and proxy refuses them. The caller gives the whole
-// set before the first link opens and at every change, one call at a time.
-// Until the firewall holds the new set both guards keep the last one too,
-// and after an error they keep both sets until a call succeeds.
+// machine reaches: the VM firewall rejects them from every tap and proxy
+// refuses them. The caller gives the whole set before the first link opens
+// and at every change, one call at a time.
+//
+// Proxy refuses the last set and addrs from the call on, and addrs alone
+// once the call succeeds. The firewall is loaded with both sets first and
+// with addrs alone last, after everything else a boot sets up: no step
+// that can fail follows the load that gives an address up. An error is then
+// one of two. If the firewall did not take both sets, it keeps the table it
+// loaded last, which need not reject addrs, and in a process that loaded
+// none may not be there: the caller opens no link until a call succeeds.
+// If a later step failed, the firewall rejects both sets. After either,
+// proxy keeps both sets and every boot loads both before its VM starts, or
+// starts none, until a call succeeds.
 func (t *TeamTaps) SetAddresses(ctx context.Context, proxy *egress.Proxy, addrs []netip.Addr) error {
 	if proxy == nil {
 		return errors.New("vm runtime: set the controllers' addresses: no egress proxy to refuse them")
@@ -327,10 +336,19 @@ func (t *TeamTaps) setAddresses(ctx context.Context, block func([]netip.Addr), a
 	both = slices.Compact(both)
 	block(both)
 	t.addrs = both
-	e.primary = ipv4(next)
-	if err := e.ensureNetworkLocked(ctx); err != nil {
-		e.primary = ipv4(both)
-		return fmt.Errorf("vm runtime: set the controllers' addresses: %w", err)
+	e.primary = ipv4(both)
+	if err := e.loadFirewallLocked(ctx); err != nil {
+		return fmt.Errorf("vm runtime: set the controllers' addresses: the VM firewall keeps the set it loaded last: %w", err)
+	}
+	if err := e.finishNetworkLocked(ctx); err != nil {
+		return fmt.Errorf("vm runtime: set the controllers' addresses: the VM firewall rejects the last set too: %w", err)
+	}
+	if only := ipv4(next); !slices.Equal(only, e.primary) {
+		e.primary = only
+		if err := e.loadFirewallLocked(ctx); err != nil {
+			e.primary = ipv4(both)
+			return fmt.Errorf("vm runtime: set the controllers' addresses: the VM firewall rejects the last set too: %w", err)
+		}
 	}
 	block(next)
 	t.addrs = next
