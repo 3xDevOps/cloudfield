@@ -89,7 +89,12 @@ func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (w
 	if err = l.cfg.Records.UnplaceReleasedRun(ctx, run, src, l.cfg.Now()); err != nil {
 		return none, fmt.Errorf("worker lifecycle: record the confirmed release of session %s generation %d: %w", run, p.Generation, err)
 	}
-	l.cfg.Ended(run, p.Generation)
+	// The sandbox is gone and recorded so; what the controller kept to
+	// serve its streams goes too. A failure is returned with the
+	// confirmation: the release stands.
+	if err = l.cfg.Released(ctx, run, p.Generation); err != nil {
+		return confirmation, fmt.Errorf("%w: end the streams of released session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+	}
 	return confirmation, nil
 }
 
@@ -195,8 +200,8 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 	}
 	// The session's row names the destination now. Its streams are taken
 	// before its held agent may run: a failure here is returned with the
-	// handover kept, and Route takes them later without another Replace.
-	l.cfg.Ended(run, src.Generation)
-	_, err = l.routed(ctx, run, store.WorkerPlacement{State: store.WorkerPlaced, Worker: dst.Worker, Generation: dst.Generation})
-	return point, err
+	// handover kept, and Route takes them later, from the store's record
+	// of the handover, without another Replace. What the left generation
+	// kept is the destination's only source, so it is not ended here.
+	return point, l.handedOver(ctx, run, src.Generation, store.WorkerPlacement{State: store.WorkerPlaced, Worker: dst.Worker, Generation: dst.Generation})
 }
