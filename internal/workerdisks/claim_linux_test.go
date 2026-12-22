@@ -600,4 +600,114 @@ func TestAHeldBranchIsNoOtherCheckoutsBase(t *testing.T) {
 	if at := branchAt(t, root, teamA, "develop"); at != elsewhere.GetCommit() {
 		t.Fatalf("the base branch of the create that followed is at %q, not %s", at, elsewhere.GetCommit())
 	}
+
+	// With the last checkout made from it gone, the name is a branch's
+	// again, also once the machine has started again: the first session's
+	// next create takes it, and that create's discard leaves no claim.
+	if err = p.Discard(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p = New(dataDir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+	t.Cleanup(func() { _ = p.Close() })
+	again := first
+	again.Generation, again.Create = 2, "create-6"
+	if err = p.Prepare(ctx, again); err != nil {
+		t.Fatalf("a create on a branch that was the base branch of a discarded checkout: %v", err)
+	}
+	if _, err = p.Bound(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	if at := branchAt(t, root, teamA, "develop"); at != commit {
+		t.Fatalf("the first session's branch is at %q, not %s", at, commit)
+	}
+	if err = p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p = New(dataDir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+	t.Cleanup(func() { _ = p.Close() })
+	if err = p.Discard(ctx, again); err != nil {
+		t.Fatalf("the discard of that create: %v", err)
+	}
+	if present(t, claimPath(root, again.Run)) || branchAt(t, root, teamA, "develop") != "" {
+		t.Fatal("the discard left the session's claim or its branch")
+	}
+	// The base branch the remaining session was made from is kept.
+	if at := branchAt(t, root, teamA, "main"); at == "" {
+		t.Fatal("the discard took the base branch of a session that is still held")
+	}
+	if _, err = p.Bound(ctx, fifth); err != nil {
+		t.Fatalf("the session that is still held: %v", err)
+	}
+	later := again
+	later.Generation, later.Create = 3, "create-7"
+	if err = p.Prepare(ctx, later); err != nil {
+		t.Fatalf("the session's next generation after that discard: %v", err)
+	}
+}
+
+// A released session leaves no name behind in its team's repository: a
+// branch that nests with the one it had, above it or under it, is another
+// session's to take once the machine has started again, and with every
+// session gone the repository keeps no ref of any of them.
+func TestAReleasedBranchLeavesNoNameBehind(t *testing.T) {
+	for name, branches := range map[string][2]string{
+		"then a branch under it": {"work", "work/session"},
+		"then a branch above it": {"work/session", "work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			dataDir := t.TempDir()
+			open := func() *Provider {
+				p := New(dataDir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+				t.Cleanup(func() { _ = p.Close() })
+				return p
+			}
+			p := open()
+			root, err := p.root(teamA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := stagedBinding(t, dataDir, teamA, 1)
+			first.Checkout.Branch = branches[0]
+			if err = p.Prepare(ctx, first); err != nil {
+				t.Fatal(err)
+			}
+			if err = p.Discard(ctx, first); err != nil {
+				t.Fatal(err)
+			}
+			if err = p.Close(); err != nil {
+				t.Fatal(err)
+			}
+			p = open()
+
+			nested := stagedCheckout(t, dataDir, teamA, "of "+teamA.String()+"\n")
+			nested.Branch = branches[1]
+			second := hostvm.Binding{Team: teamA, Run: "run-2", Generation: 1, Create: "create-2", Checkout: nested}
+			if err = p.Prepare(ctx, second); err != nil {
+				t.Fatalf("a session on %q after the release of one on %q: %v", branches[1], branches[0], err)
+			}
+			if _, err = p.Bound(ctx, second); err != nil {
+				t.Fatal(err)
+			}
+			if at := branchAt(t, root, teamA, branches[1]); at != nested.GetCommit() {
+				t.Fatalf("the second session's branch is at %q, not %s", at, nested.GetCommit())
+			}
+			if err = p.Discard(ctx, second); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := exec.CommandContext(ctx, "git", "--git-dir", repoPath(root, teamA.String()), "for-each-ref", "--format=%(refname)", "refs/heads", "refs/aether/owned")
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+			refs, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bytes.TrimSpace(refs)) != 0 {
+				t.Fatalf("with every session gone the repository keeps:\n%s", refs)
+			}
+		})
+	}
 }
