@@ -115,9 +115,9 @@ func (s *workerSessions) shown(ctx context.Context, worker string) error {
 
 // selected is nil unless a worker is already selected for generation of
 // run and a create may not be staged on it now. A create that was sent
-// before is sent again without a stage, and a made sandbox is booted
-// without one: neither leaves for a worker that is no longer shown to run
-// this server's build.
+// before is sent again without a stage: it does not leave for a worker
+// that is no longer shown to run this server's build. A boot is checked
+// in routed, on the worker the session's record names.
 func (s *workerSessions) selected(ctx context.Context, run string, generation int64) error {
 	r, ok, err := s.placer.Reservation(run, generation)
 	switch {
@@ -140,7 +140,8 @@ func (s *workerSessions) eligible(ctx context.Context, worker string) error {
 
 // Call keeps the checkout a create's spec names, with the record of its
 // pack, before the lifecycle takes the create: its stage sends that
-// checkout. A session on workers has exactly one.
+// checkout. A session on workers has exactly one. A create whose worker
+// is already selected is passed on only while that worker is eligible.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	if req.GetOp() == "create" {
 		checkouts := req.GetSpec().GetCheckouts()
@@ -150,8 +151,6 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 		if err := h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
 			return nil, err
 		}
-	}
-	if op := req.GetOp(); op == "create" || op == "boot" {
 		if err := h.s.selected(ctx, req.GetRunId(), req.GetGeneration()); err != nil {
 			return nil, err
 		}
@@ -246,9 +245,16 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 	return store.WorkersNone, nil
 }
 
-// routed is workerlifecycle.Config.Routed. A session is routed only once
-// its create is made, so the pack that create was staged from goes then.
+// routed is workerlifecycle.Config.Routed, which the lifecycle asks under
+// the session's hold with the worker its own record names, before a first
+// boot and every later one. No stream is served and nothing is removed
+// for a worker that is not shown to run this server's build now. A
+// session is routed only once its create is made, so the pack that create
+// was staged from goes then.
 func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker string, generation int64) error {
+	if err := s.eligible(ctx, worker); err != nil {
+		return err
+	}
 	if err := s.streams.Routed(ctx, run, worker, generation); err != nil {
 		return err
 	}

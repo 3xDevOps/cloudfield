@@ -346,8 +346,8 @@ func TestACreateIsStagedOnlyOnAWorkerShownToRunTheBuild(t *testing.T) {
 		t.Fatalf("a stage was bound on a worker outside the set: %v", err)
 	}
 	// A create that was selected before, as one sent before a restart is,
-	// does not leave again for a worker outside the set, and a boot does
-	// not either: both stop before the lifecycle is asked.
+	// does not leave again for a worker outside the set: it stops before
+	// the lifecycle is asked.
 	answered, err := s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) error {
 		_, writeErr := w.Write([]byte("pack"))
 		return writeErr
@@ -356,12 +356,31 @@ func TestACreateIsStagedOnlyOnAWorkerShownToRunTheBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	answered.Target = "/work"
-	for _, op := range []string{"create", "boot"} {
-		_, err = hosts.Call(ctx, "", &hostpb.CallRequest{Op: op, RunId: "run-1", Generation: 1, Spec: &hostpb.HostSpec{Checkouts: []*hostpb.CheckoutStage{answered}}})
-		if err == nil || !strings.Contains(err.Error(), "is not one a create may be staged on") {
-			t.Fatalf("a %s for a worker outside the set was not stopped by its worker: %v", op, err)
+	_, err = hosts.Call(ctx, "", &hostpb.CallRequest{Op: "create", RunId: "run-1", Generation: 1, Spec: &hostpb.HostSpec{Checkouts: []*hostpb.CheckoutStage{answered}}})
+	if err == nil || !strings.Contains(err.Error(), "is not one a create may be staged on") {
+		t.Fatalf("a create for a worker outside the set was not stopped by its worker: %v", err)
+	}
+	// A boot is checked on the worker the lifecycle names from the
+	// session's own record, whatever generation its caller gave: nothing
+	// is served and the pack stays.
+	for _, generation := range []int64{0, 1, 7} {
+		if err = s.routed(ctx, "run-1", "w1", generation); err == nil || !strings.Contains(err.Error(), "is not one a create may be staged on") {
+			t.Fatalf("a boot at generation %d on a worker outside the set was not stopped by its worker: %v", generation, err)
 		}
 	}
+	if _, _, err = s.packs.open("run-1", 1, answered.GetPackDigest()); err != nil {
+		t.Fatalf("a refused boot removed the pack: %v", err)
+	}
+	// Back in the set, the worker passes and the boot stops only at the
+	// streams, which serve nothing for the session yet.
+	s.build.Eligible = []string{"w1", "w2"}
+	if err = s.routed(ctx, "run-1", "w1", 1); err == nil || strings.Contains(err.Error(), "may be staged on") {
+		t.Fatalf("a boot on a worker of the set: %v; want only the streams' refusal", err)
+	}
+	if _, _, err = s.packs.open("run-1", 1, answered.GetPackDigest()); err != nil {
+		t.Fatalf("a boot the streams refused removed the pack: %v", err)
+	}
+	s.build.Eligible = []string{"w2"}
 	// With no evidence at all nothing passes.
 	s.build = nil
 	if err := hosts.SameBuild(ctx); err == nil || bound() {
