@@ -42,8 +42,8 @@ func TestHistoryOfOneSessionLeavesOthersTheirSlots(t *testing.T) {
 		defer s.mu.Unlock()
 		for range requests {
 			go func() {
-				_, err := h.History(t.Context(), busy, "", "", 1)
-				answers <- err
+				_, busyErr := h.History(t.Context(), busy, "", "", 1)
+				answers <- busyErr
 			}()
 		}
 		// The requests have time to wait for the lock, or in a slot.

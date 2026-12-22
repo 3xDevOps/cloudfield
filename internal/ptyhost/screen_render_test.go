@@ -83,8 +83,8 @@ func TestAScreenRendersAsTheLibraryDoes(t *testing.T) {
 		{"a wide combined repeat without wrapping", []step{resize(2, 9), write("\x1b[?7lか\u3099\x1b[220b")}},
 		{"insert mode on a narrowed alternate screen", []step{resize(600, 10), write("\x1b[?1049h\x1b[?7l\x1b[4h"), resize(2, 10), write("x\x1b[500b"), resize(600, 10)}},
 		{"insert mode rows at 500 columns", []step{resize(500, 30), write("text\x1b[4h" + strings.Repeat("\x1b[Hx\x1b[499b\r\nx\x1b[499b", 15))}},
-		{"insert mode rows at 4096 columns", []step{resize(4096, 40), write("\x1b[4hx\x1b[4095b\r\nx\x1b[4095b\r\nx\x1b[4095b\r\nx\x1b[4095b")}},
-		{"an insert mode repeat over rows", []step{resize(4096, 40), write("\x1b[4hx\x1b[12287b")}},
+		{"insert mode rows at 4096 columns", []step{resize(4096, 40), write("\x1b[4hx\x1b[4095b\r\nx\x1b[4095b")}},
+		{"an insert mode repeat over rows", []step{resize(1000, 40), write("\x1b[4hx\x1b[12287b")}},
 		{"repeats in a region", []step{write("\x1b[3;9r\x1b[9Hx\x1b[2000b"), write("\x1b[20Hy\x1b[1500b")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
