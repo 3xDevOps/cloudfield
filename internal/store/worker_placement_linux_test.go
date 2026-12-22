@@ -342,4 +342,10 @@ func TestAHandoverCountsAsAGenerationMade(t *testing.T) {
 	if made, err := db.WorkerGenerationMade(ctx, run); err != nil || made != 2 {
 		t.Fatalf("WorkerGenerationMade after a handover = %d, %v; want 2", made, err)
 	}
+	if _, err := db.LastRunHandover(ctx, "run-none"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("LastRunHandover of no session: %v; want ErrNotFound", err)
+	}
+	if last, err := db.LastRunHandover(ctx, run); err != nil || !last.same(handoverOf(run)) {
+		t.Fatalf("LastRunHandover = %+v, %v; want the recorded handover", last, err)
+	}
 }
