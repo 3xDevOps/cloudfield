@@ -8060,9 +8060,11 @@ in **Needs you**.
   "Starting sandbox" with its step, "Sandbox did not start" with the error,
   or, in an older server's event, "Sandbox removed at its disk limit" with
   the size it reached. A `run.sleep`
-  with `reread: true` carries only a new measure of the sandbox's size: it
-  patches the session and is left out of the feed, and with **Show** set to
-  Sleep it reads "Sandbox measured" with the size. `run.retention`, which servers before this release sent, also sets
+  with `reread: true` carries only a new measure of the sandbox's size, or
+  the step a launch is at or its end: it patches the session and is left out
+  of the feed. With **Show** set to Sleep it reads "Sandbox measured" with
+  the size, "Starting sandbox" with the launch's step, or, for a launch's
+  end with no measure yet, "Sandbox up". `run.retention`, which servers before this release sent, also sets
   `container_retained_until` and `cleanup_pending` on the session, which
   Resume reads. Its older rows still read, with no business-state mark: the
   grace deadline, pending cleanup and its diagnostic. **Show** no longer
