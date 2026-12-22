@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CloseWarningLines } from '@/components/close-warnings'
-import { ChevronRight, TriangleAlert } from '@/components/icons'
+import { ChevronRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -51,6 +51,7 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<MarkAllResult>()
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
     api.runReviewFinished({ ...(workspaceID ? { workspace_id: workspaceID } : {}), ...(readyOnly ? { ready_only: true } : {}) }).then(
@@ -60,7 +61,15 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
     return () => {
       live = false
     }
-  }, [workspaceID, readyOnly])
+  }, [workspaceID, readyOnly, attempt])
+
+  const recheck = () => {
+    setCheck(undefined)
+    setError(undefined)
+    // A choice was made against the warnings shown then.
+    setSelected(new Set())
+    setAttempt((n) => n + 1)
+  }
 
   const confirm = async () => {
     if (!check) return
@@ -110,6 +119,7 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
       running={running}
       result={result}
       onSelect={setSelected}
+      onRecheck={recheck}
       onConfirm={() => void confirm()}
       onCancel={onClose}
     />
@@ -118,7 +128,7 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
 
 const warned = (row: RunReviewFinished) => Boolean(row.error) || row.warnings.length > 0
 
-export function MarkAllCompleteConfirm({ check, error, selected, running, result, onSelect, onConfirm, onCancel }: {
+export function MarkAllCompleteConfirm({ check, error, selected, running, result, onSelect, onRecheck, onConfirm, onCancel }: {
   /** Undefined while the server checks. */
   check: RunReviewFinishedResult | undefined
   error?: string
@@ -127,6 +137,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
   running: boolean
   result?: MarkAllResult
   onSelect: (selected: Set<string>) => void
+  onRecheck: () => void
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -138,6 +149,8 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
   const left = check?.runs.filter(warned) ?? []
   const leftOut = left.filter((row) => !selected.has(row.run_id)).length
   const n = clean.length + left.length - leftOut
+  // A failed check of every session, or of one, or one that ran out of time.
+  const unchecked = check ? left.some((row) => row.error || row.warnings.some((w) => w.unconfirmed)) : Boolean(error)
   const toggle = (id: string) => {
     const next = new Set(selected)
     if (!next.delete(id)) next.add(id)
@@ -197,20 +210,16 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
                       ? leftOut === 1 ? '1 has a close warning and is left out' : `${leftOut} have a close warning and are left out`
                       : left.length === 1 ? '1 has a close warning and is closing anyway' : `${left.length} have a close warning and are closing anyway`}
                   </SectionLabel>
+                  <p className="text-ui-sm text-muted">Check a session to close it anyway.</p>
                   <InsetList aria-label="Sessions with a close warning" className="max-h-64 overflow-y-auto">
                     {left.map((row) => {
                       const id = `mark-all-${row.run_id}`
-                      const on = selected.has(row.run_id)
                       return (
                         <li key={row.run_id} className="flex min-w-0 shrink-0 gap-2.5 px-3 py-2">
-                          <Checkbox id={id} className="mt-0.5" checked={on} disabled={running} onCheckedChange={() => toggle(row.run_id)} />
+                          <Checkbox id={id} className="mt-0.5" checked={selected.has(row.run_id)} disabled={running} onCheckedChange={() => toggle(row.run_id)} />
                           <div className="flex min-w-0 flex-col gap-1">
                             <label htmlFor={id} className="truncate text-ui">{label(row)}</label>
                             <CloseWarningLines check={row} run={runs[row.run_id]} onLeave={onCancel} />
-                            <span className={cn('flex gap-2 text-ui-sm', on ? 'text-text' : 'text-muted')}>
-                              <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
-                              {on ? 'Closing anyway.' : 'Check to close anyway.'}
-                            </span>
                           </div>
                         </li>
                       )
@@ -236,6 +245,11 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
                 </section>
               )}
             </div>
+          )}
+          {unchecked && !result && (
+            <Button variant="quiet" size="sm" className="self-start text-ui-sm" disabled={running} onClick={onRecheck}>
+              Check again
+            </Button>
           )}
         </div>
         <DialogFooter>
