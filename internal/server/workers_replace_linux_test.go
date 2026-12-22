@@ -4,11 +4,13 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"maps"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -428,9 +430,10 @@ func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
 	}
 
 	// Through the lifecycle: the loss, the replacement and the evidence
-	// are confirmed, the restore finds nothing stored of the session, and
-	// the discard is refused before anything is sent because the pair is
-	// no longer confirmed. The session stays where it was.
+	// are confirmed, and the restore finds nothing stored of the session.
+	// Its destination is stored as made, so giving up sends its worker
+	// nothing: only what was held for it is given up. The session stays
+	// where it was.
 	// The destination was made and is held in place of the lost sandbox,
 	// as it is just before its first boot.
 	sentNow, _, err := s.placer.Reservation(id, 2)
@@ -446,8 +449,8 @@ func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
 	if _, err = s.lifecycle.Replace(ctx, run); err == nil || errors.Is(err, workerlifecycle.ErrNotLost) || errors.Is(err, errNoReplacement) {
 		t.Fatalf("Replace = %v; want the failed restore", err)
 	}
-	if len(proof.confirms) != asked+3 {
-		t.Fatalf("Replace asked for %d confirmations; want the assembly, the evidence and the discard", len(proof.confirms)-asked)
+	if len(proof.confirms) != asked+2 {
+		t.Fatalf("Replace asked for %d confirmations; want the assembly and the evidence, and none for a discard", len(proof.confirms)-asked)
 	}
 	if p, placedErr := s.db.WorkerPlacement(ctx, run); placedErr != nil || p.Worker != "w0" || p.Generation != 1 {
 		t.Fatalf("after the failed replacement the session is %+v, %v; want it on w0 at generation 1", p, placedErr)
@@ -523,13 +526,20 @@ func TestAHeldReplacementIsHandedOverFromItsRecord(t *testing.T) {
 	}
 
 	// The handover is recorded and its answer lost: the lifecycle's retry
-	// reads the placed row and the stored handover, and confirms the held
-	// sandbox's streams.
+	// reads the placed row and the stored handover, tells the VM runtime
+	// where the session is now and confirms the held sandbox's streams.
+	var told []string
+	s.hosts().(workerHosts).OnMoved(func(moved string, host domain.HostID, generation int64) {
+		told = append(told, moved+" "+string(host)+" "+strconv.FormatInt(generation, 10))
+	})
 	if err = s.db.HandOverRun(ctx, handover); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.lifecycle.Route(ctx, run); err != nil {
 		t.Fatalf("Route after the handover: %v", err)
+	}
+	if len(told) != 1 || told[0] != id+" w1 2" {
+		t.Fatalf("the VM runtime was told %q; want the session on w1 at generation 2", told)
 	}
 	got := route()
 	if got.Worker != "w1" || got.Generation != 2 || got.Spec != dst.Spec || got.Held != nil || got.Stopped || !maps.Equal(got.Sockets, c.ports) {
@@ -570,35 +580,126 @@ func (w *madeWorker) step(name string) error {
 	return nil
 }
 
+func (w *madeWorker) Stage(_ context.Context, _ workerrecovery.Target, disks workerrecovery.Restore) error {
+	for _, r := range []io.Reader{disks.State, disks.Checkout} {
+		if r != nil {
+			if _, err := io.Copy(io.Discard, r); err != nil {
+				return err
+			}
+		}
+	}
+	return w.step("stage")
+}
+func (w *madeWorker) Fresh(context.Context, workerrecovery.Target) error   { return w.step("fresh") }
 func (w *madeWorker) Make(context.Context, workerrecovery.Target) error    { return w.step("make") }
 func (w *madeWorker) Discard(context.Context, workerrecovery.Target) error { return w.step("discard") }
 
+// held is a replacement's worker over w whose create is stored in state,
+// keeping its attempts under dir.
+func (w *madeWorker) held(dir, state string) heldReplacement {
+	return heldReplacement{
+		Worker: w,
+		hold:   func(context.Context) error { return w.step("hold") },
+		unhold: func(context.Context) error { return w.step("unhold") },
+		run:    packsRun, attempts: replacementAttempts{dir: dir},
+		attempt: replacementAttempt{FromWorker: "worker-a", FromGeneration: 2, ToWorker: "worker-b", ToGeneration: 3, CreateID: "create-3", Spec: "spec-3"},
+		create:  func() (string, error) { return state, nil },
+	}
+}
+
 // A sandbox that is made and not started is held as soon as its worker
-// made it, and never before. Giving a replacement up gives up what was
-// held for it and discards it, each attempted whatever the other did.
+// made it, and never before. A create that is stored as made is not sent
+// again, nor is a fresh checkout for it. Giving a replacement up gives up
+// what was held for it, and discards it only while its create never left:
+// a sandbox that was or may have been made is left as it is.
 func TestAMadeReplacementIsHeldAndGivenUpWithItsStreams(t *testing.T) {
 	t.Parallel()
+	target := workerrecovery.Target{}
 	for name, tc := range map[string]struct {
-		fail string
-		call func(heldReplacement) error
-		want string
+		state, fail string
+		call        func(heldReplacement) error
+		want        string
 	}{
-		"made":               {"", func(h heldReplacement) error { return h.Make(t.Context(), workerrecovery.Target{}) }, "make hold"},
-		"not made":           {"make", func(h heldReplacement) error { return h.Make(t.Context(), workerrecovery.Target{}) }, "make"},
-		"made and not held":  {"hold", func(h heldReplacement) error { return h.Make(t.Context(), workerrecovery.Target{}) }, "make hold"},
-		"given up":           {"", func(h heldReplacement) error { return h.Discard(t.Context(), workerrecovery.Target{}) }, "unhold discard"},
-		"still held":         {"unhold", func(h heldReplacement) error { return h.Discard(t.Context(), workerrecovery.Target{}) }, "unhold discard"},
-		"given up, not gone": {"discard", func(h heldReplacement) error { return h.Discard(t.Context(), workerrecovery.Target{}) }, "unhold discard"},
+		"made":                     {"", "", func(h heldReplacement) error { return h.Make(t.Context(), target) }, "make hold"},
+		"not made":                 {"", "make", func(h heldReplacement) error { return h.Make(t.Context(), target) }, "make"},
+		"made and not held":        {"", "hold", func(h heldReplacement) error { return h.Make(t.Context(), target) }, "make hold"},
+		"sent before, sent again":  {workerplacement.Sent, "", func(h heldReplacement) error { return h.Make(t.Context(), target) }, "make hold"},
+		"made before, only held":   {hostcall.StatusDone, "", func(h heldReplacement) error { return h.Make(t.Context(), target) }, "hold"},
+		"a fresh checkout":         {"", "", func(h heldReplacement) error { return h.Fresh(t.Context(), target) }, "fresh"},
+		"made before, no checkout": {hostcall.StatusDone, "", func(h heldReplacement) error { return h.Fresh(t.Context(), target) }, ""},
+		"given up":                 {"", "", func(h heldReplacement) error { return h.Discard(t.Context(), target) }, "unhold discard"},
+		"still held":               {"", "unhold", func(h heldReplacement) error { return h.Discard(t.Context(), target) }, "unhold discard"},
+		"given up, not gone":       {"", "discard", func(h heldReplacement) error { return h.Discard(t.Context(), target) }, "unhold discard"},
+		"given up once sent":       {workerplacement.Sent, "", func(h heldReplacement) error { return h.Discard(t.Context(), target) }, "unhold"},
+		"given up once made":       {hostcall.StatusDone, "", func(h heldReplacement) error { return h.Discard(t.Context(), target) }, "unhold"},
+		"made, and still held":     {hostcall.StatusDone, "unhold", func(h heldReplacement) error { return h.Discard(t.Context(), target) }, "unhold"},
 	} {
 		w := &madeWorker{fail: tc.fail}
-		h := heldReplacement{
-			Worker: w,
-			hold:   func(context.Context) error { return w.step("hold") },
-			unhold: func(context.Context) error { return w.step("unhold") },
-		}
-		err := tc.call(h)
+		err := tc.call(w.held(t.TempDir(), tc.state))
 		if got := strings.Join(w.steps, " "); got != tc.want || (err != nil) != (tc.fail != "") {
 			t.Fatalf("%s: steps %q, %v; want %q", name, got, err, tc.want)
 		}
+	}
+}
+
+// The disks of a replacement are staged once on its destination: the same
+// disks asked again are read to their end and not sent, also by another
+// attempt after a restart; other disks, and the same ones for another
+// create, are not taken for them. A stage the worker did not keep is sent
+// again, and a discard forgets what was staged.
+func TestAReplacementsDisksAreStagedOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	target := workerrecovery.Target{}
+	restore := func(state, park string) (workerrecovery.Restore, *strings.Reader, *strings.Reader) {
+		s, p := strings.NewReader(state), strings.NewReader(park)
+		return workerrecovery.Restore{
+			Point: artifact.Point{Size: int64(len(state)), Disk: sha256.Sum256([]byte(state))}, Dirs: []string{"state"}, State: s,
+			Park:     &artifact.Park{Point: artifact.Point{Size: int64(len(park)), Disk: sha256.Sum256([]byte(park))}, Checkout: packsRun},
+			Checkout: p,
+		}, s, p
+	}
+	stage := func(h heldReplacement, state, park string) error {
+		disks, s, p := restore(state, park)
+		err := h.Stage(t.Context(), target, disks)
+		if err == nil && (s.Len() != 0 || p.Len() != 0) {
+			t.Fatalf("a stage left %d and %d bytes of its disks unread", s.Len(), p.Len())
+		}
+		return err
+	}
+	w := &madeWorker{fail: "stage"}
+	if err := stage(w.held(dir, ""), "state", "park"); err == nil {
+		t.Fatal("a stage the worker did not keep was taken")
+	}
+	w.fail = ""
+	for range 2 {
+		if err := stage(w.held(dir, ""), "state", "park"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(w.steps, " "); got != "stage stage" {
+		t.Fatalf("the worker was sent %q; want the failed stage and one more", got)
+	}
+	again := &madeWorker{}
+	if err := stage(again.held(dir, hostcall.StatusDone), "state", "park"); err != nil || len(again.steps) != 0 {
+		t.Fatalf("another attempt staged again: %v, %q", err, again.steps)
+	}
+	for name, disks := range map[string][2]string{"another state disk": {"other", "park"}, "another checkout": {"state", "other"}} {
+		if err := stage(again.held(dir, hostcall.StatusDone), disks[0], disks[1]); err == nil || len(again.steps) != 0 {
+			t.Fatalf("%s was taken for the disks that were staged: %v, %q", name, err, again.steps)
+		}
+	}
+	// Another create's replacement stages its own.
+	other := again.held(dir, "")
+	other.attempt.CreateID = "create-4"
+	if err := stage(other, "state", "park"); err != nil || strings.Join(again.steps, " ") != "stage" {
+		t.Fatalf("another create's stage: %v, %q; want it sent", err, again.steps)
+	}
+	// Given up before its create left: discarded and forgotten.
+	if err := other.Discard(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := stage(other, "state", "park"); err != nil || strings.Join(again.steps, " ") != "stage unhold discard stage" {
+		t.Fatalf("after a discard: %v, %q; want the disks staged anew", err, again.steps)
 	}
 }

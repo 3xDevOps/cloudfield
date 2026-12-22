@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -381,6 +382,9 @@ type workerSessions struct {
 	replace *WorkerReplace
 	git     func() *gitengine.Engine
 	routes  *workerStreams[*sshd.HostConn]
+	// moved is what the VM runtime gave to be told of a session whose
+	// sandbox was handed over to another worker.
+	moved atomic.Pointer[func(run string, host domain.HostID, generation int64)]
 }
 
 // startWorkerSessions composes cfg for the server whose data is under
