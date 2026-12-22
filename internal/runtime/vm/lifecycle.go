@@ -611,6 +611,9 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 	if _, err := os.Stat(e.dir(key)); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	if e.quarantining(key) {
+		return fmt.Errorf("vm runtime: VM %s is being quarantined and is kept", key)
+	}
 	e.stopRelay(key)
 	e.stopHelperRelays(key)
 	up, err := e.running(ctx, key)
