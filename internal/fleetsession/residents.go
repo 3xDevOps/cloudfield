@@ -62,6 +62,8 @@ type Residents struct {
 	creating map[string]chan struct{}
 	// removals is set by BindRemovals.
 	removals *workerrelease.Removals
+	// stages is set by BindStages.
+	stages *stages
 }
 
 // outlet opens a stream on one link's connection, which ends with ctx.

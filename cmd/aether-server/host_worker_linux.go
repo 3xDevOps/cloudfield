@@ -340,6 +340,16 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		return err
 	}
 	residents.BindRemovals(kept)
+	residents.BindStages(filepath.Join(dir, "host", "staged"), func(reading context.Context, b hostvm.Binding) error {
+		_, boundErr := disks.Bound(reading, b)
+		return boundErr
+	})
+	// The sockets of the VMs this machine already has listen again before
+	// any link opens. One that cannot stops no other VM's.
+	listeners := residents.Listeners(teamRoot)
+	if reattachErr := listeners.Reattach(ctx); reattachErr != nil {
+		slog.Warn("host serve: some VMs' sockets do not listen again", "error", reattachErr)
+	}
 	exporting, staging := filepath.Join(dir, "host", "exports"), filepath.Join(dir, "host", "stages")
 	for _, scratch := range []string{exporting, staging} {
 		if err = os.MkdirAll(scratch, 0o700); err != nil {
