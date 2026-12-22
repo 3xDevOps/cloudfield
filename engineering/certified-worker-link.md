@@ -1,0 +1,141 @@
+# The certified worker link
+
+A certified worker is a machine that runs session VMs for a controller
+without a host record on it. It proves who it is with a machine
+certificate, and the controller proves its team with a team certificate.
+This page records what crosses that link. [The worker link](../wire/docs/worker-link.md)
+describes the link of a joined host, which is unchanged.
+
+The path is off by default. A controller takes a certified worker only
+when `sshd.Config.WorkerAdmit` is set. With it unset the worker's user
+name is any other name, and a key no member holds signs in nowhere.
+
+The shared constants and types are in `internal/hostlink/linkwire`. The
+controller's end is `internal/sshd` and `internal/sshd/workerlink`, and
+the worker's end is `internal/hostlink/teamend`.
+
+## Admission
+
+The worker dials the controller, never the other way.
+
+1. The worker opens an SSH connection as user `cloudfield-worker` with the
+   Ed25519 key its machine certificate names. It accepts any Ed25519 host
+   key at this point and keeps it.
+2. The worker opens one channel of type `cloudfield-worker-admit@1`. Its
+   payload is a JSON claim of at most 16 KiB: `certificate`, `ref`,
+   `epoch`, `seq` and `withdrawn`. A claim with any other field is
+   refused.
+3. The controller hands the hook the key the handshake verified and the
+   claim. It never takes a key from the claim.
+4. On a refusal the controller rejects the channel with a fixed text and
+   ends the connection. The hook's reason stays in the controller's log.
+5. On admission the controller accepts the channel and writes its team
+   certificate as one frame.
+6. The worker checks that certificate against the host key it kept. If it
+   does not hold, the worker ends the connection.
+
+Until step 5 the controller refuses every other channel. Until step 6 the
+worker refuses every stream the controller opens.
+
+A frame is JSON of at most 64 KiB behind its length as four bytes,
+big-endian.
+
+## Channels after admission
+
+| SSH channel type | Opened by | What it carries |
+| --- | --- | --- |
+| `cloudfield-host-up@1` | Worker, once | `Heartbeat` of `cloudfield.host.v1.Primary`. `Hello` and `Report` are unimplemented |
+| `cloudfield-host-down@1` | Worker, once | The worker serves `cloudfield.host.v1.Host` |
+| `cloudfield-host-guest@1` | Controller | One stream, told apart by its payload |
+
+The worker sends a heartbeat every 2 s and ends the link after 30 s with
+none answered. The controller ends a connection after 30 s with no
+heartbeat. The worker freezes a team's VMs through its fence, not through
+this page's messages.
+
+A stream that a VM opens itself (`cloudfield-host-stream@1`) is refused
+on a certified worker's connection.
+
+## Calls on the down channel
+
+No request names a team. The worker takes the team and the controller
+from the link the call arrived on.
+
+`Host.Call` carries two kinds of call beside the ordinary ones, marked by
+gRPC metadata:
+
+| Metadata key | Value | The call is |
+| --- | --- | --- |
+| `cloudfield-create-statement` | The signed create statement, once | A create under the team's serve order |
+| `cloudfield-first-boot` | `1`, once | The first boot of the VM that create made |
+
+A call with both keys, or with either more than once, is answered
+`INVALID_ARGUMENT`. A call with neither is a call on a VM the controller
+already has on the worker.
+
+## Guest streams
+
+| Payload | Stream |
+| --- | --- |
+| `{"stage":1}` | Stages a session's disks |
+| `{"release":1}` | Carries one release |
+| `{"admission":1,"run":…,"generation":…}` | Asks for the admission of a generation |
+| `{"export":1,…}` | Asks for an export of a session's disks |
+| `{"run_id":…,"generation":…,"port":…}` | Connects to a port in the controller's own VM |
+
+### Stage
+
+The controller writes a JSON header of at most 4096 bytes behind its
+length, then the bytes of each image it names, in the order state, park,
+pack. The header names `op`, `run`, `generation`, `create`, `checkout`,
+and for each image its `size` and SHA-256 `digest`.
+
+| `op` | Images |
+| --- | --- |
+| `stage` | The state disk, and a parked checkout with the pack of its base commit or neither |
+| `fresh` | The pack alone |
+| `discard` | None |
+
+The worker answers the line `ok` or `refused` once it holds the bytes,
+checked, in a place no create looks. The controller then writes the line
+`commit`, and the worker answers once more when the disks are where a
+create of exactly that session, generation and create finds them. A stream
+that ends before `commit` leaves nothing behind.
+
+A discard removes only what was staged. The worker refuses it for
+anything bound to a VM, made into one, or in a state it cannot read.
+
+### Export
+
+The payload names `run`, `generation`, `create`, `epoch`, `kind` and
+optionally `finish`, in at most 512 bytes. The worker answers a JSON
+header of at most 4096 bytes behind its length, or ends the stream, which
+is its refusal. The controller checks every size in the header before it
+asks for a byte. It then writes JSON lines: `{"body":true}` asks for the
+state disk and then the checkout, and `{"ok":true}` or `{"error":…}` ends
+the export. The worker answers an `ok` with the one byte `0x06`.
+
+A state disk is at most 1 GiB and a checkout at most 128 GiB.
+
+### Release
+
+The controller writes the operation as one frame. The worker answers one
+frame: `{"confirmation":…}` or `{"refused":true}`. A refusal means the
+worker still accounts for the VM. Any other end leaves the release
+unknown, and the controller sends the same operation again.
+
+### Admission of a generation
+
+The worker answers the admission as one frame, or refuses the stream for
+a session the link does not hold at that generation.
+
+### A port in a VM
+
+A stream to the git port is answered through a relay that knows the
+session by its own ID and gives the guest the worker's own key for its
+checkout. That key never crosses the link. The relay passes `Setup`,
+`Stage`, `ApplyTree`, `Carry` and `Install`. Every other call is
+unimplemented.
+
+A stream to any other port connects to that port in the VM, for a session
+the worker records as the link's controller's at that generation.
