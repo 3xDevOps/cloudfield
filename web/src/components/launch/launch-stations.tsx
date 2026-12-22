@@ -1,9 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { AppWindow, Bot, Gauge, GitBranch, Layers2, MessagesSquare, Network, Pencil, Shield } from '@/components/icons'
 import { AgentPicker, agentRows, customAgent, type PickedLogin } from '@/components/launch/agent-picker'
 import { ModeSwitch } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { refusals } from '@/components/launch/modes'
+import { railFit } from '@/components/launch/rail-fit'
 import { RouteLine, type RouteChange } from '@/components/launch/route-line'
 import type { useAgentChoice } from '@/components/launch/run-fields'
 import { stationFold } from '@/components/launch/station-fold'
@@ -158,7 +160,8 @@ function agentLines({ choice, onSetUp, onChoice, owner, picked, disabled, accoun
 
 /**
  * The agents as a segmented switch of their logos, the chosen one with its name, whose place keeps the width of the
- * longest so a new choice never moves `more` after it. It holds as many agents as fit beside `more`, the chosen one always.
+ * longest so a new choice never moves `more` after it. It holds as many agents as fit beside `more`, the chosen one
+ * always; where even that does not fit, the name gives way as `railFit` says.
  */
 function AgentRail({ rows, value, onChange, busy, disabled, more }: {
   rows: ReturnType<typeof agentRows>
@@ -169,30 +172,41 @@ function AgentRail({ rows, value, onChange, busy, disabled, more }: {
   more: ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const logo = useRef(0)
-  const [room, setRoom] = useState(rows.length)
-  let others = 0
-  const shown = rows.filter((row) => row.name === value || others++ < room)
-  const fit = useRef(() => {})
-  fit.current = () => {
+  const names = useRef<HTMLSpanElement>(null)
+  const [fit, setFit] = useState<{ beside: number; name?: number }>({ beside: rows.length })
+  let beside = 0
+  const shown = rows.filter((row) => row.name === value || beside++ < fit.beside)
+  const measure = useRef(() => {})
+  measure.current = () => {
     const el = box.current!
-    const [rail, last] = [el.firstElementChild!, el.lastElementChild!]
-    logo.current = rail.querySelector<HTMLElement>('[role=radio][aria-checked=false]')?.offsetWidth || logo.current
-    // Nothing measures in a test's DOM; with no logo measured yet every agent shows.
-    if (!logo.current) return
-    const free = el.getBoundingClientRect().right - last.getBoundingClientRect().right
-    const listed = shown.filter((row) => row.name !== value).length
-    setRoom(Math.max(0, listed + Math.floor(free / logo.current)))
+    const rail = el.querySelector('[data-slot=radio-pills]')
+    const segment = rail?.querySelector('[role=radio][aria-checked=true]') ?? rail?.querySelector('[role=radio]')
+    const width = el.getBoundingClientRect().width
+    // Nothing measures in a test's DOM, where every agent shows.
+    if (!rail || !segment || !width) return
+    const px = (...values: string[]) => values.reduce((sum, value) => sum + (parseFloat(value) || 0), 0)
+    const [track, item] = [getComputedStyle(rail), getComputedStyle(segment)]
+    const bare = px(item.paddingLeft, item.paddingRight) + segment.querySelector('[data-slot=agent-glyph]')!.getBoundingClientRect().width
+    const label = [...(names.current?.children ?? [])].map((name) => name.getBoundingClientRect().width)
+    const next = railFit({
+      space: width - px(track.paddingLeft, track.paddingRight, getComputedStyle(el).columnGap) - el.lastElementChild!.getBoundingClientRect().width,
+      logo: Math.max(px(item.minWidth), bare),
+      chrome: bare + px(item.columnGap),
+      longest: Math.max(0, ...label),
+      own: label[rows.findIndex((row) => row.name === value)] ?? 0,
+      others: rows.filter((row) => row.name !== value).length,
+    })
+    setFit((was) => (was.beside === next.beside && was.name === next.name ? was : next))
   }
   const labels = rows.map((row) => row.label).join('\n')
-  useLayoutEffect(() => fit.current(), [labels, value, room])
   useLayoutEffect(() => {
-    // The box for a new width, the rail for a late font.
-    const observer = new ResizeObserver(() => fit.current())
+    measure.current()
+    // The box for a new width, the names for a late font; what the rail draws changes neither.
+    const observer = new ResizeObserver(() => flushSync(() => measure.current()))
     observer.observe(box.current!)
-    observer.observe(box.current!.firstElementChild!)
+    for (const name of names.current?.children ?? []) observer.observe(name)
     return () => observer.disconnect()
-  }, [])
+  }, [labels, value])
   return (
     <div ref={box} aria-busy={busy} className={cn('flex min-w-0 flex-1 items-center gap-1.5', busy && 'opacity-muted')}>
       {rows.length > 0 && <RadioPills aria-label="Agent" value={value} onValueChange={onChange} disabled={disabled} className="shrink-0">
@@ -201,10 +215,13 @@ function AgentRail({ rows, value, onChange, busy, disabled, more }: {
             <RadioPillsItem value={row.name} aria-label={row.label} disabled={!row.enabled}>
               <AgentGlyph agent={row.glyph} colored={row.enabled} />
               {row.name === value && (
-                <span className="grid max-w-24">
-                  {rows.map((other) => <span key={other.name} aria-hidden className="invisible col-start-1 row-start-1 truncate">{other.label}</span>)}
-                  <span className="col-start-1 row-start-1 truncate">{row.label}</span>
-                </span>
+                <>
+                  {fit.name !== 0 && <span className="max-w-24 truncate" style={{ width: fit.name }}>{row.label}</span>}
+                  {/* Every name at this segment's type and cap, out of the flow, so the rail fits by them whatever it draws. */}
+                  <span ref={names} aria-hidden className="invisible absolute flex w-0 overflow-hidden">
+                    {rows.map((other) => <span key={other.name} className="max-w-24 shrink-0 truncate">{other.label}</span>)}
+                  </span>
+                </>
               )}
             </RadioPillsItem>
           )

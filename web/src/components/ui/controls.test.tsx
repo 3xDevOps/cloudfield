@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip } from '@/components/ui/tooltip'
 import { hintOn } from '@/test/tooltip'
-import { useState } from 'react'
+import { Profiler, useState } from 'react'
 
 test('an icon-only button is named by its label and shows it as a tooltip', async () => {
   render(
@@ -304,6 +304,60 @@ test('a segmented control whose segments do not fit on one line shows as a selec
   } finally {
     scroll.mockRestore()
     client.mockRestore()
+  }
+})
+
+test('a segmented control at the edge of its room settles in one form, whether its box is its line or wraps it', () => {
+  // Segments 200px wide, the select 120px. Folding never widens the box the fold reads, so a fold holds until the box
+  // grows; then it unfolds to measure once more and, still too wide, folds back in the same pass.
+  const observers: ResizeObserverCallback[] = []
+  const realObserver = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    constructor(callback: ResizeObserverCallback) { observers.push(callback) }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+  let room = 0
+  let wraps = false
+  let commits = 0
+  const content = (el: Element) => (el.getAttribute('role') === 'combobox' ? 120 : el.getAttribute('data-slot') === 'radio-pills' ? 200 : 0)
+  const shown = () => content(screen.queryByRole('combobox') ?? screen.getByRole('radiogroup'))
+  const width = (el: HTMLElement) => (el.dataset.testid === 'box' ? (wraps ? Math.min(shown(), room) : room) : Math.min(content(el), room))
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return content(this) })
+  const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return width(this) })
+  const deliver = () => {
+    commits = 0
+    act(() => observers.forEach((callback) => callback([], {} as ResizeObserver)))
+    return [screen.queryByRole('combobox') ? 'select' : 'segments', commits]
+  }
+  try {
+    for (wraps of [false, true]) {
+      for (const start of [197, 198, 199, 200, 201]) {
+        room = start
+        const { unmount } = render(
+          <Profiler id="fold" onRender={() => commits++}>
+            <div data-testid="box">
+              <RadioPills value="session" aria-label="How long" onValueChange={() => {}}>
+                <RadioPillsItem value="once">Just once</RadioPillsItem>
+                <RadioPillsItem value="session">This session</RadioPillsItem>
+              </RadioPills>
+            </div>
+          </Profiler>,
+        )
+        const settled = start < 199 ? 'select' : 'segments'
+        for (let i = 0; i < 3; i++) expect(deliver(), `${start}px`).toEqual([settled, 0])
+        room = start + 1
+        const [grown] = deliver()
+        for (let i = 0; i < 3; i++) expect(deliver(), `${start}px, then a pixel more`).toEqual([grown, 0])
+        unmount()
+        observers.length = 0
+      }
+    }
+  } finally {
+    scroll.mockRestore()
+    client.mockRestore()
+    globalThis.ResizeObserver = realObserver
   }
 })
 

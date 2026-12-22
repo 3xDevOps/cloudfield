@@ -466,9 +466,12 @@ Write the task, pick agent, model, mode and workspace, launch.
     code-font text, with Add repos and its count at the line's end.
   - **Agent:** the agents as a segmented control of their logos, off where they cannot launch; the chosen one adds its
     name in a place as wide as the longest, up to 96px, and each tooltip gives the name and its state ("Signed out",
-    "Sign in after launch"). The rail holds as many as fit, the chosen one always, then the More pill (`Ellipsis`): the
-    agent list with every installed agent, custom (Server-defined, on the rail only while chosen) and Install more
-    agents…. A shared account's avatar ends the line where one can be chosen and opens Account. Next, the model as a
+    "Sign in after launch"). The rail holds as many as fit, the chosen one always, then the More pill (`Ellipsis`),
+    counted by `railFit` (`web/src/components/launch/rail-fit.ts`) from widths that do not change with what the rail
+    draws, so it never flips between two counts; where one more logo no longer fits beside the longest name's place,
+    the chosen name keeps its own width, then gives way to its logo, its tooltip still naming it. More holds the agent
+    list with every installed agent, custom (Server-defined, on the rail only while chosen) and Install more agents….
+    A shared account's avatar ends the line where one can be chosen and opens Account. Next, the model as a
     pill, "Agent default / Opus 4.5" until one is picked, whose popover searches, takes a typed id and refreshes the
     list, and at that line's end effort as [level bars](controls.md#levels) after the Effort gauge when the agent lists
     levels, so a longer model name never moves them. The model keeps "Agent default" whole; where the bars do not fit
