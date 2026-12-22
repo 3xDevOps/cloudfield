@@ -9,6 +9,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // A session whose row names a worker, or says that no machine holds its
@@ -128,6 +129,42 @@ func TestOnlyASessionTheWorkersNameIsLetThrough(t *testing.T) {
 			defer e.rt.mu.Unlock()
 			if e.rt.seq != 0 {
 				t.Fatalf("the runtime made %d sandboxes; want none", e.rt.seq)
+			}
+		})
+	}
+}
+
+// layoutFake is the fake runtime as one that keeps the layout of each
+// sandbox it made on another machine.
+type layoutFake struct{ *fakeRuntime }
+
+func (layoutFake) Layout(id runtime.ID) (string, bool) { return "layout of " + string(id), true }
+
+// The layout the runtime keeps of a worker session's sandbox is written
+// with the session's own record, and a session of this server has none.
+func TestAWorkerSessionKeepsTheLayoutItWasCreatedFrom(t *testing.T) {
+	t.Parallel()
+	for name, workers := range map[string]*fakeWorkerSessions{
+		"on workers":     {machine: "workers:none"},
+		"on this server": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, func(c *Config) {
+				c.WorkerSessions = workers
+				c.Runtime = layoutFake{c.Runtime.(*fakeRuntime)}
+			})
+			run, c := e.launchFake(t, "keep the layout")
+			sc, err := e.sched.readSidecar(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if workers.machine != "" {
+				want = "layout of " + string(c.id)
+			}
+			if sc.WorkerLayout != want {
+				t.Fatalf("the session's record keeps the layout %q; want %q", sc.WorkerLayout, want)
 			}
 		})
 	}

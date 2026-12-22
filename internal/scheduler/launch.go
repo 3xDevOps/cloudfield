@@ -1221,8 +1221,14 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		s.spareVMEnded(run.ID)
 		return nil, fmt.Errorf("create container: %w", err)
 	}
+	// What a sandbox made in this one's place on another worker is held to.
+	layout := ""
+	if kept, ok := s.cfg.Runtime.(layoutRuntime); ok && onWorkers {
+		layout, _ = kept.Layout(cid)
+	}
 	s.mu.Lock()
 	entry.containerID = cid
+	entry.workerLayout = layout
 	entry.replacing = entry.moving
 	if entry.accountSwap != nil {
 		entry.accountSwap.Container = string(cid)
