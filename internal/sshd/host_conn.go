@@ -25,6 +25,9 @@ type HostConn struct {
 	id    domain.HostID
 	c     *hostConn
 	calls hostpb.HostClient
+	// worker is set for the connection of a certified worker, which has
+	// no host record: id is empty, and the calls are the worker's.
+	worker *workerLink
 }
 
 // HostConn returns the connection host is linked on now, once it has its
@@ -37,11 +40,17 @@ func (s *Server) HostConn(host domain.HostID) *HostConn {
 	return &HostConn{s: s, id: host, c: c, calls: calls}
 }
 
-// Host is the host the connection authenticated as.
+// Host is the host the connection authenticated as, and empty for a
+// certified worker, which has no host record.
 func (h *HostConn) Host() domain.HostID { return h.id }
 
 // Current reports whether h is still the connection its host is linked on.
-func (h *HostConn) Current() bool { return h.s.hosts.isCurrent(h.id, h.c) }
+func (h *HostConn) Current() bool {
+	if h.worker != nil {
+		return !h.worker.ended.Load()
+	}
+	return h.s.hosts.isCurrent(h.id, h.c)
+}
 
 // Same reports whether o is the same connection.
 func (h *HostConn) Same(o *HostConn) bool { return o != nil && h.c == o.c }
@@ -102,21 +111,27 @@ func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, e
 	}
 }
 
-// bound is nil while a call goes out on the connection it was bound to.
-func (h *HostConn) bound() error {
-	if !h.Current() {
-		return fmt.Errorf("%w: the connection the call was bound to is no longer the host's", ErrHostNotLinked)
+// client is the calls of this very connection, while it is the one they
+// were bound to.
+func (h *HostConn) client() (hostpb.HostClient, error) {
+	calls := h.calls
+	if h.worker != nil {
+		calls = h.worker.client()
 	}
-	return nil
+	if calls == nil || !h.Current() {
+		return nil, fmt.Errorf("%w: the connection the call was bound to is no longer the host's, or has no down channel", ErrHostNotLinked)
+	}
+	return calls, nil
 }
 
 // Call sends a call of the Host service on the down channel of this very
 // connection.
 func (h *HostConn) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	if err := h.bound(); err != nil {
+	calls, err := h.client()
+	if err != nil {
 		return nil, err
 	}
-	return h.calls.Call(ctx, req)
+	return calls.Call(ctx, req)
 }
 
 // Create sends req as a create under a serve order, with the statement
@@ -134,16 +149,18 @@ func (h *HostConn) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*hos
 // Egress sets the egress list of one VM on the down channel of this very
 // connection.
 func (h *HostConn) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
-	if err := h.bound(); err != nil {
+	calls, err := h.client()
+	if err != nil {
 		return nil, err
 	}
-	return h.calls.Egress(ctx, req)
+	return calls.Egress(ctx, req)
 }
 
 // List reads the VMs the host answers this connection for.
 func (h *HostConn) List(ctx context.Context) (*hostpb.ListReply, error) {
-	if err := h.bound(); err != nil {
+	calls, err := h.client()
+	if err != nil {
 		return nil, err
 	}
-	return h.calls.List(ctx, &hostpb.ListRequest{})
+	return calls.List(ctx, &hostpb.ListRequest{})
 }
