@@ -602,3 +602,62 @@ func TestASweepAndASignInOnAWorkerNeverOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A reservation that ends before its terminal opens never took the home
+// over, so the one an unconfirmed removal kept stays for the sweep.
+func TestAnUnopenedSignInKeepsTheHomeAnEarlierOneLeft(t *testing.T) {
+	for name, interrupt := range map[string]func(*signInEnv, domain.LoginID) error{
+		"cancelled": func(e *signInEnv, id domain.LoginID) error {
+			return e.sched.CancelLoginSignIn(e.t.Context(), e.member.ID, "claude", id)
+		},
+		"expired": func(e *signInEnv, id domain.LoginID) error {
+			e.sched.mu.Lock()
+			defer e.sched.mu.Unlock()
+			e.sched.loginSignIns[id].timer.Reset(0)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, workers := newWorkerSignInEnv(t)
+			first := e.beginDefault(t)
+			e.startOpen(t, first)
+			workers.failRemovals(func(domain.LoginID) error { return errors.New("test: the worker did not answer") })
+			e.sched.mu.Lock()
+			sign := e.sched.loginSignIns[first]
+			e.sched.mu.Unlock()
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			e.sched.endLoginSignIn(sign, domain.AgentLogin{}, e.sched.cleanUpSignIn(ctx, sign))
+			home := e.signInHome()
+			if _, err := os.Lstat(home); err != nil {
+				t.Fatalf("the home after the unconfirmed removal: %v; want it kept", err)
+			}
+
+			second := e.beginDefault(t)
+			if err := interrupt(e, second); err != nil {
+				t.Fatal(err)
+			}
+			resultCtx, stop := context.WithTimeout(t.Context(), waitTimeout)
+			defer stop()
+			if _, err := e.sched.LoginSignInResult(resultCtx, e.member.ID, "claude", second); err == nil || resultCtx.Err() != nil {
+				t.Fatalf("the unopened sign-in's result = %v; want it ended", err)
+			}
+			if _, err := os.Lstat(home); err != nil {
+				t.Fatalf("the home after the unopened sign-in ended: %v; want it kept", err)
+			}
+			if !workers.running(first) || workers.starts() != 1 {
+				t.Fatalf("the workers were asked %+v; want the first VM alone, still there", workers.called())
+			}
+
+			workers.failRemovals(nil)
+			old := time.Now().Add(-2 * scratchOrphanAge)
+			if err := os.Chtimes(home, old, old); err != nil {
+				t.Fatal(err)
+			}
+			e.sched.sweepScratch(t.Context())
+			if _, err := os.Lstat(home); !errors.Is(err, fs.ErrNotExist) || workers.running(first) {
+				t.Fatalf("after the sweep: home %v, VM running %v; want both gone", err, workers.running(first))
+			}
+		})
+	}
+}
