@@ -273,6 +273,12 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 		}
 		nextAction = "end your turn; Cloudfield did not set this timer, and the session now needs a person: " + domain.TimerLoopReason +
 			". To go on without one, wait on another condition or report what you know"
+	case len(specs) > 0 && len(p.Until) == 0:
+		// Its next action stays that of a retry, which finds the check-back
+		// set; held_waits tells of it.
+		if _, err = s.cfg.Until.SettleRunWaits(ctx, run); err != nil {
+			slog.Warn("coord: read the run's check-back; the background reads it", "run", run, "error", err)
+		}
 	case len(specs) > 0:
 		nextAction = "end your turn; Cloudfield wakes you when " + strings.Join(receipt.Until, " or ") + " resolves, or when mail or a prompt arrives"
 		shared = "end your turn; Cloudfield wakes you when a condition you wait on resolves, or when mail or a prompt arrives"

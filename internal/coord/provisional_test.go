@@ -165,3 +165,10 @@ func (p parentOf) ReportRecipient(_ context.Context, run domain.RunID) (domain.R
 func (p parentOf) ValidateReport(context.Context, domain.RunID, store.CoordOutcome) error { return nil }
 
 func (p parentOf) NeedsInput(context.Context, domain.RunID, string) {}
+
+func (p parentOf) Unfinished(_ context.Context, run domain.RunID) (int, error) {
+	if run == p.parent {
+		return 1, nil
+	}
+	return 0, nil
+}
