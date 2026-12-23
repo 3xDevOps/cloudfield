@@ -64,7 +64,7 @@ export function MachineCallout({ run, opensUp = false }: { run: RunRecord; opens
       inline={error ?? (saved ? <>Last saved at {at(saved)}</> : 'Nothing was saved')}
       opensUp={opensUp}
       actions={maySteer && (
-        <Button size="sm" variant="secondary" busy={busy} hint="Starts this session from its last save" onClick={() => void start()}>
+        <Button size="sm" variant="secondary" busy={busy} aria-label="Start again on the main server" hint="Starts this session from its last save" onClick={() => void start()}>
           <Play aria-hidden />Start again<span className={noticeFold}> on the main server</span>
         </Button>
       )}
