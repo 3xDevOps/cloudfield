@@ -114,6 +114,10 @@ signed and are trusted as far as the pinned connection:
 | `max_rtt_us` | The round-trip limit in microseconds. A worker never allows more than 3000, whatever this says |
 | `build_sha256` | The SHA-256 of the binary the worker must be running |
 | `min_microcode` | The lowest microcode revision by CPU, as `<vendor>-<family>-<model>-<stepping>`. A CPU that is not listed fails |
+| `release` | Under `own`: the tag of the release `build_sha256` is the binary of, from which the worker installs it. Left out when it is of no release |
+
+Under `own` the machine works for one team that owns it. Such a worker
+holds a round trip to no limit, and `targets` may be empty.
 
 ## The report
 
@@ -175,7 +179,10 @@ pass by ignoring its settings. Nothing is placed on a worker before a
 {"orders":["<machine-order>"],"documents":[{"kind":"key-certificate","envelope":"<key-certificate>"}],"machine_certificate":"<machine-certificate>"}
 ```
 
-Every member is optional.
+Every member is optional. A worker under the `own` profile also takes
+`settings`, in the form the join has them: they replace the ones it holds,
+and must name the profile `own` too. A worker under any other profile does
+not apply a reply that carries them.
 
 - `documents` are `key-certificate`, `floor`, `deny-list`, `settings`,
   `serve-order` and `limits`. The kind beside each envelope lets the

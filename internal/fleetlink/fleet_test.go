@@ -18,6 +18,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -338,6 +340,31 @@ func testMachine(t *testing.T, dataDir string, rtt time.Duration) Machine {
 		Build: func() (string, error) { return testBuild, nil },
 		Dial:  func(context.Context, string) (time.Duration, error) { return rtt, nil },
 	}
+}
+
+// sharedHost is a machine whose settings pass the shared profile's checks,
+// and holds f's workers to that profile.
+func sharedHost(t *testing.T, f *fakeFleet) hostprobe.Host {
+	t.Helper()
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"sys/devices/system/cpu/smt/active": "0\n",
+		"proc/swaps":                        "Filename Type Size Used Priority\n",
+		"proc/cmdline":                      "root=/dev/mapper/data ro\n",
+		"proc/cpuinfo":                      "processor: 0\nvendor_id: GenuineIntel\ncpu family: 6\nmodel: 143\nstepping: 8\nmicrocode: 0x10\n",
+		"sys/dev/block/253:0/dm/uuid":       "CRYPT-LUKS2-0123456789abcdef-data\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.settings.Profile = "shared"
+	f.settings.MinMicrocode = map[string]uint32{hostprobe.CPUKey("GenuineIntel", 6, 143, 8): 0x10}
+	return hostprobe.Host{Root: root, Device: func(string) (string, error) { return "253:0", nil }}
 }
 
 func joinTest(t *testing.T, f *fakeFleet) string {

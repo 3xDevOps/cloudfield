@@ -123,6 +123,10 @@ type Settings struct {
 	// by CPU as "<vendor>-<family>-<model>-<stepping>". A CPU that is not
 	// listed fails.
 	MinMicrocode map[string]uint32 `json:"min_microcode"`
+	// Release is the tag of the release BuildSHA256 is the binary of, from
+	// which a worker under the own profile installs it. It is empty when
+	// the binary is of no release.
+	Release string `json:"release,omitempty"`
 }
 
 // ReportRequest carries a report beside the id that names the key it is
@@ -170,6 +174,9 @@ type ReportReply struct {
 	Documents []Document `json:"documents,omitempty"`
 	// MachineCertificate renews the worker's certificate.
 	MachineCertificate string `json:"machine_certificate,omitempty"`
+	// Settings replace the join's. Only a worker under the own profile
+	// takes them, and only for that profile.
+	Settings *Settings `json:"settings,omitempty"`
 }
 
 // Document is a signed document with its kind beside it, so that a reader

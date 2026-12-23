@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -27,6 +28,15 @@ type Endpoint struct {
 	// SubjectPublicKeyInfo of the service's own certificate, the first it
 	// presents.
 	Pin string `json:"pin"`
+	// Dialer, when set, makes the connections to the service in place of
+	// TCP. It is not kept on disk.
+	Dialer Dialer `json:"-"`
+}
+
+// Dialer makes a connection to the service. Its type is a pointer, so that
+// two endpoints compare.
+type Dialer interface {
+	DialContext(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 const pinPrefix = "sha256:"
@@ -70,28 +80,32 @@ func (e Endpoint) Client() (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{
-		Timeout: requestTimeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS13,
-				// The pin is the whole check: VerifyConnection below
-				// refuses every peer without the pinned key.
-				InsecureSkipVerify: true, //nolint:gosec // see above
-				VerifyConnection: func(cs tls.ConnectionState) error {
-					// Only the leaf: the handshake proves the peer holds its
-					// key, and nothing proves the rest of the list.
-					if len(cs.PeerCertificates) > 0 {
-						sum := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
-						if subtle.ConstantTimeCompare(sum[:], pin) == 1 {
-							return nil
-						}
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS13,
+			// The pin is the whole check: VerifyConnection below
+			// refuses every peer without the pinned key.
+			InsecureSkipVerify: true, //nolint:gosec // see above
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				// Only the leaf: the handshake proves the peer holds its
+				// key, and nothing proves the rest of the list.
+				if len(cs.PeerCertificates) > 0 {
+					sum := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
+					if subtle.ConstantTimeCompare(sum[:], pin) == 1 {
+						return nil
 					}
-					return errWrongKey
-				},
+				}
+				return errWrongKey
 			},
-			DisableKeepAlives: true,
 		},
+		DisableKeepAlives: true,
+	}
+	if e.Dialer != nil {
+		transport.DialContext = e.Dialer.DialContext
+	}
+	return &http.Client{
+		Timeout:       requestTimeout,
+		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, nil
 }
