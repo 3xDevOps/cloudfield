@@ -454,6 +454,7 @@ session:
 ```mermaid
 flowchart LR
     set["Set: report waiting --until"] --> held["Held: checked on a schedule"]
+    set -->|"already happened"| now["Returned in the report"]
     held -->|"message or other report"| held
     held -->|"it happens"| fires["Fires"]
     held -->|"not in time"| late["Deadline"]
@@ -465,25 +466,28 @@ flowchart LR
     over --> woken
 ```
 
-A dropped or replaced wait wakes nobody.
+A dropped or replaced wait wakes nobody. What already happened when the wait is
+set comes back in the report itself, and no wake follows.
 
 The board, the session page and `cfd sessions <session-id>` show each wait's
 facts:
 
 | Session | Its line on the board |
 | --- | --- |
-| Waits on the checks of a commit | `Waiting on checks for acme/app@release since 14:02 / checked 1m ago / deadline 02:00` |
+| Waits on the checks of a commit | `Waiting on checks for acme/app@release since 14:02 / checked 1m ago / deadline 18:02` |
 | Holds two more waits | `Waiting on checks for acme/app@release (+2 more) since 14:02 / ...`, the one due first |
 | Waits on a command in its terminal | `Awake because a command is running: make, since 14:02 / checked just now / deadline 16:02`. The command keeps the session from sleeping, so this line comes before a wait due sooner. |
-| Waits on a time | `Waiting until 02:00 / since 14:02` |
+| Waits on a time | `Waiting until 16:02 / since 14:02` |
 | Waits on subsessions, with the check-back Cloudfield added | `Cloudfield wakes the agent to check at Dec 24, 14:02 / waiting since 14:02` |
-| Reported something else, such as `answered`, and still holds a wait | Its own state and summary, then `Still waiting on acme/app#7 to merge since 14:02 / ...` |
+| Reported something else, such as `answered`, and still holds a wait | Its own state and summary, then `Still waiting on acme/app#7 to merge since 14:02 / ...`, or for the check-back `Still waiting on Cloudfield's check-back at Dec 24, 14:02 / since 14:02` |
 | Waits on a source Cloudfield cannot read now | `status unknown since 14:20` in place of `checked` |
 
 Another member of the workspace reads the same line without the command's name:
 `Awake because a command is running in terminal build / waiting since 14:02 /
 ...`. A wait on a repository or session they may not see reads only as its kind,
-`Waiting on a pull request's checks / checked 1m ago`.
+`Waiting on a pull request's checks / checked 1m ago`. The check-back Cloudfield
+added reads to them as any other time, `Waiting until Dec 24, 14:02 / since
+14:02`.
 
 The tooltip has the exact times. The session's **Details** list every wait under
 **Waiting until** with **Since**, **Last checked** (the last try), **Last

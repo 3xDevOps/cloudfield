@@ -2791,7 +2791,7 @@ reads "Waiting for ...", which moves to the tooltip as "The agent reported:
 
 The held condition's line (`web/src/lib/held-wait.ts`) reads what the session waits
 on, since when, when it was last checked and its deadline: "Waiting on checks
-for acme/app@release since 14:02 / checked 1m ago / deadline 02:00". It is the pending
+for acme/app@release since 14:02 / checked 1m ago / deadline 18:02". It is the pending
 condition due first, with "(+2 more)" for the others. A terminal condition that
 keeps the session awake comes before it: "Awake because a command is running: make,
 since 14:02 / ...". A session that shows another state and still holds a
@@ -2804,12 +2804,13 @@ uses for every member: "Waiting on a pull request's checks since 14:02 / ...". A
 condition the reader may not see at all is not in `wait_conditions`; the line is then
 the server's *detail*, which names only the kind.
 
-The server publishes no event for a check that changed nothing. The check time shown
-is the newer of the condition's `last_checked_at` and `wait.verified_at`, which
-`run.status` moves; a wait that also names a time keeps that at its start. `useFreshWaits` (`web/src/store/fresh-waits.ts`) rereads the
-sessions no such event reaches in one `run.list` by id, once for each
-`next_check_at` that has passed by half a minute while the copy is over 2 minutes
-old, and never while the page is hidden.
+The check time shown is the condition's own `last_checked_at`, never
+`wait.verified_at`, which is the oldest read among all of the session's conditions.
+The server publishes no event for a check that changed nothing, so `useFreshWaits`
+(`web/src/store/fresh-waits.ts`) reads the sessions again whose `next_check_at` has
+passed by half a minute while the copy is over 2 minutes old: at most one request
+each half minute, for at most 100 sessions, each session at most every 2 minutes,
+and none while the page is hidden.
 
 `toneOf` picks the mark's colour, and the tooltip gives the exact time of the last
 read. Only the server's `needs-you` state lists a broken wait in Needs you;

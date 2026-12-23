@@ -175,7 +175,7 @@ evidence:
 
 The dashboard words the same evidence with what it waits on, since when and
 the deadline: "Waiting on checks for acme/app#7 since 14:02 / checked 2m ago /
-deadline 02:00", the same with "status unknown since 01:10" in place of the
+deadline 18:02", the same with "status unknown since 15:10" in place of the
 check, or "Wait fault: <condition>". [Session waits](watches.md#session-waits)
 lists the line for each kind of wait. A session that reported another state and
 still holds a wait shows its state and "Still waiting on ...".

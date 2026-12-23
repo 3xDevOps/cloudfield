@@ -2870,6 +2870,7 @@ What a report does depends on the session:
   ```mermaid
   flowchart LR
       set["Set: report waiting --until"] --> held["Held: checked on a schedule"]
+      set -->|"already happened"| now["Returned in the report"]
       held -->|"message or other report"| held
       held -->|"it happens"| fires["Fires"]
       held -->|"not in time"| late["Deadline"]
