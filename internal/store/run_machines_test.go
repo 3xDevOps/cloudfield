@@ -190,10 +190,10 @@ func TestOnlyASessionWithNoVMComesBackToTheServer(t *testing.T) {
 	t.Parallel()
 	db := openDurableDB(t, templateDBPath(t))
 	ctx := t.Context()
-	if err := joinHostRow(db, "host-a"); err != nil {
+	if err := joinHostRow(db, "host-b"); err != nil {
 		t.Fatal(err)
 	}
-	run := machineRun(t, db, "host-a")
+	run := machineRun(t, db, "host-b")
 	if err := db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
 		t.Fatal(err)
 	}
@@ -216,14 +216,14 @@ func TestOnlyASessionWithNoVMComesBackToTheServer(t *testing.T) {
 	if _, err = db.WorkerPlacement(ctx, run); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("WorkerPlacement = %v; want ErrNotFound", err)
 	}
-	made := machineRun(t, db, "host-a")
+	made := machineRun(t, db, "host-b")
 	if err = db.AssignRunToWorkers(ctx, made, workerNow); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.ReserveWorkerGeneration(ctx, made, 0, workerNow); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.PlaceRunOnWorker(ctx, made, 1, "host-a", workerNow); err != nil {
+	if err = db.PlaceRunOnWorker(ctx, made, 1, "host-b", workerNow); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.UnplaceRun(ctx, made, 1, "test", workerNow); err != nil {
