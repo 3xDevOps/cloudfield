@@ -84,6 +84,9 @@ func launch(args []string) (int, error) {
 	if err = checkVersion(exe); err != nil {
 		return 1, err
 	}
+	if err = prepare(context.Background(), exe); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+	}
 	sock := socketPath()
 	logPath := filepath.Join(filepath.Dir(sock), "app-server.log")
 	if err = os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
@@ -177,7 +180,7 @@ func awaitListen(sock string, exited <-chan error) error {
 		case <-time.After(50 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("did not listen on %s within %s", sock, listenWait)
+			return fmt.Errorf("did not listen on %s within %s; %s", sock, listenWait, ReadsSaved)
 		}
 	}
 }

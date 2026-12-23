@@ -222,6 +222,7 @@ func (s *Scheduler) sandboxGoneLocked(entry *supervised, why error) {
 	entry.asleepSince, entry.asleepSaved, entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = time.Time{}, false, false, false, false
 	entry.wakeErr, entry.wakeErrSince, entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt, entry.loadErr = nil, time.Time{}, 0, 0, time.Time{}, ""
 	entry.agentExec, entry.agentKeeper = nil, nil
+	entry.adapterHarness = ""
 	entry.exitObserved, entry.exitCode = false, 0
 	entry.waitStarted = false
 	entry.sleepGen++

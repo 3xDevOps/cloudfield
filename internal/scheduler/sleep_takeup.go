@@ -26,7 +26,9 @@ const (
 // takeUpHalted attaches this server to every open session whose VM the last
 // server left halted in memory, so their wakes only run the guest again, as
 // under the server that halted them. It runs behind recovery, the session
-// asleep latest first: that one is the likeliest to be woken soon.
+// asleep latest first: that one is the likeliest to be woken soon. A session
+// on a worker is left paused: it is taken up whenever its worker answers,
+// and runs again, and is reattached to, only at its own wake.
 func (s *Scheduler) takeUpHalted(ctx context.Context) {
 	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
 	if !ok {
@@ -35,7 +37,7 @@ func (s *Scheduler) takeUpHalted(ctx context.Context) {
 	s.mu.Lock()
 	var halted []*supervised
 	for _, e := range s.runs {
-		if e.asleepRunning && e.asleepHalted && !e.asleepHeld && s.heldLocked(e.runID) == nil {
+		if e.asleepRunning && e.asleepHalted && !e.asleepHeld && !e.asleepOnWorker && s.heldLocked(e.runID) == nil {
 			halted = append(halted, e)
 		}
 	}

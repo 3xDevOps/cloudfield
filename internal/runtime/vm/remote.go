@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,9 +36,10 @@ type Hosts interface {
 	Runs(ctx context.Context) ([]HostRun, error)
 	Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error)
 	List(ctx context.Context, host domain.HostID) (*hostpb.ListReply, error)
-	// DialGuest opens a stream to port of run's VM through its host's
-	// tunnel; a writer ends its half with CloseWrite.
-	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
+	// DialGuest opens a stream to port of the very VM at names through its
+	// host's tunnel, and never to one made of the session before or since;
+	// a writer ends its half with CloseWrite.
+	DialGuest(ctx context.Context, at HostRun, port uint32) (net.Conn, error)
 }
 
 // MovedHosts is a Hosts whose machines may make a session's VM again on
@@ -250,8 +252,15 @@ func closeGuest(v *remoteVM) {
 	v.helper, v.git = nil, nil
 }
 
+// dialer opens streams to port of v alone: once the session's VM is made
+// again, a client of v that dials again is refused.
 func (m *remote) dialer(v *remoteVM, port uint32) guest.Dialer {
-	return func(ctx context.Context) (net.Conn, error) { return m.hosts.DialGuest(ctx, v.run, port) }
+	return func(ctx context.Context) (net.Conn, error) {
+		m.mu.Lock()
+		at := HostRun{Run: v.run, Host: v.host, Generation: v.generation}
+		m.mu.Unlock()
+		return m.hosts.DialGuest(ctx, at, port)
+	}
 }
 
 // running is v's VM as its host lists it now, when it runs Main. A VM the
@@ -305,8 +314,28 @@ func (m *remote) guest(ctx context.Context, key string) (helper, *record, bool, 
 	if err != nil {
 		return nil, nil, true, err
 	}
-	return h, &record{Key: key, User: st.GetUser(), Env: st.GetEnv(), WorkingDir: st.GetWorkingDir(), Sudo: st.GetSudo()}, true, nil
+	return h, &record{Key: key, User: st.GetUser(), Env: withValues(st.GetEnv(), v.spec.GetEnv()), WorkingDir: st.GetWorkingDir(), Sudo: st.GetSudo(), remote: v}, true, nil
 }
+
+// withValues is listed with the value each variable had in sent, the
+// environment a create of this runtime sent. A machine lists a secret by
+// its name alone, and a VM known only from Hosts.Runs or from a move has no
+// create here, so its secrets keep their bare names.
+func withValues(listed, sent []string) []string {
+	env := slices.Clone(listed)
+	for i, name := range env {
+		if strings.Contains(name, "=") {
+			continue
+		}
+		if at := slices.IndexFunc(sent, func(pair string) bool { return strings.HasPrefix(pair, name+"=") }); at >= 0 {
+			env[i] = sent[at]
+		}
+	}
+	return env
+}
+
+// errReplaced is a call for a VM whose session has another one now.
+var errReplaced = errors.New("the session's VM was made again on another machine")
 
 func tunnelHelper(dial guest.Dialer) (helper, error) {
 	c, err := guest.NewClient(dial)

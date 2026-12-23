@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // The dashboard matches these reason prefixes (web/src/lib/needs-you.ts).
@@ -161,7 +162,9 @@ func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, r *acpR
 		}
 	}
 	// The turn's own end reports a usage limit and a refused sign-in.
-	if _, err := sess.Prompt(ctx, prompt, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) {
+	// A prompt lost with its worker ends nothing: the agent may have it, and
+	// the open that follows finds out.
+	if _, err := sess.Prompt(ctx, prompt, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) && !sess.WaitLost(ctx) {
 		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the task to the agent: " + err.Error()})
 	}
 }
@@ -205,7 +208,7 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 	cid := entry.containerID
 	d.s.mu.Unlock()
 	go func() {
-		// The signal is sent once: a frozen guest would never get it.
+		// A frozen guest cannot take the completion signal.
 		defer d.s.needGuest(cid)()
 		defer d.lockOp(entry.runID)()
 		// A move, a stop or a sleep takes this agent off the run before it
@@ -236,6 +239,16 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), acpStopGrace+10*time.Second)
 		defer cancel()
+		if workers, ok := d.s.cfg.Runtime.(interface {
+			WorkerSignal(runtime.ID, syscall.Signal) func(context.Context) error
+		}); ok {
+			if send := workers.WorkerSignal(cid, signal); send != nil {
+				if err := send(ctx); err != nil {
+					d.retryCompletion(entry, r, cid, send, err)
+				}
+				return
+			}
+		}
 		if err := d.s.cfg.Runtime.Signal(ctx, cid, signal); err != nil {
 			slog.Warn("scheduler: end the background run's container", "run", entry.runID, "signal", signal, "error", err)
 		}

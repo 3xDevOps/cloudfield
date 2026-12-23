@@ -782,8 +782,11 @@ func TestHostsRunsASessionThroughTheLifecycle(t *testing.T) {
 	if list, listErr := h.List(ctx, host); listErr != nil || len(list.GetVms()) != 0 {
 		t.Fatalf("List of no worker = %v, %v; want nothing", list, listErr)
 	}
-	if _, err = h.DialGuest(ctx, string(testRun), 7); !errors.Is(err, ErrState) {
-		t.Fatalf("DialGuest before a worker holds the sandbox: %v; want ErrState", err)
+	at := vm.HostRun{Run: string(testRun), Host: "worker-a", Generation: 1}
+	for _, before := range []vm.HostRun{at, {Run: at.Run, Host: noWorker, Generation: 1}, {Run: at.Run}} {
+		if _, err = h.DialGuest(ctx, before, 7); !errors.Is(err, ErrState) {
+			t.Fatalf("DialGuest of %+v before a worker holds the sandbox: %v; want ErrState", before, err)
+		}
 	}
 	for _, op := range []string{"admit", "create", "boot", "pause"} {
 		reply, callErr := h.Call(ctx, host, &hostpb.CallRequest{OpId: "op-" + op, RunId: string(testRun), Generation: 1, Op: op, Spec: &hostpb.HostSpec{}})
@@ -810,7 +813,12 @@ func TestHostsRunsASessionThroughTheLifecycle(t *testing.T) {
 		t.Fatalf("destroy = %v, %v; want refused", reply, err)
 	}
 	f.want(t, store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1})
-	if _, err = h.DialGuest(ctx, string(testRun), 7); err == nil || dialed != "worker-a run-0000000001 1 7" {
+	for _, other := range []vm.HostRun{{Run: at.Run, Host: "worker-b", Generation: 1}, {Run: at.Run, Host: "worker-a", Generation: 2}, {Run: at.Run, Host: "worker-a"}} {
+		if _, err = h.DialGuest(ctx, other, 7); !errors.Is(err, ErrState) || dialed != "" {
+			t.Fatalf("DialGuest of %+v = %v, and dialed %q; want ErrState and no stream", other, err, dialed)
+		}
+	}
+	if _, err = h.DialGuest(ctx, at, 7); err == nil || dialed != "worker-a run-0000000001 1 7" {
 		t.Fatalf("DialGuest dialed %q, %v; want worker-a, the run, generation 1, port 7", dialed, err)
 	}
 	if len(f.workers["worker-a"].calls) != 1 || f.workers["worker-a"].calls[0].GetSeq() != 4 {

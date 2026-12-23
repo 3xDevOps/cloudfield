@@ -55,7 +55,7 @@ type runTerminalSet struct {
 	Terminals   map[string]*runTerminal `json:"terminals"`
 	// deferred is set while terminals wait for the next load to take them
 	// up: the paused container, which takes no exec, has to resume first,
-	// or the context of their recovery ended before the container answered.
+	// or the container did not answer before a timeout or link failure.
 	deferred bool
 }
 
@@ -222,7 +222,7 @@ func (s *Scheduler) recoverRunTerminalLocked(ctx context.Context, run domain.Run
 		// A runtime cut short while it reads an exit record reports the
 		// execution not found, which proves nothing once ctx has ended.
 		switch {
-		case ctx.Err() != nil:
+		case ctx.Err() != nil || unproved(err) && s.onWorker(ctx, run):
 			set.deferred = true
 		case errors.Is(err, runtime.ErrNotFound):
 			terminalGone(terminal, err)

@@ -101,6 +101,11 @@ export function SuggestionList({ id, items, active, onPick }: {
 
 const footerCategories = ['mode', 'model', 'thought_level']
 
+/** Older ACP adapters identify model and mode by their conventional IDs alone. */
+export function optionCategory(option: ConfigOption): string | undefined {
+  return option.category || (option.id === 'model' || option.id === 'mode' ? option.id : undefined)
+}
+
 function choices(option: ConfigOption): ConfigValue[] {
   return (option.options ?? []).flatMap((entry) => ('group' in entry ? entry.options : [entry]))
 }
@@ -224,21 +229,22 @@ function OptionPill({ option, harness, effort, disabled, onSet }: OptionPillProp
     else if (!disabled) send(target, value)
   }
   // Keep the trigger focusable so Radix can return focus on close, not after the request.
-  const model = option.category === 'model'
+  const model = optionCategory(option) === 'model'
+  const mode = optionCategory(option) === 'mode'
   // A pill with a mark folds to it; its name stays in the tooltip.
-  const fold = model ? toolFold.model : option.category === 'mode' ? toolFold.mode : undefined
+  const fold = model ? toolFold.model : mode ? toolFold.mode : undefined
   const name = effort ? `${named(option)}, ${named(effort)}` : named(option)
   const trigger = (
     <Button
       variant="ghost"
       size="sm"
-      className={cn('h-7.5 min-w-0 shrink gap-1.5 px-2 coarse:px-2.75 aria-expanded:bg-hover aria-expanded:text-text', model ? cn('text-text', toolFold.modelGone) : option.category === 'mode' && toolFold.modeGone)}
+      className={cn('h-7.5 min-w-0 shrink gap-1.5 px-2 coarse:px-2.75 aria-expanded:bg-hover aria-expanded:text-text', model ? cn('text-text', toolFold.modelGone) : mode && toolFold.modeGone)}
       aria-disabled={(unavailable && !(open && busy)) || undefined}
       aria-busy={busy || undefined}
       aria-label={name}
       hint={name}
     >
-      {model ? <AgentGlyph agent={harness} colored className="size-3.5" /> : option.category === 'mode' && <Shield />}
+      {model ? <AgentGlyph agent={harness} colored className="size-3.5" /> : mode && <Shield />}
       <TextSwap
         className={cn(model ? 'max-w-[min(12rem,24cqw)]' : 'max-w-32', fold)}
         layerClassName="min-w-0 truncate"
@@ -250,7 +256,7 @@ function OptionPill({ option, harness, effort, disabled, onSet }: OptionPillProp
     </Button>
   )
 
-  if (option.category === 'model') {
+  if (model) {
     const item = (choice: ConfigValue, group?: { group: string; name: string }) => (
       <CommandItem
         key={`value:${choice.value}`}
@@ -350,13 +356,13 @@ export function OptionPills({ options, harness, disabled, onSet }: {
   disabled: boolean
   onSet: (option: ConfigOption, value: string) => Promise<boolean>
 }) {
-  const shown = footerCategories.flatMap((category) => options.filter((option) => option.category === category && option.type === 'select'))
-  const model = shown.find((option) => option.category === 'model')
+  const shown = footerCategories.flatMap((category) => options.filter((option) => optionCategory(option) === category && option.type === 'select'))
+  const model = shown.find((option) => optionCategory(option) === 'model')
   const effort = model && shown.find((option) => option.category === 'thought_level')
   return (
     <>
       {shown.filter((option) => option !== effort).map((option) => (
-        <OptionPill key={option.id} option={option} harness={harness} effort={option === model ? effort : undefined} disabled={disabled} onSet={onSet} />
+        <OptionPill key={`${harness}:${option.id}`} option={option} harness={harness} effort={option === model ? effort : undefined} disabled={disabled} onSet={onSet} />
       ))}
     </>
   )

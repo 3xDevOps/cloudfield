@@ -150,6 +150,24 @@ func (s *Scheduler) agentStarted(entry *supervised) {
 	s.mu.Unlock()
 }
 
+// terminalUnreadLocked says why a read of this Standard terminal would be
+// unsafe or stale. The caller holds s.mu.
+func (s *Scheduler) terminalUnreadLocked(entry *supervised) string {
+	switch {
+	case s.runs[entry.runID] != entry || entry.containerID == "" || entry.status.Terminal() || entry.destroyPending || entry.exitObserved:
+		return "the session has no live sandbox"
+	case entry.launchMode != domain.LaunchTUI || entry.spare != nil:
+		return "the session is not Standard"
+	case entry.switching != "":
+		return "the session is switching mode"
+	case entry.moving || entry.finalizing:
+		return "the session is moving account or ending"
+	case entry.paused || entry.sleeping || !entry.asleepSince.IsZero():
+		return "the session is paused or asleep"
+	}
+	return ""
+}
+
 // syncTerminal brings the record of a Standard session in step with what
 // its terminal runs, as the supervisor's state file says now, and reports
 // whether that is the agent's command. A shell sets "agent not running"
@@ -162,19 +180,7 @@ func (s *Scheduler) agentStarted(entry *supervised) {
 func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, error) {
 	s.mu.Lock()
 	cid, recorded, agent := entry.containerID, entry.conversationErr, entry.harness
-	var unread string
-	switch {
-	case s.runs[entry.runID] != entry || cid == "" || entry.status.Terminal() || entry.destroyPending || entry.exitObserved:
-		unread = "the session has no live sandbox"
-	case entry.launchMode != domain.LaunchTUI || entry.spare != nil:
-		unread = "the session is not Standard"
-	case entry.switching != "":
-		unread = "the session is switching mode"
-	case entry.moving || entry.finalizing:
-		unread = "the session is moving account or ending"
-	case entry.paused || entry.sleeping || !entry.asleepSince.IsZero():
-		unread = "the session is paused or asleep"
-	}
+	unread := s.terminalUnreadLocked(entry)
 	s.mu.Unlock()
 	if unread != "" {
 		return false, fmt.Errorf("the agent's terminal is not read: %s", unread)
@@ -298,6 +304,22 @@ func (s *Scheduler) agentNotRunning(run domain.RunID) bool {
 // runs a shell. The caller must hold s.mu.
 func (e *supervised) shellLocked() bool {
 	return e.launchMode == domain.LaunchTUI && e.conversationErr != ""
+}
+
+// TerminalProgram is a display hint for a viewer of a Standard session. A
+// program in the login shell's foreground is never the supervised agent.
+// Don't wake a sandbox or change delivery, status or resume eligibility.
+func (s *Scheduler) TerminalProgram(ctx context.Context, run domain.RunID) bool {
+	s.mu.Lock()
+	entry := s.runs[run]
+	if entry == nil || !entry.shellLocked() || s.terminalUnreadLocked(entry) != "" {
+		s.mu.Unlock()
+		return false
+	}
+	cid := entry.containerID
+	s.mu.Unlock()
+	job, err := s.terminalJob(ctx, cid)
+	return err == nil && job != ""
 }
 
 // takesTyped reports whether entry's terminal may take typed input now. For

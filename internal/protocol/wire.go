@@ -1264,9 +1264,11 @@ type AttachRequest struct {
 	Screen bool `json:"screen,omitempty"`
 	// Interactive enables NDJSON input/control frames on a framed attach.
 	Interactive bool `json:"interactive,omitempty"`
-	Cols        uint `json:"cols,omitempty"`
-	Rows        uint `json:"rows,omitempty"`
-	Framed      bool `json:"framed,omitempty"`
+	// WatchForeground opts an interactive viewer into foreground frames.
+	WatchForeground bool `json:"watch_foreground,omitempty"`
+	Cols            uint `json:"cols,omitempty"`
+	Rows            uint `json:"rows,omitempty"`
+	Framed          bool `json:"framed,omitempty"`
 	// Shell requires write.
 	Shell       string `json:"shell,omitempty"`
 	Incarnation string `json:"incarnation,omitempty"`
@@ -1479,6 +1481,7 @@ type AgentInfo struct {
 	Enhanced               string `json:"enhanced"`
 	EnhancedInstalled      bool   `json:"enhanced_installed"`
 	Switchable             bool   `json:"switchable"`
+	RequiresNewVM          bool   `json:"requires_new_vm,omitempty"`
 	Unwindable             bool   `json:"unwindable,omitempty"`
 	SideQuestions          bool   `json:"side_questions,omitempty"`
 	StandardSideQuestions  bool   `json:"standard_side_questions,omitempty"`
