@@ -521,6 +521,9 @@ type Scheduler struct {
 	// pending holds runs whose row exists but whose provisioning has not reached
 	// runs yet; Delete waits on it and Kill records its request for the handoff.
 	pending map[domain.RunID]*pendingRun
+	// A worker may answer after RecoveryReady. Until then the previous
+	// agent might still own messages queued before the restart.
+	workerRecovering map[domain.RunID]bool
 	// launchRows is held for reading from a launch's row write until the
 	// run is in pending, and for writing while recovery lists active runs,
 	// so recovery never lists a launch's row that pending does not name.

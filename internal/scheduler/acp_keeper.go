@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -328,11 +329,13 @@ func (s *Scheduler) Reattached(run domain.RunID) (delivered []string, state coll
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch entry := s.runs[run]; {
+	case entry != nil && entry.keeperAdopted:
+		return entry.keeperDelivered, collab.Adopted
+	case s.workerRecovering[run]:
+		return nil, collab.Undecided
 	case entry == nil:
 		return nil, collab.Restored
-	case entry.keeperAdopted:
-		return entry.keeperDelivered, collab.Adopted
-	case (entry.paused || entry.resuming || entry.waking != nil) && entry.agentKeeper != nil:
+	case (entry.paused || entry.resuming || entry.waking != nil || entry.workerReopening) && entry.agentKeeper != nil:
 		return nil, collab.Undecided
 	}
 	return nil, collab.Restored
@@ -403,7 +406,7 @@ func (s *Scheduler) lostWorker(run domain.RunID, r *acpRun) bool {
 // unproved reports whether err, from RecoverExec, leaves open that the
 // command still runs, as a worker out of reach does.
 func unproved(err error) bool {
-	return errors.Is(err, runtime.ErrExecUnavailable) && !errors.Is(err, runtime.ErrNotFound)
+	return errors.Is(err, runtime.ErrExecUnavailable) && !errors.Is(err, runtime.ErrNotFound) && !errors.Is(err, devexec.ErrNoSupervisor)
 }
 
 // onWorker reports whether run's sandbox is a worker's, whose silence says
