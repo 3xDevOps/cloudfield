@@ -8,7 +8,7 @@ import { useMentionable } from '@/components/mentions/use-mentionable'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
-import { addMention, completeTyped, moveMentions, peopleAt, sentMessage, type DraftMention } from '@/lib/mentions'
+import { addMention, completeAtEnd, completeTyped, moveMentions, peopleAt, sentMessage, type DraftMention } from '@/lib/mentions'
 import type { Member } from '@/lib/types'
 import type { RunRoom } from '@/routes/run/room'
 import { useStore } from '@/store'
@@ -28,10 +28,11 @@ export function NoteComposer({ run, room, focus, onFocused }: { run: RunRecord; 
   /** The "@" whose list Escape closed. */
   const [closed, setClosed] = useState<number>()
   /** The box as the input method's composition under way found it: its text is one edit, made when it ends. */
-  const composed = useRef<NoteDraft & { closed: number | undefined }>(undefined)
+  const composed = useRef<NoteDraft & { dismissed: boolean }>(undefined)
   const typed = caret === undefined ? null : peopleAt(body, caret, people, mentions)
-  if (closed !== undefined && caret !== undefined && typed?.start !== closed) setClosed(undefined)
-  const listed = typed && typed.start !== closed ? typed.people : []
+  if (closed !== undefined && body[closed] !== '@') setClosed(undefined)
+  const dismissed = typed !== null && typed.start === closed
+  const listed = typed && !dismissed ? typed.people : []
   const open = listed.length > 0
 
   const write = (next: { body: string; mentions: DraftMention[]; caret: number }) => {
@@ -43,13 +44,20 @@ export function NoteComposer({ run, room, focus, onFocused }: { run: RunRecord; 
     input.current?.setSelectionRange(next.caret, next.caret)
   }
   const pick = (person: Member) => write(addMention(body, typed!.start, caret!, person.id, person.display_name, mentions))
+  /** Whether the words also begin the name of a teammate who cannot open this session, and so may be meant. */
+  const taken = (words: string) => {
+    const { members, info } = useStore.getState()
+    return Object.values(members).some((member) => member.id !== info?.member.id && !people.includes(member) && `${member.display_name} `.toLowerCase().startsWith(`${words} `.toLowerCase()))
+  }
   const change = ({ value, selectionStart: at }: HTMLTextAreaElement, composing: boolean) => {
     if (!composing) {
-      const from = composed.current ?? { body, mentions, closed }
+      const from = composed.current ?? { body, mentions, dismissed }
       composed.current = undefined
-      const complete = from.closed === undefined && completeTyped(from.body, value, at, people, from.mentions)
+      const complete = !from.dismissed && completeTyped(from.body, value, at, people, from.mentions, taken)
       if (complete) return write(complete)
     }
+    const shift = value.length - body.length
+    if (closed !== undefined && at - shift <= closed) setClosed(closed + shift)
     useStore.getState().setNoteDraft(run.id, value, moveMentions(body, value, mentions, at))
     setCaret(at)
   }
@@ -79,7 +87,11 @@ export function NoteComposer({ run, room, focus, onFocused }: { run: RunRecord; 
       className="flex scroll-my-3 items-end gap-2"
       onSubmit={(event) => {
         event.preventDefault()
-        const sent = sentMessage(body, mentions)
+        const last = peopleAt(body, body.length, people, mentions)
+        const ended = last?.start !== closed && completeAtEnd(body, people, mentions, taken)
+        // The box is emptied of the note that is sent, so it holds that one first.
+        if (ended) useStore.getState().setNoteDraft(run.id, ended.body, ended.mentions)
+        const sent = ended ? sentMessage(ended.body, ended.mentions) : sentMessage(body, mentions)
         if (sent.body) void room.note(sent.body, sent.mentions)
       }}
     >
@@ -103,7 +115,7 @@ export function NoteComposer({ run, room, focus, onFocused }: { run: RunRecord; 
             onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
             onChange={(event) => change(event.target, (event.nativeEvent as InputEvent).isComposing)}
             onCompositionStart={() => {
-              composed.current = { body, mentions, closed }
+              composed.current = { body, mentions, dismissed }
             }}
             onCompositionEnd={(event) => change(event.currentTarget, false)}
             onKeyDown={(event) => {

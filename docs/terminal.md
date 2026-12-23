@@ -325,9 +325,10 @@ Notes are for people only: the agent never sees them. Write one under
 the same page of notes.
 
 To bring a teammate to a note, type `@` in it and pick them with **Enter**,
-**Tab** or a click. Or type on: `@bob can you check` mentions Bob Tran when only
-his name starts with "bob", or the person whose whole name that is. Type
-accents as the name has them. The list holds everyone else who can open the
+**Tab** or a click. Or type the name and go on, or add the note: `@bob can you
+check` mentions Bob Tran when no other teammate's name starts with "bob". Among
+those who can open the session, a whole name goes first. Type accents as the
+name has them. The list holds everyone else who can open the
 session. A picked name takes its owner's color. Edit the name, or close the
 list with **Escape**, and it is plain text that tells nobody.
 

@@ -7615,7 +7615,9 @@ folded. Sections (`details.tsx`), in order:
   the text stops doing so (`completeTyped`): its whole words become the person
   whose whole name they are, else the one person whose name starts with them,
   and the text after them stays as typed, so "@bob can" reads "@Bob Tran can".
-  Words two people share stay text. An input method's composition counts as one
+  Adding the note ends a name too (`completeAtEnd`). Words two people share stay
+  text, and so do words that also start the name of a teammate who cannot open
+  the session, a handle ("@bob-tran") and a path ("@sam/ui"). An input method's composition counts as one
   edit, made when it ends. A pick reads `@Name`, tinted (`MentionTint`),
   and `src/lib/mentions.ts` moves its range with every edit and drops it once
   the name itself is edited. The draft keeps the ranges beside its text, also

@@ -1,4 +1,4 @@
-import { addMention, completeTyped, type DraftMention, draftOf, moveMentions, peopleAt, sentMessage } from '@/lib/mentions'
+import { addMention, completeAtEnd, completeTyped, type DraftMention, draftOf, moveMentions, peopleAt, sentMessage } from '@/lib/mentions'
 import type { Member } from '@/lib/types'
 
 const person = (id: string, display_name: string): Member => ({ id, display_name, color: '#000', role: 'collaborator' })
@@ -200,6 +200,7 @@ describe('completeTyped', () => {
     ['@mary ann c', '@Mary Ann Smith c'],
     ['@mary ann can you check', '@Mary Ann Smith can you check'],
     ['(@bob) and @mary, look', '(@Bob Tran) and @Mary Ann Smith, look'],
+    ['@bob - can', '@Bob Tran - can'],
   ])('completes "%s" as it is typed, and keeps the words after it', (typed, shown) => {
     const { body, mentions, caret } = type(typed, [bob, mary])
     expect([body, caret]).toEqual([shown, shown.length])
@@ -212,6 +213,8 @@ describe('completeTyped', () => {
     ['a word nobody has', '@src can', [bob]],
     ['a later word of a name', '@tran can', [bob]],
     ['an address', '@bob@example.test can', [bob]],
+    ['a handle', '@bob-tran look', [bob]],
+    ['a path', '@sam/ui is broken', [sam]],
     ['two people who share the words', '@bob can', [bob, person('b9', 'Bob Lee')]],
     ['two who share them once the list holds one', '@bob ta', [bob, person('b9', 'Bob Lee')]],
     ['two people of one name', '@bob tran can', [bob, person('b9', 'Bob Tran')]],
@@ -267,5 +270,33 @@ describe('completeTyped', () => {
       const sentence = Array.from({ length: 1 + next(8) }, () => parts[next(parts.length)]).join('')
       expect(type(sentence, [bob, mary, sam, samLee], picked)).toEqual({ body: picked.body + sentence, mentions: picked.mentions, caret: picked.body.length + sentence.length })
     }
+  })
+})
+
+describe('completeAtEnd', () => {
+  it.each([
+    ['can you check @bob', 'can you check @Bob Tran', 'b1'],
+    ['@Bob Tran', '@Bob Tran', 'b1'],
+    ['cc @sam', 'cc @Sam', 'm4'],
+    ['cc @sam ', 'cc @Sam ', 'm4'],
+  ])('ends the name "%s" ends in', (body, shown, member) => {
+    const done = completeAtEnd(body, [bob, samLee, sam], [])!
+    expect([done.body, done.caret]).toEqual([shown, shown.length])
+    expect(done.mentions.map(({ member_id, start, length }) => [member_id, start + length])).toEqual([[member, shown.trimEnd().length]])
+  })
+
+  it.each([
+    ['part of a name', '@bo', [bob]],
+    ['a word nobody has', '@src', [bob]],
+    ['two people who share the words', '@bob', [bob, person('b9', 'Bob Lee')]],
+    ['no name', 'done', [bob]],
+  ])('leaves %s as text', (_, body, people) => {
+    expect(completeAtEnd(body, people, [])).toBeUndefined()
+  })
+
+  it('leaves a picked person, and words that name something else', () => {
+    const { body, mentions } = draft('[Sam]', 'm4')
+    expect(completeAtEnd(body, [sam, samLee], mentions)).toBeUndefined()
+    expect(completeAtEnd('@bob', [bob], [], () => true)).toBeUndefined()
   })
 })

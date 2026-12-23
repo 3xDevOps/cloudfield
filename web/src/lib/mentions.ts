@@ -107,8 +107,8 @@ export function peopleAt(text: string, caret: number, people: Member[], mentions
   return matches.length === 0 && /\s/.test(query) ? null : { start, query, people: matches }
 }
 
-/** What a word goes on with; an "@" would make it an address. */
-const wordGoesOn = /^[\p{L}\p{N}\p{M}_@]/u
+/** What a word goes on with; an "@" would make it an address, a "-" or "/" a handle or a path. */
+const wordGoesOn = /^[\p{L}\p{N}\p{M}_@/-]/u
 
 /**
  * The draft once a name typed out by hand has ended, else undefined. The "@word" is left open while it still begins
@@ -146,4 +146,10 @@ export function completeTyped(before: string, after: string, caret: number, peop
   const body = `${after.slice(0, mention.start)}@${person.display_name}${after.slice(mention.start + 1 + words.length)}`
   const others = moveMentions(after, body, moveMentions(before, after, mentions, caret), end)
   return { body, mentions: [...others, mention].sort((a, b) => a.start - b.start), caret: caret + body.length - after.length }
+}
+
+/** `completeTyped` for a draft that is sent: that ends the name its text ends in. */
+export function completeAtEnd(body: string, people: Member[], mentions: DraftMention[], taken?: (words: string) => boolean): ReturnType<typeof completeTyped> {
+  const done = completeTyped(body, `${body}\n`, body.length + 1, people, mentions, taken)
+  return done && { ...done, body: done.body.slice(0, -1), caret: done.caret - 1 }
 }
