@@ -5061,7 +5061,21 @@ BEGIN
 	SELECT RAISE(ABORT, 'a session on workers holds that machine name');
 END;
 `,
-	// v216: runs.timer_fired is 1 once a time the session waited on came, until
+	// v216: the members a room message mentions (store/mentions.go). start
+	// and length count UTF-16 code units of its body. seen_at, in
+	// nanoseconds, is when the member saw it.
+	`
+CREATE TABLE room_mentions (
+	message_id TEXT NOT NULL REFERENCES room_messages(id) ON DELETE CASCADE,
+	member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	start      INTEGER NOT NULL CHECK (start >= 0),
+	length     INTEGER NOT NULL CHECK (length > 0),
+	seen_at    INTEGER,
+	PRIMARY KEY (message_id, start)
+);
+CREATE INDEX idx_room_mentions_unseen ON room_mentions(member_id) WHERE seen_at IS NULL;
+`,
+	// v217: runs.timer_fired is 1 once a time the session waited on came, until
 	// a report or a person's prompt answers it, and runs.timer_resets how
 	// many reports in a row answered one by only setting another. A state
 	// report's timer is 'only' when it waits on nothing but times, 'early'

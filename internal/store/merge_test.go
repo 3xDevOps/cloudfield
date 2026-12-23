@@ -118,6 +118,7 @@ var memberRefs = map[string]bool{
 	"room_messages.actor_id":                   false,
 	"room_messages.decided_by":                 false,
 	"room_messages.resolved_by":                false,
+	"room_mentions.member_id":                  true,
 	"run_account_segments.account_member_id":   false,
 	"run_cost_deletions.member_id":             false,
 	"run_launch_receipts.member_id":            true,
@@ -382,9 +383,11 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 		INSERT INTO run_costs (run_id, workspace_id, member_id, recorded_at) VALUES (?4, ?5, ?2, 1);
 		INSERT INTO run_cost_deletions (workspace_id, member_id, runs) VALUES (?5, ?2, 2), (?5, ?3, 3);
 		INSERT INTO room_messages (id, workspace_id, run_id, actor_id, actor_display_name, kind, body, idempotency_key, state, created_at, updated_at)
-			VALUES ('rm-a', ?5, ?1, ?3, 'Ada', 'comment', 'x', 'k1', 'sent', 1, 1), ('rm-b', ?5, ?1, ?2, 'Ada', 'comment', 'y', 'k1', 'sent', 1, 1);
+			VALUES ('rm-a', ?5, ?1, ?3, 'Ada', 'comment', 'x', 'k1', 'sent', 1, 1), ('rm-b', ?5, ?1, ?2, 'Ada', 'comment', 'y', 'k1', 'sent', 1, 1),
+				('rm-c', ?5, ?1, ?6, 'Cy', 'comment', 'Ada and Bo', 'k1', 'sent', 1, 1);
+		INSERT INTO room_mentions (message_id, member_id, start, length) VALUES ('rm-c', ?3, 0, 3), ('rm-c', ?2, 8, 2);
 		INSERT INTO events (id, ts, workspace_id, run_id, actor_id, type, payload) VALUES ('ev1', 1, ?5, ?4, ?2, 'run.status', '{}');
-	`, runC.ID, b.ID, a.ID, runB.ID, w.ID)
+	`, runC.ID, b.ID, a.ID, runB.ID, w.ID, c.ID)
 
 	if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
@@ -488,6 +491,10 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	}
 	if got, gerr := db.GetWatch(ctx, watchB.ID); gerr != nil || got.MemberID != a.ID || got.Version == watchB.Version {
 		t.Fatalf("absorbed member's watch = %+v, %v; want it moved with a new version", got, gerr)
+	}
+	if m, gerr := db.ListUnseenMentions(ctx, a.ID, []domain.RunID{runC.ID}, 10); gerr != nil || len(m) != 1 || m[0].ID != "rm-c" ||
+		!slices.Equal(m[0].Mentions, []RoomMention{{MemberID: a.ID, Length: 3}, {MemberID: a.ID, Start: 8, Length: 2}}) {
+		t.Fatalf("survivor's unseen mentions = %+v, %v; want Cy's message, naming them for the absorbed member too", m, gerr)
 	}
 	if r, gerr := db.GetRun(ctx, runB.ID); gerr != nil || r.MemberID != a.ID {
 		t.Fatalf("absorbed member's run = %+v, %v", r, gerr)

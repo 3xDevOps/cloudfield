@@ -14,19 +14,21 @@ const pageIDs: Record<string, string> = {
   review: 'runId',
 }
 
-const keys = ['run', 'view', 'main', 'agent', 'repo', 'page', 'id', 'watch', 'entry', 'tab', 'request', 'assistant', 'card']
+const keys = ['run', 'view', 'main', 'agent', 'repo', 'page', 'id', 'watch', 'entry', 'tab', 'request', 'assistant', 'card', 'message', 'kind']
 
 const boardRoute: Route = { name: 'board', params: {} }
 
 export function routeQuery(route: Route): URLSearchParams {
   const query = new URLSearchParams()
-  const { runId, view, main, agent, repo } = route.params
+  const { runId, view, main, agent, repo, message, kind } = route.params
   if (route.name === 'run' && runId) {
     query.set('run', runId)
     if (view) query.set('view', view)
     if (view && main) query.set('main', main)
     if (agent) query.set('agent', agent)
     if (repo && (view === 'changes' || (view && main === 'changes'))) query.set('repo', repo)
+    if (message) query.set('message', message)
+    if (message && kind) query.set('kind', kind)
     return query
   }
   // A phone's empty address opens Needs you, so its board needs a name.
@@ -51,7 +53,9 @@ export function routeFromQuery(query: URLSearchParams): Route {
     const agent = query.get('agent')
     const main = route.params.view ? query.get('main') ?? undefined : undefined
     const repo = route.params.view === 'changes' || main === 'changes' ? query.get('repo') : null
-    return { ...route, params: { ...route.params, ...(isRunView(main) && { main }), ...(agent && { agent }), ...(repo && { repo }) } }
+    const message = query.get('message')
+    const kind = message ? query.get('kind') : null
+    return { ...route, params: { ...route.params, ...(isRunView(main) && { main }), ...(agent && { agent }), ...(repo && { repo }), ...(message && { message }), ...(kind && { kind }) } }
   }
   const page = query.get('page')
   if (!page) return boardRoute
@@ -179,7 +183,8 @@ function clearHandedFragment() {
  * ask for: back must not return to the address that was redirected away from.
  */
 export function redirectRoute(store: { setState: (state: { route: Route }) => void }, route: Route) {
-  window.history.replaceState(window.history.state, '', hrefFor(window.location.href, route))
+  // With Next's own mark in the state its router ignores the call, and writes back an address it is still rendering.
+  window.history.replaceState({ ...window.history.state, __NA: undefined }, '', hrefFor(window.location.href, route))
   store.setState({ route })
 }
 

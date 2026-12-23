@@ -517,7 +517,7 @@ export async function applyEvent(
   // No workspace.created event exists; without this a new workspace's runs
   // would be stored but rendered nowhere. Device events carry the server
   // scope, which names no workspace.
-  if (ev.type !== 'workspace.deleted' && ev.type !== 'member.device' && ev.type !== 'member.merged' && ev.type !== 'member.access' && ev.workspace_id && !store.getState().workspaces[ev.workspace_id]) {
+  if (ev.type !== 'workspace.deleted' && ev.type !== 'member.device' && ev.type !== 'member.merged' && ev.type !== 'member.access' && ev.type !== 'room.mention' && ev.workspace_id && !store.getState().workspaces[ev.workspace_id]) {
     await client
       .workspaceListFull()
       .then(store.getState().setWorkspaces)
@@ -571,6 +571,8 @@ export async function applyEvent(
       store.getState().removeRun(ev.run_id)
       // Deleting a session deletes every pack that names it.
       store.getState().noteReachChange()
+      // Its mentions leave Needs you with it, and no room.mention says so.
+      if (store.getState().mentionCount > 0) store.getState().noteMentionEvent()
       if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       break
     }
@@ -705,6 +707,8 @@ export async function applyEvent(
       if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       else if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunArchived(ev.run_id, p.archived_at)
+      // Back from the archive, a session brings its mentions along.
+      if (store.getState().mentionCount > 0 || !p.archived_at) store.getState().noteMentionEvent()
       break
     }
     case 'run.diff': {
@@ -884,6 +888,10 @@ export async function applyEvent(
     case 'assistant.cards':
       // Needs you reads the viewer's Assistant cards on the server too.
       store.getState().noteCardEvent()
+      break
+    case 'room.mention':
+      // And the messages that mention them.
+      store.getState().noteMentionEvent()
       break
     case 'run.side_question':
       // Nor does a side question's: an open panel reads its list again.

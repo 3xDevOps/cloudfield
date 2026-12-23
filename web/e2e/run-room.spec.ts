@@ -167,7 +167,7 @@ test('two members share notes, moderated messages, and explicit control transfer
     // the room event makes the other browser refetch it.
     const bobDetails = bobPage.getByRole('complementary', { name: 'Session details' })
     const aliceNotes = aliceDetails.getByRole('region', { name: 'Notes' })
-    const noteBox = aliceDetails.getByRole('textbox', { name: 'Add a note' })
+    const noteBox = aliceDetails.getByRole('combobox', { name: 'Add a note' })
     await noteBox.fill(comment)
     await aliceDetails.getByRole('button', { name: 'Add note', exact: true }).click()
     await expect(noteBox).toHaveValue('')
