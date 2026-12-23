@@ -706,3 +706,32 @@ func TestAVMElsewhereHasNoMemoryEventsHere(t *testing.T) {
 		t.Fatalf("MemoryEvents = %v, %v; want the runtime's own answer that there is none", own, err)
 	}
 }
+
+// A session that sleeps on its machine is ready to have its work committed:
+// its guest is up. One whose VM does not run, or that its machine holds, is
+// not.
+func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
+	hosts := newStagerHosts()
+	r := stagedRuntime(t, hosts)
+	id, err := r.Create(t.Context(), stagedSessionSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		state *hostpb.VMState
+		ready bool
+	}{
+		"asleep":  {&hostpb.VMState{UnitActive: true, Booted: true, Paused: true}, true},
+		"exited":  {&hostpb.VMState{UnitActive: true, Booted: true, Exited: true}, false},
+		"off":     {&hostpb.VMState{Booted: true}, false},
+		"on hold": {&hostpb.VMState{UnitActive: true, Booted: true, Paused: true, Holds: []string{"memory"}}, false},
+	} {
+		c.state.RunId, c.state.Generation = "run-a", 3
+		hosts.mu.Lock()
+		hosts.vms["run-a"] = c.state
+		hosts.mu.Unlock()
+		if err = r.BootForCapture(t.Context(), id); (err == nil) != c.ready {
+			t.Errorf("%s: BootForCapture = %v; want ready %v", name, err, c.ready)
+		}
+	}
+}
