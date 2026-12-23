@@ -192,6 +192,9 @@ type Config struct {
 	// makes no session on a joined machine.
 	HostFleet    func(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn)
 	HostFleetOff string
+	// MachineSettingsMissing names the settings this server started without
+	// that a session on a joined machine needs: protocol.MachinesOff.
+	MachineSettingsMissing []string
 	// WorkerAdmit admits the connection of a certified worker, which has
 	// no host record: p is the key the connection proved and what the
 	// worker claims. It returns this controller's team certificate once it

@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"sync"
 	"syscall"
@@ -42,6 +43,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
+	"github.com/3xDevOps/cloudfield/internal/localfleet"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
@@ -358,7 +360,7 @@ type Server struct {
 	// is the connector handler the edge serves, which it asks for holds.
 	lifecycle *lifecycle
 	connector sleepHolder
-	// workers is nil without Config.Workers and where joinedOff says why.
+	// workers is nil without Config.Workers and where joinedMissing says why.
 	workers workerLinks
 	// issuer is the fleet service of the machines joined to this server,
 	// nil where workers is not theirs.
@@ -516,7 +518,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		stateObjects.Ledger = ledger
 		statePoints = s.db
 	}
-	off := joinedOff(cfg)
+	missing := joinedMissing(cfg)
+	off := protocol.MachinesOff(missing, selfupdate.ServerCommand())
 	if cfg.Workers == nil && cfg.Runtime == nil && goruntime.GOOS == "linux" {
 		joined, hostsErr := s.db.ListHosts(ctx)
 		if hostsErr != nil {
@@ -753,6 +756,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 		openUsage = nil
 	}
+	var machines scheduler.Machines
+	if s.issuer != nil {
+		machines = joinedPicker{s.issuer}
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
 		AwakeChanged:   changed,
 		AwakeAtStart:   openUsage,
@@ -767,6 +774,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		WaitConditions: waitConditions,
 		Egress:         egressProxy,
 		WorkerSessions: s.workers,
+		Machines:       machines,
 		EventSeq:       s.log.LastSeq,
 		Git:            lazyGit{s.git},
 		PTY:            s.pty,
@@ -903,7 +911,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.issuer != nil {
 		sshCfg.HostFleet = s.serveFleet
 	} else {
-		sshCfg.HostFleetOff = off
+		sshCfg.HostFleetOff, sshCfg.MachineSettingsMissing = off, missing
 	}
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
