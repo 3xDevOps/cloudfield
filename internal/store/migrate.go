@@ -5097,7 +5097,8 @@ ALTER TABLE host_workspaces ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK 
 ALTER TABLE state_points ADD COLUMN kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1));
 `,
 	// v219: the move of a session to this server from a joined machine that
-	// was removed (store/run_transfers.go). changed_at is nanoseconds.
+	// was removed (store/run_transfers.go). changed_at is nanoseconds. And the
+	// agent's conversation as each checkout was parked, NULL where unknown.
 	`
 CREATE TABLE run_transfers (
 	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
@@ -5108,6 +5109,7 @@ CREATE TABLE run_transfers (
 	stage      TEXT NOT NULL CHECK (stage IN ('leaving', 'publishing', 'restoring', 'done')),
 	changed_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+ALTER TABLE parked_checkouts ADD COLUMN conversation TEXT;
 `,
 }
 

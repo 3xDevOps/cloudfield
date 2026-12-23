@@ -95,6 +95,17 @@ func (d *DB) SetRunTransferStage(ctx context.Context, run domain.RunID, from, to
 	})
 }
 
+// ParkConversation is the agent's conversation run had when the image of
+// manifest was parked, and false where that is not known.
+func (d *DB) ParkConversation(ctx context.Context, run domain.RunID, manifest artifact.Digest) (string, bool, error) {
+	var conversation sql.NullString
+	err := d.db.QueryRowContext(ctx, `SELECT conversation FROM parked_checkouts WHERE run_id = ? AND checkout = ? AND manifest = ?`, run, run, manifest[:]).Scan(&conversation)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, fmt.Errorf("store: read the conversation of a parked checkout of session %s: %w", run, err)
+	}
+	return conversation.String, conversation.Valid, nil
+}
+
 // KeepOnlyStatePoint drops run's recovery points but for the one of
 // manifest, and all of them for the zero digest: the others are of a state
 // the session does not go on from.

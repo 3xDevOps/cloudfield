@@ -219,6 +219,9 @@ type Config struct {
 	// MachineReached is whether the link a joined machine's sessions are
 	// served on is open. Without it such a link is as the machine's own.
 	MachineReached func(ctx context.Context, host domain.HostID) bool
+	// RunLeaving is whether a session was leaving a removed machine as its
+	// move was cut short: it is resumed as run.start_elsewhere resumes it.
+	RunLeaving func(ctx context.Context, run domain.RunID) (bool, error)
 	// LastSave is when the work of a session on a joined machine was last
 	// kept on this server, nil before the first time, and why the newest
 	// save failed, if it did. Nil is a server that has no such session.

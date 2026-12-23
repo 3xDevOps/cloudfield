@@ -31,8 +31,8 @@ func (d *DB) ParkCheckout(ctx context.Context, objects *artifact.Folder, candida
 		if syncErr := requireDurableWriter(ctx, tx); syncErr != nil {
 			return syncErr
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO parked_checkouts(run_id, checkout, manifest, park)
-			SELECT id, ?, ?, ? FROM visible_runs WHERE id = ? AND vm_generation = ?
+		result, err := tx.ExecContext(ctx, `INSERT INTO parked_checkouts(run_id, checkout, manifest, park, conversation)
+			SELECT id, ?, ?, ?, harness_session_id FROM visible_runs WHERE id = ? AND vm_generation = ?
 			ON CONFLICT(run_id, checkout, manifest) DO UPDATE SET park = excluded.park
 			WHERE parked_checkouts.park = excluded.park`,
 			p.Checkout, p.Manifest[:], raw, p.Run, p.Generation)

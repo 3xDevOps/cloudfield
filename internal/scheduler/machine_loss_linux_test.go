@@ -214,7 +214,7 @@ func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 		t.Fatalf("a move that is over = %v, its owner here kept %v", err, owned())
 	}
 	for range 2 {
-		if err = s.restoreMoved(t.Context(), row); err != nil {
+		if err = s.restoreMoved(t.Context(), row, func() error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -427,7 +427,7 @@ func TestASessionGoesOnFromOneCheckoutAndItsOwnStateDisk(t *testing.T) {
 			s.cfg.StateObjects, s.moves = objects, &keptPoints{transferStore: st}
 			run, err := st.GetRun(ctx, row.ID)
 			if err == nil {
-				err = s.restoreMoved(ctx, run)
+				err = s.restoreMoved(ctx, run, func() error { return nil })
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -565,10 +565,10 @@ func TestALostStateDiskIsToldFromOneThatFailsForNow(t *testing.T) {
 func TestTheRestartSaysWhatIsLost(t *testing.T) {
 	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
-		at           time.Time
-		leftOut      []string
-		beside       string
-		want         string
+		at      time.Time
+		leftOut []string
+		beside  string
+		want    string
 	}{
 		{at, []string{"what is staged, since the index has conflicts", `nested repository "lib" holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout`}, "", "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. That save left out: what is staged, since the index has conflicts; nested repository \"lib\" holds uncommitted changes."},
 		{at, nil, "refs/carried/0123456789ab/HEAD", "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. Its branch has other commits by now, so its checkout is at those, and the saved files are the commit refs/carried/0123456789ab/HEAD there."},

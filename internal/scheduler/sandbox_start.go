@@ -500,14 +500,13 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err = s.decideStart(ctx, entry, run, ws, home); err != nil {
 		return err
 	}
-	conversation := run.HarnessSessionID
-	if err = s.restoreMoved(ctx, run); err != nil {
-		return fmt.Errorf("bring the session's saved work here: %w", err)
-	}
-	if run.HarnessSessionID != conversation {
+	if err = s.restoreMoved(ctx, run, func() error {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		entry.agentSessionID, entry.ownConversation, entry.conversationErr = run.HarnessSessionID, "", ""
-		s.mu.Unlock()
+		return s.writeSidecar(entry.sidecar())
+	}); err != nil {
+		return fmt.Errorf("bring the session's saved work here: %w", err)
 	}
 	origins, err := s.checkoutOrigins(ctx, run, ws)
 	if err != nil {

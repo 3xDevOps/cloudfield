@@ -75,11 +75,16 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 		entry := s.runs[run]
 		live := entry != nil && !entry.status.Terminal()
 		noSandbox := live && (entry.noSandbox() || entry.starting != nil)
+		// A person who asks for the start again after its build failed.
+		again := opts.Elsewhere && live && entry.sandboxNoneLocked() && entry.waking == nil
 		s.mu.Unlock()
 		if !live {
 			return nil, fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
 		}
-		if !noSandbox {
+		switch {
+		case again:
+			s.goBuild(entry)
+		case !noSandbox:
 			if err = s.Resume(ctx, run, actor); err != nil {
 				return nil, err
 			}

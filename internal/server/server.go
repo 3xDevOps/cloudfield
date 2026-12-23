@@ -909,6 +909,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		if cfg.Workers.Joined {
 			sshCfg.MachineGone, sshCfg.LastSave = s.workers.machineGone, s.workers.lastSave
 			sshCfg.MachineReached = s.workers.reached
+			sshCfg.RunLeaving = func(ctx context.Context, run domain.RunID) (bool, error) { return s.sched.Leaving(ctx, run) }
 		}
 	}
 	if s.issuer != nil {

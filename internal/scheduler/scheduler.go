@@ -504,8 +504,8 @@ type Scheduler struct {
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
-	// moves records the moves of sessions here from joined machines, nil on a
-	// server that has none.
+	// moves records the moves of sessions here from joined machines. It is
+	// read whatever this server can do now (canMove).
 	moves transferStore
 	// deleteAnyway is the sessions whose delete was refused once because
 	// their saved files are not on their branch.
@@ -1473,12 +1473,10 @@ func New(cfg Config) (*Scheduler, error) {
 		s.parks, _ = cfg.StatePoints.(checkoutParks)
 		s.capture, _ = cfg.Git.(workCapturer)
 		s.saves, _ = cfg.Git.(savedPublisher)
-		if _, leaves := cfg.WorkerSessions.(machineLeaver); leaves && s.saves != nil {
-			s.moves, _ = cfg.Store.(transferStore)
-		}
 		s.captures, _ = cfg.StatePoints.(captureStore)
 	}
 	s.parkIndex, _ = cfg.Store.(parkIndex)
+	s.moves, _ = cfg.Store.(transferStore)
 	if cfg.WorkProof == nil && cfg.StateObjects != nil {
 		if verifier, ok := cfg.Git.(releaseVerifier); ok {
 			s.cfg.WorkProof = releaseWork{git: verifier, parks: s.parks, db: cfg.Store, budget: cfg.uncarriedCheck}

@@ -41,6 +41,7 @@ type transferStore interface {
 	RunTransfer(ctx context.Context, run domain.RunID) (store.RunTransfer, error)
 	UnpublishedRunTransfers(ctx context.Context) (map[domain.RunID]string, error)
 	SetRunTransferStage(ctx context.Context, run domain.RunID, from, to string, now time.Time) error
+	ParkConversation(ctx context.Context, run domain.RunID, manifest artifact.Digest) (conversation string, known bool, err error)
 	KeepOnlyStatePoint(ctx context.Context, run domain.RunID, manifest artifact.Digest) error
 }
 
@@ -71,13 +72,26 @@ type movedWork struct {
 	Conversation string          `json:"conversation,omitempty"`
 }
 
+// canMove reports whether this server can bring a session here. A move that
+// began stays on record on one that cannot, as after its recovery settings
+// were turned off, and is refused with moveOff.
+func (s *Scheduler) canMove() bool {
+	_, leaves := s.cfg.WorkerSessions.(machineLeaver)
+	return leaves && s.saves != nil && s.cfg.StateObjects != nil
+}
+
+func moveOff(run domain.RunID) error {
+	return fmt.Errorf("%w: the saved work of session %s is not in place yet, and this server cannot put it there now; turn on durable-commits, carry-git-work and the VM session runtime again", ErrInvalidTransition, run)
+}
+
 // comesHere reports whether r is still to leave a machine that was removed
 // before it can start. asked is a person who asks for that: a session that
 // is neither on such a machine nor came from one is then refused.
 func (s *Scheduler) comesHere(ctx context.Context, r *domain.Run, asked bool) (bool, error) {
+	none := fmt.Errorf("%w: this server has no joined machines", ErrInvalidTransition)
 	if s.moves == nil {
 		if asked {
-			return false, fmt.Errorf("%w: this server has no joined machines", ErrInvalidTransition)
+			return false, none
 		}
 		return false, nil
 	}
@@ -87,6 +101,8 @@ func (s *Scheduler) comesHere(ctx context.Context, r *domain.Run, asked bool) (b
 		return t.Stage == store.TransferLeaving, nil
 	case !errors.Is(err, store.ErrNotFound):
 		return false, err
+	case asked && !s.canMove():
+		return false, none
 	case asked && r.ChosenMachine == "":
 		return false, fmt.Errorf("%w: session %s is on the main server already", ErrInvalidTransition, r.ID)
 	}
@@ -98,6 +114,9 @@ func (s *Scheduler) comesHere(ctx context.Context, r *domain.Run, asked bool) (b
 // nothing for one that has left its machine. as is how a person who ends it
 // has it end, and nil where nobody does: it then ended with its machine.
 func (s *Scheduler) moveHere(ctx context.Context, id domain.RunID, actor domain.MemberID, as *endIntent) error {
+	if !s.canMove() {
+		return moveOff(id)
+	}
 	release, err := s.takeFromMachine(ctx, id)
 	if err != nil || release == nil {
 		return err
@@ -162,7 +181,11 @@ func (s *Scheduler) beginMove(ctx context.Context, r *domain.Run, actor domain.M
 	// The checkout image of a sandbox that was stopped whole, where no later
 	// sandbox was saved: its state disk is that of the same stop.
 	if park, ok := parks[r.ID]; ok && park.Readable && (saved.Digest == "" || park.Generation >= saved.Generation) {
-		work.Park, work.At, work.Conversation = true, park.At, r.HarnessSessionID
+		work.Park, work.At = true, park.At
+		// One that is not known is none: another could be of a later disk.
+		if work.Conversation, _, err = s.moves.ParkConversation(ctx, r.ID, park.Manifest); err != nil {
+			return none, err
+		}
 		points, pointsErr := s.cfg.StatePoints.StatePoints(ctx, r.ID)
 		if pointsErr != nil {
 			return none, pointsErr
@@ -235,6 +258,9 @@ func (s *Scheduler) publishMoved(ctx context.Context, run *domain.Run) error {
 	if err != nil || !open || t.Stage != store.TransferPublishing {
 		return err
 	}
+	if !s.canMove() {
+		return moveOff(run.ID)
+	}
 	message, author, key := s.commitIdentity(ctx, run, commitPrefix(domain.RunInterrupted)+taskLine(run.Task))
 	published, err := s.saves.PublishSaved(ctx, run, work.Save, message, author, key)
 	if err != nil {
@@ -253,15 +279,19 @@ func (s *Scheduler) publishMoved(ctx context.Context, run *domain.Run) error {
 
 // restoreMoved puts all the saved work of run, which left a machine, where
 // its next sandbox takes it from: what publishMoved does, and its agent's
-// state disk. It changes run's conversation to the one on that disk. The
-// caller keeps every other start of the session out.
-func (s *Scheduler) restoreMoved(ctx context.Context, run *domain.Run) error {
+// state disk. It changes run's conversation to the one on that disk, and has
+// settle record that before the move is over, also where an earlier try had
+// changed it. The caller keeps every other start of the session out.
+func (s *Scheduler) restoreMoved(ctx context.Context, run *domain.Run, settle func() error) error {
 	if err := s.publishMoved(ctx, run); err != nil {
 		return err
 	}
 	t, work, open, err := s.movedFrom(ctx, run.ID)
 	if err != nil || !open {
 		return err
+	}
+	if !s.canMove() {
+		return moveOff(run.ID)
 	}
 	if work.Database {
 		kept, bringErr := s.bringState(ctx, run, work.State)
@@ -277,6 +307,9 @@ func (s *Scheduler) restoreMoved(ctx context.Context, run *domain.Run) error {
 				return err
 			}
 			run.HarnessSessionID = conversation
+		}
+		if err = settle(); err != nil {
+			return err
 		}
 		if conversation == "" {
 			s.publishTimeline(ctx, run.WorkspaceID, run.ID, t.Actor, events.TimelineNote, "This session's conversation was not saved, so it starts a new one.")
@@ -393,6 +426,9 @@ func (s *Scheduler) takeFromMachine(ctx context.Context, id domain.RunID) (relea
 // leaving one as the server stopped.
 func (s *Scheduler) onRemovedMachine(ctx context.Context, r *domain.Run) (bool, error) {
 	if s.moves == nil {
+		return false, nil
+	}
+	if r.ChosenMachine != "" && !s.canMove() {
 		return false, nil
 	}
 	if r.ChosenMachine == "" {
@@ -550,6 +586,13 @@ func (s *Scheduler) endLeft(entry *supervised, done chan struct{}) bool {
 	return true
 }
 
+// Leaving reports whether run was leaving a removed machine as its move was
+// cut short: its row is open, and only a resume that ends the move opens it.
+func (s *Scheduler) Leaving(ctx context.Context, run domain.RunID) (bool, error) {
+	t, _, open, err := s.movedFrom(ctx, run)
+	return open && t.Stage == store.TransferLeaving, err
+}
+
 // finishMoves goes on with the moves an earlier server began, up to the
 // saved files on their branches.
 func (s *Scheduler) finishMoves(unpublished map[domain.RunID]string) {
@@ -618,7 +661,7 @@ func (s *Scheduler) bringState(ctx context.Context, r *domain.Run, saved artifac
 		}
 		return s.moves.KeepOnlyStatePoint(ctx, r.ID, artifact.Digest{})
 	}
-	if s.cfg.StateObjects == nil || saved == (artifact.Digest{}) {
+	if saved == (artifact.Digest{}) {
 		return false, fresh()
 	}
 	disk := filepath.Join(dir, "disk.img")
