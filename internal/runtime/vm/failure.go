@@ -59,7 +59,12 @@ func (r *Runtime) SandboxFailure(ctx context.Context, id runtime.ID, code int) (
 	if ch == nil || ch.Signal == int(syscall.SIGKILL) {
 		unit = e.unitExit(ctx, key, string(invocation))
 	}
-	return vmFailure(console, events, ch, unit), err
+	f := vmFailure(console, events, ch, unit)
+	if rec.Silent {
+		// The exits read above are the server's own stop.
+		f.Reason, f.Evidence = "VM stopped answering for 5 minutes; Cloudfield stopped it", ""
+	}
+	return f, err
 }
 
 // hypervisorExit is from the monitor's wait on its child, not systemd's

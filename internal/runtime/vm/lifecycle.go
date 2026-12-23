@@ -495,8 +495,9 @@ func (e *engine) wait(ctx context.Context, key string) (runtime.ExitStatus, erro
 // waitMain waits for Main of boot through the helper and finishes the VM;
 // false means the wait ended first and the caller looks again. The helper's
 // client retries a VM that died until its context ends, so the wait also
-// ends when the unit does, or when Cloud Hypervisor reports that the guest
-// rebooted on its own: its helper and Main are gone then.
+// ends when the unit does, when Cloud Hypervisor reports that the guest
+// rebooted on its own, its helper and Main gone, or when the guest falls
+// silent.
 func (e *engine) waitMain(ctx context.Context, key string, boot int) (int, bool) {
 	h, err := e.helper(key)
 	if err != nil {
@@ -504,14 +505,31 @@ func (e *engine) waitMain(ctx context.Context, key string, boot int) (int, bool)
 	}
 	waitCtx, cancel, rebooted := e.whileUp(ctx, key)
 	defer cancel()
+	var fellSilent atomic.Bool
+	go func() {
+		if e.fallsSilent(waitCtx, key) {
+			fellSilent.Store(true)
+			cancel()
+		}
+	}()
 	code, err := h.Process(guest.MainID).Wait(waitCtx)
 	// A guest back from its reboot within a tick of whileUp answers at once
 	// that it has no Main, so the event log is read here as well.
 	gone := rebooted.Load() || (err != nil && e.rebooted(key))
-	if err != nil && !gone {
+	silent := err != nil && !gone && fellSilent.Load()
+	if err != nil && !gone && !silent {
 		return 0, false
 	}
-	unlock := e.lock(key)
+	var unlock func()
+	if silent {
+		// Whoever holds the lock acts on the VM, which may answer after.
+		var ok bool
+		if unlock, ok = e.tryLock(key); !ok {
+			return 0, false
+		}
+	} else {
+		unlock = e.lock(key)
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if err != nil {
@@ -520,10 +538,10 @@ func (e *engine) waitMain(ctx context.Context, key string, boot int) (int, bool)
 	if rec.Exited || rec.Boots != boot {
 		return rec.ExitCode, true
 	}
-	if gone {
-		slog.Warn("vm runtime: the guest restarted on its own, which ends its VM", "vm", key)
+	if gone || silent {
+		slog.Warn("vm runtime: the guest restarted on its own or stopped answering, which ends its VM", "vm", key, "silent", silent)
 		e.kill(context.WithoutCancel(ctx), key)
-		rec.Exited, rec.ExitCode, rec.Lost = true, lostExitCode, true
+		rec.Exited, rec.ExitCode, rec.Lost, rec.Silent = true, lostExitCode, true, silent
 		return lostExitCode, e.store(rec) == nil
 	}
 	if err := e.finish(ctx, rec, code); err != nil {

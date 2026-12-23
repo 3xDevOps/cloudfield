@@ -112,7 +112,9 @@ type engine struct {
 	cgroupRoot string
 	procRoot   string
 	reportPoll time.Duration
-	hostCPUs   int
+	// silentProbe is the constant of that name; tests shorten it.
+	silentProbe time.Duration
+	hostCPUs    int
 
 	mu sync.Mutex
 	// locks holds each VM's lock, a channel of one so a wait can end with
@@ -164,7 +166,7 @@ func newEngine(cfg Config, u units, dial func(string) (helper, error)) *engine {
 		frozenAt: map[string]time.Time{}, hostHasID: hostHasID,
 		startPriority: map[string]*time.Timer{}, startPriorityLimit: startPriorityLimit, controlWait: devexec.StartupTimeout,
 		listenDNS:  func() (*dnsRelay, error) { return listenDNS(proxyAddr, vmSubnet, hostResolvers) },
-		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, hostCPUs: goruntime.NumCPU(),
+		cgroupRoot: "/sys/fs/cgroup", procRoot: "/proc", reportPoll: 4 * time.Second, silentProbe: silentProbe, hostCPUs: goruntime.NumCPU(),
 	}
 }
 
@@ -190,6 +192,18 @@ func (e *engine) lockCtx(ctx context.Context, key string) (func(), error) {
 		return func() { <-l }, nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("vm runtime: wait for VM %s: %w", key, ctx.Err())
+	}
+}
+
+// tryLock is lock for a caller that does not wait; false means the lock is
+// held.
+func (e *engine) tryLock(key string) (func(), bool) {
+	l := e.keyLock(key)
+	select {
+	case l <- struct{}{}:
+		return func() { <-l }, true
+	default:
+		return nil, false
 	}
 }
 
@@ -549,7 +563,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 		}
 	}
 	runtime.Step(ctx, "network")
-	rec.Booted, rec.Exited, rec.Frozen, rec.Lost = true, false, false, false
+	rec.Booted, rec.Exited, rec.Frozen, rec.Lost, rec.Silent = true, false, false, false, false
 	rec.CaptureMain = e.flag(e.capture, key)
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++

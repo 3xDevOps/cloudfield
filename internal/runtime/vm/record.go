@@ -176,6 +176,9 @@ type record struct {
 	ExitedAt time.Time `json:"exited_at,omitzero"`
 	// Lost distinguishes a VM that vanished from a Main that exited 255.
 	Lost bool `json:"lost,omitempty"`
+	// Silent means the server ended the lost VM because its guest stopped
+	// answering.
+	Silent bool `json:"silent,omitempty"`
 }
 
 // session reports whether the VM runs a session: its kind says so. A
