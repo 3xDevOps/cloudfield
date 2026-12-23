@@ -87,16 +87,24 @@ func (w *replacementWorker) header(op string, dst workerrecovery.Target) (linkwi
 	return linkwire.Header{Op: op, Run: string(dst.Source.Run), Generation: dst.Generation, Create: r.Create, Checkout: checkout}, err
 }
 
-// stageBody is one image as the controller's recovery hands it over.
+// stageBody is one image as the controller's recovery hands it over, sent
+// as linkwire.SendBlocks writes it where blocks is set.
 type stageBody struct {
-	data io.Reader
-	size int64
+	data   io.Reader
+	size   int64
+	blocks bool
 }
 
 // send writes exactly the image's size and reads data to its end, which
 // the recovery's Install requires. Nothing past the size is sent.
 func (b stageBody) send(ch io.Writer) error {
-	if _, err := io.CopyN(ch, b.data, b.size); err != nil {
+	var err error
+	if b.blocks {
+		err = linkwire.SendBlocks(ch, b.data, b.size, nil)
+	} else {
+		_, err = io.CopyN(ch, b.data, b.size)
+	}
+	if err != nil {
 		return fmt.Errorf("send an image of %d bytes: %w", b.size, err)
 	}
 	more, err := io.Copy(io.Discard, b.data)
@@ -108,7 +116,7 @@ func (b stageBody) send(ch io.Writer) error {
 
 func (w *replacementWorker) pack() (*linkwire.Image, stageBody) {
 	pack := w.r.Pack
-	return linkwire.ImageOf(int64(len(pack)), sha256.Sum256(pack)), stageBody{bytes.NewReader(pack), int64(len(pack))}
+	return linkwire.ImageOf(int64(len(pack)), sha256.Sum256(pack)), stageBody{data: bytes.NewReader(pack), size: int64(len(pack))}
 }
 
 func (w *replacementWorker) Stage(ctx context.Context, dst workerrecovery.Target, disks workerrecovery.Restore) error {
@@ -122,7 +130,7 @@ func (w *replacementWorker) Stage(ctx context.Context, dst workerrecovery.Target
 		return errors.New("a restore has its state, and a parked checkout with its image or neither")
 	}
 	h.Dirs, h.State = disks.Dirs, linkwire.ImageOf(disks.Point.Size, disks.Point.Disk)
-	bodies := []stageBody{{disks.State, disks.Point.Size}}
+	bodies := []stageBody{{data: disks.State, size: disks.Point.Size}}
 	if disks.Park != nil {
 		if disks.Park.Checkout != dst.Source.Run {
 			return fmt.Errorf("the parked checkout is %s, not the session's own", disks.Park.Checkout)
@@ -131,7 +139,7 @@ func (w *replacementWorker) Stage(ctx context.Context, dst workerrecovery.Target
 		// pack of its base commit, and no step follows a park to bring it.
 		image, body := w.pack()
 		h.Park, h.Pack = linkwire.ImageOf(disks.Park.Size, disks.Park.Disk), image
-		bodies = append(bodies, stageBody{disks.Checkout, disks.Park.Size}, body)
+		bodies = append(bodies, stageBody{data: disks.Checkout, size: disks.Park.Size}, body)
 	}
 	return w.exchange(ctx, h, bodies...)
 }

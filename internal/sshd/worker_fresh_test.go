@@ -168,7 +168,8 @@ func TestAFirstCheckoutIsStagedOnItsWorkersAdmittedLink(t *testing.T) {
 // parked checkout staged under the binding of its new create, with the
 // pack of the checkout's base commit, in that order. Saved disks without
 // a parked checkout, with another session's, or of other state
-// directories open no stream.
+// directories open no stream. To a machine joined to this server the same
+// disks go in blocks, and to any other whole.
 func TestSavedDisksAreStagedForAReturningSession(t *testing.T) {
 	t.Parallel()
 	b, _ := newResidentBed(t)
@@ -219,8 +220,18 @@ func TestSavedDisksAreStagedForAReturningSession(t *testing.T) {
 		h.Pack == nil || h.Pack.Size != int64(len(pack)) || h.Pack.Digest != hex.EncodeToString(sum[:]) {
 		t.Fatalf("the saved disks' header is %+v", h)
 	}
-	if want := slices.Concat(state, park, pack); !bytes.Equal(staged[0].bytes, want) || !staged[0].committed {
-		t.Fatalf("the saved disks brought %d bytes, committed %v", len(staged[0].bytes), staged[0].committed)
+	want := slices.Concat(state, park, pack)
+	if !bytes.Equal(staged[0].bytes, want) || !staged[0].committed || h.Blocks != 0 {
+		t.Fatalf("the saved disks brought %d bytes in blocks of %d, committed %v", len(staged[0].bytes), h.Blocks, staged[0].committed)
+	}
+	joined := returning
+	joined.Blocks = true
+	disks, stateData, parkData = saved()
+	if err := joined.StageSaved(ctx, dirs, disks); err != nil || stateData.Len() != 0 || parkData.Len() != 0 {
+		t.Fatalf("the stage in blocks = %v, with %d bytes of state and %d of the checkout unread", err, stateData.Len(), parkData.Len())
+	}
+	if s := b.steps(t, 2)[1]; !bytes.Equal(s.bytes, want) || !s.committed || s.header.Blocks != artifact.BlockSize {
+		t.Fatalf("the saved disks brought %d bytes in blocks of %d, committed %v", len(s.bytes), s.header.Blocks, s.committed)
 	}
 
 	for name, change := range map[string]func(*workerrecovery.Restore) []string{
@@ -243,12 +254,12 @@ func TestSavedDisksAreStagedForAReturningSession(t *testing.T) {
 			t.Errorf("saved disks with %s went out", name)
 		}
 	}
-	// Nothing above opened a stream: the worker took one and no more.
+	// Nothing above opened a stream: the worker took two and no more.
 	if err := returning.Discard(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if staged = b.steps(t, 2); staged[1].header.Op != linkwire.OpDiscard || staged[1].header.Create != "create-3" || !staged[1].committed {
-		t.Fatalf("the last step: %+v, committed %v", staged[1].header, staged[1].committed)
+	if staged = b.steps(t, 3); staged[2].header.Op != linkwire.OpDiscard || staged[2].header.Create != "create-3" || !staged[2].committed {
+		t.Fatalf("the last step: %+v, committed %v", staged[2].header, staged[2].committed)
 	}
 }
 

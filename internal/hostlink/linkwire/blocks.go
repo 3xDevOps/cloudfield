@@ -12,8 +12,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 )
 
-// Before each block of artifact.BlockSize bytes, the last one shorter, a
-// worker writes one byte: the block is the one the controller named at that
+// Before each block of artifact.BlockSize bytes, the last one shorter, the
+// sender writes one byte: the block is the one the reader named at that
 // place, it is all zero, its bytes follow, or they follow as one zstd frame
 // behind the frame's length as four bytes, big-endian.
 const (
@@ -73,9 +73,9 @@ func SendBlocks(w io.Writer, disk io.Reader, size int64, have []artifact.Digest)
 }
 
 // Blocks reads what SendBlocks wrote as the whole disk of size bytes. A
-// block the worker says is have's is read with kept, and one it says so of
+// block the sender says is have's is read with kept, and one it says so of
 // at a place have names nothing is refused. Its reader checks the digest of
-// the whole disk: nothing here is taken on the worker's word.
+// the whole disk: nothing here is taken on the sender's word.
 type Blocks struct {
 	r    io.Reader
 	left int64
@@ -128,7 +128,7 @@ func (b *Blocks) open() error {
 	switch kind[0] {
 	case blockKept:
 		if i >= len(b.have) || b.have[i] == (artifact.Digest{}) {
-			return fmt.Errorf("the worker names block %d as one this server has, and it has none", i)
+			return fmt.Errorf("the sender names block %d as one that is here, and it is not", i)
 		}
 		block, err := b.kept(b.have[i])
 		if err == nil && int64(len(block)) != size {
@@ -149,7 +149,7 @@ func (b *Blocks) open() error {
 		}
 		b.rest = block
 	default:
-		return fmt.Errorf("the worker sent a block of an unknown kind %d", kind[0])
+		return fmt.Errorf("the sender sent a block of an unknown kind %d", kind[0])
 	}
 	b.next++
 	b.left -= size

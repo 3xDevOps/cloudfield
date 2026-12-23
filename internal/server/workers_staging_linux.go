@@ -298,7 +298,7 @@ func (s *workerSessions) first(ctx context.Context, run domain.RunID, r workerpl
 	}
 	f := sshd.FirstCheckout{
 		Links: s.control.Links, Scope: s.scope, Order: order, Run: run, Generation: generation, Create: r.Request.CreateID,
-		Checkout: checkout, Check: check,
+		Checkout: checkout, Check: check, Blocks: s.joined,
 	}
 	if !discard {
 		f.Pack, f.PackSize, err = s.packs.open(string(run), generation, checkout.GetPackDigest())
