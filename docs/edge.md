@@ -753,6 +753,25 @@ sign in by a tailnet login alone, which a later release stops accepting; link ea
   Tia (mem-3cb44b7t2k): sudo cloudfield-server member link mem-3cb44b7t2k --github <login>
 ```
 
+`--show-server-public-key` adds the server's Ed25519 public key as the third
+row, after `server id`. The value is the raw 32-byte key in base64url without
+padding, 43 characters:
+
+```sh
+sudo cfd-server edge status --show-server-public-key
+```
+
+```
+server public key  <43 characters>
+```
+
+The exit codes below stay the same. With a host key of another type the
+command prints no table and exits 1:
+
+```
+--show-server-public-key needs an Ed25519 host key; this server's host key is ssh-dss
+```
+
 `edge status` exits 0 when `connection` reads `connected since <time>`, and 3
 when the edge is on but the server is not connected (never connected, stale or
 disconnected), so a script can wait on it:
