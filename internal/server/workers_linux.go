@@ -33,6 +33,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/sshd/workerlink"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/teamlimit"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workercapture"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
@@ -461,6 +462,8 @@ type workerSessions struct {
 	// moved is what the VM runtime gave to be told of a session whose
 	// sandbox was handed over to another worker.
 	moved atomic.Pointer[func(run string, host domain.HostID, generation int64)]
+	// signInRoutes is what the VM runtime gave to be told of sign-ins.
+	signInRoutes atomic.Pointer[signInRoutes]
 }
 
 // startWorkerSessions composes cfg for the server whose data is under
@@ -473,6 +476,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
 	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
 		return nil, errors.New("sessions on workers need the directory of a session's state disk, the class and the lifetime of a sandbox, the git engine and the homes")
+	}
+	if cfg.SignIns && (cfg.HoldPath == "" || cfg.FinalizePath == "") {
+		return nil, errors.New("sign-ins on workers need the selection service's hold and finalize paths")
 	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -535,6 +541,11 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			r, madeErr := w.made(session, generation)
 			if madeErr != nil {
 				return "", madeErr
+			}
+			// A sign-in has no row and never moves: its one create is all
+			// there is of it.
+			if vmkind.IsSignIn(session) {
+				return r.Spec, nil
 			}
 			switch p, rowErr := db.WorkerPlacement(ctx, domain.RunID(session)); {
 			case rowErr != nil:
@@ -607,6 +618,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		s.build = &build
 	}
 	w.opened = s.reconcile
+	if cfg.SignIns {
+		return newSignInWorkers(s, cfg.Team, dir), nil
+	}
 	return s, nil
 }
 

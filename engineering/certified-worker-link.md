@@ -105,6 +105,11 @@ name it has no record of, it first writes the name down as spent, so a
 create that arrives later makes nothing. Any other answer, such as an
 older worker's `refused`, means that the VM may still exist.
 
+`server.WorkerSessions.SignIns` has a controller run its members'
+sign-ins this way. It is off by default, and no server option sets it yet.
+The controller writes each attempt down under `workers/signins` before it
+asks for a worker, and forgets it only on the worker's `done`.
+
 Once a sign-in's end has come, the worker removes it by itself, with or
 without a link.
 

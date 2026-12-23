@@ -1,0 +1,341 @@
+//go:build linux
+
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+)
+
+const (
+	signInMember = domain.MemberID("mem-1")
+	signInKeyOf1 = "login-signin-default-mem-1"
+)
+
+// signInBed is a selection service, one worker and the streams of a
+// controller, each made up, under a real placer and real records. Every
+// step is written down in the order it came.
+type signInBed struct {
+	t       *testing.T
+	dir     string
+	placer  *workerplacement.Placer
+	signs   *signIns
+	windows []workerplacement.FinalizeRequest
+	holds   []workerplacement.HoldRequest
+
+	mu    sync.Mutex
+	steps []string
+	// lose is how many answers of a step are lost after it was taken.
+	lose map[string]int
+	// creating, when set, runs as the worker takes a create.
+	creating func(ctx context.Context)
+	// down fails every removal.
+	down error
+	vms  map[string]bool
+}
+
+func (b *signInBed) step(name string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.steps = append(b.steps, name)
+	if b.lose[name] > 0 {
+		b.lose[name]--
+		return workerplacement.ErrUnanswered
+	}
+	return nil
+}
+
+func (b *signInBed) took() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.steps)
+}
+
+func (b *signInBed) running() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Sorted(maps.Keys(b.vms))
+}
+
+func (b *signInBed) Select(context.Context, workerplacement.Request) (workerplacement.Reply, error) {
+	b.t.Error("a sign-in was selected with no hold")
+	return workerplacement.Reply{}, workerplacement.ErrUnavailable
+}
+
+var signInOrder = strings.Repeat("1", 64)
+
+func (b *signInBed) Hold(_ context.Context, r workerplacement.HoldRequest) (workerplacement.Hold, error) {
+	b.holds = append(b.holds, r)
+	if err := b.step("hold"); err != nil {
+		return workerplacement.Hold{}, err
+	}
+	return workerplacement.Hold{Worker: "w1", Under: placementv1.UnderOrder, Seq: 4, OrderRef: signInOrder, ID: strings.Repeat("2", 64)}, nil
+}
+
+func (b *signInBed) Finalize(_ context.Context, r workerplacement.FinalizeRequest) (workerplacement.Reply, error) {
+	b.windows = append(b.windows, r)
+	if err := b.step("finalize"); err != nil {
+		return workerplacement.Reply{}, err
+	}
+	return workerplacement.Reply{OrderRef: signInOrder, Statement: placementv1.Statement{
+		Version: r.Version, Cell: r.Cell, Worker: r.Worker, Team: r.Team, Controller: r.Controller, Epoch: r.Epoch, Under: r.Under, Seq: r.Seq,
+		Session: r.Session, Kind: r.Kind, Class: r.Class, Generation: r.Generation, Shape: r.Shape, EndBy: r.EndBy, CreateID: r.CreateID,
+		IssuedAt: r.IssuedAt, CreateBy: r.CreateBy,
+	}}, nil
+}
+
+func (b *signInBed) Create(ctx context.Context, _ string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if b.creating != nil {
+		b.creating(ctx)
+	}
+	b.mu.Lock()
+	b.vms[req.GetRunId()] = true
+	b.mu.Unlock()
+	if err := b.step("create"); err != nil {
+		return nil, err
+	}
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, ctx.Err()
+}
+
+func (b *signInBed) FirstBoot(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if err := b.step("boot"); err != nil {
+		return nil, err
+	}
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+}
+
+func (b *signInBed) Serve(_ context.Context, _ string, _ int64, _ string, files *home.Config, ports map[uint32]string) error {
+	if files == nil || len(files.Shares) != 1 || len(ports) != 0 {
+		b.t.Errorf("a sign-in is served %+v and the ports %v", files, ports)
+	}
+	return b.step("serve")
+}
+
+func (b *signInBed) Released(context.Context, domain.RunID, int64) error { return b.step("release") }
+
+func (b *signInBed) destroy(_ context.Context, worker, name string) error {
+	if err := b.step("destroy " + worker); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.down != nil {
+		return b.down
+	}
+	delete(b.vms, name)
+	return nil
+}
+
+func newSignInBed(t *testing.T) *signInBed {
+	t.Helper()
+	b := &signInBed{t: t, dir: t.TempDir(), lose: map[string]int{}, vms: map[string]bool{}}
+	b.restart()
+	return b
+}
+
+// restart starts the controller anew over what it stored.
+func (b *signInBed) restart() {
+	b.t.Helper()
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	order := workerplacement.Assignment{Worker: "w1", Epoch: 3, Seq: 4, Ref: signInOrder}
+	var err error
+	if b.placer, err = workerplacement.New(workerplacement.Config{
+		Scope: workerplacement.Scope{Operator: "op", Cell: "c", Team: "team", Controller: placementv1.ControllerName(key.Public().(ed25519.PublicKey)), Epoch: 3},
+		Key:   key, Selector: b, Holder: b, Reservations: workerplacement.Dir(filepath.Join(b.dir, "reservations")),
+		Authorized: func(context.Context, workerplacement.Scope, string) (workerplacement.Assignment, error) {
+			return order, nil
+		},
+		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error { return nil },
+		Unused: func(context.Context, workerplacement.Scope, string, int64) error { return nil },
+		Called: func(context.Context, workerplacement.Scope, string, int64) (int64, error) { return 0, nil },
+		Worker: func(context.Context, workerplacement.Scope, workerplacement.Assignment) (workerplacement.Calls, error) {
+			return b, nil
+		},
+		Now: time.Now,
+	}); err != nil {
+		b.t.Fatal(err)
+	}
+	b.signs = &signIns{
+		records: signInRecords(filepath.Join(b.dir, "signins")), team: "team", class: "std", placer: b.placer,
+		eligible: func(context.Context, string) error { return b.step("eligible") }, streams: b, destroy: b.destroy,
+		routes: func() *signInRoutes {
+			return &signInRoutes{
+				reach:  func(name string, _ domain.HostID, _ int64) runtime.ID { return runtime.ID("vm:" + name) },
+				forget: func(string) { _ = b.step("forget") },
+			}
+		},
+		now: time.Now, wait: time.Millisecond, starting: map[string]*signInStart{},
+	}
+}
+
+func (b *signInBed) spec() runtime.Spec {
+	b.t.Helper()
+	settings := filepath.Join(b.dir, "managed-settings.json")
+	if err := os.WriteFile(settings, runtime.SessionSettings(), 0o600); err != nil {
+		b.t.Fatal(err)
+	}
+	files := filepath.Join(b.dir, "home")
+	if err := os.MkdirAll(files, 0o700); err != nil {
+		b.t.Fatal(err)
+	}
+	return runtime.Spec{
+		Image: "standard:1", User: "1000:1000", Env: map[string]string{"HOME": "/home/agent"}, CreationKey: signInKeyOf1,
+		CPULimit: 1, MemoryLimitBytes: 1 << 30,
+		Mounts: []runtime.Mount{
+			{HostPath: files, ContainerPath: "/home/agent"},
+			{HostPath: settings, ContainerPath: runtime.SessionSettingsTarget, ReadOnly: true, Kind: runtime.MountRootFile},
+		},
+	}
+}
+
+func (b *signInBed) recorded() []signInRecord {
+	b.t.Helper()
+	records, err := b.signs.records.all()
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return records
+}
+
+// A start asks each step once more where its answer was lost, for the same
+// create and window, and its VM ends with the attempt.
+func TestASignInOnAWorkerIsOneCreateHoweverOftenItIsAsked(t *testing.T) {
+	b := newSignInBed(t)
+	b.lose = map[string]int{"hold": 1, "finalize": 1, "create": 1, "boot": 1}
+	expires := time.Now().Add(20 * time.Minute)
+	id, err := b.signs.StartSignIn(t.Context(), signInMember, "lgn-1", b.spec(), expires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := b.recorded()
+	if len(records) != 1 || records[0].Attempt != "lgn-1" || records[0].Member != signInMember || id != runtime.ID("vm:"+records[0].Name) {
+		t.Fatalf("the VM is %q and what is written down %+v", id, records)
+	}
+	for _, r := range b.holds {
+		if r != b.holds[0] || r.Kind != string(vmkind.SignIn) || r.Session != records[0].Name || r.Generation != 1 || r.EndBy.After(expires) {
+			t.Errorf("held as %+v", r)
+		}
+	}
+	for _, r := range b.windows {
+		if r != b.windows[0] || r.CreateID != b.holds[0].CreateID {
+			t.Errorf("the window was opened as %+v, and at first as %+v", r, b.windows[0])
+		}
+	}
+	want := []string{"hold", "hold", "eligible", "finalize", "finalize", "create", "finalize", "create", "serve", "eligible", "boot", "boot"}
+	if got := b.took(); !slices.Equal(got, want) {
+		t.Errorf("the steps were %v, want %v", got, want)
+	}
+}
+
+// The VM of a sign-in that is to end late ends with its kind's lifetime.
+func TestASignInOnAWorkerEndsWithinItsKindsLifetime(t *testing.T) {
+	b := newSignInBed(t)
+	kind, _ := vmkind.Of(vmkind.SignIn)
+	if _, err := b.signs.StartSignIn(t.Context(), signInMember, "lgn-1", b.spec(), time.Now().Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if end := b.windows[0].EndBy; end.After(b.windows[0].IssuedAt.Add(kind.Lifetime)) {
+		t.Errorf("it ends at %s, more than %s after %s", end, kind.Lifetime, b.windows[0].IssuedAt)
+	}
+}
+
+// A removal is done only on its worker's answer, and the home is served
+// until then. What failed is found again after a restart, by the member's
+// key alone, and another member's sign-in is left alone.
+func TestASignInIsRemovedOnlyOnItsWorkersAnswer(t *testing.T) {
+	b := newSignInBed(t)
+	ctx := t.Context()
+	if _, err := b.signs.StartSignIn(ctx, signInMember, "lgn-1", b.spec(), time.Now().Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	other := b.spec()
+	other.CreationKey = "login-signin-default-mem-2"
+	if _, err := b.signs.StartSignIn(ctx, "mem-2", "lgn-2", other, time.Now().Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	b.down = errors.New("the worker is out of reach")
+	b.steps = nil
+	if err := b.signs.RemoveSignIn(ctx, signInMember, "lgn-1", signInKeyOf1); err == nil || !slices.Equal(b.took(), []string{"destroy w1"}) || len(b.recorded()) != 2 {
+		t.Fatalf("a removal its worker did not answer = %v, after %v, with %d written down", err, b.took(), len(b.recorded()))
+	}
+	b.restart()
+	if err := b.signs.RemoveSignIn(ctx, signInMember, "", signInKeyOf1); err == nil {
+		t.Fatal("a removal its worker did not answer passed after a restart")
+	}
+	b.down, b.steps = nil, nil
+	if err := b.signs.RemoveSignIn(ctx, signInMember, "", signInKeyOf1); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.took(); !slices.Equal(got, []string{"destroy w1", "release", "forget"}) {
+		t.Errorf("the removal went %v", got)
+	}
+	left := b.recorded()
+	if len(left) != 1 || left[0].Member != "mem-2" || !slices.Equal(b.running(), []string{left[0].Name}) {
+		t.Fatalf("after the removal %v runs and %+v is written down", b.running(), left)
+	}
+	b.steps = nil
+	if err := b.signs.RemoveSignIn(ctx, signInMember, "", signInKeyOf1); err != nil || len(b.took()) != 0 {
+		t.Errorf("a removal with nothing left = %v, after %v", err, b.took())
+	}
+}
+
+// A removal that comes while the attempt starts ends the start first, and
+// removes what its worker may have made by then.
+func TestARemovalEndsTheStartItRaces(t *testing.T) {
+	b := newSignInBed(t)
+	reached := make(chan struct{})
+	b.creating = func(ctx context.Context) {
+		close(reached)
+		<-ctx.Done()
+	}
+	started := make(chan error, 1)
+	spec := b.spec()
+	go func() {
+		_, err := b.signs.StartSignIn(t.Context(), signInMember, "lgn-1", spec, time.Now().Add(20*time.Minute))
+		started <- err
+	}()
+	<-reached
+	if err := b.signs.RemoveSignIn(t.Context(), signInMember, "lgn-1", signInKeyOf1); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-started; err == nil {
+		t.Error("the start passed although its sign-in was removed")
+	}
+	if len(b.running()) != 0 || len(b.recorded()) != 0 || slices.Contains(b.took(), "boot") {
+		t.Errorf("after the removal %v runs, %+v is written down and the steps were %v", b.running(), b.recorded(), b.took())
+	}
+}
+
+// A sign-in whose create never left has no VM, so its worker is not asked.
+func TestASignInThatNeverLeftIsForgotten(t *testing.T) {
+	b := newSignInBed(t)
+	b.lose = map[string]int{"hold": signInTries}
+	if _, err := b.signs.StartSignIn(t.Context(), signInMember, "lgn-1", b.spec(), time.Now().Add(20*time.Minute)); err == nil {
+		t.Fatal("a start with no worker passed")
+	}
+	b.down, b.steps = errors.New("the worker is out of reach"), nil
+	if err := b.signs.RemoveSignIn(t.Context(), signInMember, "lgn-1", signInKeyOf1); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.recorded()) != 0 || slices.Contains(b.took(), "destroy w1") {
+		t.Errorf("after the removal %+v is written down and the steps were %v", b.recorded(), b.took())
+	}
+}

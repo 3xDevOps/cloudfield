@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
@@ -615,9 +616,25 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 	if _, err = startWorkerSessions(cfg, dir, site.policy, db, objects, nil, homes); err == nil {
 		t.Fatal("worker sessions started with no git engine to pack a checkout's base from")
 	}
+	signing := cfg
+	signing.SignIns = true
+	if _, err = startWorkerSessions(signing, dir, site.policy, db, objects, git, homes); err == nil {
+		t.Fatal("sign-ins on workers started with nowhere to hold one")
+	}
+	signing.HoldPath, signing.FinalizePath = "/test/hold", "/test/finalize"
+	with, err := startWorkerSessions(signing, dir, site.policy, db, objects, git, homes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := with.(scheduler.WorkerSignIns); !ok {
+		t.Fatal("workers that are to run sign-ins run none")
+	}
 	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects, git, homes)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := links.(scheduler.WorkerSignIns); ok {
+		t.Fatal("workers run sign-ins that nobody switched on")
 	}
 	certificate, ended, err := links.admit(t.Context(), nil, site.presents())
 	if err == nil || certificate != "" || ended != nil {
