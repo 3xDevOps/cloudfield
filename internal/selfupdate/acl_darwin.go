@@ -1,16 +1,20 @@
 package selfupdate
 
-import "os/exec"
+import (
+	"fmt"
+	"os/exec"
+)
 
-// carriesACL reports whether p has an access control list that may let
-// others write. Home folders carry one that only denies deletion, which does
+// aclReason says why p's access control list may let others write, empty when
+// it does not. Home folders carry one that only denies deletion, which does
 // not count. Reading lists directly needs cgo, so this asks ls.
-func carriesACL(p string) bool {
+func aclReason(p string) string {
 	cmd := exec.Command("/bin/ls", "-lde", p)
 	// The person's own settings could color the output.
 	cmd.Env = []string{"LC_ALL=C"}
 	out, err := cmd.Output()
-	return err != nil || !deniesOnly(string(out), p)
+	if err != nil {
+		return fmt.Sprintf("`ls -lde %s` failed: %v", p, err)
+	}
+	return macListReason(string(out), p)
 }
-
-func aclReason(string) string { return "" }

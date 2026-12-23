@@ -377,7 +377,7 @@ func TestAutomaticUpdateNeedsTheRuleAndALiveRefusal(t *testing.T) {
 		blocked string
 	}{
 		"off":              {fmt.Errorf("%w: it is off", cli.ErrAutoUpdateOff), refusing(), ""},
-		"shared directory": {errors.New("/x is not yours alone to write"), refusing(), "/x is not yours alone to write"},
+		"shared directory": {errors.New("the mode of /x lets its group write"), refusing(), "the mode of /x lets its group write"},
 		"silent server":    {nil, &verbStubBackend{}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

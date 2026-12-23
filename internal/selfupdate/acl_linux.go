@@ -7,12 +7,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// carriesACL reports whether p has an access control list, its own or one
-// it hands to new files, that lets others write or cannot be read.
-func carriesACL(p string) bool { return aclReason(p) != "" }
-
-// aclReason says how an access control list on p refuses it, empty when
-// none does.
+// aclReason says which access control list on p, its own or the one it hands
+// to new files, lets others write or cannot be read, empty when none does.
+// p must belong to this user or root: the kernel reads a list's entry for a
+// folder's owner before one that names them.
 func aclReason(p string) string {
 	for _, l := range []struct{ attr, name string }{
 		{"system.posix_acl_access", "access list"},
@@ -32,9 +30,9 @@ func aclReason(p string) string {
 		case who != "":
 			return fmt.Sprintf("the %s on %s grants write to %s", l.name, p, who)
 		case maskWrites && l.attr == "system.posix_acl_access":
-			// The mode's group bits show this mask, so the mode test refuses
-			// p although no entry gives anyone else write.
-			return fmt.Sprintf("the mask of the %s on %s allows write; `chmod g-w` clears it", l.name, p)
+			// The mode's group bits show this mask, so the mode test would
+			// refuse p although no entry gives anyone else write.
+			return fmt.Sprintf("the mask of the %s on %s allows write; its owner can clear that with `chmod g-w %s`", l.name, p, p)
 		}
 	}
 	return ""

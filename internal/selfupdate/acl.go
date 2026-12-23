@@ -11,6 +11,7 @@ import (
 
 var (
 	aclMode  = regexp.MustCompile(`^d[-rwxsStT]{9}(\+?) +[0-9]+ `)
+	aclMark  = regexp.MustCompile(`^d[-rwxsStT]{9}@ `)
 	aclEntry = regexp.MustCompile(`^ ([0-9]+): (?:user|group):[^\s:]+ deny [a-z_]+(?:,[a-z_]+)*$`)
 )
 
@@ -29,6 +30,18 @@ func deniesOnly(out, dir string) bool {
 		}
 	}
 	return true
+}
+
+// macListReason says what in out, as deniesOnly takes it, refuses dir, empty
+// when deniesOnly accepts it.
+func macListReason(out, dir string) string {
+	switch {
+	case deniesOnly(out, dir):
+		return ""
+	case aclMark.MatchString(out):
+		return fmt.Sprintf("%s has extended attributes (the @ in `ls -lde %s`), which automatic updates do not accept", dir, dir)
+	}
+	return fmt.Sprintf("`ls -lde %s` shows an access list with more than plain deny entries, or output this client does not fully understand", dir)
 }
 
 // aclWriter reads list, the bytes of a Linux system.posix_acl_* attribute as

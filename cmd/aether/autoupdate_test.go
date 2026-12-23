@@ -250,12 +250,12 @@ func TestAutoUpdateFailureKeepsTheBinary(t *testing.T) {
 			if err := os.Chmod(filepath.Dir(o.bin), 0o770); err != nil {
 				t.Fatal(err)
 			}
-		}, "is not yours alone to write"},
+		}, "lets its group write"},
 		"directory above others can write": {releasedAsset, func(t *testing.T, o *outdated) {
 			if err := os.Chmod(filepath.Dir(filepath.Dir(o.bin)), 0o777|os.ModeSticky); err != nil {
 				t.Fatal(err)
 			}
-		}, "users other than you and root may write"},
+		}, "lets its group and others write"},
 		"does not start": {"#!/bin/sh\nexit 3\n", nil, "does not start: exit status 3"},
 		"other version":  {"#!/bin/sh\necho aether v1.0.9\n", nil, "reports version v1.0.9, not v1.1.0"},
 	} {

@@ -135,6 +135,35 @@ func TestCheckSoleOwnerRefusesAnotherUsersBinary(t *testing.T) {
 	}
 }
 
+func TestSharedReasonSaysWhatItSaw(t *testing.T) {
+	top := t.TempDir()
+	folder, link, file := filepath.Join(top, "folder"), filepath.Join(top, "link"), filepath.Join(top, "file")
+	if err := errors.Join(os.Mkdir(folder, 0o700), os.Symlink(folder, link), os.WriteFile(file, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	noList := func(string) string { return "" }
+	for _, tc := range []struct {
+		path string
+		mode os.FileMode
+		want string
+	}{
+		{folder, 0o755, ""},
+		{folder, 0o770, "the mode of " + folder + " lets its group write; its owner can clear that with `chmod g-w " + folder + "`"},
+		{folder, 0o702, "the mode of " + folder + " lets others write; its owner can clear that with `chmod o-w " + folder + "`"},
+		{folder, 0o777 | os.ModeSticky, "the mode of " + folder + " lets its group and others write; its owner can clear that with `chmod go-w " + folder + "`"},
+		{link, 0o700, link + " is a link"},
+		{file, 0o700, file + " is not a folder"},
+		{folder + "x", 0o700, folder + "x cannot be examined: lstat " + folder + "x: no such file or directory"},
+	} {
+		if err := os.Chmod(folder, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		if got := sharedReason(tc.path, noList, uint32(os.Geteuid())); got != tc.want {
+			t.Errorf("%s with mode %v: sharedReason = %q, want %q", tc.path, tc.mode, got, tc.want)
+		}
+	}
+}
+
 func TestCheckRootHomeRefusesAnotherUsersHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

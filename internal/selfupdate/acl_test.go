@@ -1,7 +1,9 @@
 package selfupdate
 
 import (
+	"cmp"
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -45,10 +47,25 @@ func TestDeniesOnlyReadsMacLists(t *testing.T) {
 	}
 }
 
+func TestMacListReasonSaysWhatLsShowed(t *testing.T) {
+	const dir, mode = "/Users/USER", "  30 USER  staff  960 Dec 22 12:32 /Users/USER\n"
+	for name, tc := range map[string]struct{ out, want string }{
+		"no list":   {"drwxr-x--- " + mode, ""},
+		"attribute": {"drwx------@" + mode, "/Users/USER has extended attributes (the @ in `ls -lde /Users/USER`), which automatic updates do not accept"},
+		"allow":     {"drwxr-x---+" + mode + " 0: user:other allow add_file\n", "`ls -lde /Users/USER` shows an access list with more than plain deny entries, or output this client does not fully understand"},
+	} {
+		if got := macListReason(tc.out, dir); got != tc.want {
+			t.Errorf("%s: macListReason = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 const noID = 0xffffffff
 
-// aclBytes is a list of version 2 with each entry's tag, permissions and id.
+// aclBytes is a list of version 2 with each entry's tag, permissions and id,
+// in the order of tags the kernel writes and requires.
 func aclBytes(entries ...[3]uint32) []byte {
+	slices.SortStableFunc(entries, func(a, b [3]uint32) int { return cmp.Compare(a[0], b[0]) })
 	list := binary.LittleEndian.AppendUint32(nil, 2)
 	for _, e := range entries {
 		list = binary.LittleEndian.AppendUint16(list, uint16(e[0]))
