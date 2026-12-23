@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -126,6 +128,44 @@ func (r *linkedRuntime) keptSandbox(t *testing.T) {
 	}
 }
 
+// nextOnWorkers stops e's server, gives run to workers and starts the next
+// server, whose configuration and record of run change may alter first.
+func (e *testEnv) nextOnWorkers(t *testing.T, run domain.RunID, workers WorkerSessions, change func(*Config, *sidecar)) *Scheduler {
+	t.Helper()
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// A placement is kept only by a store that syncs every commit.
+	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err = db.AssignRunToWorkers(t.Context(), run, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.Store = storetest.Unscoped{DB: db}
+	cfg.WorkerSessions, cfg.workerRetry = workers, 5*time.Millisecond
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	sc, err := e.sched.readSidecar(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(&cfg, &sc)
+	if err = e.sched.writeSidecar(sc); err != nil {
+		t.Fatal(err)
+	}
+	next, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+	startScheduler(t, next)
+	return next
+}
+
 // restartOnWorkers launches an Enhanced session, gives it to the workers
 // and starts a new server over rt and workers.
 func restartOnWorkers(t *testing.T, link *linkedRuntime, workers *recoveringWorkers, change func(*Config, *sidecar)) (s *Scheduler, run domain.RunID, agents int) {
@@ -155,42 +195,15 @@ func restartTaskOnWorkers(t *testing.T, link *linkedRuntime, workers *recovering
 		waitFor(t, "permission request", func() bool { return len(e.sched.PendingInputs(launched.ID)) == 1 })
 		e.waitAgentWorking(t, launched.ID)
 	}
-	if err = e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// A placement is kept only by a store that syncs every commit.
-	db, err := store.OpenDurable(filepath.Join(filepath.Dir(e.cfg.StateDir), "aether.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err = db.AssignRunToWorkers(t.Context(), launched.ID, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	link.acpRuntime = rt
-	cfg := e.cfg
-	cfg.Store = storetest.Unscoped{DB: db}
-	cfg.Runtime, cfg.WorkerSessions, cfg.workerRetry = link, workers, 5*time.Millisecond
-	cfg.PTY = newFakePTY()
-	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
-	sc, err := e.sched.readSidecar(launched.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	link.sandbox, link.swept = runtime.ID(sc.ContainerID), runtime.ExportContainer(pendingImageRepo(e.member.ID))
-	if change != nil {
-		change(&cfg, &sc)
-		if err = e.sched.writeSidecar(sc); err != nil {
-			t.Fatal(err)
+	s = e.nextOnWorkers(t, launched.ID, workers, func(cfg *Config, sc *sidecar) {
+		cfg.Runtime = link
+		link.acpRuntime = rt
+		link.sandbox, link.swept = runtime.ID(sc.ContainerID), runtime.ExportContainer(pendingImageRepo(e.member.ID))
+		if change != nil {
+			change(cfg, sc)
 		}
-	}
-	agents = len(rt.all())
-	s, err = New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	startScheduler(t, s)
+		agents = len(rt.all())
+	})
 	return s, launched.ID, agents
 }
 
@@ -487,6 +500,58 @@ func TestASleepingSessionOnAWorkerIsTakenUpPaused(t *testing.T) {
 				t.Errorf("%d agents run, want %d", n, agents)
 			}
 		})
+	}
+}
+
+// warmLink is a haltRuntime whose sandboxes only an unhalt wakes, as a
+// worker's.
+type warmLink struct{ *haltRuntime }
+
+func (warmLink) WarmWakeOnly(runtime.ID) bool { return true }
+
+// A session that slept on a worker with a request keeps it through a
+// restart: it is listed as it was asked while the sandbox stays paused, and
+// the member's answer alone wakes the sandbox, once, and reaches the agent
+// that asked, once.
+func TestARequestOfASleepingWorkerSessionIsAnsweredAfterARestart(t *testing.T) {
+	t.Parallel()
+	e, hr := newWaitEnv(t, time.Hour, true)
+	run, cid, request := e.launchAsking(t, hr)
+	e.sleepRun(t, run)
+	agents, before := len(hr.all()), hr.unhalts.Load()
+	s := e.nextOnWorkers(t, run, &recoveringWorkers{}, func(cfg *Config, _ *sidecar) { cfg.Runtime = warmLink{hr} })
+	waitFor(t, "the sleeping session's owner", func() bool { return s.Sleep(run).InMemory })
+	s.takeUpHalted(t.Context())
+
+	if n := hr.unhalts.Load(); n != before || !hr.Halted(t.Context(), cid) {
+		t.Fatalf("the restart woke the sandbox %d times, paused %v", n-before, hr.Halted(t.Context(), cid))
+	}
+	if pending := s.PendingInputs(run); len(pending) != 1 || pending[0] != request {
+		t.Fatalf("the session's record holds %v, want %v", pending, request)
+	}
+	if shown := s.ACPPending(run); len(shown) != 1 || shown[0].ID != request.ID || shown[0].Title != "rm -rf build" || len(shown[0].Options) != 3 {
+		t.Fatalf("a member is shown %+v, want request %s with its title and three options", shown, request.ID)
+	}
+	if err := s.WakeEnhanced(t.Context(), run, "mail"); !errors.Is(err, errACPBusy) || hr.unhalts.Load() != before {
+		t.Fatalf("mail to the waiting session: %v after %d wakes, want it refused as busy", err, hr.unhalts.Load()-before)
+	}
+
+	e.sched = s
+	if err := e.answer(t, run, request.ID, "allow"); err != nil {
+		t.Fatalf("the answer: %v", err)
+	}
+	if n := int(hr.unhalts.Load()-before) + hr.restores; n != 1 || e.asleep(run) {
+		t.Fatalf("the answer woke the sandbox %d times and left the session asleep %v, want one wake", n, e.asleep(run))
+	}
+	items := waitItems(t, s, run, "the turn that asked", turnEnded("end_turn", 2))
+	if n := strings.Count(spoken(items, "assistant"), "permission: allow"); n != 1 || interrupted(items) {
+		t.Fatalf("the agent got the answer %d times, want once and its turn whole: %+v", n, items)
+	}
+	if err := e.answer(t, run, request.ID, "reject"); !errors.Is(err, acphost.ErrAlreadyAnswered) {
+		t.Fatalf("a second answer: %v, want it refused as already answered", err)
+	}
+	if n := len(hr.all()); n != agents {
+		t.Errorf("%d agents were started, want %d", n, agents)
 	}
 }
 
