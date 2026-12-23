@@ -1952,7 +1952,7 @@ subsession (a handoff detaches it), else nowhere yet; the recipient is picked
 in the transaction that records the answer.
 
 A question the owner answered another way, such as in the session's chat,
-stays open on **Needs you** until the session withdraws it:
+stays open in **Waiting** or **Optional** until the session withdraws it:
 
 ```sh
 /usr/local/bin/aether-internal ask --withdraw q-…
@@ -2266,7 +2266,16 @@ version, until a request for a later version is recorded.
 
 #### Where a person sees a question
 
-With the setting on, `attention.list` lists each open question as an item of
+**Needs you → Waiting** shows the agent's native questions and forms, permissions,
+approvals and owner decisions together. A `needs-input` report waits for an
+answer. A question marked `blocking` or without a default also appears in
+Waiting. **Optional** holds other questions with defaults (`soon` or `fyi`)
+and questions that need a follow-up because nothing would read the answer.
+They add no badge and send no push. Both views offer the same answers.
+Ignoring a notification leaves its question and deadline unchanged.
+
+With the setting on, `attention.list` returns required questions in `items`
+and the others in `optional`. Each open question is a separate item of
 kind `ask` of its own, keyed by its question id under `question`, beside the
 session's own row: a permission request on the same session hides none of its
 questions. A needs-input question replaces the session's needs-input row, so
@@ -2285,7 +2294,7 @@ defaults of the live sessions the member controls and does not own on
 the owner's defaulted questions on `idx_questions_defaulted`, and the
 sessions not listed as current.
 
-**Needs you** shows each one with the question, the urgency, one numbered
+Each card shows the question, the urgency, one numbered
 row per option, named `Answer: <label>` (the pick first, tagged **Its pick**
 with its reason; the default tagged with its countdown), a field **Or answer
 in words…** and **Open session**. An `in_person` question is tagged **Only
@@ -2317,10 +2326,9 @@ without it, and `read_at`, the server's time when the read began, while any
 workspace it read has the setting on. Each ask item's `answers` says whether
 `question.answer` would take the caller's answer now: an ended session's
 question takes one only when it reaches the parent, and a default a late
-answer only from its recipient while the session is live. **Needs you**
+answer only from its recipient while the session is live. **Optional**
 sends the `read_at` of the last read it showed on this device, empty or
-not, and lists the defaults after it under **While you were away**, **Went
-ahead on their default**,
+not, and lists the defaults after it under **Went ahead on their default**,
 with the default taken; one with `answers` also offers **Send a different
 answer**, which sends a late answer. A failed read moves nothing. A
 `run.question` event, carrying the question id and state and
@@ -2387,7 +2395,8 @@ command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
 `answer_id` is the question id, with `option_id` or `answer`, and
 `version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
-under `needs_you` and lists its questions apart under `questions`, each with
+under `needs_you` and lists its questions apart under `questions`, with
+`optional: true` on those that do not need a reply. Each has
 the `answer_with` that answers it, a person for a question with pictures,
 a group or `in_person`. For a connector and the Assistant alike,
 `aether_answer` refuses such a question before calling the server:
@@ -2412,12 +2421,10 @@ you or with `cloudfield answer` ``. The server refuses the
 Assistant such a question too, judged when the answer is admitted, and
 writes its answer to a plain question only at the version it judged.
 
-A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
-oldest first) is pushed to the member who may answer it as a need is, `Asks
-you: <question>`, and opens Needs you at it. It never stands in for the
-session's own requests or status: it is pushed only while the session needs
-nothing else, or has only a finished result to review. An `fyi` question goes
-to the [digest](networking.md#notifications). Once two of a session's questions took
+Questions in Waiting notify the member who can answer them, most urgent
+first, then oldest first. A push opens the question. A session's other
+requests and blockers take priority. An `fyi` question without a default
+goes to the [digest](networking.md#notifications). Once two of a session's questions took
 their default within an hour, its later questions go to the digest too, so a
 session that keeps asking while nobody answers cannot keep waking a phone. A
 queued one is sent while its question is open and its member's to answer,

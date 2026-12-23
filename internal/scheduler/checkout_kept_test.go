@@ -95,18 +95,14 @@ func TestACheckoutKeptForItsUnpublishedCommitsIsOneRowUntilItIsRemoved(t *testin
 	}
 }
 
-// A kept checkout whose owner was told stays told through the hourly pass:
-// a publish of the session's other repository, whose final commit it
-// retries, leaves the kept checkout's row to the removal that follows, so
-// no reader finds it gone in between.
-func TestAKeptCheckoutStaysToldThroughTheHourlyPass(t *testing.T) {
+// Publishing the session's other repository during the hourly pass leaves
+// the kept checkout's row to the removal that follows, so no reader finds
+// it gone in between.
+func TestAKeptCheckoutStaysRecordedThroughTheHourlyPass(t *testing.T) {
 	t.Parallel()
 	e, row, _ := endedKeeping(t, keptError)
 	ctx := t.Context()
 	e.sched.sweepKept(t, ctx)
-	if err := e.db.TellKeptCheckouts(ctx, row.ID, []domain.RunID{row.ID}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
 	if err := e.db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: row.ID, Key: row.ID + "-x", Workspace: row.WorkspaceID, Branch: row.Branch,
 		Outcome: domain.PublishCommitFailed, Failure: "cannot lock ref", UpdatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
@@ -123,12 +119,8 @@ func TestAKeptCheckoutStaysToldThroughTheHourlyPass(t *testing.T) {
 	if gone.Load() {
 		t.Fatal("the kept checkout's row was gone when the pass came to remove the checkout")
 	}
-	rows, err := e.db.ListPublishRefusals(ctx, row.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if i := slices.IndexFunc(rows, func(r domain.PublishRefusal) bool { return r.Outcome == domain.PublishCheckoutKept }); i < 0 || !rows[i].Told {
-		t.Fatalf("rows after the hourly pass = %+v; want the kept checkout still told", rows)
+	if _, ok := keptRow(t, e, row.ID); !ok {
+		t.Fatal("the kept checkout's row was gone after the hourly pass")
 	}
 }
 
@@ -146,23 +138,22 @@ func keptRow(t *testing.T, e *testEnv, run domain.RunID) (domain.PublishRefusal,
 	return rows[i], true
 }
 
-// A session resumed from a kept checkout and kept again at its next end is
-// a new keeping, untold, so its owner is told again.
-func TestAKeptCheckoutKeptAgainAfterAResumeIsUntold(t *testing.T) {
+// A session resumed from a kept checkout can be kept again at its next end.
+func TestAKeptCheckoutIsRecordedAgainAfterResumeAndClose(t *testing.T) {
 	t.Parallel()
 	e, row, _ := endedKeeping(t, keptError)
 	ctx := t.Context()
 	e.sched.sweepKept(t, ctx)
-	if err := e.db.TellKeptCheckouts(ctx, row.ID, []domain.RunID{row.ID}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := e.sched.ResumeSession(ctx, row.ID, e.member.ID, ResumeOptions{}); err != nil {
 		t.Fatalf("ResumeSession: %v", err)
 	}
 	waitAwake(t, e.sched, row.ID)
+	next := keptError(row.ID).(*gitengine.FinalFailure)
+	next.Failure = "the resumed session has more unpublished work"
+	e.failRemoval(next)
 	closeEnded(t, e, row)
-	if kept, ok := keptRow(t, e, row.ID); !ok || kept.Told {
-		t.Fatalf("the checkout kept again at the next end = %+v, %v; want it kept and untold", kept, ok)
+	if kept, ok := keptRow(t, e, row.ID); !ok || kept.Failure != next.Failure {
+		t.Fatalf("the checkout kept again at the next end = %+v, %v; want %q", kept, ok, next.Failure)
 	}
 }
 

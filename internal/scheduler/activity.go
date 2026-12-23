@@ -69,8 +69,7 @@ type activityFacts struct {
 	status domain.RunStatus
 	// human is an open request for a human: a pending permission, question
 	// or approval, a shown needs-input or blocked outcome, a usage limit
-	// Aether will not resume from, or an Enhanced turn interrupted or
-	// stopped short.
+	// Cloudfield will not resume from, or an Enhanced turn stopped short.
 	human        bool
 	disconnected bool
 	failed       bool
@@ -117,12 +116,12 @@ func disconnectedReason(reason string) bool {
 	return strings.HasPrefix(reason, acpFailedReason) || strings.HasPrefix(reason, acpEndedReason)
 }
 
-// humanReason reports a reason only a member can move on from. A turn
-// cut off or stopped short waits for a message to continue; a cancelled one
-// does not, since the member who cancelled it knows.
+// humanReason reports a reason only a member can move on from. A stop
+// such as refusal or max_tokens needs a decision; an interrupted or
+// cancelled turn by itself does not.
 func humanReason(reason string) bool {
 	return strings.HasPrefix(reason, needsInputReasonPrefix) || strings.HasPrefix(reason, blockedReasonPrefix) ||
-		strings.HasPrefix(reason, usageLimitReason) || reason == acpInterruptedReason || strings.HasPrefix(reason, acpStoppedReason) ||
+		strings.HasPrefix(reason, usageLimitReason) || strings.HasPrefix(reason, acpStoppedReason) ||
 		strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix) ||
 		strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || reason == domain.TimerLoopReason
 }
@@ -245,9 +244,10 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	}
 	f.turn = to == domain.RunRunning && !f.waitingAgents && !f.waitingCI && !f.waitingTools
 	inferred, workers := false, false
-	// A session whose agent is not running is shown as that, ahead of a
+	// A missing agent or an interrupted turn is shown as that, ahead of a
 	// wait inferred from its subsessions.
-	if parked && entry != nil && !stalled && !strings.HasPrefix(written, agentNotRunningReason) && !f.disconnected && !f.human && !f.failed && !f.finished &&
+	if parked && entry != nil && !stalled && written != acpInterruptedReason && !strings.HasPrefix(written, agentNotRunningReason) &&
+		!f.disconnected && !f.human && !f.failed && !f.finished &&
 		!f.waitingAgents && !f.waitingCI && !f.waitingTools {
 		waiting, err := s.childWait(ctx, run, entry.turnStartedAt)
 		if err != nil {
@@ -277,6 +277,11 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	// Readers tell an agent's summary from a reason the server wrote by the
 	// activity alone (domain.RunActivity.ShowsSummary).
 	if summary && parked && !d.activity.ShowsSummary() {
+		d.reason = turnEndedReason
+	}
+	// Keep a separate human request distinguishable from older rows that
+	// said needs-you solely because the turn was interrupted.
+	if d.activity == domain.ActivityNeedsYou && written == acpInterruptedReason {
 		d.reason = turnEndedReason
 	}
 	switch d.activity {
@@ -396,6 +401,9 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 		reason = entry.idleReason
 	case entry.stalled != "":
 		reason = entry.stalledOver
+	case reason == turnEndedReason && entry.agentReport.Reason == acpInterruptedReason:
+		// An input request outranked the interruption.
+		reason = acpInterruptedReason
 	case strings.HasPrefix(reason, waitBrokenReasonPrefix):
 		// A broken wait with no wait left to show.
 		reason = turnEndedReason

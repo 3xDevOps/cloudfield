@@ -200,11 +200,11 @@ func TestAssistantQuestionPicturesLeaveOutPreviewCaptures(t *testing.T) {
 		if perr != nil || json.Unmarshal(reply, &list) != nil {
 			t.Fatalf("%s attention.list: %v", tc.name, perr)
 		}
-		i := slices.IndexFunc(list.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == id })
+		i := slices.IndexFunc(list.Optional, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == id })
 		if i < 0 {
-			t.Fatalf("%s Needs you has question %s at %d of %d; want its pictures %q", tc.name, id, i, len(list.Items), tc.current)
+			t.Fatalf("%s Needs you has question %s at %d of %d; want its pictures %q", tc.name, id, i, len(list.Optional), tc.current)
 		}
-		if got := refs(list.Items[i].Question.Options); got != tc.current {
+		if got := refs(list.Optional[i].Question.Options); got != tc.current {
 			t.Fatalf("%s Needs you pictures = %q, want %q", tc.name, got, tc.current)
 		}
 	}

@@ -493,16 +493,16 @@ instead, nothing is written:
 `Nothing was run: the session that reads an answer to question <id> changed after the card was made; ask again for a new card`.
 
 A question the session replaced is past version 1. The Assistant answers it
-by the version it read, which `aether_needs_attention` lists and
+by the version it read, which `aether_get_session` lists and
 `aether_answer` takes as `version`. The card shows
 `Version: 2 (the session replaced its question once)` and pins that
 version, with the session's pick and its reason for that version
 (`Session's pick` and `Session's reason`) when it gave them. An answer to any
 other version, or to none, gets no card:
 `question.answer: question <id> is at version 3 now; read it again and answer that version`.
-Neither does one to a version `aether_needs_attention` has not listed in
+Neither does one to a version neither the inbox nor session details showed in
 this conversation, such as one only that refusal named:
-`question.answer: you have not read version 3 of question <id>; read it with aether_needs_attention, then answer the version it shows`.
+`question.answer: you have not read version 3 of question <id>; read it with aether_get_session, then answer the version it shows`.
 No grant passes an answer to a replaced question; only its card does. If
 the session replaces the question again while the card waits, nothing runs
 and the card offers **Ask again**:

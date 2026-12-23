@@ -77,7 +77,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | The server restarts or is killed, and session sandboxes survive | Sessions keep their status. | Reattaches to every live sandbox. An Enhanced agent keeps running under its keeper, and the new server adopts its conversation, turn and open requests ([Restarts and failures](enhanced-sessions.md#restarts-and-failures)). A kill accepted before the crash is issued again. | Nothing. When the keeper is gone, the conversation is restored in a fresh process and a turn that was cut off parks with `turn interrupted`: send a message to continue. |
 | The server restarts while a session ends | The session still reads ending. | Takes the end up once the server is ready and goes on from the step it reached, one end at a time ([How a session ends](#how-a-session-ends)). | Nothing. |
 | The server restarts while it keeps [spare sessions](enhanced-sessions.md#spare-sessions) | Nothing. | Leaves a spare that waits with its vCPUs stopped as it is, checks it again and keeps it in its member's pool for launches of its kind ([Spare sessions](enhanced-sessions.md#spare-sessions), Server restart). It starts no agent in a spare and connects to none: the claim attaches to the agent that waits there. Runs the VM of every other spare again to take it up, then removes it, and a waiting one that fails a check or that its pool has no room for, with its VM and checkout, and with the branch of a claim the stop cut short. A removal kills the processes of the spare's VM and asks nothing of its guest, so a guest that does not answer cannot hold it. Nothing of a removed spare is committed or published. The log says which were kept and why the others went ([Where a launch or a wake spends its time](#where-a-launch-or-a-wake-spends-its-time)). | Nothing. |
-| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Each is listed in its owner's **Needs you** as Ended until a member opens it ([Needs you](#needs-you)). | Tries to commit the partial work as `wip: <task>` and publish the session branch. The start-up pass removes the checkout when it passes the checks in [A kept checkout](#a-kept-checkout); otherwise the server keeps it, says why, and the hourly pass tries again. | **Resume** it (`cfd resume <session-id>`), which builds a new sandbox on its branch ([Resuming an ended session](#resuming-an-ended-session)), pull the branch (`cfd pull <session-id>`) or start a new session. |
+| The host reboots, or Docker restarts without `live-restore` | Live sessions read `interrupted` with `server restarted: container exited <code>` (or `server restarted` when the container is gone). Find it in session history. | Tries to commit the partial work as `wip: <task>` and publish the session branch. The start-up pass removes the checkout when it passes the checks in [A kept checkout](#a-kept-checkout); otherwise the server keeps it, says why, and the hourly pass tries again. | **Resume** it (`cfd resume <session-id>`), which builds a new sandbox on its branch ([Resuming an ended session](#resuming-an-ended-session)), pull the branch (`cfd pull <session-id>`) or start a new session. |
 | A server stop or update leaves the server unreachable for longer than a few seconds | Clients cannot connect. The server log shows `stop: still in a step step=<name> waits_on="..."`. | Logs each step of the stop with its time, and after 75 seconds writes its stacks to the log and exits as if killed. | [A server stop that takes long](#a-server-stop-that-takes-long). |
 | A server update is interrupted, or the new version cannot boot | `cfd server update --status` shows `failed` or `rolled_back`. | Replaces nothing until every binary is verified. Rolls back a version that cannot finish booting. | [Recover from a failed server update](#recover-from-a-failed-server-update). |
 | The link to the server drops, or the server stalls, within a second after the server last sent the dashboard (through `cfd gui`) anything: an answer, an event, terminal output | The read sent next fails after a minute with `server did not answer <method> within 1m0s`. | Sends that read on a control channel it kept open, which skips the check a new channel makes that the connection still answers ([local-gateway.md](local-gateway.md#design)). It closes that channel; the next call opens a new one, which waits for a stalled server or redials a dead link. | Retry: the view's **Retry**, or reload the page. |
@@ -132,8 +132,8 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-ci` | Waiting for CI | The agent reported `waiting --for ci`. |
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
 | `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification, unless mail to it then goes unread ([stalled](#stalled)). |
-| `waiting` | Turn ended, or Stale wait for a stale wait (`cfd sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
-| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, a session whose reports [only re-set a timer](watches.md#session-waits), an Enhanced turn that waits for a reply, a sandbox that did not start, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
+| `waiting` | Turn ended, or Stale wait for a stale wait (`cfd sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled or interrupted, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
+| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, a session whose reports [only re-set a timer](watches.md#session-waits), an Enhanced turn stopped by a limit or refusal, a sandbox that did not start, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
 | `failed` | Failed | The session reported `failure`, or its turn failed. |
 | `disconnected` | Disconnected | The Enhanced session failed or ended while the session is open. |
@@ -281,10 +281,8 @@ refresh (30 seconds by default) after it began to, and later after a
 restart. Every surface shows
 the age from that time: the dashboard beside the reason,
 `attention.list` and the connector's `aether_needs_attention` as `since`.
-Each member gets one `attention.list` item for a session. For its owner an
-open question from a teammate is that item, and for the member in control a
-message waiting for their approval is, both without `stalled`; the stall's
-item follows once that is answered. The session's record carries `stalled`
+A separate `attention.list` item for each open question or queued message
+keeps the stall visible while a teammate waits for an answer or approval. The session's record carries `stalled`
 throughout. A
 stalled session's parent agent is told once, a minute later, through the
 notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the
@@ -430,11 +428,7 @@ back, as put off if you had chosen **Review later**.
 **Mark all complete…** on the Finished: review header closes every one of
 your own sessions in that group at once, each the same as **Mark complete**
 on its page. It is on the group's header in the board's list and phone views,
-beside **To review** inside Finished in the three-column board, and on
-**Finished: review** in Needs you,
-where it takes every workspace and exactly the sessions that group lists:
-not those you put off with **Review later**, nor one showing another row,
-such as a teammate's question. Teammates' sessions in the group are
+and beside **To review** inside Finished in the three-column board. Teammates' sessions in the group are
 never included; the dialog counts them. The board shows it only while it
 is not filtered to another member.
 
@@ -528,39 +522,33 @@ Close anyway? [y/N]:
 
 ### Needs you
 
-One rule decides whether a live session needs a person. The **Needs you** list,
-`cfd sessions --needs-you`, `cfd wait` (exit 3, except that a finished
-success exits 0, a failure exits 1 and a broken wait exits 5), the Insights count of sessions that need
-you, `attention.list`
-([local-gateway.md](local-gateway.md#methods-for-an-external-assistant)), push
-notifications and the assistant's notices all use it. The session status
-`needs-attention` alone does not: it means the agent is parked, which includes
-waiting on agents, CI or a process and a reported success.
+**Waiting** lists decisions you can make: answer a question or form, allow
+or deny a request, or unblock a session. The badge counts requests, not
+sessions. A parked session (`needs-attention`) can simply be waiting on
+another agent, a process or CI. A retry in progress asks nothing of you.
 
-A session that ended without its agent saying so is listed too: one a
-server restart interrupted, or that failed with no report from its agent,
-that no member has opened, closed or archived, for 7 days after it ended
-and to its owner only. Its owner may believe it is still working.
-`attention.list` returns it as kind `ended`
-([local-gateway.md](local-gateway.md#methods-for-an-external-assistant) has
-its reasons), so the dashboard's Needs you page and sidebar, the phone's
-count and the connector's `aether_needs_attention` list it.
-`cfd sessions --needs-you` and `cfd wait` do not: `wait` exits
-1 for an interrupted or failed session, and `cfd sessions <id>`
-prints the item with `open the session in the Cloudfield dashboard`. Push,
-Slack and the desktop app's badge do not announce it. Nothing relaunches
-the session; opening it clears the item, whoever opens it.
+A message that mentions you waits under **Mentions** and counts in the
+badge until you see it or choose **Mark as read**. It does not change
+session state or appear in `cfd sessions --needs-you`, `cfd wait` or connectors.
 
-A message that mentions you also waits in the dashboard's **Needs you**, under
-**Mentions**, and counts in its number until you have seen it. It is a list of
-its own in `attention.list`: the session keeps its state, and
-`cfd sessions --needs-you`, `cfd wait` and connectors do not report it.
+**Ignore** hides this notification on this device, including its count.
+It does not answer, approve, stop or discard anything. A blocked agent
+still waits. Open **Ignored** to answer or **Restore** the request. A new
+request or a replacement question appears in Waiting. **Later** only moves
+a card to the end of the current list.
 
-A reported success is never a need. While its `review` is `ready` or `later`
-the session shows in **Finished: review**, its own group with its own
-count below Needs you, and the label `Finished: review` in the dashboard and
-`cfd sessions`. `attention.list` still returns it, as kind `ready` with the
-reason `Finished: review the result`, after every item that asks something.
+Open **Optional** for [questions with automatic defaults](coordination.md#where-a-person-sees-a-question)
+and follow-ups. Open **Review** for successes. Find interruptions, failures
+of ended sessions and [kept checkouts](#a-kept-checkout) in session history.
+An exception is a subsession that could not start because its parent
+requires a carried session: the owner sees the blocker until someone opens
+it, for up to seven days.
+
+`cfd sessions --needs-you` lists decisions, not reviews or optional
+questions. `cfd sessions <session-id>` includes optional questions too.
+Ignore is a dashboard preference; it does not change the CLI, other devices,
+or what a connector can answer. `cfd wait` distinguishes a request (exit 3)
+from a finished success (0), failure or interruption (1), and broken wait (5).
 
 A reported success stays until a person's message, another session's question
 or a message from its parent session reopens it. What else reaches the
@@ -577,18 +565,12 @@ is announced. Its run page lists each open subsession with its state and
 offers **Close session…**, whose confirmation lists those that close with
 it. A subsession's report, provisional report or end notice reaches a
 parent whose success stands without waking its agent, so when the last one
-ends the session is back in Finished: review and is announced once more.
-The mail wakes the agent once that success is set aside, as when a person
-sends the session a message. A detached subsession never counts. When the
-last one stops counting without ending, because it was handed to another
-member, cancelled or refused before it started, or deleted, the session
-returns to Finished: review without that second announcement. A
-[watch](watches.md) that already fired on the session's success does not
-fire again on its return; the dashboard and the owner's notification show
-it.
+ends the session is back in Finished: review. A detached subsession never
+counts. A [watch](watches.md) you set explicitly can still notify you of a
+finish. A watch that already fired on the success does not fire again when
+the session returns to review.
 
-Only a top-level session can be Needs you or Finished: review, but for an
-ended subsession whose parent has ended too. An attached
+An attached
 [subsession](teams.md#subsessions)'s reported success or failure is for its
 parent agent only, which hears of it through its wait on the subsession: it
 never counts as Needs you or Finished: review, never notifies and never moves
@@ -611,11 +593,9 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `disconnected` | Yes | Once. |
 | `failed`, result not yet seen by the owner | Yes, while the session is live | Once: `Failed, review the result`. |
 | `failed`, result seen | No | No. |
-| `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
-| Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only. A subsession's makes no row while its parent is open, and is on the parent's one row once the parent ended | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). An attached subsession's sends no push, whatever its parent's state. |
-| Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`; over 240 characters, `Diff not current: Reported by the session: <the VM's error>` when a session VM reported it and that fits, else `Diff not current: open the session's Changes tab to see what to do.` Not while a check runs, or while a check past its limit waits to run again. |
-| Review ready, live or `completed`, no subsession open | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
-| Review marked **Review later**, **Not yet** or complete | No | No. |
+| Interrupted turn, ended session or [kept checkout](#a-kept-checkout) | No, except the blocked start above | No routine notification. |
+| Live session whose diff stopped on a checkout error that needs repair | Yes, as Diff not current | [Once per refusal](#a-kept-checkout), at most once an hour. |
+| Success, including one awaiting review | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
 | `working` or any waiting state, including `turn cancelled` | No | No. |
 | Any state while the session is paused | No | Checked again on resume. |
@@ -624,8 +604,7 @@ reported to its parent" in a muted check, and `cfd sessions` as
 
 A need is announced once: opening the session or restarting the server does not
 repeat it. When it ends, or the session is handed to another member, each
-browser that showed it gets a silent `No longer needs you` (`No longer
-awaiting review` for a finished session) in place of the notification, and the desktop app closes its own. A server restart forgets
+browser that showed it gets a silent `No longer needs you` in place of the notification, and the desktop app closes its own. A server restart forgets
 which browsers showed a need, so one announced before it is not replaced.
 
 ## Recover from disk pressure
@@ -956,7 +935,9 @@ free space yourself:
 Archiving a session (**Archive finished sessions…** or `cfd archive <session-id>`) only
 hides it and frees nothing. **Archive finished sessions…** also offers live
 sessions idle and done for over a day; it closes each one you leave checked
-before archiving it.
+before archiving it. It leaves interrupted turns open for a reply and skips
+sessions with a [kept checkout](#a-kept-checkout). You can still archive
+an ended session individually.
 
 `scheduler: host capacity unavailable: ...` means Cloudfield could not measure a
 filesystem or host memory, for example a Docker daemon whose storage it cannot
@@ -2187,7 +2168,7 @@ login shell stay up.
 | `run.launch` answers `<owner>'s <agent> login is signed out: <problem>. Sign in, then launch again: dashboard Agents page, or cloudfield agent login <agent>` | The login file on the account cannot sign the agent in. Nothing was created. | The account's owner signs in, then launch again. A workspace variable that signs the agent in, such as `ANTHROPIC_API_KEY`, lets the launch through ([harnesses.md](harnesses.md#use-an-api-key)). |
 | Root in one of your sessions took your shared home, for example a package install that ran `systemd-tmpfiles` | **Home restored** with the owner and mode Cloudfield found, before the agent starts again. If restoring fails: **Disconnected**, `enhanced session failed: the agent cannot read its home: ...`. | Send the refused message again. Run `sudo chown "$(id -u):$(id -g)" "$HOME" && sudo chmod u+rwx "$HOME"` in the session's **Terminal** tab, which runs as the session's user, when restoring failed, or when the agent stays connected while its tools fail with `permission denied` or exit status 127, which no restore covers. After a failed restore, press **Retry Enhanced**. |
 | The server restarts mid-turn | The turn keeps running in the adopted conversation; a message queued behind it is sent again unless the agent already had it. In a session VM, a name lookup made while the server is down fails: the server answers the VM's DNS. | Nothing. Run again a command that failed to resolve a name. |
-| The server restarts and cannot reattach to the agent's keeper, or the session's sandbox predates keepers | **Agent restarted** with the reason, then **Needs you**, `turn interrupted`. Background tasks the agent was running are gone; commands in its `cloudfield-internal terminal` terminals keep running. | Send a message to continue. |
+| The server restarts and cannot reattach to the agent's keeper, or the session's sandbox predates keepers | **Agent restarted** with the reason, then **Turn interrupted**, `turn interrupted`. Background tasks the agent was running are gone; commands in its `cloudfield-internal terminal` terminals keep running. | Send a message to continue. |
 | The server restarts and the session's sandbox does not answer within 1 minute | **Disconnected**, `enhanced session failed: reattach to the agent's keeper: <error>`. The agent keeps running in the sandbox. | **Retry Enhanced** once the sandbox answers. It reattaches to the same agent. |
 | You cancel a turn or press Stop | **Waiting**, `turn cancelled`. | Send a message when you want it to go on. |
 | A Claude background task never ends | `running`, `working in background: <n> tasks`. | Press Stop. |
@@ -3465,10 +3446,9 @@ cut-short object, stops an open session's diff, the session is in its
 owner's **Needs you** as `Diff not current: <error>`, since the refusal
 began, also while the session is asleep. `attention.list` returns it as
 kind `checkout-refused`. While a failure its agent reported is unseen
-by its owner, or a success it reported awaits review, the session is
-listed and pushed as that outcome instead. Once the failure is seen or
-the success reviewed, the refusal is listed and pushed. A question the
-session asks its owner is pushed first and listed beside it. Its owner
+by its owner, the failure takes precedence. Once seen, the refusal is
+listed and pushed. A blocking question the session asks its owner is
+pushed first and listed beside it. Its owner
 gets one push for it, which the device shows at the time the refusal
 began, and at most one an hour for the session. A refusal that begins
 within an hour of the last push is pushed when the hour ends if it still
@@ -3483,9 +3463,7 @@ and in a digest, a refusal's line is the whole reason when it is at most
 running, and a pack waiting for its next check, neither start an item nor
 end one. The item ends with the next current diff, or when the checkout's
 discard or the removal of the session's history succeeds. `cfd wait`
-exits 3 for it, also for a session whose reported failure its owner has
-seen; `cfd sessions --needs-you`, which lists by the session's activity,
-leaves it out, as it does a kept checkout. A session in a VM
+exits 3 for it, and `cfd sessions --needs-you` lists it. A session in a VM
 is listed the same way when its VM reports the refusal; the VM's own error
 follows as `Reported by the session: <error>`, from the refusal's own
 words, such as `file .git/objects/<xx>/<rest> is cut short ...`. When the
@@ -3928,29 +3906,12 @@ unpublished branch warning to see both reasons.
 The session's outcome, such as **Merged**, is separate
 from this decision. `cfd sessions <session-id>` shows the checkout on an
 `unpublished` line, followed by the commands for both. An open session with
-no sandbox shows it too. An ended session's kept checkout is in its
-owner's **Needs you** with the same expandable summary,
-since the session ended, with **Resume** and **Discard…** on the row, and
-`attention.list` returns it as kind `checkout-kept`. Its owner gets one
-push each time a repository's checkout is first kept, naming how many are
-kept; the hourly pass and a server restart do not repeat it, and a
-checkout kept again at the end of a resumed session is pushed again.
-A checkout kept just before the server stopped, and not yet pushed, is
-pushed when it starts; checkouts kept before the server had these pushes
-are not pushed. The item ends when the checkout is resumed, discarded or
-removed, or the session is archived.
-
-**A subsession's kept checkout** is its parent session's to settle while the
-parent is open: the person has no **Needs you** item. The parent's agent gets
-one message about it, and either deletes the checkout with
-`subsession discard` ([Subsessions](coordination.md#subsessions)) or leaves it.
-Once the parent has ended, one item under the parent covers its own kept
-checkout and those of its subsessions: `attention.list` gives each
-subsession's id, title, branch and reason in the item's `kept`. If the parent
-was deleted or is archived, the item is under the oldest of the subsessions
-that are not archived. An attached subsession's kept checkout never sends a
-push, before or after its parent ends. A subsession resumed on its own or
-handed to another member is listed and pushed as any other session is.
+no sandbox shows it too. For an ended session, open it from history. For
+a subsession, open its own page from **Subsessions**. Neither a kept
+checkout nor a cleanup retry adds a notification. A live parent agent gets
+one message about its subsession’s kept checkout. It can leave it in place
+or explicitly [discard it](coordination.md#subsessions). Discard permanently
+deletes work saved only in that checkout.
 
 At start and then hourly, a pass goes over every ended session with an
 unpublished branch or whose checkout is still on the server, one session
@@ -4117,7 +4078,7 @@ awaits review) and, unless merged, the finish box. When the checkout is
 kept, **Resume** sits beside **Discard…** instead. You can also use
 **Resume and send** in the message box,
 **Resume session** in **More**, and its board card, lane, sidebar row (on
-hover or touch), **All workspaces** row, Subsessions row and Needs you card. Only a subsession whose parent has
+hover or touch), **All workspaces** row and Subsessions row. Only a subsession whose parent has
 ended asks first (below), and typing in the box starts nothing. On the command line it is `cfd resume <session-id>`,
 and `cfd reopen` is the same command.
 

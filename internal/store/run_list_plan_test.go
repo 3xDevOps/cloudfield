@@ -75,22 +75,25 @@ func TestCurrentAndEndedListsSkipEndedRuns(t *testing.T) {
 	}
 }
 
-// TestEndedUnopenedListsWhatTheServerEnded lists a failure only when its
-// agent reported none, and an interruption whatever the agent reported.
-func TestEndedUnopenedListsWhatTheServerEnded(t *testing.T) {
+func TestEndedUnopenedListsOnlyBlockedStarts(t *testing.T) {
 	ctx := context.Background()
 	db := openTestDB(t)
 	ws := mustCreateWorkspace(t, db)
 	ada := mustCreateMember(t, db)
 	runs := map[string]*domain.Run{}
 	for name, status := range map[string]domain.RunStatus{
-		"failed": domain.RunFailed, "failed reported": domain.RunFailed,
+		"failed": domain.RunFailed, "failed reported": domain.RunFailed, "blocked": domain.RunFailed,
 		"interrupted": domain.RunInterrupted, "interrupted reported": domain.RunInterrupted,
 	} {
 		r := mustCreateRun(t, db, ws.ID, ada.ID, status)
 		if _, err := db.db.ExecContext(ctx, `UPDATE runs SET finish_unopened = 1, finished_at = ?, outcome_unseen = ? WHERE id = ?`,
 			time.Now().UnixNano(), strings.HasSuffix(name, "reported"), r.ID); err != nil {
 			t.Fatal(err)
+		}
+		if name == "blocked" {
+			if _, err := db.db.ExecContext(ctx, `UPDATE runs SET reason = ? WHERE id = ?`, "provisioning: "+domain.CarriedParentReasonPrefix+" fix the repository", r.ID); err != nil {
+				t.Fatal(err)
+			}
 		}
 		runs[name] = r
 	}
@@ -103,7 +106,7 @@ func TestEndedUnopenedListsWhatTheServerEnded(t *testing.T) {
 		listed[r.ID] = true
 	}
 	for name, r := range runs {
-		if want := name != "failed reported"; listed[r.ID] != want {
+		if want := name == "blocked"; listed[r.ID] != want {
 			t.Errorf("%s: listed %v, want %v", name, listed[r.ID], want)
 		}
 	}

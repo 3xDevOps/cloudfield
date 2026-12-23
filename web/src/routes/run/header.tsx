@@ -26,7 +26,7 @@ import { isSudo } from '@/lib/run-requests'
 import type { AgentInfo } from '@/lib/types'
 import { useClock } from '@/lib/clock'
 import { useElementSize, useReducedMotion } from '@/lib/hooks'
-import { needsYou, terminalAction } from '@/lib/needs-you'
+import { terminalAction } from '@/lib/needs-you'
 import { headerStateName, markOf, runLabel, stateName, stateTitle, stateWords, toneOf, waitLine } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { watchHint, watchRoute } from '@/lib/watches'
@@ -53,12 +53,11 @@ import { runViewLabel, type RunView } from '@/routes/run/views'
 import type { FrameTile } from '@/routes/run'
 import { useStore } from '@/store'
 import { agentMailVia, heldFor, unansweredQuestions } from '@/store/collaboration'
-import { useNeedsYouRuns, useRunPresentation, useRunSince } from '@/store/hooks'
+import { useNeedsYouRuns, useRunPresentation, useRunSince, useSessionNeed } from '@/store/hooks'
 import { useParks } from '@/store/parks'
 import type { RunRecord } from '@/store/runs'
 import type { NavigateOptions } from '@/store/ui'
 import { agentState } from '@/store/subagents'
-import { stateContextOf } from '@/store/selectors'
 import { runWatch } from '@/store/watches'
 
 export interface RunNavigation {
@@ -77,11 +76,11 @@ interface FrameAction {
 
 /** The needs-you table names the action; the frame performs it in place. `shown` are the views on screen in the frame. */
 export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentTerminal, nav: RunNavigation): FrameAction | null {
-  const now = useClock()
-  const condition = useStore((s) => needsYou(run, stateContextOf(s, now)))
+  const condition = useSessionNeed(run)
+  const questionID = useStore((s) => s.askItems?.[run.id]?.question ?? s.ignoredItems?.[run.id]?.find((item) => item.question)?.question?.id)
   const room = useStore((s) => s.roomMessages[run.id])
   const selfID = useStore((s) => s.info?.member.id)
-  const presented = useRunPresentation(run)
+  const presented = useRunPresentation(run, 'header')
   const requested = useStore((s) => Boolean(s.acpSessions[run.id]?.pending.length))
   const agentAction = useAgentAction(run)
   // A refusal shows in the callout above Chat's composer and the terminal.
@@ -128,8 +127,7 @@ export function usePrimaryAction(run: RunRecord, shown: RunView[], agent: AgentT
     case 'terminal':
       return openTerminal()
     case 'question': {
-      const question = useStore.getState().askItems?.[run.id]?.question
-      return question ? { label: action.label, act: () => useStore.getState().navigate('needs-you', { question }) } : null
+      return questionID ? { label: action.label, act: () => useStore.getState().navigate('needs-you', { question: questionID }) } : null
     }
     case 'run':
       return agentStart
@@ -154,7 +152,7 @@ export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentT
 
 /** A phone's header line cuts what a wait last read short, so it gets a line of its own. */
 function WaitLine({ run }: { run: RunRecord }) {
-  const shown = useRunPresentation(run)
+  const shown = useRunPresentation(run, 'header')
   const now = useClock()
   const line = shown.state === 'needs-you' && shown.wait?.kind === 'system_fault'
     ? stateWords(shown, undefined, now).detail
@@ -203,7 +201,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
       ? Object.values(s.acpSessions[run.id]?.agents.agents ?? {}).filter((agent) => agentState(agent) === 'running').length
       : 0,
   )
-  const since = useRunSince(run, state)
+  const since = useRunSince(run, state, 'status')
   const words = stateWords(presentation, since, useClock())
   const name = headerStateName(run, presentation, useParks(run))
   const detail = [

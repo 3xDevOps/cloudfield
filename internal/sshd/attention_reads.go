@@ -3,7 +3,6 @@ package sshd
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // sessionReasonKinds are the items whose reason carries the session's
@@ -23,7 +21,6 @@ var sessionReasonKinds = map[string]bool{
 	protocol.AttentionKindBlocked:      true,
 	protocol.AttentionKindNeedsInput:   true,
 	protocol.AttentionKindFailed:       true,
-	protocol.AttentionKindEnded:        true,
 }
 
 // toolKinds and optionKinds are the kinds ACP defines of a tool call and of
@@ -46,8 +43,7 @@ func knownKind[K ~string](kind string, known []K) string {
 // attentionReads puts in each item, in place of what a carried session
 // wrote that member's agent does not read, what it reads: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
-// reason of its refused checkout or of its own kept one (keptForBranch), the
-// words of an ended item with no branch where Reads gives none, why a
+// reason of its refused checkout, why a
 // conversation item's is not open as Reads.ConversationError gives it, the
 // question it asks (hideQuestion) and the label of a default it
 // took, and its agent's request: its id and its options' ids as
@@ -55,10 +51,7 @@ func knownKind[K ~string](kind string, known []K) string {
 // options' labels, with no form or link, and its tool kind and its options'
 // kinds where ACP defines them (knownKind). A request the
 // server raised for it reads as the server wrote it, a carried session's
-// to its person as Name. An entry of Kept reads by its own session: its
-// title as an item's, its branch as Reads.Head and its reason as Reads.Text
-// read them; one whose session is deleted since the item was built is left
-// out. built holds, by id, the runs the items were built from: an item's
+// to its person as Name. built holds the runs the items were built from: an item's
 // reason reads by that run, or by the stored one where built holds none,
 // and its title by the stored one.
 func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, built map[domain.RunID]*domain.Run, lists ...[]protocol.AttentionItem) error {
@@ -92,24 +85,6 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 			titled := *stored
 			reads.DomainRun(ctx, &titled)
 			it.Title = push.RunTitle(&titled)
-			kept := it.Kept[:0]
-			for _, k := range it.Kept {
-				// Asked before the run is read, as for the item.
-				reads.Line(ctx, domain.RunID(k.RunID))
-				of, getErr := get(domain.RunID(k.RunID))
-				if errors.Is(getErr, store.ErrNotFound) {
-					continue
-				}
-				if getErr != nil {
-					return getErr
-				}
-				readOf := *of
-				reads.DomainRun(ctx, &readOf)
-				k.Title, k.Branch = push.RunTitle(&readOf), reads.Head(ctx, of, k.Branch)
-				k.Reason, _ = reads.Text(ctx, of.ID, k.Reason)
-				kept = append(kept, k)
-			}
-			it.Kept = kept
 			if line == "" {
 				continue
 			}
@@ -119,10 +94,7 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 			if read.Reason != run.Reason && sessionReasonKinds[it.Kind] {
 				it.Reason = line
 			}
-			if it.Kind == protocol.AttentionKindEnded && read.Branch == "" && strings.HasSuffix(it.Reason, continueBranch) {
-				it.Reason = endedLead(&read) + unmergedWork + continueBranch
-			}
-			if it.Kind == protocol.AttentionKindCheckoutRefused || it.Kind == protocol.AttentionKindCheckoutKept && strings.HasPrefix(it.Reason, keptForBranch) {
+			if it.Kind == protocol.AttentionKindCheckoutRefused {
 				it.Reason = line
 			}
 			if it.Kind == protocol.AttentionKindConversation {

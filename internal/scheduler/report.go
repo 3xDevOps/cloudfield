@@ -27,9 +27,9 @@ var errProvisioning = errors.New("the session is still provisioning")
 // Sidecar persistence precedes any observable change; no input delta is saved as
 // the last execution report or replayed on recovery.
 //
-// Interactive outcomes share blocked reports' nonterminal park: only a real
-// turn end with no pending input shows the reason, and only Working after
-// that park clears it. Background outcomes instead start their terminal finish.
+// Interactive outcomes park without finishing the run. An interruption
+// settles only a pending request for a member, not a reported finish.
+// Background outcomes instead start their terminal finish.
 //
 // The agent starts before its launch marks the run running, so a report that
 // arrives while the run is provisioning waits for that, up to reportWait.
@@ -186,7 +186,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	if turnStarts && entry.idleReason == reportedSuccessReason && entry.promptWaits(submitted) {
 		held = false
 	}
-	settled := turnEnd(execution) || (entry.betweenTurns && entry.asks() && backgroundWork(execution))
+	settled := entry.outcomeDue(execution)
 	switch {
 	case report.State == agentstatus.Idle && entry.agentReport.State == agentstatus.Working && entry.idleShown &&
 		entry.idleReason == reportedSuccessReason && entry.reopened(submitted):

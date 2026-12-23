@@ -1544,9 +1544,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		Confirm:         d.s.confirm,
 		OnState: func(st acphost.TurnState) {
 			<-published
-			// A turn the driver ends by closing its session reports
-			// interrupted, which would ask the member to continue a run
-			// they closed.
+			// Closing the session ourselves is not a turn interruption.
 			if d.stopping(r) {
 				return
 			}

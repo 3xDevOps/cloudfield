@@ -178,8 +178,12 @@ const shownOf = (q: AttentionQuestion | undefined, option: string) => q && JSON.
   q.pictures_requested?.by_name, q.pictures_requested?.at,
 ])
 
-const listed = (list: { items?: AttentionItem[] | null; defaulted?: AttentionItem[] }, questionID: string) =>
-  [...(list.items ?? []), ...(list.defaulted ?? [])].find((i) => i.question?.id === questionID)?.question
+const listed = (list: { items?: AttentionItem[] | null; optional?: AttentionItem[]; ignored?: AttentionItem[]; defaulted?: AttentionItem[] }, questionID: string) => {
+  for (const items of [list.items, list.optional, list.ignored, list.defaulted]) {
+    const found = items?.find((i) => i.question?.id === questionID)
+    if (found) return found.question
+  }
+}
 
 /**
  * Reads the list once for Confirm, waiting at most `confirmReadMs`, so the server records the checkout a fresh read

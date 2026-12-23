@@ -472,7 +472,7 @@ func attention(params, result json.RawMessage) Source {
 	if json.Unmarshal(result, &r) != nil {
 		return Source{Fixed: contextlevel.Outside}
 	}
-	for _, it := range append(r.Items, r.Defaulted...) {
+	for it := range r.All() {
 		if m := it.Message; m != nil {
 			src.Authors = append(src.Authors, viaAuthor(m.From, it.RunID, m.Via))
 		}

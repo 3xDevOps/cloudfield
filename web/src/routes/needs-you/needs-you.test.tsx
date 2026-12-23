@@ -14,10 +14,10 @@ Element.prototype.scrollIntoView = vi.fn()
 
 const base = { workspace_id: workspace.id, harness: 'claude', since: '2026-08-14T10:02:00Z' }
 
-async function showNeedsYou(items: AttentionItem[]) {
+async function showNeedsYou(items: AttentionItem[], member = alice) {
   atViewport(390, { pointer: 'coarse' })
   useStore.getState().setOnboarded(true)
-  await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
+  await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]), serverInfo: vi.fn(async () => ({ ...serverInfo, member })) }))
   useStore.setState({
     runs: {},
     route: { name: 'needs-you', params: {} },
@@ -33,154 +33,6 @@ async function showNeedsYou(items: AttentionItem[]) {
 }
 
 describe('Needs you cards', () => {
-  it('leads with the kept local commit even before the session loads, and offers its full reason', async () => {
-    const error = `it holds work a commit cannot carry: local branch "export" at ${'1234abcd'.repeat(5)}, which no branch or tag of the workspace holds`
-    const cards = await showNeedsYou([{ ...base, kind: 'checkout-kept', run_id: 'run_q', title: 'Export', reason: `Checkout kept for branch export: ${error}` }])
-    const summary = cards.getByRole('button', { name: /Checkout kept.*1234abcd/ })
-    expect(summary.textContent).not.toContain('a commit cannot carry')
-    fireEvent.click(summary)
-    expect(cards.getByText(error).tagName).toBe('PRE')
-  })
-
-  describe('checkouts kept for the subsessions of an ended session', () => {
-    const refusal = (branch: string, error: string) => ({ branch, error, outcome: 'checkout-kept', head: '', size: 0, whole: true, bound: 0, note: '', kept: true }) as const
-    const ended = { status: 'completed', state: '', finished_at: '2026-08-14T10:20:00Z', sandbox: { state: 'none' } } as const
-    const lead: AttentionItem = {
-      ...base, kind: 'checkout-kept', run_id: 'run_lead', title: 'Ship the parser', reason: 'Checkouts kept for 2 subsessions',
-      kept: [
-        { run_id: 'run_a', title: 'Fix the lexer', branch: 'cloudfield/lexer', repository: 'parser', reason: 'gitengine: keep the checkout of session run_a: a stash holds work' },
-        { run_id: 'run_b', title: 'Write the docs', branch: 'cloudfield/docs', reason: 'an untracked file holds work' },
-        { run_id: 'run_a', title: 'Fix the lexer', branch: 'cloudfield/lexer', repository: 'parser-tools', reason: 'a rebase is under way' },
-      ],
-    }
-    const load = (own?: ReturnType<typeof refusal>) => act(() => {
-      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox', 'discard'] } }))
-      const { upsertRun } = useStore.getState()
-      upsertRun(run({ ...ended, id: 'run_lead', task: 'Ship the parser', publish_refusals: own && [own] }))
-      upsertRun(run({ ...ended, id: 'run_a', task: 'Fix the lexer', parent_run_id: 'run_lead', publish_refusals: [refusal('cloudfield/lexer', 'a stash holds work')] }))
-      upsertRun(run({ ...ended, id: 'run_b', task: 'Write the docs', parent_run_id: 'run_lead', publish_refusals: [refusal('cloudfield/docs', 'an untracked file holds work')] }))
-    })
-    const buttons = (scope: HTMLElement) => within(scope).queryAllByRole('button').map((button) => button.textContent)
-
-    it('lists each subsession once under its parent, with its branches and reasons, and counts them', async () => {
-      const cards = await showNeedsYou([lead])
-      load()
-      expect(cards.getAllByRole('group')).toHaveLength(1)
-      const [lexer, docs, ...rest] = within(cards.getByRole('region', { name: /^Subsessions\s*2$/ })).getAllByRole('listitem')
-      expect(rest).toEqual([])
-      expect(within(lexer!).getAllByText('cloudfield/lexer').map((branch) => branch.parentElement!.textContent)).toEqual(['cloudfield/lexer in parser', 'cloudfield/lexer in parser-tools'])
-      for (const fold of within(lexer!).getAllByRole('button', { name: 'Check local work' })) fireEvent.click(fold)
-      for (const text of ['gitengine: keep the checkout of session run_a: a stash holds work', 'a rebase is under way']) expect(within(lexer!).getByText(text)).toBeDefined()
-      expect(within(docs!).getByText('cloudfield/docs').parentElement!.textContent).toBe('cloudfield/docs')
-      fireEvent.click(within(docs!).getByRole('button', { name: 'Write the docs' }))
-      expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_b' } })
-    })
-
-    it('resumes and discards the subsession whose row it is, and only opens the parent from the foot', async () => {
-      const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
-      const get = vi.spyOn(api, 'runGet').mockReturnValue(new Promise(() => {}))
-      onTestFinished(() => {
-        resume.mockRestore()
-        get.mockRestore()
-        useStore.getState().closePaletteDialog()
-      })
-      const cards = await showNeedsYou([lead])
-      load()
-      const docs = cards.getByRole('listitem', { name: 'Write the docs' })
-      expect(buttons(docs)).toEqual(['Write the docs', 'Check local work', 'Resume', 'Discard…'])
-      expect(buttons(cards.getByLabelText('Ship the parser')).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
-      fireEvent.click(within(docs).getByRole('button', { name: 'Discard… Write the docs' }))
-      expect(useStore.getState()).toMatchObject({ paletteDialog: 'discard', paletteRunID: 'run_b' })
-      act(() => useStore.getState().closePaletteDialog())
-      fireEvent.click(within(docs).getByRole('button', { name: 'Resume Write the docs' }))
-      const { alone, choose } = useStore.getState().resumeChoice!
-      await act(async () => {
-        useStore.getState().setResumeChoice(null)
-        choose(alone)
-      })
-      await waitFor(() => expect(resume).toHaveBeenCalledWith('run_b', { detach: true }))
-    })
-
-    it("puts the parent's own kept checkout first, with its own Resume and Discard", async () => {
-      const cards = await showNeedsYou([lead])
-      load(refusal('cloudfield/parser', 'a merge is under way'))
-      const card = cards.getByLabelText('Ship the parser')
-      const [own, subsessions] = within(card).getAllByRole('region')
-      expect(within(own!).getByRole('heading').textContent).toBe('This session')
-      expect(within(own!).getByText('cloudfield/parser')).toBeDefined()
-      expect(within(own!).getByRole('button', { name: 'Check local work' })).toBeDefined()
-      for (const name of ['Resume Ship the parser', 'Discard… Ship the parser']) expect(within(own!).getByRole('button', { name })).toBeDefined()
-      expect(buttons(own!)).toEqual(['Check local work', 'Resume', 'Discard…'])
-      expect(within(subsessions!).getAllByRole('listitem')).toHaveLength(2)
-      expect(buttons(card).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
-    })
-
-    it('leads each repository with a short summary and folds the whole reason under it', async () => {
-      const reason = `it holds work a commit cannot carry: local branch "docs" at ${'1234abcd'.repeat(5)}, which no branch or tag of the workspace holds`
-      const cards = await showNeedsYou([{ ...lead, kept: [{ ...lead.kept![1]!, reason }, lead.kept![2]!] }])
-      const docs = within(cards.getByRole('listitem', { name: 'Write the docs' }))
-      expect(docs.queryByText(reason)).toBeNull()
-      const fold = docs.getByRole('button', { name: 'Local commit 1234abcd' })
-      expect(fold.getAttribute('aria-expanded')).toBe('false')
-      fireEvent.click(fold)
-      expect(docs.getByText(reason).tagName).toBe('PRE')
-      expect(docs.getByRole('button', { name: 'Copy error' })).toBeDefined()
-      expect(within(cards.getByRole('listitem', { name: 'Fix the lexer' })).getByRole('button', { name: 'Check local work' })).toBeDefined()
-    })
-
-    it('shows five subsessions, counts them all, and opens the rest on request', async () => {
-      const kept = Array.from({ length: 7 }, (_, i) => ({ run_id: `run_${i}`, title: `Part ${i}`, branch: `cloudfield/part-${i}`, reason: 'a stash holds work' }))
-      const cards = await showNeedsYou([{ ...lead, kept }])
-      const section = within(cards.getByRole('region', { name: /^Subsessions\s*7$/ }))
-      expect(section.getAllByRole('listitem')).toHaveLength(5)
-      fireEvent.click(section.getByRole('button', { name: 'Show 2 more' }))
-      expect(section.getAllByRole('listitem')).toHaveLength(7)
-      fireEvent.click(section.getByRole('button', { name: 'Show less' }))
-      expect(section.getAllByRole('listitem')).toHaveLength(5)
-    })
-
-    it('gives the row title its own 44px of height on a touch screen, so its tap area stays off the summary below', async () => {
-      const cards = await showNeedsYou([lead])
-      expect([...cards.getByRole('button', { name: 'Write the docs' }).classList]).toContain('coarse:min-h-11')
-    })
-
-    // jsdom has no layout: these are the classes that keep the title inside its row.
-    it('wraps a long unbroken subsession title inside its row, cut with an ellipsis', async () => {
-      const title = 'x'.repeat(73)
-      const cards = await showNeedsYou([{ ...lead, kept: [{ ...lead.kept![1]!, title }] }])
-      const button = within(cards.getByRole('listitem', { name: title })).getByRole('button', { name: title })
-      expect([...button.classList]).toContain('max-w-full')
-      expect([...button.firstElementChild!.classList]).toEqual(expect.arrayContaining(['line-clamp-2', 'wrap-anywhere']))
-    })
-
-    it('says what Resume and Discard do to a session, before the sessions load and after', async () => {
-      const cards = await showNeedsYou([lead])
-      const says = 'Resume opens that session in a new sandbox. Discard deletes all its kept checkouts and any work saved only there.'
-      expect(cards.getByText(says)).toBeDefined()
-      load()
-      expect(cards.getByText(says)).toBeDefined()
-    })
-
-    it('lists every subsession of a deleted parent, the one the item names included, and names no parent', async () => {
-      const cards = await showNeedsYou([{ ...lead, run_id: 'run_a', title: 'Fix the lexer' }])
-      load()
-      act(() => useStore.setState((s) => ({ runs: { run_a: s.runs.run_a!, run_b: s.runs.run_b! } })))
-      const card = cards.getByRole('group')
-      expect(within(card).getAllByRole('region')).toHaveLength(1)
-      expect(within(card).getAllByRole('listitem')).toHaveLength(2)
-      expect(within(card).queryByText('Subsession of')).toBeNull()
-      expect(buttons(card).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
-    })
-
-    it("says what is kept in the server's words until the parent loads", async () => {
-      const cards = await showNeedsYou([lead])
-      expect(cards.getByText('Checkouts kept for 2 subsessions')).toBeDefined()
-      expect(buttons(cards.getByRole('listitem', { name: 'Write the docs' }))).toEqual(['Write the docs', 'Check local work'])
-      load()
-      expect(cards.queryByText('Checkouts kept for 2 subsessions')).toBeNull()
-    })
-  })
-
   it('opens a session title on its last chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'disconnected', run_id: 'run_q', title: 'lost connection', reason: 'Agent disconnected',
@@ -283,40 +135,6 @@ describe('Needs you cards', () => {
     expect(sub.getAllByText(/Subsession of/)).toHaveLength(1)
     expect(sub.getByRole('button', { name: 'ship parser' })).toBeDefined()
     expect(within(screen.getByLabelText('Decisions for handed off')).queryByText(/Subsession of/)).toBeNull()
-  })
-
-  it('lists a session the server ended with its reason and Open, after the failures', async () => {
-    const reason = 'Ended by a server restart with unmerged work on cloudfield/run-e · open it to continue from the branch'
-    const cards = await showNeedsYou([
-      { ...base, kind: 'ended', run_id: 'run_e', title: 'ended by a restart', reason },
-      { ...base, kind: 'failed', run_id: 'run_f', title: 'failed', reason: 'Agent reported failure' },
-    ])
-    expect(cards.getAllByRole('listitem').map((item) => item.getAttribute('aria-label') ?? item.firstElementChild?.getAttribute('aria-label'))).toEqual(['failed', 'ended by a restart'])
-    const card = within(cards.getByLabelText('ended by a restart'))
-    expect(card.getByText(reason)).toBeDefined()
-    fireEvent.click(card.getByRole('button', { name: 'Open' }))
-    expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_e' } })
-  })
-
-  it('puts Resume in place of Open on an ended session, and on a finished row, where the server reopens them', async () => {
-    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
-    onTestFinished(() => resume.mockRestore())
-    const cards = await showNeedsYou([
-      { ...base, kind: 'ended', run_id: 'run_e', title: 'ended by a restart', reason: 'Ended by a server restart before it finished · open it to see where it stopped' },
-      { ...base, kind: 'ready', run_id: 'run_r', title: 'reported success', reason: 'Agent reported success' },
-    ])
-    act(() => {
-      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] } }))
-      useStore.getState().upsertRun(run({ id: 'run_e', task: 'ended by a restart', status: 'interrupted', finished_at: '2026-08-14T10:20:00Z', sandbox: { state: 'none' } }))
-      useStore.getState().upsertRun(run({ id: 'run_r', task: 'reported success', status: 'completed', finished_at: '2026-08-14T10:20:00Z', sandbox: { state: 'none' } }))
-    })
-    const card = within(cards.getByLabelText('ended by a restart'))
-
-    fireEvent.click(await card.findByRole('button', { name: 'Resume' }))
-    expect(card.queryByRole('button', { name: 'Open' })).toBeNull()
-    expect(resume).toHaveBeenCalledWith('run_e')
-    fireEvent.click(within(screen.getByRole('region', { name: /^Finished: review/ })).getByRole('button', { name: 'Resume' }))
-    expect(resume).toHaveBeenCalledWith('run_r')
   })
 
   it('shows the reason an older server parked a session at its disk limit with as written, and Resume in place of Open', async () => {
@@ -503,6 +321,19 @@ describe('Needs you cards', () => {
     expect(cards.getAllByText(/Which port\?/)).toHaveLength(1)
   })
 
+  it('keeps the other room decision and its draft across Ignore and Restore', async () => {
+    const room = (id: string): AttentionItem => ({ ...base, kind: 'room-question', run_id: 'run_same', title: id, reason: `Bob asked: ${id}?`, message: { id, body: `${id}?` } })
+    const cards = await showNeedsYou([room('first'), room('second')])
+    const field = () => screen.getByRole('textbox', { name: 'Reply to second' })
+    fireEvent.input(field(), { target: { value: 'Keep this draft' } })
+    fireEvent.click(within(cards.getByRole('group', { name: 'first' })).getByRole('button', { name: 'Ignore' }))
+    expect(cards.queryByRole('group', { name: 'first' })).toBeNull()
+    expect(field()).toHaveProperty('value', 'Keep this draft')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Ignored/ }), { button: 0 })
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    expect(field()).toHaveProperty('value', 'Keep this draft')
+  })
+
   it('keeps a typed reply when its card is put off with Later', async () => {
     const post = vi.spyOn(api, 'runRoomPost').mockResolvedValue({ message: roomMessage({ kind: 'reply', body: 'Use port 8080', state: 'sent' }) })
     onTestFinished(() => post.mockRestore())
@@ -643,8 +474,43 @@ describe('Needs you keys', () => {
     ...base, kind: 'permission', run_id: runID, title: `session ${runID}`, reason: 'Permission requested',
     request: { id: `req_${runID}`, kind: 'permission', title: 'Run go vet?', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Reject', kind: 'reject_once' }] },
   })
-  const held = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem').findIndex((item) => item.querySelector('[aria-keyshortcuts="Escape"]'))
-  const order = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem').map((item) => item.dataset.queueKey)
+  const held = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem', { hidden: true }).findIndex((item) => item.querySelector('[aria-keyshortcuts="Escape"]'))
+  const order = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('group', { name: /^session run_/ }).map((item) => item.getAttribute('aria-label')?.slice(8))
+
+  it('shows another failed start even when its wait still dates from the first hold', async () => {
+    const first: AttentionItem = { ...base, kind: 'needs-input', run_id: 'run_held', title: 'Run tests', reason: 'Sandbox did not start: no host', status_changed_at: base.since }
+    const cards = await showNeedsYou([first], bob)
+    fireEvent.click(cards.getByRole('button', { name: 'Ignore' }))
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [{ ...first, reason: 'Sandbox did not start: no space', status_changed_at: '2026-08-14T10:05:00Z' }] })
+    await act(() => refreshAttention())
+    expect(screen.getByRole('list', { name: 'Needs you' }).textContent).toContain('Sandbox did not start: no space')
+    expect(screen.queryByRole('tab', { name: /^Ignored/ })).toBeNull()
+  })
+
+  it('ignores only this notification, never answers it, and restores it even after a refresh', async () => {
+    const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
+    onTestFinished(() => respond.mockRestore())
+    const item = ask('run_ignore')
+    onTestFinished(() => {
+      useStore.setState({ ignoredKeys: new Set() })
+      localStorage.clear()
+    })
+    const cards = await showNeedsYou([item], bob)
+    fireEvent.click(cards.getByRole('button', { name: 'Ignore' }))
+    await act(() => refreshAttention())
+    expect(screen.getByText('1 request ignored on this device')).toBeDefined()
+    expect(screen.getByRole('tab', { name: 'Waiting' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'View ignored' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    expect(await screen.findByRole('tab', { name: 'Waiting 1' })).toBeDefined()
+    expect(respond).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Ignore' }))
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [{ ...item, request: { ...item.request!, id: 'replacement' } }] })
+    await act(() => refreshAttention())
+    expect(screen.queryByRole('tab', { name: /^Ignored/ })).toBeNull()
+    fireEvent.keyDown(window, { key: '2' })
+    await waitFor(() => expect(respond).toHaveBeenCalledWith('run_ignore', 'replacement', 'deny'))
+  })
 
   it('moves with J and K, answers the request in hand with a digit, and puts it off with Esc', async () => {
     const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })

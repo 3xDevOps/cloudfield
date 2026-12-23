@@ -81,10 +81,9 @@ describe('Mark all complete', () => {
 
   it('words one session in the singular', async () => {
     serve([...clean(1), warned('run_w1')], 1)
-    render(<MarkAllCompleteDialog readyOnly onClose={vi.fn()} />)
+    render(<MarkAllCompleteDialog onClose={vi.fn()} />)
 
     expect(await screen.findByRole('heading', { name: 'Mark 1 session complete?' })).toBeTruthy()
-    expect(vi.mocked(api.runReviewFinished)).toHaveBeenCalledWith({ ready_only: true })
     expect(screen.getByText('1 session of another member is not included.')).toBeTruthy()
     expect(screen.getByRole('heading', { name: '1 has a close warning and is left out' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '1 without warnings' })).toBeTruthy()

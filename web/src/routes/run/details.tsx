@@ -26,7 +26,7 @@ import { useClock } from '@/lib/clock'
 import { errorSentence, formatBytes, message, nearDiskLimit } from '@/lib/format'
 import { useMoreBelow } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
-import { agentNotRunning, keptCheckout, needsYou } from '@/lib/needs-you'
+import { agentNotRunning, keptCheckout } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { shellQuote } from '@/lib/shell'
 import { headerStateName, markOf, stateName, stateTone, stateWords, toneOf } from '@/lib/status'
@@ -53,12 +53,11 @@ import { WaitConditions } from '@/routes/run/wait-conditions'
 import { cn, focusRingInset } from '@/lib/utils'
 import { useStore } from '@/store'
 import { compareInstants, isDoneNote } from '@/store/collaboration'
-import { useCapability, useCommandName, useRunPresentation, useRunSince } from '@/store/hooks'
+import { useCapability, useCommandName, useRunPresentation, useRunSince, useSessionNeed } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
 import { useParks } from '@/store/parks'
 import { loadMessagePage, messageScopeKey, useMessageList, type MessageScope } from '@/store/messages'
 import { isTerminal, type RunRecord } from '@/store/runs'
-import { stateContextOf } from '@/store/selectors'
 
 const emptyMessages: RoomMessage[] = []
 
@@ -651,7 +650,7 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
 /** The state's badge and the sentence that says why, as the toolbar shows them. */
 export function Status({ run }: { run: RunRecord }) {
   const presented = useRunPresentation(run, 'status')
-  const since = useRunSince(run, presented.state)
+  const since = useRunSince(run, presented.state, 'status')
   const words = stateWords(presented, since, useClock())
   const name = headerStateName(run, presented, useParks(run))
   const sentence = [words.label !== stateName(presented) && words.label !== name && words.label, words.detail].filter(Boolean).join(' / ')
@@ -736,9 +735,8 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
 }
 
 function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunView[]; agent: AgentTerminal; nav: RunNavigation }) {
-  const now = useClock()
-  const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
-  const presented = useRunPresentation(run)
+  const condition = useSessionNeed(run)?.id
+  const presented = useRunPresentation(run, 'header')
   // A phone's Details sheet covers the header, and with it the header's Resume.
   const resume = useResumeAction(run, false).action
   const mobile = useIsMobile()
@@ -785,10 +783,9 @@ export function RunDetails({ run, covered, shown, agent, agentName, room, nav, i
 }) {
   const requests = useRunRequests(run, agent.localControl)
   const waiting = requests.inputs.length + requests.sudo.length + requests.sessionRequests.length + requests.steers.length + requests.questions.length
-  const now = useClock()
-  const condition = useStore((s) => needsYou(run, stateContextOf(s, now))?.id)
-  const presented = useRunPresentation(run)
-  const showNeeds = waiting > 0 || (condition && condition !== 'checkout-kept')
+  const condition = useSessionNeed(run)?.id
+  const presented = useRunPresentation(run, 'header')
+  const showNeeds = waiting > 0 || condition !== undefined
   const interrupted = run.status === 'failed' || run.status === 'interrupted' || run.state === 'disconnected' || agentNotRunning(run)
   return (
     <div className="@container/details flex flex-col">

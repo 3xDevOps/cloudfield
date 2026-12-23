@@ -1,6 +1,6 @@
 import { closeState } from '@/lib/close-check'
 import type { RunActionCandidate } from '@/lib/commands'
-import { needsYou, terminalInUse, type StateContext } from '@/lib/needs-you'
+import { keptCheckout, needsYou, sessionContext, terminalInUse, type StateContext } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { Member, RunCloseCheck } from '@/lib/types'
 import type { Capability } from '@/lib/capability'
@@ -103,7 +103,8 @@ function holds(run: RunRecord, ctx: StateContext): string | undefined {
   const parent = run.parent_run_id && !run.detached ? ctx.runs[run.parent_run_id] : undefined
   // A completed parent not yet accepted keeps its attached children to close with it.
   if (parent && (!isTerminal(parent.status) || (parent.status === 'completed' && parent.review !== 'accepted'))) return 'its parent session is still open'
-  if (needsYou(run, ctx)) return 'needs you'
+  if (needsYou(run, sessionContext(run, ctx))) return 'needs you'
+  if (keptCheckout(run)) return 'checkout kept'
   if (terminalInUse(run, ctx)) return 'a program is running in its terminal'
   // needsYou asks about the viewer; a question to a teammate who owns the run counts too.
   if (run.unanswered_questions) return 'a question is waiting for its owner'
@@ -117,6 +118,7 @@ function holds(run: RunRecord, ctx: StateContext): string | undefined {
       return undefined
     case 'waiting':
     case 'idle':
+      if (run.reason === 'turn interrupted') return 'turn interrupted'
       return run.cause === 'turn-end' && !run.wait ? undefined : 'waiting on a reported condition'
     case 'waiting-ci':
       return 'waiting on CI'

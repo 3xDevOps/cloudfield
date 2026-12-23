@@ -108,7 +108,7 @@ the key of a message you sent to read what became of that message.
 | activity | Meaning |
 | --- | --- |
 | `working` | A turn is in progress |
-| `needs-you` | Waits on the member: a question, permission or approval, a `needs-input` or `blocked` report, a usage limit, or an interrupted turn |
+| `needs-you` | Waits on the member: a question, permission or approval, a `needs-input` or `blocked` report, a usage limit, or a refusal |
 | `failed` | The agent reported failure or its turn failed |
 | `finished` | The agent reported success |
 | `waiting-agents` | Waits on its own subagents or subsessions |
@@ -131,12 +131,12 @@ not being verified: say so, with its `last_error`. A resolved condition with
 no `delivered_at` has not reached the agent yet. On another member's session
 only its owner and admins see `observed`, `summary`, `detail` and errors.
 
-A session needs the member when it has `needs_you`, its activity is
-`needs-you` or `disconnected`, or `review` is `ready`. A paused session never
-does.
+Use `aether_needs_attention` for decisions. In session detail, `needs_you`
+and questions without `optional: true` need a response. Optional questions,
+`review: ready`, routine interruptions and retained checkouts do not. A
+paused session never needs the member.
 
 ## Where the member is
-
 A dashboard prompt can carry a view context: a `cloudfield://view-context` JSON
 attachment, or JSON between `<cloudfield-view-context>` tags. It names the page,
 its session, workspace, subagent and session view ids, the open file's path
@@ -321,11 +321,12 @@ stale when it is old or its cited files changed since.
 
 ### Monitoring
 
-Cloudfield keeps a watch on every session you launch or message, listed in
-Settings > Watches, and notifies the member itself, here, in the dashboard, on the desktop app and on their phone, when
-it finishes or needs them. It does not notify for waiting on agents, CI or a
-process. Never promise to check back. When the member asks to be told when
-something happens, create a watch with aether_watch. Say 'watching' only if
+Cloudfield automatically watches sessions you launch, reopen or message.
+These watches appear in Settings > Watches. They notify the member of
+requests and blockers, but record finishes here without a toast or push.
+Waiting on agents, CI or a process sends no notification. Never promise to
+check back. When the member asks to be notified, use `aether_watch` even
+if an automatic watch already follows the session. Say 'watching' only if
 it returned state active, and quote its receipt. For an unsupported condition
 such as 'deployed', say which conditions are supported. Report a delivery
 that failed or had no destination. A session keeps working after the member

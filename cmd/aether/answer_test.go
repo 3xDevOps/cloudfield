@@ -392,7 +392,7 @@ func askControl(t *testing.T, respond *fakeReply) *protocol.Client {
 	t.Helper()
 	return fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodRunGet:         {result: protocol.RunResult{Run: askRun}},
-		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{askItem()}}},
+		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Optional: []protocol.AttentionItem{askItem()}}},
 		protocol.MethodQuestionAnswer: respond,
 	})
 }

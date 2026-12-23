@@ -83,12 +83,7 @@ func TestQuestionAnswerIsBoundToItsVersion(t *testing.T) {
 		questionRefusal(t, perr) != (protocol.QuestionRefusal{Reason: protocol.ErrorReasonVersionChanged, Version: 2, State: protocol.QuestionOpen}) {
 		t.Fatalf("answer to version 1 = %v %s, want a version_changed conflict at version 2", perr, perr.Data)
 	}
-	var listed *protocol.AttentionQuestion
-	for _, item := range attentionItems(t, e, e.member.ID, protocol.AttentionListParams{WorkspaceID: string(e.ws.ID)}) {
-		if item.Question != nil && item.Question.ID == id {
-			listed = item.Question
-		}
-	}
+	listed := listedQuestion(t, e, e.member.ID, id)
 	if listed == nil || listed.Version != 2 || len(listed.Options) != 2 || len(listed.Options[1].Pictures) != 1 || listed.Options[1].Pictures[0].ArtifactID != "ar2" {
 		t.Fatalf("Needs you lists %+v, want version 2 with its picture", listed)
 	}

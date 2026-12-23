@@ -240,7 +240,7 @@ describe('run presentation', () => {
   it.each(['ready', 'later'] as const)('keeps a %s review visible alongside a kept checkout', (review) => {
     const kept = { branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' } as const
     const session = toRecord(run({ status: 'completed', review, publish_refusals: [kept] }))
-    expect(presentRun(session, ctx).needsYou?.id).toBe('checkout-kept')
+    expect(groupOf(presentRun(session, ctx))).toBe('review')
     expect(presentRun(session, ctx, 'header').state).toBe('ready')
     expect(presentRun({ ...session, parent_run_id: 'parent' }, ctx, 'header').state).toBe('reported')
   })

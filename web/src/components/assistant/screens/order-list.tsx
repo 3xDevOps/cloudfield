@@ -8,7 +8,7 @@ import { ChevronRight } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { SessionScreen } from '@/lib/session-types'
-import { useAttention } from '@/routes/needs-you/attention'
+import { useOpenQuestions } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 
 /**
@@ -19,7 +19,7 @@ import { useStore } from '@/store'
 export function OrderList({ screen }: { screen: SessionScreen }) {
   const sheet = useContext(AssistantSheet)
   const ids = screen.question_ids ?? []
-  const items = useAttention((s) => s.items)
+  const items = useOpenQuestions()
   const listed = useMemo(() => new Set((items ?? []).flatMap((it) => (it.question ? [it.question.id] : []))), [items])
   const open = useOpenQuestion()
   // On a phone: the question shown, and the questions Needs you listed when Start was tapped.
