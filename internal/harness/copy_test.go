@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,8 +37,12 @@ func TestGeminiCopy(t *testing.T) {
 			if err := os.MkdirAll(chats, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			projects, err := json.Marshal(map[string]any{"projects": map[string]string{cwd: "w"}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			for path, text := range map[string]string{
-				filepath.Join(home, ".gemini", "projects.json"):  `{"projects":{"` + cwd + `":"w"}}`,
+				filepath.Join(home, ".gemini", "projects.json"):  string(projects),
 				filepath.Join(chats, "session-1-0b2f6b8e.jsonl"): tc.journal,
 			} {
 				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
@@ -45,7 +50,9 @@ func TestGeminiCopy(t *testing.T) {
 				}
 			}
 			cmd := exec.CommandContext(t.Context(), node, "-e", geminiCopy, conversation)
-			cmd.Dir, cmd.Env, cmd.Stdin = cwd, []string{"HOME=" + home}, strings.NewReader(tc.id+"\n")
+			cmd.Dir, cmd.Stdin, cmd.Stderr = cwd, strings.NewReader(tc.id+"\n"), t.Output()
+			// Node reads the home folder from USERPROFILE on Windows.
+			cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home}
 			out, err := cmd.Output()
 			if err != nil {
 				t.Fatal(err)
