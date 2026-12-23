@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -42,11 +43,12 @@ func (p *recoveringWorkers) Placed(context.Context, domain.RunID) (string, int64
 // asks says it of each next RecoverExec.
 type linkedRuntime struct {
 	*acpRuntime
-	calls                      sync.Mutex
-	inspects, attaches         int
-	asks                       []bool
-	inspected, destroys, asked int
-	gone, down                 bool
+	calls              sync.Mutex
+	inspects, attaches int
+	asks               []bool
+	inspected, asked   int
+	destroyed          []runtime.ID
+	gone, down         bool
 }
 
 var errLinkDown = errors.New("the worker's link is down")
@@ -97,11 +99,25 @@ func (r *linkedRuntime) RecoverExec(ctx context.Context, identity runtime.ExecId
 	return r.acpRuntime.RecoverExec(ctx, identity)
 }
 
+// Destroy notes each sandbox it is asked to end. The sweep of saved images
+// removes the container a check of one may have left, which is none.
 func (r *linkedRuntime) Destroy(ctx context.Context, id runtime.ID) error {
-	r.calls.Lock()
-	r.destroys++
-	r.calls.Unlock()
+	if !strings.HasPrefix(string(id), string(runtime.ExportContainer(""))) {
+		r.calls.Lock()
+		r.destroyed = append(r.destroyed, id)
+		r.calls.Unlock()
+	}
 	return r.acpRuntime.Destroy(ctx, id)
+}
+
+// keptSandboxes fails t when a sandbox was destroyed.
+func (r *linkedRuntime) keptSandboxes(t *testing.T) {
+	t.Helper()
+	r.calls.Lock()
+	defer r.calls.Unlock()
+	if len(r.destroyed) != 0 {
+		t.Errorf("sandboxes were destroyed: %q", r.destroyed)
+	}
 }
 
 // restartOnWorkers launches an Enhanced session, gives it to the workers
@@ -187,9 +203,7 @@ func TestARestartTakesUpASessionOnceItsWorkerAnswers(t *testing.T) {
 	if n := len(link.all()); n != agents {
 		t.Errorf("%d agents run, want the %d the last server left", n, agents)
 	}
-	if n := link.count(&link.destroys); n != 0 {
-		t.Errorf("the sandbox was destroyed %d times", n)
-	}
+	link.keptSandboxes(t)
 	row, err := s.cfg.Store.GetRun(t.Context(), run)
 	if err != nil || row.Status.Terminal() {
 		t.Errorf("the session is %+v, %v; want it open", row, err)
@@ -265,9 +279,7 @@ func TestACutConnectionKeepsTheAgentOnItsWorker(t *testing.T) {
 	if all := link.all(); len(all) != agents || all[agents-1].exited() {
 		t.Errorf("%d agents were started, want %d, and the first still running", len(all), agents)
 	}
-	if n := link.count(&link.destroys); n != 0 {
-		t.Errorf("the sandbox was destroyed %d times", n)
-	}
+	link.keptSandboxes(t)
 }
 
 // inFlight reports whether run's conversation is open with a turn running.
@@ -438,9 +450,10 @@ func TestASleepingSessionOnAWorkerIsTakenUpPaused(t *testing.T) {
 			if n := link.count(&link.halts); n != tc.want {
 				t.Errorf("paused %d times, want %d", n, tc.want)
 			}
-			if n := link.count(&link.resumes) + link.count(&link.destroys); n != 0 {
-				t.Errorf("the sandbox was woken or destroyed %d times", n)
+			if n := link.count(&link.resumes); n != 0 {
+				t.Errorf("the sandbox was woken %d times", n)
 			}
+			link.keptSandboxes(t)
 			if n := len(link.all()); n != agents {
 				t.Errorf("%d agents run, want %d", n, agents)
 			}
@@ -465,8 +478,9 @@ func TestAMissingWorkerSandboxIsKeptAndTheTriesEndWithTheServer(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the server did not stop while a worker was awaited")
 	}
-	if n := link.count(&link.destroys); n != 0 || len(link.all()) != agents {
-		t.Errorf("destroyed %d times, %d agents; want none and %d", n, len(link.all()), agents)
+	link.keptSandboxes(t)
+	if n := len(link.all()); n != agents {
+		t.Errorf("%d agents were started, want %d", n, agents)
 	}
 	if row, err := s.cfg.Store.GetRun(t.Context(), run); err != nil || row.Status.Terminal() {
 		t.Errorf("the session is %+v, %v; want it open", row, err)
