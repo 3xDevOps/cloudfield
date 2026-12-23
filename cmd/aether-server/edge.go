@@ -36,6 +36,8 @@ import (
 
 const edgeUsage = "usage: cloudfield-server edge <status|claim-code [--admin <member id>]|trust|move <address>|leave> [--config <file>]"
 
+const showServerPublicKeyFlag = "show-server-public-key"
+
 func serviceLogNext() string {
 	return "next\tsudo systemctl status " + serverunit.RestartName() + "; sudo journalctl -u aether-server -n 50 --no-pager"
 }
@@ -99,7 +101,7 @@ func edgeCmd(args []string) error {
 	switch sub {
 	case "status":
 		extra = func(fs *flag.FlagSet) {
-			showKey = fs.Bool("show-server-public-key", false, "also print the server's Ed25519 public key, as unpadded base64url")
+			showKey = fs.Bool(showServerPublicKeyFlag, false, "also print the server's Ed25519 public key, as unpadded base64url")
 		}
 	case "claim-code":
 		extra = func(fs *flag.FlagSet) {

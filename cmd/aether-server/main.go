@@ -896,6 +896,10 @@ func applyConfigFile(fs *flag.FlagSet, path string, optional bool) (map[string]s
 	if err != nil {
 		return nil, "", err
 	}
+	// Apply takes a key for every flag in fs; this one is command line only.
+	if _, ok := values[showServerPublicKeyFlag]; ok {
+		return nil, "", fmt.Errorf("serversetup: unknown option %q", showServerPublicKeyFlag)
+	}
 	retired, err := serversetup.Apply(fs, values)
 	if err != nil {
 		return nil, "", err
