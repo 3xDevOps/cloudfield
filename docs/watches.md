@@ -319,7 +319,7 @@ result counts your subscribed devices.
 
 | `level` | Pushed at once | In a digest |
 | --- | --- | --- |
-| `blockers` (**Needs you now, the rest daily**) | What needs you: a session's [Needs you](failure-handling.md#needs-you) push, a watch's `needs_you` notice and an [assistant card](#assistant-cards) | Everything else, daily at `digest.at` (default `09:00`) |
+| `blockers` (**Needs you now, the rest daily**) | What needs you: a session's [Needs you](failure-handling.md#needs-you) push, a watch's `needs_you` notice, an [assistant card](#assistant-cards) and a [message that mentions you](networking.md#notifications) | Everything else, daily at `digest.at` (default `09:00`) |
 | `batched` (**Needs you now, the rest every 30 minutes**, the default) | The same | Everything else, on the next half hour in `digest.tz` |
 | `all` (**Everything at once**) | Everything | Nothing |
 
@@ -346,8 +346,8 @@ workspace, the title cut at 40 characters, the notice's text on one line, and
 the action. `+N <kind>` counts the items not shown. Agent text is plain text.
 
 Before a digest is sent, each item is checked again. A need that was answered,
-a result you opened or put off on any device, and a notice whose watch you
-paused or deleted are dropped; a digest left empty is not sent. A need of a paused
+a result you opened or put off on any device, a mention you have seen, and a
+notice whose watch you paused or deleted are dropped; a digest left empty is not sent. A need of a paused
 session waits until it resumes. While you use a dashboard the digest waits, as
 other pushes do. When no device takes it, it is tried again every minute, 5
 times in all; each watch notice in it reads `pending` with the push service's

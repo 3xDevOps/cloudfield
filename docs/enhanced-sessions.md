@@ -584,9 +584,10 @@ when no other teammate is called Bob and no file or folder is
 called that. Among those who can open the session, a whole name goes first.
 Close the list with **Escape** to leave the name as text. The message goes to
 both: the agent gets it as text with the name in it, and the teammate finds it
-in their **Needs you**, under **Mentions**. They are told when you send it,
-also while the message reads **Queued for the agent**, waits for the member in
-control or waits for the sandbox. If the session cannot wake, the message
+in their **Needs you**, under **Mentions**. Their phone, browser and desktop app
+[notify them](networking.md#notifications) as soon as you send it, also while
+the message reads **Queued for the agent**, waits for the member in control or
+waits for the sandbox. If the session cannot wake, the message
 reads **Not sent** and stays in your box; sending it again does not tell them
 twice. **Open** in **Needs you** brings them to the message in Chat. **Take
 back** removes the mention with the message. To write to teammates without the

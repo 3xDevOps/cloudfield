@@ -5075,6 +5075,12 @@ CREATE TABLE room_mentions (
 );
 CREATE INDEX idx_room_mentions_unseen ON room_mentions(member_id) WHERE seen_at IS NULL;
 `,
+	// v217: the message a mention was made in. It stays when another message
+	// takes the mention over, so the member's devices know it as the same.
+	`
+ALTER TABLE room_mentions ADD COLUMN first_message_id TEXT NOT NULL DEFAULT '';
+UPDATE room_mentions SET first_message_id = message_id;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -334,7 +334,9 @@ name has them. The list holds everyone else who can open the
 session. A picked name takes its owner's color. Edit the name, or close the
 list with **Escape**, and it is plain text that tells nobody.
 
-The teammate finds the note in their **Needs you**, under **Mentions**, at once.
+The teammate finds the note in their **Needs you**, under **Mentions**, at once,
+and their phone, browser and desktop app
+[notify them](networking.md#notifications).
 **Open** brings them to it in the session's **Details**, however old it is. The
 mention leaves **Needs you** when they open it, press **Mark as read** or read
 the note in the session, and when the note is completed or deleted.

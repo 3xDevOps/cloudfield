@@ -421,6 +421,16 @@ where the device shows them. Sessions the
 they finish, through the [watch](watches.md#assistant-watches) it keeps on
 them.
 
+A message that mentions you notifies you as soon as it is sent, whoever owns
+the session, even while the message still waits for the agent. It is titled
+`<name> mentioned you` and shows the session's title and the start of the
+message; tapping it opens the session at that message. Every level pushes
+it at once, and quiet hours and an open dashboard hold it as they hold what
+needs you. Each message has a notification of its own, beside the session's.
+It is not sent, or is replaced by `No longer needs you`, once you have seen
+the message on any device, its author took it back, its note is done or
+deleted, or you can no longer open the session.
+
 It needs:
 
 - The server-hosted dashboard. `cfd gui` does not offer the switch. The
@@ -489,7 +499,7 @@ notification goes away; a card
 decided or withdrawn elsewhere is replaced, silently, by how it ended, such as
 `Approved: <summary>`.
 
-Sessions, watches and cards that need you, and summaries of them, arrive on
+Sessions, watches, cards and mentions that need you, and summaries of them, arrive on
 the **Sessions that need you** channel; assistant notices, budgets and test
 notifications on **Assistant updates**, which you can quiet separately in
 Android's settings for the app.
