@@ -3120,7 +3120,7 @@ export interface HostJoinCode {
 export interface RunMachine {
   id: string
   name: string
-  /** `lost`: a person removed the machine, so the session can start elsewhere. */
+  /** `lost`: a person removed the machine, so the session can start again on the main server. */
   state: 'connected' | 'unreachable' | 'lost'
   since?: string
   /** When its work there was last saved to this server; absent before the first save. */
