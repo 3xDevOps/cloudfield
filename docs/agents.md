@@ -1149,9 +1149,10 @@ time, the skip lasts up to 30 minutes. A refusal alone cannot send a launch
 to a login billed per use. If a subscription could still serve, Cloudfield
 tries it first.
 
-A new reading showing room, a detected credit top-up, signing in again,
-changing the login's usage limit or credits switch, or restarting the server
-clears the refusal. **New session** explains the skip, for example `At its Fable limit:
+A new reading that shows room for that model, a detected credit top-up,
+signing in again, changing the login's usage limit or credits switch, or
+restarting the server clears the refusal. A reading with no figure for the
+model leaves it in place. **New session** explains the skip, for example `At its Fable limit:
 Claude refused a launch here. Skipped for Fable for 30 minutes.`
 
 ### When a login runs out
