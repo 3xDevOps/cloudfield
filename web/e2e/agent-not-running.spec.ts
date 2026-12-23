@@ -123,6 +123,8 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
   // Any foreground program takes the screen, not the managed conversation.
   await page.keyboard.type('cat\n')
   await expect(callout(page, 'Terminal')).toHaveCount(0, { timeout: 10_000 })
+  await expect(page.locator('[data-slot="pane-header"]').getByRole('status')).toHaveText('Terminal in use')
+  await expect(page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0)
   await page.keyboard.type('manual-program\n')
   await expect(terminal).toContainText('manual-program')
   await expect(terminal).not.toContainText(message)

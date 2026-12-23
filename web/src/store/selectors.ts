@@ -104,6 +104,7 @@ export function stateContextOf(s: RootState, now: number): StateContext {
     roomMessages: s.roomMessages,
     roomStatus: s.roomStatus,
     pausedRuns: s.pausedRuns,
+    terminals: s.terminals,
     startingRuns: s.startingRuns,
     endedItems: s.endedItems,
     askItems: s.askItems,

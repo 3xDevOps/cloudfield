@@ -6,6 +6,7 @@ import {
   memberName,
   needsYou,
   outcomeHeld,
+  terminalInUse,
   waitingOn,
   waitsForSubsessions,
   type NeedsYouCondition,
@@ -31,7 +32,7 @@ type Outcome = 'completed' | 'merged' | 'closed' | 'interrupted'
  * stall whose reason names the turn's phase: the turn may still be in flight, so it did not end.
  */
 /** `reported` is a subsession's success, which is for its parent agent only (outcomeHeld). `closing`: the session's end is saving its work and removing its sandbox. */
-export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported' | 'closing'
+export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported' | 'closing' | 'terminal'
 
 export type RunGroup = 'needs-you' | 'working' | 'review' | 'finished'
 
@@ -207,6 +208,7 @@ function presentation(run: RunRecord, ctx: StateContext, surface?: StateSurface)
     const state = condition.state(run)
     return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
   }
+  if (terminalInUse(run, ctx)) return { state: 'terminal', reason: 'Terminal in use', next: 'Cloudfield does not track programs you start here.' }
   if (waitsForSubsessions(run) && !isPaused(run, ctx)) {
     return { state: 'waiting-agents', reason: subsessionsWaited(run.open_subsessions!), next: 'It reported success with subsessions still open.' }
   }
@@ -387,6 +389,7 @@ export const stateLabel: Record<PresentationState, string> = {
   running: 'Running',
   stalled: 'Possibly stalled',
   'not-running': 'Agent not running',
+  terminal: 'Terminal in use',
   closing: 'Closing',
 }
 
@@ -412,6 +415,7 @@ export const stateTone: Record<PresentationState, Tone> = {
   running: 'neutral',
   stalled: 'waiting',
   'not-running': 'disconnected',
+  terminal: 'neutral',
   closing: 'closed',
 }
 
@@ -437,6 +441,7 @@ export const stateMark: Record<PresentationState, Mark> = {
   running: 'slide',
   stalled: 'stall',
   'not-running': 'sleep',
+  terminal: 'slide',
   closing: 'finish',
 }
 

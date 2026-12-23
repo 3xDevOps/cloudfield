@@ -297,6 +297,18 @@ describe('the header of a Standard session whose agent is not running', () => {
   const primary = (shown: Parameters<typeof usePrimaryAction>[1] = ['terminal']) =>
     renderHook(() => usePrimaryAction(useStore((s) => s.runs.run_1)!, shown, agent, nav))
 
+  it('leaves the terminal to a manual CLI until the shell returns', () => {
+    seed()
+    render(<StateLine run={useStore.getState().runs.run_1!} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+    const header = primary()
+    act(() => useStore.getState().setTerminal('run_1', { connection: 'live', foregroundProgram: true }))
+    expect(screen.getByRole('status').textContent).toBe('Terminal in use')
+    expect(header.result.current).toBeNull()
+    act(() => useStore.getState().setTerminal('run_1', { foregroundProgram: false }))
+    expect(screen.getByRole('status').textContent).toBe('Agent not running')
+    expect(header.result.current?.label).toBe('Resume')
+  })
+
   it('reads Agent not running and offers Resume, which shows the terminal from another view and is held while it runs', async () => {
     const resume = vi.spyOn(api, 'runResume').mockReturnValue(new Promise(() => {}))
     seed()

@@ -60,7 +60,7 @@ type logIndex struct {
 	turnStart int64
 	openTurn  bool
 	mode      string
-	change    AgentChange
+	changeSeq int64
 	prefixSeq int64
 }
 
@@ -199,7 +199,7 @@ func (l *Log) note(h itemHeader, mode string, change *AgentChange, off int64) {
 		l.openTurn = false
 	}
 	if h.Kind == KindReset && change != nil {
-		l.mode, l.change = "", *change
+		l.mode, l.changeSeq = "", h.Seq
 	}
 	if h.Kind == KindModeChange {
 		l.mode = mode
@@ -417,12 +417,17 @@ func (l *Log) TurnStartSeq() int64 {
 	return l.turnStart
 }
 
-// LastAgentChange returns the most recent switch, or the zero value for
-// a session still using its original agent.
-func (l *Log) LastAgentChange() AgentChange {
+// LastAgentChange returns the reset that changed agents, or a zero item
+// for a session still using its original agent.
+func (l *Log) LastAgentChange() (Item, error) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.change
+	seq := l.changeSeq
+	l.mu.Unlock()
+	if seq == 0 {
+		return Item{}, nil
+	}
+	it, _, err := l.Item(seq)
+	return it, err
 }
 
 // Mode includes the latest mode carried by a legacy prefix checkpoint.

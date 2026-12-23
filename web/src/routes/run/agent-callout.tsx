@@ -18,7 +18,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, errorSentence } from '@/lib/format'
-import { agentNotRunning, isPaused } from '@/lib/needs-you'
+import { agentNotRunning, isPaused, terminalInUse } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { Run } from '@/lib/types'
 import { cn, focusRingShown } from '@/lib/utils'
@@ -118,7 +118,8 @@ export function useAgentAction(run: RunRecord): { label: string; act: () => void
   const maySteer = useMaySteer(run)
   const paused = useStore((s) => isPaused(run, s))
   const busy = useStarts((starts) => starts[run.id]?.action !== undefined)
-  if (!maySteer || !agentNotRunning(run) || isTerminal(run.status) || noSandbox(run)) return null
+  const occupied = useStore((s) => terminalInUse(run, s))
+  if (!maySteer || !agentNotRunning(run) || occupied || isTerminal(run.status) || noSandbox(run)) return null
   return run.conversation_resumable || paused
     ? { label: 'Resume', act: () => void startAgent(run.id, 'resume'), disabled: busy }
     : { label: 'New conversation', act: () => useAsked.setState({ runID: run.id }, true), disabled: busy }
@@ -175,7 +176,7 @@ const failedTitle: Record<AgentStart, string> = {
  */
 export function AgentCallout({ run, maySteer, paused, opensUp, terminal, onWake }: { run: RunRecord; maySteer: boolean; paused: boolean; opensUp: boolean; terminal: boolean; onWake: () => void }) {
   const now = useClock()
-  const occupied = useStore((s) => terminal && s.terminals[run.id]?.connection === 'live' && s.terminals[run.id]?.foregroundProgram)
+  const occupied = useStore((s) => terminal && terminalInUse(run, s))
   const { action, error, failed } = useStarts((starts) => starts[run.id]) ?? {}
   const [confirm, setConfirm] = useState(false)
   if (action) {
@@ -189,7 +190,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, terminal, onWake 
     )
   }
   // Keep explicit starts and refusals visible. Chat still explains why messages wait.
-  if (occupied && !paused && !run.asleep_since && !failed && !confirm) return null
+  if (occupied && !failed && !confirm) return null
   const why = run.conversation_error ?? ''
   const since = run.asleep_since
   const resumable = run.conversation_resumable === true

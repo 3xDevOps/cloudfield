@@ -1114,6 +1114,16 @@ describe('switching the Enhanced agent from More', () => {
     expect(useStore.getState().runs.run_1?.harness).toBe('claude')
   })
 
+  it('explains why an installed alternative needs a new VM instead of starting it', async () => {
+    const agents = available.map((a) => ({ ...a, requires_new_vm: a.name === 'codex' }))
+    vi.mocked(api.agentList).mockResolvedValueOnce(agents).mockResolvedValueOnce(agents)
+    open(enhanced)
+    ScriptedSession.last().open()
+    const dialog = await chooseAgent()
+    const list = await openSelect(dialog.getByRole('combobox', { name: 'New agent' }))
+    expect(within(list).getByRole('option', { name: /Codex.*Needs a new VM/ }).getAttribute('aria-disabled')).toBe('true')
+  })
+
   it('does not offer an unavailable server feature even through a wildcard gateway', async () => {
     useStore.setState({ info: serverInfo })
     open(enhanced)
@@ -1122,7 +1132,7 @@ describe('switching the Enhanced agent from More', () => {
 
   it.each<Partial<Run>>([
     { mode: 'tui', acp: false }, { mode: 'headless' }, { member_id: bob.id }, { account_member_id: bob.id },
-    { account_login: 'lgn-work' }, { parent_run_id: 'parent' }, { status: 'completed' },
+    { account_login: 'lgn-work' }, { parent_run_id: 'parent' }, { permission: 'isolated' }, { status: 'completed' },
   ])('omits the switch for an ineligible session: %o', async (over) => {
     open({ ...enhanced, ...over })
     expect((await openMore()).queryByRole('menuitem', { name: /Switch agent/ })).toBeNull()

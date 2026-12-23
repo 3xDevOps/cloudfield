@@ -195,7 +195,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   const presented = useRunPresentation(run, 'status')
   const asks = useNeedsYouRuns([run.id]).has(run.id)
   const presentation = run.switching
-    ? { state: 'working' as const, reason: `Switching to ${modeLabel[run.switching] ?? run.switching}…` }
+    ? { state: 'working' as const, reason: run.switching === run.mode ? 'Switching agents…' : `Switching to ${modeLabel[run.switching] ?? run.switching}…` }
     : presented
   const { state } = presentation
   const subagents = useStore((s) =>

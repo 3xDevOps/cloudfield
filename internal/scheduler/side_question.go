@@ -133,9 +133,25 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 			return "", err
 		}
 	}
+	s.mu.Lock()
+	entry := s.runs[id]
+	switched := entry != nil && entry.adapterHarness != ""
+	changed := entry == nil || entry.switching != "" || entry.harness != run.Harness
+	s.mu.Unlock()
+	if changed {
+		return "", errors.New("the agent's conversation changed before the side question could be asked")
+	}
+	env := slices.Clone(enhancedExecEnv)
+	if switched {
+		settings, envErr := s.adapterEnvironment(ctx, run, profile)
+		if envErr != nil {
+			return "", envErr
+		}
+		env = append(env, settings...)
+	}
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
 		Argv:       profile.SideQuestionCommand(run.HarnessSessionID, model, effort, run.Mode == domain.LaunchACP),
-		WorkingDir: s.cfg.WorktreeMount, Env: slices.Clone(enhancedExecEnv), CreationKey: "side-" + rand.Text(),
+		WorkingDir: s.cfg.WorktreeMount, Env: env, CreationKey: "side-" + rand.Text(),
 	})
 	if err != nil {
 		return "", fmt.Errorf("start the agent's CLI: %w", err)

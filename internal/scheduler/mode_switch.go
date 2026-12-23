@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -125,6 +126,15 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 		}
 		if entry.harness != r.Harness {
 			return fmt.Errorf("%w: the session changed agents; switch modes again", ErrInvalidTransition)
+		}
+		// Never put server credentials in the next-command script. Only
+		// Enhanced can supply another agent's environment at exec time.
+		if mode == domain.LaunchTUI && entry.adapterHarness != "" {
+			for _, name := range profile.EnvPassthrough {
+				if os.Getenv(name) != "" {
+					return fmt.Errorf("%w: the terminal cannot inherit %s after switching agents; launch a Standard session instead", ErrInvalidTransition, name)
+				}
+			}
 		}
 		session = entry.agentSessionID
 		if session == "" {
@@ -438,14 +448,17 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	// The container already holds base; the command exports only what it
-	// changes, merged into base as the launch path merges it.
+	// Workspace variables and secrets are already in the container.
 	merged := maps.Clone(base)
 	if err := harness.MergeEnv(merged, launch.env); err != nil {
 		return nil, nil, 0, false, err
 	}
 	maps.Copy(merged, native.Env)
 	env := make(map[string]string, len(launch.env)+len(native.Env))
+	if m.entry.adapterHarness != "" {
+		maps.Copy(env, m.profile.Env)
+		env[coordtransport.HarnessEnv] = m.run.Harness
+	}
 	for key := range launch.env {
 		env[key] = merged[key]
 	}

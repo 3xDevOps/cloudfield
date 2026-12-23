@@ -104,6 +104,82 @@ func TestSwitchHarnessInterruptsThePreviousTurn(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the replacement agent answers", assistantSaid("pong"))
 }
 
+func TestSwitchHarnessKeepsTheOldAgentWhenMountsCannotChange(t *testing.T) {
+	for _, vm := range []bool{false, true} {
+		t.Run(map[bool]string{true: "VM database", false: "Isolated login"}[vm], func(t *testing.T) {
+			t.Parallel()
+			e, rt := newACPEnv(t, func(cfg *Config) {
+				cfg.Egress = fakeEgress{}
+				if vm {
+					cfg.Runtime = vmACPRuntime{cfg.Runtime.(*acpRuntime)}
+				}
+			})
+			opts := domain.LaunchOptions{Permission: domain.PermissionIsolated}
+			why := "Isolated session"
+			if vm {
+				opts.Permission, why = domain.PermissionDefault, "database mount"
+			}
+			installInHome(t, e, "codex")
+			installInHome(t, e, "codex-acp")
+			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.opened(t, run.ID)
+			if err = e.sched.SwitchHarness(t.Context(), run.ID, e.member.ID, "codex", false, admitNow); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), why) {
+				t.Fatalf("switch: %v, want refusal about %s", err, why)
+			}
+			if len(rt.all()) != 1 || rt.all()[0].exited() {
+				t.Fatal("incompatible mounts interrupted the existing conversation")
+			}
+		})
+	}
+}
+
+func TestSwitchHarnessRecoveryBriefRespectsTheOptOut(t *testing.T) {
+	t.Parallel()
+	e, rt, lose := newLosingEnv(t, hostMemoryAvailable(16<<30))
+	installInHome(t, e, "omp")
+	ctx := t.Context()
+	id, _ := e.launchTalked(t)
+	e.wrote(t, id, "before the switch", time.Now().Add(-time.Minute))
+	if err := e.sched.SwitchHarness(ctx, id, e.member.ID, "omp", false, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.sched.Inject(ctx, id, e.member.ID, domain.AgentPrompt{Text: "after the switch"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, id, "the switched agent's reply", turnEnded("end_turn", 2))
+	e.wrote(t, id, "after the switch", time.Now())
+	lose.Store(true)
+	killAgent(t, rt.all()[1])
+	waitFor(t, "a conversation that cannot be restored", func() bool { return e.sched.Sleep(id).ConversationError != "" })
+	if _, err := e.sched.OpenConversation(ctx, id, e.member.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	sent := strings.Join(carryOn(t, e, rt, id), "\n")
+	if !strings.Contains(sent, "after the switch") || strings.Contains(sent, "before the switch") || strings.Contains(sent, "say pong") {
+		t.Fatalf("recovery crossed the opt-out or omitted the later work: %q", sent)
+	}
+}
+
+func TestSwitchHarnessFailureRestoresAnUnusedAgent(t *testing.T) {
+	t.Parallel()
+	e, rt, lose := newLosingEnv(t)
+	installInHome(t, e, "omp")
+	id := e.launchACP(t, "").ID
+	lose.Store(true)
+	rt.fixture.RefuseSessionsNext = new(atomic.Int32)
+	rt.fixture.RefuseSessionsNext.Store(1)
+	if err := e.sched.SwitchHarness(t.Context(), id, e.member.ID, "omp", false, admitNow); err == nil || !strings.Contains(err.Error(), "open the agent conversation") {
+		t.Fatalf("switch: %v, want session/new refusal", err)
+	}
+	if _, err := e.sched.Inject(t.Context(), id, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, id, "the original agent takes its first message", assistantSaid("pong"))
+}
+
 func TestSwitchHarnessRefusalsPreserveThePreviousConversation(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t)

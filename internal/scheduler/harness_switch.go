@@ -10,7 +10,9 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -51,28 +53,30 @@ func (s *Scheduler) SwitchHarness(ctx context.Context, id domain.RunID, actor do
 	}
 	change := &harnessSwitch{AgentChange: acphost.AgentChange{Harness: target, CarryContext: carry}, releaseOwner: release}
 	err = admit(func() error {
-		run, err := s.cfg.Store.GetRun(ctx, id)
-		if err != nil {
-			return err
+		run, checkErr := s.cfg.Store.GetRun(ctx, id)
+		if checkErr != nil {
+			return checkErr
 		}
 		switch {
 		case run.MemberID != actor:
 			return fmt.Errorf("%w: only the session owner can switch agents", permissions.ErrDenied)
 		case run.Mode != domain.LaunchACP || run.Spare || run.ParentRunID != "":
 			return fmt.Errorf("%w: switch agents in an Enhanced session, not a subsession", ErrInvalidTransition)
+		case run.Permission == domain.PermissionIsolated:
+			return fmt.Errorf("%w: an Isolated session keeps only its original agent's login up to date; launch a new session instead", ErrInvalidTransition)
 		case run.HomeMemberID != actor || run.AccountMember() != actor || run.AccountLogin.Added():
 			return fmt.Errorf("%w: switching agents needs your own home and default login", ErrInvalidTransition)
 		case run.Harness == target:
 			return fmt.Errorf("%w: this session already runs %s", ErrInvalidTransition, target)
 		}
-		if err = s.mayLaunch(ctx, actor, runWorkspaces(run)); err != nil {
-			return err
+		if checkErr = s.mayLaunch(ctx, actor, runWorkspaces(run)); checkErr != nil {
+			return checkErr
 		}
 		defer s.LockLogins(actor)()
 		change.Previous = run.Harness
-		change.command, err = s.switchCommand(ctx, run, target)
-		if err != nil {
-			return err
+		change.command, checkErr = s.switchCommand(ctx, run, target)
+		if checkErr != nil {
+			return checkErr
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -118,10 +122,15 @@ func (s *Scheduler) switchCommand(ctx context.Context, run *domain.Run, target s
 	if err != nil {
 		return nil, err
 	}
+	// The running VM cannot add a state disk mount. Opening a WAL
+	// database on the shared home file service can corrupt it.
+	if s.sessionVMs() && len(profile.VMState) != 0 {
+		return nil, fmt.Errorf("%w: %s needs its own database mount; launch a new session instead", ErrInvalidTransition, target)
+	}
 	if s.cfg.Homes != nil {
-		installed, err := s.adapterInstalled(owner, owner, profile, argv)
-		if err != nil {
-			return nil, fmt.Errorf("look for the agent's ACP server: %w", err)
+		installed, lookErr := s.adapterInstalled(owner, owner, profile, argv)
+		if lookErr != nil {
+			return nil, fmt.Errorf("look for the agent's ACP server: %w", lookErr)
 		}
 		if !installed {
 			return nil, ErrAdapterNotInstalled
@@ -163,6 +172,9 @@ func (s *Scheduler) adapterEnvironment(ctx context.Context, run *domain.Run, pro
 		_, model := profile.ModelEnv[k]
 		return !fixed && !permission && !model && !slices.Contains(profile.EnvPassthrough, k)
 	})
+	for _, name := range envname.Names(coordtransport.HarnessEnv) {
+		env[name] = run.Harness
+	}
 	return runtime.EnvList(env), nil
 }
 
@@ -177,7 +189,7 @@ func (d *acpDriver) switchHarness(ctx context.Context, entry *supervised, change
 		d.s.mu.Lock()
 		entry.adapterHarness = previous
 		d.s.mu.Unlock()
-		d.connectLocked(ctx, entry, openSwitch)
+		d.connectLocked(ctx, entry, openRestore)
 		if restore := d.openError(entry.runID); restore != nil {
 			return errors.Join(err, fmt.Errorf("restore %s: %w", change.Previous, restore))
 		}

@@ -1213,7 +1213,8 @@ buttons, Needs you lists the session, and `run.get` carries the error as
   earlier one was <id>`) and starts a new one in the same sandbox. Its first
   prompt carries a brief, not shown in the Chat view: the task as work
   already given, the last report, the newest 10 messages people sent the
-  agent, the branch and its last published commit. The brief asks for
+  agent, the branch and its last published commit. After a switch without
+  context it includes only work since the switch. The brief asks for
   nothing and says what it cut. The task is never sent again, also when the
   agent ran it in Standard before a switch to Enhanced.
 
@@ -1373,8 +1374,13 @@ If the new agent fails to open, Cloudfield shows the error and tries to
 reopen the previous conversation. An interrupted turn does not restart.
 
 Only the owner can switch, in a session using their own home and default
-login. A switch cannot change login mounts. For a named or shared login,
-a scoped or confined sandbox, or a subsession, start a new session instead.
+login. A switch cannot change mounts. For a named or shared login, an
+Isolated, scoped or confined sandbox, or a subsession, start a new session.
+In a [session VM](harnesses.md#agents-in-session-vms), agents that need a
+private database mount also require a new session. If the new agent relies
+on a key passed through from the server, stay in Enhanced mode: the terminal
+cannot inherit that key. [Insights](insights.md#cost) groups the session's
+usage under the last agent.
 In Standard mode you can [run another CLI in the terminal](terminal.md#when-the-agent-exits).
 
 ## Switching a running agent

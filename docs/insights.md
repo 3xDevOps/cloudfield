@@ -118,6 +118,10 @@ session or Claude Code's `/clear` neither counts spend twice nor drops it, and
 spend the server had not recorded when it stopped counts with the agent's next
 report.
 
+If you [switch agents](enhanced-sessions.md#switch-to-a-different-agent),
+**By agent** counts the session and all its reported usage under the last
+agent, not separately for each agent.
+
 If a session moved between accounts after a usage limit, its spend counts under
 the account that paid. The session's owner decides which person's statistics it
 appears in.

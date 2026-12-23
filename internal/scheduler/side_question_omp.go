@@ -55,14 +55,12 @@ func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, req SideQue
 			task, _ := req.Reads.Task(ctx, run.ParentRunID, run.Task)
 			chat = append(chat, sideMessage{"task", truncateRunes(task, briefTextMax)})
 		}
-		messages, _, err := s.peopleWrote(ctx, run)
+		messages, _, err := s.peopleWrote(ctx, run, since)
 		if err != nil {
 			return nil, fmt.Errorf("read sent messages: %w", err)
 		}
 		for _, m := range messages {
-			if !m.CreatedAt.Before(since) {
-				chat = append(chat, sideMessage{"user", truncateRunes(m.Body, briefTextMax)})
-			}
+			chat = append(chat, sideMessage{"user", truncateRunes(m.Body, briefTextMax)})
 		}
 		if report.Summary != "" && !report.CreatedAt.Before(since) {
 			chat = append(chat, sideMessage{"latest report", truncateRunes(cmp.Or(line, report.Summary), briefTextMax)})

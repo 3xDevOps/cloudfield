@@ -99,7 +99,8 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
     { id: 'search', label: 'Search…', Icon: Search, onSelect: () => useStore.getState().togglePalette(true) },
     ...(assistant ? [{ id: 'assistant', label: 'Assistant', Icon: Sparkles, onSelect: () => useStore.getState().setAssistantOpen(true) }] : []),
   ]
-  const state = run.switching ? `Switching to ${modeLabel[run.switching] ?? run.switching}…` : headerStateName(run, shown, parks)
+  const state = !run.switching ? headerStateName(run, shown, parks)
+    : run.switching === run.mode ? 'Switching agents…' : `Switching to ${modeLabel[run.switching] ?? run.switching}…`
   const account = useRunAccountLine(run)
   const payer = useRunPayer(run)
   const viewTabs = (

@@ -14,6 +14,7 @@ import type {
 } from '@/lib/types'
 import { agentMailVia, heldFor, sentVia, unansweredQuestions } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
+import type { TerminalState } from '@/store/terminal'
 
 export interface StateContext {
   viewerID: string | null
@@ -25,6 +26,7 @@ export interface StateContext {
   roomMessages: Record<string, RoomMessage[]>
   roomStatus: Record<string, RoomStatusResult | undefined>
   pausedRuns: Record<string, boolean>
+  terminals?: Record<string, TerminalState>
   /** Runs whose open session's agent has not started yet. */
   startingRuns: Record<string, true>
   /** The server's ended items, by run ID, with its words; null or absent until attention.list is read. */
@@ -135,6 +137,12 @@ function isEnhanced(run: Pick<Run, 'acp'>): boolean {
 /** A Standard session whose terminal runs a login shell, not the agent Cloudfield started. */
 export function agentNotRunning(run: Pick<Run, 'mode' | 'conversation_error'>): boolean {
   return run.mode === 'tui' && Boolean(run.conversation_error)
+}
+
+/** A foreground process is local to a live viewer, not a managed agent. */
+export function terminalInUse(run: RunRecord, ctx: Pick<StateContext, 'terminals' | 'pausedRuns'>): boolean {
+  const terminal = ctx.terminals?.[run.id]
+  return terminal?.connection === 'live' && terminal.foregroundProgram === true && agentNotRunning(run) && !isPaused(run, ctx) && !run.asleep_since && !isTerminal(run.status)
 }
 
 export const terminalAction: PrimaryAction = { kind: 'open', label: 'Open terminal' }
@@ -468,7 +476,8 @@ export const needsYouConditions: NeedsYouCondition[] = [
 ]
 
 export function needsYou(run: RunRecord, ctx: StateContext): NeedsYouCondition | undefined {
-  return needsYouConditions.find((entry) => entry.applies(run, ctx))
+  const condition = needsYouConditions.find((entry) => entry.applies(run, ctx))
+  return condition?.id === 'conversation' && terminalInUse(run, ctx) ? undefined : condition
 }
 
 export function waitingOn(run: RunRecord, ctx: StateContext): string | undefined {

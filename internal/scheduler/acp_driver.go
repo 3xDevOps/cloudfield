@@ -1703,6 +1703,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		entry.agentSessionID, entry.conversationLeft = sess.SessionID(), false
 		if change != nil {
 			entry.harness, entry.conversationChosen = run.Harness, true
+			entry.sideBoundary = &standardSideBoundary{Since: time.Now().UTC()}
 			entry.sessionLostAt, entry.authLostAt = time.Time{}, time.Time{}
 		}
 		if started {
@@ -1727,13 +1728,20 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// with the first prompt it answers, whatever restarts before that.
 	var brief string
 	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) {
-		last := sess.Log().LastAgentChange()
-		carry := last.Harness == run.Harness && last.CarryContext
-		if last.Harness == "" {
-			carry = chosen || sess.Log().TurnStartSeq() != 0 && acphost.LastItem(sess.Log(), acphost.KindReset).Seq != 0
-		}
-		if carry {
-			brief = d.s.conversationBrief(ctx, run)
+		last, readErr := sess.Log().LastAgentChange()
+		switch {
+		case readErr != nil:
+			slog.Warn("scheduler: omit the brief because the last agent change could not be read", "run", runID, "error", readErr)
+		case last.AgentChange != nil && last.AgentChange.Harness != run.Harness:
+			// A failed switch left the previous conversation in place.
+		case last.AgentChange != nil && !last.AgentChange.CarryContext:
+			// A subsequent recovery can summarize work since the opt-out,
+			// never the earlier task, reports or messages.
+			if sess.Log().TurnStartSeq() > last.Seq && acphost.LastItem(sess.Log(), acphost.KindReset).Seq > last.Seq {
+				brief = d.s.conversationBrief(ctx, run, last.Time)
+			}
+		case chosen || last.AgentChange != nil || sess.Log().TurnStartSeq() != 0 && acphost.LastItem(sess.Log(), acphost.KindReset).Seq != 0:
+			brief = d.s.conversationBrief(ctx, run, time.Time{})
 		}
 	}
 	if reopened, built := d.takeRebuilt(runID); built && !oneShot {

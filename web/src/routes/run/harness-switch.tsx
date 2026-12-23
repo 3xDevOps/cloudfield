@@ -29,7 +29,7 @@ export function useHarnessSwitch(run: RunRecord, agent: AgentTerminal, agentName
   const [source, setSource] = useState<string>()
   const opener = useRef<HTMLElement | null>(null)
   const offered = supported && cap.hasMethod('run.harness.switch') && cap.hasMethod('agent.list') &&
-    run.mode === 'acp' && agent.steerable && !run.parent_run_id && self.id === run.member_id &&
+    run.mode === 'acp' && agent.steerable && !run.parent_run_id && run.permission !== 'isolated' && self.id === run.member_id &&
     (!run.account_member_id || run.account_member_id === self.id) && !runLoginName(run) &&
     allowed('steer', self, { owner: run.member_id, protected: run.protected })
   useEffect(() => setSource(undefined), [run.id, run.harness, offered])
@@ -64,9 +64,10 @@ function HarnessSwitch({ run, agentName, blocked, close, returnFocus }: {
   returnFocus: (event: Event) => void
 }) {
   const { agents, error: readError, reload } = useAgentList(api, true)
+  const working = useStore((s) => s.acpSessions[run.id]?.state?.turn_in_flight ?? run.state === 'working')
   const choices = agents?.filter((entry) => entry.name !== run.harness && enhancedSupported(entry) && entry.enhanced_installed && ready(entry) && launchable(entry))
   const [target, setTarget] = useState('')
-  const selected = choices?.find((entry) => entry.name === target)
+  const selected = choices?.find((entry) => entry.name === target && !entry.requires_new_vm)
   const [carry, setCarry] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -93,7 +94,7 @@ function HarnessSwitch({ run, agentName, blocked, close, returnFocus }: {
       <DialogContent showCloseButton={!busy} onCloseAutoFocus={returnFocus}>
         <DialogHeader icon={<ArrowRightLeft />}>
           <DialogTitle>Switch agent</DialogTitle>
-          <DialogDescription>Switching stops {agentName}’s current turn. Your sandbox, checkout and chat history stay here. The new agent starts a fresh conversation with its default model and effort on your default login.</DialogDescription>
+          <DialogDescription>{working && `Switching stops ${agentName}’s current turn. `}Your files, branch and chat history stay here. Send a message to start the new conversation.</DialogDescription>
         </DialogHeader>
         {readError ? (
           <div className="flex flex-col items-start gap-2">
@@ -114,18 +115,19 @@ function HarnessSwitch({ run, agentName, blocked, close, returnFocus }: {
                 <SelectTrigger id="new-agent"><SelectValue placeholder="Choose an Enhanced agent" /></SelectTrigger>
                 <SelectContent>
                   {choices.map((entry) => (
-                    <SelectItem key={entry.name} value={entry.name}>
-                      <span className="inline-flex items-center gap-2"><AgentGlyph agent={entry.glyph ?? entry.name} colored className="size-4" />{label(entry)}</span>
+                    <SelectItem key={entry.name} value={entry.name} disabled={entry.requires_new_vm}>
+                      <span className="inline-flex items-center gap-2"><AgentGlyph agent={entry.glyph ?? entry.name} colored className="size-4" />{label(entry)}{entry.requires_new_vm && ' · Needs a new VM'}</span>
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <p className="text-ui-sm text-muted">Uses your default login and the agent’s default model and effort.</p>
             </div>
             <div className="flex items-start gap-2">
               <Checkbox id="carry-context" className="mt-0.5" checked={carry} disabled={busy || !selected} onCheckedChange={(value) => setCarry(value === true)} aria-describedby="context-details" />
               <div className="space-y-1">
                 <Label htmlFor="carry-context">Carry over context</Label>
-                <p id="context-details" className="text-ui-sm text-muted">Share a brief with your next message: the task, last report and recent human messages. It excludes tool output and system prompts. Leave unchecked to send none of the previous conversation.</p>
+                <p id="context-details" className="text-ui-sm text-muted">Add the task, last report, up to 10 recent messages from people and branch details to the first prompt. No tool output or system prompts.</p>
               </div>
             </div>
           </>
