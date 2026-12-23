@@ -263,6 +263,8 @@ type prepared struct {
 	// state is the bytes of the last state disk staged, unless unread.
 	state  []byte
 	unread bool
+	// file is the file the last one was given away as.
+	file string
 }
 
 func (p *prepared) Prepare(_ context.Context, b hostvm.Binding) error {
@@ -282,6 +284,7 @@ func (p *prepared) StageState(_ context.Context, _ hostvm.Binding, _ []string, i
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.states++
+	p.file = image.File
 	if p.unread {
 		return nil
 	}

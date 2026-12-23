@@ -333,7 +333,7 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 		sum := sha256.New()
 		_, copyErr := io.CopyN(io.MultiWriter(file, sum), body, image.Size)
 		// A hole at the end is no byte of the file until this.
-		if err = errors.Join(copyErr, tmp.Truncate(image.Size), tmp.Close()); err != nil {
+		if err = errors.Join(copyErr, tmp.Truncate(image.Size), tmp.Sync(), tmp.Close()); err != nil {
 			return held, err
 		}
 		if [sha256.Size]byte(sum.Sum(nil)) != digest {
@@ -375,7 +375,11 @@ func (s *Stage) keep(ctx context.Context, h linkwire.Header, b hostvm.Binding, h
 		if err != nil {
 			return workerdisks.Image{}, nil, err
 		}
-		return workerdisks.Image{Data: f, Size: of.Size, Digest: digest}, func() { _ = f.Close() }, nil
+		given := workerdisks.Image{Data: f, Size: of.Size, Digest: digest}
+		if h.Blocks != 0 {
+			given.File = held[name]
+		}
+		return given, func() { _ = f.Close() }, nil
 	}
 	switch h.Op {
 	case linkwire.OpFresh:

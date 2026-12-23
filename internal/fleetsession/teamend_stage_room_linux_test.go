@@ -377,8 +377,8 @@ func TestADiskInBlocksBooksWhatItHolds(t *testing.T) {
 	if err := linkwire.WriteLine(ch, linkwire.Commit); err != nil {
 		t.Fatal(err)
 	}
-	if kept := answered(t, ch); kept != linkwire.Taken || e.disks.staged() != 1 {
-		t.Fatalf("the commit was answered %q with %d staged", kept, e.disks.staged())
+	if kept := answered(t, ch); kept != linkwire.Taken || e.disks.staged() != 1 || e.disks.file == "" {
+		t.Fatalf("the commit was answered %q with %d staged, given as %q", kept, e.disks.staged(), e.disks.file)
 	}
 	e.room.released(t)
 }

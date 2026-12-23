@@ -95,6 +95,16 @@ func (s *Scheduler) startWithSetup(ctx context.Context, entry *supervised, run *
 	return err
 }
 
+// pause stops b's timer until resume. The caller does both within the build.
+func (b *sandboxBuild) pause() (resume func()) {
+	paused := time.Now()
+	b.timer.Stop()
+	return func() {
+		b.excluded += time.Since(paused)
+		b.timer.Reset(buildTimeout + b.excluded - time.Since(b.began))
+	}
+}
+
 // A build can wait for its own setup or another setup holding a cache
 // lock. Only a running script pauses the timer, never a stalled probe.
 func (b *sandboxBuild) watchSetup(ctx context.Context, s *Scheduler, entry *supervised, container func() runtime.ID) func() {
