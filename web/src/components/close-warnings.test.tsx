@@ -204,6 +204,8 @@ describe('CloseWarnings', () => {
       '1 other session is waiting for it to finish. Closing wakes it with its outcome.'],
     ['open and ended subsessions', { kind: 'subsessions', detail: '', count: 2, run_ids: ['run_2', 'run_3'], ended_run_ids: ['run_3'], other_sessions: 1 },
       '2 subsessions are still open. Closing stops them.Worker1 other sessionEnded subsessions with open work:Watcher'],
+    ['a finished subsession that stays open', { kind: 'kept_subsessions', detail: '', count: 1, run_ids: ['run_2'] },
+      'Worker stays open after this close. Its page says why.'],
     ['protection', { kind: 'protected', detail: 'Protected: only its owner or an admin can steer, message or close it' },
       'Protected: only its owner or an admin can steer, message or close it.'],
   ])('words %s in one line', (_, warning, line) => {

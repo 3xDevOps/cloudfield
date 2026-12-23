@@ -285,6 +285,21 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 	return done != nil
 }
 
+// keptForParent refuses to release, with nobody asking, the sandbox of a
+// subsession that is on its way back to its parent or kept open for it: a
+// release commits and publishes, and what keeps it is work nobody chose to
+// publish.
+func (s *Scheduler) keptForParent(ctx context.Context, run domain.RunID) error {
+	stands, err := s.cfg.Store.ChildReturnStands(ctx, run)
+	if err != nil {
+		return err
+	}
+	if stands {
+		return fmt.Errorf("%w: the subsession is kept open for its parent", ErrInvalidTransition)
+	}
+	return nil
+}
+
 // startRelease records the release of entry's sandbox, for actor or, with
 // none, for its clock or the host sweep's mark, and starts its job, which
 // lets go of entry's lifecycle lock, held by the caller, once it stops. It
@@ -292,6 +307,11 @@ func (s *Scheduler) tryRelease(e *supervised, now time.Time) bool {
 // sandbox, one releaseHold holds, and one still, asked under Scheduler.mu,
 // refuses: the first answers no done and no error.
 func (s *Scheduler) startRelease(entry *supervised, actor domain.MemberID, still func(*endIntent) error) (<-chan struct{}, error) {
+	if actor == "" {
+		if err := s.keptForParent(s.superCtx, entry.runID); err != nil {
+			return nil, err
+		}
+	}
 	if hold := s.releaseHold(entry); hold != "" {
 		return nil, fmt.Errorf("%w: a sandbox is not released during %s", ErrInvalidTransition, hold)
 	}

@@ -134,6 +134,8 @@ type Child struct {
 	// Error is why the child was refused, or why a started child stopped on
 	// an error.
 	Error string `json:"error,omitempty"`
+	// KeptOpen is why a child that reported success stays open.
+	KeptOpen string `json:"kept_open,omitempty"`
 	// PurposeRedacted and ErrorRedacted mark a field a carried session wrote
 	// that the caller does not read: the field is then the line that says
 	// who does.

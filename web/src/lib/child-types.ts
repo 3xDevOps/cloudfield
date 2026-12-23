@@ -41,6 +41,8 @@ export interface Child {
   base_commit?: string
   report?: ChildReport
   error?: string
+  /** Why a child that reported success stays open. */
+  kept_open?: string
   created_at: string
   /** Absent when the run reported no cost. */
   cost_usd?: number

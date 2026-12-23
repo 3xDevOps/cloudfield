@@ -452,7 +452,7 @@ var outsidePaths = func() map[string][]string {
 	const (
 		run = `account_login account_login_name auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
 			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
-			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
+			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children kept_open
 			conversation_error effort fallback_account_member_ids[] harness last_commit last_interruption.at
 			last_interruption.console_until last_interruption.evidence last_interruption.reason linear_issue linear_issue_url liveness.connected_at
 			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for

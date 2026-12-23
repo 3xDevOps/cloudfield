@@ -5061,6 +5061,22 @@ BEGIN
 	SELECT RAISE(ABORT, 'a session on workers holds that machine name');
 END;
 `,
+	// v216: what becomes of an attached subsession after its success
+	// (store/child_returns.go). saved is, as JSON, the commit each of its
+	// checkouts was proven at, and message_id the parent's message that
+	// resumes it. updated_at is in nanoseconds.
+	`
+CREATE TABLE child_returns (
+	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	report_id  TEXT NOT NULL,
+	state      TEXT NOT NULL CHECK (state IN ('pending', 'kept', 'returned', 'resuming')),
+	reason     TEXT NOT NULL DEFAULT '',
+	saved      TEXT NOT NULL DEFAULT '[]',
+	message_id TEXT NOT NULL DEFAULT '',
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX child_returns_state ON child_returns (state);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

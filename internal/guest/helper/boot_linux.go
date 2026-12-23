@@ -66,6 +66,15 @@ func (s *service) boot(req *guestpb.BootRequest) (*guestpb.BootReply, error) {
 	}
 	if script := req.GetSetupScript(); script != "" {
 		reply, err := s.setup(main, script)
+		if s.setupEnded != nil && (err != nil || reply.GetSetupExitCode() != 0) {
+			moved, endErr := s.setupEnded()
+			if reply != nil {
+				reply.IgnoredMoved = moved
+			}
+			if endErr != nil {
+				slog.Error("guest: after the failed setup script; the next boot tries again", "error", endErr)
+			}
+		}
 		if err != nil || reply.GetSetupExitCode() != 0 {
 			if dockerd != nil && reply != nil {
 				select {
@@ -77,10 +86,17 @@ func (s *service) boot(req *guestpb.BootRequest) (*guestpb.BootReply, error) {
 			return reply, err
 		}
 	}
+	var moved []string
+	if s.setupEnded != nil {
+		var err error
+		if moved, err = s.setupEnded(); err != nil {
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+	}
 	if _, err := s.procs.spawn(spawnSpec{ProcessSpec: main}); err != nil {
 		return nil, rpcError(err)
 	}
-	return &guestpb.BootReply{BootSteps: s.steps.list()}, nil
+	return &guestpb.BootReply{BootSteps: s.steps.list(), IgnoredMoved: moved}, nil
 }
 
 // setup runs the script with the main process's user, environment and

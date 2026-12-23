@@ -228,6 +228,9 @@ func (d *DB) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
 			WHERE run_id = ?`, r.Detached, r.ID); err != nil {
 			return fmt.Errorf("store: claim a sandbox for %s: tie to the parent: %w", r.ID, err)
 		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM child_returns WHERE run_id = ?`, r.ID); err != nil {
+			return fmt.Errorf("store: claim a sandbox for %s: %w", r.ID, err)
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: claim a sandbox for %s: commit: %w", r.ID, err)

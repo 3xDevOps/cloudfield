@@ -1258,11 +1258,14 @@ type Run struct {
 	RootRunID    RunID
 	ChildPurpose string
 	Detached     bool
-	// OpenSubsessions counts the run's attached subsessions that have not
-	// ended, and SubsessionsEndedAt is the latest end of one; both are read
-	// with the run, never stored.
+	// OpenSubsessions counts the run's attached subsessions that still owe
+	// it a result, and SubsessionsEndedAt is the latest end of one; both are
+	// read with the run, never stored.
 	OpenSubsessions    int
 	SubsessionsEndedAt *time.Time
+	// KeptOpen is why an attached subsession that reported success stays
+	// open, read with the run; empty for any other.
+	KeptOpen string
 	// Children is the run's own child-run setting, ChildrenOn or
 	// ChildrenOff, or "" to follow the owner's. It counts only while
 	// ChildrenSetBy still owns the run.

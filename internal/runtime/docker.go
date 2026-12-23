@@ -735,6 +735,11 @@ func (d *Docker) runSetup(ctx context.Context, id ID, script, sentinel, workDir 
 		slog.Error("runtime: setup script exited nonzero", "container", id, "working_dir", workDir, "script", script, "output", output, "exit_code", code)
 		return &SetupError{ExitCode: code, Output: output}
 	}
+	if end, _ := ctx.Value(setupEndKey{}).(func(context.Context) error); end != nil {
+		if err = end(ctx); err != nil {
+			return fmt.Errorf("runtime: after the setup script: %w", err)
+		}
+	}
 	return d.releaseGate(ctx, id, sentinel)
 }
 

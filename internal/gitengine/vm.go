@@ -169,7 +169,10 @@ func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, boo
 	if err != nil || !meta.VM {
 		return guest.Checkout{}, false, err
 	}
-	return vmCheckout(key, meta, uid, gid), true, nil
+	c := vmCheckout(key, meta, uid, gid)
+	ignored, err := e.IgnoredKept(key)
+	c.Ignored = strings.Join(ignored, "\x00")
+	return c, err == nil, err
 }
 
 func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {

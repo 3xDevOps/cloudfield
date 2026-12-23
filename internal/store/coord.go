@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -265,6 +266,20 @@ func (d *DB) AppendRunMessage(ctx context.Context, m *RunMessage, maxUnacked int
 // AppendRunMessageCreated persists a message unless the recipient's unread
 // messages reached maxUnacked, and reports whether it is new.
 func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnacked int) (bool, error) {
+	return d.appendRunMessage(ctx, m, maxUnacked, func(tx *sql.Tx, _ string, _ int64) error {
+		var returned int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM child_returns WHERE run_id = ? AND state = ?`, m.ToRun, domain.ChildReturnReturned).Scan(&returned)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return cmp.Or(err, ErrRunReturned)
+	})
+}
+
+// appendRunMessage is AppendRunMessageCreated with also, which is asked in
+// the transaction of a new message, with its id and time, and whose error
+// undoes it.
+func (d *DB) appendRunMessage(ctx context.Context, m *RunMessage, maxUnacked int, also func(tx *sql.Tx, id string, at int64) error) (bool, error) {
 	if m == nil || m.WorkspaceID == "" || m.FromRun == "" || m.ToRun == "" {
 		return false, errors.New("store: append session message: workspace_id, from_run, and to_run are required")
 	}
@@ -368,6 +383,9 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 			}
 		}
 		return false, fmt.Errorf("store: append session message to %s: %w", m.ToRun, ErrInboxFull)
+	}
+	if err := also(tx, id, createdAt); err != nil {
+		return false, fmt.Errorf("store: append session message to %s: %w", m.ToRun, err)
 	}
 	if m.Quiet {
 		if _, err := tx.ExecContext(ctx, `UPDATE run_messages SET quiet = 1 WHERE id = ?`, id); err != nil {
@@ -640,7 +658,8 @@ func (d *DB) RetireRunMessages(ctx context.Context, to domain.RunID) error {
 		return fmt.Errorf("store: retire session messages for %s: %w", to, err)
 	}
 	if _, err := d.db.ExecContext(ctx,
-		`UPDATE run_messages SET retired_at = ? WHERE to_run = ? AND `+unreadMessage, now, to); err != nil {
+		`UPDATE run_messages SET retired_at = ? WHERE to_run = ? AND `+unreadMessage+`
+			AND NOT EXISTS (SELECT 1 FROM child_returns WHERE run_id = run_messages.to_run AND state = 'resuming')`, now, to); err != nil {
 		return fmt.Errorf("store: retire session messages for %s: %w", to, err)
 	}
 	return nil
@@ -991,6 +1010,9 @@ func (d *DB) finalizeCoordReport(ctx context.Context, report *CoordReport, note 
 			report.ID, eventID, CoordReportPublicationPending, finalizedAt,
 		); err != nil {
 			return false, fmt.Errorf("store: finalize coord report: outbox: %w", err)
+		}
+		if err = queueChildReturn(ctx, tx, report, finalizedAt); err != nil {
+			return false, fmt.Errorf("store: finalize coord report: queue the subsession's return: %w", err)
 		}
 		var outcome OutcomeNote
 		if note != nil {

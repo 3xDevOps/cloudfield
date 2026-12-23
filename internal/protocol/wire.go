@@ -219,6 +219,8 @@ type Run struct {
 	// OpenSubsessions is domain.Run.OpenSubsessions: a reported success
 	// waits for them before it reads Finished: review.
 	OpenSubsessions int `json:"open_subsessions,omitempty"`
+	// KeptOpen is why a subsession that reported success stays open.
+	KeptOpen string `json:"kept_open,omitempty"`
 	// Children is the run's own child-run setting: "", "on" or "off".
 	Children string `json:"children,omitempty"`
 	// LinearIssue is the identifier, such as ENG-123, of the Linear issue
@@ -472,6 +474,7 @@ func RunFromDomain(r *domain.Run) Run {
 		ChildPurpose:        r.ChildPurpose,
 		Detached:            r.Detached,
 		OpenSubsessions:     r.OpenSubsessions,
+		KeptOpen:            r.KeptOpen,
 		Children:            r.Children,
 		LinearIssue:         linearIssue(r.LinearIssueURL),
 		LinearIssueURL:      r.LinearIssueURL,

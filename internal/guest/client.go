@@ -150,6 +150,9 @@ type BootSpec struct {
 	SetupScript  string
 	NestedDocker bool
 	PidsLimit    int64
+	// IgnoredMoved, when set, is told where each ignored path of a kept
+	// checkout is that did not come back to its own place after the script.
+	IgnoredMoved func([]string)
 }
 
 // Step is one thing the helper did and how long it took.
@@ -354,6 +357,9 @@ func (c *Client) Boot(ctx context.Context, spec BootSpec) ([]Step, error) {
 	reply, err := retry(ctx, func() (*guestpb.BootReply, error) { return c.api.Boot(ctx, req) })
 	if err != nil {
 		return nil, fmt.Errorf("guest: boot: %w", err)
+	}
+	if moved := reply.GetIgnoredMoved(); len(moved) > 0 && spec.IgnoredMoved != nil {
+		spec.IgnoredMoved(moved)
 	}
 	code := reply.GetSetupExitCode()
 	if code < 0 || code > 255 {

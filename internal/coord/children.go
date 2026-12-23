@@ -26,6 +26,11 @@ type ChildService interface {
 	ReportRecipient(ctx context.Context, run domain.RunID) (domain.RunID, error)
 	ValidateReport(ctx context.Context, run domain.RunID, outcome store.CoordOutcome) error
 	NeedsInput(ctx context.Context, run domain.RunID, question string)
+	// ResumeRefusal reports whether a message from parent opens ended
+	// session child again, and if so why it cannot now; Kick has a stored
+	// one act.
+	ResumeRefusal(ctx context.Context, child *domain.Run, parent domain.RunID) (returned bool, refusal error)
+	Kick()
 }
 
 func (s *Service) handleChild(ctx context.Context, run domain.RunID, method string, params json.RawMessage) (any, *protocol.Error) {

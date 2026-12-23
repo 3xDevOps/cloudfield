@@ -246,7 +246,7 @@ func init() { registerPayload[RunProtectedPayload](TypeRunProtected) }
 
 // RunChildrenPayload is a run's own child-run setting ("", "on" or "off"),
 // whether it is a child detached from its parent, and how many of its
-// subsessions are open (domain.Run.OpenSubsessions).
+// subsessions owe it a result (domain.Run.OpenSubsessions).
 type RunChildrenPayload struct {
 	Children        string `json:"children,omitempty"`
 	Detached        bool   `json:"detached,omitempty"`

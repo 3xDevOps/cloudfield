@@ -236,6 +236,10 @@ const (
 	// causeStarted is a new sandbox of the run that started, which ends a
 	// hold of its start.
 	causeStarted
+	// causeReturned is the end of a subsession whose work a return proved
+	// to be on a branch, written only while nothing it was proven under
+	// changed.
+	causeReturned
 )
 
 // memberCause is the cause of a close or kill asked for by actor. CloseRun
@@ -332,6 +336,8 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		write = s.cfg.Store.FinishRunForParent
 	case causeStarted:
 		write = s.cfg.Store.StartedRunStatus
+	case causeReturned:
+		write = s.finishReturned(*e.returned)
 	case causeHeld:
 		held := ""
 		if e != nil {
@@ -464,6 +470,7 @@ type sidecar struct {
 	ServerTurn       bool              `json:"server_turn,omitempty"`
 	IdleWake         bool              `json:"idle_wake,omitempty"`
 	Paused           bool              `json:"paused"`
+	Proving          bool              `json:"proving,omitempty"`
 	DiskHeld         bool              `json:"disk_held,omitempty"`
 	PauseNote        string            `json:"pause_note,omitempty"`
 	PauseUnconfirmed bool              `json:"pause_unconfirmed,omitempty"`
@@ -668,6 +675,7 @@ func (e *supervised) sidecar() sidecar {
 		ServerTurn:          e.serverTurn,
 		IdleWake:            e.idleWake,
 		Paused:              e.paused,
+		Proving:             e.proving,
 		DiskHeld:            e.diskHeld,
 		PauseNote:           e.pauseNote,
 		PauseUnconfirmed:    e.pausing,

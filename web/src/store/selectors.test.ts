@@ -150,12 +150,13 @@ describe('sidebarGroups', () => {
       childRun('working'),
       childRun('blocked', { status: 'needs-attention', state: 'needs-you', reason: 'blocked: no database access' }),
       childRun('done', { status: 'merged' }),
+      childRun('kept', { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', kept_open: 'it is protected' }),
       childRun('archived', { status: 'merged', archived_at: '2026-08-15T00:00:00Z' }),
     ]))
 
     expect(groups.map((group) => [group.key, group.count])).toEqual([['needs-you', 1]])
     expect(ids(groups[0].runs)).toEqual(['run_parent'])
-    expect(ids(groups[0].runs[0].children)).toEqual(['blocked', 'working'])
+    expect(ids(groups[0].runs[0].children)).toEqual(['blocked', 'kept', 'working'])
     expect(ids(groups[0].runs[0].settled ?? [])).toEqual(['done'])
   })
 

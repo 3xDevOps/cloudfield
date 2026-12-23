@@ -8,6 +8,7 @@ import {
   type PresentationState,
   type RunGroup,
   type StateCause,
+  runLabel,
 } from '@/lib/status'
 import { extraRepoCount, repoLabel } from '@/lib/repos'
 import { rootKey, runKey, runParents } from '@/routes/board/map-layout'
@@ -137,6 +138,14 @@ export function runRows(ctx: StateContext): RunRow[] {
   return rows
 }
 
+/** The finished subsessions of `tree` that stay open, named with why, or undefined. */
+export function keptOpenText(tree: Pick<RunTree, 'childRuns'>): string | undefined {
+  const kept = tree.childRuns?.members.filter((row) => row.run.kept_open && !isTerminal(row.run.status)) ?? []
+  if (kept.length === 0) return undefined
+  const more = kept.length > 1 ? ` (and ${kept.length - 1} more)` : ''
+  return `${kept[0].run.child_purpose || runLabel(kept[0].run)} stays open${more}: ${kept[0].run.kept_open}`
+}
+
 function childRunTree(root: RunRow, members: RunRow[]): RunTree {
   const children = members.filter((row) => row.needsYou)
   const left = root.run.subsessionsLeft ?? { finished: 0, failed: 0 }
@@ -175,8 +184,8 @@ export function runTrees(rows: RunRow[]): RunTree[] {
   return trees
 }
 
-/** A subsession that finished with nothing left for a person: its result went to its parent, which still lists it. */
-const settled = (row: RunRow) => row.group === 'finished' && !endedBadly(row.state)
+/** A subsession that finished with nothing left for a person: its result went to its parent, which still lists it. One that stays open is not. */
+const settled = (row: RunRow) => row.group === 'finished' && !endedBadly(row.state) && !row.run.kept_open
 
 /** `rows` without the settled subsessions whose parent is among them; one with sessions of its own stays, so they keep their place. */
 export function withoutSettled<T extends RunRow>(rows: T[]): T[] {

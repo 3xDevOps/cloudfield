@@ -345,6 +345,12 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 	return r, nil
 }
 
+// reopens reports whether e's agent can open its conversation again in a
+// new sandbox, as r read the session. The caller holds Scheduler.mu.
+func (e *supervised) reopens(r timedRead) bool {
+	return r.resumes && e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session))
+}
+
 // timedFactsLocked joins what r read with e's record. The caller holds
 // s.mu.
 func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
@@ -360,7 +366,7 @@ func (s *Scheduler) timedFactsLocked(e *supervised, r timedRead) timedFacts {
 		asleep:       !e.asleepSince.IsZero(),
 		change:       e.releaseHoldLocked(),
 		request:      holdsCardLocked(e) || r.card || len(e.pendingInputs) > 0 || len(e.sudo) > 0,
-		conversation: r.resumes && e.conversationErr == "" && domain.ValidAgentSessionID(cmp.Or(e.agentSessionID, r.session)),
+		conversation: e.reopens(r),
 		isolated:     r.isolated,
 		proof:        s.cfg.WorkProof != nil,
 		remote:       r.remote,

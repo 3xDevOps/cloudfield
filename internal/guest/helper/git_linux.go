@@ -304,7 +304,7 @@ func (s *gitService) Setup(ctx context.Context, req *guestpb.SetupRequest) (*gue
 	if err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "set up checkouts: %v", err)
 	}
-	return &guestpb.SetupReply{Resets: resets}, nil
+	return &guestpb.SetupReply{Resets: resets, IgnoredAside: true}, nil
 }
 
 func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) ([]*guestpb.CheckoutReset, error) {
@@ -341,6 +341,9 @@ func (s *gitService) setup(ctx context.Context, checkouts []*guestpb.Checkout) (
 			if err := gitengine.RemoveResetPlan(dir); err != nil {
 				return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
 			}
+		}
+		if err := setIgnoredAside(ctx, filepath.Join(s.disks, id.Key), dir, c.GetIgnored()); err != nil {
+			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
 		}
 		if err := prepareBranch(ctx, dir, id); err != nil {
 			return nil, fmt.Errorf("checkout %s: %w", id.Key, err)
@@ -817,7 +820,16 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	found, err := s.engine.ListUncarried(ctx, domain.RunID(req.GetKey()))
+	list := s.engine.ListUncarried
+	if req.GetUnsaved() {
+		list = s.engine.ListUnsaved
+	}
+	found, err := list(ctx, domain.RunID(req.GetKey()))
+	if err == nil && req.GetUnsaved() {
+		// The answer can let the VM go with its last writes yet to reach
+		// the disk the server keeps.
+		err = s.syncFS(filepath.Join(s.dir, req.GetKey()))
+	}
 	if err != nil {
 		return nil, gitStatus(err)
 	}
@@ -826,7 +838,7 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 		return nil, status.Errorf(codes.Internal, "list the working copies: %v", err)
 	}
 	found = append(found, copies...)
-	reply := &guestpb.UncarriedReply{}
+	reply := &guestpb.UncarriedReply{Unsaved: req.GetUnsaved()}
 	for _, w := range found {
 		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit})
 	}

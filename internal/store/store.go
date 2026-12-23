@@ -48,6 +48,7 @@ type Store interface {
 	AssistantMemoryStore
 	AgentLoginStore
 	HostStore
+	ChildReturnStore
 
 	RevealPick(ctx context.Context, member domain.MemberID, key string, c shadow.Close) error
 	Recommendations(ctx context.Context, member domain.MemberID, questions []string) ([]Recommendation, error)

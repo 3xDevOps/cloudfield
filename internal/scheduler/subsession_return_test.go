@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/children"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -33,7 +34,10 @@ type returnEnv struct {
 
 func newReturnEnv(t *testing.T) *returnEnv {
 	t.Helper()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+		cfg.sleepAnyAgent = true
+		cfg.Control = control.New(control.Config{})
+	})
 	lead := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, lead.ID, "the lead's first turn", turnEnded("end_turn", 1))
 	e.waitStoreStatus(t, lead.ID, domain.RunNeedsAttention)
@@ -87,6 +91,13 @@ func (r *returnEnv) start(t *testing.T) {
 		Store: r.db, Runs: r.sched, Git: noChildGit{}, AuthorizationMu: &ctxlock.Mutex{}, Bus: r.bus, Interval: 50 * time.Millisecond,
 		Authorize: func(context.Context, store.Store, domain.MemberID, string, []domain.WorkspaceID) (domain.MemberID, error) {
 			return r.member.ID, nil
+		},
+		Reopen: func(ctx context.Context, child *domain.Run, parent domain.RunID, check bool) error {
+			if check {
+				return nil
+			}
+			_, reopenErr := r.sched.ResumeSession(ctx, child.ID, child.MemberID, ResumeOptions{ForParent: parent})
+			return reopenErr
 		},
 	})
 	if err != nil {

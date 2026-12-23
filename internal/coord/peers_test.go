@@ -380,3 +380,9 @@ func TestStatusListsATasklessPeerByItsTitle(t *testing.T) {
 		t.Fatalf("peers = %+v, %v; want the taskless session listed by its title", st.Peers, err)
 	}
 }
+
+func (f familyOf) ResumeRefusal(context.Context, *domain.Run, domain.RunID) (bool, error) {
+	return false, nil
+}
+
+func (f familyOf) Kick() {}

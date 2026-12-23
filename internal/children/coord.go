@@ -68,14 +68,14 @@ func (s *Service) ReportRecipient(ctx context.Context, run domain.RunID) (domain
 	return c.ParentRunID, nil
 }
 
-// ValidateReport refuses success while the run has an attached child that
-// has not ended, so no session sits in Finished: review with a live
-// subsession. Every other outcome is allowed.
+// ValidateReport refuses success while an attached child still owes the run
+// a result. One that reported and stays open does not hold it. Every other
+// outcome is allowed.
 func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome store.CoordOutcome) error {
 	if outcome != store.CoordOutcomeSuccess {
 		return nil
 	}
-	open, err := s.cfg.Store.OpenChildren(ctx, run)
+	open, err := s.cfg.Store.OwedChildren(ctx, run)
 	if err != nil {
 		return err
 	}
@@ -93,8 +93,8 @@ func (s *Service) ValidateReport(ctx context.Context, run domain.RunID, outcome 
 		}
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-		"coord.report: success is refused while subsessions are open: %s.%s Collect each with %s subsession fetch --run-id <id>, then end it with %s subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure",
-		strings.Join(ids, ", "), working, cli, cli)}
+		"coord.report: success is refused while subsessions have not reported a result: %s.%s End one you no longer need with %s subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure",
+		strings.Join(ids, ", "), working, cli)}
 }
 
 // NeedsInput tells an attached child's parent what the child asked its

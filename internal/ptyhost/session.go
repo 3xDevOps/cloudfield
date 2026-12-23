@@ -94,7 +94,9 @@ type session struct {
 	checkpointSeq   uint64
 	persisted       *checkpointCapture // the last capture written; checkpointMu guards it
 	stdinMu         sync.Mutex
-	stdin           io.WriteCloser
+	// sealed ends all input (Host.SealInput); stdinMu guards it.
+	sealed bool
+	stdin  io.WriteCloser
 
 	mu                 sessionLock
 	clients            map[*client]struct{}
@@ -984,6 +986,9 @@ func (s *session) writeStdinContextLocked(ctx context.Context, p []byte) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", errWriteNotStarted, err)
+	}
+	if s.sealed {
+		return ErrSessionEnded
 	}
 	s.mu.Lock()
 	if s.stopped || s.stdin == nil {

@@ -997,7 +997,7 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 			ID: guest.MainID, Argv: argv, Env: env, User: rec.User, Dir: rec.WorkingDir, TTY: tty,
 			NoNewPrivileges: !rec.Sudo,
 		},
-		SetupScript: script, NestedDocker: rec.NestedDocker, PidsLimit: rec.PidsLimit,
+		SetupScript: script, NestedDocker: rec.NestedDocker, PidsLimit: rec.PidsLimit, IgnoredMoved: runtime.IgnoredMoved(upCtx),
 	})
 	e.setFlag(e.booting, rec.Key, false)
 	var setup *guest.SetupError

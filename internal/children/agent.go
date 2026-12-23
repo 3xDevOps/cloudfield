@@ -459,12 +459,18 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 			return protocol.ChildFetchResult{}, rpcErr(method, err)
 		}
 	}
+	if err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
+	}
+	returned, lost, err := s.savedWork(ctx, r)
+	if err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, err)
+	}
 	switch {
 	case beside:
-	case err != nil:
 	case !r.Status.Terminal() && r.SandboxReleasedAt == nil:
 		_, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID)
-	case !captured:
+	case !captured && !returned:
 		if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
 			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's kept commits: %w", err))
 		}
@@ -477,7 +483,9 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	}
 	ref := "refs/remotes/children/" + string(c.RunID)
 	var commit string
-	if captured {
+	if lost != nil {
+		commit, err = s.cfg.Git.FetchSaved(ctx, *lost, c.ParentRunID, ref)
+	} else if captured {
 		commit, err = s.cfg.Git.FetchCaptured(ctx, r.WorkspaceID, tree, c.ParentRunID, ref)
 	} else {
 		commit, err = s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)
@@ -566,6 +574,7 @@ func (s *Service) wire(ctx context.Context, c *domain.ChildReservation) (protoco
 		if stopped(r.Activity, r.Reason) {
 			out.Error = r.Reason
 		}
+		out.KeptOpen = r.KeptOpen
 	}
 	if report, err := s.cfg.Store.LatestCoordReport(ctx, c.RunID); err == nil && report != nil {
 		out.Report = &protocol.ChildReport{Outcome: string(report.Outcome), Summary: report.Summary, At: report.CreatedAt.UTC().Format(time.RFC3339)}
