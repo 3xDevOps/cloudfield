@@ -1340,6 +1340,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	case keeper != nil:
 		_, _ = stderr.Write([]byte(keeper.State().Stderr))
 	default:
+		var env []string
 		if ahead != nil {
 			<-ahead.done
 			late := ahead.ctx.Err() != nil
@@ -1365,13 +1366,12 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 				return err
 			}
 			if switched {
-				env, envErr := d.s.adapterEnvironment(ctx, run, profile)
-				if envErr != nil {
-					return envErr
+				env, err = d.s.adapterEnvironment(ctx, run, profile)
+				if err != nil {
+					return err
 				}
-				protect = append(protect, env...)
 			}
-			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, protect)
+			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, env)
 		}
 		if err == nil {
 			break
@@ -1382,7 +1382,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		// A container staged before keepers existed has a binary without
 		// one: its adapter runs as before and ends with this process.
 		slog.Warn("scheduler: run the agent's ACP server under a keeper", "run", entry.runID, "error", err)
-		if exec, err = d.startDirect(ctx, entry, managed, cid, adapter[0], command, protect, stderr); err != nil {
+		if exec, err = d.startDirect(ctx, entry, managed, cid, adapter[0], command, env, stderr); err != nil {
 			return err
 		}
 		stdout, stdin = exec.Attachment().Stdout(), exec.Attachment().Stdin()

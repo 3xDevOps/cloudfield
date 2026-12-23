@@ -56,7 +56,7 @@ func (s *Scheduler) keeperCLI(info runtime.ContainerInfo) string {
 // and returns the keeper's exec once it listens. The keeper starts command as
 // the container's user, as an exec without a user would run. The run records
 // the exec and how to reattach before the adapter can do anything.
-func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string) (runtime.ManagedExec, error) {
+func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, env []string) (runtime.ManagedExec, error) {
 	info, err := d.s.cfg.Runtime.Inspect(ctx, cid)
 	if err != nil {
 		return nil, fmt.Errorf("inspect the container's user: %w", err)
@@ -68,7 +68,7 @@ func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed 
 		WorkingDir:  d.s.cfg.WorktreeMount,
 		CreationKey: "acp-" + rand.Text(),
 		// A container started for a Standard run lacks both.
-		Env: slices.Clone(enhancedExecEnv),
+		Env: slices.Concat(enhancedExecEnv, env),
 	})
 	runtime.Part(ctx, "keeper_exec")
 	if err != nil {
@@ -147,8 +147,8 @@ type keeperOutputError struct{ line string }
 func (e *keeperOutputError) Error() string { return fmt.Sprintf("unexpected keeper output %q", e.line) }
 
 // startKept starts command under a new keeper and attaches to it.
-func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
-	exec, err := d.startKeeper(ctx, entry, managed, cid, name, command)
+func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, env []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
+	exec, err := d.startKeeper(ctx, entry, managed, cid, name, command, env)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -170,7 +170,7 @@ func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed ru
 func (d *acpDriver) startDirect(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, env []string, stderr *tailBuffer) (runtime.ManagedExec, error) {
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
 		Argv: command, WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "acp-" + rand.Text(),
-		Env: append(slices.Clone(enhancedExecEnv), env...),
+		Env: slices.Concat(enhancedExecEnv, env),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)

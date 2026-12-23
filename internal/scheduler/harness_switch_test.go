@@ -55,6 +55,9 @@ func TestSwitchHarnessStartsFreshInPlace(t *testing.T) {
 				t.Fatalf("after switch: %+v, %v", row, err)
 			}
 			agent := rt.all()[1]
+			if !slices.Contains(rt.specs[1].Env, "CLOUDFIELD_HARNESS=omp") {
+				t.Fatal("the replacement adapter would identify itself as the previous agent")
+			}
 			methods := agent.agent.Methods()
 			if !slices.Contains(methods, acp.AgentMethodSessionNew) || slices.Contains(methods, acp.AgentMethodSessionResume) || slices.Contains(methods, acp.AgentMethodSessionLoad) || slices.Contains(agent.wire.setMode(t), "auto") {
 				t.Fatalf("new agent inherited a conversation or mode: %v", methods)
@@ -71,6 +74,12 @@ func TestSwitchHarnessStartsFreshInPlace(t *testing.T) {
 			})
 			execs := rt.all()
 			agent = execs[len(execs)-1]
+			rt.mu.Lock()
+			env := rt.specs[len(execs)-1].Env
+			rt.mu.Unlock()
+			if !slices.Contains(env, "CLOUDFIELD_HARNESS=omp") {
+				t.Fatal("the restarted adapter lost the replacement agent's environment")
+			}
 			if _, err := s.Inject(ctx, id, e.member.ID, domain.AgentPrompt{Text: "what changed?"}, false, nil); err != nil {
 				t.Fatal(err)
 			}
