@@ -224,6 +224,9 @@ type Store interface {
 	// LastCoordReportAt is when run last reported an outcome of any kind,
 	// zero when it never did.
 	LastCoordReportAt(ctx context.Context, run domain.RunID) (time.Time, error)
+	// ReportHandedAt is when parent's inbox handed its agent run's latest
+	// outcome report, zero when it has not.
+	ReportHandedAt(ctx context.Context, run, parent domain.RunID) (time.Time, error)
 	// SetRunTitle sets only the run's title, leaving every other field
 	// untouched.
 	SetRunTitle(ctx context.Context, id domain.RunID, title string) error

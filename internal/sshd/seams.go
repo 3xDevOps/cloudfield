@@ -169,6 +169,9 @@ type RunController interface {
 	// NoteUse records that a person used run just now, which holds off the
 	// release of its sandbox.
 	NoteUse(run domain.RunID)
+	// NoteWork records that bytes crossed a port forwarded into run's
+	// sandbox, which holds off its timed release.
+	NoteWork(run domain.RunID)
 	// NoteTyping records a member typing in the run's composer.
 	NoteTyping(run domain.RunID)
 	// Cause is what chose activity for the live run; empty when unknown or

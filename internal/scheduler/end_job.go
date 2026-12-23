@@ -57,6 +57,8 @@ type endIntent struct {
 	StartAfter  bool             `json:"start_after,omitempty"`
 	LastUsed    time.Time        `json:"last_used,omitzero"`
 	Disk        bool             `json:"disk,omitempty"`
+	// Timed marks a timed release (timed_release.go).
+	Timed *timedIntent `json:"timed,omitempty"`
 }
 
 // errEnding answers a call that would start, wake or change a sandbox, or
@@ -118,6 +120,7 @@ func (s *Scheduler) startEnd(entry *supervised, intent endIntent, check func() e
 	}
 	if releasing {
 		next := *recorded
+		next.Timed = nil
 		next.Kind, next.Outcome, next.Reason, next.Actor, next.Cause = endKindEnding, intent.Outcome, intent.Reason, intent.Actor, intent.Cause
 		next.Note, next.Accept, next.Prefix, next.StartAfter = intent.Note, intent.Accept, intent.Prefix, false
 		intent = next
@@ -199,6 +202,12 @@ func (s *Scheduler) endWaitsLocked(entry *supervised) error {
 // updateEnd changes entry's recorded end and publishes the sandbox state.
 func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
 	s.mu.Lock()
+	s.updateEndLocked(entry, change)
+	s.mu.Unlock()
+	s.publishSleep(entry)
+}
+
+func (s *Scheduler) updateEndLocked(entry *supervised, change func(*endIntent)) {
 	if s.runs[entry.runID] == entry && entry.end != nil {
 		next := *entry.end
 		change(&next)
@@ -207,8 +216,6 @@ func (s *Scheduler) updateEnd(entry *supervised, change func(*endIntent)) {
 			slog.Warn("scheduler: record how far the end got", "run", entry.runID, "error", err)
 		}
 	}
-	s.mu.Unlock()
-	s.publishSleep(entry)
 }
 
 // endJob ends entry's session under its lifecycle lock, held for the whole
@@ -258,6 +265,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		return
 	}
 	intent := *entry.end
+	if intent.Timed == nil {
+		s.timedOffLocked(entry)
+	}
 	releasing := intent.Kind == endKindReleasing
 	cid, asleep := entry.containerID, !entry.asleepSince.IsZero()
 	frozen := entry.paused || entry.exitObserved
@@ -306,7 +316,15 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		if freeVM, saved, stopped = s.saveForEnd(ctx, entry, &intent, cid, asleep, spare); stopped {
 			return
 		}
-		s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+		if intent.Timed == nil {
+			s.updateEnd(entry, func(i *endIntent) { i.Step = protocol.SandboxStepRemove })
+		}
+	}
+	if intent.Timed != nil {
+		var proven bool
+		if proven, startAfter = s.proveTimed(ctx, entry, *intent.Timed, cid, saved); !proven {
+			return
+		}
 	}
 	if !s.writeEnd(ctx, entry) {
 		return
@@ -332,6 +350,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		}
 		if releasing {
 			if released, startAfter = s.releaseDone(ctx, entry, r, !removed || !saved, conns); released {
+				if t := intent.Timed; t != nil {
+					s.logTimed("done", entry.runID, t.Rule, t.Due)
+				}
 				return
 			}
 			// The end written onto the release after its status step.
@@ -459,6 +480,9 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		res := s.finalCommitPublish(ctx, run, msg)
 		if errors.Is(res.commitErr, guest.ErrVMNotRunning) && canBoot && boot() {
 			res = s.finalCommitPublish(ctx, run, msg)
+		}
+		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
+			return freeVM, false, false
 		}
 		intent.Published = res.published
 		s.mu.Lock()
