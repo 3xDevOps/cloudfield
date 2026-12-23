@@ -9,11 +9,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -47,6 +50,8 @@ type linkedRuntime struct {
 	calls              sync.Mutex
 	inspects, attaches int
 	asks               []bool
+	lostSupervisor     runtime.ExecIdentity
+	missedSignals      int
 	inspected, asked   int
 	destroyed          []runtime.ID
 	// sandbox is the session's, and swept the container that the sweep of
@@ -99,6 +104,9 @@ func (r *linkedRuntime) RecoverExec(ctx context.Context, identity runtime.ExecId
 	r.calls.Unlock()
 	if down {
 		return nil, fmt.Errorf("%w: %w", runtime.ErrExecUnavailable, errLinkDown)
+	}
+	if identity == r.lostSupervisor {
+		return nil, fmt.Errorf("%w: %w", runtime.ErrExecUnavailable, devexec.ErrNoSupervisor)
 	}
 	return r.acpRuntime.RecoverExec(ctx, identity)
 }
@@ -205,6 +213,75 @@ func restartTaskOnWorkers(t *testing.T, link *linkedRuntime, workers *recovering
 		agents = len(rt.all())
 	})
 	return s, launched.ID, agents
+}
+
+func TestWorkerMessagesWaitForTheKeepersAnswer(t *testing.T) {
+	t.Parallel()
+	link := &linkedRuntime{down: true}
+	s, run, _ := restartOnWorkers(t, link, &recoveringWorkers{}, nil)
+	waitFor(t, "the first proof", func() bool { return link.count(&link.asked) > 0 })
+	if _, got := s.Reattached(run); got != collab.Undecided {
+		t.Errorf("while the worker is unreachable: got %v, want Undecided", got)
+	}
+	link.restore()
+	waitFor(t, "keeper adoption", func() bool {
+		_, got := s.Reattached(run)
+		return got == collab.Adopted
+	})
+}
+
+func TestWorkerRestartsAnAgentWhoseSupervisorDied(t *testing.T) {
+	t.Parallel()
+	link := &linkedRuntime{}
+	s, run, agents := restartOnWorkers(t, link, &recoveringWorkers{}, func(_ *Config, sc *sidecar) {
+		link.lostSupervisor = *sc.AgentExec
+		link.dropAdapters(t)
+	})
+	waitFor(t, "an answer about the supervisor", func() bool { return link.count(&link.asked) > 0 })
+	waitFor(t, "a new conversation", func() bool { return s.acp.session(run) != nil })
+	if n := len(link.all()); n != agents+1 {
+		t.Errorf("started %d agents, want %d", n, agents+1)
+	}
+}
+
+func TestWorkerTerminalRetriesAnUnansweredRecovery(t *testing.T) {
+	e := newTerminalTestEnv(t, nil)
+	run, _ := e.launchFake(t, "terminal")
+	tab := startTestTerminal(t, e, run.ID, "server")
+	original := terminalTestProcess(t, e, run.ID, tab)
+	if err := e.sched.DetachDevelopmentTerminals(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.sched.cfg
+	cfg.Store = pointRunStore{Store: cfg.Store, run: domain.Run{ID: run.ID, Machine: "worker-a"}}
+	cfg.WorkerSessions = &recoveringWorkers{}
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	rt := cfg.Runtime.(*terminalTestRuntime)
+	hold := make(chan struct{})
+	close(hold)
+	rt.mu.Lock()
+	rt.recoverHold = hold
+	rt.mu.Unlock()
+	if err := s.RecoverDevelopmentTerminals(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s.runShellTerminals[run.ID].Terminals[tab.TerminalID].Exec != nil {
+		t.Fatal("recovered while unreachable")
+	}
+	rt.mu.Lock()
+	rt.recoverHold = nil
+	rt.mu.Unlock()
+	if err := s.RecoverDevelopmentTerminals(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := s.runShellTerminals[run.ID].Terminals[tab.TerminalID]
+	if got.Exec == nil || got.Exec.Identity() != original.identity || !got.State.Running {
+		t.Fatal("the original terminal was not recovered")
+	}
 }
 
 // After a restart a session on a worker is taken up once its worker shows
@@ -369,6 +446,66 @@ func TestATurnRunsOnThroughACutConnection(t *testing.T) {
 	}
 	if prompts := all[agents-1].wire.prompts(t); len(prompts) != 1 {
 		t.Errorf("the agent got %d prompts, want the one the member sent", len(prompts))
+	}
+}
+
+func (r *linkedRuntime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
+	if r.drop(&r.missedSignals) {
+		return errLinkDown
+	}
+	return r.acpRuntime.Signal(ctx, id, sig)
+}
+
+func (r *linkedRuntime) WorkerSignal(id runtime.ID, sig syscall.Signal) func(context.Context) error {
+	return func(ctx context.Context) error { return r.Signal(ctx, id, sig) }
+}
+
+func TestWorkerCompletionSurvivesALostSignal(t *testing.T) {
+	for _, tc := range []struct {
+		sig    syscall.Signal
+		status domain.RunStatus
+	}{
+		{syscall.SIGUSR1, domain.RunCompleted},
+		{syscall.SIGUSR2, domain.RunFailed},
+	} {
+		t.Run(tc.sig.String(), func(t *testing.T) {
+			t.Parallel()
+			link := &linkedRuntime{missedSignals: 1}
+			s, run, _ := restartTaskOnWorkers(t, link, &recoveringWorkers{}, nil, acpmock.PromptWait, domain.LaunchHeadless)
+			waitFor(t, "the recovered turn", func() bool { return inFlight(s, run) })
+			s.mu.Lock()
+			entry := s.runs[run]
+			s.mu.Unlock()
+			ok := tc.sig == syscall.SIGUSR1
+			s.acp.endOneShot(entry, s.acp.current(run), ok, turnEndReport("cancelled"))
+			waitFor(t, "completion after a lost signal", func() bool {
+				row, err := s.cfg.Store.GetRun(t.Context(), run)
+				return err == nil && row.Status == tc.status
+			})
+			if sent := link.sent(); len(sent) != 1 || sent[0] != tc.sig {
+				t.Errorf("sent %v, want only %v", sent, tc.sig)
+			}
+		})
+	}
+}
+
+func TestWorkerMessagesWaitUntilAdoptionIsPublished(t *testing.T) {
+	entry := &supervised{keeperAdopted: true, agentKeeper: &keeperRecord{}}
+	s := &Scheduler{
+		runs:             map[domain.RunID]*supervised{"run": entry},
+		workerRecovering: map[domain.RunID]bool{"run": true},
+	}
+	if _, got := s.Reattached("run"); got != collab.Undecided {
+		t.Errorf("during adoption: got %v, want Undecided", got)
+	}
+	delete(s.workerRecovering, "run")
+	entry.workerReopening = true
+	if _, got := s.Reattached("run"); got != collab.Undecided {
+		t.Errorf("during reconnect: got %v, want Undecided", got)
+	}
+	entry.workerReopening = false
+	if _, got := s.Reattached("run"); got != collab.Adopted {
+		t.Errorf("published: got %v, want Adopted", got)
 	}
 }
 

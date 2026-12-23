@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -113,8 +112,37 @@ func (e *Engine) publishedWork(ctx context.Context, run *domain.Run) (w workerWo
 	return w, nil
 }
 
-// savedWork is run's work as the last save made while its sandbox of this
-// generation ran holds it, and wraps fs.ErrNotExist where it has none.
+// savedCapture is the save of run its work is taken from: the last whole one
+// made while its sandbox of this generation ran, and else the last one that
+// left work out. It wraps fs.ErrNotExist where run has none.
+func savedCapture(archive string, run *domain.Run) (digest string, m captureManifest, err error) {
+	digests, finished, err := finishedCaptures(archive, run.ID)
+	if err != nil {
+		return "", m, err
+	}
+	for i, c := range finished {
+		if c.Live && c.Generation == run.VMGeneration {
+			return digests[i], c, nil
+		}
+	}
+	return "", m, fmt.Errorf("gitengine: session %s was not saved while its sandbox ran: %w", run.ID, fs.ErrNotExist)
+}
+
+// SavedState is the point of the state disk that goes with the checkout
+// RestoreWorkerGit restores, and the zero digest where that is of no save.
+func (e *Engine) SavedState(run *domain.Run) (artifact.Digest, error) {
+	repo, err := e.existingRepoPath(run.WorkspaceID)
+	if err != nil {
+		return artifact.Digest{}, err
+	}
+	_, m, err := savedCapture(savedRepo(repo, run.ID), run)
+	if errors.Is(err, fs.ErrNotExist) {
+		return artifact.Digest{}, nil
+	}
+	return m.State, err
+}
+
+// savedWork is run's work as savedCapture holds it.
 func (e *Engine) savedWork(ctx context.Context, run *domain.Run) (w workerWork, err error) {
 	if w.meta, err = e.workerMeta(run); err != nil {
 		return w, err
@@ -124,18 +152,11 @@ func (e *Engine) savedWork(ctx context.Context, run *domain.Run) (w workerWork, 
 		return w, err
 	}
 	w.archive = savedRepo(repo, run.ID)
-	latest, err := os.ReadFile(filepath.Join(captureDir(w.archive, run.ID), carryLatest))
+	digest, _, err := savedCapture(w.archive, run)
 	if err != nil {
-		return w, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
+		return w, err
 	}
-	last, err := readCapture(w.archive, run.ID, string(latest))
-	if err != nil {
-		return w, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
-	}
-	if !last.Live || last.Generation != run.VMGeneration {
-		return w, fmt.Errorf("gitengine: session %s was not saved while its sandbox ran: %w", run.ID, fs.ErrNotExist)
-	}
-	m, err := e.verifiedCapture(ctx, run.ID, w.archive, string(latest))
+	m, err := e.verifiedCapture(ctx, run.ID, w.archive, digest)
 	if err != nil {
 		return w, fmt.Errorf("gitengine: read back the last save of session %s: %w", run.ID, err)
 	}

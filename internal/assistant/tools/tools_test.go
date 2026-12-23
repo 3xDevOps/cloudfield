@@ -155,6 +155,24 @@ func TestSocketRefusesAControlLease(t *testing.T) {
 	}
 }
 
+// Only a person's own client mentions a teammate, so the socket refuses the
+// Assistant's message that does before any card or call.
+func TestSocketRefusesAMention(t *testing.T) {
+	var cards atomic.Int32
+	sock, fc := start(t, func(context.Context, protocol.AssistantConfirmation) error {
+		cards.Add(1)
+		return nil
+	})
+	err := coordtransport.Call(t.Context(), sock, protocol.MethodRunRoomPost, protocol.RunRoomPostParams{WorkspaceID: "ws-1", RunID: "run-1",
+		Kind: protocol.RoomMessageComment, Body: "Ada, look", Mentions: []protocol.RoomMention{{MemberID: "m2", Length: 3}}, IdempotencyKey: "k"}, nil)
+	if rpcCode(t, err) != protocol.CodeDenied || !strings.Contains(err.Error(), "only from a person's own client") {
+		t.Fatalf("a mention from the Assistant = %v, want it denied", err)
+	}
+	if got := fc.called(); len(got) != 0 || cards.Load() != 0 {
+		t.Fatalf("a mention reached the caller %v and showed %d cards", got, cards.Load())
+	}
+}
+
 func TestReadPassesThrough(t *testing.T) {
 	sock, fc := start(t, nil)
 	var out protocol.RunListResult

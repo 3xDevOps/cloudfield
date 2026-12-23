@@ -373,8 +373,9 @@ func TestASandboxWhoseCreateWasNotAnsweredIsRemoved(t *testing.T) {
 	}
 }
 
-// A launch refused after its pick gives the pick back. One whose row was
-// stored keeps it.
+// A launch that ends after its pick gives the pick back, whether it was
+// refused before its row was stored or failed before its machine was asked
+// for a sandbox. One that starts keeps it.
 func TestARefusedLaunchGivesItsPickBack(t *testing.T) {
 	t.Parallel()
 	e, machines, _ := newMachineEnv(t, domain.HostOn)
@@ -387,5 +388,15 @@ func TestARefusedLaunchGivesItsPickBack(t *testing.T) {
 	}
 	if len(machines.needs) != 2 || !slices.Equal(machines.unpicked, []string{machines.needs[1].Session}) {
 		t.Fatalf("given back %v after picks %+v; want the second", machines.unpicked, machines.needs)
+	}
+	e.base.err, machines.unpicked = nil, nil
+	e.git.mu.Lock()
+	e.git.createErr = errors.New("the checkout cannot be made")
+	e.git.mu.Unlock()
+	if _, err := e.launchLimited(t, domain.LaunchOptions{}); err == nil || !strings.Contains(err.Error(), "the checkout cannot be made") {
+		t.Fatalf("a launch with no checkout: %v", err)
+	}
+	if len(machines.needs) != 3 || !slices.Equal(machines.unpicked, []string{machines.needs[2].Session}) {
+		t.Fatalf("given back %v after picks %+v; want the third", machines.unpicked, machines.needs)
 	}
 }
