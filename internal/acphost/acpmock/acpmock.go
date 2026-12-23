@@ -85,9 +85,9 @@ const (
 	// with end_turn, as codex-acp 2.13.0 does for a provider policy error.
 	// Only the codex fixture's agent name marks it as Codex's.
 	PromptProviderRefusalMessage = "provider refuses as a message"
-	// CodexRefusal has the start and end of the provider's cyberPolicy
-	// message, whose middle is not known.
-	CodexRefusal = "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. This is a stand-in for the provider's message; apply for access before retrying.\n\n"
+	// CodexRefusal is the provider's cyberPolicy message as codex-acp sends
+	// it, a row of acphost's policyRefusals.
+	CodexRefusal = "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\n"
 	// PromptLoseSession makes the agent fail the prompt as Claude's adapter
 	// does for a session it dropped when its Claude Code process died.
 	PromptLoseSession = "lose the session"
