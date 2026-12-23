@@ -122,6 +122,44 @@ func TestUnwindToTheFirstMessageStartsClean(t *testing.T) {
 	}
 }
 
+// The clean conversation stays clean when the agent starts again before its
+// first message.
+func TestAnUnwindToTheFirstMessageStaysCleanAfterARestart(t *testing.T) {
+	t.Parallel()
+	e, rt, run := unwindEnv(t, "say pong")
+	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"clean"}`)
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.acp.stopAdapter(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.acp.connect(t.Context(), e.sched.runs[run], openRestore)
+	e.say(t, run, "start over", 2)
+	if sent := textOf(lastExec(rt).wire.prompts(t)[0]); !slices.Equal(sent, []string{"start over"}) {
+		t.Fatalf("the first prompt is %q, want the message alone", sent)
+	}
+}
+
+// The agent stored nothing for the clean conversation, so an undo that does
+// not open must start one again, not restore it.
+func TestAFailedUndoOfAnUnwindToTheFirstMessageKeepsTheAgentOpen(t *testing.T) {
+	t.Parallel()
+	e, rt, run := unwindEnv(t, "say pong")
+	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"clean"}`)
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	rt.fixture.LoseSessions = new(atomic.Bool)
+	rt.fixture.LoseSessions.Store(true)
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err == nil {
+		t.Fatal("the undo succeeded")
+	}
+	if e.sched.acp.session(run) == nil {
+		t.Fatal("the session has no agent after the failed undo")
+	}
+}
+
 func TestUndoOfAnUnwindToTheFirstMessage(t *testing.T) {
 	t.Parallel()
 	e, rt, run := unwindEnv(t, "say pong")
@@ -144,6 +182,7 @@ func TestAnUnwindThatDoesNotOpenPutsTheConversationBack(t *testing.T) {
 	t.Parallel()
 	e, rt, run := unwindEnv(t, "say pong", "second")
 	original := e.sched.acp.session(run).SessionID()
+	sub := e.subscribe(t)
 	rt.fixture.LoseSessions = new(atomic.Bool)
 	var opens atomic.Int32
 	rt.fixture.OnRequest = func(method string, _ json.RawMessage) {
@@ -155,6 +194,7 @@ func TestAnUnwindThatDoesNotOpenPutsTheConversationBack(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Session not found") {
 		t.Fatalf("unwind = %v, want the agent's error", err)
 	}
+	agentNote(t, sub, run, "stopped the agent to unwind the conversation")
 	if got := e.sched.acp.session(run).SessionID(); got != original {
 		t.Fatalf("the session is on %q, want %s back", got, original)
 	}

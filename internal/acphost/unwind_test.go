@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -193,5 +194,24 @@ func TestUndoOnlyUntilTheNextMessage(t *testing.T) {
 	}
 	if OwedUnwind(log) != nil {
 		t.Fatal("an unwind the conversation went on from is still owed")
+	}
+}
+
+func TestUnwoundConversationsIncludeUndoneOnes(t *testing.T) {
+	log, seqs := unwindLog(t, "u:one a:r1 end u:two a:r2 end")
+	from := seqs["two"] - 1
+	for _, u := range []Unwind{
+		{From: from, Conversation: "copy", Previous: "original"},
+		{From: seqs["two"] + 3, Undo: true, Conversation: "original", Previous: "copy"},
+		{From: from, Conversation: "copy2", Previous: "original"},
+	} {
+		if err := log.Append(&Item{Kind: KindUnwind, Unwind: &u}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := UnwoundConversations(log)
+	slices.Sort(got)
+	if got = slices.Compact(got); err != nil || !slices.Equal(got, []string{"copy", "copy2", "original"}) {
+		t.Fatalf("conversations %q, %v", got, err)
 	}
 }

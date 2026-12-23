@@ -189,6 +189,36 @@ func OwedUnwind(log *Log) *Unwind {
 	return it.Unwind
 }
 
+// UnwoundConversations are the agent sessions the unwinds of log opened and
+// left, undone ones too.
+func UnwoundConversations(log *Log) ([]string, error) {
+	log.mu.Lock()
+	cuts := log.cuts
+	log.mu.Unlock()
+	var ids []string
+	for _, c := range cuts {
+		it, _, err := log.Item(c.to)
+		if err != nil {
+			return nil, err
+		}
+		if it.Unwind == nil {
+			continue
+		}
+		ids = append(ids, it.Unwind.Conversation, it.Unwind.Previous)
+		if it.Unwind.Undo {
+			// Its own cut took the place of the one it undid.
+			undone, _, err := log.Item(c.from)
+			if err != nil {
+				return nil, err
+			}
+			if undone.Unwind != nil {
+				ids = append(ids, undone.Unwind.Conversation, undone.Unwind.Previous)
+			}
+		}
+	}
+	return ids, nil
+}
+
 // EarlierTurn reports whether log's conversation took a turn before its last
 // reset, which the agent session opened there knows nothing of.
 func EarlierTurn(log *Log) bool {

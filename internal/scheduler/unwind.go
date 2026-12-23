@@ -108,7 +108,11 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		next.From, next.Undo, next.Conversation, charged = seq, true, undone.Previous, undone.PreviousCost
 		// The unwind again, which can still be undone.
 		back = undone
-		back.Conversation = next.Previous
+		// An agent keeps no conversation without a message: that unwind's
+		// new one is started again.
+		if back.Conversation != "" {
+			back.Conversation = next.Previous
+		}
 	} else {
 		points, pointsErr := acphost.UnwindPoints(sess.Log(), seq)
 		if pointsErr != nil {
@@ -116,7 +120,10 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		}
 		at := points[0]
 		if at.MessageID != "" {
-			if next.Conversation, at, err = sess.Fork(ctx, points); err != nil {
+			copying, cancel := context.WithTimeout(ctx, acpConnectTimeout)
+			next.Conversation, at, err = sess.Fork(copying, points)
+			cancel()
+			if err != nil {
 				return fmt.Errorf("copy the conversation: %w", err)
 			}
 		}
@@ -145,6 +152,7 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 			return errors.Join(err, backErr)
 		}
 		s.recordUnwound(ctx, entry, back.Conversation)
+		s.publishAgentNote(ctx, r.WorkspaceID, run, actor, "stopped the agent to unwind the conversation, which did not open: "+err.Error())
 		s.setAgentCost(ctx, run, next.PreviousCost)
 		return errors.Join(err, s.openUnwound(ctx, entry))
 	}
@@ -183,10 +191,7 @@ func (s *Scheduler) unwindIdle(run domain.RunID, sess *acphost.Session) error {
 // finds the unwind last in the log, take conversation, empty for a new one.
 func (s *Scheduler) recordUnwound(ctx context.Context, entry *supervised, conversation string) {
 	err := s.cfg.Store.SetRunAgentSession(ctx, entry.runID, conversation)
-	err = errors.Join(err, s.acp.persist(entry, func() {
-		entry.agentSessionID = conversation
-		entry.conversationChosen = entry.conversationChosen || conversation == ""
-	}))
+	err = errors.Join(err, s.acp.persist(entry, func() { entry.agentSessionID = conversation }))
 	if err != nil {
 		slog.Warn("scheduler: record the unwound conversation", "run", entry.runID, "error", err)
 	}

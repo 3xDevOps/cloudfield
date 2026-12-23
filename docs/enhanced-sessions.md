@@ -647,7 +647,10 @@ longer remembers making.
 The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
 it. **Undo** returns the agent to the original conversation, until the next
 message is sent; it does not start stopped processes again. `cloudfield logs`
-and an exported conversation keep the removed messages and mark the unwind.
+and an exported conversation keep the removed messages and mark the unwind,
+but after an unwind to the first message `logs` starts at the new conversation.
+An unwind deletes no text: what was removed stays in the session's log and in
+the agent's own files until [the session is deleted](privacy.md#deleting-your-data).
 
 You can unwind to any message that started a turn since the agent's
 conversation began. One [steered](#the-composer) into a running turn, one
