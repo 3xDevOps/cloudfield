@@ -259,6 +259,7 @@ type worker struct {
 	// asked for.
 	release  func(workerrelease.Operation) (workerrelease.Confirmation, error)
 	released []workerrelease.Operation
+	exports  []fleetsession.ExportRequest
 }
 
 var errHeld = errors.New("the team is held")
@@ -287,7 +288,8 @@ func (w *worker) List(context.Context) (*hostpb.ListReply, error) {
 	return &hostpb.ListReply{Vms: w.vms}, nil
 }
 
-func (w *worker) Export(context.Context, fleetsession.ExportRequest, func(fleetsession.Export) error) error {
+func (w *worker) Export(_ context.Context, req fleetsession.ExportRequest, _ func(fleetsession.Export) error) error {
+	w.exports = append(w.exports, req)
 	return errors.New("no export in this test")
 }
 

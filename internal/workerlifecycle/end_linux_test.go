@@ -8,9 +8,11 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
@@ -69,4 +71,48 @@ func TestAnEndDiscardsASandboxThatNeverStarted(t *testing.T) {
 	if f.records.made != 0 {
 		t.Fatalf("generation %d is still recorded as made", f.records.made)
 	}
+}
+
+// The release waits for the stopped sandbox to be stored at the wake its
+// machine lists after the stop. Until then the session stays placed.
+func TestAnEndStoresTheSandboxAtTheWakeItStoppedAt(t *testing.T) {
+	t.Parallel()
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f := newFixture(t)
+	f.records.placements[testRun], f.records.made = placed, 1
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State, f.placer.reservation.Boot.State = hostcall.StatusDone, hostcall.StatusDone
+	f.life.cfg.Points = onePoint{Capture: artifact.Capture{Run: testRun, Generation: 1, Wake: 7, At: testNow.Add(-time.Minute), Live: true}}
+	w := f.workers["worker-a"]
+	w.vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true, Exited: true, Wake: 8}}
+	if err := f.life.End(t.Context(), testRun); err == nil {
+		t.Fatal("an end whose sandbox could not be stored succeeded")
+	}
+	if len(w.exports) != 1 || w.exports[0].Kind != fleetsession.ExportStopped || w.exports[0].Finish != 8 {
+		t.Fatalf("the machine was asked for %+v; want the stopped disk at wake 8", w.exports)
+	}
+	f.want(t, placed)
+	if len(w.released) != 0 {
+		t.Fatalf("a release was sent: %+v", w.released)
+	}
+}
+
+// A generation that was reserved with no create prepared is given up. One
+// with a create that may have left stays as it is.
+func TestAnEndGivesUpAGenerationNoCreateWasPreparedFor(t *testing.T) {
+	t.Parallel()
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	f := newFixture(t)
+	f.records.placements[testRun] = placing
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State = hostcall.StatusInterrupted
+	if err := f.life.End(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("End with a create that may have left: %v; want ErrUnsettled", err)
+	}
+	f.want(t, placing)
+	f.placer.reservation, f.placer.reserved = workerplacement.Reservation{}, false
+	if err := f.life.End(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
 }
