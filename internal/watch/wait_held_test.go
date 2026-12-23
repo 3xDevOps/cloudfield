@@ -481,6 +481,56 @@ func TestAHandoverWithdrawsAWakeNotAcknowledged(t *testing.T) {
 	}
 }
 
+// Later waiting reports prune the row of a wait that woke the session, and
+// a handover withdraws its wake all the same.
+func TestAHandoverWithdrawsTheWakeOfAWaitSincePruned(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a, b, c, d := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B"), h.run(h.ada, "C"), h.run(h.ada, "D")
+	wakes := func(target *domain.Run, n int) {
+		t.Helper()
+		h.status(target, domain.RunCompleted, "", "")
+		h.eventually("the wake", func() bool { return len(h.mail(owner.ID)) == n })
+	}
+	h.mustReport(owner, finished(a.ID), finished(d.ID))
+	wakes(a, 1)
+	h.mustReport(owner, finished(b.ID))
+	wakes(b, 2)
+	h.mustReport(owner, finished(c.ID))
+	for _, m := range h.mail(owner.ID) {
+		if _, err := h.db.GetRunWait(h.ctx, m.CorrelationID); strings.Contains(m.Body, string(a.ID)) != errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the wait behind %+v = %v; want only the first pruned", m, err)
+		}
+	}
+	h.handOver(owner)
+	inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox) != 1 || !strings.Contains(inbox[0].Body, "\n2 wakes you had not acknowledged were withdrawn.\n") || strings.Contains(inbox[0].Body, string(d.ID)) {
+		t.Fatalf("inbox = %+v, want only the handover's message, which counts both wakes", inbox)
+	}
+}
+
+func TestATransferToTheSameOwnerLeavesTheWake(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
+	h.mustReport(owner, finished(a.ID))
+	h.status(a, domain.RunCompleted, "", "")
+	h.awaitWake(owner.ID)
+	if err := h.db.TransferRun(h.ctx, owner.ID, h.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox) != 1 || !strings.Contains(inbox[0].Body, finished(a.ID)) {
+		t.Fatalf("inbox = %+v, want the wake alone", inbox)
+	}
+}
+
 // openPR answers that every pull request is open.
 type openPR struct{ mergedPR }
 

@@ -478,17 +478,20 @@ func endTransferredWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, to d
 	return tellHandedOver(ctx, tx, run, ended, withdrawn, at)
 }
 
-// withdrawWakes takes the wakes run has not acknowledged, of waits set for
-// a member other than to, out of its inbox: each lists what else that
-// member's waits were on. A message of an earlier handover stays.
+// withdrawWakes takes the wakes run has not acknowledged out of its inbox:
+// each lists what else its earlier owner's waits were on. They are found by
+// their key, as a later report prunes the row of a wait that woke run. A
+// message of an earlier handover stays, and so does the wake of a wait of
+// to's, which a transfer to the owner run already has leaves.
 func withdrawWakes(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) ([]*RunMessage, error) {
 	when, err := encodeTime(at)
 	if err != nil {
 		return nil, err
 	}
 	return readBatch(ctx, tx, `UPDATE run_messages SET retired_at = ? WHERE to_run = ? AND from_run = to_run AND `+unreadMessage+`
+		AND correlation_id <> '' AND idempotency_key LIKE 'wait:' || correlation_id || ':%'
 		AND idempotency_key <> 'wait:' || correlation_id || ':handover'
-		AND correlation_id IN (SELECT id FROM watches WHERE owner_run_id = to_run AND member_id <> ?) RETURNING `+runMessageCols, when, run, to)
+		AND correlation_id NOT IN (SELECT id FROM watches WHERE owner_run_id = to_run AND member_id = ?) RETURNING `+runMessageCols, when, run, to)
 }
 
 // tellHandedOver writes run the message that a handover ended waits and
