@@ -402,6 +402,13 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 	stop()
 	worker, stop = m.serve()
 	c, cut := m.link(worker)
+	// Its first report says that its own checks have not ended.
+	eventually(t, "the machine takes no session", func() error {
+		if why := s.room().Full; why != "" {
+			return errors.New(why)
+		}
+		return nil
+	})
 	at, err := s.issuer.Pick(t.Context(), need)
 	if err != nil || at != testMachine {
 		t.Fatalf("Pick = %q, %v; want the machine, the server being full", at, err)
