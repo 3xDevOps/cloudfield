@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -160,7 +159,7 @@ func (s *Scheduler) refuseConsole(ctx context.Context, member domain.MemberID, a
 // AddedLoginsRefusal is why no added login of agent can start member's own
 // sessions on this server, in words a person reads; empty when one can.
 func (s *Scheduler) AddedLoginsRefusal(ctx context.Context, member domain.MemberID, agent string) string {
-	if err := cmp.Or(s.refuseOnWorkers(agent, "", false), s.refuseAddedLogins(ctx, member, agent)); err != nil {
+	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return err.Error()
 	}
 	return ""
