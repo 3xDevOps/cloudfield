@@ -96,8 +96,8 @@ func TestASaveCopiesTheCheckoutOfARunningAndOfAPausedSession(t *testing.T) {
 		copied = append(copied, c)
 		return nil
 	}
-	if pause, err := f.life.Save(t.Context(), testRun, work); pause != 0 || !errors.Is(err, workerrecovery.ErrTooSoon) {
-		t.Fatalf("Save = %d, %v; want ErrTooSoon", pause, err)
+	if pause, err := f.life.Save(t.Context(), testRun, work); pause != (Pause{}) || !errors.Is(err, workerrecovery.ErrTooSoon) {
+		t.Fatalf("Save = %+v, %v; want ErrTooSoon", pause, err)
 	}
 	if len(copied) != 1 || copied[0] != kept.point.Capture {
 		t.Fatalf("the checkout was copied under %+v; want once under %+v", copied, kept.point.Capture)
@@ -107,9 +107,18 @@ func TestASaveCopiesTheCheckoutOfARunningAndOfAPausedSession(t *testing.T) {
 		t.Fatalf("Save with no copy = %v; want that error", err)
 	}
 
+	// With no point to go with it nothing is copied, which is no save that
+	// came too soon.
+	none := heldPoint{point: artifact.Point{Capture: artifact.Capture{Run: testRun, Generation: 9}}}
+	f.life.cfg.Points = none
+	if _, err := f.life.Save(t.Context(), testRun, work); err == nil || errors.Is(err, workerrecovery.ErrTooSoon) || len(copied) != 1 {
+		t.Fatalf("Save with no point = %v after %d copies; want an error of its own", err, len(copied))
+	}
+	f.life.cfg.Points = kept
+
 	w.vms[0].Paused = true
-	if pause, err := f.life.Save(t.Context(), testRun, work); pause != 3 || err != nil {
-		t.Fatalf("Save of a paused session = %d, %v; want it whole under call 3", pause, err)
+	if pause, err := f.life.Save(t.Context(), testRun, work); pause != (Pause{1, 3}) || err != nil {
+		t.Fatalf("Save of a paused session = %+v, %v; want it whole under call 3 of generation 1", pause, err)
 	}
 	if len(copied) != 2 || !copied[1].At.Equal(testNow) || copied[1].Wake != 2 {
 		t.Fatalf("the paused session was copied under %+v", copied[1:])
@@ -129,7 +138,14 @@ func TestAHeldSessionStandsStillUntilItIsLetGo(t *testing.T) {
 		}
 		return strings.Join(ops, " ")
 	}
-	pausing := func(int64) error { return nil }
+	var told []Pause
+	pausing := func(p Pause) error {
+		if strings.HasSuffix(ops(), "pause") {
+			t.Error("the pause was sent before it was told")
+		}
+		told = append(told, p)
+		return nil
+	}
 	copyAll := func(context.Context, artifact.Capture) error {
 		if !w.vms[0].GetPaused() {
 			t.Error("the checkout was copied while the session ran")
@@ -137,8 +153,8 @@ func TestAHeldSessionStandsStillUntilItIsLetGo(t *testing.T) {
 		return nil
 	}
 	let, err := f.life.Hold(t.Context(), testRun, pausing, copyAll)
-	if err != nil || ops() != "pause" {
-		t.Fatalf("Hold = %v after %q", err, ops())
+	if err != nil || ops() != "pause" || len(told) != 1 || told[0] != (Pause{1, w.calls[0].GetSeq()}) {
+		t.Fatalf("Hold = %v after %q, told %+v", err, ops(), told)
 	}
 	if err = f.life.Resume(t.Context(), testRun); !errors.Is(err, ErrState) || !w.vms[0].GetPaused() {
 		t.Fatalf("a resume of a held session: %v", err)

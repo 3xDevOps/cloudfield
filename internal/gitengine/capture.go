@@ -145,6 +145,23 @@ func (e *Engine) SaveRunning(ctx context.Context, run *domain.Run, c artifact.Ca
 	return leftOut, nil
 }
 
+// dropUnfinished drops from key's archive what a capture that failed left,
+// which no later one would. The newest finished capture keeps its carry,
+// also where a later carry is current.
+func (e *Engine) dropUnfinished(ctx context.Context, archive string, key domain.RunID) error {
+	dir := captureDir(archive, key)
+	var named []string
+	if latest, err := os.ReadFile(filepath.Join(dir, carryLatest)); err == nil {
+		if last, lastErr := readCapture(archive, key, string(latest)); lastErr == nil {
+			named = append(named, last.Carry)
+		}
+	}
+	return errors.Join(
+		e.pruneUnissued(ctx, archive, carryPrefix(key), carryDir(archive, key), named...),
+		e.pruneUnissued(ctx, archive, capturePrefix(key), dir),
+	)
+}
+
 // compactPacks is how many packs a session's archive gathers before they
 // are made one.
 const compactPacks = 8
@@ -170,6 +187,9 @@ func (e *Engine) compactArchive(ctx context.Context, run *domain.Run) error {
 	}
 	bound, err := e.carryBound(ctx, repo, meta)
 	if err != nil {
+		return err
+	}
+	if err = e.dropUnfinished(ctx, archive, run.ID); err != nil {
 		return err
 	}
 	packs, size, err := archiveSize(archive)
@@ -316,18 +336,7 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	}
 	archive := savedRepo(repo, vmOf(key))
 	dir := captureDir(archive, key)
-	// A capture that failed left pins no later one would drop. The newest
-	// finished one keeps its carry, also where a later carry is current.
-	var named []string
-	if latest, readErr := os.ReadFile(filepath.Join(dir, carryLatest)); readErr == nil {
-		if last, lastErr := readCapture(archive, key, string(latest)); lastErr == nil {
-			named = append(named, last.Carry)
-		}
-	}
-	if err = errors.Join(
-		e.pruneUnissued(ctx, archive, carryPrefix(key), carryDir(archive, key), named...),
-		e.pruneUnissued(ctx, archive, capturePrefix(key), dir),
-	); err != nil {
+	if err = e.dropUnfinished(ctx, archive, key); err != nil {
 		return nil, nil, err
 	}
 	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c)
