@@ -519,8 +519,9 @@ func (s *Scheduler) RunCLI(ctx context.Context, run domain.RunID) string {
 func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) error {
 	// An overlap can include an already-announced inbox count. Never fall
 	// through to turn/start: if fresh mail is owed, admission retries it
-	// without an overlap once the turn has ended.
-	if strings.HasPrefix(prompt, protocol.CoordOverlapLead) || strings.Contains(prompt, "\n"+protocol.CoordOverlapLead) {
+	// without an overlap once the turn has ended. Quiet mail starts no turn
+	// either.
+	if domain.SteerOnly(ctx) || strings.HasPrefix(prompt, protocol.CoordOverlapLead) || strings.Contains(prompt, "\n"+protocol.CoordOverlapLead) {
 		if s.attachedAppServer(run) {
 			if client := s.appServer.connected(run); client != nil {
 				return client.SteerOnly(ctx, s.wakeNamed(ctx, run, prompt))
