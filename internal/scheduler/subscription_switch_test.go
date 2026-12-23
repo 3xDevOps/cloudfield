@@ -4,7 +4,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -192,4 +194,43 @@ func TestASessionWithNoSandboxDoesNotHoldItsLogin(t *testing.T) {
 	if !e.mountsLogin(t, e.rt.byName(string(run.ID)).spec, second) || !inUse(second) {
 		t.Fatal("the sandbox built after the switch does not mount and hold the chosen login")
 	}
+}
+
+// A finished session's agent cut off in a turn by a switch of login is
+// told to go on, though the session showed its success throughout.
+func TestSwitchSubscriptionContinuesATurnUnderASuccess(t *testing.T) {
+	t.Parallel()
+	e, rt, notes, usage, second := newLoginMoveEnv(t, enhancedClaude)
+	e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	ctx := t.Context()
+	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP, domain.LaunchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	if err = e.sched.FinishReported(ctx, run.ID, "done", domain.RunCompleted, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	finished := func() bool {
+		row, getErr := e.db.GetRun(ctx, run.ID)
+		return getErr == nil && row.AwaitsReview(false)
+	}
+	waitFor(t, "Finished: review", finished)
+	if err = e.sched.WakeEnhanced(ctx, run.ID, acpmock.PromptWait); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the notice's turn", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		return e.sched.worksUnderSuccessLocked(e.sched.runs[run.ID])
+	})
+	if !finished() {
+		t.Fatal("the notice's turn set the success aside")
+	}
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, second, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the turn to go on under the new login", func() bool {
+		return len(rt.all()) == 2 && len(sentPrompts(t, rt.all()[1])) != 0
+	})
 }

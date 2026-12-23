@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -40,10 +41,20 @@ func (s *Scheduler) Review(ctx context.Context, run domain.RunID, actor domain.M
 // whether the run is paused; its error refuses it. It does not wait for a
 // live run's end, which goes on and writes the acceptance, so one call can
 // close many runs inside a caller's time limit; the run it returns is
-// still live then.
+// still live then. A session whose agent works on under its success is
+// refused with ErrWorksOn.
 func (s *Scheduler) ReviewFinished(ctx context.Context, run domain.RunID, actor domain.MemberID, awaiting []domain.RunReview, confirmed func(paused bool) error) (*domain.Run, error) {
 	ctx = context.WithValue(ctx, answerKey{}, time.Now())
-	return s.review(ctx, run, actor, protocol.RunReviewComplete, awaiting, nil, confirmed)
+	works := func() error { return fmt.Errorf("%w: session %s", ErrWorksOn, run) }
+	if sess := s.acp.session(run); sess != nil && sess.State().TurnInFlight {
+		return nil, works()
+	}
+	return s.review(ctx, run, actor, protocol.RunReviewComplete, awaiting, nil, func(paused bool) error {
+		if entry := s.runs[run]; entry != nil && s.worksUnderSuccessLocked(entry) {
+			return works()
+		}
+		return confirmed(paused)
+	})
 }
 
 // CloseForParent closes a child run as actor when its parent closed with
@@ -182,6 +193,14 @@ func (s *Scheduler) setReviewLocked(ctx context.Context, run domain.RunID, actor
 	stamp, changed, err := write(ctx, run, review, from...)
 	if err != nil {
 		return nil, err
+	}
+	if entry := s.runs[run]; changed && review == "" && entry != nil {
+		// The member withdrew the success, so the agent's next turn no
+		// longer runs under it.
+		entry.answeredAt = time.Now().UTC()
+		if err = s.writeSidecar(entry.sidecar()); err != nil {
+			slog.Warn("scheduler: record the withdrawn success", "run", run, "error", err)
+		}
 	}
 	if !changed && allowed != nil {
 		if refusal := allowed(); refusal != nil {

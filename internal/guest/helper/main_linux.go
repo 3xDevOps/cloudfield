@@ -247,6 +247,10 @@ func serve() error {
 	var procsDir *os.File
 	if cgroup != nil {
 		procsDir = cgroup.procs
+		go rankAgent(context.Background(), cgroup.dir, func() {
+			// The next pass tries again.
+			_ = cgroup.makeAgentRoom()
+		})
 	}
 	procs := newProcesses(procsDir)
 	procs.bare = cfg.Bare

@@ -533,6 +533,8 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 	branch := branchOf(r.Ref)
 	allowed := r.State == RequestAllowed
 	var message, note string
+	// asks is set for a decision that leaves the agent work to do.
+	asks := r.Kind == RequestForcePush
 	switch {
 	case r.Kind == RequestForcePush && allowed:
 		message = fmt.Sprintf("%s allowed the force push of %s; push again with git push --force-with-lease origin HEAD:%s %s.", name, branch, branch, within(rewriteWindow))
@@ -546,6 +548,7 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 		note = fmt.Sprintf("%s merged #%d for this session.", name, r.PRNumber)
 		switch r.State {
 		case RequestFailed:
+			asks = true
 			note = fmt.Sprintf("%s allowed merging #%d; the merge failed: %s", name, r.PRNumber, r.Result)
 		case RequestWithdrawn:
 			note = fmt.Sprintf("%s allowed merging #%d; %s", name, r.PRNumber, why)
@@ -571,8 +574,12 @@ func (s *Service) decided(ctx context.Context, run *domain.Run, r Request, by do
 		message = fmt.Sprintf("%s did not connect GitHub now; your push waits until they do.", name)
 		note = message
 	}
+	key := r.ID + ":" + string(r.State)
+	if asks {
+		key = domain.DecisionMailPrefix + key
+	}
 	return r, errors.Join(
-		s.sessions.Message(ctx, run.ID, message, r.ID+":"+string(r.State)),
+		s.sessions.Message(ctx, run.ID, message, key),
 		s.sessions.Note(ctx, run.ID, by, note, true))
 }
 
@@ -663,7 +670,7 @@ func (s *Service) LoginWorked(ctx context.Context, member domain.MemberID) error
 	for _, r := range closed {
 		errs = append(errs,
 			s.sessions.HideRequest(ctx, r.RunID, r.ID),
-			s.sessions.Message(ctx, r.RunID, "GitHub is connected again; push again.", r.ID+":connected"))
+			s.sessions.Message(ctx, r.RunID, "GitHub is connected again; push again.", domain.DecisionMailPrefix+r.ID+":connected"))
 	}
 	return errors.Join(errs...)
 }

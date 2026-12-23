@@ -493,6 +493,7 @@ func (s *Service) TakeBack(ctx context.Context, workspace domain.WorkspaceID, ru
 	if msg, err = s.cfg.Store.GetRoomMessage(ctx, id); err != nil {
 		return nil, err
 	}
+	s.publishMentions(ctx, msg.Mentions)
 	return msg, s.publishMessage(ctx, msg)
 }
 

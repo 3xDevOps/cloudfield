@@ -15,7 +15,8 @@ func Serve(string, string, []string) int {
 
 func undumpable() error { return nil }
 
-func protectSelf() error { return nil }
+// EnterAgentCgroup does nothing outside a session VM.
+func EnterAgentCgroup(...int) error { return nil }
 
 // ServeTerm runs only inside a Linux run container.
 func ServeTerm(string, string, string, uint16, uint16, []string) int {
