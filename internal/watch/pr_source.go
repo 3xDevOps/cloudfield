@@ -324,7 +324,8 @@ func (p *PRs) MergeQueue(ctx context.Context, member domain.MemberID, repo strin
 
 // CommitSnapshot reads the checks on the commit ref, a branch or a sha,
 // names in repo, with member's credentials and no pull request; none when
-// pinned is set and ref names another commit. It is bounded as snapshot is.
+// pinned is set and ref names another commit. When only the checks cannot be
+// read, the snapshot still names the commit. It is bounded as snapshot is.
 func (p *PRs) CommitSnapshot(ctx context.Context, member domain.MemberID, repo, ref, pinned string, fresh bool) (github.Snapshot, error) {
 	m := p.member(member)
 	if err := p.lock(ctx, m); err != nil {
@@ -367,7 +368,7 @@ func (p *PRs) CommitSnapshot(ctx context.Context, member domain.MemberID, repo, 
 	}
 	delete(m.refused, name)
 	if err != nil {
-		return github.Snapshot{}, p.readError(ctx, m, "commit "+name, err)
+		return github.Snapshot{HeadSHA: snap.HeadSHA}, p.readError(ctx, m, "commit "+name, err)
 	}
 	maps.DeleteFunc(m.commits, func(_ commitKey, r commitRead) bool { return at.Sub(r.at) > commitKept })
 	if pinned == "" || pinned == snap.HeadSHA {

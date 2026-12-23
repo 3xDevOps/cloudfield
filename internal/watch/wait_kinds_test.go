@@ -409,3 +409,26 @@ func TestAMissingChecksNameIsOnlyQuoted(t *testing.T) {
 		}
 	}
 }
+
+// The first read that learns a branch's commit binds it, though GitHub then
+// fails to answer for the checks.
+func TestABranchStaysPinnedWhenItsChecksCannotBeRead(t *testing.T) {
+	h, gh := newWaitPRHarness(t)
+	passed := []fakeCheck{{ID: 1, Name: "build", Status: "completed", Conclusion: "success", Completed: "2026-10-26T10:00:00Z"}}
+	gh.set(func(f *fakeGitHub) {
+		f.branches = map[string]string{"release": shaTwo}
+		f.commitChecks = map[string][]fakeCheck{shaTwo: passed}
+		f.checks[shaOne] = passed
+		f.refuse = map[string]int{"/repos/acme/app/commits/": http.StatusBadGateway}
+	})
+	owner := h.run(h.ada, "Release")
+	if resolved := h.mustReport(owner, "checks:acme/app@release"); len(resolved) != 0 {
+		t.Fatalf("resolved = %+v, want a retry", resolved)
+	}
+	if w := h.only(owner.ID); w.ConsecutiveFailures == 0 || w.HeadSHA != shaTwo {
+		t.Fatalf("wait = %+v, want a failed read that kept the commit", w)
+	}
+	gh.set(func(f *fakeGitHub) { f.refuse, f.branches["release"] = nil, shaOne })
+	h.clock.advance(2 * PRPollBusy)
+	h.wakeHas(owner.ID, "resolved: superseded.", "now points at commit "+shaOne+", not 2222222")
+}

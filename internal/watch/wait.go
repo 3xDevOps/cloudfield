@@ -371,7 +371,15 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 	w.LastCheckAt, w.UpdatedAt = &now, now
 	r, readErr := s.readWait(ctx, w, owner, now, inline || w.SourceCheckedAt == nil)
 	if readErr != nil && ctx.Err() != nil {
-		return ctx.Err()
+		if r.head == "" || r.head == before.HeadSHA {
+			return ctx.Err()
+		}
+		// The commit a branch named at the first read stays the wait's.
+		before.HeadSHA = r.head
+		return cmp.Or(s.store.CommitRunWait(context.WithoutCancel(ctx), &before, nil), ctx.Err())
+	}
+	if r.head != "" {
+		w.HeadSHA = r.head
 	}
 	// At its deadline the run is told what the read found, or, when it
 	// failed, what the last one did.
@@ -419,9 +427,6 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 		w.Observed, w.Detail, w.Failures = observed, r.detail, 0
 	}
 	w.Summary, w.Observation = r.summary, r.observation
-	if r.head != "" {
-		w.HeadSHA = r.head
-	}
 	var n *store.WatchNotification
 	if r.done {
 		w.WaitState, w.Outcome, w.ResolvedAt = r.state, r.outcome, &now

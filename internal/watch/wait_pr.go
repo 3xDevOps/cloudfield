@@ -54,10 +54,10 @@ func (s *Service) readWaitCommit(ctx context.Context, w *store.RunWait, home dom
 	}
 	_, ref, _ := strings.Cut(w.Spec, "@")
 	snap, err := src.CommitSnapshot(ctx, home, w.Repo, ref, w.HeadSHA, fresh)
+	r.head = cmp.Or(w.HeadSHA, snap.HeadSHA)
 	if err != nil {
 		return r, waitReadError(err, fresh)
 	}
-	r.head = cmp.Or(w.HeadSHA, snap.HeadSHA)
 	r.link += "/commit/" + snap.HeadSHA
 	r.observed.HeadSHA = snap.HeadSHA
 	if snap.HeadSHA != r.head {

@@ -394,7 +394,8 @@ var commitName = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 // pull request: Number is 0, HeadSHA the commit, and HeadRef ref when it is
 // a branch. ref is a commit when it is 7 to 40 hex digits that begin one,
 // else a branch. The checks are left out when pinned is set and ref names
-// another commit. A failure to read ref itself is a *PullRequestError.
+// another commit. A failure to read ref itself is a *PullRequestError; one
+// to read the checks comes with a snapshot that names the commit.
 func (s *Service) CommitSnapshot(ctx context.Context, token, repo, ref, pinned string, prev *Snapshot) (Snapshot, error) {
 	if !ValidFullName(repo) || ref == "" {
 		return Snapshot{}, errors.New("github: a commit must be an owner/name on github.com and a branch or sha")
@@ -437,7 +438,7 @@ func (s *Service) CommitSnapshot(ctx context.Context, token, repo, ref, pinned s
 	}
 	snap.Pages = append(snap.Pages, Page{Path: path, ETag: etagOf(header, old.ETag, notModified)})
 	if err = readCommitChecks(ctx, fetch, prev, &snap); err != nil {
-		return Snapshot{}, err
+		return Snapshot{Repo: repo, HeadSHA: snap.HeadSHA, HeadRef: snap.HeadRef}, err
 	}
 	return snap, nil
 }
