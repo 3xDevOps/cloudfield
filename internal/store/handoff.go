@@ -101,6 +101,13 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err := validateHandoffOutbox(h); err != nil {
 		return err
 	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin handoff transfer: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Under the write lock, so that what committed before the handoff is
+	// dated before it (RunHandedOffSince).
 	now := h.CreatedAt
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -117,11 +124,6 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if err != nil {
 		return err
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: begin handoff transfer: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	if err = refuseSharedVM(ctx, tx, h.RunID); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
