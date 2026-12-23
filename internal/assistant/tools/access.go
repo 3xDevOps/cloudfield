@@ -138,7 +138,7 @@ var fields = map[string]secretscreen.Shape{
 		"containers_at_ms", "containers_error", "containers", "others"}},
 	protocol.MethodRunHeld: {Params: protocol.RunIDParams{}, Fields: []string{"lines", "window_seconds", "periods", "throttled_periods",
 		"limit_cpus", "cpu_waited_percent", "frozen_since", "frozen_before_restart", "last_frozen", "memory_saved_at", "last_memory_save"}},
-	protocol.MethodHostList: {Fields: []string{"hosts[].id", "hosts[].name", "hosts[].mode", "hosts[].session_cap", "hosts[].release",
+	protocol.MethodHostList: {Fields: []string{"hosts[].id", "hosts[].name", "hosts[].mode", "hosts[].sessions", "hosts[].session_cap", "hosts[].release",
 		"hosts[].link", "hosts[].link_since", "hosts[].round_trip_ms", "hosts[].needs_update", "hosts[].refusal", "hosts[].refusal_at",
 		"hosts[].report", "hosts[].report_at", "hosts[].joined_at", "hosts[].home_allowed", "hosts[].workspaces"}},
 	protocol.MethodServerEdge:         {Fields: []string{"edge_url", "server_id", "access_policy", "owner", "connected", "claimed", "notice", "pending"}},
