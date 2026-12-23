@@ -141,6 +141,18 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 		t.Fatalf("need lines = %q\nwant %q", got, want)
 	}
 
+	released := dated
+	released.Sandbox = &protocol.RunSandbox{State: protocol.SandboxNone}
+	wantResume := []string{"r6 needs-input: The model provider refused 3 turns in a row", named("  cloudfield resume r6    # starts a new sandbox")}
+	if got := needLines(refused, released); !slices.Equal(got, wantResume) {
+		t.Fatalf("need lines with no sandbox = %q, want %q", got, wantResume)
+	}
+	awake := dated
+	awake.Sandbox = &protocol.RunSandbox{State: protocol.SandboxAwake}
+	if got, want := needLines(refused, awake), needLines(refused, dated); !slices.Equal(got, want) {
+		t.Fatalf("need lines with a sandbox = %q, want %q", got, want)
+	}
+
 	asked := permissionItem()
 	asked.Since = "2026-11-26T10:40:00Z"
 	if got := needLines(asked, dated)[1]; got != "  since 2026-11-26T10:40:00Z" {

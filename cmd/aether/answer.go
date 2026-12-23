@@ -295,7 +295,12 @@ func needLines(it protocol.AttentionItem, r protocol.Run) []string {
 			break
 		}
 		if strings.HasPrefix(it.Reason, domain.ProviderRefusedReasonPrefix) {
-			// A reply gets one more refusal.
+			// A reply gets one more refusal. The other two need the
+			// session's agent, which has no sandbox to run in.
+			if r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone {
+				add(named("cloudfield resume %s    # starts a new sandbox"), run)
+				break
+			}
 			add(named("cloudfield session conversation %s new    # starts another in its place"), run)
 			add(named("cloudfield session set %s --model <model>"), run)
 			break
