@@ -555,8 +555,10 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 }
 
 func readWaitTime(w *store.RunWait, now time.Time) waitReading {
-	r := waitReading{next: w.ExpiresAt, summary: "due at " + w.ExpiresAt.UTC().Format("15:04:05Z on 2006-01-02")}
+	due := w.ExpiresAt.UTC().Format("15:04:05Z on 2006-01-02")
+	r := waitReading{next: w.ExpiresAt, summary: "due at " + due}
 	if !now.Before(w.ExpiresAt) {
+		r.summary = "the time set was " + due
 		r.done, r.state, r.outcome, r.observation = true, protocol.WaitResolved, "reached", "reached"
 	}
 	return r
