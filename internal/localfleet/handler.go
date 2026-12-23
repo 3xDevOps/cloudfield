@@ -68,7 +68,7 @@ func answer[Req, Reply any](limit int64, serve func(context.Context, call, Req) 
 			reply any
 			err   error
 		)
-		caller, known := CallerFrom(r.Context())
+		caller, known := r.Context().Value(callerKey{}).(Caller)
 		if !known {
 			err = denied(errors.New("the call came on no joined machine's connection"))
 		} else if err = json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(&req); err != nil {

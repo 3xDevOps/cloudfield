@@ -27,13 +27,6 @@ type Caller struct {
 
 type callerKey struct{}
 
-// CallerFrom is the machine a request is from, by the connection it came
-// on.
-func CallerFrom(ctx context.Context) (Caller, bool) {
-	c, ok := ctx.Value(callerKey{}).(Caller)
-	return c, ok
-}
-
 // selfSigned is a certificate for key: a machine pins the key, which it
 // verified as the server's SSH host key, and reads nothing else of it.
 func selfSigned(key ed25519.PrivateKey) (tls.Certificate, error) {
@@ -78,8 +71,8 @@ func (i *Issuer) ServeConn(ctx context.Context, caller Caller, conn net.Conn) {
 	i.ServeOn(ctx, caller, conn, i.Handler())
 }
 
-// ServeOn is ServeConn for another handler, which reads the machine with
-// CallerFrom. A handler that takes longer than a request may moves its
+// ServeOn is ServeConn for another handler, whose requests carry caller in
+// their context. A handler that takes longer than a request may moves its
 // deadlines itself.
 func (i *Issuer) ServeOn(ctx context.Context, caller Caller, conn net.Conn, handler http.Handler) {
 	near, far := net.Pipe()
