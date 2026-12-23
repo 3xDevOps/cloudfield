@@ -123,6 +123,9 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 			},
 			Spec: spec.Spec, Kind: spec.Kind, TargetRun: domain.RunID(spec.RunID), HeadSHA: spec.HeadSHA,
 		}
+		if spec.CheckBack {
+			w.Label = checkBackLabel
+		}
 		w.TargetKind = protocol.WatchTargetRun
 		switch spec.Kind {
 		case protocol.WaitKindRunFinished:
@@ -554,9 +557,15 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 	return r, nil
 }
 
+// checkBackLabel is the label of a protocol.CheckBackSpec wait.
+const checkBackLabel = "check-back"
+
 func readWaitTime(w *store.RunWait, now time.Time) waitReading {
 	due := w.ExpiresAt.UTC().Format("15:04:05Z on 2006-01-02")
 	r := waitReading{next: w.ExpiresAt, summary: "due at " + due}
+	if w.Label == checkBackLabel {
+		r.summary = "check-back Cloudfield set while you wait on subsessions, " + r.summary
+	}
 	if !now.Before(w.ExpiresAt) {
 		r.summary = "the time set was " + due
 		r.done, r.state, r.outcome, r.observation = true, protocol.WaitResolved, "reached", "reached"
@@ -692,11 +701,43 @@ func (s *Service) endWaits(ctx context.Context, run domain.RunID, wait, cause st
 }
 
 // EndRunWaits cancels run's pending wait conditions registered before
-// before, and their undelivered wakes, for cause: another report, a
-// person's prompt or a relaunch. Conditions the agent registered after
-// that moment stay.
+// before, and their undelivered wakes, for cause: a report that drops them
+// or a relaunch. Conditions the agent registered after that moment stay.
 func (s *Service) EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error {
 	return s.endWaits(ctx, run, "", cause, "", before)
+}
+
+// HeldWaits names run's pending wait conditions on one line, each with what
+// it was last seen as and its deadline, or is empty.
+func (s *Service) HeldWaits(ctx context.Context, run domain.RunID) (string, error) {
+	held, err := s.heldWaits(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	texts := make([]string, 0, len(held))
+	for _, w := range held {
+		texts = append(texts, w.Spec+" ("+strings.Join(strings.Fields(heldState(w)), " ")+")")
+	}
+	return strings.Join(texts, ", "), nil
+}
+
+func (s *Service) heldWaits(ctx context.Context, run domain.RunID) ([]*store.RunWait, error) {
+	waits, err := s.store.RunWaitConditions(ctx, run)
+	return slices.DeleteFunc(waits, func(w *store.RunWait) bool { return w.WaitState != protocol.WaitPending }), err
+}
+
+// PersonPrompted is told that a person's prompt reaches run, which starts
+// its count of re-set timers over, and returns the line that tells the agent
+// which waits the prompt leaves held, or "".
+func (s *Service) PersonPrompted(ctx context.Context, run domain.RunID) (string, error) {
+	if err := s.store.ClearTimerResets(ctx, run); err != nil {
+		return "", err
+	}
+	held, err := s.HeldWaits(ctx, run)
+	if err != nil || held == "" {
+		return "", err
+	}
+	return "Cloudfield: you still wait on " + held + ". This message ends none of them: each stays until it fires, or until you report with --drop-waits (drop_waits).", nil
 }
 
 // CancelRunWait cancels one of run's wait conditions for actor. The caller
@@ -815,17 +856,29 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	if len(notes) > 0 {
 		link = notes[0].Link
 	}
-	waits, err := s.store.RunWaitConditions(ctx, w.OwnerRunID)
-	if err != nil {
-		return err
+	var (
+		source domain.RunID
+		body   string
+		key    = "wait:" + w.ID + ":" + w.Outcome
+	)
+	if w.WaitState == protocol.WaitCancelled {
+		// The one wait a handover ended that tells of them all.
+		waits, listErr := s.store.RunWaitConditions(ctx, w.OwnerRunID)
+		if listErr != nil {
+			return listErr
+		}
+		body, key = handoverBody(waits), "wait:"+w.ID+":handover"
+	} else {
+		held, heldErr := s.heldWaits(ctx, w.OwnerRunID)
+		if heldErr != nil {
+			return heldErr
+		}
+		if source, err = s.waitSource(ctx, w); err != nil {
+			return err
+		}
+		body = waitBody(w, link, held)
 	}
-	held := slices.DeleteFunc(waits, func(o *store.RunWait) bool { return o.WaitState != protocol.WaitPending })
-	source, err := s.waitSource(ctx, w)
-	if err != nil {
-		return err
-	}
-	key := "wait:" + w.ID + ":" + w.Outcome
-	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, source, waitBody(w, link, held), w.ID, key)
+	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, source, body, w.ID, key)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}

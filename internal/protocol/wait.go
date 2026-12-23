@@ -64,7 +64,15 @@ type WaitSpec struct {
 	HeadSHA  string
 	Terminal string
 	Deadline string
-	when     string
+	// CheckBack marks the time the server adds (CheckBackSpec).
+	CheckBack bool
+	when      string
+}
+
+// CheckBackSpec is the condition the server adds to a waiting report that
+// leaves a session with live subsessions and nothing else to wake it.
+func CheckBackSpec() WaitSpec {
+	return WaitSpec{Spec: "time:24h", Kind: WaitKindTime, CheckBack: true, when: "24h"}
 }
 
 // Text is the condition with its deadline, as a report's receipt keeps it.

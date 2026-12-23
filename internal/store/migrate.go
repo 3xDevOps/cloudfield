@@ -5061,6 +5061,9 @@ BEGIN
 	SELECT RAISE(ABORT, 'a session on workers holds that machine name');
 END;
 `,
+	// v216: how many times in a row a session's reports had only set another
+	// timer after its last one fired, as of each report.
+	`ALTER TABLE coord_state_reports ADD COLUMN timer_resets INTEGER NOT NULL DEFAULT 0 CHECK (timer_resets >= 0);`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -2662,7 +2662,9 @@ allowed set, or the workspace budget.
 `needs-input`, `waiting`, or `answered`; it may instead be the first argument, as in
 `cloudfield-internal report waiting`. `--for` is `agents`, `ci` or `process`
 and is valid only with `waiting`, as is `--until` (see the waiting report
-below). A non-empty summary is required. `--evidence-ref` may be
+below). `--drop-waits`, with any outcome, ends the conditions the session
+still waits on; without it they stay, and the result's `held_waits` lists
+them. A non-empty summary is required. `--evidence-ref` may be
 repeated, and `--summary-file` accepts a file or `-` for standard input. The result contains a durable
 `report_id` and the server-created `evidence_ref`.
 
@@ -2806,7 +2808,9 @@ What a report does depends on the session:
   agent when a reply arrives, so it waits inside its turn with
   `inbox --wait 30`, and a Background session's turn end finishes the session.
   Nothing re-prompts the agent when a process finishes, unless it runs in a
-  Cloudfield terminal the report names. Add `--until <condition>`
+  Cloudfield terminal the report names. Claude Code's own `ScheduleWakeup` and
+  `CronCreate` count time only while the agent runs, so use `time:` to wait
+  while idle. Add `--until <condition>`
   (repeatable, at most 4; `until` in `aether_report`) to be woken by:
 
   | Condition | Wakes the agent when |
@@ -2833,9 +2837,24 @@ What a report does depends on the session:
   stay held. A deadline is 7 days, or 24 hours for `checks:`; to set another,
   end the condition in `,deadline=<when>`, a duration or a UTC time at most 7
   days ahead, as in `terminal:build:exited,deadline=2h`. A new waiting report with
-  `--until` replaces the conditions; waiting without it keeps them; any
-  other report, a person's prompt or a resume of the ended session cancels them
-  ([session waits](watches.md#session-waits)). Session details shows them
+  `--until` replaces the conditions. A person's prompt, mail or any other
+  report leaves them held; `--drop-waits` (`drop_waits`) ends them
+  ([session waits](watches.md#session-waits)).
+
+  In a session mail resumes, `waiting` needs something behind it. With no
+  condition held and no live subsession it is refused with
+  `CodeInvalidParams`:
+
+  ```text
+  coord.report: waiting needs something Cloudfield can check. Add --until <condition>, or --until time:<when> (at most 24h) to be woken to look yourself. If nothing is pending, report answered or success, not waiting. Conditions: report --help
+  ```
+
+  With only live subsessions it is accepted, and the server adds a check-back
+  itself, `time:24h`. A session that only sets another `time:` each time one
+  fires is stopped at the third in a row: the report is accepted, the timer is
+  not set, and the session is in **Needs you** with `This session has only
+  re-set a timer 3 times`. Any other condition, a live subsession, a person's
+  prompt or a report of another outcome starts the count over. Session details shows them
   under **Waiting until**. A parent with unfinished
   subsessions shows `waiting-agents` at turn end without reporting it, as
   [Subsessions](#subsessions) describes.

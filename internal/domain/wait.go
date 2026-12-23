@@ -19,8 +19,9 @@ const (
 	// WaitFault: a condition errored or expired, or resolved and its wake
 	// was not delivered.
 	WaitFault WaitEvidence = "system_fault"
-	// WaitUnverified: the agent named no condition, or only ones whose
-	// wake was delivered.
+	// WaitUnverified: every condition ended and its wake was delivered, or
+	// the agent named none, which a session mail wakes cannot report.
+	// Detail tells the first from the second.
 	WaitUnverified WaitEvidence = "unverified"
 )
 
@@ -40,7 +41,7 @@ func (w *RunWait) Text(now time.Time) string {
 	if w == nil {
 		return ""
 	}
-	if w.Kind == WaitUnverified {
+	if w.Kind == WaitUnverified && w.Detail == "" {
 		return "not verified: the wait names no condition Cloudfield can check"
 	}
 	text := w.Detail

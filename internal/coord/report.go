@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -47,6 +48,9 @@ type OutcomeSink interface {
 	// empty for agents.
 	ReportWaiting(ctx context.Context, run domain.RunID, id, waitingFor, summary string, at time.Time) error
 	ReportAnswered(ctx context.Context, run domain.RunID, id, summary string, at time.Time) error
+	// ReportTimerLoop receives a waiting report whose timer was not set
+	// (store.MaxTimerResets).
+	ReportTimerLoop(ctx context.Context, run domain.RunID, id string, at time.Time) error
 }
 
 // UntilRegistry keeps the conditions a run waits on: the watch service.
@@ -54,12 +58,19 @@ type OutcomeSink interface {
 // one transaction; an *InvalidWait error refuses them as asked. Applying
 // the report arms them. SettleRunWaits then reads them as they stand, for
 // a bounded time, and returns the ones already resolved, which the report
-// result carries instead of a wake. EndRunWaits cancels them.
+// result carries instead of a wake. HeldWaits names the pending ones on one
+// line, or is empty. EndRunWaits cancels them.
 type UntilRegistry interface {
 	RegisterWait(ctx context.Context, owner *domain.Run, report *store.CoordStateReport, specs []protocol.WaitSpec) (bool, error)
 	SettleRunWaits(ctx context.Context, run domain.RunID) ([]protocol.WaitCondition, error)
+	HeldWaits(ctx context.Context, run domain.RunID) (string, error)
 	EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error
 }
+
+// waitingNeedsCondition refuses a waiting report that leaves its session
+// with no pending condition and no live subsession.
+const waitingNeedsCondition = "waiting needs something Cloudfield can check. Add --until <condition>, or --until time:<when> (at most 24h) to be woken to look yourself. " +
+	"If nothing is pending, report answered or success, not waiting. Conditions: report --help"
 
 // InvalidWait is until conditions RunWaits refuses as asked, for Reason.
 type InvalidWait struct{ Reason string }
@@ -102,18 +113,59 @@ func specTexts(specs []protocol.WaitSpec) []string {
 	return out
 }
 
-// endWaits cancels the run's wait conditions registered before a report
-// other than waiting, made at, took effect. A retry of the report cancels
-// them again; one replayed after a newer waiting report leaves that
-// report's conditions alone.
-func (s *Service) endWaits(ctx context.Context, run domain.RunID, outcome string, at time.Time) error {
+// waitsAfter ends the conditions run registered before its report p, made at
+// at, when p drops them, and returns what the report's result says of the
+// ones still held. A retry of p leaves those of a newer report alone.
+func (s *Service) waitsAfter(ctx context.Context, run domain.RunID, p protocol.CoordReportParams, at time.Time) (string, error) {
 	if s.cfg.Until == nil {
-		return nil
+		return "", nil
 	}
-	if err := s.cfg.Until.EndRunWaits(ctx, run, "the run reported "+outcome, at); err != nil {
-		return fmt.Errorf("cancel the run's wait conditions: %w", err)
+	if p.DropWaits {
+		if err := s.cfg.Until.EndRunWaits(ctx, run, "the session dropped it with its "+p.Outcome+" report", at); err != nil {
+			return "", fmt.Errorf("drop the run's wait conditions: %w", err)
+		}
 	}
-	return nil
+	held, err := s.cfg.Until.HeldWaits(ctx, run)
+	if err != nil {
+		slog.Warn("coord: read which wait conditions the run still holds; its report does not list them", "run", run, "error", err)
+	}
+	if err != nil || held == "" {
+		return "", nil
+	}
+	return "Cloudfield still holds " + held + ". Each wakes you by itself. To end them, report with --drop-waits (drop_waits).", nil
+}
+
+// backWaiting has something Cloudfield can check stand behind a new waiting
+// report of a session mail wakes. It returns the conditions to register,
+// the server's own check-back when only live subsessions do, and whether
+// the report is one of only timers (store.CoordStateReport.OnlyTimers).
+func (s *Service) backWaiting(ctx context.Context, run domain.RunID, p protocol.CoordReportParams, specs []protocol.WaitSpec) ([]protocol.WaitSpec, bool, *protocol.Error) {
+	const method = protocol.MethodCoordReport
+	children := 0
+	if s.cfg.Children != nil {
+		var err error
+		if children, err = s.cfg.Children.Unfinished(ctx, run); err != nil {
+			return nil, false, internalError(method, err)
+		}
+	}
+	if len(specs) == 0 {
+		held := ""
+		if !p.DropWaits {
+			var err error
+			if held, err = s.cfg.Until.HeldWaits(ctx, run); err != nil {
+				return nil, false, internalError(method, err)
+			}
+		}
+		switch {
+		case held != "":
+		case children > 0:
+			specs = []protocol.WaitSpec{protocol.CheckBackSpec()}
+		default:
+			return nil, false, invalidParams(method, waitingNeedsCondition)
+		}
+	}
+	other := slices.ContainsFunc(specs, func(spec protocol.WaitSpec) bool { return spec.Kind != protocol.WaitKindTime })
+	return specs, children == 0 && !other, nil
 }
 
 // reportState hands a needs-input, waiting or answered report straight to the
@@ -148,7 +200,15 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	}
 	receipt := &store.CoordStateReport{RunID: run, IdempotencyKey: p.IdempotencyKey, Outcome: p.Outcome, WaitingFor: p.WaitingFor,
 		Summary: summary, Until: specTexts(specs)}
-	var err error
+	_, err := s.cfg.Mail.GetCoordStateReport(ctx, run, p.IdempotencyKey)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return protocol.CoordReportResult{}, internalError(method, err)
+	}
+	if err != nil && p.Outcome == protocol.CoordOutcomeWaiting && s.cfg.Until != nil && s.mailWakes(self) {
+		if specs, receipt.OnlyTimers, rpcErr = s.backWaiting(ctx, run, p, specs); rpcErr != nil {
+			return protocol.CoordReportResult{}, rpcErr
+		}
+	}
 	if len(specs) > 0 {
 		_, err = s.cfg.Until.RegisterWait(ctx, self, receipt, specs)
 	} else {
@@ -168,11 +228,14 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	ctx = context.WithoutCancel(ctx)
 	id := fmt.Sprintf("%s:%s:%s", p.Outcome, run, p.IdempotencyKey)
 	nextAction := "end your turn; the next prompt or mail resumes you"
-	switch p.Outcome {
-	case protocol.CoordOutcomeNeedsInput:
+	looped := receipt.TimerResets >= store.MaxTimerResets
+	switch {
+	case looped:
+		err = s.cfg.Outcomes.ReportTimerLoop(ctx, run, id, receipt.CreatedAt)
+	case p.Outcome == protocol.CoordOutcomeNeedsInput:
 		nextAction = "answer the agent's question"
 		err = s.cfg.Outcomes.ReportNeedsInput(ctx, run, id, reportText(summary), receipt.CreatedAt)
-	case protocol.CoordOutcomeAnswered:
+	case p.Outcome == protocol.CoordOutcomeAnswered:
 		// A retry of a report that took effect may arrive in a later turn,
 		// where the scheduler would take it for that turn's.
 		if !receipt.Applied {
@@ -199,8 +262,15 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	}
 	var resolved []protocol.WaitCondition
 	switch {
+	case looped:
+		// A timer still held would only wake it into the next one.
+		if err = s.cfg.Until.EndRunWaits(ctx, run, domain.TimerLoopReason, receipt.CreatedAt); err != nil {
+			return protocol.CoordReportResult{}, internalError(method, fmt.Errorf("end the run's timers: %w", err))
+		}
+		nextAction = "end your turn; Cloudfield did not set this timer, and the session now needs a person: " + domain.TimerLoopReason +
+			". To go on without one, wait on another condition or report what you know"
 	case len(specs) > 0:
-		nextAction = "end your turn; Cloudfield wakes you when " + strings.Join(receipt.Until, " or ") + " resolves, or when mail or a prompt arrives"
+		nextAction = "end your turn; Cloudfield wakes you when " + strings.Join(specTexts(specs), " or ") + " resolves, or when mail or a prompt arrives"
 		resolved, err = s.cfg.Until.SettleRunWaits(ctx, run)
 		if err != nil {
 			slog.Warn("coord: read the run's new wait conditions; the background reads them", "run", run, "error", err)
@@ -216,10 +286,13 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 				nextAction += "; the other conditions stay held"
 			}
 		}
-	case p.Outcome != protocol.CoordOutcomeWaiting:
-		if err = s.endWaits(ctx, run, p.Outcome, receipt.CreatedAt); err != nil {
-			return protocol.CoordReportResult{}, internalError(method, err)
-		}
+	}
+	held, err := s.waitsAfter(ctx, run, p, receipt.CreatedAt)
+	if err != nil {
+		return protocol.CoordReportResult{}, internalError(method, err)
+	}
+	if len(p.Until) > 0 {
+		held = ""
 	}
 	if p.Outcome == protocol.CoordOutcomeNeedsInput && s.cfg.Children != nil {
 		s.cfg.Children.NeedsInput(ctx, run, summary)
@@ -233,7 +306,7 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	}); err != nil && !errors.Is(err, events.ErrEventAlreadyExists) {
 		return protocol.CoordReportResult{}, internalError(method, fmt.Errorf("publish report timeline: %w", err))
 	}
-	result := protocol.CoordReportResult{Outcome: p.Outcome, Summary: summary, NextAction: nextAction, Resolved: resolved}
+	result := protocol.CoordReportResult{Outcome: p.Outcome, Summary: summary, NextAction: nextAction, Resolved: resolved, HeldWaits: held}
 	if rpcErr := s.reportQuestionsDone(ctx, run, p, summary, &result); rpcErr != nil {
 		return protocol.CoordReportResult{}, rpcErr
 	}
