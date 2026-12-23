@@ -1,0 +1,15 @@
+run        run-v3pyh3p07b
+status     Needs you
+reason     This session has only re-set a timer 3 times
+sandbox    awake
+workspace  project (ws-g0sw9tt84a)
+branch     cloudfield/poll-the-nightly-feed
+state      needs-attention
+agent      mock
+mode       enhanced
+mail       9 not acknowledged, oldest sent 2026-12-23T19:43:02Z
+until      wat-smpp5ezf38 time:2s reached  since 2026-12-23T19:45:14Z
+report     waiting: Look at the feed again
+run-v3pyh3p07b needs-input: This session has only re-set a timer 3 times
+  since 2026-12-23T19:45:52.427739846Z
+  cloudfield message run-v3pyh3p07b "<reply>"

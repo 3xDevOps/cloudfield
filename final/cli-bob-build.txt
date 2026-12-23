@@ -1,0 +1,12 @@
+run        run-q8xmxm343w
+status     Waiting for process
+reason     Building the release image
+wait       a terminal command's exit (checked just now)
+sandbox    awake
+workspace  project (ws-g0sw9tt84a)
+branch     cloudfield/build-the-release-image
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-zxm4q37y1z terminal:build:exited pending  since 2026-12-23T19:42:39Z  checked 2026-12-23T19:49:32Z  deadline 2026-12-23T21:42:39Z
+report     waiting: Building the release image
