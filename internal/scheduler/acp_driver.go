@@ -1121,9 +1121,6 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// open holds.
 	fresh := how == openNew || (how == openRestore || how == openContinue) && sessionID == "" && !replaced
 	mode := profile.ACPMode
-	if !fresh && !oneShot {
-		task = ""
-	}
 	if fresh || change != nil {
 		sessionID = ""
 	} else if intent != nil {
@@ -1737,8 +1734,14 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// A conversation that took the place of an earlier one is told of it
 	// with the first prompt it answers, whatever restarts before that.
 	var brief string
+	firstMessage := task == ""
 	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) {
 		last, readErr := sess.Log().LastAgentChange()
+		// A replacement agent never got the launch instructions, even
+		// if the sandbox was rebuilt. A mode switch resumes the same agent.
+		if last.AgentChange != nil && last.AgentChange.Harness == run.Harness {
+			firstMessage = true
+		}
 		switch {
 		case readErr != nil:
 			slog.Warn("scheduler: omit the brief because the last agent change could not be read", "run", runID, "error", readErr)
@@ -1784,7 +1787,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			instructions, pending = d.s.armPack(ctx, owned, instructions, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
 		}
 	}
-	if systemPrompt == "" && (task == "" && (fresh || !acphost.Answered(sess.Log())) || pending != nil) {
+	if systemPrompt == "" && (firstMessage && (fresh || !acphost.Answered(sess.Log())) || pending != nil) {
 		if pending == nil && !packed {
 			route := launchRoute(channelFirstMessage)
 			if !fresh {

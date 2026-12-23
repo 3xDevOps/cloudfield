@@ -259,7 +259,7 @@ func TestSwitchHarnessInterruptedCommitKeepsTheSideQuestionBoundary(t *testing.T
 	}
 	at := time.Now().UTC()
 	sc.HarnessIntent = &harnessIntent{Target: "omp", Since: at}
-	if err := e.db.SetRunHarness(t.Context(), id, e.member.ID, "omp", "new-agent", false); err != nil {
+	if err = e.db.SetRunHarness(t.Context(), id, e.member.ID, "omp", "new-agent", false); err != nil {
 		t.Fatal(err)
 	}
 	run, err := e.db.GetRun(t.Context(), id)
