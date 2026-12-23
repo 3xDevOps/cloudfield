@@ -9,7 +9,8 @@ CONSTANTS N,       \* messages other sessions send the run, numbered in send ord
           Calls,   \* inbox --wait calls the run's agent makes, one at a time
           Sweeps,  \* wakeEnhanced calls not started by new mail: sweepEnhancedWakes, WakeIdle
           Turns,   \* agent turns no wake starts: a person's prompt, a task notification
-          Kinds    \* the sessions checked: "enhanced", "codex"
+          Kinds,   \* the sessions checked: "enhanced", "codex"
+          Refusals \* whether the model provider can refuse an Enhanced session's turns
 
 Msgs == 1..N
 
@@ -38,14 +39,21 @@ VARIABLES
   sweeps,     \* sweep or WakeIdle calls of wakeEnhanced left
   wpc,        \* where the wakeEnhanced holding enhancedWakeLock is
   ids,        \* the unread IDs it listed
-  reading     \* what its admission callback read of s.inboxConsumers[run] > 0
+  reading,    \* what its admission callback read of s.inboxConsumers[run] > 0
+  refusing,   \* the scheduler's refusedTurns > 0
+  clearing,   \* endRefusals reset the count; its MailOwedAgain has not run
+  turnMail,   \* messages the turn in flight was prompted for
+  refusedMail, \* messages whose latest prompt's turn the provider refused, since the count last reset
+  owedAgain,  \* those messages once the count reset, until prompted for again
+  cleared     \* s.enhancedClears[run] moved since the wake's callback read it
 
 mailVars  == <<kind, unsent, unread, announced, prompted, woken, batch, tokenHeld>>
 turnVars  == <<turn, turnNo, normal, starts>>
 readVars  == <<readIds, readTurn, readWr>>
 inboxVars == <<consumers, cpc, cbegun, pending, calls>>
 wakeVars  == <<spawned, sweeps, wpc, ids, reading>>
-vars == <<mailVars, turnVars, readVars, inboxVars, wakeVars>>
+refusalVars == <<refusing, clearing, turnMail, refusedMail, owedAgain, cleared>>
+vars == <<mailVars, turnVars, readVars, inboxVars, wakeVars, refusalVars>>
 
 Init ==
   /\ kind \in Kinds
@@ -55,6 +63,7 @@ Init ==
   /\ readIds = {} /\ readTurn = 0 /\ readWr = FALSE
   /\ consumers = 0 /\ cpc = "none" /\ cbegun = 0 /\ pending = {} /\ calls = Calls
   /\ spawned = 0 /\ sweeps = Sweeps /\ wpc = "idle" /\ ids = {} /\ reading = FALSE
+  /\ refusing = FALSE /\ clearing = FALSE /\ turnMail = {} /\ refusedMail = {} /\ owedAgain = {} /\ cleared = FALSE
 
 \* Scheduler.Wakeable: an idle Enhanced session; a Codex session on its
 \* app-server takes a prompt mid-turn as a steer.
@@ -87,7 +96,7 @@ SendAppend ==
   /\ unsent # {}
   /\ unsent' = unsent \ {Min(unsent)}
   /\ unread' = unread \cup {Min(unsent)}
-  /\ UNCHANGED <<kind, announced, prompted, woken, batch, tokenHeld, turnVars, readVars, inboxVars, wakeVars>>
+  /\ UNCHANGED <<kind, announced, prompted, woken, batch, tokenHeld, turnVars, readVars, inboxVars, wakeVars, refusalVars>>
 
 \* wakeInbox under s.mu: offerWakeLocked -> wakeEnhancedLocked starts a
 \* wake goroutine unless an inbox call is consuming. The waiter channel it
@@ -96,7 +105,7 @@ SendWakeInbox(m) ==
   /\ m \in (Msgs \ unsent) \ announced
   /\ announced' = announced \cup {m}
   /\ spawned' = IF consumers > 0 THEN spawned ELSE spawned + 1
-  /\ UNCHANGED <<kind, unsent, unread, prompted, woken, batch, tokenHeld, turnVars, readVars, inboxVars, sweeps, wpc, ids, reading>>
+  /\ UNCHANGED <<kind, unsent, unread, prompted, woken, batch, tokenHeld, turnVars, readVars, inboxVars, sweeps, wpc, ids, reading, refusalVars>>
 
 ---------------------------------------------------------------------------
 (* The agent's turns, as the agent session reports them. *)
@@ -104,15 +113,39 @@ SendWakeInbox(m) ==
 TurnStarts ==
   /\ turn = 0 /\ starts > 0
   /\ turnNo' = turnNo + 1 /\ turn' = turnNo + 1 /\ starts' = starts - 1
-  /\ UNCHANGED <<normal, mailVars, readVars, inboxVars, wakeVars>>
+  /\ UNCHANGED <<normal, mailVars, readVars, inboxVars, wakeVars, refusalVars>>
 
-\* The turn ends with end_turn, or is cancelled, fails or stops on a limit.
+\* The turn ends with end_turn, or is cancelled, fails or stops on a limit,
+\* or the provider refuses it (acpDriver.turnEnded counts it).
 TurnEnds ==
   /\ turn # 0
-  /\ \/ normal' = normal \cup {turn}
-     \/ normal' = normal
-  /\ turn' = 0
-  /\ UNCHANGED <<turnNo, starts, mailVars, readVars, inboxVars, wakeVars>>
+  /\ \/ normal' = normal \cup {turn} /\ UNCHANGED <<refusing, refusedMail>>
+     \/ normal' = normal /\ UNCHANGED <<refusing, refusedMail>>
+     \/ /\ Refusals /\ kind = "enhanced"
+        /\ normal' = normal /\ refusing' = TRUE
+        /\ refusedMail' = refusedMail \cup turnMail
+  /\ turn' = 0 /\ turnMail' = {}
+  /\ UNCHANGED <<turnNo, starts, mailVars, readVars, inboxVars, wakeVars, clearing, owedAgain, cleared>>
+
+---------------------------------------------------------------------------
+(* The end of the refusals: scheduler/refused_turns.go endRefusals. That
+   mail starts no turn at refusedTurnsStop needs no action: WakeRefused and
+   WakePromptFails already let any wake come to nothing. *)
+
+\* A turn ended another way, or the conversation, model, login or mode
+\* changed: the count goes to zero under Scheduler.mu.
+RefusalsEnd ==
+  /\ refusing /\ ~clearing
+  /\ refusing' = FALSE /\ clearing' = TRUE
+  /\ owedAgain' = owedAgain \cup refusedMail /\ refusedMail' = {}
+  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, wakeVars, turnMail, cleared>>
+
+\* Service.MailOwedAgain, under Service.mu only, not enhancedWakeLock: it can
+\* run between a wake's prompt and its mark, which the count it moves stops.
+MailOwedAgain ==
+  /\ clearing /\ clearing' = FALSE
+  /\ woken' = {} /\ cleared' = TRUE
+  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, batch, tokenHeld, turnVars, readVars, inboxVars, wakeVars, refusing, turnMail, refusedMail, owedAgain>>
 
 ---------------------------------------------------------------------------
 (* The agent's inbox --wait: Service.Inbox with WaitSeconds > 0, run in a
@@ -122,14 +155,14 @@ TurnEnds ==
 InboxBegins ==
   /\ cpc = "none" /\ calls > 0
   /\ cbegun' = TurnNow /\ cpc' = "begun"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, pending, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, pending, calls, wakeVars, refusalVars>>
 
 \* Service.waiter: under inboxAdmissionLock, then s.mu.
 InboxRegister ==
   /\ cpc = "begun" /\ ~admissionHeld
   /\ consumers' = consumers + 1
   /\ cpc' = "read1"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, cbegun, pending, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, cbegun, pending, calls, wakeVars, refusalVars>>
 
 \* DeliverRunMessages: one store transaction, after the batch acknowledged
 \* (unread0, batch0). An outstanding batch is returned again, alone;
@@ -153,28 +186,28 @@ InboxFirstRead ==
         /\ Deliver(unread \ batch, {}, "read2")
      \/ /\ unread' = unread /\ tokenHeld' = tokenHeld
         /\ Deliver(unread, batch, "read2")
-  /\ UNCHANGED <<kind, unsent, announced, prompted, woken, turnVars, readVars, consumers, cbegun, calls, wakeVars>>
+  /\ UNCHANGED <<kind, unsent, announced, prompted, woken, turnVars, readVars, consumers, cbegun, calls, wakeVars, refusalVars>>
 
 InboxSecondRead ==
   /\ cpc = "read2"
   /\ Deliver(unread, batch, "sleep")
-  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, woken, tokenHeld, turnVars, readVars, consumers, cbegun, calls, wakeVars>>
+  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, woken, tokenHeld, turnVars, readVars, consumers, cbegun, calls, wakeVars, refusalVars>>
 
 \* The select ends on the waiter channel or the timer.
 InboxWaitEnds ==
   /\ cpc = "sleep" /\ cpc' = "read3"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, cbegun, pending, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, cbegun, pending, calls, wakeVars, refusalVars>>
 
 \* The select ends on ctx.Done: the caller went away; no last read.
 InboxCancelled ==
   /\ cpc = "sleep" /\ cpc' = "returning"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, cbegun, pending, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, cbegun, pending, calls, wakeVars, refusalVars>>
 
 \* The read after the wait returns what it finds, empty or not.
 InboxLastRead ==
   /\ cpc = "read3"
   /\ Deliver(unread, batch, "returning")
-  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, woken, tokenHeld, turnVars, readVars, consumers, cbegun, calls, wakeVars>>
+  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, woken, tokenHeld, turnVars, readVars, consumers, cbegun, calls, wakeVars, refusalVars>>
 
 \* After its last read Inbox looks up report bodies (GetCoordReport) and
 \* counts the rest (CountUndeliveredRunMessages); noteRead then records the
@@ -183,13 +216,13 @@ InboxLastRead ==
 InboxReturns ==
   /\ cpc = "returning" /\ cpc' = "released-ok"
   /\ readIds' = pending /\ readTurn' = cbegun /\ readWr' = FALSE
-  /\ UNCHANGED <<mailVars, turnVars, consumers, cbegun, pending, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, turnVars, consumers, cbegun, pending, calls, wakeVars, refusalVars>>
 
 \* GetCoordReport or CountUndeliveredRunMessages fails, or ctx is done:
 \* an error and no messages, and no noteRead.
 InboxFails ==
   /\ cpc = "returning" /\ cpc' = "released-error"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, cbegun, pending, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, cbegun, pending, calls, wakeVars, refusalVars>>
 
 \* The deferred releaseWaiter (under s.mu only). On success the batch and
 \* its ack token go back to the agent.
@@ -199,7 +232,7 @@ InboxRelease ==
   /\ tokenHeld' = IF cpc = "released-ok" /\ pending # {} THEN TRUE ELSE tokenHeld
   /\ cpc' = IF cpc = "released-ok" /\ pending # {} THEN "responding" ELSE "none"
   /\ calls' = calls - 1
-  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, woken, batch, turnVars, readVars, cbegun, pending, wakeVars>>
+  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, woken, batch, turnVars, readVars, cbegun, pending, wakeVars, refusalVars>>
 
 \* socket.go writes the response, then readWritten: the read counts as
 \* written when the turn it began in is still the one in flight (two "no
@@ -210,13 +243,13 @@ InboxResponds ==
        THEN readWr' = TRUE /\ readIds' = readIds
        ELSE readWr' = FALSE /\ readIds' = {}
   /\ cpc' = "none" /\ pending' = {}
-  /\ UNCHANGED <<mailVars, turnVars, readTurn, consumers, cbegun, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, turnVars, readTurn, consumers, cbegun, calls, wakeVars, refusalVars>>
 
 \* The response write fails: no readWritten.
 InboxResponseLost ==
   /\ cpc = "responding"
   /\ cpc' = "none" /\ pending' = {}
-  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, cbegun, calls, wakeVars>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, consumers, cbegun, calls, wakeVars, refusalVars>>
 
 ---------------------------------------------------------------------------
 (* Service.wakeEnhanced with typed false, under enhancedWakeLock. *)
@@ -228,17 +261,17 @@ StartWake ==
 WakeStartSpawned ==
   /\ wpc = "idle" /\ spawned > 0
   /\ spawned' = spawned - 1 /\ StartWake
-  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, sweeps, ids, reading>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, sweeps, ids, reading, refusalVars>>
 
 WakeStartSweep ==
   /\ wpc = "idle" /\ sweeps > 0
   /\ sweeps' = sweeps - 1 /\ StartWake
-  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, ids, reading>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, ids, reading, refusalVars>>
 
 \* ListUnackedRunMessageIDs: one store call.
 WakeList ==
   /\ wpc = "list" /\ ids' = unread /\ wpc' = "unwoken"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, reading>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, reading, refusalVars>>
 
 \* readInTurn, then unwoken under s.mu: fresh when a listed ID is neither
 \* woken nor read in a turn; woken keeps only the listed IDs.
@@ -246,20 +279,21 @@ WakeUnwoken ==
   /\ wpc = "unwoken"
   /\ woken' = woken \cap ids
   /\ wpc' = IF ids \ (woken \cup ReadInTurn) # {} THEN "admit" ELSE "idle"
-  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, batch, tokenHeld, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading>>
+  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, batch, tokenHeld, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading, refusalVars>>
 
 \* WakeAdmission refuses: return without marking.
 WakeRefused ==
   /\ wpc = "admit" /\ wpc' = "idle"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading, refusalVars>>
 
 \* WakeAdmission runs the callback: it takes inboxAdmissionLock and reads
-\* s.inboxConsumers[run] > 0 under s.mu.
+\* s.inboxConsumers[run] > 0 and s.enhancedClears[run] under s.mu.
 WakeAdmitted ==
   /\ wpc = "admit"
   /\ reading' = (consumers > 0)
   /\ wpc' = "prompt"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, ids>>
+  /\ cleared' = FALSE
+  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, ids, refusing, clearing, turnMail, refusedMail, owedAgain>>
 
 \* With an inbox call consuming, the callback writes no mail prompt and
 \* returns nil, and the wake returns without marking. Otherwise
@@ -275,32 +309,37 @@ WakePrompt ==
        THEN turnNo' = turnNo + 1 /\ turn' = turnNo + 1
        ELSE UNCHANGED <<turnNo, turn>>
   /\ wpc' = IF reading THEN "idle" ELSE "mark"
-  /\ UNCHANGED <<kind, unsent, unread, announced, woken, batch, tokenHeld, normal, starts, readVars, inboxVars, spawned, sweeps, ids, reading>>
+  /\ IF reading \/ ~Refusals
+       THEN UNCHANGED <<turnMail, refusedMail, owedAgain>>
+       ELSE /\ turnMail' = turnMail \cup ids
+            /\ refusedMail' = refusedMail \ ids /\ owedAgain' = owedAgain \ ids
+  /\ UNCHANGED <<kind, unsent, unread, announced, woken, batch, tokenHeld, normal, starts, readVars, inboxVars, spawned, sweeps, ids, reading, refusing, clearing, cleared>>
 
 \* Waker.Wake fails another way, or the session is no longer wakeable:
 \* return without marking.
 WakePromptFails ==
   /\ wpc = "prompt" /\ ~reading
   /\ wpc' = "idle"
-  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading>>
+  /\ UNCHANGED <<mailVars, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading, refusalVars>>
 
-\* markWokenLocked under s.mu, after a callback that saw no inbox call.
+\* markWokenLocked under s.mu, after a callback that saw no inbox call, and
+\* only while s.enhancedClears[run] is what that callback read.
 WakeMark ==
   /\ wpc = "mark"
-  /\ woken' = woken \cup ids
+  /\ woken' = IF cleared THEN woken ELSE woken \cup ids
   /\ wpc' = "idle"
-  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, batch, tokenHeld, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading>>
+  /\ UNCHANGED <<kind, unsent, unread, announced, prompted, batch, tokenHeld, turnVars, readVars, inboxVars, spawned, sweeps, ids, reading, refusalVars>>
 
 \* Nothing left to happen in the bounds.
 Done ==
   /\ unsent = {} /\ announced = Msgs
   /\ wpc = "idle" /\ spawned = 0 /\ sweeps = 0
-  /\ cpc = "none" /\ calls = 0 /\ turn = 0 /\ starts = 0
+  /\ cpc = "none" /\ calls = 0 /\ turn = 0 /\ starts = 0 /\ ~clearing
   /\ UNCHANGED vars
 
 Next ==
   \/ SendAppend \/ \E m \in Msgs : SendWakeInbox(m)
-  \/ TurnStarts \/ TurnEnds
+  \/ TurnStarts \/ TurnEnds \/ RefusalsEnd \/ MailOwedAgain
   \/ InboxBegins \/ InboxRegister \/ InboxFirstRead \/ InboxSecondRead
   \/ InboxWaitEnds \/ InboxCancelled \/ InboxLastRead \/ InboxReturns
   \/ InboxFails \/ InboxRelease \/ InboxResponds \/ InboxResponseLost
@@ -320,6 +359,14 @@ Spec == Init /\ [][Next]_vars
 \* handed in a wake prompt or read in a turn that ended normally.
 WokenMailWasHanded ==
   (cpc = "none" /\ turn = 0) => (woken \cap unread) \subseteq (prompted \cup ReadInTurn)
+
+\* docs/enhanced-sessions.md: "The count starts again, and unread mail wakes
+\* the session again". Once the refusals ended and no inbox call, turn or
+\* wake is in flight, no unread message whose latest prompt's turn was
+\* refused before that end is still marked woken, unless read in a turn.
+RefusedMailIsOwedAgain ==
+  (cpc = "none" /\ turn = 0 /\ wpc = "idle" /\ ~clearing)
+    => (woken \cap unread \cap owedAgain) \subseteq ReadInTurn
 
 \* acp_wake.go: "An agent waiting in aether-internal inbox takes the mail
 \* from that call; the admission lock orders this against the wait's

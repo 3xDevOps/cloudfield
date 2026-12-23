@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -189,5 +190,51 @@ func TestARefusedSessionsStateIsToldOnlyWithinReach(t *testing.T) {
 	inbox, rpcErr := h.svc.Inbox(ctx, peer.ID, protocol.CoordInboxParams{})
 	if rpcErr != nil || len(inbox.Messages) != 1 || inbox.Messages[0].Kind != protocol.CoordMessageKindQuestion {
 		t.Fatalf("the sender's inbox = %+v, %v, want only the question", inbox.Messages, rpcErr)
+	}
+}
+
+// clearingWaker ends the refusals after it handed over its first prompt,
+// before the wake marks the mail.
+type clearingWaker struct {
+	*fakeWaker
+	clear func(domain.RunID)
+}
+
+func (w *clearingWaker) Wake(ctx context.Context, run domain.RunID, prompt string) error {
+	err := w.fakeWaker.Wake(ctx, run, prompt)
+	if w.clear != nil {
+		w.clear(run)
+		w.clear = nil
+	}
+	return err
+}
+
+// Refusals that end between a wake's prompt and its mark leave the mail
+// owed: the turn that prompt started may have been refused.
+func TestMailStaysOwedWhenRefusalsEndBeforeItsWakeMarksIt(t *testing.T) {
+	waker := &clearingWaker{fakeWaker: newFakeWaker()}
+	h := newHarness(t, 2, func(c *Config) {
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	a, b := h.run(0), h.run(1)
+	h.peers.pair(a, b, "shared.go")
+	waker.clear = func(run domain.RunID) {
+		h.svc.MailOwedAgain(run)
+		waker.endTurn(run)
+	}
+	waker.endTurn(b)
+	if _, rpcErr := h.svc.Send(t.Context(), a, sendParams(b, "first")); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	first := waker.next(t)
+	h.svc.WakeIdle(b)
+	if again := waker.next(t); again != first {
+		t.Fatalf("the wake after the refusals is %q, want %q", again, first)
+	}
+	waker.endTurn(b)
+	h.svc.wakeEnhanced(b)
+	if n := waker.count(); n != 2 {
+		t.Fatalf("%d wakes, want 2: the second one marked the mail", n)
 	}
 }

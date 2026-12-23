@@ -1,6 +1,6 @@
 ---
 name: verify-mail-wake
-description: "Model-check how the server wakes a session for unread mail against the agent's own `inbox --wait` call (internal/coord/acp_wake.go wakeEnhanced, readInTurn, markWokenLocked; internal/coord/mailbox.go Inbox, waiter, releaseWaiter, wakeInbox; internal/store/coord.go DeliverRunMessages). Use before and after any change to those functions, to s.inboxConsumers, s.enhancedWoken, s.enhancedReads, inboxAdmissionLock or enhancedWakeLock."
+description: "Model-check how the server wakes a session for unread mail against the agent's own `inbox --wait` call (internal/coord/acp_wake.go wakeEnhanced, readInTurn, markWokenLocked; internal/coord/mailbox.go Inbox, waiter, releaseWaiter, wakeInbox; acp_wake.go MailOwedAgain; internal/store/coord.go DeliverRunMessages). Use before and after any change to those functions, to s.inboxConsumers, s.enhancedWoken, s.enhancedClears, s.enhancedReads, inboxAdmissionLock or enhancedWakeLock."
 ---
 
 # Verify mail wake
@@ -10,12 +10,14 @@ the agent to read its inbox (a *wake*). The agent can also wait for mail
 itself with `cloudfield-internal inbox --wait`, in a turn or left running
 outside one. A TLA+ model, `MailWake.tla`, checks every order of the steps
 of four actors on one session: a sender, the agent's turns, its inbox
-calls, and the server's wake. It checks two rules.
+calls, and the server's wake, whose turns the model provider can refuse.
+It checks three rules.
 
 | Rule | Promise | Harm when broken |
 |---|---|---|
 | `WokenMailWasHanded` | Whenever no inbox call and no agent turn is in flight, every unread message the server marked woken was handed in a wake prompt, or was read in a turn: returned by an inbox read that began and was answered in one agent turn which ended with `end_turn` (`readInTurn`). | A message marked woken that was neither is never announced: the session sits idle with unread mail and no wake. |
 | `PromptNeverRacesInboxWait` | When a wake is about to write a mail prompt, no `inbox --wait` call of the session is registered: a call registered first takes the mail and no mail prompt is written, and a call that starts later waits until the prompt is written. | An agent waiting in `inbox --wait` would also be prompted for the same mail, and a turn or steer is spent on mail its call returns. |
+| `RefusedMailIsOwedAgain` | Once the count of turns the model provider refused in a row starts again, and no inbox call, agent turn or wake is in flight, no unread message whose latest prompt's turn was refused before that is still marked woken, unless it was read in a turn. | The mail of a refused turn is never announced again: the session sits idle with it unread though its turns work again. |
 
 Sources. `WokenMailWasHanded`: docs/coordination.md, "A session owes a
 wake while it has unread mail that no wake has yet started a turn for",
@@ -29,16 +31,22 @@ docs/coordination.md for a Standard Codex session, "Mail that a
 `cloudfield-internal inbox --wait` is waiting for goes to that call
 instead". The same lock orders the native hook path (`hook_socket.go`),
 which the model leaves out.
+`RefusedMailIsOwedAgain`: docs/enhanced-sessions.md, "The count starts
+again, and unread mail wakes the session again"; the code is
+`MailOwedAgain` and the count `s.enhancedClears` it moves, which a wake
+compares before it marks.
 
-At the sync commit both rules hold on the code.
+All three rules hold on the code.
 
 ## Files
 
 - `MailWake.tla`: the model. Each action names the code it stands for.
 - `MailWakeHanded.cfg`: checks `WokenMailWasHanded`.
 - `MailWakeRace.cfg`: checks `PromptNeverRacesInboxWait` and deadlock.
+- `MailWakeRefused.cfg`: checks all three rules and deadlock on an Enhanced
+  session whose turns the model provider can refuse.
 - `view.mjs`: plain-English labels for the `statechart` report.
-- `mail_wake_test.go.txt`: Go tests of both rules on the real code. The
+- `mail_wake_test.go.txt`: Go tests of the first two rules on the real code. The
   suffix keeps it out of every Go package and of `gofmt`.
 - `run-go-tests.sh`: runs those tests in a throwaway worktree.
 
@@ -50,15 +58,17 @@ From the repository root:
 git diff 64ab1b3c4934582c5966c5da81bda0b51b0d9596 -- internal/coord internal/store/coord.go internal/scheduler/acp_session.go
 ```
 
-The one change this lists that the model already describes: in
-`wakeEnhanced`, `markWokenLocked` runs only when `reading` is false.
+The changes this lists that the model already describes: in
+`wakeEnhanced`, `markWokenLocked` runs only when `reading` is false and
+`s.enhancedClears[run]` is what the admission callback read; and
+`MailOwedAgain`, which moves that count.
 
 The change needs this check when it touches any function in the
 [coverage record](#coverage-record), or any other code that reads or
 writes the state the rules guard:
 
 ```sh
-git grep -n -e inboxConsumers -e enhancedWoken -e enhancedReads -e markWokenLocked -e inboxWaiters -e inboxAdmissionLock -e enhancedWakeLock -- internal ':!*_test.go'
+git grep -n -e inboxConsumers -e enhancedWoken -e enhancedClears -e enhancedReads -e markWokenLocked -e inboxWaiters -e inboxAdmissionLock -e enhancedWakeLock -- internal ':!*_test.go'
 ```
 
 At the sync commit this lists these files only:
@@ -70,7 +80,7 @@ of them, is new code on the guarded state: read it and decide whether the
 model must cover it.
 
 `s.enhancedWoken` has these writers besides `wakeEnhanced`'s
-`markWokenLocked` call, all left out of the model:
+`markWokenLocked` call and `MailOwedAgain`, all left out of the model:
 
 - `acp_wake.go` `wakeEnhanced`, typed path: a held typed wake whose notice
   is settled (`HoldWake` returns `settled`) marks the listed mail woken.
@@ -91,9 +101,6 @@ model must cover it.
   waited made quiet is held the same way. The hook wait path
   (`wakingMail`) leaves quiet mail out. With no quiet mail every step is as
   the model has it.
-- `acp_wake.go` `MailOwedAgain` deletes it once the model provider stops
-  refusing the session's turns: mail it marked woken is announced again.
-  Until then `Waker.Wakeable` is false, which the model has as a refusal.
 - `socket.go` `Release` deletes the session's wake state, and
   `wakeEnhanced` deletes it after a refusal from an earlier opening of
   the agent's session (`enhancedRefusals`).
@@ -102,12 +109,13 @@ model must cover it.
 
 Get TLC and Java, and run, with the `statechart` skill
 ([`../statechart/SKILL.md`](../statechart/SKILL.md)). It says how to
-install the tools on this machine. Pass it absolute paths. Run it twice,
+install the tools on this machine. Pass it absolute paths. Run it three times,
 each time with a new output folder outside the checkout, such as one
 under `/tmp`:
 
 1. spec `MailWake.tla`, config `MailWakeHanded.cfg`, view `view.mjs`;
-2. spec `MailWake.tla`, config `MailWakeRace.cfg`, view `view.mjs`.
+2. spec `MailWake.tla`, config `MailWakeRace.cfg`, view `view.mjs`;
+3. spec `MailWake.tla`, config `MailWakeRefused.cfg`, view `view.mjs`.
 
 Read each `report.md` with the `statechart` skill.
 
@@ -115,7 +123,7 @@ Then run the Go tests that tie the model to the code, from the repository
 root. The existing ones:
 
 ```sh
-go test ./internal/coord -run 'TestEnhancedWakeOncePerUnreadSet|TestWakeLeavesMailToAnInboxWait' -count=1
+go test ./internal/coord -run 'TestEnhancedWakeOncePerUnreadSet|TestWakeLeavesMailToAnInboxWait|TestMailStaysOwedWhenRefusalsEndBeforeItsWakeMarksIt' -count=1
 ```
 
 The skill's own:
@@ -153,7 +161,7 @@ flight, so every test call runs outside a turn. The last test fails when
 `inboxAdmissionLock` is dropped from `waiter` or from the `wakeEnhanced`
 callback.
 
-## Expected results at the sync commit
+## Expected results
 
 Run 1 (`MailWakeHanded.cfg`, about 30 seconds): `TLC reached 2,840,146
 states`, and `## Rules that hold`: `WokenMailWasHanded, NoDeadlock`.
@@ -161,6 +169,10 @@ states`, and `## Rules that hold`: `WokenMailWasHanded, NoDeadlock`.
 Run 2 (`MailWakeRace.cfg`, about 5 seconds): `TLC reached 298,161
 states`, and `## Rules that hold`: `PromptNeverRacesInboxWait,
 NoDeadlock`.
+
+Run 3 (`MailWakeRefused.cfg`, about 20 seconds): `TLC reached 1,822,539
+states`, and `## Rules that hold`: `RefusedMailIsOwedAgain,
+WokenMailWasHanded, PromptNeverRacesInboxWait, NoDeadlock`.
 
 The existing Go tests pass. `run-go-tests.sh` exits 0 with all seven
 tests passing.
@@ -174,11 +186,19 @@ wake marks the mail woken", and the four route tests fail, each with
 `while the inbox call holds its waiter: N message(s) marked woken, 0 prompts`
 (N is 2 for the full batch, 1 otherwise). Drop the scratch change.
 
+To show it for run 3, drop the `s.enhancedClears` comparison in
+`wakeEnhanced` and set `woken' = woken \cup ids` in `WakeMark`. Run 3 then
+reports `RefusedMailIsOwedAgain` broken in 10 steps ending "the model
+provider refuses the turn; the count of refused turns starts again; the
+server forgets which mail it marked woken; the wake marks the mail woken",
+and `TestMailStaysOwedWhenRefusalsEndBeforeItsWakeMarksIt` fails with
+`no enhanced wake`. Drop the scratch change.
+
 ## When a check fails
 
 - Any of these is a new break, which is your change's until you prove
   otherwise:
-  - run 1 or run 2 reports any rule broken;
+  - any run reports a rule broken;
   - a Go test fails;
   - a state count moved without a model change: diff the model.
 - Before calling it a bug, replay the path against the real code step by
@@ -196,6 +216,9 @@ wake marks the mail woken", and the four route tests fail, each with
 | `SendAppend` | `coord/mailbox.go` `sendMessage` -> `appendRunMessage` | one store transaction |
 | `SendWakeInbox` | `coord/mailbox.go` `wakeInbox` -> `coord/acp_wake.go` `offerWakeLocked` -> `wakeEnhancedLocked` | `s.mu` |
 | `TurnStarts`, `TurnEnds` | the agent session's turn state, as `scheduler/acp_session.go` `AgentTurn` and `AgentTurnStop` report it; a wake prompt also starts a turn (`WakePrompt`) | one state change of the agent session |
+| `TurnEnds`, its refused branch | `scheduler/refused_turns.go` `turnEnded`, for a turn that ended with `refusal`: the count goes up. Only an Enhanced session has one | `Scheduler.mu` |
+| `RefusalsEnd` | `scheduler/refused_turns.go` `endRefusals` -> `clearRefusalsLocked`: a turn that ended otherwise, or a new conversation, model, login or mode | `Scheduler.mu` |
+| `MailOwedAgain` | `coord/acp_wake.go` `MailOwedAgain`, called by `endRefusals` after it let `Scheduler.mu` go: forgets the marks and moves `s.enhancedClears[run]` | `s.mu` only, not `enhancedWakeLock` |
 | `InboxBegins` | `coord/mailbox.go` `Inbox` -> `coord/acp_wake.go` `turnBegun` | one read of `AgentTurn` |
 | `InboxRegister` | `coord/mailbox.go` `waiter` | `inboxAdmissionLock`, then `s.mu` |
 | `InboxFirstRead`, `InboxSecondRead`, `InboxLastRead` | `coord/mailbox.go` `Inbox`, its three `DeliverRunMessages` calls; `store/coord.go` `DeliverRunMessages`: `ackBatch` (first read only, with the agent's token), the outstanding batch alone, or a new batch cut by `batchFit` | one store transaction each |
@@ -206,9 +229,9 @@ wake marks the mail woken", and the four route tests fail, each with
 | `WakeStartSpawned`, `WakeStartSweep` | `coord/acp_wake.go` `wakeEnhanced` entry (`Waker.Wakeable`, then `enhancedWakeLock`), from `wakeEnhancedLocked`, `sweepEnhancedWakes` or `WakeIdle` | `enhancedWakeLock`: one wake per run at a time |
 | `WakeList` | `coord/acp_wake.go` `wakeEnhanced` -> `ListUnackedRunMessageIDs` | one store call |
 | `WakeUnwoken` | `coord/acp_wake.go` `readInTurn`, then `unwoken` | merged, see below |
-| `WakeRefused`, `WakeAdmitted` | `cfg.WakeAdmission` refusing, or running the callback, which takes `inboxAdmissionLock` and reads `s.inboxConsumers[run]` under `s.mu` | admission, then `inboxAdmissionLock` |
+| `WakeRefused`, `WakeAdmitted` | `cfg.WakeAdmission` refusing, or running the callback, which takes `inboxAdmissionLock` and reads `s.inboxConsumers[run]` and `s.enhancedClears[run]` under `s.mu` | admission, then `inboxAdmissionLock` |
 | `WakePrompt`, `WakePromptFails` | the callback's empty-prompt return, or `cfg.Waker.Wake`, which fails unless the session is still wakeable (`domain.ErrPromptRefused` counts as handed); other `Wake` errors | still under `inboxAdmissionLock` |
-| `WakeMark` | `coord/acp_wake.go` `markWokenLocked`, only when the callback saw no inbox call (`reading` false) | `s.mu` |
+| `WakeMark` | `coord/acp_wake.go` `markWokenLocked`, only when the callback saw no inbox call (`reading` false) and `s.enhancedClears[run]` did not move since it read it | `s.mu` |
 
 `WakeUnwoken` merges `readInTurn` and `unwoken`, which take `s.mu`
 separately. Between them only `noteRead` or `readWritten` can change the
@@ -228,6 +251,13 @@ is wakeable mid-turn (a steer), and `AgentTurn` reports none, so its
 reads never settle a wake. Messages are numbered in the order they are
 stored, which is the batch order (`created_at, rowid`).
 
+`refusing` is a count of refused turns above zero, `clearing` the step
+between `endRefusals` and its `MailOwedAgain`, and `cleared` whether
+`s.enhancedClears[run]` moved since the wake's callback read it.
+`turnMail`, `refusedMail` and `owedAgain` only serve the rule. That mail
+starts no turn from the third refusal on needs no action: `WakeRefused`
+and `WakePromptFails` let any wake come to nothing.
+
 ### Mapping a code change to a model change
 
 - A lock added to or removed from a function: change which actions are
@@ -241,6 +271,9 @@ stored, which is the batch order (`created_at, rowid`).
 - A change to when a read settles a wake (`noteRead`, `readWritten`,
   `readInTurn`, `turnBegun`): change `InboxReturns`, `InboxResponds` and
   `ReadInTurn`, and the rule text if the promise changed on purpose.
+- A change to when the count of refused turns starts again, or to what
+  `MailOwedAgain` clears or locks: change `RefusalsEnd`, `MailOwedAgain`
+  and `WakeMark`.
 - A new caller of `wakeEnhanced` or of `markWokenLocked`, or new code that
   writes `s.enhancedWoken`, `s.enhancedReads`, `s.inboxConsumers` or the
   unread mail: a new action, or new starts for the existing ones.
@@ -252,10 +285,11 @@ stored, which is the batch order (`created_at, rowid`).
 
 ## Bounds, assumptions and what is not covered
 
-- Bounds: one session, Enhanced and Codex; 2 messages; 1 agent turn that
+- Bounds: one session, Enhanced and Codex (Enhanced alone in run 3, the
+  only one with refusals); 2 messages; 1 agent turn that
   no wake starts, plus one per wake prompt; 2 wakes from the sweep or a
   turn end, plus one per stored message; `inbox --wait` calls made one
-  after the other, 2 in run 1 and 1 in run 2 (2 calls in run 2 take
+  after the other, 2 in run 1 and 1 in runs 2 and 3 (2 calls in run 2 take
   2,840,146 states and about 30 seconds, and pass).
 - Assumed: admission either runs the callback or refuses. Any non-empty
   prefix of the unread messages can fill a batch. The agent's
@@ -279,14 +313,14 @@ stored, which is the batch order (`created_at, rowid`).
 
 ## Coverage record
 
-Sync commit: `64ab1b3c4934582c5966c5da81bda0b51b0d9596`, with the change to
-`wakeEnhanced` named under
+Sync commit: `64ab1b3c4934582c5966c5da81bda0b51b0d9596`, with the changes to
+`wakeEnhanced` and `MailOwedAgain` named under
 [Does a change touch the verified code?](#does-a-change-touch-the-verified-code).
 There the model describes:
 
 - `internal/coord/acp_wake.go`: `WakeIdle`, `offerWakeLocked`,
   `sweepEnhancedWakes`, `wakeEnhancedLocked`, `wakeEnhanced` (typed false),
-  `markWokenLocked`, `unwoken`, `enhancedWakeLock`, `noteRead`,
+  `markWokenLocked`, `MailOwedAgain`, `unwoken`, `enhancedWakeLock`, `noteRead`,
   `turnBegun`, `readWritten`, `readInTurn`.
 - `internal/coord/mailbox.go`: `Inbox`, `sendMessage`, `appendRunMessage`,
   `waiter`, `releaseWaiter`, `wakeInbox`.
