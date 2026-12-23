@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -402,6 +403,25 @@ func TestRestoreFilesFinishesAHalfWrittenRestore(t *testing.T) {
 	}
 }
 
+// A server that died between a file's two renames left it aside.
+func TestRestoreFilesWritesAFileThatIsMissing(t *testing.T) {
+	for _, undo := range []bool{false, true} {
+		s := newRestoring(t)
+		then := filesUnder(t, s.checkout)
+		s.work()
+		now := filesUnder(t, s.checkout)
+		from, to := s.planned()
+		s.remove("edit.txt")
+		if undo {
+			s.restore(to, from)
+			s.holds("undone", now)
+		} else {
+			s.restore(from, to)
+			s.holds("finished", then)
+		}
+	}
+}
+
 func TestRestoreFilesRefusals(t *testing.T) {
 	// conflict makes two commits that change edit.txt on two branches.
 	conflict := func(s *restoring) {
@@ -462,9 +482,17 @@ func TestRestoreFilesRefusals(t *testing.T) {
 			s.put("assets/.gitattributes", "*.bin filter=crypt\n")
 			s.put("assets/a.bin", "x\n")
 		}, reason: `"assets/a.bin" is stored through a git filter (crypt)`},
-		"edited since":  {late: func(s *restoring) { s.put("edit.txt", "newer\n") }, reason: `"edit.txt" is not as it was recorded`},
-		"removed since": {late: func(s *restoring) { s.remove("raw.txt") }, reason: `"raw.txt" is not as it was recorded`},
-		"mode since":    {late: func(s *restoring) { s.chmod("edit.txt", 0o755) }, reason: `"edit.txt" is not as it was recorded`},
+		"edited since": {late: func(s *restoring) { s.put("edit.txt", "newer\n") }, reason: `"edit.txt" is not as it was recorded`},
+		"long ignore rules in many folders": {work: func(s *restoring) {
+			rules := strings.Repeat("# a rule\n", 1<<20/9)
+			for i := range 5 {
+				s.put(fmt.Sprintf("rules%d/.gitignore", i), rules)
+			}
+		}, reason: "files are over 4 MiB together"},
+		"long attributes": {work: func(s *restoring) {
+			s.put("a/.gitattributes", strings.Repeat("# a rule\n", 5<<20/9))
+		}, reason: "files are over 4 MiB together"},
+		"mode since": {late: func(s *restoring) { s.chmod("edit.txt", 0o755) }, reason: `"edit.txt" is not as it was recorded`},
 		"a pipe since": {late: func(s *restoring) {
 			s.remove("edit.txt")
 			if out, err := exec.Command("mkfifo", filepath.Join(s.checkout, "edit.txt")).CombinedOutput(); err != nil {

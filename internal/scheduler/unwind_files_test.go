@@ -3,6 +3,7 @@ package scheduler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
 func (g *fakeGit) setTree(tree string) {
@@ -202,18 +204,6 @@ func TestAFailedUnwindPutsFilesBack(t *testing.T) {
 				}
 			}
 		}},
-		{"neither the conversation opens nor the files go back", "connection lost", "planned now", func(e *testEnv, rt *acpRuntime) {
-			rt.fixture.LoseSessions = new(atomic.Bool)
-			rt.fixture.OnRequest = func(_ string, params json.RawMessage) {
-				rt.fixture.LoseSessions.Store(strings.Contains(string(params), `"sessionId":"fork-`))
-			}
-			e.git.answer(func(_, to string, check bool) error {
-				if !check && to == "planned now" {
-					return errors.New("connection lost")
-				}
-				return nil
-			})
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -232,27 +222,42 @@ func TestAFailedUnwindPutsFilesBack(t *testing.T) {
 	}
 }
 
-// Files that cannot be put back keep the unwind, whose undo tries again.
+// Files that cannot be put back keep the unwind, whose undo tries again, also
+// while its conversation does not open.
 func TestAnUnwindWhoseFilesAreStuckCanBeUndone(t *testing.T) {
 	t.Parallel()
-	e, _, run := filesEnv(t)
-	original := e.sched.acp.session(run).SessionID()
-	e.git.answer(func(_, _ string, check bool) error {
-		if check {
-			return nil
-		}
-		return errors.New("connection lost")
-	})
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, true, admitNow); err == nil {
-		t.Fatal("the unwind succeeded")
-	}
-	e.git.answer(nil)
-	e.git.setTree("two")
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
-		t.Fatal(err)
-	}
-	e.wantFiles(t, "planned now")
-	if got := e.sched.acp.session(run).SessionID(); got != original {
-		t.Fatalf("the session is on %q, want %s back", got, original)
+	for _, opens := range []bool{true, false} {
+		t.Run(fmt.Sprintf("opens %v", opens), func(t *testing.T) {
+			t.Parallel()
+			e, rt, run := filesEnv(t)
+			original := e.sched.acp.session(run).SessionID()
+			if !opens {
+				rt.fixture.LoseSessions = new(atomic.Bool)
+				rt.fixture.OnRequest = func(_ string, params json.RawMessage) {
+					rt.fixture.LoseSessions.Store(strings.Contains(string(params), `"sessionId":"fork-`))
+				}
+			}
+			e.git.answer(func(_, to string, check bool) error {
+				switch {
+				case check:
+					return nil
+				case to == "planned two":
+					return errors.New("connection lost")
+				}
+				return guest.ErrVMNotRunning
+			})
+			if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, true, admitNow); err == nil {
+				t.Fatal("the unwind succeeded")
+			}
+			e.wantFiles(t, "planned two")
+			e.git.answer(nil)
+			if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
+				t.Fatal(err)
+			}
+			e.wantFiles(t, "planned now")
+			if got := e.sched.acp.session(run).SessionID(); got != original {
+				t.Fatalf("the session is on %q, want %s back", got, original)
+			}
+		})
 	}
 }

@@ -36,6 +36,11 @@ func refuseRestore(format string, args ...any) error {
 // maxRestoreListing bounds what git lists of the paths a restore changes.
 const maxRestoreListing = 16 << 20
 
+// maxRuleBytes bounds the .gitignore and .gitattributes files of a tree, each
+// counted wherever it lies. Git holds those over a path in memory at over
+// twenty times their size, and one blob can be in any number of folders.
+const maxRuleBytes = 4 << 20
+
 // CheckoutTree records the files of key's whole checkout, within the
 // evidence bound, as a tree RestoreFiles can take. The tree of a checkout in
 // a VM stays there, where RestoreFiles reads it.
@@ -74,9 +79,10 @@ func (e *Engine) PlanRestore(ctx context.Context, key domain.RunID, from, to str
 
 // RestoreFiles brings the paths that differ between the trees from and to,
 // which PlanRestore returned, from their from state to their to state in
-// key's checkout. A path that is at to already is left alone, so a restore
-// that stopped halfway can run again, and one in any other state, or
-// anything else in RestoreRefused's words, refuses the whole restore. HEAD,
+// key's checkout. A path that is at to already is left alone and a missing
+// one is written, so a restore that stopped halfway can run again, and one in
+// any other state, or anything else in RestoreRefused's words, refuses the
+// whole restore. HEAD,
 // the refs and the index stay as they are.
 func (e *Engine) RestoreFiles(ctx context.Context, key domain.RunID, from, to string) error {
 	_, _, err := e.restoreFiles(ctx, key, from, to, false)
@@ -191,6 +197,15 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 	if err != nil {
 		return nil, err
 	}
+	r := &restore{before: from, after: to}
+	if r.scratch, err = e.scratchBeside(key, restoreScratch); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			r.close()
+		}
+	}()
 	for _, tree := range []string{from, to} {
 		err = e.requireSnapshotTree(ctx, store, tree)
 		if errors.Is(err, ErrSnapshotTreeMissing) {
@@ -209,20 +224,14 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 		if strings.Contains(modes, modeGitlink) {
 			return nil, refuseRestore("the checkout holds a submodule or another repository, whose files are not recorded")
 		}
+		if err = e.refuseLongRules(ctx, checkout, store, r.scratch, tree); err != nil {
+			return nil, err
+		}
 	}
 	changes, err := e.restoreChanges(ctx, checkout, store, from, to)
 	if err != nil {
 		return nil, err
 	}
-	r := &restore{before: from, after: to}
-	if r.scratch, err = e.scratchBeside(key, "restore"); err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err != nil {
-			r.close()
-		}
-	}()
 	if keep {
 		var kept []*restoreChange
 		if changes, kept, err = e.keepIgnored(ctx, checkout, store, r.scratch, to, changes); err != nil {
@@ -267,6 +276,9 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 				unrecorded = append(unrecorded, c)
 			}
 			continue
+		case now.mode == modeNone:
+			// As a restore leaves it that stopped with the old file aside.
+			c.was = now
 		case now != c.was && c.was.mode == modeNone:
 			return nil, refuseRestore("%q is in the way of a file to restore", c.path)
 		case now != c.was:
@@ -297,17 +309,61 @@ func indexInfo(changes []*restoreChange, side func(*restoreChange) (mode, id str
 	return entries
 }
 
+// treeIndex is git over a new index file that holds tree.
+func (e *Engine) treeIndex(ctx context.Context, checkout, store, index, tree string) (gitCall, error) {
+	call, err := e.worktreeGit(ctx, checkout, store, index, filepath.Join(store, "objects"))
+	if err != nil {
+		return gitCall{}, err
+	}
+	_, _, err = e.runGitWith(ctx, call, nil, 0, "read-tree", tree)
+	return call, err
+}
+
+// refuseLongRules refuses a tree whose rule files pass maxRuleBytes.
+func (e *Engine) refuseLongRules(ctx context.Context, checkout, store, scratch, tree string) error {
+	call, err := e.treeIndex(ctx, checkout, store, filepath.Join(scratch, "rules-"+tree+".index"), tree)
+	if err != nil {
+		return err
+	}
+	listing, over, err := e.runGitWith(ctx, call, nil, maxRestoreListing, "ls-files", "-s", "-z", "--", ":(glob)**/.gitignore", ":(glob)**/.gitattributes")
+	if err != nil {
+		return err
+	}
+	var ids strings.Builder
+	for entry := range strings.SplitSeq(listing, "\x00") {
+		if fields := strings.Fields(entry); len(fields) > 1 {
+			ids.WriteString(fields[1] + "\n")
+		}
+	}
+	if ids.Len() == 0 {
+		return nil
+	}
+	sizes, err := e.gitInput(ctx, store, e.gitEnv(), []byte(ids.String()), "cat-file", "--batch-check=%(objectsize)")
+	if err != nil {
+		return err
+	}
+	var total uint64
+	for line := range strings.SplitSeq(sizes, "\n") {
+		size, parseErr := strconv.ParseUint(line, 10, 32)
+		if parseErr != nil {
+			return refuseRestore("the recorded copy of the files is gone")
+		}
+		total += size
+	}
+	if over || total > maxRuleBytes {
+		return refuseRestore("the .gitignore and .gitattributes files are over %d MiB together", maxRuleBytes>>20)
+	}
+	return nil
+}
+
 // treeWith records tree with the files of side of changes added, over an
 // index in scratch called name.
 func (e *Engine) treeWith(ctx context.Context, checkout, store, scratch, name, tree string, changes []*restoreChange, side func(*restoreChange) (mode, id string)) (string, error) {
 	if len(changes) == 0 {
 		return tree, nil
 	}
-	call, err := e.worktreeGit(ctx, checkout, store, filepath.Join(scratch, name+".index"), filepath.Join(store, "objects"))
+	call, err := e.treeIndex(ctx, checkout, store, filepath.Join(scratch, name+".index"), tree)
 	if err != nil {
-		return "", err
-	}
-	if _, _, err = e.runGitWith(ctx, call, nil, 0, "read-tree", tree); err != nil {
 		return "", err
 	}
 	if _, _, err = e.runGitWith(ctx, call, indexInfo(changes, side), 0, "update-index", "-z", "--index-info"); err != nil {
@@ -409,11 +465,8 @@ func (e *Engine) keepIgnored(ctx context.Context, checkout, store, scratch, to s
 	if err = os.Mkdir(dir, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("gitengine: restore scratch: %w", err)
 	}
-	call, err := e.worktreeGit(ctx, checkout, store, dir+".index", filepath.Join(store, "objects"))
+	call, err := e.treeIndex(ctx, checkout, store, dir+".index", to)
 	if err != nil {
-		return nil, nil, err
-	}
-	if _, _, err = e.runGitWith(ctx, call, nil, 0, "read-tree", to); err != nil {
 		return nil, nil, err
 	}
 	files, over, err := e.runGitWith(ctx, call, nil, maxRestoreListing, "ls-files", "-z", "--", ":(glob)**/.gitignore")

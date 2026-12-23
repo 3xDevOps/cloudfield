@@ -880,7 +880,8 @@ func (a *fakeAttachment) Close() error {
 // and recorded git operations.
 type fakeGit struct {
 	// tree is the state of every checkout. restoreErr, when set, is what
-	// restoring another answers: a refusal, or an error once it is there.
+	// restoring another answers: a refusal, guest.ErrVMNotRunning, or an
+	// error once it is there.
 	tree       string
 	restoreErr func(from, to string, check bool) error
 	// helperPublished are the subsession branches published from their
@@ -1423,7 +1424,7 @@ func (g *fakeGit) RestoreFiles(_ context.Context, _ domain.RunID, from, to strin
 	if g.restoreErr != nil {
 		err = g.restoreErr(from, to, false)
 	}
-	if !errors.As(err, new(*gitengine.RestoreRefused)) {
+	if !errors.As(err, new(*gitengine.RestoreRefused)) && !errors.Is(err, guest.ErrVMNotRunning) {
 		g.tree = to
 	}
 	return err

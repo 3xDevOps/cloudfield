@@ -87,19 +87,35 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		s.acp.wakeIdle(run)
 		s.unpark(run)
 	}()
+	var log *acphost.Log
+	next := acphost.Unwind{}
 	sess, err := s.acp.live(ctx, run)
-	if err != nil {
+	switch {
+	case err == nil:
+		if err = s.unwindIdle(run, sess); err != nil {
+			return err
+		}
+		log, next.Previous = sess.Log(), sess.SessionID()
+	case undo && errors.Is(err, ErrACPNotRunning):
+		// The conversation of the unwind may be what does not open.
+		if err = s.unwindIdle(run, nil); err != nil {
+			return err
+		}
+		if log, err = s.openItemLog(run); err != nil {
+			return err
+		}
+		if log == nil {
+			return errNoItemLog
+		}
+		defer func() { _ = log.Close() }()
+	default:
 		return err
 	}
-	if err = s.unwindIdle(run, sess); err != nil {
-		return err
-	}
-	turn := sess.Log().TurnStartSeq()
+	turn := log.TurnStartSeq()
 	cost, known, err := s.cfg.Store.RunAgentCost(ctx, run)
 	if err != nil {
 		return fmt.Errorf("read the session's charged cost: %w", err)
 	}
-	next := acphost.Unwind{Previous: sess.SessionID()}
 	if known {
 		next.PreviousCost = &cost
 	}
@@ -111,11 +127,14 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		moved = &filesBack{s: s, run: run}
 	}
 	if undo {
-		undone, undoErr := acphost.UndoPoint(sess.Log(), seq)
+		undone, undoErr := acphost.UndoPoint(log, seq)
 		if undoErr != nil {
 			return undoErr
 		}
 		next.From, next.Undo, next.Conversation, charged = seq, true, undone.Previous, undone.PreviousCost
+		if sess == nil {
+			next.Previous = undone.Conversation
+		}
 		// The unwind again, which can still be undone.
 		back = undone
 		// An agent keeps no conversation without a message: that unwind's
@@ -130,11 +149,11 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 			}
 		}
 	} else if len(profile.CopyArgs) > 0 {
-		at, findErr := acphost.FindSent(sess.Log(), seq)
+		at, findErr := acphost.FindSent(log, seq)
 		if findErr != nil {
 			return findErr
 		}
-		if err = moved.to(ctx, sess.Log(), at.From); err != nil {
+		if err = moved.to(ctx, log, at.From); err != nil {
 			return err
 		}
 		copying, cancel := context.WithTimeout(ctx, acpConnectTimeout)
@@ -147,12 +166,12 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		// Some of these agents count on from what the kept messages cost.
 		charged = &made.Cost
 	} else {
-		points, pointsErr := acphost.UnwindPoints(sess.Log(), seq)
+		points, pointsErr := acphost.UnwindPoints(log, seq)
 		if pointsErr != nil {
 			return pointsErr
 		}
 		at := points[0]
-		if err = moved.to(ctx, sess.Log(), at.From); err != nil {
+		if err = moved.to(ctx, log, at.From); err != nil {
 			return err
 		}
 		if at.MessageID != "" {
@@ -166,7 +185,7 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		next.From, next.Messages = at.From, at.Messages
 	}
 	// A message on its way when the unwind began may have started a turn.
-	if sess.Log().TurnStartSeq() != turn {
+	if log.TurnStartSeq() != turn {
 		return fmt.Errorf("%w: a new message reached the agent meanwhile", ErrInvalidTransition)
 	}
 
@@ -197,12 +216,8 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		stuck = moved.undo(ctx)
 	}
 	if stuck != nil && !undo {
-		// The unwind stays, so that an undo can bring the files back, if
-		// its conversation opens: an undo takes a running agent.
-		err = errors.Join(err, stuck)
-		if s.openUnwound(ctx, entry) == nil {
-			return err
-		}
+		// The unwind stays, so that an undo can bring the files back.
+		return errors.Join(err, stuck, s.openUnwound(ctx, entry))
 	}
 	if err != nil {
 		if back.Undo {
@@ -234,12 +249,17 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 }
 
 // unwindIdle refuses an unwind while run's agent works or a message waits for
-// it: the message would land in a conversation its author did not see.
+// it: the message would land in a conversation its author did not see. sess is
+// nil for an agent that does not run.
 func (s *Scheduler) unwindIdle(run domain.RunID, sess *acphost.Session) error {
 	s.parkedMu.Lock()
 	held := s.parked[run] != nil
 	s.parkedMu.Unlock()
-	switch state := sess.State(); {
+	var state acphost.State
+	if sess != nil {
+		state = sess.State()
+	}
+	switch {
 	case state.TurnInFlight:
 		return fmt.Errorf("%w: the agent is working; interrupt it first", ErrInvalidTransition)
 	case len(state.Pending) > 0:

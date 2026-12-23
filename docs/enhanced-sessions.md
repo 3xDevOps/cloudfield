@@ -717,7 +717,8 @@ The restore is refused, with the reason and the file, and changes nothing when:
 - A file changes while it is restored, or an ignored one is in its place.
 - A folder took the place of a file, or a file that of a folder.
 - A file has line endings that git does not keep.
-- The files to change hold more than 64 MiB together.
+- The files to change hold more than 64 MiB together, or all `.gitignore` and
+  `.gitattributes` files more than 4 MiB.
 
 You can still unwind and keep the files then. While a turn runs, stop it first.
 **Undo** is refused in the same cases, and when a restored file changed since:
