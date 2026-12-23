@@ -4,7 +4,7 @@ import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
 import { edgeNotice, type EdgeNeed, keptCheckout, needsYouConditions } from '@/lib/needs-you'
 import { groupLabel } from '@/lib/status'
-import type { AttentionItem } from '@/lib/types'
+import type { AttentionItem, AttentionMention } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
 import { queuedSteers } from '@/store/collaboration'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
@@ -16,6 +16,15 @@ interface Attention {
   items: AttentionItem[] | null
   /** Questions of the viewer's sessions, live or ended, that went ahead on their default (`defaulted` of attention.list). */
   defaulted?: AttentionItem[]
+  /** The viewer's unseen mentions as last read, oldest first; `useMentions` leaves out those marked seen here. */
+  mentions: AttentionMention[]
+  /**
+   * The messages whose mentions were marked seen here, unless the server refused. Nothing makes a mention unseen again,
+   * so a read that started before the mark and answers after it brings none back.
+   */
+  seen: ReadonlySet<string>
+  /** Why a mention could not be marked seen, by message ID. */
+  mentionErrors: Record<string, string>
   /** Server time at the start of the read these items came from (`read_at`), and the visit cutoff it sent. */
   readAt?: string
   readCutoff?: Cutoff
@@ -24,10 +33,12 @@ interface Attention {
   unsupported?: boolean
 }
 
-export const useAttention = create<Attention>(() => ({ items: null }))
+const noMentions: Pick<Attention, 'mentions' | 'seen' | 'mentionErrors'> = { mentions: [], seen: new Set(), mentionErrors: {} }
+
+export const useAttention = create<Attention>(() => ({ items: null, ...noMentions }))
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readCutoff: undefined, error: undefined, unsupported: false })
+  if (state.identityKey !== previous.identityKey) useAttention.setState({ items: null, ...noMentions, defaulted: undefined, readAt: undefined, readCutoff: undefined, error: undefined, unsupported: false })
   // A reconnect may reach an upgraded server, so it asks for the list again.
   else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
 })
@@ -39,6 +50,45 @@ useAttention.subscribe((state, previous) => {
   // The server lists a session's questions oldest first: the first one's words stand for them.
   useStore.getState().setAskItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ask').reverse().map((item) => [item.run_id, { reason: item.reason, question: item.question!.id }])))
 })
+
+const unseen = ({ mentions, seen }: Pick<Attention, 'mentions' | 'seen'>) => mentions.filter((mention) => !seen.has(mention.message_id))
+
+useAttention.subscribe((state, previous) => {
+  if (state.mentions === previous.mentions && state.seen === previous.seen) return
+  const count = unseen(state).length
+  if (count !== useStore.getState().mentionCount) useStore.getState().setMentionCount(count)
+})
+
+/** The mentions that wait for the viewer, oldest first. */
+export function useMentions(): AttentionMention[] {
+  const mentions = useAttention((s) => s.mentions)
+  const seen = useAttention((s) => s.seen)
+  return useMemo(() => unseen({ mentions, seen }), [mentions, seen])
+}
+
+/** Marks the viewer's mentions in these messages seen: they leave every surface at once, and one the server refused comes back with its error. */
+export async function markMentionsSeen(messageIDs: string[]): Promise<void> {
+  const ids = messageIDs.filter((id) => !useAttention.getState().seen.has(id))
+  if (ids.length === 0) return
+  const same = sameIdentity()
+  const without = (errors: Record<string, string>) => Object.fromEntries(Object.entries(errors).filter(([id]) => !ids.includes(id)))
+  useAttention.setState((s) => ({ seen: new Set([...s.seen, ...ids]), mentionErrors: without(s.mentionErrors) }))
+  try {
+    await api.runRoomMentionSeen({ message_ids: ids })
+  } catch (err) {
+    if (!same()) return
+    useAttention.setState((s) => ({
+      seen: new Set([...s.seen].filter((id) => !ids.includes(id))),
+      mentionErrors: { ...s.mentionErrors, ...Object.fromEntries(ids.map((id) => [id, message(err)])) },
+    }))
+  }
+}
+
+/** Opens the session at a message that mentions the viewer; one in the chat clears the panels that cover it. */
+export function openMention({ run_id, message_id, kind }: Pick<AttentionMention, 'run_id' | 'message_id' | 'kind'>) {
+  const chat = kind === 'steer_request' && { view: 'session', focus: 'view' }
+  useStore.getState().navigate('run', { runId: run_id, ...chat, message: message_id, kind }, { remember: false })
+}
 
 const rank = (item: AttentionItem) => {
   const index = needsYouConditions.findIndex((condition) => condition.id === item.kind)
@@ -140,10 +190,10 @@ export function useEdgeNeed(): EdgeNeed | undefined {
   return useMemo(() => (superAdmin ? edgeNotice(edge) : undefined), [edge, superAdmin])
 }
 
-/** The badge: what asks the viewer in a session, plus merges, as the session list counts them. */
+/** The badge: what asks the viewer in a session, plus merges and mentions, as the session list counts them. */
 export function useAskingCount(): number {
   const { merges } = useAccountNeeds()
-  return useAttention((s) => (s.items ? asking(s.items).length : 0)) + merges.length
+  return useAttention((s) => (s.items ? asking(s.items).length : 0)) + merges.length + useMentions().length
 }
 
 /** The viewer's Assistant cards that wait: not sessions, so the session groups do not count them. */
@@ -166,7 +216,7 @@ export function askingByWorkspace(items: AttentionItem[] | null): Record<string,
  * The session list's groups in the server's terms, so a phone shows one Needs you count: requests
  * in the server's order under Needs you, and a session the server lists as finished under review.
  * A session only this dashboard thinks needs the viewer stays listed, last, but is not counted.
- * `accountNeeds` (merges) keeps the group and its count, as sidebarGroups does.
+ * `accountNeeds` (merges and mentions) keeps the group and its count, as sidebarGroups does.
  */
 export function byAttention(groups: SidebarGroup[], items: AttentionItem[] | null, accountNeeds: number): SidebarGroup[] {
   if (!items) return groups
@@ -214,12 +264,12 @@ async function read(): Promise<boolean> {
   const current = () => attempt === fetches && same()
   const used = cutoff
   try {
-    const { items, defaulted, read_at: readAt } = await Promise.race([
+    const { items, defaulted, mentions = [], read_at: readAt } = await Promise.race([
       api.attentionList(used?.since ? { defaulted_since: used.since } : {}),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
     if (!current()) return false
-    useAttention.setState({ items, defaulted, readAt, readCutoff: used, error: undefined })
+    useAttention.setState({ items, defaulted, mentions, readAt, readCutoff: used, error: undefined })
     return true
   } catch (err) {
     if (!current()) return false
@@ -268,7 +318,7 @@ export async function freshAttention(): Promise<boolean> {
 // the store does not hold changes only by its events, and a pull request changes an ended
 // session's words. A reconnect retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
-  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}|${s.cardEvents}`
+  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}|${s.cardEvents}|${s.mentionEvents}`
   for (const item of useAttention.getState().items ?? []) key += `|${item.run_id}:${s.openedSeq[item.run_id]}:${s.prSeq[item.run_id]}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
@@ -301,12 +351,12 @@ export function useAttentionSupported(): boolean {
 }
 
 /**
- * Reads the list again on each `run.question` and `assistant.cards` event, which move no session, so the board and a
- * session's header offer a new question's Answer and the Needs you count holds a raised card.
+ * Reads the list again on each `run.question`, `assistant.cards` and `room.mention` event, which move no session, so the
+ * board and a session's header offer a new question's Answer and the Needs you count holds a raised card and a mention.
  */
 export function useQuestionRefresh() {
   const supported = useAttentionSupported()
-  const events = useStore((s) => s.questionEvents + s.cardEvents)
+  const events = useStore((s) => s.questionEvents + s.cardEvents + s.mentionEvents)
   useEffect(() => {
     if (supported && events > 0) void refreshAttention()
   }, [supported, events])

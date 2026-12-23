@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { CircleCheck, History as Since, Users } from '@/components/icons'
+import { AtSign, CircleCheck, History as Since, Users } from '@/components/icons'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -26,12 +26,13 @@ import { cn } from '@/lib/utils'
 import { ResumeButton } from '@/routes/board/card-action'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
-import { asking, finished, refreshAttention, useAccountNeeds, useAskingCount, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
+import { asking, finished, refreshAttention, useAccountNeeds, useAskingCount, useAttention, useAttentionFeed, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, useMentions, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
 import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
 import { OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
 import { History } from '@/routes/needs-you/history'
+import { MentionCard } from '@/routes/needs-you/mention-card'
 import { Queue } from '@/routes/needs-you/queue'
 import { DecisionCard, keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
 import { MergeProposalCard } from '@/routes/board/merge-card'
@@ -188,6 +189,7 @@ function NeedsYou() {
   // A start request's push links to it here, where it is answered.
   const linked = usePageRoute((route) => (route.name === 'needs-you' && route.params.request ? route : undefined))
   const { merges } = useAccountNeeds()
+  const mentions = useMentions()
   const count = useAskingCount()
   const edge = useEdgeNeed()
   const edgeError = useStore((s) => s.edgeError)
@@ -238,7 +240,7 @@ function NeedsYou() {
       {error}
     </Callout>
   )
-  const empty = items && !error && !mergeError && !stale && asks.length === 0 && answeredGroups.length === 0 && merges.length === 0 && !edge && !(superAdmin && edgeError)
+  const empty = items && !error && !mergeError && !stale && asks.length === 0 && answeredGroups.length === 0 && mentions.length === 0 && merges.length === 0 && !edge && !(superAdmin && edgeError)
   // The list stays mounted under an open decision, so what was typed on its cards survives a look at one.
   const waiting = (
     <>
@@ -279,7 +281,7 @@ function NeedsYou() {
             className="py-12"
             action={history && <Button size="sm" variant="secondary" onClick={() => navigate('needs-you', { tab: 'history' })}>See past questions</Button>}
           >
-            Requests from your sessions and sign-in merges show up here.
+            Requests from your sessions, mentions and sign-in merges show up here.
           </EmptyState>
         )}
         <AnswerRefusals listed={listed} />
@@ -297,6 +299,14 @@ function NeedsYou() {
               })}
             </ul>
           </Queue.Provider>
+        )}
+        {mentions.length > 0 && (
+          <section aria-labelledby="needs-you-mentions" className="mt-3">
+            <SectionHead id="needs-you-mentions" icon={<AtSign aria-hidden />} count={mentions.length}>Mentions</SectionHead>
+            <ul aria-label="Mentions" className="flex flex-col gap-2">
+              {mentions.map((mention) => <MentionCard key={mention.message_id} mention={mention} />)}
+            </ul>
+          </section>
         )}
         {merges.length > 0 && (
           <section aria-labelledby="needs-you-approvals" className="mt-3">

@@ -86,6 +86,9 @@ stay its own state's. Something waits on a member when:
 - they own it and it failed or was interrupted and nobody has opened it yet, its diff is not current, or it ended with
   a checkout kept.
 
+A message that mentions you waits on you too, until you have seen it, as an item of its own: its session keeps its state
+and its group.
+
 The Needs you count is the number of such items for you ([Needs you count](#needs-you-count)). The owner filter never
 hides them.
 
@@ -181,7 +184,8 @@ There is one size. The badge has no hover, pressed or focus look: it is never a 
 ### Needs you count
 
 The number of things waiting on you, on the **Needs you** tab, on the Needs you group in the sidebar and on each
-workspace in the switcher and its menu.
+workspace in the switcher and its menu. The tab and the group count mentions and sign-in merges with the sessions; a
+workspace's number counts only its sessions.
 
 - Above zero it is a [count](controls.md#counts-and-tags) in `text-state-needs-you` on `bg-state-needs-you-soft`
   (`CountBadge` `tone="needs-you"`): on the Needs you tab, a board column head and each workspace in the switcher. In a
@@ -342,16 +346,18 @@ and name, never by colour alone.
 
 ### Where the colour shows
 
-The member colour attributes; it never fills.
+The member colour attributes; but for a mention's wash, it never fills.
 
 - The ring of the member's avatar, wherever a person shows: session rows, the session toolbar's stack, lanes grouped
   by owner, comments and notes, the member list, control of a terminal or browser.
 - The swatch on Profile.
+- A mention in a message: `@name` at 500 in the mentioned member's colour, on a `--tone-soft` wash of it
+  (`MentionText`). Hovering it shows their current name when that has changed.
 - The MEMBER column of `cfd sessions` in a terminal with true colour.
 
 Do not:
 
-- Fill a surface, badge, button or bar with it, or colour a name with it. Names stay `--text`.
+- Fill a surface, badge, button or bar with it, or colour a name with it, a mention aside. Names stay `--text`.
 - Use it as a chart series. A chart split by member uses the series colours
   ([tokens.md](tokens.md#charts-agents-and-members)) and puts the member's avatar beside each swatch, since a member
   colour can sit next to a state colour.

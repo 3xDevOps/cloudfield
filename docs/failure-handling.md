@@ -542,6 +542,11 @@ prints the item with `open the session in the Cloudfield dashboard`. Push,
 Slack and the desktop app's badge do not announce it. Nothing relaunches
 the session; opening it clears the item, whoever opens it.
 
+A message that mentions you also waits in the dashboard's **Needs you**, under
+**Mentions**, and counts in its number until you have seen it. It is a list of
+its own in `attention.list`: the session keeps its state, and
+`cfd sessions --needs-you`, `cfd wait` and connectors do not report it.
+
 A reported success is never a need. While its `review` is `ready` or `later`
 the session shows in **Finished: review**, its own group with its own
 count below Needs you, and the label `Finished: review` in the dashboard and

@@ -26,6 +26,8 @@ describe('route in the query string', () => {
     [{ name: 'run', params: { runId: 'run_1', view: 'changes', repo: 'wsp_docs' } }, 'run=run_1&view=changes&repo=wsp_docs'],
     [{ name: 'run', params: { runId: 'run_1', view: 'files', main: 'changes', repo: 'wsp_docs' } }, 'run=run_1&view=files&main=changes&repo=wsp_docs'],
     [{ name: 'run', params: { runId: 'run_1', view: 'session', agent: 'toolu_1' } }, 'run=run_1&view=session&agent=toolu_1'],
+    [{ name: 'run', params: { runId: 'run_1', message: 'm1' } }, 'run=run_1&message=m1'],
+    [{ name: 'run', params: { runId: 'run_1', view: 'session', message: 'm1', kind: 'steer_request' } }, 'run=run_1&view=session&message=m1&kind=steer_request'],
     [{ name: 'settings', params: {} }, 'page=settings'],
     [{ name: 'settings', params: { section: 'connectors' } }, 'page=settings&id=connectors'],
     [{ name: 'workspace', params: { workspaceId: 'wsp_1' } }, 'page=workspace&id=wsp_1'],
@@ -55,6 +57,8 @@ describe('route in the query string', () => {
     expect(hrefFor('http://h/?keep=1&page=files#x', { name: 'run', params: { runId: 'r' } }))
       .toBe('http://h/?keep=1&run=r#x')
     expect(hrefFor('http://h/?run=r&agent=old&keep=1', { name: 'run', params: { runId: 'r' } }))
+      .toBe('http://h/?keep=1&run=r')
+    expect(hrefFor('http://h/?run=r&message=m1&kind=comment&keep=1', { name: 'run', params: { runId: 'r' } }))
       .toBe('http://h/?keep=1&run=r')
     expect(hrefFor('http://h/?page=needs-you&tab=history', { name: 'needs-you', params: {} }))
       .toBe('http://h/?page=needs-you')
