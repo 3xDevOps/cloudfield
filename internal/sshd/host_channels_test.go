@@ -2,8 +2,10 @@ package sshd
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -285,5 +287,59 @@ func TestDownChannelFloodReadsOnce(t *testing.T) {
 	// One for the opens, one for a removal check that may run beside it.
 	if most := hosts.most.Load(); most > 2 {
 		t.Fatalf("%d reads of the host at once for 50 opens; want at most 2", most)
+	}
+}
+
+// A host opens fleet channels on its control connection once it said
+// Hello, before anyone turned it on: each reaches HostFleet with the id and
+// the key the connection proved, and a ninth at once is refused. A server
+// with no endpoints answers as one that does not know the type, and says
+// why.
+func TestAHostReachesTheFleetEndpointsOnItsLink(t *testing.T) {
+	t.Parallel()
+	type served struct {
+		host domain.HostID
+		key  ed25519.PublicKey
+	}
+	calls, release := make(chan served, maxFleetChannels), make(chan struct{})
+	e := newTestEnv(t, func(c *Config) {
+		c.HostFleet = func(_ context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn) {
+			calls <- served{host, key}
+			<-release
+			_ = conn.Close()
+		}
+	})
+	signer, h := e.joinHost(t)
+	client := e.linkHost(t, signer)
+	pc, err := openControl(t, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = openRaw(t, client, hostproto.ChannelFleet, nil)
+	prohibited(t, "fleet channel before hello", err, errHostChannelEarly)
+	hello(t, pc)
+	for range maxFleetChannels {
+		if _, err = openRaw(t, client, hostproto.ChannelFleet, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-calls; got.host != h.ID || !got.key.Equal(signer.PublicKey().(ssh.CryptoPublicKey).CryptoPublicKey()) {
+			t.Fatalf("a fleet channel was served as host %s", got.host)
+		}
+	}
+	var refused *ssh.OpenChannelError
+	if _, err = openRaw(t, client, hostproto.ChannelFleet, nil); !errors.As(err, &refused) || refused.Reason != ssh.ResourceShortage {
+		t.Fatalf("one fleet channel too many = %v", err)
+	}
+	close(release)
+
+	off := newTestEnv(t, func(c *Config) { c.HostFleetOff = "turn on durable-commits" })
+	signer, _ = off.joinHost(t)
+	client = off.linkHost(t, signer)
+	if pc, err = openControl(t, client); err != nil {
+		t.Fatal(err)
+	}
+	hello(t, pc)
+	if _, err = openRaw(t, client, hostproto.ChannelFleet, nil); !errors.As(err, &refused) || refused.Reason != ssh.UnknownChannelType || refused.Message != "turn on durable-commits" {
+		t.Fatalf("a fleet channel to a server with no endpoints = %v", err)
 	}
 }
