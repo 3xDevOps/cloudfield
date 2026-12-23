@@ -101,6 +101,7 @@ static void run_exec(int s){
     umask(h.umask);setgroups(0,0);if(setresgid(h.gid,h.gid,h.gid)||setresuid(h.uid,h.uid,h.uid))_exit(126);
     if(chdir(cwd)){dprintf(2,"%s: %s\n",cwd,strerror(errno));_exit(126);}
     execve(path,av,ev);dprintf(2,"%s: %s\n",path,strerror(errno));_exit(errno==ENOENT?127:126);}
+  if(strcmp(path,"/usr/bin/true"))printf("started %s %.60s\n",path,h.argc>1?av[1]:"");
   if(sl>=0)close(sl);if(in[0]>=0)close(in[0]);if(o1[1]>=0)close(o1[1]);if(o2[1]>=0)close(o2[1]);
   int wi=m>=0&&h.tty[0]?m:in[1];if(wi>=0&&wi!=m)fcntl(wi,F_SETFL,O_NONBLOCK);
   int r1=h.tty[1]?m:o1[0],r2=h.tty[2]?(h.tty[1]?-1:m):o2[0];if(m>=0&&!h.tty[1]&&!h.tty[2])r1=r1; // tty on stdin only: output goes to pipes
@@ -125,7 +126,7 @@ static void run_exec(int s){
 static void pump(int a,int b){static char d[65536];int ea=0,eb=0;while(!ea||!eb){struct pollfd q[2]={{ea?-1:a,POLLIN,0},{eb?-1:b,POLLIN,0}};if(poll(q,2,-1)<0)continue;if(q[0].revents){ssize_t k=read(a,d,sizeof d);if(k<=0||wall(b,d,k)){ea=1;shutdown(b,SHUT_WR);}}if(q[1].revents){ssize_t k=read(b,d,sizeof d);if(k<=0||wall(a,d,k)){eb=1;shutdown(a,SHUT_WR);}}}}
 static void endinit(int g){(void)g;_exit(0);} // PID 1 ending is a real kernel panic
 static int serve(void){
-  signal(SIGTERM,endinit);signal(SIGCHLD,SIG_IGN);signal(SIGPIPE,SIG_IGN);
+  setvbuf(stdout,0,_IOLBF,0);signal(SIGTERM,endinit);signal(SIGCHLD,SIG_IGN);signal(SIGPIPE,SIG_IGN);
   int s=socket(AF_VSOCK,SOCK_STREAM|SOCK_CLOEXEC,0);struct sockaddr_vm a={.svm_family=AF_VSOCK,.svm_cid=VMADDR_CID_ANY,.svm_port=7000};
   if(bind(s,(void*)&a,sizeof a)||listen(s,256)){perror("vsock");return 1;}
   for(;;){int c=accept4(s,0,0,SOCK_CLOEXEC);if(c<0)continue;
@@ -138,12 +139,12 @@ static int serve(void){
 
 /* ---------- PID 1 of the agent VM ---------- */
 static int bylong(const void*a,const void*b){long x=*(long*)a,y=*(long*)b;return (x>y)-(x<y);}
-static void bench(const char*what){long us[200];
-  for(int i=0;i<200;i++){struct timespec a,b;int st;clock_gettime(CLOCK_MONOTONIC,&a);
+static void bench(const char*what){static long us[1000];int bad=0;
+  for(int i=0;i<1000;i++){struct timespec a,b;int st;clock_gettime(CLOCK_MONOTONIC,&a);
     pid_t p=fork();if(!p){int n=open("/dev/null",O_RDWR);dup2(n,0);dup2(n,1);dup2(n,2);execl("/usr/bin/true","true",NULL);_exit(127);}
-    waitpid(p,&st,0);clock_gettime(CLOCK_MONOTONIC,&b);if(st){printf("BENCH %s failed status=%d\n",what,st);return;}
+    waitpid(p,&st,0);clock_gettime(CLOCK_MONOTONIC,&b);bad+=st!=0;
     us[i]=(b.tv_sec-a.tv_sec)*1000000+(b.tv_nsec-a.tv_nsec)/1000;}
-  qsort(us,200,sizeof*us,bylong);printf("BENCH %s median_us=%ld p95_us=%ld max_us=%ld\n",what,us[100],us[190],us[199]);}
+  qsort(us,1000,sizeof*us,bylong);printf("BENCH %s failed=%d of 1000 median_us=%ld p95_us=%ld max_us=%ld\n",what,bad,us[500],us[950],us[999]);}
 static void rule(const char*r){int f=open("/proc/sys/fs/binfmt_misc/register",O_WRONLY|O_CLOEXEC);if(write(f,r,strlen(r))<0){perror("register");_exit(1);}close(f);}
 static int agent(char**av,char**env){
   setvbuf(stdout,0,_IOLBF,0);bench("native");

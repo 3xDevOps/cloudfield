@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        agent: [claude, codex, omp]
+        agent: [claude, codex, omp, omp-programs]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,7 +114,7 @@ jobs:
           case $AGENT in
           claude) npm pack @anthropic-ai/claude-code-linux-x64@2.1.354; tar xzf ./*.tgz; mv package agent; bin=claude ;;
           codex) npm pack @openai/codex@0.167.2-linux-x64; tar xzf ./*.tgz; mv package/vendor/x86_64-unknown-linux-musl agent; bin=bin/codex ;;
-          omp) mkdir agent; curl -fsSL https://github.com/can1357/oh-my-pi/releases/download/v19.8.8/omp-linux-x64 -o agent/omp
+          omp*) mkdir agent; curl -fsSL https://github.com/can1357/oh-my-pi/releases/download/v19.8.8/omp-linux-x64 -o agent/omp
             echo 'a6a53f1c4f9df12cb8d0b26ab323add15ac4e8fb8e1f1f35edfeb81c00d5608b  agent/omp' | sha256sum -c; bin=omp ;;
           esac
           chmod 755 "agent/$bin"

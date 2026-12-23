@@ -14,6 +14,10 @@ ANSWER = 60  # seconds a command may take, the wait for a new VM included
 LOST = "The machine that runs commands was lost"
 SEED = int(os.environ.get("GITHUB_RUN_ID", time.time()))
 
+# OMP answers a bare "sh -c", and cat, echo and sleep, inside its own process. omp-programs names the shell by its path,
+# which OMP starts as a program, to test the starts it does make.
+SH = "/bin/sh" if AGENT == "omp-programs" else "sh"
+
 cv = threading.Condition(threading.RLock())
 live = None  # the work VM that proved itself alive, or None
 handed = {}  # step number -> when the model handed it out
@@ -148,17 +152,21 @@ def join(a):
     pump(b, a)
 
 
-def pump(a, b):
-    try:
-        while data := a.recv(65536):
-            b.sendall(data)
-    except OSError:
-        pass
-    for s in (a, b):
+def pump(src, dst):
+    # Reads to the end even when dst is gone, and closes only its own direction: Cloud Hypervisor resets a connection
+    # it cannot write to, and the reset makes the guest drop what it has not read yet, such as an exit status.
+    while True:
         try:
-            s.shutdown(socket.SHUT_RDWR)
+            data = src.recv(65536)
         except OSError:
-            pass
+            data = b""
+        try:
+            if not data:
+                return dst.shutdown(socket.SHUT_WR)
+            dst.sendall(data)
+        except OSError:
+            if not data:
+                return
 
 
 def listen(port):
@@ -179,7 +187,7 @@ def step(n):
         tag, nap = (f"next{i:03}", "") if second else (f"cut{i:03}", "sleep 6; ")
     else:
         return None, None
-    return tag, f"sh -c 'echo begin {tag}; cat /proc/sys/kernel/random/boot_id; {nap}echo end {tag}'"
+    return tag, f"{SH} -c 'echo begin {tag}; cat /proc/sys/kernel/random/boot_id; {nap}echo end {tag}'"
 
 
 kinds = ["sigkill", "panic", "freeze"] * (KILLS // 3)
@@ -385,7 +393,7 @@ threading.Thread(target=ModelServer(f"{RUN}/agent.sock_7001", Model).serve_forev
 threading.Thread(target=work_vms, daemon=True).start()
 with cv:
     cv.wait_for(lambda: live)
-agent = VM("agent", AGENT, 3072)
+agent = VM("agent", AGENT.removesuffix("-programs"), 3072)
 last = WARM + 2 * KILLS
 while True:
     time.sleep(0.1)
