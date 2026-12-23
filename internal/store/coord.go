@@ -112,6 +112,10 @@ type RunMessage struct {
 	// its parent, which starts no turn only while the parent's reported
 	// success stands, as asked at each wake. Set only on an append.
 	Quiet bool
+	// Claim, when set on an append, is the wait whose delivery the message
+	// is: it is written only while the wait stands as claimed, else the
+	// append fails ErrWaitClaimLost.
+	Claim *RunWait
 }
 
 // CoordReport is a durable outcome submitted by a run. A pending report is
@@ -319,6 +323,15 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 		}
 		if !errors.Is(qerr, sql.ErrNoRows) {
 			return false, fmt.Errorf("store: append session message: idempotency lookup: %w", qerr)
+		}
+	}
+
+	if m.Claim != nil {
+		var found int
+		if qerr := tx.QueryRowContext(ctx, `SELECT 1 FROM watches WHERE id = ? AND version = ?`, m.Claim.ID, m.Claim.Version).Scan(&found); errors.Is(qerr, sql.ErrNoRows) {
+			return false, fmt.Errorf("store: append session message: %w", ErrWaitClaimLost)
+		} else if qerr != nil {
+			return false, fmt.Errorf("store: append session message: read the wait it delivers: %w", qerr)
 		}
 	}
 

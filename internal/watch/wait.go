@@ -40,6 +40,9 @@ const (
 // *coord.Service.
 type RunNotifier interface {
 	NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (written bool, err error)
+	// NotifyWait is NotifyRun from claim's run to itself, or
+	// store.ErrWaitClaimLost once claim changed.
+	NotifyWait(ctx context.Context, claim *store.RunWait, source domain.RunID, body, correlation, key string) (written bool, err error)
 }
 
 // Terminals reads the terminals runs wait on. Satisfied by
@@ -186,6 +189,9 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 	inserted, err := s.store.RecordWaitingReport(ctx, report, waits)
 	if errors.Is(err, store.ErrRunWaitLimit) {
 		return false, invalid("until: %s", strings.TrimPrefix(err.Error(), "store: "))
+	}
+	if errors.Is(err, store.ErrNotOwned) {
+		return false, invalid("until: this session was handed to another member while it reported; report again")
 	}
 	return inserted, err
 }
@@ -918,6 +924,7 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 		source domain.RunID
 		body   string
 		key    = "wait:" + w.ID + ":" + w.Outcome
+		about  = w.ID
 	)
 	if w.WaitState == protocol.WaitCancelled {
 		// The one wait a handover ended that tells of them all.
@@ -925,7 +932,12 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 		if listErr != nil {
 			return listErr
 		}
-		body, key = handoverBody(waits), "wait:"+w.ID+":handover"
+		if body, err = s.handoverBody(ctx, owner, waits); err != nil {
+			return err
+		}
+		// Every reader of the session may read all of it, whichever wait
+		// carries it.
+		about, key = "", "wait:"+w.ID+":handover"
 	} else {
 		held, heldErr := s.heldWaits(ctx, w.OwnerRunID)
 		if heldErr != nil {
@@ -936,7 +948,10 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 		}
 		body = waitBody(w, link, held)
 	}
-	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, source, body, w.ID, key)
+	written, err := s.notifier.NotifyWait(ctx, w, source, body, about, key)
+	if errors.Is(err, store.ErrWaitClaimLost) {
+		return nil
+	}
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -944,7 +959,7 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	// by an older server or while other conditions were held. The key is unique per sender, not per recipient,
 	// so a message the run sent a peer under it does not count.
 	if errors.Is(err, store.ErrIdempotencyConflict) {
-		if prior, gerr := s.store.GetRunMessageByIdempotency(ctx, w.OwnerRunID, key); gerr == nil && prior.ToRun == w.OwnerRunID && prior.CorrelationID == w.ID {
+		if prior, gerr := s.store.GetRunMessageByIdempotency(ctx, w.OwnerRunID, key); gerr == nil && prior.ToRun == w.OwnerRunID && prior.CorrelationID == about {
 			written, err = true, nil
 		}
 	}

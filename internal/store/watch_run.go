@@ -101,7 +101,8 @@ type RunWaitStore interface {
 	// ErrCoordReportIdempotencyConflict. A run that registered
 	// MaxWaitReportsPerHour reports with conditions in the last hour fails
 	// ErrRunWaitLimit. One whose TimerResets reached MaxTimerResets
-	// registers no condition.
+	// registers no condition. Conditions of a member who no longer owns the
+	// run fail ErrNotOwned.
 	RecordWaitingReport(ctx context.Context, report *CoordStateReport, waits []*RunWait) (inserted bool, err error)
 	GetRunWait(ctx context.Context, id string) (*RunWait, error)
 	// RunWaitConditions is the run's latest revision of conditions.
@@ -145,6 +146,10 @@ const MaxWaitReportsPerHour = 30
 // MaxWaitReportsPerHour.
 var ErrRunWaitLimit = fmt.Errorf("store: this run recorded %d waiting reports with conditions in the last hour; wait on the conditions it has, or report waiting without them", MaxWaitReportsPerHour)
 
+// ErrWaitClaimLost refuses the message of a wait that changed since its
+// delivery was claimed, as when its run was handed over.
+var ErrWaitClaimLost = errors.New("store: the wait changed since its delivery was claimed")
+
 func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, waits []*RunWait) (bool, error) {
 	if report.CreatedAt.IsZero() {
 		report.CreatedAt = time.Now().UTC()
@@ -178,6 +183,12 @@ func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, 
 		waits = nil
 	}
 	for _, w := range waits {
+		var member domain.MemberID
+		if err := tx.QueryRowContext(ctx, `SELECT member_id FROM runs WHERE id = ?`, report.RunID).Scan(&member); err != nil {
+			return false, fmt.Errorf("store: record waiting report: %w", mapNoRows(err))
+		} else if member != w.MemberID {
+			return false, fmt.Errorf("store: record waiting report: %w", ErrNotOwned)
+		}
 		w.OwnerRunID, w.ReportKey, w.WaitState, w.State = report.RunID, report.IdempotencyKey, waitRegistered, "paused"
 		if err := insertRunWait(ctx, tx, w); err != nil {
 			return false, err
