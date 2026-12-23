@@ -1,6 +1,7 @@
 package linkwire
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -46,13 +47,12 @@ func SendBlocks(w io.Writer, disk io.Reader, size int64, have []artifact.Digest)
 			return fmt.Errorf("read block %d: %w", i, err)
 		}
 		size -= int64(len(block))
-		sum := artifact.Digest(sha256.Sum256(block))
 		kind := blockSent
 		switch {
-		case i < len(have) && have[i] == sum:
-			kind = blockKept
-		case sum == sha256.Sum256(zeroBlock[:len(block)]):
+		case bytes.Equal(block, zeroBlock[:len(block)]):
 			kind = blockZero
+		case i < len(have) && have[i] == sha256.Sum256(block):
+			kind = blockKept
 		default:
 			// The length is before the frame, in the room kept for it.
 			if packed = pack.EncodeAll(block, append(packed[:0], blockPacked, 0, 0, 0, 0)); len(packed) < len(block) {
