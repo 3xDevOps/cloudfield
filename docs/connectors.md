@@ -470,7 +470,9 @@ expires after 10 minutes, then the rest oldest first. A
 rule's name, with `since`, when the server found the rule to hold, and is
 answered with `aether_message_session`; a `message-behind-turn` item's
 `answer_with` names the dashboard instead, where its turn is interrupted,
-because a message would wait behind that turn. `aether_session_changes`
+because a message would wait behind that turn. `answer_with` also points to
+the dashboard after [3 consecutive provider refusals](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing).
+`aether_session_changes`
 lists 20 commits and up to 10 diff files of 6000 bytes, 12000 in all, per page, and returns `next_commits_offset`
 and `next_diff_file` for the next page, `diff_clipped_files` with the numbers of
 files cut at 6000 bytes, and `diff_truncated: true` when the server cut the diff

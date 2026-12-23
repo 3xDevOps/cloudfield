@@ -1176,7 +1176,8 @@ The count starts again, and unread mail wakes the session again, when:
 - a turn ends any other way, a failed, cancelled or interrupted one included;
 - you start a new conversation, with **Start a new conversation** or
   `cfd session conversation <session-id> new`. Between turns this ends the
-  open conversation and starts one in the same sandbox, with a brief as in
+  open conversation and starts one in the same sandbox, which gets what
+  anyone types meanwhile, with a brief as in
   [A conversation not restored](#a-conversation-not-restored). A sleeping
   session is woken first; one with no sandbox answers with why it has none,
   and needs **Resume** first;

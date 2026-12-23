@@ -1623,6 +1623,8 @@ message is durably queued, not read; a `needs-attention` recipient may not
 read it soon. For a recipient whose model provider
 [keeps refusing its turns](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing)
 it reads `needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner <member-id> starts a new conversation or changes the model.`
+While a member also controls that recipient, `send` and `ask` answer the same
+sentence with `held` in place of `needs-attention`.
 A `reply` receipt has a `recipient_status` only for such a recipient.
 `status --peer <run-id>` shows when `last_sent` was delivered
 and acknowledged. A denial states its reason; check `status` instead of retrying.

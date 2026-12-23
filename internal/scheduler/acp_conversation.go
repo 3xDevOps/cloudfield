@@ -40,16 +40,26 @@ func (d *acpDriver) reopen(ctx context.Context, entry *supervised, actor domain.
 			return false, err
 		}
 	}
+	replaces := false
 	if sess, err, _ := d.liveNow(entry.runID); err == nil {
 		// Only one whose provider keeps refusing it is replaced, and only
 		// between turns.
-		if st := sess.State(); !anew || !refused || st.TurnInFlight || st.Queued != 0 {
+		if anew && refused {
+			var done func()
+			if done, replaces = d.replaceIdle(entry.runID, sess); replaces {
+				defer done()
+			}
+		}
+		if !replaces {
 			return false, fmt.Errorf("%w: the session's conversation is open", ErrInvalidTransition)
 		}
 	}
 	var recorded string
 	if anew {
 		if err := d.s.forgetConversation(ctx, entry, actor); err != nil {
+			if replaces {
+				d.connectLocked(ctx, entry, openRestore)
+			}
 			return false, err
 		}
 	} else {

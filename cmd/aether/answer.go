@@ -298,6 +298,12 @@ func needLines(it protocol.AttentionItem, r protocol.Run) []string {
 			add(named("cloudfield interrupt %s"), run)
 			break
 		}
+		if strings.HasPrefix(it.Reason, domain.ProviderRefusedReasonPrefix) {
+			// A reply gets one more refusal.
+			add(named("cloudfield session conversation %s new    # starts another in its place"), run)
+			add(named("cloudfield session set %s --model <model>"), run)
+			break
+		}
 		add(named("cloudfield message %s \"<reply>\""), run)
 	case protocol.AttentionKindFailed:
 		add(named("cloudfield logs %s"), run)

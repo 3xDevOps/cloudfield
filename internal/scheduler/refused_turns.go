@@ -28,16 +28,30 @@ func (e *supervised) refusedReason() string {
 	return domain.ProviderRefusedReasonPrefix + strconv.Itoa(e.refusedTurns) + " turns in a row"
 }
 
+// refusals are what ProviderRefused answers for a run.
+type refusals struct {
+	turns int
+	since time.Time
+}
+
+// noteRefusals has ProviderRefused answer for entry as it is now. The caller
+// holds s.mu, or has not published entry yet.
+func (s *Scheduler) noteRefusals(entry *supervised) {
+	if entry.refusedStop() {
+		s.refused.Store(entry.runID, refusals{entry.refusedTurns, entry.refusedSince})
+	} else {
+		s.refused.Delete(entry.runID)
+	}
+}
+
 // ProviderRefused is how many turns in a row the model provider refused in
 // run and when mail stopped starting turns in it for that, zero while mail
-// still does.
+// still does. A receipt asks it for every session, so it takes no lock that
+// a write to disk is made under.
 func (s *Scheduler) ProviderRefused(run domain.RunID) (turns int, since time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if entry := s.runs[run]; entry != nil && entry.refusedStop() {
-		return entry.refusedTurns, entry.refusedSince
-	}
-	return 0, time.Time{}
+	r, _ := s.refused.Load(run)
+	now, _ := r.(refusals)
+	return now.turns, now.since
 }
 
 // turnEnded counts the prompt turns the provider refused in a row. The
@@ -54,6 +68,7 @@ func (d *acpDriver) turnEnded(entry *supervised, stop string) {
 		if turns = entry.refusedTurns; turns == refusedTurnsStop {
 			entry.refusedSince = since
 		}
+		d.s.noteRefusals(entry)
 	})
 	c := d.s.coordinationSeam()
 	if turns != refusedTurnsStop || c == nil || !c.enabled {
@@ -77,6 +92,7 @@ func (s *Scheduler) endRefusals(entry *supervised) bool {
 		return false
 	}
 	entry.refusedTurns, entry.refusedSince = 0, time.Time{}
+	s.noteRefusals(entry)
 	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
 	err := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()
@@ -89,12 +105,16 @@ func (s *Scheduler) endRefusals(entry *supervised) bool {
 	return true
 }
 
-// refusalsOver is endRefusals for a change a person made between turns: a
-// new conversation, another model, login or mode.
+// refusalsOver is endRefusals for a change between turns: a new
+// conversation, another model, login or mode.
 func (s *Scheduler) refusalsOver(entry *supervised) {
-	if !s.endRefusals(entry) {
-		return
+	if s.endRefusals(entry) {
+		s.showRefusalsOver(entry)
 	}
+}
+
+// showRefusalsOver takes entry off the refusals' reason and offers its mail.
+func (s *Scheduler) showRefusalsOver(entry *supervised) {
 	s.acp.reportIf(entry.runID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}, func(e *supervised) bool {
 		return e == entry && e.agentReport.State == agentstatus.Idle && strings.HasPrefix(e.agentReport.Reason, domain.ProviderRefusedReasonPrefix)
 	})

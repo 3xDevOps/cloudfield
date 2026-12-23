@@ -288,7 +288,12 @@ func (d *acpDriver) Deliver(ctx context.Context, run *domain.Run, _ *domain.Memb
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ptyhost.ErrNoSession, err)
 	}
-	return d.prompt(ctx, sess, run, prompt, steer, delivered)
+	outcome, err := d.prompt(ctx, sess, run, prompt, steer, delivered)
+	// A new conversation took the session's place before it had the prompt.
+	if errors.Is(err, acphost.ErrPromptUnsent) && d.hold(ctx, run, prompt, steer, delivered) {
+		return acphost.OutcomeQueued, nil
+	}
+	return outcome, err
 }
 
 func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {

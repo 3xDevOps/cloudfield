@@ -630,7 +630,9 @@ type Scheduler struct {
 	// holders to the next under way, and transfersEnded counts those of
 	// every run that ended. transferMu guards them; it is taken under a
 	// holder's lock, and no lock is taken under it.
-	transferMu     sync.Mutex
+	transferMu sync.Mutex
+	// refused holds the refusals of each run mail starts no turn in.
+	refused        sync.Map
 	transfers      map[domain.RunID]*transfer
 	transfersEnded int
 	holdChanged    func(domain.RunID, []string) error

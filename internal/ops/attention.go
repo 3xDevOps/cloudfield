@@ -222,6 +222,9 @@ func answerWith(it protocol.AttentionItem) string {
 		}
 		return "aether_answer with option_id or answer"
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
+		if strings.HasPrefix(it.Reason, domain.ProviderRefusedReasonPrefix) {
+			return dashboard
+		}
 		if domain.CarriedRefusal(it.Reason) {
 			return dashboard + " (resolve the launch refusal before starting again)"
 		}

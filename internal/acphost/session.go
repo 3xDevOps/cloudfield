@@ -776,6 +776,18 @@ func (s *Session) Close() error {
 	return s.conn.Close()
 }
 
+// CloseIdle has an idle session take no more prompts and reports whether it
+// did: not while a turn runs or a prompt waits for one. Close follows.
+func (s *Session) CloseIdle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turnActive || s.autonomous || len(s.queue) > 0 || s.closingLocked() {
+		return false
+	}
+	s.hostClosed = true
+	return true
+}
+
 // Cancel stops the running turn and answers every pending request
 // cancelled. Queued prompts still run afterwards. With no prompt open it ends
 // the autonomous turn and stops waiting for background tasks' follow-up.

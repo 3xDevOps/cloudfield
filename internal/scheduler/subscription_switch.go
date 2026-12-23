@@ -262,7 +262,6 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 	outcome, reason := s.moveAccount(moveCtx, entry, accountMove{target: target, actor: owner, midTurn: midTurn})
 	switch outcome {
 	case usageContinued:
-		s.refusalsOver(entry)
 		return nil
 	case usageShutdown:
 		return s.superCtx.Err()
