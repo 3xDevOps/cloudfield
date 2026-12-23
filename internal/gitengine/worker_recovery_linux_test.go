@@ -503,7 +503,7 @@ func TestRecoverFromTheLastSaveOfARunningSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.e.SaveRunning(ctx, run, live); err != nil {
+	if _, err = s.e.SaveRunning(ctx, run, live, noState); err != nil {
 		t.Fatal(err)
 	}
 	// Work after the save, which only the lost machine had.
@@ -572,6 +572,95 @@ func TestRecoverFromTheLastSaveOfARunningSession(t *testing.T) {
 	}
 }
 
+// noState is a save that names no state disk.
+var noState = SavedState{Keep: func(...artifact.Digest) error { return nil }}
+
+// The last save that holds all of a session's work, and the state disk it
+// goes with, stand until another holds all of it. One that left work out is
+// kept beside it, and one that failed changes nothing.
+func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
+	ctx := t.Context()
+	s := newCarriedSession(t)
+	run := capturedRun(s)
+	var kept []artifact.Digest
+	save := func(n byte) ([]string, error) {
+		return s.e.SaveRunning(ctx, run, artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000+int64(n), 0), Live: true},
+			SavedState{Point: artifact.Digest{n}, Keep: func(points ...artifact.Digest) error {
+				kept = points
+				return nil
+			}})
+	}
+	archive := savedRepo(s.repo, run.ID)
+	work := func() string {
+		t.Helper()
+		digest, _, err := savedCapture(archive, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := s.e.verifiedCapture(ctx, run.ID, archive, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runCheckoutGit(t, archive, "cat-file", "-p", m.Tree+":work.txt")
+	}
+	stands := func(when string, last byte, text string, want ...artifact.Digest) {
+		t.Helper()
+		at, err := s.e.LastSave(ctx, run)
+		if err != nil || last == 0 && !at.IsZero() || last != 0 && !at.Equal(time.Unix(1_700_000_000+int64(last), 0)) {
+			t.Fatalf("%s: last saved %v, %v; want that of save %d", when, at, err, last)
+		}
+		if got := work(); got != text {
+			t.Fatalf("%s: the work is %q; want %q", when, got, text)
+		}
+		if state, stateErr := s.e.SavedState(run); stateErr != nil || state != want[0] {
+			t.Fatalf("%s: it goes with the state disk %v, %v; want %v", when, state, stateErr, want[0])
+		}
+		if !slices.Equal(kept, want) {
+			t.Fatalf("%s: the state disks kept are %v; want %v", when, kept, want)
+		}
+	}
+	g := &recoveryCheckout{t: t, dir: s.checkout}
+	conflict := func() {
+		t.Helper()
+		id := g.git("", strings.NewReader("theirs"), "hash-object", "-w", "--stdin")
+		g.git("", strings.NewReader("100644 "+id+" 2\tconflicted.txt\n100644 "+id+" 3\tconflicted.txt\n"), "update-index", "--index-info")
+	}
+	partly := func(n byte, text string) {
+		t.Helper()
+		writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), text)
+		if left, err := save(n); err != nil || len(left) == 0 {
+			t.Fatalf("a save with a conflicted index left out %v, %v; want what is staged", left, err)
+		}
+	}
+
+	conflict()
+	partly(1, "one")
+	stands("with nothing whole", 0, "one", artifact.Digest{1})
+	g.git("", nil, "read-tree", "HEAD")
+	writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), "two")
+	if left, err := save(2); err != nil || len(left) != 0 {
+		t.Fatalf("a whole save left out %v, %v", left, err)
+	}
+	stands("saved whole", 2, "two", artifact.Digest{2})
+	conflict()
+	partly(3, "three")
+	stands("saved in part", 2, "two", artifact.Digest{2}, artifact.Digest{3})
+	partly(4, "four")
+	stands("saved in part again", 2, "two", artifact.Digest{2}, artifact.Digest{4})
+	g.git("", nil, "read-tree", "HEAD")
+	runCheckoutGit(t, s.repo, "config", boundKey, "1")
+	writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), "five")
+	if _, err := save(5); err == nil {
+		t.Fatal("a save over the workspace's limit was kept")
+	}
+	stands("not saved", 2, "two", artifact.Digest{2}, artifact.Digest{4})
+	runCheckoutGit(t, s.repo, "config", "--unset", boundKey)
+	if left, err := save(6); err != nil || len(left) != 0 {
+		t.Fatalf("a whole save left out %v, %v", left, err)
+	}
+	stands("saved whole again", 6, "five", artifact.Digest{6})
+}
+
 // A save that made its git work current and nothing after it leaves the
 // save before it whole, also after another save fails.
 func TestTheNewestFinishedSaveStaysWhole(t *testing.T) {
@@ -582,7 +671,7 @@ func TestTheNewestFinishedSaveStaysWhole(t *testing.T) {
 	at := func(n int64) artifact.Capture {
 		return artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000+n, 0), Live: true}
 	}
-	if _, err := s.e.SaveRunning(ctx, run, at(0)); err != nil {
+	if _, err := s.e.SaveRunning(ctx, run, at(0), noState); err != nil {
 		t.Fatal(err)
 	}
 	finished, err := os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest))
@@ -607,7 +696,7 @@ func TestTheNewestFinishedSaveStaysWhole(t *testing.T) {
 	writeCarryFile(t, filepath.Join(s.checkout, "work"), "another change")
 	runCheckoutGit(t, s.repo, "config", boundKey, "1")
 	runCheckoutGit(t, s.checkout, append(strings.Fields(testAuthor), "stash", "push", "--quiet", "-m", "newest")...)
-	if _, _, err = s.e.captureCheckout(ctx, run.ID, run.WorkspaceID, []domain.RunID{run.ID}, at(2)); err == nil {
+	if _, _, err = s.e.captureCheckout(ctx, run.ID, run.WorkspaceID, []domain.RunID{run.ID}, at(2), &noState); err == nil {
 		t.Fatal("a save over the workspace's limit was kept")
 	}
 	if _, err = s.e.verifiedCapture(ctx, run.ID, archive, string(finished)); err != nil {
@@ -632,7 +721,7 @@ func TestASessionsArchiveHoldsItsNewestSave(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(s.checkout, "large.bin"), content, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := s.e.SaveRunning(ctx, run, artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000+int64(n), 0), Live: true})
+		_, err := s.e.SaveRunning(ctx, run, artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000+int64(n), 0), Live: true}, noState)
 		return err
 	}
 	const saves = 2*compactPacks + 2

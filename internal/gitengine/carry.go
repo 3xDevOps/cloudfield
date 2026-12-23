@@ -593,7 +593,7 @@ func (e *Engine) pruneArchive(ctx context.Context, archive, prefix, dir string, 
 			return readErr
 		}
 		for _, file := range files {
-			if file.Name() != carryLatest && !slices.Contains(keep, strings.TrimSuffix(file.Name(), ".json")) {
+			if file.Name() != carryLatest && file.Name() != capturePartial && !slices.Contains(keep, strings.TrimSuffix(file.Name(), ".json")) {
 				if err = os.Remove(filepath.Join(dir, file.Name())); err != nil {
 					return err
 				}

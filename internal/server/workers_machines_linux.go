@@ -172,12 +172,12 @@ func (s *workerSessions) save(ctx context.Context, run domain.RunID) error {
 	}
 	pause, err := s.lifecycle.Save(ctx, run, copied)
 	switch {
-	case err == nil || errors.Is(err, workerrecovery.ErrTooSoon):
+	case err == nil:
 		s.saved.under(run, pause)
 		if s.saved.set(run, ""); !whole {
 			s.saved.set(run, saveReason(errLeftOut))
 		}
-	case errors.Is(err, workerlifecycle.ErrState), errors.Is(err, context.Canceled):
+	case errors.Is(err, workerrecovery.ErrTooSoon), errors.Is(err, workerlifecycle.ErrState), errors.Is(err, context.Canceled):
 	default:
 		s.saved.set(run, saveReason(err))
 	}
@@ -191,8 +191,8 @@ func (s *workerSessions) copyOf(ctx context.Context, run domain.RunID, leftOut f
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context, c artifact.Capture) error {
-		left, saveErr := s.saveFiles(ctx, r, c)
+	return func(ctx context.Context, c artifact.Capture, state artifact.Digest) error {
+		left, saveErr := s.saveFiles(ctx, r, c, state)
 		if len(left) > 0 {
 			slog.Info("server: a save of a session on a joined machine left work out", "session", run, "count", len(left), "left_out", strings.Join(left[:min(len(left), maxLeftOutLogged)], "; "))
 			leftOut()
@@ -374,7 +374,9 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 		}
 	}()
 	off := domain.HostOff
-	if h.Mode != off {
+	// One that was never turned on takes no session as it is, and could not
+	// be set back.
+	if h.Mode != off && h.Mode != domain.HostJoined {
 		if _, err = s.db.UpdateHost(ctx, host, domain.HostChange{Mode: &off}, by, time.Now()); err != nil {
 			return err
 		}
@@ -453,8 +455,8 @@ func (s *workerSessions) holdSaved(ctx context.Context, run domain.RunID, pausin
 		return nil, err
 	}
 	for {
-		let, holdErr := s.lifecycle.Hold(ctx, run, pausing, func(ctx context.Context, c artifact.Capture) error {
-			if copyErr := copied(ctx, c); copyErr != nil {
+		let, holdErr := s.lifecycle.Hold(ctx, run, pausing, func(ctx context.Context, c artifact.Capture, state artifact.Digest) error {
+			if copyErr := copied(ctx, c, state); copyErr != nil {
 				return copyErr
 			}
 			if !whole {
