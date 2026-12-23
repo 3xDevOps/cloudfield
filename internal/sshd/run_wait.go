@@ -228,11 +228,13 @@ func (s *Server) runWaitCancel(ctx context.Context, member domain.MemberID, para
 }
 
 // readWaitText reads w, a condition of the session waiter, as reads does:
-// what waiter's agent chose or its reads found as waiter's own text, and
+// what waiter's agent chose, its target included, or its reads found as
+// waiter's own text, and
 // its detail as that of whoever wrote it.
 func (s *Server) readWaitText(ctx context.Context, reads *carry.Reads, waiter domain.RunID, w *protocol.WaitCondition) error {
 	if line := reads.Line(ctx, waiter); line != "" {
 		w.Spec, w.Summary, w.LastError, w.LastDeliveryError, w.Observed.Command = line, "", "", "", ""
+		w.Repo, w.Number, w.RunID, w.HeadSHA, w.Observed.HeadSHA = "", 0, "", "", ""
 		if w.Detail != "" {
 			w.Detail = line
 		}
