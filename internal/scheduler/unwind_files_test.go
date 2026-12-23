@@ -105,12 +105,12 @@ func TestUnwindRestoresFilesAndUndoes(t *testing.T) {
 	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, true, admitNow); err != nil {
 		t.Fatal(err)
 	}
-	e.wantFiles(t, "two")
+	e.wantFiles(t, "planned two")
 	e.git.refuse(func(string, string, bool) bool { return false })
 	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
-	e.wantFiles(t, "later")
+	e.wantFiles(t, "planned later")
 }
 
 // A conversation that can only go back further, past a reply the agent was
@@ -134,7 +134,7 @@ func TestUnwindRestoresTheFilesOfThePickedMessage(t *testing.T) {
 	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("third")), false, true, admitNow); err != nil {
 		t.Fatal(err)
 	}
-	e.wantFiles(t, "edited")
+	e.wantFiles(t, "planned edited")
 	waitItems(t, e.sched, run, "an unwind of both messages", func(items []acphost.Item) bool {
 		return slices.ContainsFunc(items, func(it acphost.Item) bool { return isUnwind(it) && it.Unwind.Messages == 2 })
 	})
@@ -179,21 +179,21 @@ func TestUnwindRefusesFilesBeforeItStopsTheAgent(t *testing.T) {
 func TestAFailedUnwindPutsFilesBack(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, err string
-		fail      func(e *testEnv, rt *acpRuntime)
+		name, err, files string
+		fail             func(e *testEnv, rt *acpRuntime)
 	}{
-		{"the files change as they are restored", "restore the files", func(e *testEnv, _ *acpRuntime) {
+		{"the files change as they are restored", "restore the files", "now", func(e *testEnv, _ *acpRuntime) {
 			e.git.refuse(func(_, _ string, check bool) bool { return !check })
 		}},
-		{"the answer of a restore is lost", "connection lost", func(e *testEnv, _ *acpRuntime) {
+		{"the answer of a restore is lost", "connection lost", "planned now", func(e *testEnv, _ *acpRuntime) {
 			e.git.answer(func(_, to string, check bool) error {
-				if !check && to == "two" {
+				if !check && to == "planned two" {
 					return errors.New("connection lost")
 				}
 				return nil
 			})
 		}},
-		{"the conversation does not open", "Session not found", func(_ *testEnv, rt *acpRuntime) {
+		{"the conversation does not open", "Session not found", "planned now", func(_ *testEnv, rt *acpRuntime) {
 			rt.fixture.LoseSessions = new(atomic.Bool)
 			var opens atomic.Int32
 			rt.fixture.OnRequest = func(method string, _ json.RawMessage) {
@@ -201,6 +201,18 @@ func TestAFailedUnwindPutsFilesBack(t *testing.T) {
 					rt.fixture.LoseSessions.Store(opens.Add(1) == 1)
 				}
 			}
+		}},
+		{"neither the conversation opens nor the files go back", "connection lost", "planned now", func(e *testEnv, rt *acpRuntime) {
+			rt.fixture.LoseSessions = new(atomic.Bool)
+			rt.fixture.OnRequest = func(_ string, params json.RawMessage) {
+				rt.fixture.LoseSessions.Store(strings.Contains(string(params), `"sessionId":"fork-`))
+			}
+			e.git.answer(func(_, to string, check bool) error {
+				if !check && to == "planned now" {
+					return errors.New("connection lost")
+				}
+				return nil
+			})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -212,7 +224,7 @@ func TestAFailedUnwindPutsFilesBack(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.err) {
 				t.Fatalf("unwind = %v, want %q", err, tc.err)
 			}
-			e.wantFiles(t, "now")
+			e.wantFiles(t, tc.files)
 			if got := e.sched.acp.session(run).SessionID(); got != original {
 				t.Fatalf("the session is on %q, want %s back", got, original)
 			}
@@ -239,7 +251,7 @@ func TestAnUnwindWhoseFilesAreStuckCanBeUndone(t *testing.T) {
 	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
-	e.wantFiles(t, "now")
+	e.wantFiles(t, "planned now")
 	if got := e.sched.acp.session(run).SessionID(); got != original {
 		t.Fatalf("the session is on %q, want %s back", got, original)
 	}

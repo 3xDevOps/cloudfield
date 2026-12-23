@@ -1441,7 +1441,7 @@ type RestoreTreeRequest struct {
 	// from and to are full ids of trees a Stage for evidence retained.
 	From          string `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
 	To            string `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
-	Check         bool   `protobuf:"varint,4,opt,name=check,proto3" json:"check,omitempty"`
+	Plan          bool   `protobuf:"varint,4,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1497,15 +1497,18 @@ func (x *RestoreTreeRequest) GetTo() string {
 	return ""
 }
 
-func (x *RestoreTreeRequest) GetCheck() bool {
+func (x *RestoreTreeRequest) GetPlan() bool {
 	if x != nil {
-		return x.Check
+		return x.Plan
 	}
 	return false
 }
 
 type RestoreTreeReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// before and after are full tree ids, and empty without plan.
+	Before        string `protobuf:"bytes,1,opt,name=before,proto3" json:"before,omitempty"`
+	After         string `protobuf:"bytes,2,opt,name=after,proto3" json:"after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1538,6 +1541,20 @@ func (x *RestoreTreeReply) ProtoReflect() protoreflect.Message {
 // Deprecated: Use RestoreTreeReply.ProtoReflect.Descriptor instead.
 func (*RestoreTreeReply) Descriptor() ([]byte, []int) {
 	return file_git_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *RestoreTreeReply) GetBefore() string {
+	if x != nil {
+		return x.Before
+	}
+	return ""
+}
+
+func (x *RestoreTreeReply) GetAfter() string {
+	if x != nil {
+		return x.After
+	}
+	return ""
 }
 
 type HeadRequest struct {
@@ -4518,13 +4535,15 @@ const file_git_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04head\x18\x02 \x01(\tR\x04head\x12\x12\n" +
 	"\x04tree\x18\x03 \x01(\tR\x04tree\"\x10\n" +
-	"\x0eApplyTreeReply\"`\n" +
+	"\x0eApplyTreeReply\"^\n" +
 	"\x12RestoreTreeRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +
-	"\x02to\x18\x03 \x01(\tR\x02to\x12\x14\n" +
-	"\x05check\x18\x04 \x01(\bR\x05check\"\x12\n" +
-	"\x10RestoreTreeReply\"\x1f\n" +
+	"\x02to\x18\x03 \x01(\tR\x02to\x12\x12\n" +
+	"\x04plan\x18\x04 \x01(\bR\x04plan\"@\n" +
+	"\x10RestoreTreeReply\x12\x16\n" +
+	"\x06before\x18\x01 \x01(\tR\x06before\x12\x14\n" +
+	"\x05after\x18\x02 \x01(\tR\x05after\"\x1f\n" +
 	"\vHeadRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"#\n" +
 	"\tHeadReply\x12\x16\n" +

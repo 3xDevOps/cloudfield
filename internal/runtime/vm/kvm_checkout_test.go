@@ -293,13 +293,16 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 	if changed, err = h.git.CheckoutTree(ctx, run); err != nil {
 		t.Fatal(err)
 	}
-	if err = h.git.RestoreFiles(ctx, run, changed, recorded, false); err != nil {
+	if changed, recorded, err = h.git.PlanRestore(ctx, run, changed, recorded); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.git.RestoreFiles(ctx, run, changed, recorded); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.sh(t, key, state); got != wasState {
 		t.Fatalf("the restored files are\n%s\nwant\n%s", got, wasState)
 	}
-	if err = h.git.RestoreFiles(ctx, run, recorded, changed, false); err != nil {
+	if err = h.git.RestoreFiles(ctx, run, recorded, changed); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.sh(t, key, state); got != changedState {

@@ -43,12 +43,12 @@ func TestTheServerRestoresFilesInAVM(t *testing.T) {
 	}
 	then, now := write("then\n"), write("now\n")
 
-	err := p.host.RestoreFiles(ctx, testRun, now, then, true)
-	if err != nil {
-		t.Fatal(err)
+	before, after, err := p.host.PlanRestore(ctx, testRun, now, then)
+	if err != nil || before != now || after != then {
+		t.Fatalf("plan = %q, %q, %v, want the two trees", before, after, err)
 	}
 	holds("now\n")
-	if err = p.host.RestoreFiles(ctx, testRun, now, then, false); err != nil {
+	if err = p.host.RestoreFiles(ctx, testRun, now, then); err != nil {
 		t.Fatal(err)
 	}
 	holds("then\n")
@@ -58,18 +58,18 @@ func TestTheServerRestoresFilesInAVM(t *testing.T) {
 
 	write("newer\n")
 	var refused *gitengine.RestoreRefused
-	if err = p.host.RestoreFiles(ctx, testRun, now, then, false); !errors.As(err, &refused) || !strings.HasPrefix(refused.Reason, `"README" is not as it was recorded`) {
+	if err = p.host.RestoreFiles(ctx, testRun, now, then); !errors.As(err, &refused) || !strings.HasPrefix(refused.Reason, `"README" is not as it was recorded`) {
 		t.Fatalf("restore over an edit = %v, want a refusal naming README", err)
 	}
 	holds("newer\n")
-	if err = p.host.RestoreFiles(ctx, testRun, now, strings.Repeat("1", 40), false); !errors.As(err, &refused) {
+	if err = p.host.RestoreFiles(ctx, testRun, now, strings.Repeat("1", 40)); !errors.As(err, &refused) {
 		t.Fatalf("restore of a lost tree = %v, want a refusal", err)
 	}
 	p.down.Store(true)
 	if _, err = p.host.CheckoutTree(ctx, testRun); !errors.Is(err, guest.ErrVMNotRunning) {
 		t.Fatalf("a tree of a stopped VM = %v, want ErrVMNotRunning", err)
 	}
-	if err = p.host.RestoreFiles(ctx, testRun, now, then, false); !errors.Is(err, guest.ErrVMNotRunning) {
+	if err = p.host.RestoreFiles(ctx, testRun, now, then); !errors.Is(err, guest.ErrVMNotRunning) {
 		t.Fatalf("restore in a stopped VM = %v, want ErrVMNotRunning", err)
 	}
 }
@@ -85,7 +85,7 @@ func TestAnOlderGuestRefusesARestore(t *testing.T) {
 	p := newGitPair(t, func(s *gitService) guestpb.GitServer { return guestBeforeRestore{s} })
 	tree := strings.Repeat("1", 40)
 	var refused *gitengine.RestoreRefused
-	if err := p.host.RestoreFiles(testContext(t), testRun, tree, tree, true); !errors.As(err, &refused) || refused.Reason != guest.ErrGuestRestoreOutdated.Error() {
+	if _, _, err := p.host.PlanRestore(testContext(t), testRun, tree, tree); !errors.As(err, &refused) || refused.Reason != guest.ErrGuestRestoreOutdated.Error() {
 		t.Fatalf("restore on an older guest = %v, want a refusal", err)
 	}
 }

@@ -125,7 +125,7 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		}
 		if undone.Files != nil {
 			moved = &filesBack{s: s, run: run, from: undone.Files.After, tree: undone.Files.Before}
-			if err = moved.check(ctx); err != nil {
+			if _, _, err = s.cfg.Git.PlanRestore(ctx, run, moved.from, moved.tree); err != nil {
 				return err
 			}
 		}
@@ -176,8 +176,8 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 	}
 	if moved.s != nil && !undo {
 		// What the agent ran may have written until it stopped.
-		if moved.from, err = s.cfg.Git.CheckoutTree(ctx, run); err != nil {
-			return errors.Join(fmt.Errorf("record the files: %w", err), s.openUnwound(ctx, entry))
+		if moved, err = moved.plan(ctx); err != nil {
+			return errors.Join(err, s.openUnwound(ctx, entry))
 		}
 		next.Files = &acphost.Files{Before: moved.from, After: moved.tree}
 	}
@@ -197,8 +197,12 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		stuck = moved.undo(ctx)
 	}
 	if stuck != nil && !undo {
-		// The unwind stays, so that an undo can bring the files back.
-		return errors.Join(err, stuck, s.openUnwound(ctx, entry))
+		// The unwind stays, so that an undo can bring the files back, if
+		// its conversation opens: an undo takes a running agent.
+		err = errors.Join(err, stuck)
+		if s.openUnwound(ctx, entry) == nil {
+			return err
+		}
 	}
 	if err != nil {
 		if back.Undo {

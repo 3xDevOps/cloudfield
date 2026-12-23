@@ -79,7 +79,9 @@ service Git {
   // from their from state to their to state in the checkout, whatever else
   // it holds. A path that is at to already is left alone, and one in any
   // other state refuses the whole call. HEAD, the refs and the index stay
-  // as they are. With check it writes nothing. A refusal changes nothing.
+  // as they are. A refusal changes nothing. With plan it writes nothing and
+  // answers the trees to restore with, and to undo it with: from and to, made
+  // alike in the files a restore leaves alone.
   rpc RestoreTree(RestoreTreeRequest) returns (RestoreTreeReply);
   // Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
   // Files view's calls on the checkout, as the server's engine answers them
@@ -325,10 +327,14 @@ message RestoreTreeRequest {
   // from and to are full ids of trees a Stage for evidence retained.
   string from = 2;
   string to = 3;
-  bool check = 4;
+  bool plan = 4;
 }
 
-message RestoreTreeReply {}
+message RestoreTreeReply {
+  // before and after are full tree ids, and empty without plan.
+  string before = 1;
+  string after = 2;
+}
 
 message HeadRequest {
   string key = 1;

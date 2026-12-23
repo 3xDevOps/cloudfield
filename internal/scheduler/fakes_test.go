@@ -1406,14 +1406,24 @@ func (g *fakeGit) CheckoutTree(context.Context, domain.RunID) (string, error) {
 	return g.tree, nil
 }
 
-func (g *fakeGit) RestoreFiles(_ context.Context, _ domain.RunID, from, to string, check bool) error {
+// PlanRestore marks the trees it returns as planned.
+func (g *fakeGit) PlanRestore(_ context.Context, _ domain.RunID, from, to string) (before, after string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.restoreErr != nil {
+		err = g.restoreErr(from, to, true)
+	}
+	return "planned " + from, "planned " + to, err
+}
+
+func (g *fakeGit) RestoreFiles(_ context.Context, _ domain.RunID, from, to string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var err error
 	if g.restoreErr != nil {
-		err = g.restoreErr(from, to, check)
+		err = g.restoreErr(from, to, false)
 	}
-	if !check && !errors.As(err, new(*gitengine.RestoreRefused)) {
+	if !errors.As(err, new(*gitengine.RestoreRefused)) {
 		g.tree = to
 	}
 	return err

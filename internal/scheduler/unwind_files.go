@@ -51,24 +51,27 @@ func (f *filesBack) to(ctx context.Context, log *acphost.Log, from int64) error 
 		return &gitengine.RestoreRefused{Reason: "there is no record of the files from this message"}
 	}
 	f.tree = tree
-	if f.from, err = f.s.cfg.Git.CheckoutTree(ctx, f.run); err != nil {
-		return fmt.Errorf("record the files: %w", err)
-	}
-	return f.check(ctx)
+	_, err = f.plan(ctx)
+	return err
 }
 
-func (f *filesBack) check(ctx context.Context) error {
-	if f.s == nil {
-		return nil
+// plan records the files as they are now, checks that they can go back to
+// f.tree and returns the restore that takes them there.
+func (f *filesBack) plan(ctx context.Context) (*filesBack, error) {
+	from, err := f.s.cfg.Git.CheckoutTree(ctx, f.run)
+	if err != nil {
+		return nil, fmt.Errorf("record the files: %w", err)
 	}
-	return f.s.cfg.Git.RestoreFiles(ctx, f.run, f.from, f.tree, true)
+	planned := *f
+	planned.from, planned.tree, err = f.s.cfg.Git.PlanRestore(ctx, f.run, from, f.tree)
+	return &planned, err
 }
 
 func (f *filesBack) restore(ctx context.Context) error {
 	if f.s == nil {
 		return nil
 	}
-	if err := f.s.cfg.Git.RestoreFiles(ctx, f.run, f.from, f.tree, false); err != nil {
+	if err := f.s.cfg.Git.RestoreFiles(ctx, f.run, f.from, f.tree); err != nil {
 		return fmt.Errorf("restore the files: %w", err)
 	}
 	return nil

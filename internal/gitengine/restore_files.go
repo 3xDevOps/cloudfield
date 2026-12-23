@@ -62,57 +62,75 @@ func (e *Engine) CheckoutTree(ctx context.Context, key domain.RunID) (string, er
 	return tree, nil
 }
 
+// PlanRestore checks that key's files, which CheckoutTree recorded as from,
+// can go back to its older tree to, and returns the trees to have
+// RestoreFiles do it with, and undo it. They are from and to, made alike in
+// what the restore leaves alone: a file it would remove that the ignore rules
+// of to cover, as it may have been there unrecorded, and one to brings that
+// the checkout has, unrecorded in from.
+func (e *Engine) PlanRestore(ctx context.Context, key domain.RunID, from, to string) (before, after string, err error) {
+	return e.restoreFiles(ctx, key, from, to, true)
+}
+
 // RestoreFiles brings the paths that differ between the trees from and to,
-// which CheckoutTree recorded, from their from state to their to state in
+// which PlanRestore returned, from their from state to their to state in
 // key's checkout. A path that is at to already is left alone, so a restore
 // that stopped halfway can run again, and one in any other state, or
-// anything else in RestoreRefused's words, refuses the whole restore.
-// check only checks. HEAD, the refs and the index stay as they are.
-func (e *Engine) RestoreFiles(ctx context.Context, key domain.RunID, from, to string, check bool) error {
+// anything else in RestoreRefused's words, refuses the whole restore. HEAD,
+// the refs and the index stay as they are.
+func (e *Engine) RestoreFiles(ctx context.Context, key domain.RunID, from, to string) error {
+	_, _, err := e.restoreFiles(ctx, key, from, to, false)
+	return err
+}
+
+func (e *Engine) restoreFiles(ctx context.Context, key domain.RunID, from, to string, plan bool) (before, after string, err error) {
 	if !validObjectID(from) || !validObjectID(to) {
-		return fmt.Errorf("%w: a restore names two trees by their full ids", ErrInvalidObjectID)
+		return "", "", fmt.Errorf("%w: a restore names two trees by their full ids", ErrInvalidObjectID)
 	}
 	checkout, err := e.existingCheckoutPath(key)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	meta, err := e.readRunMeta(key)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if meta.VM {
-		return e.vmRestoreFiles(ctx, key, from, to, check)
+		return e.vmRestoreFiles(ctx, key, from, to, plan)
 	}
 	lock := e.snapshotLock(key)
 	if err = lock.LockContext(ctx); err != nil {
-		return err
+		return "", "", err
 	}
 	defer lock.Unlock()
-	r, err := e.planRestore(ctx, key, checkout, from, to)
+	r, err := e.planRestore(ctx, key, checkout, from, to, plan)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	defer r.close()
-	if check {
-		return nil
+	if plan {
+		return r.before, r.after, nil
 	}
-	return r.write(ctx)
+	return "", "", r.write(ctx)
 }
 
-func (e *Engine) vmRestoreFiles(ctx context.Context, run domain.RunID, from, to string, check bool) error {
+func (e *Engine) vmRestoreFiles(ctx context.Context, run domain.RunID, from, to string, plan bool) (before, after string, err error) {
 	g, err := e.vmGit(ctx, run)
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	err = g.RestoreTree(ctx, string(run), from, to, check)
+	before, after, err = g.RestoreTree(ctx, string(run), from, to, plan)
 	if errors.Is(err, guest.ErrGuestRestoreOutdated) {
-		return &RestoreRefused{Reason: guest.ErrGuestRestoreOutdated.Error()}
+		return "", "", &RestoreRefused{Reason: guest.ErrGuestRestoreOutdated.Error()}
 	}
 	var failure *guest.GitError
 	if errors.As(err, &failure) && failure.Reason == guest.ReasonRestoreRefused {
-		return &RestoreRefused{Reason: failure.Message}
+		return "", "", &RestoreRefused{Reason: failure.Message}
 	}
-	return vmErr(err)
+	if err == nil && plan && (!validObjectID(before) || !validObjectID(after)) {
+		return "", "", fmt.Errorf("%w: session %s planned a restore from %q to %q, not two trees", ErrInvalidObjectID, run, before, after)
+	}
+	return before, after, vmErr(err)
 }
 
 // The modes git gives a path, and modeOther for what it cannot hold, such
@@ -145,10 +163,12 @@ type restoreChange struct {
 
 // restore is the changes a checkout still needs, over the checkout's root
 // and scratch, a folder with the changed paths of the to tree as files.
+// before and after are PlanRestore's trees.
 type restore struct {
-	root, files *os.Root
-	scratch     string
-	changes     []*restoreChange
+	root, files   *os.Root
+	scratch       string
+	changes       []*restoreChange
+	before, after string
 }
 
 func (r *restore) close() {
@@ -161,8 +181,9 @@ func (r *restore) close() {
 }
 
 // planRestore checks everything a restore refuses and reads the state of
-// each changed path. The caller holds key's snapshot lock.
-func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, from, to string) (_ *restore, err error) {
+// each changed path. With keep it is a plan for PlanRestore. The caller holds
+// key's snapshot lock.
+func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, from, to string, keep bool) (_ *restore, err error) {
 	if err = e.refuseOperationInProgress(checkout); err != nil {
 		return nil, err
 	}
@@ -193,7 +214,7 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 	if err != nil {
 		return nil, err
 	}
-	r := &restore{changes: changes}
+	r := &restore{before: from, after: to}
 	if r.scratch, err = e.scratchBeside(key, "restore"); err != nil {
 		return nil, err
 	}
@@ -202,21 +223,27 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 			r.close()
 		}
 	}()
-	if changes, err = e.keepIgnored(ctx, checkout, store, r.scratch, to, changes); err != nil {
-		return nil, err
+	if keep {
+		var kept []*restoreChange
+		if changes, kept, err = e.keepIgnored(ctx, checkout, store, r.scratch, to, changes); err != nil {
+			return nil, err
+		}
+		if r.after, err = e.treeWith(ctx, checkout, store, r.scratch, "after", to, kept, fromSide); err != nil {
+			return nil, err
+		}
 	}
 	if r.root, err = e.openCheckoutRoot(checkout); err != nil {
 		return nil, fmt.Errorf("gitengine: open checkout: %w", err)
 	}
-	old, err := e.writeRestoreSide(ctx, checkout, store, r.scratch, "from", changes, func(c *restoreChange) (string, string) { return c.fromMode, c.fromID })
+	old, err := e.writeRestoreSide(ctx, checkout, store, r.scratch, "from", changes, fromSide)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = old.Close() }()
-	if r.files, err = e.writeRestoreSide(ctx, checkout, store, r.scratch, "to", changes, func(c *restoreChange) (string, string) { return c.toMode, c.toID }); err != nil {
+	if r.files, err = e.writeRestoreSide(ctx, checkout, store, r.scratch, "to", changes, toSide); err != nil {
 		return nil, err
 	}
-	left := changes[:0]
+	var unrecorded []*restoreChange
 	for _, c := range changes {
 		if err = ctx.Err(); err != nil {
 			return nil, err
@@ -236,6 +263,9 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 		}
 		switch {
 		case now == c.want:
+			if c.fromMode == modeNone {
+				unrecorded = append(unrecorded, c)
+			}
 			continue
 		case now != c.was && c.was.mode == modeNone:
 			return nil, refuseRestore("%q is in the way of a file to restore", c.path)
@@ -243,10 +273,56 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 			return nil, refuseRestore("%q is not as it was recorded: it changed since, or git does not keep its line endings", c.path)
 		}
 		c.info, c.missing = info, missingFolders(r.root, c.path)
-		left = append(left, c)
+		r.changes = append(r.changes, c)
 	}
-	r.changes = left
+	if keep {
+		if r.before, err = e.treeWith(ctx, checkout, store, r.scratch, "before", from, unrecorded, toSide); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
+}
+
+func fromSide(c *restoreChange) (mode, id string) { return c.fromMode, c.fromID }
+func toSide(c *restoreChange) (mode, id string)   { return c.toMode, c.toID }
+
+// indexInfo lists the files of side of changes for git update-index.
+func indexInfo(changes []*restoreChange, side func(*restoreChange) (mode, id string)) []byte {
+	var entries []byte
+	for _, c := range changes {
+		if mode, id := side(c); mode != modeNone {
+			entries = append(entries, mode+" "+id+"\t"+c.path+"\x00"...)
+		}
+	}
+	return entries
+}
+
+// treeWith records tree with the files of side of changes added, over an
+// index in scratch called name.
+func (e *Engine) treeWith(ctx context.Context, checkout, store, scratch, name, tree string, changes []*restoreChange, side func(*restoreChange) (mode, id string)) (string, error) {
+	if len(changes) == 0 {
+		return tree, nil
+	}
+	call, err := e.worktreeGit(ctx, checkout, store, filepath.Join(scratch, name+".index"), filepath.Join(store, "objects"))
+	if err != nil {
+		return "", err
+	}
+	if _, _, err = e.runGitWith(ctx, call, nil, 0, "read-tree", tree); err != nil {
+		return "", err
+	}
+	if _, _, err = e.runGitWith(ctx, call, indexInfo(changes, side), 0, "update-index", "-z", "--index-info"); err != nil {
+		return "", err
+	}
+	out, _, err := e.runGitWith(ctx, call, nil, 256, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	made := strings.TrimSpace(out)
+	if !validObjectID(made) {
+		return "", fmt.Errorf("gitengine: git write-tree returned %q, not an object id", made)
+	}
+	_, err = e.retainSnapshot(ctx, store, made)
+	return made, err
 }
 
 // refuseOperationInProgress refuses a checkout in the middle of an operation
@@ -316,9 +392,9 @@ func (e *Engine) restoreChanges(ctx context.Context, checkout, store, from, to s
 	return changes, e.refuseRestoreSize(ctx, store, changes)
 }
 
-// keepIgnored is changes without the files to delete that the ignore rules of
-// the tree to leave out: one may have been there, unrecorded, when to was.
-func (e *Engine) keepIgnored(ctx context.Context, checkout, store, scratch, to string, changes []*restoreChange) ([]*restoreChange, error) {
+// keepIgnored splits off the changes that delete a file the ignore rules of
+// the tree to leave out: it may have been there, unrecorded, when to was.
+func (e *Engine) keepIgnored(ctx context.Context, checkout, store, scratch, to string, changes []*restoreChange) (left, kept []*restoreChange, err error) {
 	var removed strings.Builder
 	for _, c := range changes {
 		if c.toMode == modeNone {
@@ -327,47 +403,54 @@ func (e *Engine) keepIgnored(ctx context.Context, checkout, store, scratch, to s
 		}
 	}
 	if removed.Len() == 0 {
-		return changes, nil
+		return changes, nil, nil
 	}
 	dir := filepath.Join(scratch, "ignores")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("gitengine: restore scratch: %w", err)
+	if err = os.Mkdir(dir, 0o700); err != nil {
+		return nil, nil, fmt.Errorf("gitengine: restore scratch: %w", err)
 	}
 	call, err := e.worktreeGit(ctx, checkout, store, dir+".index", filepath.Join(store, "objects"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, _, err = e.runGitWith(ctx, call, nil, 0, "read-tree", to); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files, over, err := e.runGitWith(ctx, call, nil, maxRestoreListing, "ls-files", "-z", "--", ":(glob)**/.gitignore")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if over {
-		return nil, refuseRestore("the checkout has too many files to restore")
+		return nil, nil, refuseRestore("the checkout has too many files to restore")
 	}
 	if _, _, err = e.runGitWith(ctx, call, []byte(files), 0, "checkout-index", "-z", "--stdin", "--prefix="+dir+"/"); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The last --work-tree counts: the folder that holds only to's rules.
 	call.argv = append(call.argv, "--work-tree", dir)
 	ignored, over, err := e.runGitWith(ctx, call, []byte(removed.String()), maxRestoreListing, "check-ignore", "--no-index", "-z", "--stdin")
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return changes, nil
+		return changes, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if over {
-		return nil, refuseRestore("the checkout has too many files to restore")
+		return nil, nil, refuseRestore("the checkout has too many files to restore")
 	}
-	kept := map[string]bool{}
+	covered := map[string]bool{}
 	for name := range strings.SplitSeq(ignored, "\x00") {
-		kept[strings.TrimPrefix(name, "./")] = true
+		covered[strings.TrimPrefix(name, "./")] = true
 	}
-	return slices.DeleteFunc(changes, func(c *restoreChange) bool { return c.toMode == modeNone && kept[c.path] }), nil
+	for _, c := range changes {
+		if c.toMode == modeNone && covered[c.path] {
+			kept = append(kept, c)
+		} else {
+			left = append(left, c)
+		}
+	}
+	return left, kept, nil
 }
 
 // refuseFilteredPaths refuses a path a .gitattributes gives a filter, as
@@ -433,18 +516,13 @@ func (e *Engine) writeRestoreSide(ctx context.Context, checkout, store, scratch,
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("gitengine: restore scratch: %w", err)
 	}
-	var entries strings.Builder
-	for _, c := range changes {
-		if mode, id := side(c); mode != modeNone {
-			entries.WriteString(mode + " " + id + "\t" + c.path + "\x00")
-		}
-	}
-	if entries.Len() > 0 {
+	entries := indexInfo(changes, side)
+	if len(entries) > 0 {
 		call, err := e.worktreeGit(ctx, checkout, store, dir+".index", filepath.Join(store, "objects"))
 		if err != nil {
 			return nil, err
 		}
-		if _, _, err = e.runGitWith(ctx, call, []byte(entries.String()), 0, "update-index", "-z", "--index-info"); err != nil {
+		if _, _, err = e.runGitWith(ctx, call, entries, 0, "update-index", "-z", "--index-info"); err != nil {
 			return nil, err
 		}
 		if _, _, err = e.runGitWith(ctx, call, nil, 0, "checkout-index", "--all", "--prefix="+dir+"/"); err != nil {

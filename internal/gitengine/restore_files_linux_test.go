@@ -189,11 +189,21 @@ func (s *restoring) holds(what string, want map[string]string) {
 	s.t.FailNow()
 }
 
-func (s *restoring) restore(from, to string, check bool) {
+func (s *restoring) restore(from, to string) {
 	s.t.Helper()
-	if err := s.e.RestoreFiles(s.t.Context(), restoreRun, from, to, check); err != nil {
+	if err := s.e.RestoreFiles(s.t.Context(), restoreRun, from, to); err != nil {
 		s.t.Fatal(err)
 	}
+}
+
+// planned is what a restore of s.to takes, from the files as they are.
+func (s *restoring) planned() (from, to string) {
+	s.t.Helper()
+	from, to, err := s.e.PlanRestore(s.t.Context(), restoreRun, s.stage(), s.to)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return from, to
 }
 
 func refusedRestore(t *testing.T, err error, reason string) {
@@ -232,15 +242,17 @@ func TestRestoreFilesTakesFilesBackAndForth(t *testing.T) {
 			repo := s.repo()
 			_ = os.Remove(marker)
 
-			s.restore(from, s.to, true)
-			s.holds("after a check", now)
-			s.restore(from, s.to, false)
+			if before, after := s.planned(); before != from || after != s.to {
+				t.Errorf("the plan is %s to %s, want the recorded %s to %s", before, after, from, s.to)
+			}
+			s.holds("after a plan", now)
+			s.restore(from, s.to)
 			s.holds("restored", then)
-			s.restore(from, s.to, false)
+			s.restore(from, s.to)
 			s.holds("restored again", then)
 			s.put("keep.txt", "edited since\n")
 			then["/keep.txt"], now["/keep.txt"] = filesUnder(t, s.checkout)["/keep.txt"], filesUnder(t, s.checkout)["/keep.txt"]
-			s.restore(s.to, from, false)
+			s.restore(s.to, from)
 			s.holds("undone", now)
 			if _, err := os.Lstat(marker); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("a program of the session's ran: %v", err)
@@ -270,16 +282,17 @@ func TestRestoreFilesTakesChangedIgnoreRulesBackAndForth(t *testing.T) {
 			s := newRestoring(t)
 			then := filesUnder(t, s.checkout)
 			work(s)
-			now, from := filesUnder(t, s.checkout), s.stage()
+			now := filesUnder(t, s.checkout)
+			from, to := s.planned()
 			// What the new rules ignore was never recorded, and stays.
 			for _, kept := range []string{"/app", "/app/dist", "/app/dist/out.js"} {
 				if content, ok := now[kept]; ok {
 					then[kept] = content
 				}
 			}
-			s.restore(from, s.to, false)
+			s.restore(from, to)
 			s.holds("restored", then)
-			s.restore(s.to, from, false)
+			s.restore(to, from)
 			s.holds("undone", now)
 		})
 	}
@@ -310,18 +323,49 @@ func TestRestoreFilesKeepsWhatWasIgnored(t *testing.T) {
 			s := newRestoring(t)
 			c.work(s)
 			s.put("new.txt", "new\n")
-			from, changed := s.stage(), filesUnder(t, s.checkout)
-			if err := s.e.RestoreFiles(t.Context(), restoreRun, from, s.to, false); err != nil {
-				t.Fatal(err)
-			}
+			changed := filesUnder(t, s.checkout)
+			from, to := s.planned()
+			s.restore(from, to)
 			now := filesUnder(t, s.checkout)
 			if _, there := now["/new.txt"]; there || now[c.kept] != changed[c.kept] || now[c.kept] == "" {
 				t.Fatalf("after the restore %s is %q and new.txt %q", c.kept, now[c.kept], now["/new.txt"])
 			}
-			if err := s.e.RestoreFiles(t.Context(), restoreRun, s.to, from, false); err != nil {
-				t.Fatal(err)
-			}
+			// A build may write it again before the undo.
+			s.put(c.kept, "again\n")
+			changed[c.kept] = filesUnder(t, s.checkout)[c.kept]
+			s.restore(to, from)
 			s.holds("undone", changed)
+		})
+	}
+}
+
+// An undo removes what the restore brought and nothing else, whatever the
+// ignore rules say of it.
+func TestUndoneRestoreLeavesWhatItDidNotBring(t *testing.T) {
+	for name, work := range map[string]func(s *restoring){
+		"an ignored file the agent deleted": func(s *restoring) { s.remove("build") },
+		"a file the agent deleted and had git ignore": func(s *restoring) {
+			s.remove("gone.txt")
+			s.put(".gitignore", "build/\ngone.txt\n")
+		},
+		"a file the agent had git forget": func(s *restoring) {
+			s.git("rm", "-q", "--cached", "gone.txt")
+			s.put(".gitignore", "build/\ngone.txt\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newRestoring(t)
+			s.git("add", "-f", "build/out")
+			s.git("commit", "-q", "-m", "out")
+			s.to = s.stage()
+			then := filesUnder(t, s.checkout)
+			work(s)
+			now := filesUnder(t, s.checkout)
+			from, to := s.planned()
+			s.restore(from, to)
+			s.holds("restored", then)
+			s.restore(to, from)
+			s.holds("undone", now)
 		})
 	}
 }
@@ -349,10 +393,10 @@ func TestRestoreFilesFinishesAHalfWrittenRestore(t *testing.T) {
 		s.remove("new")
 		s.link("keep.txt", "link")
 		if undo {
-			s.restore(s.to, from, false)
+			s.restore(s.to, from)
 			s.holds("undone", now)
 		} else {
-			s.restore(from, s.to, false)
+			s.restore(from, s.to)
 			s.holds("finished", then)
 		}
 	}
@@ -441,7 +485,7 @@ func TestRestoreFilesRefusals(t *testing.T) {
 				c.late(s)
 			}
 			before, repo := filesUnder(t, s.checkout), s.repo()
-			refusedRestore(t, s.e.RestoreFiles(t.Context(), restoreRun, from, s.to, false), c.reason)
+			refusedRestore(t, s.e.RestoreFiles(t.Context(), restoreRun, from, s.to), c.reason)
 			s.holds("refused", before)
 			if s.repo() != repo {
 				t.Error("HEAD, a ref or the index changed")
@@ -455,9 +499,9 @@ func TestRestoreFilesRefusals(t *testing.T) {
 
 func TestRestoreFilesRefusesALostTreeAndTooMuchContent(t *testing.T) {
 	s := newRestoring(t)
-	err := s.e.RestoreFiles(t.Context(), restoreRun, s.to, strings.Repeat("1", 40), false)
+	err := s.e.RestoreFiles(t.Context(), restoreRun, s.to, strings.Repeat("1", 40))
 	refusedRestore(t, err, "is gone")
-	if err = s.e.RestoreFiles(t.Context(), restoreRun, s.to, "", false); !errors.Is(err, ErrInvalidObjectID) {
+	if err = s.e.RestoreFiles(t.Context(), restoreRun, s.to, ""); !errors.Is(err, ErrInvalidObjectID) {
 		t.Fatalf("no tree = %v, want ErrInvalidObjectID", err)
 	}
 	s.put("big.bin", "")
@@ -469,14 +513,14 @@ func TestRestoreFilesRefusesALostTreeAndTooMuchContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refusedRestore(t, s.e.RestoreFiles(t.Context(), restoreRun, from, s.to, false), `over 64 MiB together, with "big.bin"`)
+	refusedRestore(t, s.e.RestoreFiles(t.Context(), restoreRun, from, s.to), `over 64 MiB together, with "big.bin"`)
 }
 
 // plan is a restore whose checks passed, for a test to change the checkout
 // before it writes.
 func (s *restoring) plan(from string) *restore {
 	s.t.Helper()
-	r, err := s.e.planRestore(s.t.Context(), restoreRun, s.checkout, from, s.to)
+	r, err := s.e.planRestore(s.t.Context(), restoreRun, s.checkout, from, s.to, false)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -528,7 +572,7 @@ func TestRestoreFilesWritesNothingThroughALinkedFolder(t *testing.T) {
 		if planned {
 			refusedRestore(t, r.write(t.Context()), "sub/deep/only.txt")
 		} else {
-			refusedRestore(t, s.e.RestoreFiles(t.Context(), restoreRun, from, s.to, false), "sub/deep/only.txt")
+			refusedRestore(t, s.e.RestoreFiles(t.Context(), restoreRun, from, s.to), "sub/deep/only.txt")
 		}
 		s.holds("refused", before)
 		if !maps.Equal(filesUnder(t, outside), there) {
@@ -550,7 +594,7 @@ func TestRestoreFilesKeepsOwnersAndPermissions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.restore(from, s.to, false)
+	s.restore(from, s.to)
 	for name, mode := range map[string]fs.FileMode{
 		"edit.txt": 0o600, "run.sh": 0o644, "gone.txt": 0o644, "link": fs.ModeSymlink | 0o777,
 		"sub": fs.ModeDir | 0o755, "sub/deep/only.txt": 0o644,

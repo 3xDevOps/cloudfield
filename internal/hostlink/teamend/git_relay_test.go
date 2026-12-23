@@ -109,10 +109,10 @@ func (g *relayGuest) RestoreTree(_ context.Context, req *guestpb.RestoreTreeRequ
 	if err := g.took(req.GetKey(), "restore"); err != nil {
 		return nil, err
 	}
-	if !req.GetCheck() {
+	if !req.GetPlan() {
 		return nil, guest.GitStatus(&guest.GitError{Reason: guest.ReasonRestoreRefused, Message: "no room in /git/" + relayKey})
 	}
-	return &guestpb.RestoreTreeReply{}, nil
+	return &guestpb.RestoreTreeReply{Before: req.GetFrom(), After: req.GetTo()}, nil
 }
 
 func (g *relayGuest) Tree(_ context.Context, req *guestpb.TreeRequest) (*guestpb.TreeReply, error) {
@@ -382,11 +382,11 @@ func TestRelayCarriesASessionsCalls(t *testing.T) {
 	if err != nil || staged.Tree != "tree-0" || staged.IndexError != "read /git/"+relayRun+"/index: conflicts" {
 		t.Fatalf("stage = %+v, %v", staged, err)
 	}
-	if err = git.RestoreTree(ctx, relayRun, "tree-1", "tree-0", true); err != nil {
-		t.Fatal(err)
+	if before, after, planErr := git.RestoreTree(ctx, relayRun, "tree-1", "tree-0", true); planErr != nil || before != "tree-1" || after != "tree-0" {
+		t.Fatalf("plan = %q, %q, %v", before, after, planErr)
 	}
 	var refused *guest.GitError
-	if err = git.RestoreTree(ctx, relayRun, "tree-1", "tree-0", false); !errors.As(err, &refused) || refused.Reason != guest.ReasonRestoreRefused || refused.Message != "no room in /git/"+relayRun {
+	if _, _, err = git.RestoreTree(ctx, relayRun, "tree-1", "tree-0", false); !errors.As(err, &refused) || refused.Reason != guest.ReasonRestoreRefused || refused.Message != "no room in /git/"+relayRun {
 		t.Fatalf("restore = %v, want the guest's refusal in the session's ID", err)
 	}
 	// A name of the checkout's own is content, whatever it holds.

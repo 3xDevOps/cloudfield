@@ -130,7 +130,9 @@ type GitClient interface {
 	// from their from state to their to state in the checkout, whatever else
 	// it holds. A path that is at to already is left alone, and one in any
 	// other state refuses the whole call. HEAD, the refs and the index stay
-	// as they are. With check it writes nothing. A refusal changes nothing.
+	// as they are. A refusal changes nothing. With plan it writes nothing and
+	// answers the trees to restore with, and to undo it with: from and to, made
+	// alike in the files a restore leaves alone.
 	RestoreTree(ctx context.Context, in *RestoreTreeRequest, opts ...grpc.CallOption) (*RestoreTreeReply, error)
 	// Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
 	// Files view's calls on the checkout, as the server's engine answers them
@@ -647,7 +649,9 @@ type GitServer interface {
 	// from their from state to their to state in the checkout, whatever else
 	// it holds. A path that is at to already is left alone, and one in any
 	// other state refuses the whole call. HEAD, the refs and the index stay
-	// as they are. With check it writes nothing. A refusal changes nothing.
+	// as they are. A refusal changes nothing. With plan it writes nothing and
+	// answers the trees to restore with, and to undo it with: from and to, made
+	// alike in the files a restore leaves alone.
 	RestoreTree(context.Context, *RestoreTreeRequest) (*RestoreTreeReply, error)
 	// Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
 	// Files view's calls on the checkout, as the server's engine answers them
