@@ -208,7 +208,8 @@ func TestARemovalThatComesBeforeTheCreateLeavesNothingToMake(t *testing.T) {
 func TestARemovalLeavesEveryVMThatIsNoSignInOfItsController(t *testing.T) {
 	h := newLot(t, true)
 	ctx, _ := h.on(teamA, firstOfA)
-	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+	session := h.stated(teamA, firstOfA, func(s *placementv1.Statement) { s.CreateID = "create0000000002" })
+	if reply := h.create(ctx, session, createCall("op-session", 2)); reply.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("a session's create = %v", reply)
 	}
 	if reply, err := h.service.Call(ctx, signInCall("run-1", "op-1", "destroy", 4)); err != nil || reply.GetStatus() != hostcall.StatusRefused {
