@@ -718,6 +718,9 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 	if st.Mode != "" {
 		_, _ = fmt.Fprintf(w, ", %s", machineMode(domain.HostMode(st.Mode)))
 	}
+	if st.Mode == string(domain.HostOff) {
+		_, _ = fmt.Fprint(w, ": no new session starts here")
+	}
 	_, _ = fmt.Fprintln(w)
 	linked := st.State == hostlink.StateConnected && now.Sub(st.UpdatedAt) <= 3*hostproto.ReportInterval
 	report := func(w io.Writer, dataDir string) error { return ownStatus(w, dataDir, linked) }

@@ -192,6 +192,7 @@ func TestHostStatus(t *testing.T) {
 	}{
 		{"no status yet", nil, false, "link: host serve has not run yet"},
 		{"connected", &hostlink.Status{State: hostlink.StateConnected, Since: now, UpdatedAt: now, RoundTripMillis: 1.5, Mode: "joined", PrimaryRelease: "v1.0.0"}, true, "round trip 1.5 ms"},
+		{"turned off", &hostlink.Status{State: hostlink.StateConnected, Since: now, UpdatedAt: now, Mode: "off"}, true, "host-1, off: no new session starts here"},
 		{"refused", &hostlink.Status{State: hostlink.StateRefused, Since: now, UpdatedAt: now, Error: "this machine is not a host of this server"}, false, "link: refused since"},
 		{"stale", &hostlink.Status{State: hostlink.StateConnected, Since: now, UpdatedAt: now.Add(-time.Minute)}, false, "host serve is not running"},
 	} {
