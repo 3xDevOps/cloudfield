@@ -36,7 +36,8 @@ it('asks once for a check it misses, and never while the page is hidden', async 
 it('reads again only the sessions whose check time the server says nothing newer about', async () => {
   const runs = [
     run({ id: 'old', state: 'answered', wait_conditions: [wait()] }),
-    run({ id: 'reported', state: 'waiting-ci', wait: { kind: 'condition', detail: 'x' }, wait_conditions: [wait()] }),
+    run({ id: 'reported', state: 'waiting-ci', wait: { kind: 'condition', detail: 'x', verified_at: ago(4) }, wait_conditions: [wait()] }),
+    run({ id: 'pinned', state: 'waiting-ci', wait: { kind: 'condition', detail: 'x', verified_at: ago(60) }, wait_conditions: [wait(), wait({ id: 'wat-2', kind: 'time' })] }),
     run({ id: 'current', state: 'answered', wait_conditions: [wait({ next_check_at: ago(-1) })] }),
     run({ id: 'timer', state: 'answered', wait_conditions: [wait({ kind: 'time' })] }),
     run({ id: 'fired', state: 'answered', wait_conditions: [wait({ state: 'resolved' })] }),
@@ -48,9 +49,9 @@ it('reads again only the sessions whose check time the server says nothing newer
   const client = fakeApi({ runGet })
   const { unmount } = renderHook(() => useFreshWaits(undefined, client))
   await waitFor(() => expect(useStore.getState().runs.old?.wait_conditions?.[0]?.last_checked_at).toBe(fresh))
-  expect(new Set(runGet.mock.calls.flat())).toEqual(new Set(['old']))
+  expect(new Set(runGet.mock.calls.flat())).toEqual(new Set(['old', 'pinned']))
   unmount()
 
   renderHook(() => useFreshWaits('reported', client))
-  await waitFor(() => expect(new Set(runGet.mock.calls.flat())).toEqual(new Set(['old', 'reported'])))
+  await waitFor(() => expect(new Set(runGet.mock.calls.flat())).toEqual(new Set(['old', 'pinned', 'reported'])))
 })

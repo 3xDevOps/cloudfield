@@ -2742,7 +2742,7 @@ the server's *detail*, which names only the kind.
 
 The server publishes no event for a check that changed nothing. The check time shown
 is the newer of the condition's `last_checked_at` and `wait.verified_at`, which
-`run.status` moves. `useFreshWaits` (`web/src/store/fresh-waits.ts`) rereads the
+`run.status` moves; a wait that also names a time keeps that at its start. `useFreshWaits` (`web/src/store/fresh-waits.ts`) rereads the
 sessions no such event reaches in one `run.list` by id, once for each
 `next_check_at` that has passed by half a minute while the copy is over 2 minutes
 old, and never while the page is hidden.

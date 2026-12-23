@@ -9,18 +9,22 @@ import { isTerminal, type RunRecord } from '@/store/runs'
 
 const settle = 30_000
 
-/** The check of `run`'s that this copy misses: the server made it and published nothing, since what it found did not change. */
-function missedCheck(run: RunRecord | undefined, now: number): string | undefined {
+/**
+ * The check of `run`'s that this copy misses: the server made it and published nothing, since what it found did not change.
+ * `told` counts the server's word on its oldest read, which it leaves at the start of a wait that names a time too.
+ */
+function missedCheck(run: RunRecord | undefined, now: number, told: boolean): string | undefined {
   if (!run || isTerminal(run.status)) return undefined
+  const verified = told && run.wait?.verified_at ? Date.parse(run.wait.verified_at) : 0
   return pendingWaits(run)
-    .filter((w) => w.kind !== 'time' && w.next_check_at !== undefined && now - Date.parse(w.next_check_at) > settle &&
+    .filter((w) => w.kind !== 'time' && w.next_check_at !== undefined && now - Date.parse(w.next_check_at) > settle && verified < Date.parse(w.next_check_at) &&
       now - Date.parse(w.last_checked_at ?? w.created_at) > 4 * settle)
     .map((w) => w.next_check_at!).sort().at(-1)
 }
 
 /**
  * Reads the sessions whose wait conditions show an old check time again, once for each check they miss and never while
- * the page is hidden. Without `runID` it leaves out a session whose reported wait the server keeps current with status events.
+ * the page is hidden: `runID` alone, for its own page, else every session whose status events did not tell of the check.
  */
 export function useFreshWaits(runID?: string, client: Api = api) {
   const tick = useClock()
@@ -36,8 +40,8 @@ export function useFreshWaits(runID?: string, client: Api = api) {
     const now = Date.now() + serverOffset(useStore)
     const { runs } = useStore.getState()
     const { asked, signal } = reads.current
-    const old = (runID ? [runID] : Object.keys(runs).filter((id) => !runs[id].wait)).filter((id) => {
-      const missed = missedCheck(runs[id], now)
+    const old = (runID ? [runID] : Object.keys(runs)).filter((id) => {
+      const missed = missedCheck(runs[id], now, runID === undefined)
       if (missed === undefined || asked.get(id) === missed) return false
       asked.set(id, missed)
       return true
