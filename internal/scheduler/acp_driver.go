@@ -1888,9 +1888,9 @@ func taskBlocks(task, instructions string, packed bool) []acp.ContentBlock {
 	return []acp.ContentBlock{acp.TextBlock(task), instructionsBlock(instructions)}
 }
 
-// instructionsBlock carries run instructions, a conversation's brief or a
-// prompt's note, held for a later prompt to the agent, opening with a blank line after
-// the prompt's text; the transcript does not record it.
+// instructionsBlock carries run instructions or a conversation's brief held
+// for a later prompt to the agent, or a prompt's note. It opens with a blank
+// line after the prompt's text; the transcript does not record it.
 func instructionsBlock(instructions string) acp.ContentBlock {
 	return acphost.RecordAs(acp.TextBlock("\n\n"+instructions), "")
 }
