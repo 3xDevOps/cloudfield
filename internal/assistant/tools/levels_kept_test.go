@@ -468,9 +468,11 @@ var outsidePaths = func() map[string][]string {
 			wait_conditions[].ended_cause wait_conditions[].expires_at wait_conditions[].head_sha wait_conditions[].id
 			wait_conditions[].kind wait_conditions[].last_checked_at wait_conditions[].last_delivery_error
 			wait_conditions[].last_error wait_conditions[].last_error_at wait_conditions[].next_check_at
-			wait_conditions[].observed.conflict_since wait_conditions[].observed.head_sha
+			wait_conditions[].observed.command wait_conditions[].observed.conflict_since
+			wait_conditions[].observed.exit_code wait_conditions[].observed.head_sha
 			wait_conditions[].observed.merged_at wait_conditions[].observed.pr_state
-			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.ready_since
+			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.queue_head_sha
+			wait_conditions[].observed.ready_since wait_conditions[].observed.started_at
 			wait_conditions[].observed.run_status wait_conditions[].outcome wait_conditions[].repo
 			wait_conditions[].resolved_at wait_conditions[].run_id wait_conditions[].source_checked_at
 			wait_conditions[].spec wait_conditions[].state wait_conditions[].summary wake_error warning`
