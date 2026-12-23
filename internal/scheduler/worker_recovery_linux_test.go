@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -48,7 +47,10 @@ type linkedRuntime struct {
 	asks               []bool
 	inspected, asked   int
 	destroyed          []runtime.ID
-	gone, down         bool
+	// sandbox is the session's, and swept the container that the sweep of
+	// its member's saved images removes at each start, which holds nothing.
+	sandbox, swept runtime.ID
+	gone, down     bool
 }
 
 var errLinkDown = errors.New("the worker's link is down")
@@ -99,10 +101,9 @@ func (r *linkedRuntime) RecoverExec(ctx context.Context, identity runtime.ExecId
 	return r.acpRuntime.RecoverExec(ctx, identity)
 }
 
-// Destroy notes each sandbox it is asked to end. The sweep of saved images
-// removes the container a check of one may have left, which is none.
+// Destroy notes each container it is asked to end but swept.
 func (r *linkedRuntime) Destroy(ctx context.Context, id runtime.ID) error {
-	if !strings.HasPrefix(string(id), string(runtime.ExportContainer(""))) {
+	if id != r.swept {
 		r.calls.Lock()
 		r.destroyed = append(r.destroyed, id)
 		r.calls.Unlock()
@@ -110,13 +111,18 @@ func (r *linkedRuntime) Destroy(ctx context.Context, id runtime.ID) error {
 	return r.acpRuntime.Destroy(ctx, id)
 }
 
-// keptSandboxes fails t when a sandbox was destroyed.
-func (r *linkedRuntime) keptSandboxes(t *testing.T) {
+// keptSandbox fails t unless the session's sandbox still runs and nothing
+// else was destroyed.
+func (r *linkedRuntime) keptSandbox(t *testing.T) {
 	t.Helper()
+	info, err := r.acpRuntime.Inspect(t.Context(), r.sandbox)
+	if r.sandbox == "" || err != nil || info.Exited {
+		t.Errorf("the session's sandbox %q is %+v, %v; want it running", r.sandbox, info, err)
+	}
 	r.calls.Lock()
 	defer r.calls.Unlock()
 	if len(r.destroyed) != 0 {
-		t.Errorf("sandboxes were destroyed: %q", r.destroyed)
+		t.Errorf("destroyed %q; the session's sandbox is %q", r.destroyed, r.sandbox)
 	}
 }
 
@@ -167,11 +173,12 @@ func restartTaskOnWorkers(t *testing.T, link *linkedRuntime, workers *recovering
 	cfg.Runtime, cfg.WorkerSessions, cfg.workerRetry = link, workers, 5*time.Millisecond
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	sc, err := e.sched.readSidecar(launched.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.sandbox, link.swept = runtime.ID(sc.ContainerID), runtime.ExportContainer(pendingImageRepo(e.member.ID))
 	if change != nil {
-		sc, readErr := e.sched.readSidecar(launched.ID)
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
 		change(&cfg, &sc)
 		if err = e.sched.writeSidecar(sc); err != nil {
 			t.Fatal(err)
@@ -203,7 +210,7 @@ func TestARestartTakesUpASessionOnceItsWorkerAnswers(t *testing.T) {
 	if n := len(link.all()); n != agents {
 		t.Errorf("%d agents run, want the %d the last server left", n, agents)
 	}
-	link.keptSandboxes(t)
+	link.keptSandbox(t)
 	row, err := s.cfg.Store.GetRun(t.Context(), run)
 	if err != nil || row.Status.Terminal() {
 		t.Errorf("the session is %+v, %v; want it open", row, err)
@@ -279,7 +286,7 @@ func TestACutConnectionKeepsTheAgentOnItsWorker(t *testing.T) {
 	if all := link.all(); len(all) != agents || all[agents-1].exited() {
 		t.Errorf("%d agents were started, want %d, and the first still running", len(all), agents)
 	}
-	link.keptSandboxes(t)
+	link.keptSandbox(t)
 }
 
 // inFlight reports whether run's conversation is open with a turn running.
@@ -453,7 +460,7 @@ func TestASleepingSessionOnAWorkerIsTakenUpPaused(t *testing.T) {
 			if n := link.count(&link.resumes); n != 0 {
 				t.Errorf("the sandbox was woken %d times", n)
 			}
-			link.keptSandboxes(t)
+			link.keptSandbox(t)
 			if n := len(link.all()); n != agents {
 				t.Errorf("%d agents run, want %d", n, agents)
 			}
@@ -478,7 +485,7 @@ func TestAMissingWorkerSandboxIsKeptAndTheTriesEndWithTheServer(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the server did not stop while a worker was awaited")
 	}
-	link.keptSandboxes(t)
+	link.keptSandbox(t)
 	if n := len(link.all()); n != agents {
 		t.Errorf("%d agents were started, want %d", n, agents)
 	}
