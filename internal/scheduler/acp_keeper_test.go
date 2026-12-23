@@ -500,10 +500,6 @@ func TestEnhancedRunHasItsKeeperProtectOnlyAnAgentWithACommandPrefix(t *testing.
 	}
 }
 
-type vmACPRuntime struct{ *acpRuntime }
-
-func (vmACPRuntime) SessionVMs() {}
-
 func TestEnhancedCodexInAVMPreparesItsDatabasesFirst(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t, func(cfg *Config) {
