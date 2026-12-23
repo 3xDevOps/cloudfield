@@ -45,7 +45,7 @@ func TestGeminiCopy(t *testing.T) {
 				filepath.Join(home, ".gemini", "projects.json"):  string(projects),
 				filepath.Join(chats, "session-1-0b2f6b8e.jsonl"): tc.journal,
 			} {
-				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				if err = os.WriteFile(path, []byte(text), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
