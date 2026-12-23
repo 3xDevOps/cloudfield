@@ -53,7 +53,18 @@ func (s *Scheduler) recoverOnWorkers(active []*domain.Run) {
 	for _, r := range active {
 		if elsewhere(r) && !r.Spare {
 			w := &workerRecovery{s: s, run: r.ID}
-			s.goMove(func() { w.retry(s.superCtx, placements, slots) })
+			s.mu.Lock()
+			if s.workerRecovering == nil {
+				s.workerRecovering = make(map[domain.RunID]bool)
+			}
+			s.workerRecovering[r.ID] = true
+			s.mu.Unlock()
+			s.goMove(func() {
+				w.retry(s.superCtx, placements, slots)
+				s.mu.Lock()
+				delete(s.workerRecovering, w.run)
+				s.mu.Unlock()
+			})
 		}
 	}
 }
@@ -181,6 +192,13 @@ func (w *workerRecovery) try(ctx context.Context, placements WorkerPlacements) e
 	s.mu.Unlock()
 	if !taken {
 		return errors.New("its sandbox was not attached to")
+	}
+	// The server's initial terminal recovery may have run before this
+	// session had an owner.
+	termCtx, cancel := context.WithTimeout(ctx, recoveryStepTimeout)
+	defer cancel()
+	if err := s.RecoverDevelopmentTerminals(termCtx, r.ID); err != nil {
+		slog.Warn("scheduler: recovery: session terminals unavailable", "run", r.ID, "error", err)
 	}
 	return nil
 }

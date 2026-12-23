@@ -385,6 +385,23 @@ func TestAVMItsMachineNoLongerListsIsNotFound(t *testing.T) {
 	}
 }
 
+func TestBackgroundCompletionSignalsTheMainProcessOnItsWorker(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGUSR1, syscall.SIGUSR2} {
+		t.Run(sig.String(), func(t *testing.T) {
+			h := newHarness(t)
+			r, id := bootedRemoteRun(t, h, newFakeHosts("run-a"))
+			main := newFakeProc(guest.ProcessSpec{ID: guest.MainID}, "", 0, false)
+			h.guest("run-a").procs[guest.MainID] = main
+			if err := r.Signal(t.Context(), id, sig); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(main.signals, []syscall.Signal{sig}) {
+				t.Errorf("Main received %v, want %v", main.signals, sig)
+			}
+		})
+	}
+}
+
 func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")

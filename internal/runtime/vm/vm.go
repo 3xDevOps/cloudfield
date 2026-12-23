@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
@@ -387,7 +388,21 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 
 func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
 	if v, ok := r.onHost(id); ok {
-		return v.notHere("signal")
+		// A Background turn tells its supervisor whether it succeeded.
+		if sig != syscall.SIGUSR1 && sig != syscall.SIGUSR2 {
+			return v.notHere("signal")
+		}
+		if _, err := r.remote.running(ctx, v, "signal"); err != nil {
+			return err
+		}
+		h, err := r.remote.helperOf(v)
+		if err != nil {
+			return err
+		}
+		if err := h.Process(guest.MainID).Signal(ctx, sig); err != nil {
+			return fmt.Errorf("vm runtime: signal the main process of VM %s on machine %s: %w", v.run, v.host, err)
+		}
+		return nil
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.signal(ctx, key, sig)
