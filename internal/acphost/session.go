@@ -141,6 +141,12 @@ type Config struct {
 	// args belong to it.
 	AgentCommand string
 
+	// Lost is asked once when the connection ends or stops taking input
+	// without Close or Detach, before that end is recorded. True says the
+	// agent may still run out of reach: the end is as silent as after
+	// Detach, and the session that adopts the agent goes on with its turn.
+	Lost func() bool
+
 	// OnFirstProgress reports the first live agent work in this connection.
 	OnFirstProgress func(time.Time)
 	OnState         func(TurnState)
@@ -342,10 +348,13 @@ type Session struct {
 	// a detached connection ended and what it delivered is recorded, and
 	// stops every item and callback after.
 	detached, silent bool
-	state            State
-	actAt            time.Time
-	actNext          *[2]string
-	actTimer         *time.Timer
+	// lost is set when Config.Lost said so, which lostOnce asks.
+	lost     bool
+	lostOnce sync.Once
+	state    State
+	actAt    time.Time
+	actNext  *[2]string
+	actTimer *time.Timer
 	// prompted is the latest prompt's text as the agent got it, with
 	// whitespace collapsed; message is that prompt as the member wrote it.
 	prompted string
@@ -561,7 +570,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		s.mu.Lock()
 		s.inputsLocked()
 		reason := ""
-		if Interrupted(log) {
+		if last.Kind != KindUnwind && Interrupted(log) {
 			reason = "interrupted"
 		}
 		s.stateLocked(TurnState{Reason: reason})
@@ -1201,6 +1210,9 @@ func (s *Session) requestOpened(r Request) {
 }
 
 func (s *Session) requestClosed(r Request) {
+	if r.Status == RequestCancelled {
+		s.askLost()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.detached && r.Status == RequestCancelled {
@@ -1216,10 +1228,57 @@ func (s *Session) requestClosed(r Request) {
 	s.settleLocked()
 }
 
+// askLost has the end of the connection taken as Detach's when Config.Lost
+// says that the agent was only lost from sight.
+func (s *Session) askLost() {
+	if s.cfg.Lost == nil || !s.conn.closed() && !s.conn.inputBroken() {
+		return
+	}
+	s.mu.Lock()
+	known := s.hostClosed || s.detached || s.closed
+	s.mu.Unlock()
+	if known {
+		return
+	}
+	s.lostOnce.Do(func() {
+		if !s.cfg.Lost() {
+			return
+		}
+		s.mu.Lock()
+		s.detached, s.lost = true, true
+		s.mu.Unlock()
+	})
+}
+
+// Lost reports, once Done is closed, whether Config.Lost took the end of the
+// connection for the loss of an agent that may still run.
+func (s *Session) Lost() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lost
+}
+
+// WaitLost is Lost for a session whose connection may be ending: it waits
+// for that end, or for ctx's, and is false at once for one that is not.
+func (s *Session) WaitLost(ctx context.Context) bool {
+	s.mu.Lock()
+	closing := s.closingLocked()
+	s.mu.Unlock()
+	if !closing {
+		return false
+	}
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+	}
+	return s.Lost()
+}
+
 // watch records the end of the connection: an interrupted turn, cancelled
 // requests, undelivered queued prompts, cleared inputs and an idle state.
 func (s *Session) watch() {
 	<-s.conn.Done()
+	s.askLost()
 	s.conn.delivered()
 	s.mu.Lock()
 	s.silent = s.detached
@@ -1247,7 +1306,12 @@ func (s *Session) watch() {
 		s.stateLocked(TurnState{Reason: "interrupted"})
 	}
 	s.turnActive, s.autonomous, s.compacting = false, false, false
-	for _, queued := range s.queue {
+	var unsent []queuedPrompt
+	if !s.lost {
+		// A lost session's are Detach's to return.
+		unsent, s.queue = s.queue, nil
+	}
+	for _, queued := range unsent {
 		if queued.delivered != nil {
 			s.callback(func() { queued.delivered(ErrClosed) })
 		}
@@ -1259,7 +1323,6 @@ func (s *Session) watch() {
 	}
 	s.closed = true
 	s.turnEnded.Broadcast()
-	s.queue = nil
 	for ch := range s.subs {
 		delete(s.subs, ch)
 		close(ch)

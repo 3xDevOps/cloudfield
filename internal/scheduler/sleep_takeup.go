@@ -26,7 +26,9 @@ const (
 // takeUpHalted attaches this server to every open session whose VM the last
 // server left halted in memory, so their wakes only run the guest again, as
 // under the server that halted them. It runs behind recovery, the session
-// asleep latest first: that one is the likeliest to be woken soon.
+// asleep latest first: that one is the likeliest to be woken soon. A session
+// on a worker is left paused: it is taken up whenever its worker answers,
+// and runs again, and is reattached to, only at its own wake.
 func (s *Scheduler) takeUpHalted(ctx context.Context) {
 	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
 	if !ok {
@@ -35,7 +37,7 @@ func (s *Scheduler) takeUpHalted(ctx context.Context) {
 	s.mu.Lock()
 	var halted []*supervised
 	for _, e := range s.runs {
-		if e.asleepRunning && e.asleepHalted && !e.asleepHeld && s.heldLocked(e.runID) == nil {
+		if e.asleepRunning && e.asleepHalted && !e.asleepHeld && !e.asleepOnWorker && s.heldLocked(e.runID) == nil {
 			halted = append(halted, e)
 		}
 	}
@@ -52,7 +54,7 @@ func (s *Scheduler) takeUpHalted(ctx context.Context) {
 			defer cancel()
 			working, err := s.takeUpHaltedRun(timed, entry, vms)
 			if err != nil {
-				slog.Warn("scheduler: take up a halted session VM; its wake reattaches to it", "run", entry.runID, "error", err)
+				slog.Warn("scheduler: take up a halted session VM", "run", entry.runID, "error", err)
 			}
 			if working {
 				if err := s.WakeRun(context.WithValue(ctx, autoWake{}, true), entry.runID, ""); err != nil {
@@ -104,6 +106,16 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	defer s.needGuest(cid)()
 	cpu := s.markCPU(ctx, cid)
 	err = vms.Unhalt(ctx, cid)
+	if errors.Is(err, runtime.ErrHaltPending) {
+		// A resume may have landed just as the take-up timed out.
+		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
+		defer cancel()
+		halted := s.runHalted(check, entry.runID)
+		s.mu.Lock()
+		entry.asleepHalted = halted
+		s.mu.Unlock()
+		return false, err
+	}
 	runtime.Step(ctx, "resume")
 	if err == nil {
 		if acpDriven {
@@ -122,11 +134,16 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	}
 	haltErr := vms.Halt(context.WithoutCancel(ctx), cid)
 	runtime.Step(ctx, "halt")
+	// An unanswered closing pause still has a live attachment. Keep
+	// it for the wake, just as when a turn races the original halt.
+	pending := err == nil && errors.Is(haltErr, runtime.ErrHaltPending)
+	halted := haltErr == nil || pending && s.runHalted(ctx, entry.runID)
 	err = errors.Join(err, haltErr)
 	s.mu.Lock()
-	entry.asleepHalted, entry.asleepHeld = haltErr == nil, err == nil
+	entry.asleepHalted, entry.asleepHeld = halted, err == nil || pending
+	since := entry.asleepSince
 	s.mu.Unlock()
-	if err != nil {
+	if err != nil && !pending {
 		// A wake that found the agent's session still open would stop the
 		// agent to open it anew.
 		letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
@@ -135,5 +152,10 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	}
 	s.startSupervision(entry)
 	runtime.LogSteps(ctx, "scheduler: take-up steps", append([]any{"run", entry.runID}, cpuAttrs(ctx, cpu)...)...)
-	return s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != "", nil
+	working = s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != ""
+	if pending && working {
+		s.goMove(func() { s.wakeRacingTurn(entry, since) })
+		return false, err
+	}
+	return working, err
 }

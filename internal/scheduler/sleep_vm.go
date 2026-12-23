@@ -58,7 +58,7 @@ func (w woke) notice() string {
 	case w.restoreErr != nil:
 		return "Cloudfield could not restore this session's saved state, so it started the session again from its disk. Processes and terminals that were running were stopped; " + kept + " The restore failed: " + w.restoreErr.Error()
 	}
-	return "Cloudfield had stopped this idle session's container. Processes and terminals that were running were stopped; " + kept
+	return "This session's sandbox had stopped, so Cloudfield started the session again from its disk. Processes and terminals that were running were stopped; " + kept
 }
 
 // saver is the runtime's SaveRuntime when it can save cid, which a session
@@ -445,7 +445,7 @@ var errLeftMemory = errors.New("the session's VM is no longer in memory")
 // holds entry.lifecycleMu and has reserved capacity.
 func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver runtime.SaveRuntime, inMemory bool) (woke, error) {
 	s.mu.Lock()
-	cid, halted := entry.containerID, entry.asleepHalted
+	cid, halted, saved := entry.containerID, entry.asleepHalted, entry.asleepSaved
 	s.mu.Unlock()
 	if run, runErr := s.cfg.Store.GetRun(ctx, entry.runID); runErr == nil {
 		s.resupplyCacheMount(ctx, run, cid)
@@ -454,6 +454,20 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	}
 	if err := s.clearForeignPack(ctx, entry); err != nil {
 		return woke{}, fmt.Errorf("clear the instructions file before the session runs again: %w", err)
+	}
+	// Recovery can precede the worker link. Even a guest we have not
+	// seen paused may owe a numbered call or a frozen disk export.
+	if s.warmWakeOnly(cid) {
+		if err := s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, cid); err != nil {
+			// A lost resume reply invalidates the pause seen at recovery.
+			paused := s.runHalted(ctx, entry.runID)
+			s.mu.Lock()
+			entry.asleepRunning, entry.asleepHalted = true, paused
+			s.mu.Unlock()
+			return woke{}, err
+		}
+		s.superviseWoken(entry)
+		return woke{restored: true, running: true}, nil
 	}
 	// Reusing a place permits taking up an existing guest only. A save
 	// can commit its snapshot before reporting a late stop error.
@@ -509,9 +523,9 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	}
 	slog.Warn("scheduler: restore a sleeping session; starting it from its disk", "run", entry.runID, "error", restoreErr)
 	how := woke{restoreErr: restoreErr}
-	// A scoped session's memory is never saved, so a stopped one has none
-	// to restore: its start from the disk is the wake, not a failure.
-	if entry.scoped && errors.Is(restoreErr, runtime.ErrNotSaved) {
+	// A VM that died, or whose memory is never saved as a scoped session's,
+	// has none to restore: its start from the disk is the wake, not a failure.
+	if !saved && errors.Is(restoreErr, runtime.ErrNotSaved) {
 		how.restoreErr = nil
 	}
 	// Stop discards the saved state and a half-restored VM alike.

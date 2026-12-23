@@ -161,6 +161,31 @@ func TestLogsDropsEntriesBeforeAResetItem(t *testing.T) {
 	}
 }
 
+func TestLogsMarkAnUnwindAndKeepWhatItsUndoBroughtBack(t *testing.T) {
+	message := func(seq int64, text string) protocol.ACPFrame {
+		return acpFrame(t, seq, acphost.Item{Turn: seq, Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", MessageID: text, Text: text}})
+	}
+	logs := func(frames ...protocol.ACPFrame) string {
+		c := fakeControlMethods(t, map[string]*fakeReply{
+			protocol.MethodRunACPHistory: {result: protocol.RunACPHistoryResult{Frames: frames, OldestSeq: 1}},
+		})
+		var out bytes.Buffer
+		if err := printACPLogs(c, &out, "r1", 10, nil); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	unwind := acpFrame(t, 2, acphost.Item{Kind: acphost.KindUnwind, Unwind: &acphost.Unwind{From: 1, Messages: 1}})
+	if got, want := logs(message(1, "old"), unwind, message(3, "new")), "user: old\n[unwound, messages removed from the agent's memory: 1]\nuser: new\n"; got != want {
+		t.Fatalf("logs = %q, want %q", got, want)
+	}
+	reset := acpFrame(t, 3, acphost.Item{Kind: acphost.KindReset})
+	undo := acpFrame(t, 4, acphost.Item{Kind: acphost.KindUnwind, Unwind: &acphost.Unwind{From: 2, Undo: true}})
+	if got, want := logs(message(1, "old"), unwind, reset, undo), "user: old\n[unwind undone]\n"; got != want {
+		t.Fatalf("logs after the undo = %q, want %q", got, want)
+	}
+}
+
 func TestLogsFollowsAnEmptyTerminalPageWithAContinuationCursor(t *testing.T) {
 	server, client := net.Pipe()
 	go func() {

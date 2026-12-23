@@ -1627,6 +1627,7 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session is asleep, while the session is paused, ended, switching or moving, has its conversation open or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
+| `run.unwind` | `{run_id, seq, undo, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
 | `run.side.ask` | `{run_id, question, idempotency_key}`, `question` at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
 | `run.side.list` | `{run_id}` (View) | `{side_questions: [...]}`, the session's newest 100, oldest first |
 
@@ -1827,7 +1828,52 @@ for that session under that key, or an empty list: the key is looked up
 under the caller alone, so a key another member used answers like one nobody
 did. The answer has `by_key: true`. `before` and `limit` are checked as always
 and then not used. A comment
-that was deleted answers without its text and attachments.
+that was deleted answers without its text, mentions and attachments.
+
+#### Mention a teammate
+
+A message posted with `run.room.post` can mention teammates. Each one is told
+at once, whether or not the message has reached the agent, and finds it in
+`attention.list`. `mentions` says which part of `body` names which member:
+
+```json
+{"workspace_id":"ws_...","run_id":"run_...","kind":"comment",
+ "body":"Ada Lovelace, is this the right table?",
+ "mentions":[{"member_id":"mem_...","start":0,"length":12}],
+ "idempotency_key":"..."}
+```
+
+`start` and `length` count UTF-16 code units, as JavaScript string indexes do.
+`body` holds the name without an `@`, which the dashboard draws in front of
+it. Every result that returns the message returns its `mentions`, in the order
+of `body`.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `run.room.mentionable` | `{"workspace_id":"...","run_id":"..."}`; View | `{"member_ids":["mem_..."]}`: everyone but the caller who can open the session. That needs access to every workspace the session has a repository of |
+| `run.room.mention_seen` | `{"message_ids":["..."]}`, 1 to 100 of them; a person only | `{}`. Marks the caller's own mentions in these messages as seen. An id with no unseen mention of the caller's is ignored |
+
+A new message is refused with `-32602`, and not stored, when it has more than
+20 mentions, or when one of them is empty, lies outside `body`, overlaps
+another, splits a character, or names the sender or a member who cannot open
+the session (`invalid mentions: one of the people mentioned can no longer open
+this session`). The text a mention covers must be the member's `display_name`
+as it is now, else `invalid mentions: one of the people mentioned was renamed;
+pick them again`. Repeating a stored post under its `idempotency_key` returns the
+stored message without these checks. Only a person's own client may mention:
+`mentions` from the Assistant or a connector is `-32001`.
+
+`attention.list` returns the caller's unseen mentions in `mentions`, oldest
+first and apart from `items`. It holds the newest 100, and older ones as those
+are seen. Each is `{message_id, kind, run_id, workspace_id, title,
+harness, from, body, mentions, since, ended}`. `title` and `harness` are the
+session's, `from` is the author's member id, and `ended` says that the session
+has ended. The Assistant and connectors get no `mentions`. A mention is listed
+until the member marks it seen, the note is completed or deleted, or the author
+takes the message back. A message that was denied, was not delivered, or was
+cancelled by protecting the session keeps its mentions. While the session is
+archived, or the member cannot open it, its mentions are left out. Deleting the
+session deletes them.
 
 #### Side questions
 
@@ -1900,7 +1946,7 @@ These serve a client with no dashboard and no stream, such as the
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review |
+| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate) |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
@@ -2100,7 +2146,7 @@ The dashboard also calls these methods through the same route:
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","model":"Opus","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}`; `model` names the model a window [limits on its own](agents.md#when-a-plan-limits-one-model) and is omitted for any other window |
 | `insights.get` | `{"workspace_id":"","scope":"mine"\|"everyone","from":"<RFC3339>","to":"<RFC3339>","time_zone":"America/Los_Angeles"}` | `{"generated_at":"...","from":"...","to":"...","time_zone":"...","bucket":"day"\|"week","totals":Totals,"previous":Totals,"series":[{"start":"2026-10-09","launched":3,"completed":2,"merged":1,"failed":0,"interrupted":0,"abandoned":0}],"heatmap":[{"date":"2026-04-20","runs":2}],"by_workspace":[{"workspace_id":"...","name":"...","launched":4,"finished":3,"failed":1}],"by_agent":[{"harness":"claude","model":"","launched":4,"finished":3,"failed":1}],"durations":{"runs_measured":9,"median_run_seconds":1260,"p90_run_seconds":4100,"state_runs_measured":6,"median_working_seconds":900,"median_waiting_seconds":240,"median_response_seconds":75},"cost":{"metered_runs":3,"unmetered_runs":6,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000,"by_agent":[{"harness":"claude","metered_runs":3,"unmetered_runs":0,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000}]},"pull_requests":{"opened":2,"merged":1},"success":{"runs":{"succeeded":4,"finished":9}},"outcomes":{"runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}],"members":[{"member_id":"...","display_name":"...","color":"#e6194b","runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}]}]},"recent":[{"run_id":"...","title":"...","workspace_id":"...","status":"completed","reason":"","harness":"claude","model":"","created_at":"...","finished_at":"...","duration_seconds":1200,"pr_url":"","pr_state":""}],"needs_you":2,"coverage":{"state_times_since":"...","pull_requests_since":""}}`; `Outcome` is `{"done","failed","abandoned"}`; `outcomes.members` is filled only for `scope` `everyone`. `Totals` is `{"launched","completed","merged","failed","interrupted","abandoned","killed","active","finished"}`. What each number counts is in [insights.md](insights.md) |
-| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `sign_in_sandbox` is true on your own account when the server signs the agent's default login in in a sandbox of its own, which `agent.login.add` with `replace` set to `default` starts, and `sign_in_refused` is why it signs the agent in nowhere; both are absent unless the server runs [scoped sessions](scoped-sessions.md). For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
+| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"unwindable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `sign_in_sandbox` is true on your own account when the server signs the agent's default login in in a sandbox of its own, which `agent.login.add` with `replace` set to `default` starts, and `sign_in_refused` is why it signs the agent in nowhere; both are absent unless the server runs [scoped sessions](scoped-sessions.md). For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced, and `unwindable` whether `run.unwind` can take its Enhanced sessions back to an earlier message. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
 | `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes sessions using your home on another account, and ended sessions whose sandbox is not yet removed. This check reserves nothing. |
 | `agent.login.list` | `{"agent":"codex"}` requires `logins` and `codex-logins` in `server.info.features`. `{"agent":"claude","workspace_id":"<workspace-id>"}` also asks what signs Claude Code in there whatever the login. | `paid_by` answers `workspace_id`: a workspace or server variable or `~/.claude/settings.json`, or `""` for none. Check `added_refused` before sign-in. Each named login in `logins` has `automatic:false` and `shared:false`. Use its ID in `account.usage.login` or as `login` in a new `run.launch` with `harness:"codex"` and `no_fallback:true`. |
 | `agent.login.add` | For Codex use `{"agent":"codex","name":"work"}` or replace `name` with `replace` set to a named login ID. `replace` set to `default`, with no `name` or `shared`, signs the default login in where `agent.list` gives `sign_in_sandbox`. | Open the sign-in terminal with the returned login ID in `agent_login`. Use `agent.login.result` or `agent.login.cancel` for that sign-in. |
@@ -4022,6 +4068,17 @@ session, such as the one of a sign-ins export or import, has no `run_id` and
 `kind` `needs_attention`.
 The event is published once per announced state.
 
+### Mention events
+
+`room.mention` tells a member that their unseen
+[mentions](#mention-a-teammate) changed: one was made or seen, or its message
+was completed, deleted or taken back. It is private to the member in
+`member_id` and names no session or message, so read `attention.list` again.
+
+```json
+{"type":"room.mention","payload":{"member_id":"mem_..."}}
+```
+
 ### Branch and pull request events
 
 These tell a client what to re-read; none carries the full state.
@@ -4398,8 +4455,11 @@ does not run its agent over ACP`. Every frame is JSON text.
    drop what you hold and apply the replay that follows. Items are the
    `acphost.Item` kinds `message`, `thought`, `tool_call`, `plan`, `request`,
    `mode_change`, `config_options`, `commands`, `usage`, `auth_status`,
-   `session_info`, `notice`, `turn_start`, `turn_end`, `background` and
-   `reset`; skip kinds you do not know. `turn_start`, `turn_end` and
+   `session_info`, `notice`, `turn_start`, `turn_end`, `background`,
+   `reset` and `unwind`; skip kinds you do not know. An `unwind` item takes the
+   items from seq `unwind.from` up to itself, with `unwind.messages` messages
+   among them, out of the agent's conversation; one with `unwind.undo` puts
+   back what the `unwind` item at `unwind.from` took. `turn_start`, `turn_end` and
    `background` carry the fields for autonomous turns and Claude's
    background tasks, and the ack `state` carries `background` and `tasks`;
    [`internal/acphost/items.go`](../internal/acphost/items.go) defines them.

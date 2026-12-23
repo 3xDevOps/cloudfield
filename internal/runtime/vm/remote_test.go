@@ -161,7 +161,7 @@ func (f *fakeHosts) List(_ context.Context, host domain.HostID) (*hostpb.ListRep
 	return reply, nil
 }
 
-func (f *fakeHosts) DialGuest(context.Context, string, uint32) (net.Conn, error) {
+func (f *fakeHosts) DialGuest(context.Context, HostRun, uint32) (net.Conn, error) {
 	return nil, errors.New("this test has no tunnel")
 }
 
@@ -385,6 +385,34 @@ func TestAVMItsMachineNoLongerListsIsNotFound(t *testing.T) {
 	}
 }
 
+func TestBackgroundCompletionSignalsTheMainProcessOnItsWorker(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGUSR1, syscall.SIGUSR2} {
+		t.Run(sig.String(), func(t *testing.T) {
+			h := newHarness(t)
+			r, id := bootedRemoteRun(t, h, newFakeHosts("run-a"))
+			main := newFakeProc(guest.ProcessSpec{ID: guest.MainID}, "", 0, false)
+			h.guest("run-a").procs[guest.MainID] = main
+			if err := r.Signal(t.Context(), id, sig); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(main.signals, []syscall.Signal{sig}) {
+				t.Errorf("Main received %v, want %v", main.signals, sig)
+			}
+		})
+	}
+}
+
+func TestBackgroundSignalCannotFollowAReplacement(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	send := r.WorkerSignal(id, syscall.SIGUSR1)
+	hosts.move("machine-2", 4)
+	if err := send(t.Context()); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("signal after replacement = %v, want the original VM gone", err)
+	}
+}
+
 func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
@@ -397,13 +425,14 @@ func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 		name string
 		call func() error
 	}{
+		{"halt", func() error { return r.Halt(t.Context(), id) }},
+		{"unhalt", func() error { return r.Unhalt(t.Context(), id) }},
 		{"signal", func() error { return r.Signal(t.Context(), id, syscall.SIGTERM) }},
 		{"commit", func() error { return r.Commit(t.Context(), id, "tag", nil) }},
 		{"boot for capture", func() error { return r.BootForCapture(t.Context(), id) }},
 		{"hold disks", func() error { return r.HoldDisks(t.Context(), id) }},
 		{"freeze", func() error { _, err := r.Freeze(id); return err }},
 		{"thaw", func() error { return r.Thaw(id) }},
-		{"dial socket", func() error { _, err := r.DialSocket(t.Context(), id, "/sock"); return err }},
 		{"set cache mount", func() error { return r.SetCacheMount(t.Context(), id, runtime.Mount{Kind: runtime.MountCache}) }},
 	}
 	for _, c := range refused {
@@ -580,5 +609,68 @@ func TestRemoteGitSurfacesATransientListFailure(t *testing.T) {
 	hosts.exit(0)
 	if _, err := r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
 		t.Errorf("git of an ended VM = %v; want ErrVMNotRunning", err)
+	}
+}
+
+type sleepingHosts struct {
+	*fakeHosts
+	slept   HostRun
+	refused bool
+}
+
+func (h *sleepingHosts) SleepSession(_ context.Context, at HostRun) (int64, error) {
+	h.slept = at
+	h.vms[at.Run].Paused = true
+	return 7, nil
+}
+
+func (h *sleepingHosts) WakeSession(_ context.Context, at HostRun, saved int64) error {
+	if h.refused || at != h.slept || saved != 7 {
+		return errors.New("cannot wake")
+	}
+	h.vms[at.Run].Paused = false
+	return nil
+}
+
+func TestWorkerSleepObservesTheCurrentSession(t *testing.T) {
+	hosts := &sleepingHosts{fakeHosts: newFakeHosts("run-a")}
+	r := &Runtime{vms: newHarness(t).engine, remote: mustRemote(t, hosts)}
+	ctx := t.Context()
+	id, err := r.Create(ctx, sessionSpec("run-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	hosts.groupFrozen = true
+	if r.Halted(ctx, id) {
+		t.Fatal("a frozen group was read as an idle session")
+	}
+	hosts.groupFrozen = false
+	if err = r.Halt(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if hosts.slept != (HostRun{Run: "run-a", Host: "machine-1", Generation: 3}) || !r.Halted(ctx, id) {
+		t.Fatalf("pause: %+v", hosts.slept)
+	}
+	info, err := r.Inspect(ctx, id)
+	if err != nil || !info.Paused {
+		t.Fatalf("inspect: %+v, %v", info, err)
+	}
+	hosts.listFails = 2
+	if r.Halted(ctx, id) {
+		t.Fatal("used an old pause after losing contact")
+	}
+	if _, err = r.Inspect(ctx, id); err == nil {
+		t.Fatal("inspected an unreachable worker from stale state")
+	}
+	hosts.refused = true
+	if err = r.Unhalt(ctx, id); !errors.Is(err, runtime.ErrHaltPending) {
+		t.Fatalf("refused wake: %v", err)
+	}
+	hosts.refused = false
+	if err = r.Unhalt(ctx, id); err != nil || r.Halted(ctx, id) {
+		t.Fatalf("wake: %v", err)
 	}
 }

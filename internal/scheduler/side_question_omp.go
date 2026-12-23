@@ -116,7 +116,7 @@ scan:
 		}
 		for _, item := range slices.Backward(items) {
 			// Standard can change the conversation without a reset on restore.
-			if item.Kind == acphost.KindReset || item.Notice != nil && item.Notice.Title == switchedFromStandard {
+			if item.Kind == acphost.KindReset || item.Notice != nil && item.Notice.Title == acphost.SwitchedFromStandard {
 				break scan
 			}
 			if activity != nil {

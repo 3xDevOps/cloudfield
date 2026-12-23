@@ -70,17 +70,17 @@ func (h workerHosts) OnSignIns(reach func(name string, host domain.HostID, gener
 	h.s.signInRoutes.Store(&signInRoutes{reach: reach, forget: forget})
 }
 
-// DialGuest opens a stream to port of a session's sandbox, or of the VM
-// of a sign-in, which has no record but its one create.
-func (h workerHosts) DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error) {
-	if !vmkind.IsSignIn(run) {
-		return h.Hosts.DialGuest(ctx, run, port)
+// DialGuest opens a stream to port of the sandbox at names, or of the VM
+// of a sign-in, which has no record but its one create: at must name that
+// create's generation and the worker it is made on.
+func (h workerHosts) DialGuest(ctx context.Context, at vm.HostRun, port uint32) (net.Conn, error) {
+	if !vmkind.IsSignIn(at.Run) {
+		return h.Hosts.DialGuest(ctx, at, port)
 	}
-	r, err := h.s.made(run, signInGeneration)
-	if err != nil {
-		return nil, err
+	if at.Generation != signInGeneration {
+		return nil, fmt.Errorf("server: sign-in %s has no VM of generation %d", at.Run, at.Generation)
 	}
-	return h.s.dial(ctx, r.Worker, domain.RunID(run), signInGeneration, port)
+	return h.s.dial(ctx, string(at.Host), domain.RunID(at.Run), signInGeneration, port)
 }
 
 // SameBuild is nil only while the recorded artifact, the binary this

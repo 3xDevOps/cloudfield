@@ -569,7 +569,7 @@ focus a control for its name.
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
-side questions, and `@` completes a path in the session's checkout. Pick a
+side questions and `/unwind` where it can [unwind](#unwind-to-an-earlier-message), and `@` completes a path in the session's checkout. Pick a
 suggestion to insert it at the cursor and keep typing after it. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
@@ -625,6 +625,56 @@ message waits for the controller. `--attach <path>` is **Attach files**; a
 message with an image is `not sent` to an agent without image support. Both
 flags go before the session id ([Messages and
 notes](terminal.md#messages-and-notes)).
+
+### Unwind to an earlier message
+
+`/unwind` takes the conversation back to before a message you pick, so the
+agent no longer knows that message or anything after it. **Unwind to here**
+under a message does the same for that one. It works in Enhanced sessions of
+every built-in agent but Cursor, except where a definition overrides the
+agent's command.
+
+A confirmation says how many messages go and names the background tasks the
+agent runs. **Unwind** then:
+
+1. Interrupts a turn in progress.
+2. Copies the agent's conversation up to that point. The original is kept.
+3. Stops the agent's process, with its commands, subagents, workflows and
+   any server it started. Your shell tabs and [subsessions](teams.md#subsessions)
+   keep running.
+4. Starts the agent on the copy and puts the message's text back in the
+   message box.
+
+Files stay as they are: the agent can find changes in the checkout that it no
+longer remembers making.
+
+The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
+it. **Undo** returns the agent to the original conversation, until the next
+message is sent; it does not start stopped processes again. `cloudfield logs`
+and an exported conversation keep the removed messages and mark the unwind,
+but after an unwind to the first message `logs` starts at the new conversation.
+An unwind deletes no text: what was removed stays in the session's log and in
+the agent's own files until [the session is deleted](privacy.md#deleting-your-data).
+
+You can unwind to any message that started a turn since the agent's
+conversation began. One [steered](#the-composer) into a running turn, one
+before a new conversation, and one before a switch from Standard or the first
+after it cannot be picked. Nor can any once `/clear`, `/reset` or `/new` was
+sent, because the agent cannot copy its conversation after that. If Codex was
+interrupted in the reply just before the message, that
+reply and its message go too, because Codex does not keep an unfinished reply.
+
+Copilot, Gemini, oh-my-pi, OpenCode and pi give their messages no id that
+Cloudfield can use, so it finds the message by its text in the agent's own
+list. It refuses, and changes nothing, when it cannot tell which one it is: a
+message with only pictures, a command the agent replaced with other text, or a
+text sent more often than the agent recorded.
+
+Unwinding needs permission to steer the session, and the session's control
+while someone holds it. It is refused while a permission request, a question
+or a queued message waits, with the reason. If the agent does not
+open the copy, the error shows and the session returns to the conversation it
+had.
 
 ### Side questions
 
@@ -1457,7 +1507,10 @@ prints, a secret included, can be in it
 ## Limits
 
 - Enhanced mode does not isolate the agent from its tools. They share one
-  container, so a build that runs out of memory can end the agent.
+  sandbox. In a VM the kernel ends the session's other processes before the
+  agent when memory runs out; in a container a build that runs out of memory
+  can end the agent
+  ([What happens when](failure-handling.md#what-happens-when)).
 - Codex subagents do not nest in the timeline yet: a spawn shows as a
   `spawnAgent` tool call holding its prompt, the subagent's own work is not
   shown, and its permission requests are the session's (#1900).
@@ -1496,6 +1549,8 @@ prints, a secret included, can be in it
   only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.
+  After [the session's VM died](failure-handling.md#a-vm-that-dies),
+  Cloudfield sends the agent one that says so.
 - A mode switch discards the turn in progress.
 
 Next: [Teams](teams.md).

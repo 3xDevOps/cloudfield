@@ -180,6 +180,26 @@ unimplemented.
 A stream to any other port connects to that port in the VM, for a session
 the worker records as the link's controller's at that generation.
 
+### Commands and recovery
+
+The server starts the agent, terminals and one-off commands through the
+VM helper. Each stream belongs to one session, worker and VM generation.
+A client of a replaced VM cannot open a stream to its replacement.
+
+The worker lists a secret by name. The server keeps its value in memory.
+After a restart or move, a new managed command that needs a missing value fails
+and names the variable. The server can still recover or stop a running
+command.
+
+A lost link leaves the agent running. The server retries the connection
+before deciding whether to start another agent. After a restart, it
+checks the worker's record of the VM and the state of its agent. Retries
+start one second apart and back off to 30 seconds. A sleeping session
+stays asleep. If its VM is running, the server pauses it again.
+
+Recovery skips sessions in the middle of launch, handover or shutdown,
+and sessions whose VM ended while the server was down.
+
 ## Changing a controller key or epoch
 
 This is an operator action. The worker never rotates a controller key

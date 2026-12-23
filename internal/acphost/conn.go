@@ -70,6 +70,7 @@ type AgentInfo struct {
 	LoadSession     bool
 	Resume          bool
 	List            bool
+	Fork            bool
 	Steering        bool
 	PromptImages    bool
 	PromptEmbedded  bool
@@ -87,6 +88,7 @@ type initializeResult struct {
 		SessionCapabilities struct {
 			Resume json.RawMessage `json:"resume"`
 			List   json.RawMessage `json:"list"`
+			Fork   json.RawMessage `json:"fork"`
 		} `json:"sessionCapabilities"`
 	} `json:"agentCapabilities"`
 	AgentInfo *struct {
@@ -342,6 +344,7 @@ func (c *Conn) setInfo(res initializeResult) error {
 		LoadSession:     caps.LoadSession,
 		Resume:          present(caps.SessionCapabilities.Resume),
 		List:            present(caps.SessionCapabilities.List),
+		Fork:            present(caps.SessionCapabilities.Fork),
 		Steering:        res.Meta.Steering.Supported,
 		PromptImages:    caps.PromptCapabilities.Image,
 		PromptEmbedded:  caps.PromptCapabilities.EmbeddedContext,

@@ -314,6 +314,7 @@ type acpExec struct {
 	agentOut   *io.PipeWriter
 	done       chan struct{}
 	stopErr    error
+	onStop     func()
 	wire       acpWire
 	exitCode   atomic.Int32
 	exitSignal atomic.Int32
@@ -353,6 +354,9 @@ func (e *acpExec) Wait(ctx context.Context) (runtime.ExitStatus, error) {
 }
 
 func (e *acpExec) Stop(ctx context.Context, _ time.Duration) (runtime.ExitStatus, error) {
+	if e.onStop != nil {
+		e.onStop()
+	}
 	if e.stopErr != nil {
 		return runtime.ExitStatus{}, e.stopErr
 	}
@@ -683,7 +687,7 @@ func TestEnhancedRunFormAnswerCarriesValues(t *testing.T) {
 }
 
 // A failed turn is not a turn end: an armed outcome report waits for one
-// that succeeds.
+// that succeeds, unless a person's message reopens the session first.
 func TestEnhancedRunFailedTurnDoesNotSettleReportedOutcome(t *testing.T) {
 	t.Parallel()
 	e, _ := newACPEnv(t)
@@ -694,15 +698,15 @@ func TestEnhancedRunFailedTurnDoesNotSettleReportedOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptRefuse}, false, nil); err == nil {
-		t.Fatal("Inject of a refused prompt succeeded")
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, acpmock.PromptRefuse); err == nil {
+		t.Fatal("a wake with a refused prompt succeeded")
 	}
 	got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
 	if !strings.HasPrefix(got.Reason, acpTurnFailedReason) || !strings.Contains(got.Reason, "Authentication required") {
 		t.Fatalf("reason %q", got.Reason)
 	}
 
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, "say pong"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "reported outcome after successful turn", func() bool {
@@ -784,6 +788,45 @@ func TestEnhancedRunInputAfterAgentExitIsNotSent(t *testing.T) {
 	_, err = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "after exit"}, false, nil)
 	if got := collab.ClassifyReceipt(err); got != collab.ReceiptNotSent {
 		t.Fatalf("receipt %q for %v", got, err)
+	}
+}
+
+// unprovedRuntime cannot say whether an earlier command still runs.
+type unprovedRuntime struct{ *acpRuntime }
+
+func (unprovedRuntime) RecoverExec(context.Context, runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	return nil, fmt.Errorf("%w: the machine is out of reach", runtime.ErrExecUnavailable)
+}
+
+// After a restart a session of this server whose agent cannot be found gets
+// its agent started again, also on a server that has sessions on workers.
+func TestARestartStartsAnAgentOfThisServerAgain(t *testing.T) {
+	t.Parallel()
+	for _, workers := range []bool{false, true} {
+		e, rt := newACPEnv(t, func(cfg *Config) {
+			if workers {
+				cfg.WorkerSessions = &fakeWorkerSessions{}
+			}
+		})
+		run := e.launchACP(t, acpmock.PromptAskPermission)
+		waitFor(t, "permission request", func() bool { return len(e.sched.PendingInputs(run.ID)) == 1 })
+		e.waitAgentWorking(t, run.ID)
+		before := len(rt.all())
+		if err := e.sched.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg := e.cfg
+		cfg.Runtime = unprovedRuntime{rt}
+		cfg.PTY = newFakePTY()
+		cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+		s2, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s2.Close() })
+		startScheduler(t, s2)
+		waitFor(t, "an agent started again", func() bool { return len(rt.all()) == before+1 })
 	}
 }
 

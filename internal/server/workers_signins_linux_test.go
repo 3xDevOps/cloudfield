@@ -24,6 +24,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
@@ -404,10 +405,11 @@ func TestASignInsStreamsGoToItsOwnWorkerUntilItIsRemoved(t *testing.T) {
 	if got, want := homes.took(), []string{"stop " + name, "start " + name + " uid 1000 shares 1"}; !slices.Equal(got, want) {
 		t.Errorf("the home's unit was asked %v, want %v", got, want)
 	}
+	at := vm.HostRun{Run: name, Host: "w1", Generation: 1}
 	dialed := func(when string) {
 		t.Helper()
 		before := len(links["w1"].opened)
-		if _, err := hosts.DialGuest(ctx, name, 1024); !errors.Is(err, errStreamTestOpen) {
+		if _, err := hosts.DialGuest(ctx, at, 1024); !errors.Is(err, errStreamTestOpen) {
 			t.Fatalf("%s a stream into the VM = %v", when, err)
 		}
 		if len(links["w1"].opened) != before+1 || len(links["w2"].opened) != 0 {
@@ -419,6 +421,19 @@ func TestASignInsStreamsGoToItsOwnWorkerUntilItIsRemoved(t *testing.T) {
 		}
 	}
 	dialed("once it started")
+	for _, other := range []vm.HostRun{
+		{Run: name, Host: "w2", Generation: 1},
+		{Run: name, Host: "w1", Generation: 2},
+		{Run: name, Generation: 1},
+	} {
+		asked := len(links["w1"].opened)
+		if _, err := hosts.DialGuest(ctx, other, 1024); err == nil || errors.Is(err, errStreamTestOpen) {
+			t.Errorf("a stream into %+v = %v", other, err)
+		}
+		if len(links["w1"].opened) != asked || len(links["w2"].opened) != 0 {
+			t.Errorf("for %+v w1 was asked for %d streams and w2 for %d", other, len(links["w1"].opened)-asked, len(links["w2"].opened))
+		}
+	}
 
 	// What the VM opens is carried from its own worker, at its generation.
 	if _, err := streams.routed(ctx, links["w1"], name, 1); err != nil {
@@ -444,7 +459,7 @@ func TestASignInsStreamsGoToItsOwnWorkerUntilItIsRemoved(t *testing.T) {
 		t.Errorf("after the removal the runtime forgot %v", forgotten)
 	}
 	asked := len(links["w1"].opened)
-	if _, err := hosts.DialGuest(ctx, name, 1024); !errors.Is(err, hosttunnel.ErrNoRoute) || len(links["w1"].opened) != asked {
+	if _, err := hosts.DialGuest(ctx, at, 1024); !errors.Is(err, hosttunnel.ErrNoRoute) || len(links["w1"].opened) != asked {
 		t.Errorf("a stream into the VM after its removal = %v", err)
 	}
 	if _, err := streams.routed(ctx, links["w1"], name, 1); err == nil {
@@ -452,6 +467,31 @@ func TestASignInsStreamsGoToItsOwnWorkerUntilItIsRemoved(t *testing.T) {
 	}
 	if left := b.realStreams(s, homes, links).routes; len(left) != 0 {
 		t.Errorf("a restarted controller finds the routes %v", left)
+	}
+}
+
+// A stream into a session's sandbox is asked of the session's own record
+// with the worker and generation the runtime names, and dialed at them.
+func TestASessionsStreamsAreDialedAtTheSandboxTheRuntimeNames(t *testing.T) {
+	c := newRunningLinkCase(t)
+	hosts := c.e.s.hosts().(workerHosts)
+	type dial struct {
+		at   vm.HostRun
+		port uint32
+	}
+	var dials []dial
+	hosts.Dial = func(_ context.Context, worker string, run domain.RunID, generation int64, port uint32) (net.Conn, error) {
+		dials = append(dials, dial{vm.HostRun{Run: string(run), Host: domain.HostID(worker), Generation: generation}, port})
+		return nil, errStreamTestOpen
+	}
+	at := vm.HostRun{Run: c.id, Host: "w0", Generation: 1}
+	for _, other := range []vm.HostRun{{Run: c.id, Host: "w1", Generation: 1}, {Run: c.id, Host: "w0", Generation: 2}} {
+		if _, err := hosts.DialGuest(c.ctx, other, 1024); err == nil || len(dials) != 0 {
+			t.Errorf("a stream into %+v = %v, with %+v dialed", other, err, dials)
+		}
+	}
+	if _, err := hosts.DialGuest(c.ctx, at, 1024); !errors.Is(err, errStreamTestOpen) || !slices.Equal(dials, []dial{{at, 1024}}) {
+		t.Errorf("a stream into %+v = %v, with %+v dialed", at, err, dials)
 	}
 }
 

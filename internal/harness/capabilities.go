@@ -52,6 +52,10 @@ type Capabilities struct {
 	// HiddenSubagents: an Enhanced session does not declare ACP subagent
 	// sessions, so the agent shows its subagents as ordinary tool calls.
 	HiddenSubagents bool
+	// Unwind: the agent's ACP server, or CopyArgs, copies a conversation up to
+	// one of its messages, so an Enhanced session can go back to an earlier
+	// one.
+	Unwind bool
 	// Sleep: an idle Enhanced session's container may be stopped and started
 	// again on its next use, the agent restoring its conversation. Set only
 	// once a test shows the conversation surviving a container restart.
