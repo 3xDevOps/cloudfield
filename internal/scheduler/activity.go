@@ -404,6 +404,9 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	case reason == turnEndedReason && entry.agentReport.Reason == acpInterruptedReason:
 		// An input request outranked the interruption.
 		reason = acpInterruptedReason
+	case reason == domain.TimerLoopReason && !humanReason(entry.idleReason) && entry.agentReport.State == agentstatus.Idle:
+		// A message or a newer report took the stopped timer's place.
+		reason = entry.agentReport.Reason
 	case strings.HasPrefix(reason, waitBrokenReasonPrefix):
 		// A broken wait with no wait left to show.
 		reason = turnEndedReason
