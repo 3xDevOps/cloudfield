@@ -38,12 +38,14 @@ var errWrongPrimary = errors.New("wrong primary key")
 // before it authenticates that the primary's key is the one serverID
 // names.
 func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (*ssh.Client, error) {
-	client, _, err := dialKey(ctx, addr, serverID, user, signer)
+	client, _, err := dialKey(ctx, addr, serverID, user, signer, nil)
 	return client, err
 }
 
-// dialKey is dial, and returns that key too.
-func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (client *ssh.Client, primary ssh.PublicKey, err error) {
+// dialKey is dial, and returns that key too. proved, when not nil, runs
+// once the primary proved its key and before this machine shows its own; its
+// error ends the dial.
+func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer, proved func() error) (client *ssh.Client, primary ssh.PublicKey, err error) {
 	d := net.Dialer{Timeout: dialTimeout}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
@@ -58,6 +60,9 @@ func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer
 				return errWrongPrimary
 			}
 			primary = key
+			if proved != nil {
+				return proved()
+			}
 			return nil
 		},
 		BannerCallback: func(m string) error {

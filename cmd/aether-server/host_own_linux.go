@@ -236,6 +236,26 @@ func heldSessions(dir string) ([]string, error) {
 // else: a joined machine runs no server.
 var sessionCgroup = filepath.Join("/sys/fs/cgroup", runtime.SessionSlice)
 
+// stoppedVMs counts the running session VMs under group that are held where
+// they are.
+func stoppedVMs(group string) (int, error) {
+	units, err := filepath.Glob(filepath.Join(group, "aether-t.slice", "*", "aether-vm-*.service", "cgroup.events"))
+	if err != nil {
+		return 0, err
+	}
+	stopped := 0
+	for _, path := range units {
+		events, readErr := os.ReadFile(path)
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			return 0, readErr
+		}
+		if strings.Contains(string(events), "frozen 1") {
+			stopped++
+		}
+	}
+	return stopped, nil
+}
+
 // endSessionVMs ends every session VM at once, a frozen one too, and
 // returns once none is left.
 func endSessionVMs(ctx context.Context) error {

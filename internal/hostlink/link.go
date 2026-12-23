@@ -213,7 +213,7 @@ func (l *linker) wait(ctx context.Context, d time.Duration) bool {
 func (l *linker) session(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	control, key, err := dialKey(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
+	control, key, err := dialKey(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer, nil)
 	if err != nil {
 		return err
 	}

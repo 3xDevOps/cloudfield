@@ -315,7 +315,8 @@ func installRelease(ctx context.Context, baseURL, self string, want fleet.Settin
 
 // ownStatus prints, on a machine that joined a server, whether it can run
 // that server's sessions and what holds it back. linked says the link to
-// the server is up: without it no session here runs.
+// the server is up: without it the machine is not ready, whatever it last
+// reported.
 func ownStatus(w io.Writer, dataDir string, linked bool) error {
 	state, err := readOwnState(dataDir)
 	if err != nil {
@@ -341,7 +342,15 @@ func ownStatus(w io.Writer, dataDir string, linked bool) error {
 	case err != nil:
 		return err
 	case !linked:
-		_, _ = fmt.Fprintf(w, "sessions: %d here, stopped where they are until the server is reached again; they go on by themselves then\n", st.VMs)
+		stopped, stopErr := stoppedVMs(sessionCgroup)
+		if stopErr != nil {
+			return stopErr
+		}
+		if stopped == 0 {
+			_, _ = fmt.Fprintf(w, "sessions: %d here\n", st.VMs)
+			break
+		}
+		_, _ = fmt.Fprintf(w, "sessions: %d here, %d of them stopped where they are until the server is reached again; they go on by themselves then\n", st.VMs, stopped)
 	default:
 		_, _ = fmt.Fprintln(w, "sessions: "+readiness(st))
 		for _, f := range st.Failures {
