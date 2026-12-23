@@ -106,6 +106,13 @@ func TestMailToASessionItsProviderRefuses(t *testing.T) {
 	if n := waker.count(); n != 1 {
 		t.Fatalf("%d wakes, want only the one before the refusals", n)
 	}
+	if _, err = h.db.UpdateRunStatus(ctx, b, domain.RunMerged, "", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	reply, rpcErr = h.svc.Reply(ctx, a, protocol.CoordReplyParams{QuestionID: asked.QuestionID, Body: "8080", IdempotencyKey: "reply-1"})
+	if rpcErr != nil || reply.RecipientStatus != "" {
+		t.Fatalf("a retried reply to the ended session has the status %q, %v, want none", reply.RecipientStatus, rpcErr)
+	}
 }
 
 // Mail a refused turn was woken for is prompted for again once the refusals

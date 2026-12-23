@@ -558,6 +558,9 @@ func TestAResumeTakesUpTheRefusedTurnsOfItsConversation(t *testing.T) {
 		waitFor(t, "the senders told", func() bool { return slices.Equal(told(coord), []int{3}) })
 		_, since := e.sched.ProviderRefused(run)
 		closed(t, e, run)
+		if turns, _ := e.sched.ProviderRefused(run); turns != 0 {
+			t.Fatalf("the ended session still answers %d refused turns", turns)
+		}
 		resume(t, e, run)
 		waitRefusalReason(t, e, e.sched, run, "The model provider refused 3 turns in a row")
 		// A parent's notice is keyed by when the wakes stopped.
@@ -592,6 +595,29 @@ func TestAResumeTakesUpTheRefusedTurnsOfItsConversation(t *testing.T) {
 		say(t, e, e.sched, run, "refused")
 		waitRefusalReason(t, e, e.sched, run, "The model provider refused 3 turns in a row")
 		waitFor(t, "the senders told", func() bool { return slices.Equal(told(coord), []int{3}) })
+	})
+	t.Run("a prompt the close cut off", func(t *testing.T) {
+		t.Parallel()
+		e, rt, coord, run := start(t)
+		rt.fixture.ProviderRefuses.Store(true)
+		for i := range refusedTurnsStop - 1 {
+			say(t, e, e.sched, run, "refused")
+			waitItems(t, e.sched, run, "the refused turn", turnEnded("refusal", i+1))
+			waitRefusalReason(t, e, e.sched, run, "turn ended: refusal")
+		}
+		rt.fixture.ProviderRefuses.Store(false)
+		say(t, e, e.sched, run, acpmock.PromptWait)
+		e.waitAgentWorking(t, run)
+		closed(t, e, run)
+		resume(t, e, run)
+		waitFor(t, "the resumed session idle", func() bool { return e.sched.Wakeable(run) })
+		rt.fixture.ProviderRefuses.Store(true)
+		say(t, e, e.sched, run, "refused")
+		waitItems(t, e.sched, run, "the refused turn after the resume", turnEnded("refusal", refusedTurnsStop))
+		waitRefusalReason(t, e, e.sched, run, "turn ended: refusal")
+		if got := told(coord); len(got) != 0 {
+			t.Fatalf("the senders were told %v, want none: the streak was broken", got)
+		}
 	})
 	t.Run("another conversation", func(t *testing.T) {
 		t.Parallel()
@@ -756,8 +782,54 @@ func TestARefusedChildForwardsNoProvisionalReport(t *testing.T) {
 		}
 	}
 	waitRefusalReason(t, e, e.sched, child, "The model provider refused 3 turns in a row")
+	// A follow-up turn of background work ends with end_turn.
+	e.sched.mu.Lock()
+	entry := e.sched.runs[child]
+	e.sched.mu.Unlock()
+	e.sched.acp.turnState(entry, e.sched.acp.current(child), false, acphost.TurnState{Reason: "end_turn"})
 	time.Sleep(provisionalGrace * 3 / 2)
 	if calls := coord.provisionalReports(); len(calls) != refusedTurnsStop {
 		t.Fatalf("%d last messages forwarded, want none for the turn that stopped the wakes: %+v", len(calls), calls)
+	}
+}
+
+// A log from before it named each prompt's message knows them by their whole
+// text, the newest prompt as the newest message.
+func TestTheBriefLeavesOutRefusedPromptsTheLogDoesNotName(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	run, _ := e.launchTalked(t)
+	at := time.Now().Add(-time.Hour)
+	for i, sent := range []struct {
+		text    string
+		refused bool
+	}{{"continue with the parser", false}, {"continue", true}, {"check the tests", true}, {"check the tests", false}} {
+		rt.fixture.ProviderRefuses.Store(sent.refused)
+		// With no message id the prompt is recorded as before.
+		say(t, e, e.sched, run, sent.text)
+		waitItems(t, e.sched, run, "the turn", func(items []acphost.Item) bool {
+			return turnEnded("refusal", 1)(items) && i > 0 || turnEnded("end_turn", 2)(items)
+		})
+		waitFor(t, "the session idle", func() bool { return e.sched.IdleEnhanced(run) })
+		m := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest, Body: sent.text,
+			IdempotencyKey: fmt.Sprint(i), CreatedAt: at.Add(time.Duration(i) * time.Minute)}
+		if _, err := e.db.CreateClaimedRoomMessage(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.db.TransitionRoomMessage(t.Context(), m.ID, store.RoomMessageSent, &m.CreatedAt, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, left := e.sched.conversationBrief(t.Context(), row)
+	last := at.Add(3 * time.Minute).UTC().Format(time.RFC3339)
+	if left != 2 || !strings.Contains(text, "    continue with the parser\n") || strings.Contains(text, "    continue\n") ||
+		strings.Count(text, "    check the tests\n") != 1 || !strings.Contains(text, last+"):\n    check the tests\n") ||
+		!strings.Contains(text, "\n2 earlier messages are not carried into this conversation because the model provider refused them.\n") {
+		t.Fatalf("the brief leaves out %d, want the two refused prompts and nothing else:\n%s", left, text)
 	}
 }

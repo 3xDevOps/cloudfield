@@ -58,21 +58,30 @@ func (s *Scheduler) ProviderRefused(run domain.RunID) (turns int, since time.Tim
 
 // turnEnded counts the prompt turns the provider refused in a row. The
 // session calls it for every prompt turn, also one a queued prompt follows
-// at once, whose end turnState never sees.
+// at once, whose end turnState never sees, and one a close cut off.
 func (d *acpDriver) turnEnded(entry *supervised, stop string) {
 	if acp.StopReason(stop) != acp.StopReasonRefusal {
 		d.s.endRefusals(entry)
 		return
 	}
-	turns, since := 0, time.Now().UTC()
-	d.record(entry, func() {
-		entry.refusedTurns++
-		if turns = entry.refusedTurns; turns == refusedTurnsStop {
-			entry.refusedSince = since
-		}
-		d.s.noteRefusals(entry)
-		d.s.saveRefusalsLocked(entry)
-	})
+	since := time.Now().UTC()
+	d.s.mu.Lock()
+	if d.s.runs[entry.runID] != entry {
+		d.s.mu.Unlock()
+		return
+	}
+	entry.refusedTurns++
+	turns := entry.refusedTurns
+	if turns == refusedTurnsStop {
+		entry.refusedSince = since
+	}
+	d.s.noteRefusals(entry)
+	d.s.saveRefusalsLocked(entry)
+	err := d.s.writeSidecar(entry.sidecar())
+	d.s.mu.Unlock()
+	if err != nil {
+		slog.Warn("scheduler: record the refused turn", "run", entry.runID, "error", err)
+	}
 	c := d.s.coordinationSeam()
 	if turns != refusedTurnsStop || c == nil || !c.enabled {
 		return
@@ -111,7 +120,8 @@ func (s *Scheduler) clearRefusalsLocked(entry *supervised) {
 // there was one: the mail whose wakes were refused is owed again then.
 func (s *Scheduler) endRefusals(entry *supervised) bool {
 	s.mu.Lock()
-	if entry.refusedTurns == 0 {
+	// A stopped agent's callback can outlast the session's record.
+	if entry.refusedTurns == 0 || s.runs[entry.runID] != entry {
 		s.mu.Unlock()
 		return false
 	}

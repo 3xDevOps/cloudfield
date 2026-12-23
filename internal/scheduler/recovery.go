@@ -585,6 +585,7 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	delete(s.evidenceUnavailable, entry.runID)
 	s.closeDone(entry)
 	delete(s.runs, entry.runID)
+	s.refused.Delete(entry.runID)
 	s.mu.Unlock()
 	s.removeSidecar(entry.runID)
 	return nil
@@ -1128,6 +1129,7 @@ func (s *Scheduler) admitRecoveryAttachment(ctx context.Context, r *domain.Run, 
 		s.mu.Lock()
 		if resumeErr != nil {
 			delete(s.runs, r.ID)
+			s.refused.Delete(r.ID)
 			s.syncRunUserReservationsLocked()
 			s.mu.Unlock()
 			entry.lifecycleMu.Unlock()

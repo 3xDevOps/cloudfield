@@ -470,8 +470,8 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 			return protocol.CoordReplyResult{}, rpcErr
 		}
 		// The question lets the reply through; the asker's state is told only
-		// to a session that may message it.
-		if s.reachable(ctx, method, self, asker) != nil {
+		// to a session that may message it. One that ended since reads no mail.
+		if asker.Status.Terminal() || s.reachable(ctx, method, self, asker) != nil {
 			refused = ""
 		}
 	}
