@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { api } from '@/lib/api'
+import { api, ApiError, codeConflict } from '@/lib/api'
 import { RefusedCallout } from '@/routes/run/refused-callout'
 import { useStore } from '@/store'
 import type { AcpSession } from '@/store/sessions'
-import { run, runRecords } from '@/test/fixtures'
+import { run, runRecords, serverInfo } from '@/test/fixtures'
+import { hintOn } from '@/test/tooltip'
 
 const title = 'The model provider refused this conversation 4 times in a row'
 const flagged = 'This content was flagged for possible cybersecurity risk.\nSee https://example.com/policy.'
@@ -31,9 +32,9 @@ function turn(number: number, text: string, stop: string) {
 
 const session = { turns: [turn(1, 'An earlier refusal.', 'refusal'), turn(2, flagged, 'refusal')] } as unknown as AcpSession
 
-function show(over: Parameters<typeof run>[0] = {}, held: AcpSession | undefined = session) {
+function show(over: Parameters<typeof run>[0] = {}, held: { session?: AcpSession } = { session }) {
   const record = runRecords(run({ id: 'run_1', status: 'needs-attention', mode: 'acp', acp: true, state: 'needs-you', reason: 'The model provider refused 4 turns in a row', ...over })).run_1!
-  return render(<RefusedCallout run={record} session={held} />)
+  return render(<RefusedCallout run={record} session={held.session} />)
 }
 
 const startButton = () => screen.getByRole('button', { name: 'Start a new conversation' })
@@ -55,8 +56,10 @@ describe('RefusedCallout', () => {
   })
 
   it('stands without the words of a refusal that is not loaded', () => {
-    show({}, undefined)
-    expect(screen.getByRole('status', { name: title })).toBeDefined()
+    show({}, {})
+    const notice = screen.getByRole('status', { name: title })
+    expect(notice.textContent).not.toContain('flagged')
+    expect(notice.querySelector('.font-code')).toBeNull()
   })
 
   it('starts a new conversation once confirmed, and its button keeps its label while it runs', async () => {
@@ -74,11 +77,27 @@ describe('RefusedCallout', () => {
   })
 
   it('shows the real error of a new conversation that did not start', async () => {
-    vi.spyOn(api, 'runConversation').mockRejectedValue(new Error('session is asleep; wake it first'))
+    vi.spyOn(api, 'runConversation').mockRejectedValue(new ApiError(409, 'session control is held by mem_bob', codeConflict))
     show()
     await confirmStart()
-    expect((await screen.findByRole('alert')).textContent).toBe('New conversation failed: session is asleep; wake it first')
+    expect((await screen.findByRole('alert')).textContent).toBe('New conversation failed: session control is held by mem_bob')
     expect(startButton().getAttribute('aria-busy')).toBeNull()
+  })
+
+  it('offers Resume in place of a new conversation while the session has no sandbox', async () => {
+    useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [] }, info: { ...serverInfo, features: ['sandbox'] } })
+    const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+    show({ sandbox: { state: 'none' } })
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Resume', 'Close session…'])
+    const button = screen.getByRole('button', { name: 'Resume' })
+    expect(await hintOn(button)).toBe('The session has no sandbox. Resume starts a new one on its branch.')
+    await act(async () => fireEvent.click(button))
+    expect(resume).toHaveBeenCalledWith('run_1')
+  })
+
+  it.each(['awake', 'asleep'] as const)('offers a new conversation and no Resume with a sandbox that is %s', (state) => {
+    show({ sandbox: { state } })
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Start a new conversation', 'Close session…'])
   })
 
   it('opens the close dialog', () => {
@@ -98,6 +117,8 @@ describe('RefusedCallout', () => {
     ['one refused turn', { reason: 'turn ended: refusal' }],
     ['a turn under way', { status: 'running', state: 'working' }],
     ['a paused session', { paused: true }],
+    ['a sandbox that is starting', { sandbox: { state: 'starting' } }],
+    ['a sandbox that did not start', { sandbox: { state: 'none', error: 'no room to start' } }],
     ['a conversation that did not open', { conversation_error: 'Session not found' }],
   ] satisfies [string, Parameters<typeof run>[0]][])('is not shown for %s', (_, over) => {
     expect(show(over).container.textContent).toBe('')
