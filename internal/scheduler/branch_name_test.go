@@ -57,13 +57,21 @@ func (e *testEnv) launchNamed(t *testing.T, task string, opts domain.LaunchOptio
 	return run
 }
 
-func refusedName(t *testing.T, err error, why string) {
+const (
+	keepName          = ". Keep the name and describe the change in the pull request title."
+	keepNameAndTiming = keepName + " Next time, name the branch at launch or during the first turn."
+)
+
+func refusedName(t *testing.T, err error, branch, why, advice string) {
 	t.Helper()
+	want := "Cannot rename " + branch + " because " + why + advice
 	var perr *protocol.Error
-	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidState || !strings.Contains(perr.Message, why) {
-		t.Fatalf("NameBranch = %v, want a refusal saying %q", err, why)
+	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidState || perr.Message != want {
+		t.Fatalf("NameBranch = %v, want %q", err, want)
 	}
 }
+
+const fallbackReason = "Cloudfield locked the name when the first turn ended, the branch was pulled or pushed, or the session ended"
 
 // endTurn reports the end of run's turn and waits until the server has
 // made its branch's name final.
@@ -125,7 +133,7 @@ func TestAgentNamesItsBranchOnce(t *testing.T) {
 	})
 
 	_, err = e.sched.NameBranch(ctx, run.ID, "something-else", domain.BranchByAgent)
-	refusedName(t, err, "the agent named it already")
+	refusedName(t, err, branch, "the agent already named it", keepName)
 	if again, err := e.sched.NameBranch(ctx, run.ID, "login/redirect", domain.BranchByAgent); err != nil || again != branch {
 		t.Fatalf("naming it again the same = %q, %v; want %q", again, err, branch)
 	}
@@ -202,7 +210,7 @@ func TestFirstTurnEndNamesTheBranchAfterTheTitle(t *testing.T) {
 		t.Fatalf("repository has no %s", want)
 	}
 	_, err := e.sched.NameBranch(ctx, run.ID, "too-late", domain.BranchByAgent)
-	refusedName(t, err, "end of the first turn")
+	refusedName(t, err, want, fallbackReason, keepNameAndTiming)
 }
 
 // A session with a Linear issue and no title gets the key and its task
@@ -226,7 +234,7 @@ func TestFirstTurnEndWithoutATitleNamesTheBranchAfterTheIssue(t *testing.T) {
 
 // A branch something outside the server holds by its name keeps it: one
 // pushed to a remote, one a member pulled, one a pull request was opened
-// from.
+// from, or one a subsession started from.
 func TestBranchOthersHoldKeepsItsName(t *testing.T) {
 	t.Parallel()
 	e, _ := namingEnv(t)
@@ -235,7 +243,7 @@ func TestBranchOthersHoldKeepsItsName(t *testing.T) {
 	pushed := e.launchNamed(t, "fix the login bug", domain.LaunchOptions{})
 	runGit(t, pushed.Worktree, "update-ref", "refs/remotes/origin/"+pushed.Branch, "HEAD")
 	_, err := e.sched.NameBranch(ctx, pushed.ID, "other", domain.BranchByAgent)
-	refusedName(t, err, "pushed to origin/"+pushed.Branch)
+	refusedName(t, err, pushed.Branch, "it was pushed to origin/"+pushed.Branch, keepNameAndTiming)
 	if err = e.db.SetRunTitle(ctx, pushed.ID, "A title"); err != nil {
 		t.Fatal(err)
 	}
@@ -246,25 +254,35 @@ func TestBranchOthersHoldKeepsItsName(t *testing.T) {
 	tracked := e.launchNamed(t, "tidy the docs", domain.LaunchOptions{})
 	runGit(t, tracked.Worktree, "config", "branch."+tracked.Branch+".remote", "origin")
 	_, err = e.sched.NameBranch(ctx, tracked.ID, "other", domain.BranchByAgent)
-	refusedName(t, err, "tracks a branch of a remote")
+	refusedName(t, err, tracked.Branch, "it tracks a remote branch", keepNameAndTiming)
 	// The name stays final once the checkout forgets the remote.
 	runGit(t, tracked.Worktree, "config", "--unset", "branch."+tracked.Branch+".remote")
 	_, err = e.sched.NameBranch(ctx, tracked.ID, "other", domain.BranchByAgent)
-	refusedName(t, err, "when it was pulled, pushed")
+	refusedName(t, err, tracked.Branch, fallbackReason, keepNameAndTiming)
 
 	pulled := e.launchNamed(t, "add a test", domain.LaunchOptions{})
 	if err = e.sched.FinalizeBranch(ctx, pulled.ID); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e.sched.NameBranch(ctx, pulled.ID, "other", domain.BranchByAgent)
-	refusedName(t, err, "when it was pulled")
+	refusedName(t, err, pulled.Branch, fallbackReason, keepNameAndTiming)
 
 	reviewed := e.launchNamed(t, "open a pull request", domain.LaunchOptions{})
 	if err = e.db.RecordRunPullRequest(ctx, &store.RunPullRequest{RunID: reviewed.ID, Repository: "acme/app", Number: 7, URL: "https://github.com/acme/app/pull/7", State: "open", ObservedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = e.sched.NameBranch(ctx, reviewed.ID, "other", domain.BranchByAgent)
-	refusedName(t, err, "pull request")
+	refusedName(t, err, reviewed.Branch, "a pull request was opened from it", keepNameAndTiming)
+
+	parent := e.launchNamed(t, "start a subsession", domain.LaunchOptions{})
+	if err = e.sched.FinalizeBranch(ctx, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = e.db.ReserveChild(ctx, e.child(parent, "review", "", testBaseCommit)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.sched.NameBranch(ctx, parent.ID, "other", domain.BranchByAgent)
+	refusedName(t, err, parent.Branch, "a subsession was started from it", keepNameAndTiming)
 }
 
 // The idle a mode switch reports ends no turn, so it names no branch.
@@ -309,9 +327,9 @@ func TestEndedSessionKeepsItsBranchName(t *testing.T) {
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunMerged)
 	_, err := e.sched.NameBranch(ctx, run.ID, "other", domain.BranchByAgent)
-	refusedName(t, err, "the session has ended")
+	refusedName(t, err, "the branch", "the session has ended", keepNameAndTiming)
 	// Recorded, so a resumed session keeps the name too.
-	if why, finalErr := e.db.BranchFinal(ctx, run.ID); finalErr != nil || !strings.Contains(why, "its session ended") {
+	if why, finalErr := e.db.BranchFinal(ctx, run.ID); finalErr != nil || why != fallbackReason {
 		t.Fatalf("BranchFinal of an ended session = %q, %v; want its name final", why, finalErr)
 	}
 }
@@ -572,7 +590,7 @@ func TestAnEndWaitsForTheRenameInFlight(t *testing.T) {
 				t.Fatalf("branch = %q, want %q", row.Branch, want)
 			}
 			_, err = e.sched.NameBranch(ctx, run.ID, "other", domain.BranchByAgent)
-			refusedName(t, err, "the session has ended")
+			refusedName(t, err, "the branch", "the session has ended", keepNameAndTiming)
 		})
 	}
 }
