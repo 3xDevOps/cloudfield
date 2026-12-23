@@ -1300,7 +1300,7 @@ func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool
 	if err != nil {
 		return false
 	}
-	if elsewhere(r) {
+	if heldElsewhere(r) {
 		return true
 	}
 	if !r.Status.Terminal() {

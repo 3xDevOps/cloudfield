@@ -10,11 +10,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// WorkersNone is runs.machine of a session on workers while no worker
-// holds its VM. It is no worker's name and no joined machine's ID: neither
-// holds a colon.
-const WorkersNone = "workers:none"
-
 // The states of a session on workers.
 const (
 	// WorkerUnplaced is a session no machine holds.

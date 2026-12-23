@@ -645,3 +645,51 @@ func TestAReplacementIsPreparedOnlyWithTheLayoutItReplaces(t *testing.T) {
 		t.Errorf("preparing changed the route of the VM it would replace, or called its machine: %v", hosts.sent())
 	}
 }
+
+type listedHosts struct{ *builtHosts }
+
+func (listedHosts) StateDirs() bool { return true }
+
+// Where machines take a list, an agent with no state directory and one
+// with several and files of the home both run there. The state disk is
+// there for each, and what other machines are sent does not change.
+func TestAStagedSessionListsItsAgentsStateDirectories(t *testing.T) {
+	home := t.TempDir()
+	base := func() runtime.Spec {
+		spec := stagedSessionSpec(t)
+		spec.Mounts = append(spec.Mounts[:2:2], spec.Mounts[3:]...)
+		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: home, ContainerPath: "/home/agent"})
+		return spec
+	}
+	several := base()
+	several.Mounts = append(several.Mounts,
+		runtime.Mount{HostPath: "/srv/state/run-a", Subpath: "1", ContainerPath: "/home/agent/.a", Kind: runtime.MountState},
+		runtime.Mount{HostPath: "/srv/state/run-a", ContainerPath: "/home/agent/.a/login.json", Kind: runtime.MountSeed},
+		runtime.Mount{HostPath: "/srv/state/run-a", Subpath: "0", ContainerPath: "/home/agent/.b", Kind: runtime.MountState},
+	)
+	for name, c := range map[string]struct {
+		spec runtime.Spec
+		want []*hostpb.StateDir
+	}{
+		"none": {base(), nil},
+		"several": {several, []*hostpb.StateDir{
+			{Name: "1", Target: "/home/agent/.a", Seed: []string{"login.json"}, After: 1}, {Name: "0", Target: "/home/agent/.b", After: 1},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hosts := newStagerHosts()
+			hosts.target = "/var/lib/state"
+			if _, err := stagedRuntime(t, listedHosts{hosts}).Create(t.Context(), c.spec); err != nil {
+				t.Fatal(err)
+			}
+			got := hosts.specs[0]
+			if want := (&hostpb.HostSpec{StateDisk: true, StateDirs: c.want}); !proto.Equal(&hostpb.HostSpec{StateDisk: got.GetStateDisk(), StateDirs: got.GetStateDirs()}, want) {
+				t.Fatalf("state = %v; want %v", got.GetStateDirs(), want)
+			}
+			hosted := newStagerHosts()
+			if _, err := stagedRuntime(t, hosted).Create(t.Context(), c.spec); err == nil || len(hosted.sent()) != 0 {
+				t.Fatalf("create on machines that take no list = %v; want a refusal", err)
+			}
+		})
+	}
+}

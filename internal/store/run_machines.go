@@ -11,6 +11,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
+// WorkersNone is runs.machine of a session on workers while no worker
+// holds its VM. It is no worker's name and no joined machine's ID: neither
+// holds a colon.
+const WorkersNone = "workers:none"
+
 // RunMachineStore is the joined machine each session was given to at its
 // launch. CreateRun stores it, from domain.Run.ChosenMachine, in the
 // transaction that makes the row.
