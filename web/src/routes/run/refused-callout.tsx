@@ -1,0 +1,89 @@
+import { useState } from 'react'
+import { CircleCheck, MessageSquarePlus } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { well } from '@/components/ui/code'
+import { Clamped } from '@/components/ui/request-card'
+import { api } from '@/lib/api'
+import { errorSentence } from '@/lib/format'
+import { isPaused, refusedTurns } from '@/lib/needs-you'
+import { allowed } from '@/lib/permissions'
+import { cn } from '@/lib/utils'
+import { ConfirmNewConversation } from '@/routes/run/sleep-callout'
+import { useStore } from '@/store'
+import { useSelf } from '@/store/hooks'
+import { isTerminal, type RunRecord } from '@/store/runs'
+import { rowsOfTurn } from '@/store/session-rows'
+import type { AcpSession } from '@/store/sessions'
+
+/** The provider's own words: the agent's last message in the newest refused turn. */
+function providerWords(session: AcpSession | undefined): string | undefined {
+  const refused = [...(session?.turns ?? [])].reverse().find((turn) => turn.items.some((item) => item.kind === 'turn_end' && item.stop_reason === 'refusal'))
+  return refused && [...rowsOfTurn(refused)].reverse().find((row) => row.kind === 'assistant')?.text
+}
+
+/** A session Cloudfield stopped waking because its model provider kept refusing: the provider's words and the ways out. */
+export function RefusedCallout({ run, session }: { run: RunRecord; session: AcpSession | undefined }) {
+  const paused = useStore((s) => isPaused(run, s))
+  const turns = refusedTurns(run)
+  if (turns === undefined || paused || run.conversation_error || run.sandbox?.state === 'ending' || isTerminal(run.status)) return null
+  return <Refused run={run} turns={turns} words={providerWords(session)} />
+}
+
+function Refused({ run, turns, words }: { run: RunRecord; turns: number; words?: string }) {
+  const self = useSelf(run.workspace_id)
+  const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const target = { owner: run.member_id, protected: run.protected, steerOthers }
+  const maySteer = allowed('steer', self, target)
+  const mayClose = allowed('kill', self, target)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [confirm, setConfirm] = useState(false)
+  const start = async () => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await api.runConversation(run.id, 'new')
+    } catch (err) {
+      setError(errorSentence(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const title = `The model provider refused this conversation ${turns} times in a row`
+  return (
+    <>
+      <Callout
+        role="status"
+        aria-label={title}
+        tone={maySteer ? 'needs-you' : 'neutral'}
+        title={title}
+        blockDetail
+        actions={(maySteer || mayClose) && (
+          <>
+            {maySteer && (
+              <Button size="sm" variant="secondary" busy={busy} onClick={() => setConfirm(true)}>
+                <MessageSquarePlus aria-hidden />Start a new conversation
+              </Button>
+            )}
+            {mayClose && (
+              <Button size="sm" variant="secondary" onClick={() => useStore.getState().openPaletteDialog('close', run.id)}>
+                <CircleCheck aria-hidden />Close session…
+              </Button>
+            )}
+          </>
+        )}
+      >
+        <span className="block">This is the provider's decision, not Cloudfield's.</span>
+        {words && (
+          <div className={cn(well, 'my-2 px-3 py-2 font-code leading-5 text-text')}>
+            <Clamped className="max-h-[3lh]"><p className="wrap-anywhere whitespace-pre-wrap">{words}</p></Clamped>
+          </div>
+        )}
+        <span className="block">Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.</span>
+        {error && <span role="alert" className="mt-1 block text-state-failed">New conversation failed: {error}</span>}
+      </Callout>
+      <ConfirmNewConversation open={confirm} onOpenChange={setConfirm} onConfirm={() => void start()} />
+    </>
+  )
+}

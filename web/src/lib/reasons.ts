@@ -18,7 +18,7 @@ export const timerLoopReason = 'This session has only re-set a timer 3 times'
 const stopReasons: Record<string, string> = {
   max_tokens: 'the reply reached its token limit',
   max_turn_requests: 'too many model requests in one turn',
-  refusal: 'the agent refused',
+  refusal: 'the model provider refused the turn',
 }
 
 const stoppedBecause = (stop: string) => `Stopped: ${stopReasons[stop] ?? stop}`

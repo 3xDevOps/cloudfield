@@ -81,8 +81,8 @@ stay its own state's. Something waits on a member when:
 
 - a permission request, question, sudo request or form waits on them: the member in control, else the owner;
 - the session or a teammate asked them a question, or a message to the agent waits for their review;
-- they own it and it is Disconnected or Agent not running, its conversation was not restored, it is blocked, or its
-  turn stopped and a reply would let it go on;
+- they own it and it is Disconnected or Agent not running, its conversation was not restored, it is blocked, its
+  turn stopped and a reply would let it go on, or its model provider refused several turns in a row;
 - they own it and it failed or was interrupted and nobody has opened it yet, its diff is not current, or it ended with
   a checkout kept.
 
@@ -106,7 +106,7 @@ Answer or Resume, beside Open to the side ([layout.md](layout.md#session-rows)).
 | Disconnected, or a conversation not restored | Open chat; in a Standard session, Open terminal |
 | Blocked | Open terminal |
 | Failed, not opened by its owner | Review |
-| Any other Needs you item (diff not current, checkout kept, ended before it finished) | Open |
+| Any other Needs you item (the model provider keeps refusing, diff not current, checkout kept, ended before it finished) | Open |
 | Not in Needs you, and the session can resume (paused, failed, interrupted, sandbox freed) | Resume, or Retry when its start failed |
 | Finished: review | Review |
 | Every other state | Open |
