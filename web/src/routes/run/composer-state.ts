@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { resumeBackgroundFeature, type RoomMessage, type RunParks } from '@/lib/types'
+import { draftOf, moveMentions, type DraftMention } from '@/lib/mentions'
+import { resumeBackgroundFeature, type RoomMention, type RoomMessage, type RunParks } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
 import { isTerminal, pruneRuns, type RunRecord } from '@/store/runs'
@@ -12,6 +13,8 @@ export interface ComposerImage {
 
 export interface ComposerDraft {
   body: string
+  /** The people picked in `body`. */
+  mentions: DraftMention[]
   images: ComposerImage[]
   /** Sending the same prompt again reuses the key, so the server delivers it once. */
   idempotency?: { identity: string; key: string }
@@ -24,7 +27,7 @@ export interface ComposerDraft {
   uploadError?: string
 }
 
-const noDraft: ComposerDraft = { body: '', images: [] }
+const noDraft: ComposerDraft = { body: '', mentions: [], images: [] }
 
 // Not a root-store slice: a write there made during an event drain would reach
 // the textarea a frame late.
@@ -52,8 +55,10 @@ export function useDraftError(runID: string): string | undefined {
   return useDrafts((drafts) => drafts[runID]?.error)
 }
 
-export function saveComposerDraft(runID: string, patch: Partial<ComposerDraft>): void {
-  const draft = { ...composerDraft(runID), ...patch }
+/** A text saved without its mentions keeps the draft's, moved with the edit, which ended at `caret`. */
+export function saveComposerDraft(runID: string, patch: Partial<ComposerDraft>, caret?: number): void {
+  const before = composerDraft(runID)
+  const draft = { ...before, ...(patch.body !== undefined && { mentions: moveMentions(before.body, patch.body, before.mentions, caret) }), ...patch }
   const drafts = { ...useDrafts.getState(), [runID]: draft }
   if (!draft.body && draft.images.length === 0 && !draft.busy && !draft.uploading && !draft.error && !draft.uploadError) delete drafts[runID]
   useDrafts.setState(drafts, true)
@@ -78,8 +83,8 @@ export function beginDraftRequest(runID: string, kind: 'busy' | 'uploading', pat
 }
 
 /** The key to send these contents under: the last attempt's while they are unchanged. */
-export function draftSendKey(draft: ComposerDraft, text: string, attachments: string[]): NonNullable<ComposerDraft['idempotency']> {
-  const identity = JSON.stringify([text, attachments])
+export function draftSendKey(draft: ComposerDraft, text: string, attachments: string[], mentions: RoomMention[] = []): NonNullable<ComposerDraft['idempotency']> {
+  const identity = JSON.stringify([text, attachments, mentions])
   return { identity, key: draft.idempotency?.identity === identity ? draft.idempotency.key : crypto.randomUUID() }
 }
 
@@ -90,10 +95,18 @@ export const sentDraft: Partial<ComposerDraft> = { body: '', images: [], idempot
 let restored = 0
 
 /** Puts a message taken back from the agent ahead of what the box holds; its files keep the paths they were uploaded to. */
-export function restoreDraft(runID: string, message: Pick<RoomMessage, 'body' | 'attachments'>): void {
+export function restoreDraft(runID: string, message: Pick<RoomMessage, 'body' | 'mentions' | 'attachments'>): void {
   const draft = composerDraft(runID)
   const files = (message.attachments ?? []).map((path) => ({ id: --restored, file: new File([], path.slice(path.lastIndexOf('/') + 1)), path }))
-  saveComposerDraft(runID, { body: [message.body, draft.body].filter(Boolean).join('\n\n'), images: [...files, ...draft.images], idempotency: undefined })
+  const taken = draftOf(message)
+  const body = [taken.body, draft.body].filter(Boolean).join('\n\n')
+  const shift = body.length - draft.body.length
+  saveComposerDraft(runID, {
+    body,
+    mentions: [...taken.mentions, ...draft.mentions.map((mention) => ({ ...mention, start: mention.start + shift }))],
+    images: [...files, ...draft.images],
+    idempotency: undefined,
+  })
 }
 
 useStore.subscribe((state, previous) => {

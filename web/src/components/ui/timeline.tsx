@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import {
   ArrowRightLeft,
@@ -25,6 +25,9 @@ import { cn, focusRing, focusRingInset } from '@/lib/utils'
 
 const collapsedLines = 8
 
+/** Set around the row a jump lands on, where a clamp that hides the viewer's own name opens. */
+export const LandedRow = createContext(false)
+
 export function ClampedBody({ children, className }: { children: React.ReactNode; className?: string }) {
   const body = useRef<HTMLDivElement>(null)
   const [long, setLong] = useState(false)
@@ -35,6 +38,12 @@ export function ClampedBody({ children, className }: { children: React.ReactNode
     const lineHeight = Number.parseFloat(getComputedStyle(node).lineHeight) || 22
     setLong(node.scrollHeight > lineHeight * collapsedLines + 1)
   }, [children])
+  const landed = useContext(LandedRow)
+  useLayoutEffect(() => {
+    if (!landed || !long) return
+    const name = body.current!.querySelector('[data-you]')
+    if (name && name.getBoundingClientRect().top >= body.current!.getBoundingClientRect().bottom) setOpen(true)
+  }, [landed, long])
   return (
     <>
       <div ref={body} className={cn('text-prose break-words whitespace-pre-wrap text-text', long && !open && 'line-clamp-8', className)}>
@@ -125,6 +134,8 @@ export function MessageRow({
     <div data-slot="message-row" className="group/message ml-auto flex w-fit max-w-[82%] min-w-0 flex-col items-end gap-1.5">
       {children && (
         <div className="relative max-w-full min-w-0 rounded-dialog rounded-br-chip bg-hover px-3.25 py-2">
+          {/* Lit when a jump lands on the message. */}
+          <div aria-hidden data-slot="message-flash" className="pointer-events-none absolute inset-0 rounded-[inherit]" />
           <ClampedBody>{children}</ClampedBody>
           {border && <BubbleBorder {...border} />}
         </div>

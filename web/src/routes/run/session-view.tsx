@@ -15,6 +15,7 @@ import { api } from '@/lib/api'
 import { useRefuseStrayFileDrops } from '@/lib/file-drag'
 import { prefersReducedMotion, useDelayed } from '@/lib/hooks'
 import { memberName } from '@/lib/member-name'
+import { flash } from '@/lib/motion'
 import { backgroundReason, liveStateOf, runLabel, stateTone } from '@/lib/status'
 import { RunFileLinks } from '@/routes/files/path-link'
 import { branchLabel } from '@/lib/repos'
@@ -28,6 +29,8 @@ import { Composer } from '@/routes/run/composer'
 import { useDraftTyped } from '@/routes/run/composer-state'
 import { useComposerDrop } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
+import { useMessageLanding } from '@/routes/run/note-landing'
+import { GoneLine } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
 import { SessionFailureCallout } from '@/routes/run/session-failure'
 import { SleepCallout } from '@/routes/run/sleep-callout'
@@ -133,14 +136,14 @@ function withSteers(rows: SessionRow[], room: RoomMessage[], floor: number): Ses
       used.add(messageID)
     }
     if (!steer) return messageID ? { ...row, id: messageID, itemID: row.id } : row
-    return { ...row, id: steer.id, itemID: row.id, body: steer.body, images: roomImages(steer) ?? row.images, files: roomFiles(steer) ?? row.files, authorID: steer.actor_id, via: steer.via, ...deliveryOf(steer) }
+    return { ...row, id: steer.id, itemID: row.id, body: steer.body, mentions: steer.mentions, images: roomImages(steer) ?? row.images, files: roomFiles(steer) ?? row.files, authorID: steer.actor_id, via: steer.via, ...deliveryOf(steer) }
   }).filter((row): row is SessionRow => row !== null)
   // A message its author took back leaves; one the server cancelled stays, with why.
   const cancelledWithWhy = (m: RoomMessage) => m.state === 'cancelled' && !!m.failure && m.via !== agentMailVia
   const waiting = steers
     .filter((m) => !used.has(m.id) && (m.state !== 'cancelled' || cancelledWithWhy(m)) &&
       (Date.parse(m.created_at) >= floor || m.state === 'queued' || agentQueued(m) || cancelledWithWhy(m)))
-    .map((m): SessionRow => ({ kind: 'user', id: m.id, at: m.created_at, body: m.body, images: roomImages(m), files: roomFiles(m), authorID: m.actor_id, via: m.via, ...deliveryOf(m) }))
+    .map((m): SessionRow => ({ kind: 'user', id: m.id, at: m.created_at, body: m.body, mentions: m.mentions, images: roomImages(m), files: roomFiles(m), authorID: m.actor_id, via: m.via, ...deliveryOf(m) }))
   return byTime(matched, waiting)
 }
 
@@ -392,6 +395,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   const list = useRef<VListHandle>(null)
   const pinned = useRef(true)
   const [following, setFollowing] = useState(true)
+  /** Whether the end is in view, which a jump to a message near it leaves so. */
+  const [atEnd, setAtEnd] = useState(true)
   const pin = (value: boolean) => {
     pinned.current = value
     setFollowing(value)
@@ -411,6 +416,16 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   })
   const lastInput = useRef(-Infinity)
   const viewport = useRef<HTMLDivElement>(null)
+  /** Earlier items are read until the message to land on is among them, with the list held at its top. */
+  const seeking = useRef(false)
+  const seek = (read: () => Promise<void>) => {
+    seeking.current = true
+    pin(false)
+    list.current?.scrollToIndex(0)
+    void read()
+  }
+  const landing = useMessageLanding(run.id, active && tileFocused && !covered && !loading, room, () => seek(room.loadOlder), true)
+  if (landing.id === undefined) seeking.current = false
   const previous = useRef({ flat, older })
   const before = previous.current
   let shift = false
@@ -425,7 +440,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
     const top = Math.max(0, handle.findItemIndex(handle.scrollOffset) - placeholder)
     // shift keeps the distance from the end, which moves with any row that resizes below the reader, so a row they see is restored too.
     shift = before.flat.length - kept <= top + 1
-    if (!pinned.current) {
+    if (seeking.current) anchor = { index: 0, offset: 0 }
+    else if (!pinned.current) {
       const last = handle.findItemIndex(handle.scrollOffset + handle.viewportSize) - placeholder
       for (let row = top; row <= last && !anchor; row++) {
         const next = flat.findIndex((item) => item.key === before.flat[row]!.key)
@@ -461,8 +477,11 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
     viewport.current?.focus({ preventScroll: true })
   }
   const focusedIndex = focused === null ? -1 : flat.findIndex((item) => item.key === focused)
+  /** A jump that ended near the end of a running turn stays there: the reply does not push the message away. */
+  const landed = useRef(false)
   const markInput = () => {
     lastInput.current = performance.now()
+    landed.current = false
   }
   // Pressing a control opens a block, and measuring its rows moves the offset: that is not the person scrolling.
   const markScrollKey = (event: React.KeyboardEvent) => {
@@ -471,22 +490,49 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   const markPointer = (event: React.PointerEvent) => {
     if (!onControl(event.target)) markInput()
   }
+  const endShows = () => list.current !== null && list.current.scrollOffset + list.current.viewportSize >= list.current.scrollSize - bottomSlack
   const follow = useRef<(grown?: boolean) => void>(() => {})
   follow.current = (grown = false) => {
-    if (!active || !pinned.current || count === 0) return
+    if (!pinned.current) return setAtEnd(endShows())
+    if (!active || count === 0) return
     if (grown) list.current?.scrollTo(list.current.scrollSize)
     else list.current?.scrollToIndex(count - 1, { align: 'end' })
   }
   useLayoutEffect(() => follow.current(), [active, count])
-  const reveal = useStore((s) => s.sessionReveal[run.id])
+  const reveal = useStore((s) => (active && !loading ? s.sessionReveal[run.id] : undefined))
+  const target = landing.id ?? reveal
+  const targetIndex = target === undefined ? -1 : flat.findIndex((item) => item.key === target || (item.kind === 'row' && item.row.kind === 'user' && item.row.itemID === target))
+  const turnRunning = session?.state?.turn_in_flight === true
+  // A chat that shows whole has no latest to jump to.
+  const unpin = () => pin(!turnRunning && list.current!.viewportSize > 0 && list.current!.scrollSize <= list.current!.viewportSize)
   useLayoutEffect(() => {
-    if (!active || !reveal || loading) return
+    if (targetIndex !== -1) {
+      unpin()
+      list.current!.scrollToIndex(targetIndex + Number(older), { align: 'center' })
+    } else if (reveal) useStore.getState().revealSessionRow(run.id, undefined)
+  }, [targetIndex, older, reveal, run.id])
+  const land = useRef<(row: HTMLElement) => void>(() => {})
+  land.current = (row) => {
+    if (targetIndex === -1) return
+    // virtua hides a row until it has measured it, and a hidden one takes no focus.
+    if (getComputedStyle(row).visibility === 'hidden') return void requestAnimationFrame(() => land.current(row))
+    const handle = list.current!
+    const box = footer.current!.offsetHeight
+    unpin()
+    landed.current = true
+    handle.scrollToIndex(targetIndex + Number(older), row.offsetHeight < handle.viewportSize - box ? { align: 'center', offset: box / 2 } : { align: 'start' })
+    row.tabIndex = -1
+    row.focus({ preventScroll: true })
+    flash(row.querySelector('[data-slot=message-flash]') ?? row)
     useStore.getState().revealSessionRow(run.id, undefined)
-    const index = flat.findIndex((item) => item.key === reveal || (item.kind === 'row' && item.row.kind === 'user' && item.row.itemID === reveal))
-    if (index === -1) return
-    pin(false)
-    list.current?.scrollToIndex(index + Number(older), { align: 'center' })
-  }, [active, reveal, loading, flat, older, run.id])
+    landing.settle()
+  }
+  const landOn = useCallback((row: HTMLElement) => land.current(row), [])
+  useEffect(() => {
+    if (!landing.gone) return
+    pin(true)
+    follow.current()
+  }, [landing.gone])
   useEffect(() => {
     const node = viewport.current
     if (!node) return
@@ -533,6 +579,16 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   }
   const loadingOlder = roomLoading || (enhanced && Boolean(session?.olderLoading))
   const olderError = enhanced ? session?.olderError : undefined
+  // The message is here and its place is not: it is in a part of the agent's log not read yet.
+  useEffect(() => {
+    if (!landing.here || targetIndex !== -1 || loadingOlder || olderError || roomError) return
+    if (enhanced && session?.more) seek(() => loadOlderItems(useStore, api, run.id))
+    else landing.miss()
+  }, [landing.id, landing.here, targetIndex, loadingOlder, olderError, roomError, session?.more])
+  const notices = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (landing.id !== undefined && (olderError || roomError)) notices.current!.focus()
+  }, [landing.id, olderError, roomError])
   const loadEarlier = () => {
     const handle = list.current
     if (!active || !enhanced || !older || loadingOlder || olderError || roomError || !handle || handle.viewportSize === 0) return
@@ -588,8 +644,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         onKeyDownCapture={markScrollKey}
         onPointerDownCapture={markPointer}
       >
-        {(log?.error || roomError || olderError) && (
-          <div className={cn(sessionColumn, 'flex flex-col gap-2 pt-3')}>
+        {(log?.error || roomError || olderError || landing.gone) && (
+          // A press on Retry, or a key on the way to it, does not give the jump up that it goes on with.
+          <div ref={notices} tabIndex={-1} data-landing-retry="" className={cn(sessionColumn, 'flex flex-col gap-2 pt-3 outline-none')}>
             {log?.error && (
               <Callout tone="failed" title="The conversation history could not be read" actions={<Button size="sm" variant="secondary" onClick={() => void readSessionLog(useStore, api, run)}>Retry</Button>}>
                 {log.error}
@@ -605,6 +662,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
                 {roomError}
               </Callout>
             )}
+            {landing.gone && <GoneLine what="message" onDismiss={landing.dismiss} />}
           </div>
         )}
         {enhanced && count === 0 && (checkpoint !== null || !loading)
@@ -623,13 +681,13 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           bufferSize={readAhead}
           // virtua looks no rows ahead while it estimates row sizes, and without this it starts again from kept ones.
           itemSize={cache && 40}
-          keepMounted={focusedIndex >= 0 ? [focusedIndex + Number(older)] : undefined}
-          onScroll={(offset) => {
-            const handle = list.current
-            if (!handle) return
+          keepMounted={[focusedIndex, targetIndex].filter((index) => index >= 0).map((index) => index + Number(older))}
+          onScroll={() => {
+            const end = endShows()
+            setAtEnd(end)
             // Only the person's own scrolling unpins; resizes and row measurements move the offset too.
-            if (offset + handle.viewportSize >= handle.scrollSize - bottomSlack) {
-              if (!pinned.current) pin(true)
+            if (end) {
+              if (!pinned.current && !(landed.current && turnRunning)) pin(true)
             } else if (pinned.current && performance.now() - lastInput.current < userScrollWindow) pin(false)
             loadEarlier()
           }}
@@ -652,6 +710,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
               key={item.key}
               itemKey={item.key}
               arrivals={arrivals}
+              land={index - Number(older) === targetIndex ? landOn : undefined}
               data-slot={index === 0 && !older ? 'first-message' : undefined}
               role="article"
               aria-posinset={index + (older ? 0 : 1)}
@@ -674,7 +733,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         </VList>
         {notesWide && <NotesRail run={run} room={room} />}
         {/* Over the thread's end, out of the layout: a row of its own would resize the log each time it came and went. */}
-        {!following && count > 0 && !loading && (
+        {!following && !atEnd && count > 0 && !loading && (
           <Button variant="secondary" size="sm" className="absolute bottom-[calc(var(--composer-height)+0.5rem)] left-1/2 -translate-x-1/2 animate-fade-in rounded-full bg-raised text-ui-sm shadow-overlay motion-reduce:animate-none" onClick={jumpToLatest}>
             <ArrowDown />
             Jump to latest

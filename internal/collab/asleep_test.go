@@ -155,10 +155,9 @@ func TestAMentionMovesToTheMessageSentAgain(t *testing.T) {
 				}
 				f.told(t, f.other.ID)
 			}
-			other := f.ask(f.owner, "other words", nil)
-			other.Body = "Lin wait"
-			different := f.post(t, other)
-			if err := f.svc.SeeMentions(t.Context(), f.other.ID, []string{different.ID}); err != nil {
+			// A message the Assistant sent as its author since is not theirs.
+			assistant := f.input(store.RoomMessageSteerRequest, "assistant", "carry on")
+			if _, err := f.svc.Post(domain.WithVia(t.Context(), "the Assistant"), assistant); err != nil {
 				t.Fatal(err)
 			}
 
@@ -177,8 +176,23 @@ func TestAMentionMovesToTheMessageSentAgain(t *testing.T) {
 			} else {
 				listed(again.ID, fresh.ID)
 			}
-			f.got(t, "Lin wait", "Lin look", "Lin look")
+			f.got(t, "carry on", "Lin look", "Lin look")
 		})
+	}
+}
+
+// The same words after another message of their author's are no retry of the
+// one that failed before it: who they mention is told again.
+func TestAMentionRepeatedLaterIsNew(t *testing.T) {
+	f := newAsleepFixture(t)
+	failed := f.post(t, f.ask(f.owner, "failed", func(context.Context) error { return errors.New("no room") }))
+	if err := f.svc.SeeMentions(t.Context(), f.other.ID, []string{failed.ID}); err != nil {
+		t.Fatal(err)
+	}
+	f.post(t, f.input(store.RoomMessageSteerRequest, "between", "carry on"))
+	f.post(t, f.ask(f.owner, "later", nil))
+	if got := f.unseen(t, f.other); !slices.Equal(got, []string{"Lin look"}) {
+		t.Fatalf("Lin's unseen mentions = %q, want the later message's", got)
 	}
 }
 

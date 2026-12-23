@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { flash } from '@/lib/motion'
 import { markMentionsSeen } from '@/routes/needs-you/attention'
 import type { RunRoom } from '@/routes/run/room'
@@ -18,22 +18,36 @@ export function bringIntoView(el: HTMLElement) {
   el.focus({ preventScroll: true })
 }
 
+/** Calls `land`, set while a jump ends at this row, once the row is laid out. */
+export function useLandOn(row: RefObject<HTMLElement | null>, land: ((row: HTMLElement) => void) | undefined) {
+  useEffect(() => {
+    if (!land) return
+    // Before the next paint: rows that mount with this one clamp their text in a second pass, which moves it.
+    const frame = requestAnimationFrame(() => land(row.current!))
+    return () => cancelAnimationFrame(frame)
+  }, [land])
+}
+
 /**
- * The note a link or a mention opened the session at, while it is still to be brought into view: `id` names it, `land`
- * is for the row that draws it, and `gone` says it is no longer here. Only an `active` thread serves it, so of several
- * mounted ones the one the route opened. A note the thread does not hold yet is looked for in a fresh read of the newest
- * messages, then page by page in the older ones; a failed read stops there until its Retry.
+ * The message a link or a mention opened the session at, while it is still to be brought into view: `id` names it,
+ * `land` is for the note that draws it, `settle` ends a jump made another way, `here` says the store holds it, and `gone`
+ * that it is no longer in the session.
+ * Notes serve the notes and Chat (`chat`) the messages to the agent. Only an `active` one serves it, so of several
+ * mounted ones the one the route opened. A message the store does not hold yet is looked for in a fresh read of the
+ * newest messages, then page by page in the older ones; a failed read stops there until its Retry.
  */
-export function useNoteLanding(runID: string, active: boolean, room: RunRoom, showOlder: () => Promise<void>) {
-  const landing = useStore((s) => (active ? s.messageLandings[runID] : undefined))
-  const id = landing?.kind === 'steer_request' ? undefined : landing?.messageID
+export function useMessageLanding(runID: string, active: boolean, room: RunRoom, showOlder: () => unknown, chat = false) {
+  const landing = useStore((s) => (active && (s.messageLandings[runID]?.kind === 'steer_request') === chat ? s.messageLandings[runID] : undefined))
+  const id = landing?.messageID
   const here = useStore((s) => {
     const messages = s.roomMessages[runID] ?? []
     const message = messages.find((m) => m.id === id)
     // A reply is drawn under its question.
     return message !== undefined && (message.kind !== 'reply' || messages.some((m) => m.id === message.correlation_id))
   })
-  const deleted = useStore((s) => id !== undefined && s.deletedRoomIDs[runID]?.has(id) === true)
+  /** Deleted, or taken back by its author; a message the server cancelled says why and stays. */
+  const deleted = useStore((s) => id !== undefined && (s.deletedRoomIDs[runID]?.has(id) === true ||
+    s.roomMessages[runID]?.some((m) => m.id === id && m.state === 'cancelled' && !m.failure) === true))
   const pagination = useStore((s) => s.roomPagination[runID])
   const loading = useStore((s) => s.roomLoading[runID] === true)
   const error = useStore((s) => s.roomError[runID])
@@ -43,6 +57,17 @@ export function useNoteLanding(runID: string, active: boolean, room: RunRoom, sh
   const reading = useRef(false)
   /** The cursors read for this landing, so a server that repeats one cannot loop. */
   const walked = useRef(new Set<string>())
+
+  const settle = useCallback(() => {
+    useStore.getState().landOnMessage(runID, undefined)
+    if (id !== undefined) void markMentionsSeen([id])
+  }, [runID, id])
+
+  // Not seen: a link can name a message of another session, whose mention nobody read.
+  const miss = useCallback(() => {
+    setGone(true)
+    useStore.getState().landOnMessage(runID, undefined)
+  }, [runID])
 
   useEffect(() => {
     if (id === undefined) return
@@ -60,13 +85,9 @@ export function useNoteLanding(runID: string, active: boolean, room: RunRoom, sh
   }, [runID, landing])
 
   useEffect(() => {
-    if (id === undefined || here) return
-    // Not seen: a link can name a message of another session, whose mention nobody read.
-    const miss = () => {
-      setGone(true)
-      useStore.getState().landOnMessage(runID, undefined)
-    }
+    if (id === undefined) return
     if (deleted) return miss()
+    if (here) return
     if (error !== undefined) return walked.current.clear()
     const { roomLoading, roomNextBefore } = useStore.getState()
     if (roomLoading[runID] || !pagination?.initialized) return
@@ -88,11 +109,10 @@ export function useNoteLanding(runID: string, active: boolean, room: RunRoom, sh
   const land = useCallback((row: HTMLElement) => {
     bringIntoView(row)
     flash(row)
-    useStore.getState().landOnMessage(runID, undefined)
-    if (id !== undefined) void markMentionsSeen([id])
-  }, [runID, id])
+    settle()
+  }, [settle])
 
-  return { id, land, gone, dismiss: () => setGone(false) }
+  return { id, here: here && !deleted, land, settle, miss, gone, dismiss: () => setGone(false) }
 }
 
-export type NoteLanding = ReturnType<typeof useNoteLanding>
+export type NoteLanding = ReturnType<typeof useMessageLanding>

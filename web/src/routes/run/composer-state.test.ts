@@ -1,4 +1,4 @@
-import { beginDraftRequest, composerBlock, composerDraft, endedHint, enhancedBlock, pillFor, restoreDraft, saveComposerDraft } from '@/routes/run/composer-state'
+import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, endedHint, enhancedBlock, pillFor, restoreDraft, saveComposerDraft, sentDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { run, serverInfo } from '@/test/fixtures'
@@ -14,7 +14,23 @@ describe('composer drafts', () => {
   it('holds one draft per run until it is emptied', () => {
     saveComposerDraft('run_2', { body: '' })
     expect(composerDraft('run_1').body).toBe('first')
-    expect(composerDraft('run_2')).toEqual({ body: '', images: [] })
+    expect(composerDraft('run_2')).toEqual({ body: '', mentions: [], images: [] })
+  })
+
+  it('moves the mentions with whatever writes the text, and drops them once sent', () => {
+    saveComposerDraft('run_1', { body: '@Bob look', mentions: [{ member_id: 'mem_bob', start: 0, length: 4 }] })
+    saveComposerDraft('run_1', { body: 'Please, @Bob look' })
+    expect(composerDraft('run_1').mentions).toEqual([{ member_id: 'mem_bob', start: 8, length: 4 }])
+    saveComposerDraft('run_1', { error: 'refused' })
+    expect(composerDraft('run_1').mentions).toHaveLength(1)
+    saveComposerDraft('run_1', sentDraft)
+    expect(composerDraft('run_1').mentions).toEqual([])
+  })
+
+  it('sends the same words with other people under another key', () => {
+    const draft = { ...composerDraft('run_1'), idempotency: draftSendKey(composerDraft('run_1'), 'Bob look', [], [{ member_id: 'mem_bob', start: 0, length: 3 }]) }
+    expect(draftSendKey(draft, 'Bob look', [], [{ member_id: 'mem_bob', start: 0, length: 3 }])).toEqual(draft.idempotency)
+    expect(draftSendKey(draft, 'Bob look', [], [{ member_id: 'mem_bob2', start: 0, length: 3 }]).key).not.toBe(draft.idempotency.key)
   })
 
   it('lets a request settle only the draft it marked', () => {
@@ -26,7 +42,7 @@ describe('composer drafts', () => {
     expect(composerDraft('run_1')).toMatchObject({ body: 'typed by the next member', busy: expect.any(Number) })
     expect(composerDraft('run_1').error).toBeUndefined()
     current.settle({ body: '' })
-    expect(composerDraft('run_1')).toEqual({ body: '', images: [] })
+    expect(composerDraft('run_1')).toEqual({ body: '', mentions: [], images: [] })
   })
 
   it('saves without a root-store write, which would rewrite aether.ui', () => {
@@ -121,6 +137,15 @@ describe('a message taken back', () => {
     expect(draft.body).toBe('rebase first\n\nand the docs')
     expect(draft.images.map((image) => [image.file.name, image.path])).toEqual([['log.txt', '/tmp/uploads/log.txt']])
     expect(draft.idempotency).toBeUndefined()
+  })
+
+  it('brings back whom it mentions, ahead of the people in the draft', () => {
+    saveComposerDraft('run_1', { body: '@Vera too', mentions: [{ member_id: 'mem_vera', start: 0, length: 5 }], images: [] })
+    restoreDraft('run_1', { body: 'ask Bob', mentions: [{ member_id: 'mem_bob', start: 4, length: 3 }] })
+    expect(composerDraft('run_1')).toMatchObject({
+      body: 'ask @Bob\n\n@Vera too',
+      mentions: [{ member_id: 'mem_bob', start: 4, length: 4 }, { member_id: 'mem_vera', start: 10, length: 5 }],
+    })
   })
 })
 

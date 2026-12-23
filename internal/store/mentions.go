@@ -47,7 +47,7 @@ const roomMentionsJSON = `(SELECT json_group_array(json_object('member_id', memb
 	FROM room_mentions WHERE message_id = id)`
 
 // saveMentions stores the mentions of m, whose new row is id. A steer that
-// repeats one of its author's that was not sent takes over that message's
+// repeats its author's last one, which was not sent, takes over that message's
 // mentions, seen or not: who it mentions was told already.
 func saveMentions(ctx context.Context, tx *sql.Tx, id string, m *RoomMessage) error {
 	if len(m.Mentions) == 0 {
@@ -59,8 +59,9 @@ func saveMentions(ctx context.Context, tx *sql.Tx, id string, m *RoomMessage) er
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE room_mentions SET message_id = ? WHERE message_id = (
-			SELECT id FROM room_messages WHERE run_id = ? AND kind = ? AND actor_id = ? AND state = ? AND body = ? AND `+roomMentionsJSON+` = ?
-			ORDER BY created_at DESC, rowid DESC LIMIT 1)`, id, m.RunID, m.Kind, m.ActorID, RoomMessageNotSent, m.Body, string(mentions))
+			SELECT id FROM (SELECT id, state, body FROM room_messages WHERE run_id = ? AND kind = ? AND actor_id = ? AND via = '' AND id != ?
+				ORDER BY created_at DESC, rowid DESC LIMIT 1)
+			WHERE state = ? AND body = ? AND `+roomMentionsJSON+` = ?)`, id, m.RunID, m.Kind, m.ActorID, id, RoomMessageNotSent, m.Body, string(mentions))
 		if err != nil {
 			return err
 		}

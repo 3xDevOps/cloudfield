@@ -1847,9 +1847,9 @@ A `run.inject` with mentions to a sleeping session is stored before the session
 wakes, and delivered after. Until then it reads `sent` with
 `agent_delivery: "queued"` and `cause: "sandbox"`, or `queued` when it is held
 for the member in control. If the session does not wake, the result is the
-stored message, `not_sent` with the wake's error. When its author sends the
-same text with the same mentions again, under a new `idempotency_key`, the new
-message takes over the mentions, seen or not, and the one not sent has none.
+stored message, `not_sent` with the wake's error. When its author's next
+message has the same text and mentions, under a new `idempotency_key`, it takes
+over the mentions, seen or not, and the one not sent has none.
 
 | Method | Params | Result |
 | --- | --- | --- |

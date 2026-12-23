@@ -15,7 +15,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
 import { ChartGantt, Info } from '@/components/icons'
-import { AssistantRow, EventRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
+import { AssistantRow, EventRow, LandedRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
 import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
@@ -24,13 +24,14 @@ import { memberColor, memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { RoomMessage } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { restoreDraft } from '@/routes/run/composer-state'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteMessage } from '@/routes/run/note-thread'
+import { useLandOn } from '@/routes/run/note-landing'
 import type { RunRoom } from '@/routes/run/room'
 import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/requests'
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
@@ -341,7 +342,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
     >
       {(body || row.failure) && (
         <>
-          <span ref={text}>{body}</span>
+          <span ref={text}><MessageText id={row.id} body={body} mentions={row.mentions} /></span>
           {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
         </>
       )}
@@ -530,9 +531,9 @@ const arrivalWindow = 600
 
 /**
  * The list's row box. A row that arrived since the last list plays its
- * entrance once, on the mount that shows it.
+ * entrance once, on the mount that shows it. `land` is set while a jump ends at it.
  */
-export function EnteringRow({ arrivals, itemKey, className, children, ...props }: React.ComponentProps<'div'> & { arrivals: Arrivals; itemKey: string }) {
+export function EnteringRow({ arrivals, itemKey, land, className, children, ...props }: React.ComponentProps<'div'> & { arrivals: Arrivals; itemKey: string; land?: (row: HTMLElement) => void }) {
   const node = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const index = arrivals.keys.get(itemKey)
@@ -540,7 +541,8 @@ export function EnteringRow({ arrivals, itemKey, className, children, ...props }
     arrivals.keys.delete(itemKey)
     if (node.current && performance.now() - arrivals.at < arrivalWindow) playEntrance(node.current, { ...rowEnter, index })
   }, [])
-  return <div ref={node} className={className} {...props}>{children}</div>
+  useLandOn(node, land)
+  return <div ref={node} className={cn(focusRingInset, className)} {...props}><LandedRow value={land !== undefined}>{children}</LandedRow></div>
 }
 
 const burstCap = 8

@@ -16,7 +16,7 @@ import { FrameFocusContext } from '@/routes/run/agent-context'
 import { DoneNotes, FoldSection } from '@/routes/run/details'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteComposer } from '@/routes/run/note-composer'
-import { bringIntoView, useNoteLanding } from '@/routes/run/note-landing'
+import { bringIntoView, useLandOn, useMessageLanding } from '@/routes/run/note-landing'
 import { requestCardID } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
 import { useStore } from '@/store'
@@ -56,12 +56,7 @@ export function NoteMessage({ id, authorID, authorName, via, question, done, at,
     playEntrance(head.current!, arrival)
     playEntrance(text.current!, { ...arrival, motion: { ...arrival.motion, delay: '--duration-100' } })
   }, [arrive])
-  useEffect(() => {
-    if (!land) return
-    // Before the next paint: rows that mount with this one clamp their text in a second pass, which moves it.
-    const frame = requestAnimationFrame(() => land(row.current!))
-    return () => cancelAnimationFrame(frame)
-  }, [land])
+  useLandOn(row, land)
   return (
     <article ref={row} tabIndex={-1} data-slot="note" className={cn('-m-1.5 flex flex-col rounded-control p-1.5', focusRingInset)}>
       <div ref={head} className="flex min-h-5 min-w-0 items-center gap-2 text-ui">
@@ -117,13 +112,13 @@ const recentNotes = 5
 const emptyMessages: RoomMessage[] = []
 const noFailedNotes: FailedNote[] = []
 
-/** Stands where a jump to a note ends when the note was deleted. */
-function GoneNote({ onDismiss }: { onDismiss: () => void }) {
+/** Stands where a jump to a note or a message ends when it is no longer in the session. */
+export function GoneLine({ what, onDismiss }: { what: 'note' | 'message'; onDismiss: () => void }) {
   const line = useRef<HTMLDivElement>(null)
   useEffect(() => bringIntoView(line.current!), [])
   return (
     <div ref={line} tabIndex={-1} className="flex items-center gap-2 text-ui-sm text-text outline-none">
-      <span className="min-w-0 flex-1">This note is no longer here.</span>
+      <span className="min-w-0 flex-1">This {what} is no longer here.</span>
       <Button size="sm" variant="ghost" className="-mr-2.25 coarse:-mr-3" onClick={onDismiss}>Dismiss</Button>
     </div>
   )
@@ -164,7 +159,7 @@ export function Notes({ run, room, nav, inset, covered, focus, onFocused, wide }
     await room.loadOlder()
     if (useStore.getState().roomError[runID] === undefined) retryOlder.current = false
   }
-  const landing = useNoteLanding(runID, useContext(FrameFocusContext) && !covered, room, showOlder)
+  const landing = useMessageLanding(runID, useContext(FrameFocusContext) && !covered, room, showOlder)
   if (landing.id !== undefined && !all) setAll(true)
   const landOn = (m: RoomMessage) => (m.id === landing.id ? landing.land : undefined)
   const alert = useRef<HTMLDivElement>(null)
@@ -202,7 +197,7 @@ export function Notes({ run, room, nav, inset, covered, focus, onFocused, wide }
               <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>
             </div>
           )}
-          {landing.gone && <GoneNote onDismiss={landing.dismiss} />}
+          {landing.gone && <GoneLine what="note" onDismiss={landing.dismiss} />}
           {folded && unsent}
         </>
       )}>

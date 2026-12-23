@@ -317,7 +317,9 @@ into its terminal. **Close** ends the session.
 
 #### Notes for people
 
-Notes are for people only: the agent never sees them. Write one under
+Notes are for people only: the agent never sees them. To mention a teammate in
+a message that the agent gets too, use the message box of an
+[Enhanced session](enhanced-sessions.md#the-composer). Write a note under
 **Details → Notes → Add a note**. **Enter** or **Add note** adds it,
 **Shift+Enter** starts a new line. If **Show older** fails, **Retry** asks for
 the same page of notes.
