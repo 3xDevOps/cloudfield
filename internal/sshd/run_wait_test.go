@@ -96,6 +96,16 @@ func TestWaitConditionsLeaveOutTheOwnersReadsForOthers(t *testing.T) {
 		}
 		return res.(protocol.RunWaitCancelResult).Wait
 	}
+	commit := w
+	commit.Spec, commit.Kind = "checks:acme/app@main", protocol.WaitKindCommitChecks
+	s.cfg.Services.Watches = fakeRunWaits{waits: []protocol.WaitCondition{commit}}
+	if got := read("viewer"); got.Spec != commit.Spec || got.HeadSHA != "" {
+		t.Fatalf("a viewer sees %+v, want the branch without the commit it was read as", got)
+	}
+	if got := read("owner"); got.HeadSHA != w.HeadSHA {
+		t.Fatalf("the owner sees %+v, want the commit", got)
+	}
+	s.cfg.Services.Watches = fakeRunWaits{waits: []protocol.WaitCondition{w}}
 	if got := cancel("viewer"); got.Detail != "" || got.Summary != "" || got.LastError != "" || got.EndedCause != "" {
 		t.Fatalf("run.wait.cancel by a viewer returned %+v, want it redacted", got)
 	}

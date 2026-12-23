@@ -448,8 +448,8 @@ under an `untrusted` field; outside it are only
 fixed labels such as `The agent asks a question`, ids, states, counts, times,
 links, workspace and agent names, branch names, file paths and the server's own
 errors. A session's `wait_conditions` keep the parsed spec, kind,
-repository, number, target session, state, outcome, observed checks and times
-outside it; each condition's summary, detail and the errors GitHub or delivery
+repository, number, target session, state, outcome, observed checks, commits,
+times, and a terminal's program name and exit status outside it; each condition's summary, detail and the errors GitHub or delivery
 returned sit under `untrusted.wait_conditions`, by id. A list row's
 `waiting_until` holds the specs still pending; `open_subsessions` and `waiting` are set while a
 reported success waits for its open subsessions before it reads Finished: review. Untrusted text is cut to 200 characters for titles, check names, commit

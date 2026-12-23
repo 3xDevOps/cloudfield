@@ -81,6 +81,7 @@ func (f *fakeInbox) messages(run domain.RunID) []notifyCall {
 type waitHarness struct {
 	*harness
 	inbox *fakeInbox
+	terms fakeTerminals
 	keys  atomic.Int64
 }
 
@@ -113,6 +114,7 @@ func (h *waitHarness) restart() {
 		svc.UseAssistant(h.assistant)
 	}
 	svc.UseRunNotifier(h.inbox)
+	svc.UseTerminals(&h.terms)
 	if err = svc.Start(h.ctx); err != nil {
 		h.t.Fatalf("Start: %v", err)
 	}
@@ -455,24 +457,6 @@ func TestANewReportSupersedesAndAnotherOutcomeCancels(t *testing.T) {
 	}
 }
 
-func TestTheFirstConditionWakesOnceAndEndsTheOthers(t *testing.T) {
-	t.Parallel()
-	h := newWaitHarness(t)
-	owner, a, b := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B")
-	h.mustReport(owner, finished(a.ID), finished(b.ID))
-	h.status(a, domain.RunCompleted, "", "")
-	h.eventually("the wake", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
-	h.status(b, domain.RunAbandoned, "", "")
-	h.settle()
-	states := map[string]string{}
-	for _, w := range h.waits(owner.ID) {
-		states[w.RunID] = w.State
-	}
-	if states[string(a.ID)] != protocol.WaitResolved || states[string(b.ID)] != protocol.WaitCancelled || len(h.inbox.messages(owner.ID)) != 1 {
-		t.Fatalf("states = %v, %d wakes; want a resolved, b cancelled, one wake", states, len(h.inbox.messages(owner.ID)))
-	}
-}
-
 func TestAPendingWakeSurvivesARestartAndIsSentOnce(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
@@ -728,17 +712,17 @@ func TestAWaitThatNothingResolvesExpiresAndWakes(t *testing.T) {
 	h.eventually("the first read", func() bool { return h.only(owner.ID).LastCheckedAt != "" })
 	h.settle()
 	read := h.only(owner.ID)
-	h.clock.advance(WaitExpiry + time.Minute)
+	h.clock.advance(protocol.WaitMaxDeadline + time.Minute)
 	h.eventually("the wake", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
-	if w := h.only(owner.ID); w.State != protocol.WaitExpired || w.SourceCheckedAt != read.SourceCheckedAt || w.Observed.RunStatus != "running" {
-		t.Fatalf("wait = %+v, want expired keeping the last read %s of a running target", w, read.SourceCheckedAt)
+	if w := h.only(owner.ID); w.State != protocol.WaitExpired || w.SourceCheckedAt == read.SourceCheckedAt || w.Observed.RunStatus != "running" {
+		t.Fatalf("wait = %+v, want expired with a new read of a running target, not that at %s", w, read.SourceCheckedAt)
 	}
-	last, err := time.Parse(time.RFC3339, read.SourceCheckedAt)
+	last, err := time.Parse(time.RFC3339, h.only(owner.ID).SourceCheckedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if body := h.inbox.messages(owner.ID)[0].body; !strings.Contains(body, "\nRead at "+last.UTC().Format("15:04Z on 2006-01-02")+".\n") {
-		t.Fatalf("message = %q, want it read at the last read %s, not at the expiry", body, read.SourceCheckedAt)
+		t.Fatalf("message = %q, want it read at the deadline, %s", body, last)
 	}
 	if got, err := h.db.GetWatch(h.ctx, h.only(owner.ID).ID); err != nil || got.State != protocol.WatchExpired {
 		t.Fatalf("watch = %+v, %v; want expired, so it is purged", got, err)
@@ -1130,9 +1114,9 @@ func TestAnUnreadableMergeQueueStillSeesTheMerge(t *testing.T) {
 	gh.set(func(f *fakeGitHub) { f.queueErr = "Resource not accessible by integration" })
 	owner := h.run(h.ada, "Ship")
 	h.mustReport(owner, "pr:acme/app#7:merged")
-	if w := h.only(owner.ID); w.State != protocol.WaitPending || w.LastError != "" || !strings.Contains(w.Summary, "can't read its merge queue (") ||
-		!strings.Contains(w.Summary, "Resource not accessible by integration") {
-		t.Fatalf("wait = %+v, want pending with the queue's error in the summary", w)
+	if w := h.only(owner.ID); w.State != protocol.WaitPending || w.LastError != "" || !strings.Contains(w.Summary, "can't read its merge queue") || !strings.HasPrefix(w.Detail, "merge queue: ") ||
+		strings.Contains(w.Summary, "Resource") || !strings.Contains(w.Detail, "Resource not accessible by integration") {
+		t.Fatalf("wait = %+v, want pending with the queue's error in the detail", w)
 	}
 	gh.set(func(f *fakeGitHub) { f.state, f.mergedAt = "closed", "2026-10-27T00:00:00Z" })
 	h.clock.advance(2 * PRPollIdle)
@@ -1187,7 +1171,7 @@ func TestAWakeSaysWhichReadItReports(t *testing.T) {
 		{store.RunWait{Spec: "pr:acme/app#7:merged", WaitState: protocol.WaitError, Outcome: "unreadable", SourceCheckedAt: &read, ResolvedAt: &failed}, "\nRead at 18:02Z on 2026-11-29.\n"},
 		{store.RunWait{Spec: "pr:acme/app#7:merged", WaitState: protocol.WaitExpired, Outcome: "expired", ResolvedAt: &failed}, ""},
 	} {
-		body := waitBody(&tc.w, "")
+		body := waitBody(&tc.w, "", nil)
 		if got := strings.Contains(body, "\n"+domain.WaitNoticeRead); got != (tc.want != "") || !strings.Contains(body, tc.want) {
 			t.Fatalf("%s wake = %q, want reading line %q", tc.w.WaitState, body, tc.want)
 		}
@@ -1206,7 +1190,7 @@ func TestRequiredChecksDecideAChecksWait(t *testing.T) {
 	owner := h.run(h.ada, "Ship")
 	h.mustReport(owner, "pr:acme/app#7:checks")
 	h.eventually("the first read", func() bool { return h.only(owner.ID).SourceCheckedAt != "" })
-	if w := h.only(owner.ID); w.State != protocol.WaitPending || !w.Observed.Checks.RequiredOnly || !strings.Contains(w.Summary, "required checks not reported: build") {
+	if w := h.only(owner.ID); w.State != protocol.WaitPending || !w.Observed.Checks.RequiredOnly || !strings.HasSuffix(w.Summary, "required checks not reported") || w.Detail != "required checks not reported: build" {
 		t.Fatalf("wait = %+v, want pending on the missing required build", w)
 	}
 	gh.set(func(f *fakeGitHub) {
@@ -1440,6 +1424,10 @@ func (mergedPR) Snapshot(_ context.Context, _ domain.MemberID, repo string, numb
 	return github.Snapshot{Repo: repo, Number: number, State: "closed", MergedAt: &at, HeadSHA: shaOne, URL: "https://github.com/acme/app/pull/7"}, nil
 }
 
+func (mergedPR) CommitSnapshot(context.Context, domain.MemberID, string, string, string, bool) (github.Snapshot, error) {
+	return github.Snapshot{}, errors.New("no commit")
+}
+
 func (mergedPR) MergeQueue(context.Context, domain.MemberID, string, int) (github.MergeQueue, error) {
 	return github.MergeQueue{}, nil
 }
@@ -1552,10 +1540,10 @@ func TestAConflictingHeadWithNoChecksResolvesAsConflicting(t *testing.T) {
 		{"a required check missing beside a skipped app check", func(f *fakeGitHub) {
 			f.required = []string{"CI gate"}
 			f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "Proof", Status: "completed", Conclusion: "skipped", Completed: "2026-10-27T00:00:00Z"}}
-		}, counted + ": CI gate", counted, `"required checks not reported: CI gate"`},
+		}, counted, counted, `"required checks not reported: CI gate"`},
 		{"a missing required check named with a forged Next line", func(f *fakeGitHub) {
 			f.required = []string{forged}
-		}, counted + ": " + forged, counted, strconv.Quote("required checks not reported: " + forged)},
+		}, counted, counted, strconv.Quote("required checks not reported: " + forged)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, gh := newWaitPRHarness(t)
@@ -1689,7 +1677,7 @@ func TestAConflictResolvesOnlyOnAReadThatAskedGitHub(t *testing.T) {
 		s := &Service{pr: snapshotPR{snap: snap}}
 		w := &store.RunWait{Spec: "pr:acme/app#7:checks@" + shaOne, Kind: protocol.WaitKindPRChecks, HeadSHA: shaOne, Observation: headSeen}
 		w.Repo, w.Number, w.CreatedAt, w.Observed = "acme/app", 7, since, observed
-		r, err := s.readWaitPR(context.Background(), w, "member", now, false)
+		r, err := s.readWaitPR(context.Background(), w, "member", now, false, false)
 		switch {
 		case err != nil:
 			t.Fatal(err)

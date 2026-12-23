@@ -20,6 +20,7 @@ import (
 type prSnapshots interface {
 	Snapshot(ctx context.Context, member domain.MemberID, repo string, number int, ci, fresh bool) (github.Snapshot, error)
 	MergeQueue(ctx context.Context, member domain.MemberID, repo string, number int) (github.MergeQueue, error)
+	CommitSnapshot(ctx context.Context, member domain.MemberID, repo, ref, pinned string, fresh bool) (github.Snapshot, error)
 }
 
 // Snapshot reads repo#number with member's GitHub credentials, as
@@ -28,6 +29,74 @@ type prSnapshots interface {
 func (p *PRs) Snapshot(ctx context.Context, member domain.MemberID, repo string, number int, ci, fresh bool) (github.Snapshot, error) {
 	snap, _, err := p.snapshot(ctx, member, strings.ToLower(repo), number, ci, false, fresh)
 	return snap, err
+}
+
+// waitReadError marks a refusal that resolves the wait. One GitHub may take
+// back is asked once more, as a watch's is, unless the read is first: a
+// report's own read, or one before any read of the wait succeeded, so a
+// name that never existed is answered at once.
+func waitReadError(err error, first bool) error {
+	var pe *prError
+	if errors.As(err, &pe) && (pe.gone || pe.noLogin || !pe.transient && first) {
+		return fmt.Errorf("%w: %s", errWaitUnreadable, pe.msg)
+	}
+	return err
+}
+
+// readWaitCommit reads a commit_checks wait with the GitHub login of home.
+// Its first read binds the commit the branch or sha names; a branch that
+// names another one later resolves it as superseded.
+func (s *Service) readWaitCommit(ctx context.Context, w *store.RunWait, home domain.MemberID, now time.Time, fresh, first bool) (waitReading, error) {
+	r := waitReading{link: "https://github.com/" + w.Repo}
+	src, ok := s.pr.(prSnapshots)
+	if !ok {
+		return r, fmt.Errorf("%w: this server does not read GitHub checks", errWaitUnreadable)
+	}
+	_, ref, _ := strings.Cut(w.Spec, "@")
+	snap, err := src.CommitSnapshot(ctx, home, w.Repo, ref, w.HeadSHA, fresh)
+	r.head = cmp.Or(w.HeadSHA, snap.HeadSHA)
+	if err != nil {
+		return r, waitReadError(err, first)
+	}
+	r.link += "/commit/" + snap.HeadSHA
+	r.observed.HeadSHA = snap.HeadSHA
+	if snap.HeadSHA != r.head {
+		r.done, r.state, r.outcome, r.observation = true, protocol.WaitResolved, "superseded", "superseded:"+snap.HeadSHA
+		r.summary = "branch " + ref + " now points at commit " + snap.HeadSHA + ", not " + short(r.head) + ", and its checks are not read"
+		return r, nil
+	}
+	checks := countedChecks(snap, w.CreatedAt, now)
+	r.observed.Checks = &protocol.WaitChecks{Passed: checks.Passed, Failed: checks.Failed, Pending: checks.Pending, Cancelled: checks.Cancelled}
+	r.observation = checks.Key
+	r.next = now.Add(jitter(s.pollEvery(checks.Pending > 0)))
+	r.summary = checkCounts(r.observed.Checks) + " on commit " + short(snap.HeadSHA)
+	switch {
+	case checks.Pending == 0 && checks.Failed > 0:
+		// The names come from workflow files, and no session is on record as
+		// the commit's writer to judge their readers by (waitSource).
+		r.outcome = "failed"
+	case checks.Final && checks.Cancelled > 0:
+		r.outcome = "cancelled"
+	case checks.Final:
+		r.outcome = "passed"
+	case checks.Pending == 0:
+		r.summary = "no checks on commit " + short(snap.HeadSHA) + " yet"
+	}
+	if r.outcome != "" {
+		r.done, r.state = true, protocol.WaitResolved
+	}
+	return r, nil
+}
+
+// pollEvery is how long a wait goes between reads of GitHub.
+func (s *Service) pollEvery(busy bool) time.Duration {
+	switch {
+	case s.waitPoll > 0:
+		return s.waitPoll
+	case busy:
+		return PRPollBusy
+	}
+	return PRPollIdle
 }
 
 // readWaitPR reads a pr_merged or pr_checks wait with the GitHub login of
@@ -41,27 +110,16 @@ func (p *PRs) Snapshot(ctx context.Context, member domain.MemberID, repo string,
 // also resolves on a later head whose checks finished after it began. A
 // named head that a push replaced before its checks finished resolves as
 // superseded; one not yet seen is waited for, up to namedHeadGrace.
-func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.MemberID, now time.Time, fresh bool) (waitReading, error) {
+func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.MemberID, now time.Time, fresh, first bool) (waitReading, error) {
 	ref := fmt.Sprintf("%s#%d", w.Repo, w.Number)
 	r := waitReading{link: "https://github.com/" + w.Repo + "/pull/" + strconv.Itoa(w.Number)}
 	src, ok := s.pr.(prSnapshots)
 	if !ok {
 		return r, fmt.Errorf("%w: this server does not read pull requests", errWaitUnreadable)
 	}
-	readErr := func(err error) error {
-		var pe *prError
-		// A refusal GitHub may take back is asked once more, as a watch's
-		// is, unless the read is fresh: a report's own read, or one before
-		// any read of the wait succeeded, so a name that never existed is
-		// answered at once.
-		if errors.As(err, &pe) && (pe.gone || pe.noLogin || !pe.transient && fresh) {
-			return fmt.Errorf("%w: %s", errWaitUnreadable, pe.msg)
-		}
-		return err
-	}
 	snap, err := src.Snapshot(ctx, home, w.Repo, w.Number, w.Kind == protocol.WaitKindPRChecks, fresh)
 	if err != nil {
-		return r, readErr(err)
+		return r, waitReadError(err, first)
 	}
 	checks := countedChecks(snap, w.CreatedAt, now)
 	r.observed = protocol.WaitObserved{
@@ -74,14 +132,7 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 		r.observed.PRState = "merged"
 		r.observed.MergedAt = snap.MergedAt.UTC().Format(time.RFC3339)
 	}
-	wait := PRPollIdle
-	if checks.Pending > 0 {
-		wait = PRPollBusy
-	}
-	if s.waitPoll > 0 {
-		wait = s.waitPoll
-	}
-	r.next = now.Add(jitter(wait))
+	r.next = now.Add(jitter(s.pollEvery(checks.Pending > 0)))
 	counts := checkCounts(r.observed.Checks)
 	switch w.Kind {
 	case protocol.WaitKindPRMerged:
@@ -108,6 +159,18 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 				last.ReadySince = ""
 			}
 			kept := last.ReadySince
+			// The commit the queue tested outlives the entry: what failed on
+			// it is why the queue removed the pull request. The queue makes a
+			// new one as it moves, so a queued one is read as busy.
+			added := ""
+			if !queue.AddedAt.IsZero() {
+				added = queue.AddedAt.UTC().Format(time.RFC3339)
+			}
+			r.observed.QueueHeadSHA, r.observed.QueueAddedAt = last.QueueHeadSHA, last.QueueAddedAt
+			if err == nil && queue.Queued {
+				r.observed.QueueHeadSHA, r.observed.QueueAddedAt = queue.EntryHead, added
+				r.next = minTime(r.next, now.Add(jitter(s.pollEvery(true))))
+			}
 			// A suite still waiting is no pending check to GitHub, which said
 			// it can merge beside it.
 			if snap.Draft || checks.WithoutSuites(false).Pending > 0 || checks.Failed > 0 || checks.Cancelled > 0 {
@@ -152,7 +215,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			case err != nil:
 				// The pull request read decides merged and closed; a queue
 				// GitHub will not show only goes unread.
-				r.summary += "; can't read its merge queue (" + err.Error() + ")"
+				r.summary += "; can't read its merge queue"
+				r.detail = "merge queue: " + err.Error()
 			case removal == nil || !after(removal.At, w.CreatedAt):
 				// A removal before the wait began is the state it waits from.
 			case now.Sub(removal.At) < queueSettle:
@@ -162,6 +226,26 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 				r.done, r.outcome, r.observation = true, "removed-from-queue", "removed-from-queue@"+removal.At.UTC().Format(time.RFC3339)
 				r.summary = ref + " was removed from the merge queue without merging, " + counts
 				r.detail = "reason: " + removal.Reason
+				tested := r.observed.QueueHeadSHA
+				if tested == "" || added == "" || added != r.observed.QueueAddedAt {
+					// The commit is of another attempt, or may be.
+					break
+				}
+				run, runErr := src.CommitSnapshot(ctx, home, w.Repo, tested, tested, false)
+				switch {
+				case runErr != nil && ctx.Err() != nil:
+					return r, runErr
+				case runErr != nil:
+					r.summary += "; can't read the checks of its queue run"
+					r.detail += "; queue run: " + runErr.Error()
+				default:
+					// Not their names: the commit also holds the pull requests
+					// queued ahead of this one, whose writers are others.
+					if failed := run.Checks().Failed; failed > 0 {
+						r.summary += fmt.Sprintf("; %d failed in the queue's run on commit %s", failed, short(tested))
+						r.link = "https://github.com/" + w.Repo + "/commit/" + tested
+					}
+				}
 			}
 		}
 	case protocol.WaitKindPRChecks:
@@ -223,7 +307,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 				r.detail = "required checks not reported: " + names(checks.Missing)
 			}
 		case len(checks.Missing) > 0:
-			r.summary = counts + on + "; required checks not reported: " + names(checks.Missing) + conflicting
+			r.summary = counts + on + "; required checks not reported" + conflicting
+			r.detail = "required checks not reported: " + names(checks.Missing)
 		case checks.Passed+checks.Failed+checks.Cancelled+checks.Pending == 0:
 			r.summary = "no checks on head commit " + short(snap.HeadSHA) + " yet" + conflicting
 		default:
@@ -310,13 +395,13 @@ func quoteUntrusted(text string) string {
 // Text from GitHub, another agent or a member, such as failing check
 // names, a run's reason or the quoted display name its stored summary ends
 // with when a member closed it as merged, is only ever quoted on its own
-// labelled line. It is the same text on every attempt.
-func waitBody(w *store.RunWait, link string) string {
+// labelled line. held are the run's conditions still pending.
+func waitBody(w *store.RunWait, link string, held []*store.RunWait) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s %s", domain.WaitNoticeLead, w.Spec, w.WaitState)
 	if w.Outcome != "" && w.Outcome != w.WaitState {
 		outcome := w.Outcome
-		if w.Kind == protocol.WaitKindRunFinished && w.Outcome == string(domain.RunMerged) {
+		if w.TargetRun != "" && w.Outcome == string(domain.RunMerged) {
 			// Not who closed it: members who may not see the closer read
 			// this line.
 			outcome = "closed as merged"
@@ -335,7 +420,7 @@ func waitBody(w *store.RunWait, link string) string {
 	}
 	if w.Summary != "" {
 		summary, closer := w.Summary, ""
-		if w.Kind == protocol.WaitKindRunFinished && w.Outcome == string(domain.RunMerged) {
+		if w.TargetRun != "" && w.Outcome == string(domain.RunMerged) {
 			if closed, name, ok := strings.Cut(w.Summary, " by "); ok && strings.HasPrefix(name, `"`) {
 				summary, closer = closed+" by the member below", name
 			}
@@ -347,7 +432,7 @@ func waitBody(w *store.RunWait, link string) string {
 	}
 	if w.Detail != "" {
 		from := "GitHub"
-		if w.Kind == protocol.WaitKindRunFinished {
+		if w.TargetRun != "" {
 			from = "another agent"
 		}
 		if w.WaitState == protocol.WaitError {
@@ -359,23 +444,65 @@ func waitBody(w *store.RunWait, link string) string {
 		fmt.Fprintf(&b, "Link: %s\n", link)
 	}
 	fmt.Fprintf(&b, "Next: %s\n", nextStep(w))
-	b.WriteString("Any other condition of this wait was cancelled. To wait again, report waiting with --until.")
+	if len(held) == 0 {
+		b.WriteString("Cloudfield holds no other condition for you. To wait again, report waiting with --until.")
+		return b.String()
+	}
+	b.WriteString(domain.WaitNoticeHeld + "\n")
+	for _, h := range held {
+		fmt.Fprintf(&b, "- %s: %s", h.Spec, heldState(h))
+		if h.Kind != protocol.WaitKindTime {
+			fmt.Fprintf(&b, "; deadline %s", h.ExpiresAt.UTC().Format("15:04Z on 2006-01-02"))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("To keep them, report waiting without --until. A waiting report with --until replaces them, and any other report cancels them.")
 	return b.String()
+}
+
+// heldState is what a pending wait was last seen as, in the server's own
+// words: that there is a detail or an error is all it says of either.
+func heldState(w *store.RunWait) string {
+	state := "not read yet"
+	if w.Summary != "" {
+		state = w.Summary
+		if runes := []rune(state); len(runes) > maxUntrusted {
+			state = string(runes[:maxUntrusted]) + "…"
+		}
+	}
+	if w.Failures > 0 {
+		state += "; the last read failed and is tried again"
+	}
+	return state
 }
 
 func nextStep(w *store.RunWait) string {
 	switch {
+	case w.WaitState == protocol.WaitExpired && w.Kind == protocol.WaitKindTerminalExited:
+		return "its deadline passed and Cloudfield did not stop the command; read the terminal's output, then wait on it again, stop it or continue without it"
 	case w.WaitState == protocol.WaitExpired:
-		return "nothing resolved in time; check the condition yourself, then continue or report again"
+		return "its deadline passed before it resolved; check it yourself, then continue, or wait on it again with a later deadline"
+	case w.WaitState == protocol.WaitError && w.Kind == protocol.WaitKindTerminalExited:
+		return "read the terminal's output and what the command left behind to learn how it ended, and run it again if you must"
 	case w.WaitState == protocol.WaitError:
 		return "Cloudfield cannot read the target; check its name and your access, or report blocked if a person must fix it"
-	case w.Kind == protocol.WaitKindRunFinished && w.Outcome == "merged":
+	case w.Kind == protocol.WaitKindTime:
+		return "the time you set has come; do what you waited to do"
+	case w.Kind == protocol.WaitKindTerminalExited && w.Outcome == "superseded":
+		return "another terminal took the name, so this wait cannot say how the command ended; check its results yourself, or wait on the new terminal"
+	case w.Kind == protocol.WaitKindTerminalExited:
+		return "read the terminal's output, then continue with the result"
+	case w.Kind == protocol.WaitKindCommitChecks && w.Outcome == "superseded":
+		return "the branch moved on; wait on the checks of its new commit, or name the old one as checks:<owner>/<repo>@<sha>"
+	case w.Kind == protocol.WaitKindRunReported && strings.HasPrefix(w.Outcome, reportedOutcome):
+		return "read that session's report and continue"
+	case w.TargetRun != "" && w.Outcome == "merged":
 		return "that session was closed as merged, which says nothing about a pull request on GitHub; read its result and continue"
-	case w.Kind == protocol.WaitKindRunFinished && (w.Outcome == "completed" || w.Outcome == "reported-success"):
+	case w.TargetRun != "" && (w.Outcome == "completed" || w.Outcome == "reported-success"):
 		return "that run finished; read its result and continue"
-	case w.Kind == protocol.WaitKindRunFinished && w.Outcome == "reported-failure":
+	case w.TargetRun != "" && w.Outcome == "reported-failure":
 		return "that run reported failure and is still open; read its report, then retry it, take it over or report"
-	case w.Kind == protocol.WaitKindRunFinished:
+	case w.TargetRun != "":
 		return "that run ended " + w.Outcome + " without finishing its work; decide whether to retry, take it over or report"
 	}
 	switch w.Outcome {

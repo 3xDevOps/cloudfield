@@ -1013,7 +1013,8 @@ const heldInFlight = "a delivery, exec or browser operation is in flight"
 // as a dev server, keeps only a container awake, since a VM's save keeps it.
 // Work the agent waits for keeps a VM awake too, as nothing would wake the
 // VM when it ends, and so does a subagent that still works. So does a wakeup the agent set: its timer counts only time
-// the VM runs, so a save would make it fire late.
+// the VM runs, so a save would make it fire late. A command in a terminal
+// whose exit the agent waits on keeps either awake.
 func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idleFacts) idleFacts {
 	if enhanced {
 		if sess := s.acp.session(run); sess == nil {
@@ -1033,6 +1034,9 @@ func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idle
 			}
 			f.active = append(f.active, st.LastProgress, st.TurnStartedAt, st.OpenedAt)
 		}
+	}
+	if f.busy == "" && s.waitsOnTerminal(run) {
+		f.busy = "the agent waits for a command in a terminal"
 	}
 	keys := append(s.cfg.PTY.ActiveSessions(string(ptyhost.RunShellSession(run, ""))), ptyhost.RunSession(run))
 	for _, key := range keys {

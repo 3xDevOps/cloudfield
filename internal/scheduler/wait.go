@@ -2,39 +2,55 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // WaitCondition is one durable condition a run's waiting report named, as
-// the scheduler reads it.
+// the scheduler reads it. It holds no summary, detail or error: what the
+// scheduler says of a wait reaches every member of the workspace, and those
+// stay in the run's wait_conditions.
 type WaitCondition struct {
 	// Spec is the condition as the agent wrote it, such as
 	// pr:owner/repo#12:checks.
-	Spec      string
+	Spec string
+	// Kind is a protocol.WaitKind* value.
+	Kind      string
 	CreatedAt time.Time
 	// State is pending, resolved, cancelled, superseded, expired or error.
 	State string
-	// Summary is the source's last observed status.
-	Summary string
 	// LastCheckedAt is the last read attempt, SourceCheckedAt the last
 	// successful one, NextCheckAt the next attempt.
 	LastCheckedAt, SourceCheckedAt, NextCheckAt time.Time
 	ConsecutiveFailures                         int
-	LastError                                   string
 	// ResolvedAt is when the condition left pending, including by expiring
 	// or erroring.
-	ResolvedAt        time.Time
-	DeliveredAt       time.Time
-	LastDeliveryError string
+	ResolvedAt  time.Time
+	DeliveredAt time.Time
 	// ReadySince is when a read first said a merged wait's pull request can
 	// merge and is not queued, unbroken since; zero when the last read did
 	// not say so. QueueCheckedAt is when the merge queue last answered.
 	ReadySince, QueueCheckedAt time.Time
+}
+
+// name is the condition as every member of the workspace reads it: its spec
+// can name a repository, branch or session some of them may not see, and
+// stays in the run's wait_conditions, which are filtered for each reader.
+func (c WaitCondition) name() string { return waitName[c.Kind] }
+
+var waitName = map[string]string{
+	protocol.WaitKindPRMerged:       "a pull request's merge",
+	protocol.WaitKindPRChecks:       "a pull request's checks",
+	protocol.WaitKindCommitChecks:   "a commit's checks",
+	protocol.WaitKindRunFinished:    "another session's end",
+	protocol.WaitKindRunReported:    "another session's report",
+	protocol.WaitKindTerminalExited: "a terminal command's exit",
+	protocol.WaitKindTime:           "a set time",
 }
 
 // WaitConditions reads a run's live conditions and its latest resolved one.
@@ -76,82 +92,67 @@ const waitBrokenReasonPrefix = domain.WaitBrokenReasonPrefix
 // names the conditions the agent will not be woken by: one that left
 // pending and whose wake was not delivered within wakeGrace, or one whose
 // source went unread for unreadBound, sorted so the store's order does not
-// matter. It is empty while another condition can still wake the agent:
-// one still pending and read, or one whose wake is on its way. It holds no
+// matter. While another condition can still wake the agent, one still
+// pending and read or one whose wake is on its way, it names only those
+// whose wake was not delivered: each condition wakes the agent for itself,
+// so the other's wake does not tell it of these. It holds no
 // time or source status, so the reason built from it stays put while the
 // run needs a member. A condition that left pending before turn started
 // backs no wait reported since: its wake, or the message a member sent in
 // its place, started a later turn. Nor does one whose wake was delivered:
 // the agent has it, possibly in its own report, so the run waits on the
-// agent and no turn may ever start past it. Error is that of the
-// highest-ranked condition with one. stall names the fact when every
+// agent and no turn may ever start past it. stall names the fact when every
 // stranded condition is one whose pull request can merge and is not queued
 // (readyNotQueuedAfter): the source is read and healthy, and nothing moves.
 func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.RunWait, stranded string, stall domain.Stall) {
 	rank := map[domain.WaitEvidence]int{domain.WaitUnverified: 0, domain.WaitCondition: 1, domain.WaitSourceUnknown: 2, domain.WaitFault: 3}
 	wait.Kind = domain.WaitUnverified
-	var details, strandedBy []string
+	var details, strandedBy, untold []string
 	var oldest time.Time
-	neverRead, errRank, live, unqueued := false, -1, false, 0
+	neverRead, live, unqueued := false, false, 0
 	for _, c := range conditions {
 		if c.State == waitCancelled || c.State == waitSuperseded || (c.State != waitPending && (c.ResolvedAt.Before(turn) || !c.DeliveredAt.IsZero())) {
 			continue
 		}
-		kind, detail, errText := domain.WaitCondition, c.Spec, ""
+		kind, detail := domain.WaitCondition, c.name()
 		switch {
 		// It stands through reads that fail, which keep the last
 		// observation, until the source counts as unread.
 		case c.State == waitPending && !unreadable(c, now) && !c.ReadySince.IsZero() && now.Sub(c.ReadySince) >= readyNotQueuedAfter:
 			// Its source is read and healthy, so the wait is no fault;
 			// several such conditions make one reason.
-			if c.Summary != "" {
-				detail += ": " + c.Summary
-			}
 			if unqueued == 0 {
 				strandedBy = append(strandedBy, readyNotQueued)
 			}
 			unqueued++
 		case c.State == waitPending && fresh(c, now):
 			live = true
-			if c.Summary != "" {
-				detail += ": " + c.Summary
-			}
 		case c.State == waitPending && unreadable(c, now):
-			kind, errText = domain.WaitFault, c.LastError
-			detail = "cannot read " + c.Spec + " for over " + strings.TrimSuffix(unreadBound.String(), "0m0s") + ", so the agent will not be woken"
+			kind = domain.WaitFault
+			detail = "cannot read " + c.name() + " for over " + strings.TrimSuffix(unreadBound.String(), "0m0s") + ", so the agent will not be woken"
 			strandedBy = append(strandedBy, detail)
 		case c.State == waitPending:
 			live = true
-			kind, errText = domain.WaitSourceUnknown, c.LastError
+			kind = domain.WaitSourceUnknown
 			detail += ": status unknown"
 			if c.SourceCheckedAt.IsZero() {
-				detail = c.Spec + ": status never read"
+				detail = c.name() + ": status never read"
 			}
 		case now.Sub(c.ResolvedAt) > wakeGrace:
 			kind = domain.WaitFault
 			detail += " " + ended[c.State] + ", but the agent was not woken"
-			strandedBy = append(strandedBy, detail)
-			errText = c.LastDeliveryError
-			if c.State != waitResolved {
-				errText = strings.Trim(c.LastError+"; "+errText, "; ")
-			}
+			strandedBy, untold = append(strandedBy, detail), append(untold, detail)
 		default:
 			live = true
 			detail += ": " + c.State + ", waking the agent"
 			if c.State != waitResolved {
-				kind, errText = domain.WaitFault, c.LastError
+				kind = domain.WaitFault
 			}
 		}
 		if rank[kind] > rank[wait.Kind] {
 			wait.Kind = kind
 		}
-		if c.Summary != "" && c.State != waitPending {
-			detail += " (" + c.Summary + ")"
-		}
 		details = append(details, detail)
-		if errText != "" && rank[kind] > errRank {
-			wait.Error, errRank = errText, rank[kind]
-		}
 		switch {
 		case c.SourceCheckedAt.IsZero():
 			neverRead = true
@@ -160,12 +161,14 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 		}
 	}
 	wait.Detail = strings.Join(details, "; ")
-	if !live {
-		slices.Sort(strandedBy)
-		stranded = strings.Join(strandedBy, "; ")
-		if unqueued > 0 && len(strandedBy) == 1 {
-			stall = domain.StallReadyNotQueued
-		}
+	if live {
+		strandedBy = untold
+	}
+	slices.Sort(strandedBy)
+	strandedBy = slices.Compact(strandedBy)
+	stranded = strings.Join(strandedBy, "; ")
+	if !live && unqueued > 0 && len(strandedBy) == 1 {
+		stall = domain.StallReadyNotQueued
 	}
 	if !neverRead && !oldest.IsZero() {
 		wait.VerifiedAt = &oldest
@@ -191,7 +194,7 @@ func unreadable(c WaitCondition, now time.Time) bool {
 // within twice its poll interval.
 func fresh(c WaitCondition, now time.Time) bool {
 	interval := c.NextCheckAt.Sub(c.LastCheckedAt)
-	return c.ConsecutiveFailures == 0 && c.LastError == "" && !c.SourceCheckedAt.IsZero() &&
+	return c.ConsecutiveFailures == 0 && !c.SourceCheckedAt.IsZero() &&
 		interval > 0 && now.Sub(c.SourceCheckedAt) <= 2*interval
 }
 
@@ -218,9 +221,9 @@ func (s *Scheduler) runWaitLocked(ctx context.Context, entry *supervised, ownPro
 	} else {
 		if entry.waitsFailingSince.IsZero() {
 			entry.waitsFailingSince = now
+			slog.Warn("scheduler: read a session's wait conditions; trying again", "run", entry.runID, "error", err)
 		}
-		wait := domain.RunWait{Kind: domain.WaitSourceUnknown, Detail: "conditions unreadable",
-			Error: fmt.Sprintf("scheduler: read the session's wait conditions: %v", err)}
+		wait := domain.RunWait{Kind: domain.WaitSourceUnknown, Detail: "conditions unreadable"}
 		since := entry.waitsFailingSince
 		if entry.idleReportAt.After(since) {
 			since = entry.idleReportAt

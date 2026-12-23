@@ -577,3 +577,44 @@ func (d *DB) LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (La
 	r.CreatedAt = decodeTime(at)
 	return r, nil
 }
+
+// effectiveReports are run ?1's reports of any outcome by when each took
+// effect, superseded ones included: a report reserved first can finish last.
+const effectiveReports = `SELECT outcome, summary, COALESCE(finalized_at, created_at) AS at, idempotency_key FROM coord_reports WHERE run_id = ?1 AND state = 'finalized'
+	UNION ALL
+	SELECT outcome, summary, applied_at, idempotency_key FROM coord_state_reports WHERE run_id = ?1 AND applied_at IS NOT NULL`
+
+func (d *DB) LastReportAt(ctx context.Context, run domain.RunID) (time.Time, error) {
+	var at sql.NullInt64
+	if err := d.db.QueryRowContext(ctx, `SELECT MAX(at) FROM (`+effectiveReports+`)`, run).Scan(&at); err != nil {
+		return time.Time{}, fmt.Errorf("store: last report of %s: %w", run, err)
+	}
+	if !at.Valid {
+		return time.Time{}, nil
+	}
+	return decodeTime(at.Int64), nil
+}
+
+func (d *DB) NextReport(ctx context.Context, run domain.RunID, after time.Time) (LatestReport, error) {
+	var since int64
+	if !after.IsZero() {
+		var err error
+		if since, err = encodeTime(after); err != nil {
+			return LatestReport{}, fmt.Errorf("store: next report of %s: %w", run, err)
+		}
+	}
+	var (
+		r  LatestReport
+		at int64
+	)
+	err := d.db.QueryRowContext(ctx, `SELECT outcome, summary, at FROM (`+effectiveReports+`) WHERE at > ?2 ORDER BY at, idempotency_key LIMIT 1`, run, since).
+		Scan(&r.Outcome, &r.Summary, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	if err != nil {
+		return r, fmt.Errorf("store: next report of %s: %w", run, err)
+	}
+	r.CreatedAt = decodeTime(at)
+	return r, nil
+}
