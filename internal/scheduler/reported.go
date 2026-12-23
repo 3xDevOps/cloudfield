@@ -325,6 +325,12 @@ func outboxFenced(run domain.RunID, id string, err error) error {
 	return err
 }
 
+// quietReason reports a waiting or answered report's reason.
+func quietReason(reason string) bool {
+	activity, _, _ := cutWaiting(reason)
+	return activity != ""
+}
+
 // recordIdleReportLocked shares the blocked-report watermark and park machinery
 // with interactive outcomes. No native execution report is synthesized. Only
 // id's own retry is accepted without effect: the coord receipt guarantees it
@@ -343,10 +349,13 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		// Only after the fences: a refusal releases the report's key, which
 		// an older report must keep.
 		return coord.ErrHumanOpen
-	case strings.HasPrefix(reason, answeredReasonPrefix) && (entry.idleShown && entry.idleReason == reportedSuccessReason ||
-		reportedIdleReason(entry.idleReason) && !entry.turnStartedAt.IsZero() && !entry.idleReportAt.Before(entry.turnStartedAt)):
-		// The turn already reported success or failure, or ran under a
-		// success nothing reopened. Saying it replied takes neither back.
+	case strings.HasPrefix(reason, answeredReasonPrefix) && reportedIdleReason(entry.idleReason) &&
+		!entry.turnStartedAt.IsZero() && !entry.idleReportAt.Before(entry.turnStartedAt):
+		// The turn already reported success or failure, which saying it
+		// replied does not take back.
+		return nil
+	case entry.idleShown && entry.idleReason == reportedSuccessReason && quietReason(reason):
+		// The turn ran under a success nothing reopened.
 		return nil
 	}
 	old := entry.sidecar()
@@ -611,49 +620,30 @@ func (e *supervised) outcomeDue() bool {
 	return e.turnEnded() || (e.betweenTurns && e.asks())
 }
 
-// outcomeHeld reports whether a shown question or success outranks an
-// Enhanced agent's work: background tasks and turns the agent or its mail
-// start go on until a member's message reaches the agent (answerReached), or
-// for a success also mail that reopens it (Reopen). A Standard run's next
-// working report is the user's prompt, unless mail started that turn
-// (serverTurn, successKept). input is when a member last typed in its
-// terminal. The caller must hold s.mu.
-func (e *supervised) outcomeHeld(report agentstatus.Report, input time.Time) bool {
+// outcomeHeld reports whether a shown question or success outranks the
+// agent's work. Background tasks and turns the agent or its mail start go
+// on under a question in an Enhanced run until a member's message reaches
+// the agent (answerReached); a Standard run's next working report is the
+// answer, unless mail started that turn (serverTurn). Under a success they
+// go on in either until something reopens it (reopened). submitted is when a
+// member last pressed Enter in the terminal. The caller must hold s.mu.
+func (e *supervised) outcomeHeld(report agentstatus.Report, submitted time.Time) bool {
 	return report.State == agentstatus.Working &&
-		(e.idleShown && e.asks() && (e.launchMode == domain.LaunchACP || e.serverTurn) || e.successKept(input))
+		(e.idleShown && e.asks() && (e.launchMode == domain.LaunchACP || e.serverTurn) || e.successKept(submitted))
 }
 
-// successKept reports whether a shown success stands through the agent's
-// work: always in an Enhanced run, and in a Standard one since mail that
-// leaves it standing started a turn, until a member types in the terminal.
-// The caller must hold s.mu.
-func (e *supervised) successKept(input time.Time) bool {
-	return e.idleShown && e.idleReason == reportedSuccessReason && !e.reopened() &&
-		(e.launchMode == domain.LaunchACP || e.keptAt.After(e.idleReportAt) && !input.After(e.keptAt))
-}
-
-// KeepSuccess has run's reported success stand through the turn mail starts
-// at the given time (coord.Config.KeepSuccess).
-func (s *Scheduler) KeepSuccess(run domain.RunID, at time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry := s.runs[run]
-	if entry == nil || entry.launchMode != domain.LaunchTUI || entry.idleReason != reportedSuccessReason {
-		return nil
-	}
-	old := entry.keptAt
-	entry.keptAt = at
-	if err := s.writeSidecar(entry.sidecar()); err != nil {
-		entry.keptAt = old
-		return fmt.Errorf("scheduler: keep the success of %s: %w", run, err)
-	}
-	return nil
+// successKept reports whether a shown success stands. The caller must hold
+// s.mu.
+func (e *supervised) successKept(submitted time.Time) bool {
+	return e.idleShown && e.idleReason == reportedSuccessReason && !e.reopened(submitted)
 }
 
 // reopened reports whether work reached the agent after it reported the
-// run's outcome. The caller must hold s.mu.
-func (e *supervised) reopened() bool {
-	return e.idleReportAt.Before(e.answeredAt)
+// run's outcome: a member's message, mail that reopens a success (Reopen),
+// or a line a member submitted in a Standard run's terminal. The caller must
+// hold s.mu.
+func (e *supervised) reopened(submitted time.Time) bool {
+	return e.idleReportAt.Before(e.answeredAt) || e.launchMode == domain.LaunchTUI && e.idleReportAt.Before(submitted)
 }
 
 // Reopen sets run's reported success aside for mail that asks it for work,

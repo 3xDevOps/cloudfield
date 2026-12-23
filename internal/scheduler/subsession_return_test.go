@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/children"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -105,7 +106,7 @@ func (r *returnEnv) newCoord(t *testing.T, name string) *coord.Service {
 	t.Helper()
 	svc, err := coord.New(coord.Config{Dir: filepath.Join(r.dir, name), Store: r.db, Mail: r.db, Bus: r.bus, Peers: noOverlaps{},
 		Reports: r.sched, Children: r.kids, Waker: r.sched, MailWakes: r.sched.MailWakes, SuccessStands: r.sched.SuccessStands,
-		Reopen: r.sched.Reopen, KeepSuccess: r.sched.KeepSuccess,
+		Reopen: r.sched.Reopen,
 		WakeAdmission: func(_ context.Context, run domain.RunID, dispatch func() error) error {
 			r.wakes <- run
 			return dispatch()
@@ -425,10 +426,12 @@ func TestAPersonsMessageReopensASuccess(t *testing.T) {
 	waitFor(t, "the answer", func() bool { return r.read(t, r.db).Activity == domain.ActivityAnswered })
 }
 
-// A Standard session keeps its success through a turn that mail which does
-// not reopen it started, until a member types in its terminal or mail that
-// does reopen it reaches the agent.
-func TestAStandardSuccessStandsThroughANoticesTurn(t *testing.T) {
+// A Standard session keeps its success through a turn no person or mail
+// asked for, as one its background task starts, and through that turn's
+// waiting and answered reports, also while a member only drafts a line. A
+// line submitted after the success, or mail that reopens it, puts it back to
+// work.
+func TestAStandardSuccessStandsThroughItsOwnTurns(t *testing.T) {
 	t.Parallel()
 	for _, reopen := range []string{"typed", "mail"} {
 		t.Run(reopen, func(t *testing.T) {
@@ -455,26 +458,28 @@ func TestAStandardSuccessStandsThroughANoticesTurn(t *testing.T) {
 			if row := report(waitingForInput); !row.AwaitsReview(false) {
 				t.Fatalf("reported run = %+v, want Finished: review", row)
 			}
-			if err := e.sched.KeepSuccess(run.ID, time.Now()); err != nil {
+			sess := e.pty.session(run.ID)
+			sess.mu.Lock()
+			sess.typed, sess.draft = time.Now(), time.Now()
+			sess.mu.Unlock()
+			if row := report(working); !row.AwaitsReview(false) {
+				t.Fatalf("run in a turn of its own = %+v, want Finished: review", row)
+			}
+			if err := e.sched.ReportWaiting(ctx, run.ID, "waiting", protocol.CoordWaitingForCI, "the build", time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			for _, r := range []agentstatus.Report{working, waitingForInput} {
-				if row := report(r); !row.AwaitsReview(false) {
-					t.Fatalf("run after %s in a notice's turn = %+v, want Finished: review", r.State, row)
-				}
+			if err := e.sched.ReportAnswered(ctx, run.ID, "answered", "nothing to do", time.Now()); err != nil {
+				t.Fatal(err)
 			}
-			if sc, err := e.sched.readSidecar(run.ID); err != nil || sc.IdleKeptAt == nil || !sc.IdleShown {
-				t.Fatalf("session record = %+v, %v; want the kept success stored for a restart", sc, err)
+			if row := report(waitingForInput); !row.AwaitsReview(false) {
+				t.Fatalf("run after a turn of its own = %+v, want Finished: review", row)
 			}
 			if reopen == "mail" {
 				if err := e.sched.Reopen(run.ID, time.Now()); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				sess := e.pty.session(run.ID)
-				sess.mu.Lock()
-				sess.typed = time.Now()
-				sess.mu.Unlock()
+				e.pty.submit(run.ID)
 			}
 			if row := report(working); row.Status != domain.RunRunning || row.Review != "" {
 				t.Fatalf("run after it was reopened = %+v, want it running with no review", row)

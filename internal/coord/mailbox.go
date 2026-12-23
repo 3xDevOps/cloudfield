@@ -341,17 +341,18 @@ func (s *Service) Send(ctx context.Context, from domain.RunID, p protocol.CoordS
 	if rpcErr != nil {
 		return protocol.CoordSendResult{}, rpcErr
 	}
-	if status == string(recipient) && !recipient.Terminal() && msg.DeliveredAt == nil && s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, to) {
-		quiet, err := s.quietMail(ctx, to, []string{msg.ID})
+	result := protocol.CoordSendResult{MessageID: msg.ID, RecipientStatus: status}
+	if !recipient.Terminal() && msg.DeliveredAt == nil && s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, to) {
+		reopens, err := s.reopens(ctx, to, []string{msg.ID})
 		if err != nil {
 			return protocol.CoordSendResult{}, internalError(method, err)
 		}
-		if len(quiet) > 0 {
-			status = fmt.Sprintf("%s, done, and this message does not reopen it: it is read when the session next works. To have it act now, ask instead: `%s ask --to %s --body '<question>'`",
-				status, s.cli(ctx, from), to)
+		if !reopens {
+			result.Hint = fmt.Sprintf("The message is in the session's inbox. The session is done, and this message does not reopen it. To ask it for work: `%s ask --to %s --body '<question>'`",
+				s.cli(ctx, from), to)
 		}
 	}
-	return protocol.CoordSendResult{MessageID: msg.ID, RecipientStatus: status}, nil
+	return result, nil
 }
 
 // Ask answers coord.ask, creating a durable question whose ID is also its

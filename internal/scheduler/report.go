@@ -118,7 +118,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	if err := domain.ValidateRunInputUpdates(report.InputUpdates); err != nil {
 		return nil, err
 	}
-	input, _ := s.cfg.PTY.LastInput(ptyhost.RunSession(run))
+	submitted := s.cfg.PTY.Submitted(ptyhost.RunSession(run))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
@@ -174,7 +174,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	finishes := entry.reported != "" && turnEnd(execution) && len(pending) == 0
 	reason := report.Reason
 	showsIdle, clearsIdle := false, false
-	held := entry.outcomeHeld(execution, input)
+	held := entry.outcomeHeld(execution, submitted)
 	now := time.Now().UTC()
 	turnAt := now
 	if !report.StartedAt.IsZero() && report.StartedAt.Before(now) {
@@ -188,9 +188,10 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		showsIdle = !entry.idleShown
 	case report.State == agentstatus.Working && entry.idleShown && !held:
 		clearsIdle = true
-	case turnStarts && entry.launchMode == domain.LaunchACP && entry.idleReason == reportedSuccessReason && !entry.idleShown &&
-		entry.reopened() && turnAt.After(entry.idleReportAt):
-		// A failed turn hid the success, and this one is new work.
+	case turnStarts && entry.idleReason == reportedSuccessReason && !entry.idleShown &&
+		entry.reopened(submitted) && turnAt.After(entry.idleReportAt):
+		// The success never showed, or a failed turn hid it, and this turn
+		// is new work.
 		clearsIdle = true
 	case report.State == agentstatus.Idle && !turnEnd(execution) && execution.Reason != appServerAskingReason &&
 		entry.waits() && !entry.idleShown:
@@ -202,11 +203,11 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	repeat := entry.idleShown && reason == entry.idleReason && entry.status == domain.RunNeedsAttention
 	parks := (report.State == agentstatus.Idle || showsIdle) && !finishes && !repeat &&
 		(entry.status != domain.RunNeedsAttention || reportChanged || showsIdle)
-	// Another reason replacing an Enhanced run's question or success ends
+	// Another reason replacing a success or an Enhanced run's question ends
 	// its hold on the agent's work; the outcome stays pending and shows again
 	// at the next settled turn end.
 	unshows := parks && !showsIdle && reason != entry.idleReason && entry.idleShown &&
-		(entry.asks() || entry.idleReason == reportedSuccessReason) && entry.launchMode == domain.LaunchACP
+		(entry.asks() && entry.launchMode == domain.LaunchACP || entry.idleReason == reportedSuccessReason)
 	var oldSidecar sidecar
 	persist := inputsChanged || reportChanged || showsIdle || clearsIdle || unshows || turnStarts
 	if persist {

@@ -246,8 +246,8 @@ standard input.
 ` + coordhooks.PeerRule + `
 ` + coordhooks.ReceiptRule + ` recipient_status is the peer's status when the
 receipt is returned, or held while a person controls that subsession. A
-session that reported success stays done: it reads your message when it next
-works, and the receipt says so. To have it act now, use ask.
+message to a session that reported success leaves it done, and the receipt's
+hint says so, unless you are its parent session. To ask it for work, use ask.
 ` + coordhooks.UntrustedRule + `
 ` + retryUsage,
 	"inbox": `usage: aether-internal inbox [--wait <seconds>] [--ack <token>]

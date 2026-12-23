@@ -441,8 +441,8 @@ func (s *Service) unwoken(run domain.RunID, ids []string, read, quietIDs map[str
 }
 
 // wakeForMail starts run's turn for ids, its unread mail, with wake, and
-// has the scheduler set a success that stands aside for it or keep it
-// through that turn. Mail that cannot be told apart sets it aside.
+// has the scheduler set a success that stands aside when that mail reopens
+// it. Mail that cannot be told apart does.
 func (s *Service) wakeForMail(ctx context.Context, run domain.RunID, ids []string, wake func() error) error {
 	reopens, err := s.reopens(ctx, run, ids)
 	if err != nil {
@@ -450,11 +450,6 @@ func (s *Service) wakeForMail(ctx context.Context, run domain.RunID, ids []strin
 		reopens = true
 	}
 	sent := s.now()
-	if !reopens && s.cfg.KeepSuccess != nil {
-		if err = s.cfg.KeepSuccess(run, sent); err != nil {
-			return err
-		}
-	}
 	err = wake()
 	// An agent that refused the prompt still had it.
 	if reopens && (err == nil || errors.Is(err, domain.ErrPromptRefused)) {

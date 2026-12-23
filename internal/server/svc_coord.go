@@ -91,7 +91,6 @@ func init() {
 			MailWakes:         d.Runs.MailWakes,
 			SuccessStands:     d.Runs.SuccessStands,
 			Reopen:            d.Runs.Reopen,
-			KeepSuccess:       d.Runs.KeepSuccess,
 			CLI:               d.Runs.RunCLI,
 			Events:            memberEvents,
 			PictureQuestions:  true,

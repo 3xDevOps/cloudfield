@@ -52,8 +52,8 @@ var errSlowClient = errors.New("ptyhost: client too slow, detached")
 // glance is what the server's loops over all sessions read of one. It is
 // written under session.mu and read without it: rendering holds that lock.
 type glance struct {
-	lastOut, lastIn, draftAt atomicTime
-	ended, stopped           atomic.Bool
+	lastOut, lastIn, draftAt, submitAt atomicTime
+	ended, stopped                     atomic.Bool
 }
 
 type atomicTime struct{ at atomic.Pointer[time.Time] }
@@ -732,6 +732,9 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 // draft there. Alt+Enter, ESC CR, is a newline in the draft.
 func (s *session) noteTyped(p []byte) {
 	s.mu.Lock()
+	if bytes.Count(p, []byte("\r")) > bytes.Count(p, []byte("\x1b\r")) {
+		s.glance.submitAt.store(time.Now())
+	}
 	if p[len(p)-1] == '\r' && !bytes.HasSuffix(p, []byte("\x1b\r")) {
 		s.glance.draftAt.store(time.Time{})
 	} else {

@@ -121,3 +121,27 @@ func TestTheSweepReadsABusyTerminalsTimes(t *testing.T) {
 		}
 	})
 }
+
+// A line counts as submitted once a person presses Enter: a draft, or
+// Alt+Enter's newline in one, does not.
+func TestSubmittedIsWhenAPersonPressedEnter(t *testing.T) {
+	h, _ := newTestHost(t)
+	key := RunSession("submit")
+	if err := h.StartSession(t.Context(), key, newFakeAtt()); err != nil {
+		t.Fatal(err)
+	}
+	s := h.lookup(key)
+	for _, typed := range []string{"draft", "\x1b\r"} {
+		s.noteTyped([]byte(typed))
+		if at := h.Submitted(key); !at.IsZero() {
+			t.Fatalf("Submitted after %q = %v, want never", typed, at)
+		}
+	}
+	for _, typed := range []string{"\r", "yes\rand more"} {
+		before := time.Now()
+		s.noteTyped([]byte(typed))
+		if at := h.Submitted(key); at.Before(before) {
+			t.Fatalf("Submitted after %q = %v, want now", typed, at)
+		}
+	}
+}

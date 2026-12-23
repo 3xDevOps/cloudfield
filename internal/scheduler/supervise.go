@@ -394,7 +394,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 		if t, ok := s.cfg.Git.LastFileChange(e.runID); ok && t.After(activity) {
 			activity, observed = t, true
 		}
-		input, _ := s.cfg.PTY.LastInput(ptyhost.RunSession(e.runID))
+		submitted := s.cfg.PTY.Submitted(ptyhost.RunSession(e.runID))
 
 		s.mu.Lock()
 		if s.runs[e.runID] == e && !e.paused && !e.finalizing {
@@ -407,7 +407,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 			// it is waiting is released by the agent's own next report, not
 			// by anything on the terminal.
 			heldForTheMember := (e.agentReport.State == agentstatus.Idle &&
-				e.reporter == harness.ReporterFull) || e.outcomeHeld(e.agentReport, input) || e.successKept(input)
+				e.reporter == harness.ReporterFull) || e.outcomeHeld(e.agentReport, submitted) || e.successKept(submitted)
 			limit := s.cfg.stallLimit(liveness.Phase, heldByTasks(e.agentReport), reminder)
 			// Released only by activity newer than what parked it.
 			released := e.status == domain.RunNeedsAttention && observed &&

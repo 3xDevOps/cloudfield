@@ -118,7 +118,7 @@ line. The base coordination method set is:
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `coord.status` | `{}` for compact status or one of `file`, `search`, `peer`, `full` | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
-| `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
+| `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status`, optional `hint` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
@@ -257,10 +257,10 @@ session with Resume or `cloudfield resume <to>` ``, with `whose sandbox did
 not start` in place of `with no sandbox` after a failed start. If the message
 has already started the sandbox, the receipt gives the plain lifecycle status.
 For a recipient that [reported success and stays done](#a-reported-success-stands),
-the receipt of a message that does not reopen it goes on: ``needs-attention,
-done, and this message does not reopen it: it is read when the session next
-works. To have it act now, ask instead: `cloudfield-internal ask --to <to>
---body '<question>'` ``.
+the receipt of a message that does not reopen it carries a `hint`: ``The
+message is in the session's inbox. The session is done, and this message does
+not reopen it. To ask it for work: `cloudfield-internal ask --to <to> --body
+'<question>'` ``. `recipient_status` stays the plain status.
 An idempotent retry reports the current status, which is a
 terminal status if the recipient has since finished. The message waits in the
 inbox whatever the status. A refused send names its reason:
@@ -2664,17 +2664,17 @@ its owner's review choice, until one of these reaches its agent:
 
 Everything else leaves it done, also across a server restart: another
 session's message or reply, a subsession's report, and the server's own
-notices. That mail starts no turn. It waits unread, and the agent reads it with
-the message that reopens the session. Two kinds start a turn that leaves the
+notices. That mail starts no turn and stays in the inbox, where the
+message that reopens the session finds it. Two kinds start a turn that leaves the
 session done: a [wait](#report-an-outcome) of its own that resolves, and an
-inbox full of unread messages, which would refuse a question. An `answered`
-report in such a turn does not replace the success, and a turn that ends with
-no report is not reminded. A `failure`, `blocked`, `needs-input` or `waiting`
+inbox full of unread messages, which would refuse a question. A turn the
+agent's own background task starts leaves it done too. An `answered` or
+`waiting` report in such a turn does not replace the success, and a turn that
+ends with no report is not reminded. A `failure`, `blocked` or `needs-input`
 report does replace it.
 
-An Enhanced session also stays done through a turn its own background task
-starts. A Standard session does so only after mail started such a turn, and
-until someone types in its terminal.
+In a Standard session, a person's message is one sent from the dashboard or a
+line submitted with Enter in its terminal after the report.
 
 ### Report an outcome
 

@@ -248,12 +248,9 @@ type Config struct {
 	SuccessStands func(ctx context.Context, run domain.RunID) bool
 	// Reopen sets run's reported success aside for mail that asks it for
 	// work, which reached its agent at sent (the scheduler). A success
-	// reported since stands. Nil leaves that to the agent's next turn.
+	// reported since stands. Nil sets none
+	// aside.
 	Reopen func(run domain.RunID, sent time.Time) error
-	// KeepSuccess has run's reported success stand through the turn that
-	// mail which does not reopen it starts at the given time (the
-	// scheduler). Nil leaves that to the agent's next turn.
-	KeepSuccess func(run domain.RunID, at time.Time) error
 	// CLI is the coordination command's name in run's container, for an
 	// error that tells run's agent to run it (the scheduler); nil says
 	// coordhooks.OldCLI, which every container has.

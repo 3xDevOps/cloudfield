@@ -12,27 +12,24 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// doneHarness is a harness whose every session's success stands, with what
-// the wakes of its sessions did to it: "reopen" or "keep".
-func doneHarness(t *testing.T, waker *fakeWaker) (*coordHarness, chan string) {
-	did := make(chan string, 16)
+// doneHarness is a harness whose every session's success stands, with a
+// value for each time one was reopened.
+func doneHarness(t *testing.T, waker *fakeWaker) (*coordHarness, chan struct{}) {
+	did := make(chan struct{}, 16)
 	h := newHarness(t, 3, func(c *Config) {
 		c.WakeAdmission, c.Waker = allowHookWake, waker
 		c.SuccessStands = func(context.Context, domain.RunID) bool { return true }
-		c.Reopen = func(domain.RunID, time.Time) error { did <- "reopen"; return nil }
-		c.KeepSuccess = func(domain.RunID, time.Time) error { did <- "keep"; return nil }
+		c.Reopen = func(domain.RunID, time.Time) error { did <- struct{}{}; return nil }
 	})
 	return h, did
 }
 
-func nextDid(t *testing.T, did chan string) string {
+func wantReopened(t *testing.T, did chan struct{}, what string) {
 	t.Helper()
 	select {
-	case what := <-did:
-		return what
+	case <-did:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the wake neither reopened the session nor kept its success")
-		return ""
+		t.Fatalf("%s did not reopen the session", what)
 	}
 }
 
@@ -46,12 +43,13 @@ func TestOnlyAQuestionOrTheParentReopensADoneSession(t *testing.T) {
 	h, did := doneHarness(t, waker)
 	peer, done, parent := h.run(0), h.run(1), h.run(2)
 	waker.endTurn(done)
-	want := fmt.Sprintf("running, done, and this message does not reopen it: it is read when the session next works. "+
-		"To have it act now, ask instead: `aether-internal ask --to %s --body '<question>'`", done)
+	want := fmt.Sprintf("The message is in the session's inbox. The session is done, and this message does not reopen it. "+
+		"To ask it for work: `aether-internal ask --to %s --body '<question>'`", done)
+	params := sendParams(done, "I merged my part")
 	for _, attempt := range []string{"send", "retry"} {
-		sent, err := h.svc.Send(ctx, peer, sendParams(done, "I merged my part"))
-		if err != nil || sent.RecipientStatus != want {
-			t.Fatalf("%s receipt = %q, %v; want %q", attempt, sent.RecipientStatus, err, want)
+		sent, err := h.svc.Send(ctx, peer, params)
+		if err != nil || sent.RecipientStatus != "running" || sent.Hint != want {
+			t.Fatalf("%s receipt = %+v, %v; want the plain status and the hint %q", attempt, sent, err, want)
 		}
 	}
 	h.svc.wg.Wait()
@@ -67,9 +65,7 @@ func TestOnlyAQuestionOrTheParentReopensADoneSession(t *testing.T) {
 	if got, want := waker.next(t), protocol.CoordInboxContext(2); !strings.HasPrefix(got, want) {
 		t.Fatalf("wake = %q, want it for both messages", got)
 	}
-	if what := nextDid(t, did); what != "reopen" {
-		t.Fatalf("a question did %q, want reopen", what)
-	}
+	wantReopened(t, did, "a question")
 	h.svc.wg.Wait()
 	if _, rpcErr = h.svc.Ask(ctx, peer, ask); rpcErr != nil {
 		t.Fatal(rpcErr)
@@ -95,13 +91,11 @@ func TestOnlyAQuestionOrTheParentReopensADoneSession(t *testing.T) {
 	}
 	waker.endTurn(child.RunID)
 	sent, rpcErr := h.svc.Send(ctx, parent, sendParams(child.RunID, "one more change"))
-	if rpcErr != nil || sent.RecipientStatus != "running" {
-		t.Fatalf("the parent's receipt = %+v, %v; want the plain status", sent, rpcErr)
+	if rpcErr != nil || sent.RecipientStatus != "running" || sent.Hint != "" {
+		t.Fatalf("the parent's receipt = %+v, %v; want no hint", sent, rpcErr)
 	}
 	waker.next(t)
-	if what := nextDid(t, did); what != "reopen" {
-		t.Fatalf("the parent's message did %q, want reopen", what)
-	}
+	wantReopened(t, did, "the parent's message")
 }
 
 // The wake of one of a done session's own waits, and an inbox full of
@@ -111,20 +105,20 @@ func TestOnlyAQuestionOrTheParentReopensADoneSession(t *testing.T) {
 func TestWakesThatKeepOrReopenASuccess(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
-		want string
-		mail func(h *coordHarness, peer, done domain.RunID) []*store.RunMessage
+		reopens bool
+		mail    func(h *coordHarness, peer, done domain.RunID) []*store.RunMessage
 	}{
-		"wait": {"keep", func(_ *coordHarness, _, done domain.RunID) []*store.RunMessage {
+		"wait": {false, func(_ *coordHarness, _, done domain.RunID) []*store.RunMessage {
 			return []*store.RunMessage{{FromRun: done, Body: "a wait", IdempotencyKey: "wait:w1:succeeded"}}
 		}},
-		"full inbox": {"keep", func(_ *coordHarness, peer, _ domain.RunID) []*store.RunMessage {
+		"full inbox": {false, func(_ *coordHarness, peer, _ domain.RunID) []*store.RunMessage {
 			out := make([]*store.RunMessage, protocol.CoordMaxUnread)
 			for i := range out {
 				out[i] = &store.RunMessage{FromRun: peer, Body: fmt.Sprint(i)}
 			}
 			return out
 		}},
-		"refused question": {"reopen", func(_ *coordHarness, peer, _ domain.RunID) []*store.RunMessage {
+		"refused question": {true, func(_ *coordHarness, peer, _ domain.RunID) []*store.RunMessage {
 			return []*store.RunMessage{{FromRun: peer, Kind: store.RunMessageKindQuestion, Body: "ready?"}}
 		}},
 	} {
@@ -141,8 +135,9 @@ func TestWakesThatKeepOrReopenASuccess(t *testing.T) {
 				}
 			}
 			h.svc.wakeEnhanced(done)
-			if what := nextDid(t, did); what != tc.want {
-				t.Fatalf("the wake did %q, want %q", what, tc.want)
+			waker.next(t)
+			if got := len(did) == 1; got != tc.reopens {
+				t.Fatalf("the wake reopened the session: %v, want %v", got, tc.reopens)
 			}
 		})
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -182,6 +183,14 @@ func (s *Scheduler) setReviewLocked(ctx context.Context, run domain.RunID, actor
 	stamp, changed, err := write(ctx, run, review, from...)
 	if err != nil {
 		return nil, err
+	}
+	if entry := s.runs[run]; changed && review == "" && entry != nil {
+		// The member withdrew the success, so the agent's next turn no
+		// longer runs under it.
+		entry.answeredAt = time.Now().UTC()
+		if err := s.writeSidecar(entry.sidecar()); err != nil {
+			slog.Warn("scheduler: record the withdrawn success", "run", run, "error", err)
+		}
 	}
 	if !changed && allowed != nil {
 		if refusal := allowed(); refusal != nil {
