@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
 // WaitCondition is one durable condition a run's waiting report named, as
@@ -37,6 +38,21 @@ type WaitCondition struct {
 	// merge and is not queued, unbroken since; zero when the last read did
 	// not say so. QueueCheckedAt is when the merge queue last answered.
 	ReadySince, QueueCheckedAt time.Time
+}
+
+// name is the condition as every member of the workspace reads it: its spec
+// can name a repository, branch or session some of them may not see, and
+// stays in the run's wait_conditions, which are filtered for each reader.
+func (c WaitCondition) name() string { return waitName[c.Kind] }
+
+var waitName = map[string]string{
+	protocol.WaitKindPRMerged:       "a pull request's merge",
+	protocol.WaitKindPRChecks:       "a pull request's checks",
+	protocol.WaitKindCommitChecks:   "a commit's checks",
+	protocol.WaitKindRunFinished:    "another session's end",
+	protocol.WaitKindRunReported:    "another session's report",
+	protocol.WaitKindTerminalExited: "a terminal command's exit",
+	protocol.WaitKindTime:           "a set time",
 }
 
 // WaitConditions reads a run's live conditions and its latest resolved one.
@@ -101,7 +117,7 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 		if c.State == waitCancelled || c.State == waitSuperseded || (c.State != waitPending && (c.ResolvedAt.Before(turn) || !c.DeliveredAt.IsZero())) {
 			continue
 		}
-		kind, detail, errText := domain.WaitCondition, c.Spec, ""
+		kind, detail, errText := domain.WaitCondition, c.name(), ""
 		switch {
 		// It stands through reads that fail, which keep the last
 		// observation, until the source counts as unread.
@@ -122,14 +138,14 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 			}
 		case c.State == waitPending && unreadable(c, now):
 			kind, errText = domain.WaitFault, c.LastError
-			detail = "cannot read " + c.Spec + " for over " + strings.TrimSuffix(unreadBound.String(), "0m0s") + ", so the agent will not be woken"
+			detail = "cannot read " + c.name() + " for over " + strings.TrimSuffix(unreadBound.String(), "0m0s") + ", so the agent will not be woken"
 			strandedBy = append(strandedBy, detail)
 		case c.State == waitPending:
 			live = true
 			kind, errText = domain.WaitSourceUnknown, c.LastError
 			detail += ": status unknown"
 			if c.SourceCheckedAt.IsZero() {
-				detail = c.Spec + ": status never read"
+				detail = c.name() + ": status never read"
 			}
 		case now.Sub(c.ResolvedAt) > wakeGrace:
 			kind = domain.WaitFault
@@ -168,6 +184,7 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 		strandedBy = untold
 	}
 	slices.Sort(strandedBy)
+	strandedBy = slices.Compact(strandedBy)
 	stranded = strings.Join(strandedBy, "; ")
 	if !live && unqueued > 0 && len(strandedBy) == 1 {
 		stall = domain.StallReadyNotQueued

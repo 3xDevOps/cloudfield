@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // fakeWaits stands in for the run-wait condition store.
@@ -33,11 +34,14 @@ func (f *fakeWaits) set(err error, conditions ...WaitCondition) {
 	f.conditions, f.err = conditions, err
 }
 
-const checksSpec = "pr:3xDevOps/Aether#582:checks"
+const (
+	checksSpec = "pr:3xDevOps/Aether#582:checks"
+	checksName = "a pull request's checks"
+)
 
 // checking is a pending condition read just now on a one-minute poll.
 func checking(now time.Time) WaitCondition {
-	return WaitCondition{Spec: checksSpec, State: waitPending, Summary: "open, 3 checks running",
+	return WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: waitPending, Summary: "open, 3 checks running",
 		LastCheckedAt: now, SourceCheckedAt: now, NextCheckAt: now.Add(time.Minute)}
 }
 
@@ -49,7 +53,7 @@ func TestClassifyWaitByItsConditions(t *testing.T) {
 	failing := checking(now.Add(-20 * time.Second))
 	failing.SourceCheckedAt = now.Add(-10 * time.Minute)
 	failing.ConsecutiveFailures, failing.LastError = 3, "gh: API rate limit exceeded"
-	never := WaitCondition{Spec: checksSpec, State: waitPending, LastError: "gh: Could not resolve to a PullRequest"}
+	never := WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: waitPending, LastError: "gh: Could not resolve to a PullRequest"}
 	resolved := func(state string, ago time.Duration) WaitCondition {
 		c := checking(now.Add(-ago))
 		c.State, c.Summary, c.ResolvedAt = state, "merged", now.Add(-ago)
@@ -68,7 +72,7 @@ func TestClassifyWaitByItsConditions(t *testing.T) {
 	cancelled := fresh
 	unread := failing
 	unread.SourceCheckedAt = now.Add(-61 * time.Minute)
-	neverOld := WaitCondition{Spec: checksSpec, State: waitPending, CreatedAt: now.Add(-61 * time.Minute)}
+	neverOld := WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: waitPending, CreatedAt: now.Add(-61 * time.Minute)}
 	never.CreatedAt = now.Add(-time.Minute)
 	cancelled.State = waitCancelled
 
@@ -83,45 +87,45 @@ func TestClassifyWaitByItsConditions(t *testing.T) {
 	}{
 		{name: "no condition", kind: domain.WaitUnverified},
 		{name: "only cancelled", conditions: []WaitCondition{cancelled}, kind: domain.WaitUnverified},
-		{name: "fresh", conditions: []WaitCondition{fresh}, kind: domain.WaitCondition, detail: checksSpec + ": open, 3 checks running", verified: true},
+		{name: "fresh", conditions: []WaitCondition{fresh}, kind: domain.WaitCondition, detail: checksName + ": open, 3 checks running", verified: true},
 		{name: "stale read claims nothing live", conditions: []WaitCondition{stale}, kind: domain.WaitSourceUnknown,
-			detail: checksSpec + ": status unknown", verified: true},
+			detail: checksName + ": status unknown", verified: true},
 		{name: "failing read", conditions: []WaitCondition{failing}, kind: domain.WaitSourceUnknown,
-			detail: checksSpec + ": status unknown", err: "gh: API rate limit exceeded", verified: true},
+			detail: checksName + ": status unknown", err: "gh: API rate limit exceeded", verified: true},
 		{name: "never read", conditions: []WaitCondition{never}, kind: domain.WaitSourceUnknown,
-			detail: checksSpec + ": status never read", err: "gh: Could not resolve to a PullRequest"},
+			detail: checksName + ": status never read", err: "gh: Could not resolve to a PullRequest"},
 		{name: "fresh and stale", conditions: []WaitCondition{fresh, stale}, kind: domain.WaitSourceUnknown,
-			detail: checksSpec + ": open, 3 checks running; " + checksSpec + ": status unknown", verified: true},
+			detail: checksName + ": open, 3 checks running; " + checksName + ": status unknown", verified: true},
 		{name: "resolved, waking", conditions: []WaitCondition{resolved(waitResolved, time.Minute)}, kind: domain.WaitCondition,
-			detail: checksSpec + ": resolved, waking the agent (merged)", verified: true},
+			detail: checksName + ": resolved, waking the agent (merged)", verified: true},
 		{name: "errored, waking", conditions: []WaitCondition{errored}, kind: domain.WaitFault,
-			detail: checksSpec + ": error, waking the agent (merged)", err: "gh: pull request 582 not found", verified: true},
+			detail: checksName + ": error, waking the agent (merged)", err: "gh: pull request 582 not found", verified: true},
 		{name: "delivered", conditions: []WaitCondition{delivered}, kind: domain.WaitUnverified},
 		{name: "expired and told", conditions: []WaitCondition{expired}, kind: domain.WaitUnverified},
 		{name: "wake undelivered", conditions: []WaitCondition{undelivered}, kind: domain.WaitFault,
-			detail:   checksSpec + " resolved, but the agent was not woken (merged)",
+			detail:   checksName + " resolved, but the agent was not woken (merged)",
 			err:      "coord: inbox write: disk full",
-			stranded: checksSpec + " resolved, but the agent was not woken", verified: true},
+			stranded: checksName + " resolved, but the agent was not woken", verified: true},
 		{name: "wake undelivered while a read condition is pending", conditions: []WaitCondition{undelivered, fresh}, kind: domain.WaitFault,
-			detail:   checksSpec + " resolved, but the agent was not woken (merged); " + checksSpec + ": open, 3 checks running",
+			detail:   checksName + " resolved, but the agent was not woken (merged); " + checksName + ": open, 3 checks running",
 			err:      "coord: inbox write: disk full",
-			stranded: checksSpec + " resolved, but the agent was not woken", verified: true},
+			stranded: checksName + " resolved, but the agent was not woken", verified: true},
 		{name: "wake undelivered while a failing read is retried", conditions: []WaitCondition{failing, undelivered}, kind: domain.WaitFault,
-			detail:   checksSpec + ": status unknown; " + checksSpec + " resolved, but the agent was not woken (merged)",
+			detail:   checksName + ": status unknown; " + checksName + " resolved, but the agent was not woken (merged)",
 			err:      "coord: inbox write: disk full",
-			stranded: checksSpec + " resolved, but the agent was not woken", verified: true},
+			stranded: checksName + " resolved, but the agent was not woken", verified: true},
 		{name: "unread while another wake is on its way", conditions: []WaitCondition{unread, resolved(waitResolved, time.Minute)}, kind: domain.WaitFault,
-			detail: "cannot read " + checksSpec + " for over 1h, so the agent will not be woken; " + checksSpec + ": resolved, waking the agent (merged)",
+			detail: "cannot read " + checksName + " for over 1h, so the agent will not be woken; " + checksName + ": resolved, waking the agent (merged)",
 			err:    "gh: API rate limit exceeded", verified: true},
 		{name: "target lost, never told", conditions: []WaitCondition{lost}, kind: domain.WaitFault,
-			detail: checksSpec + " errored, but the agent was not woken (merged)", err: "gh: pull request 582 not found",
-			stranded: checksSpec + " errored, but the agent was not woken", verified: true},
+			detail: checksName + " errored, but the agent was not woken (merged)", err: "gh: pull request 582 not found",
+			stranded: checksName + " errored, but the agent was not woken", verified: true},
 		{name: "unread for an hour", conditions: []WaitCondition{unread}, kind: domain.WaitFault,
-			detail: "cannot read " + checksSpec + " for over 1h, so the agent will not be woken", err: "gh: API rate limit exceeded",
-			stranded: "cannot read " + checksSpec + " for over 1h, so the agent will not be woken", verified: true},
+			detail: "cannot read " + checksName + " for over 1h, so the agent will not be woken", err: "gh: API rate limit exceeded",
+			stranded: "cannot read " + checksName + " for over 1h, so the agent will not be woken", verified: true},
 		{name: "never read for an hour", conditions: []WaitCondition{neverOld}, kind: domain.WaitFault,
-			detail:   "cannot read " + checksSpec + " for over 1h, so the agent will not be woken",
-			stranded: "cannot read " + checksSpec + " for over 1h, so the agent will not be woken"},
+			detail:   "cannot read " + checksName + " for over 1h, so the agent will not be woken",
+			stranded: "cannot read " + checksName + " for over 1h, so the agent will not be woken"},
 	}
 	for _, tc := range cases {
 		wait, stranded, _ := classifyWait(tc.conditions, time.Time{}, now)
@@ -169,7 +173,7 @@ func TestADeliveredWakeBacksNoWait(t *testing.T) {
 	}
 	pending := checking(now.Add(-30 * time.Second))
 	if wait, stranded, _ := classifyWait([]WaitCondition{returned, pending}, turn, now); wait.Kind != domain.WaitCondition ||
-		wait.Detail != checksSpec+": open, 3 checks running" || stranded != "" {
+		wait.Detail != checksName+": open, 3 checks running" || stranded != "" {
 		t.Errorf("delivered beside a pending condition: got %+v stranded %q, want condition on the pending one", wait, stranded)
 	}
 	told := returned
@@ -177,10 +181,10 @@ func TestADeliveredWakeBacksNoWait(t *testing.T) {
 	inFlight := checking(now.Add(-time.Minute))
 	inFlight.State, inFlight.Summary, inFlight.ResolvedAt = waitResolved, "merged", now.Add(-time.Minute)
 	if wait, stranded, _ := classifyWait([]WaitCondition{told, inFlight}, turn, now); wait.Kind != domain.WaitCondition ||
-		wait.Detail != checksSpec+": resolved, waking the agent (merged)" || wait.Error != "" || stranded != "" {
+		wait.Detail != checksName+": resolved, waking the agent (merged)" || wait.Error != "" || stranded != "" {
 		t.Errorf("a wake in flight: got %+v stranded %q, want condition, waking the agent", wait, stranded)
 	}
-	wantStranded := checksSpec + " resolved, but the agent was not woken"
+	wantStranded := checksName + " resolved, but the agent was not woken"
 	if wait, stranded, _ := classifyWait([]WaitCondition{told, inFlight}, turn, now.Add(wakeGrace)); wait.Kind != domain.WaitFault || stranded != wantStranded {
 		t.Errorf("a wake undelivered past its grace: got %+v stranded %q, want fault stranded %q", wait, stranded, wantStranded)
 	}
@@ -255,7 +259,7 @@ func TestAConditionDecidesWhatAReportedWaitShows(t *testing.T) {
 	stuck.State, stuck.ResolvedAt, stuck.LastDeliveryError = waitResolved, time.Now().Add(-6*time.Minute), "coord: inbox write: disk full"
 	waits.set(nil, stuck)
 	e.sched.refreshActivities(ctx)
-	broken := waitBrokenReasonPrefix + checksSpec + " resolved, but the agent was not woken"
+	broken := waitBrokenReasonPrefix + checksName + " resolved, but the agent was not woken"
 	p = expect("the wake undelivered past its grace", domain.ActivityNeedsYou, events.CauseWaitFault, broken, domain.WaitFault)
 	if p.Wait.Error != "coord: inbox write: disk full" {
 		t.Fatalf("fault error = %q", p.Wait.Error)
@@ -967,5 +971,37 @@ func TestUnreadMailShowsBeforeAPullRequestNobodyQueued(t *testing.T) {
 	}
 	if row := e.row(t); e.sched.Stalled(e.run.ID, row.Activity) != domain.StallReadyNotQueued {
 		t.Fatalf("the mail read: %s %q stalled %q, want ready and not queued again", row.Activity, row.Reason, e.sched.Stalled(e.run.ID, row.Activity))
+	}
+}
+
+// What every member of the workspace reads of a wait holds no condition's
+// spec: some of them may not see the repository or session it names.
+func TestAWaitsSharedTextNamesNoTarget(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)
+	for spec, name := range map[string]string{
+		"pr:acme/private#7:merged": "a pull request's merge", "pr:acme/private#7:checks": "a pull request's checks",
+		"checks:acme/private@release": "a commit's checks", "run:run-private:finished": "another session's end",
+		"run:run-private:reported": "another session's report", "terminal:private:exited": "a terminal command's exit", "time:20m": "a set time",
+	} {
+		parsed, err := protocol.ParseWaitSpec(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := WaitCondition{Spec: spec, Kind: parsed.Kind, State: waitPending, CreatedAt: now, LastCheckedAt: now, SourceCheckedAt: now, NextCheckAt: now.Add(time.Minute)}
+		untold, unread, never := pending, pending, pending
+		untold.State, untold.ResolvedAt = waitResolved, now.Add(-time.Hour)
+		unread.SourceCheckedAt = now.Add(-2 * time.Hour)
+		never.SourceCheckedAt = time.Time{}
+		for _, c := range []WaitCondition{pending, untold, unread, never} {
+			wait, stranded, _ := classifyWait([]WaitCondition{c}, time.Time{}, now)
+			if strings.Contains(wait.Detail+stranded, spec) || !strings.Contains(wait.Detail, name) {
+				t.Errorf("%s: detail %q, reason %q; want %q and no spec", spec, wait.Detail, stranded, name)
+			}
+		}
+		mail := &store.OwedMail{From: "run-self", Key: "wait:1", Body: domain.WaitNoticeLead + spec + " resolved: failed.", CreatedAt: now.Add(-time.Hour)}
+		if got := owedText("run-self", mail, now.Add(-time.Hour), now); !strings.HasPrefix(got, name+" resolved; the agent was told at ") {
+			t.Errorf("%s: owed wake reads %q, want %q and no spec", spec, got, name)
+		}
 	}
 }

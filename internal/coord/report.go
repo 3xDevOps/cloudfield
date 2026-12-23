@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -169,6 +170,9 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	ctx = context.WithoutCancel(ctx)
 	id := fmt.Sprintf("%s:%s:%s", p.Outcome, run, p.IdempotencyKey)
 	nextAction := "end your turn; the next prompt or mail resumes you"
+	// What the workspace reads of it on the timeline, without the
+	// conditions: they can name what some members may not see.
+	shared := ""
 	switch p.Outcome {
 	case protocol.CoordOutcomeNeedsInput:
 		nextAction = "answer the agent's question"
@@ -202,11 +206,13 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	switch {
 	case len(specs) > 0:
 		nextAction = "end your turn; Cloudfield wakes you when " + strings.Join(receipt.Until, " or ") + " resolves, or when mail or a prompt arrives"
+		shared = "end your turn; Cloudfield wakes you when a condition you wait on resolves, or when mail or a prompt arrives"
 		resolved, err = s.cfg.Until.SettleRunWaits(ctx, run)
 		if err != nil {
 			slog.Warn("coord: read the run's new wait conditions; the background reads them", "run", run, "error", err)
 		}
 		if len(resolved) > 0 {
+			shared = "do not end your turn waiting: a condition you wait on has already resolved; act on it now"
 			w := resolved[0]
 			nextAction = fmt.Sprintf("do not end your turn waiting: %s is already %s", w.Spec, w.State)
 			if w.Outcome != "" && w.Outcome != w.State {
@@ -232,7 +238,7 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 		ID: "coord-state-report:" + id, Time: receipt.CreatedAt, WorkspaceID: self.WorkspaceID, RunID: run,
 		Payload: events.TimelinePayload{
 			Kind: events.TimelineReport, ReportID: id, Outcome: p.Outcome, WaitingFor: p.WaitingFor,
-			Summary: summary, NextAction: nextAction,
+			Summary: summary, NextAction: cmp.Or(shared, nextAction),
 		},
 	}); err != nil && !errors.Is(err, events.ErrEventAlreadyExists) {
 		return protocol.CoordReportResult{}, internalError(method, fmt.Errorf("publish report timeline: %w", err))

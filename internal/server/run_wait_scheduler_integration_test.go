@@ -133,7 +133,7 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	report("wait-1", protocol.CoordOutcomeWaiting, checks)
 	until("the wait judged by its pending checks", func(r protocol.Run) bool {
 		return r.Activity == string(domain.ActivityWaitingCI) && r.Wait != nil && r.Wait.Kind == domain.WaitCondition &&
-			strings.HasPrefix(r.Wait.Detail, checks)
+			strings.HasPrefix(r.Wait.Detail, "a pull request's checks") && !strings.Contains(r.Wait.Detail, "acme/app")
 	})
 	// A wait nothing checks goes stale after three stall thresholds.
 	time.Sleep(4 * stall)
@@ -145,7 +145,7 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	runSpec := "run:" + string(target.ID) + ":finished"
 	report("wait-2", protocol.CoordOutcomeWaiting, runSpec)
 	until("the newer report's condition in place of the checks", func(r protocol.Run) bool {
-		return r.Wait != nil && r.Wait.Kind == domain.WaitCondition && strings.HasPrefix(r.Wait.Detail, runSpec) &&
+		return r.Wait != nil && r.Wait.Kind == domain.WaitCondition && r.Wait.Detail == "another session's end" &&
 			len(r.WaitConditions) == 1 && r.WaitConditions[0].Spec == runSpec
 	})
 
@@ -185,7 +185,8 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	run = until("the broken wait", func(r protocol.Run) bool { return r.Activity == string(domain.ActivityNeedsYou) })
-	if run.Cause != string(events.CauseWaitFault) || run.Wait == nil || run.Wait.Kind != domain.WaitFault || run.Wait.Error != "coord: inbox write: disk full" {
+	if run.Cause != string(events.CauseWaitFault) || run.Wait == nil || run.Wait.Kind != domain.WaitFault || run.Wait.Error != "coord: inbox write: disk full" ||
+		strings.Contains(run.Reason+run.Wait.Detail, string(target.ID)) {
 		t.Fatalf("broken wait = %s by %s %q wait %+v", run.Activity, run.Cause, run.Reason, run.Wait)
 	}
 }

@@ -199,7 +199,7 @@ func TestAWrittenWakeThatStartsNoTurnNeedsYou(t *testing.T) {
 	e.parkedFor(time.Hour, 2*time.Hour)
 	notice := e.mail(t, e.run.ID, "wait:w1:passed", domain.WaitNoticeLead+checksSpec+" resolved: passed.\nObserved: checks 12 passed.", 11*time.Minute)
 	e.wantStalled(t, "a wake written eleven minutes ago",
-		waitBrokenReasonPrefix+checksSpec+" resolved; the agent was told at "+clock(notice)+" and started no turn")
+		waitBrokenReasonPrefix+checksName+" resolved; the agent was told at "+clock(notice)+" and started no turn")
 
 	// The next turn clears it. Parked again, the notice from before that
 	// turn is the turn's to have handled.

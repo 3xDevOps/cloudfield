@@ -175,8 +175,9 @@ evidence:
 The dashboard words the same evidence as "Waiting on <condition> / checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
 fault: <condition>".
-`wait` reaches every workspace member, so it never holds what a read found
-or its error: those come from the owner's GitHub login and are in the
+`wait` and the reason reach every workspace member, so `<condition>` says only
+what kind it is, such as `a pull request's checks` or `a set time`, never the
+repository or session, and neither holds what a read found or its error: those come from the owner's GitHub login and are in the
 session's `wait_conditions`, which only its owner and admins read in full
 ([session waits](watches.md#session-waits)). Session details lists each
 condition under **Waiting until** with what the server last read, when it
@@ -187,11 +188,13 @@ with its id, its spec and `pending` or how it ended, and `--json` carries them
 whole as `wait_conditions`.
 
 A broken wait is the only one that needs you, because only then can nothing
-but a person move the session. While another of its conditions is still pending
-or its wake is on its way, or the session still holds background tasks or, as a
+but a person move the session. A wake that was not delivered breaks the wait
+though other conditions are pending. A condition whose source went unread does
+not while another is still pending or its wake is on its way. While the
+session still holds background tasks or, as a
 parent, has a live subsession or unread subsession
-mail, those can wake it: the session keeps its waiting state, marked `(wait fault)`, and needs you
-only once they end. Its reason holds no time or source status, and names
+mail, neither makes it need you, as those can wake it: the session keeps its
+waiting state, marked `(wait fault)`, and needs you only once they end. Its reason holds no time or source status, and names
 broken conditions in a fixed order, so it is announced once. A paused
 session is judged again when it resumes.
 

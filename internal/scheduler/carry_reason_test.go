@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -97,7 +98,7 @@ func TestABrokenWaitsConditionReadsAsItsSessionsText(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
 	ago := now.Add(-2 * time.Hour)
-	unread := WaitCondition{Spec: checksSpec, State: waitPending, CreatedAt: ago}
+	unread := WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: waitPending, CreatedAt: ago}
 	ready := checking(now.Add(-30 * time.Second))
 	ready.ReadySince = ago
 	stranded := func(conditions ...WaitCondition) string {
@@ -106,7 +107,7 @@ func TestABrokenWaitsConditionReadsAsItsSessionsText(t *testing.T) {
 		return text
 	}
 	left := func(state string) WaitCondition {
-		return WaitCondition{Spec: checksSpec, State: state, Summary: "merged", ResolvedAt: ago}
+		return WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: state, Summary: "merged", ResolvedAt: ago}
 	}
 	owed := func(mail store.OwedMail) string {
 		mail.CreatedAt = ago
