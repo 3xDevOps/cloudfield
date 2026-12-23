@@ -5,6 +5,7 @@ package sshd
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -184,6 +185,13 @@ type Config struct {
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
+	// HostFleet serves the fleet endpoints to a host on conn, one channel
+	// the host opened on its control connection, and returns once conn is
+	// closed. key is the host's own, which that connection proved. Nil
+	// refuses the channel with HostFleetOff, which says why this server
+	// makes no session on a joined machine.
+	HostFleet    func(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn)
+	HostFleetOff string
 	// WorkerAdmit admits the connection of a certified worker, which has
 	// no host record: p is the key the connection proved and what the
 	// worker claims. It returns this controller's team certificate once it

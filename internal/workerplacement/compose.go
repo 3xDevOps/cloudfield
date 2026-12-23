@@ -33,6 +33,11 @@ type Parts[C workeradmission.Calls] struct {
 	// their finalizations. Both are empty unless the caller sets them,
 	// and every create's window then opens at its selection.
 	HoldPath, FinalizePath string
+	// Selector and Holder, set together, take the place of the service
+	// reached over the network: a server that keeps its own machines
+	// reserves on them itself. Every check of a selection stays.
+	Selector Selector
+	Holder   Holder
 	// Reservations is the directory the controller's reservations and
 	// the calls numbered with them are kept in.
 	Reservations Dir
@@ -55,14 +60,19 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 	if parts.Links == nil || parts.Reservations == "" {
 		return nil, errors.New("worker placement: creating on workers needs the controller's admitted links and a directory for its reservations")
 	}
+	cfg := Config{
+		Scope: parts.Scope, Key: parts.Key, Reservations: parts.Reservations,
+		Limits: parts.Limits, Unused: parts.Unused, Called: parts.Called, Now: parts.Now,
+	}
+	if parts.Selector != nil {
+		cfg.Selector, cfg.Holder = parts.Selector, parts.Holder
+		return New(Admitted(cfg, parts.Links))
+	}
 	service, err := At(parts.Service, parts.Certificate, parts.Path)
 	if err != nil {
 		return nil, err
 	}
-	cfg := Config{
-		Scope: parts.Scope, Key: parts.Key, Selector: service, Reservations: parts.Reservations,
-		Limits: parts.Limits, Unused: parts.Unused, Called: parts.Called, Now: parts.Now,
-	}
+	cfg.Selector = service
 	if parts.HoldPath != "" || parts.FinalizePath != "" {
 		if service, err = service.Holding(parts.HoldPath, parts.FinalizePath); err != nil {
 			return nil, err

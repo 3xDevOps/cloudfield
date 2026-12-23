@@ -28,7 +28,7 @@ const (
 )
 
 // claim is the room of a session that was picked for a place and holds
-// none there yet.
+// none there yet. A create of the same size there takes its place.
 type claim struct {
 	machine string
 	cpu     int64
@@ -46,11 +46,9 @@ func (i *Issuer) used(id, but string, now time.Time) (cpu, memory int64, session
 			cpu, memory, sessions = cpu+r.Ask.Shape.CPUMillis, memory+r.Ask.Shape.MemoryBytes, sessions+1
 		}
 	}
-	for session, c := range i.claims {
-		switch {
-		case !now.Before(c.until):
-			delete(i.claims, session)
-		case c.machine == id && !counted[session]:
+	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return !now.Before(c.until) })
+	for _, c := range i.claims {
+		if c.machine == id {
 			cpu, memory, sessions = cpu+c.cpu, memory+c.memory, sessions+1
 		}
 	}
@@ -152,10 +150,14 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 			return "", pinRefused{n.Pin, "no such machine is joined to this server"}
 		}
 		m := machines[at]
-		if m.Mode != modeAny && m.Mode != modePinned {
-			return "", pinRefused{m.Name, "it is turned off"}
+		switch m.Mode {
+		case modeAny, modePinned:
+		case modeJoined:
+			return "", pinRefused{m.Name, "it is not turned on yet"}
+		default:
+			return "", pinRefused{m.Name, "it is turned off and takes no new session"}
 		}
-		if why := i.loadOf(m, n.Session, now).room(n); why != "" {
+		if why := i.loadOf(m, "", now).room(n); why != "" {
 			return "", pinRefused{m.Name, why}
 		}
 		i.claim(m.ID, n, now.Add(pickLife))
@@ -167,7 +169,7 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 		here = Load{Full: "its load is not known"}
 	}
 	i.mu.Lock()
-	cpu, memory, _ := i.used("", n.Session, now)
+	cpu, memory, _ := i.used("", "", now)
 	i.mu.Unlock()
 	here.UsedCPUMillis, here.UsedMemoryBytes = here.UsedCPUMillis+cpu, here.UsedMemoryBytes+memory
 	best, share := "", 0.0
@@ -178,7 +180,7 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 		if m.Mode != modeAny || !slices.Contains(n.Among, m.ID) {
 			continue
 		}
-		if l := i.loadOf(m, n.Session, now); l.room(n) == "" && l.share(n) > share {
+		if l := i.loadOf(m, "", now); l.room(n) == "" && l.share(n) > share {
 			best, share = m.ID, l.share(n)
 		}
 	}
@@ -191,12 +193,9 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 }
 
 func (i *Issuer) claim(id string, n Need, until time.Time) {
-	if n.Session == "" {
-		return
-	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.claims[n.Session] = claim{machine: id, cpu: n.CPUMillis, memory: n.MemoryBytes, until: until}
+	i.claims = append(i.claims, claim{machine: id, cpu: n.CPUMillis, memory: n.MemoryBytes, until: until})
 }
 
 // Hold is workerplacement.Holder: room for a create on the machine the
@@ -280,6 +279,7 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 		return none, err
 	}
 	var held reservation
+	fresh := false
 	err = i.commit(func(s *state) error {
 		if r := s.Reservations[ask.CreateID]; r != nil {
 			if r.Machine != id || !same(r.Ask, ask) || !r.CreateBy.Equal(createBy.Time) && !createBy.IsZero() {
@@ -302,14 +302,21 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 			Hold: workerplacement.Hold{Worker: id, Under: placementv1.UnderOrder, Seq: e.OrderSeq, OrderRef: e.OrderRef, ID: hold},
 		}
 		s.Reservations[ask.CreateID] = &held
+		fresh = true
 		return nil
 	})
 	if err != nil {
 		return none, err
 	}
-	i.mu.Lock()
-	delete(i.claims, ask.Session)
-	i.mu.Unlock()
+	if fresh {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		if at := slices.IndexFunc(i.claims, func(c claim) bool {
+			return c.machine == id && c.cpu == need.CPUMillis && c.memory == need.MemoryBytes
+		}); at >= 0 {
+			i.claims = slices.Delete(i.claims, at, at+1)
+		}
+	}
 	return held, nil
 }
 

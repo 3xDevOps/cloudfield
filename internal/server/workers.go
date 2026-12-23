@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
@@ -42,6 +43,19 @@ type WorkerSessions struct {
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string
+	// Selector and Holder take the place of Service: see
+	// workerplacement.Parts.
+	Selector workerplacement.Selector
+	Holder   workerplacement.Holder
+	// Limits refuses a VM the team may not have. Nil reads the team's
+	// signed limits, without which nothing is created.
+	Limits func(context.Context, workerplacement.Scope, workerplacement.Request) error
+	// AdmitWait is how long a worker's connection waits for the first read
+	// of the team's view before it is refused. Zero refuses it at once.
+	AdmitWait time.Duration
+	// MachineCertificate is the certificate issued to worker last, put on
+	// each link that opens in place of the one it brought. Nil keeps that.
+	MachineCertificate func(worker string) string
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one
@@ -126,9 +140,19 @@ type WorkerBuild struct {
 	// It is fixed when the server starts: a worker outside it takes no
 	// create, whatever selects it.
 	Eligible []string
+	// Current, when set, is asked for that set each time instead, for
+	// workers that join while the server runs.
+	Current func() []string
 	// Worker answers what worker, one of Eligible, was last shown to
 	// run. An error is a worker nothing is shown of.
 	Worker func(ctx context.Context, worker string) (WorkerEvidence, error)
+}
+
+func (b *WorkerBuild) workers() []string {
+	if b.Current != nil {
+		return b.Current()
+	}
+	return b.Eligible
 }
 
 // WorkerEvidence is what one worker was shown to run: its binary's
@@ -151,4 +175,8 @@ type workerLinks interface {
 	run(ctx context.Context)
 	lastSave(ctx context.Context, run *domain.Run) (at *time.Time, failed string)
 	machineGone(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) error
+	// linked is nil while worker's admitted link takes a new create, and
+	// renew puts a renewed certificate on it.
+	linked(worker string) error
+	renew(worker, certificate string) error
 }

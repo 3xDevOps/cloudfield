@@ -51,6 +51,9 @@ const (
 	workerReadEvery = 10 * time.Second
 	// workerReadTimeout bounds one read, from its dial to its answer.
 	workerReadTimeout = 30 * time.Second
+	// admitRetry is how soon a connection that waits for the first view is
+	// tried again.
+	admitRetry = 50 * time.Millisecond
 )
 
 // workerConn is what the controller asks of a worker's connection, beside
@@ -87,6 +90,10 @@ type workers[C workerConn] struct {
 	// opened is told each worker whose new link carries calls and is
 	// thawed; nil is told nothing.
 	opened func(worker string)
+	// admitWait and certificate are WorkerSessions.AdmitWait and
+	// MachineCertificate.
+	admitWait   time.Duration
+	certificate func(worker string) string
 }
 
 // newWorkers composes the admission and placement of cfg under dataDir.
@@ -103,9 +110,14 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	public := hostKey.Public().(ed25519.PublicKey)
 	name := placementv1.ControllerName(public)
 	w := &workers[C]{
-		discardsMade: cfg.Joined,
-		scope:        workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
-		placing:      workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
+		scope:   workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
+		placing: workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
+
+		discardsMade: cfg.Joined, admitWait: cfg.AdmitWait, certificate: cfg.MachineCertificate,
+	}
+	limits := cfg.Limits
+	if limits == nil {
+		limits = placementLimits(policy)
 	}
 	dir := filepath.Join(dataDir, "workers")
 	admission := filepath.Join(dir, "admission")
@@ -133,9 +145,9 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	}
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
 		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
-		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath,
+		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath, Selector: cfg.Selector, Holder: cfg.Holder,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
-		Limits: placementLimits(policy), Unused: unused, Called: called, Now: time.Now,
+		Limits: limits, Unused: unused, Called: called, Now: time.Now,
 	}); err != nil {
 		return nil, err
 	}
@@ -204,12 +216,30 @@ func placementLimits(policy *operator.Policy) func(context.Context, workerplacem
 // own handshake proved. An error admits nothing: the connection is closed
 // having been told nothing of the team.
 func (w *workers[C]) admit(p workeradmission.Presented, conn C) (teamCertificate string, ended func(), err error) {
-	if teamCertificate, err = w.control.TeamCertificate(time.Now()); err != nil {
-		return "", nil, err
+	var k *workeradmission.Link[C]
+	for until := time.Now().Add(w.admitWait); ; time.Sleep(admitRetry) {
+		teamCertificate, err = w.control.TeamCertificate(time.Now())
+		// Without its own certificate this server has read no view yet.
+		unread := err != nil
+		if err == nil {
+			k, err = w.control.Open(p, conn, conn.Abort)
+		}
+		if err == nil {
+			break
+		}
+		for _, pending := range []error{workeradmission.ErrNoLiveRead, workeradmission.ErrChangePending, workeradmission.ErrNotAssigned} {
+			unread = unread || errors.Is(err, pending)
+		}
+		if !unread || !time.Now().Before(until) {
+			return "", nil, err
+		}
 	}
-	k, err := w.control.Open(p, conn, conn.Abort)
-	if err != nil {
-		return "", nil, err
+	if w.certificate != nil {
+		if certificate := w.certificate(k.Worker); certificate != "" && certificate != p.MachineCertificate {
+			if err = w.control.Renew(k.Worker, certificate); err != nil {
+				slog.Warn("server: a worker's link keeps the certificate it opened with", "worker", k.Worker, "error", err)
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), workerReadTimeout)
 	go func() {
@@ -619,7 +649,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		s.replace = &replace
 	}
 	if cfg.Build != nil {
-		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || len(cfg.Build.Eligible) == 0 || cfg.Build.Worker == nil {
+		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || len(cfg.Build.Eligible) == 0 && cfg.Build.Current == nil || cfg.Build.Worker == nil {
 			return nil, errors.New("sessions on workers: the build's evidence names its artifact and its workers, and reads the fleet's build and each worker's")
 		}
 		if s.running, err = fleetlink.BinarySHA256(); err != nil {
@@ -647,4 +677,13 @@ func (s *workerSessions) run(ctx context.Context) {
 		wg.Go(func() { s.saveRunning(ctx) })
 	}
 	s.control.Run(ctx)
+}
+
+func (s *workerSessions) linked(worker string) error {
+	_, err := s.control.Assigned(s.scope, worker)
+	return err
+}
+
+func (s *workerSessions) renew(worker, certificate string) error {
+	return s.control.Renew(worker, certificate)
 }
