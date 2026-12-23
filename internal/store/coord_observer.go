@@ -128,11 +128,12 @@ type UnreadSendersStore interface {
 
 var _ UnreadSendersStore = (*DB)(nil)
 
-// ListUnreadSenders returns each session that wrote mail to has not read.
+// ListUnreadSenders returns each session that wrote mail no inbox read of to
+// has returned.
 // The server's own notices have no such sender.
 func (d *DB) ListUnreadSenders(ctx context.Context, to domain.RunID) ([]domain.RunID, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT from_run FROM run_messages
-		WHERE to_run = ?1 AND from_run <> ?1 AND source_run IS NULL AND quiet = 0 AND `+unreadMessage, to)
+		WHERE to_run = ?1 AND from_run <> ?1 AND source_run IS NULL AND quiet = 0 AND delivered_at IS NULL AND `+unreadMessage, to)
 	if err != nil {
 		return nil, fmt.Errorf("store: unread senders: %w", err)
 	}

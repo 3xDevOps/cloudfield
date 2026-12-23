@@ -69,27 +69,24 @@ func (d *acpDriver) turnEnded(entry *supervised, stop string) {
 }
 
 // endRefusals starts the count of refused turns over, and reports whether
-// mail had stopped starting turns: it is owed again then.
+// there was one: the mail whose wakes were refused is owed again then.
 func (s *Scheduler) endRefusals(entry *supervised) bool {
 	s.mu.Lock()
-	stopped := entry.refusedTurns >= refusedTurnsStop
 	if entry.refusedTurns == 0 {
 		s.mu.Unlock()
 		return false
 	}
 	entry.refusedTurns, entry.refusedSince = 0, time.Time{}
-	if stopped {
-		entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
-	}
+	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
 	err := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()
 	if err != nil {
 		slog.Warn("scheduler: record the end of the refused turns", "run", entry.runID, "error", err)
 	}
-	if c := s.coordinationSeam(); stopped && c != nil && c.enabled {
+	if c := s.coordinationSeam(); c != nil && c.enabled {
 		c.svc.MailOwedAgain(entry.runID)
 	}
-	return stopped
+	return true
 }
 
 // refusalsOver is endRefusals for a change a person made between turns: a

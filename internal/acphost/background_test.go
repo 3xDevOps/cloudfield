@@ -797,10 +797,12 @@ func TestRestoreReportsAnInterruptedTurn(t *testing.T) {
 		name string
 		log  []Item
 		want string
+		// ended is what OnTurnEnd reports: only an open prompt turn ends.
+		ended []string
 	}{
-		{"open turn", []Item{{Kind: KindTurnStart, Turn: 1}}, "interrupted"},
-		{"ended turn", []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}}, ""},
-		{"ended turn with a task held", []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindBackground, Turn: 1, Tasks: holds}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}}, "interrupted"},
+		{"open turn", []Item{{Kind: KindTurnStart, Turn: 1}}, "interrupted", []string{"interrupted"}},
+		{"ended turn", []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}}, "", nil},
+		{"ended turn with a task held", []Item{{Kind: KindTurnStart, Turn: 1}, {Kind: KindBackground, Turn: 1, Tasks: holds}, {Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"}}, "interrupted", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "run.items.jsonl")
@@ -815,9 +817,13 @@ func TestRestoreReportsAnInterruptedTurn(t *testing.T) {
 			}
 			_ = log.Close()
 			m := newMockAgent(t, loadFixture(t, "claude"))
-			_, rec := startMock(t, m, Config{LogPath: path, SessionID: m.sessionID()})
+			var ended []string
+			_, rec := startMock(t, m, Config{LogPath: path, SessionID: m.sessionID(), OnTurnEnd: func(stop string) { ended = append(ended, stop) }})
 			if got := rec.waitIdle(t); got != tc.want {
 				t.Fatalf("restored idle reason %q, want %q", got, tc.want)
+			}
+			if !slices.Equal(ended, tc.ended) {
+				t.Fatalf("prompt turns reported ended %q, want %q", ended, tc.ended)
 			}
 		})
 	}

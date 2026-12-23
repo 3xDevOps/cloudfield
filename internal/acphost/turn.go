@@ -866,10 +866,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	if s.steeredReset || blocks == nil {
 		s.clearedLocked()
 	}
-	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
-	if s.cfg.OnTurnEnd != nil {
-		s.callback(func() { s.cfg.OnTurnEnd(reason) })
-	}
+	s.promptTurnEndedLocked(reason)
 	s.turnActive = false
 	if !s.closingLocked() {
 		if next, ok := s.nextLocked(); ok {
@@ -889,6 +886,14 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		s.stateLocked(TurnState{Reason: reason})
 	default:
 		s.settleLocked()
+	}
+}
+
+// promptTurnEndedLocked records the end of a prompt turn.
+func (s *Session) promptTurnEndedLocked(stop string) {
+	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: stop})
+	if s.cfg.OnTurnEnd != nil {
+		s.callback(func() { s.cfg.OnTurnEnd(stop) })
 	}
 }
 

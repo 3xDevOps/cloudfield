@@ -242,6 +242,7 @@ func TestPlainReasonMatchesTheDashboard(t *testing.T) {
 		"killed":                         "Stopped",
 		"agent exited 2: boom":           "Agent exited with code 2: boom",
 		"turn ended: max_tokens":         "Stopped: the reply reached its token limit",
+		"turn ended: refusal":            "Stopped: the model provider refused the turn",
 		"turn ended: end_turn":           "The agent finished its turn",
 		"turn ended: other":              "The agent's turn ended (other)",
 		"working in background: 2 tasks": "Working in background: 2 tasks",

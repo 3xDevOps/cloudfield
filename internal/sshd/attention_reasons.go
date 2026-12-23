@@ -12,7 +12,7 @@ import (
 var stopReasons = map[string]string{
 	"max_tokens":        "the reply reached its token limit",
 	"max_turn_requests": "too many model requests in one turn",
-	"refusal":           "the agent refused",
+	"refusal":           "the model provider refused the turn",
 }
 
 var turnEnds = map[string]string{
