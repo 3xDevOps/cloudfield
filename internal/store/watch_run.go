@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -454,7 +455,8 @@ const waitHandedOver = "the session was handed to another member"
 
 // endTransferredWaits ends the waits run, which now belongs to to, set for
 // its earlier owner, those of a report not yet applied and undelivered wakes
-// included, and writes run a message that names them.
+// included, withdraws the wakes run has not acknowledged, and writes run a
+// message that says so.
 func endTransferredWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE watches SET wait_state = 'pending',
 		wait_revision = (SELECT COALESCE(MAX(wait_revision), 0) FROM watches WHERE owner_run_id = ?1), version = version + 1
@@ -466,17 +468,35 @@ func endTransferredWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, to d
 		return err
 	}
 	ended, err := endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND member_id <> ?`, []any{run, to}, waitCancelled, waitHandedOver, "", at)
-	if err != nil || len(ended) == 0 {
+	if err != nil {
 		return err
 	}
-	return tellHandedOver(ctx, tx, run, ended, at)
+	withdrawn, err := withdrawWakes(ctx, tx, run, to, at)
+	if err != nil || len(ended)+len(withdrawn) == 0 {
+		return err
+	}
+	return tellHandedOver(ctx, tx, run, ended, withdrawn, at)
 }
 
-// tellHandedOver writes run the message that a handover ended waits. It
-// names only those that everyone who reads run may read about, and nothing
-// a read found: the earlier owner may have reached more. Its first line,
-// which is all most members read of a wait's mail, names none.
-func tellHandedOver(ctx context.Context, tx *sql.Tx, run domain.RunID, waits []*RunWait, at time.Time) error {
+// withdrawWakes takes the wakes run has not acknowledged, of waits set for
+// a member other than to, out of its inbox: each lists what else that
+// member's waits were on. A message of an earlier handover stays.
+func withdrawWakes(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) ([]*RunMessage, error) {
+	when, err := encodeTime(at)
+	if err != nil {
+		return nil, err
+	}
+	return readBatch(ctx, tx, `UPDATE run_messages SET retired_at = ? WHERE to_run = ? AND from_run = to_run AND `+unreadMessage+`
+		AND idempotency_key <> 'wait:' || correlation_id || ':handover'
+		AND correlation_id IN (SELECT id FROM watches WHERE owner_run_id = to_run AND member_id <> ?) RETURNING `+runMessageCols, when, run, to)
+}
+
+// tellHandedOver writes run the message that a handover ended waits and
+// withdrew wakes, at least one of either. It names only those waits that
+// everyone who reads run may read about, and nothing a read found: the
+// earlier owner may have reached more. Its first line, which is all most
+// members read of a wait's mail, names none.
+func tellHandedOver(ctx context.Context, tx *sql.Tx, run domain.RunID, waits []*RunWait, wakes []*RunMessage, at time.Time) error {
 	const reach = `(SELECT workspace_id FROM visible_runs WHERE id = ?1 UNION SELECT workspace_id FROM run_repos WHERE run_id = ?1)`
 	repos := map[string]bool{}
 	rows, err := tx.QueryContext(ctx, `SELECT origin FROM workspaces WHERE id IN `+reach+`
@@ -495,7 +515,8 @@ func tellHandedOver(ctx context.Context, tx *sql.Tx, run domain.RunID, waits []*
 		repos[strings.ToLower(domain.GitHubRemoteRepository(*url))] = true
 	}
 	var specs []string
-	about, unnamed := waits[0], 0
+	var about string
+	unnamed := 0
 	for _, w := range waits {
 		named := w.Repo == "" || repos[w.Repo]
 		if w.TargetRun != "" {
@@ -509,18 +530,32 @@ func tellHandedOver(ctx context.Context, tx *sql.Tx, run domain.RunID, waits []*
 			continue
 		}
 		if len(specs) == 0 {
-			about = w
+			about = w.ID
 		}
 		specs = append(specs, "- "+w.Spec+"\n")
 	}
 	if unnamed > 0 {
 		specs = append(specs, fmt.Sprintf("- %d more, about a repository or session outside this session's workspaces\n", unnamed))
 	}
+	body, next := "Cloudfield: this session was handed to another member.\n", "To wait again, report waiting with --until."
+	var workspace domain.WorkspaceID
+	if len(waits) > 0 {
+		about, workspace = cmp.Or(about, waits[0].ID), waits[0].WorkspaceID
+		body = "Cloudfield: this session was handed to another member, which ended what it waited on:\n" + strings.Join(specs, "")
+		next = "Nothing wakes you for these now. To wait on them again, report waiting with an --until for each."
+	} else {
+		about, workspace = wakes[0].CorrelationID, wakes[0].WorkspaceID
+	}
+	switch len(wakes) {
+	case 0:
+	case 1:
+		body += "1 wake you had not acknowledged was withdrawn.\n"
+	default:
+		body += fmt.Sprintf("%d wakes you had not acknowledged were withdrawn.\n", len(wakes))
+	}
 	_, err = appendRunMessage(ctx, tx, &RunMessage{
-		WorkspaceID: about.WorkspaceID, FromRun: run, ToRun: run, Kind: RunMessageKindMessage, CreatedAt: at,
-		Body: "Cloudfield: this session was handed to another member, which ended what it waited on:\n" + strings.Join(specs, "") +
-			"Nothing wakes you for these now. To wait on them again, report waiting with an --until for each.",
-		CorrelationID: about.ID, IdempotencyKey: "wait:" + about.ID + ":handover",
+		WorkspaceID: workspace, FromRun: run, ToRun: run, Kind: RunMessageKindMessage, CreatedAt: at,
+		Body: body + next, CorrelationID: about, IdempotencyKey: "wait:" + about + ":handover",
 	}, math.MaxInt)
 	return err
 }
