@@ -65,7 +65,7 @@ var _ interface {
 func newSignInWorkers(s *workerSessions, team, dir string) signInWorkers {
 	return signInWorkers{workerSessions: s, signIns: &signIns{
 		records: signInRecords(filepath.Join(dir, "sign-ins")), team: team, class: s.class,
-		placer: s.placer, eligible: s.eligible, streams: s.streams, destroy: s.destroySignIn,
+		placer: s.placer, eligible: s.eligible, streams: s.routes, destroy: s.destroySignIn,
 		routes: s.signInRoutes.Load, now: time.Now, wait: signInAgain, starting: map[string]*signInStart{},
 	}}
 }
@@ -79,10 +79,12 @@ type signInPlacer interface {
 	Superseded(session string, generation int64) (workerplacement.Reservation, bool, error)
 }
 
-// signInStreams is the part of sessionStreams a sign-in uses.
+// signInStreams is the part of workerStreams a sign-in uses. Its removal
+// asks End, which stops the home at every call: Released passes for a
+// session it holds no route of, and so after a stop that failed.
 type signInStreams interface {
 	Serve(ctx context.Context, run string, generation int64, spec string, files *home.Config, ports map[uint32]string) error
-	Released(ctx context.Context, run domain.RunID, generation int64) error
+	End(ctx context.Context, run string) error
 }
 
 // signIns runs the sign-ins of a team's members on its workers. Each
@@ -273,7 +275,7 @@ func (s *signIns) remove(ctx context.Context, r signInRecord) error {
 		}
 	}
 	// The home is served until the VM is gone, so its last writes land.
-	if err = s.streams.Released(ctx, domain.RunID(r.Name), signInGeneration); err != nil {
+	if err = s.streams.End(ctx, r.Name); err != nil {
 		return err
 	}
 	if routes := s.routes(); routes != nil {

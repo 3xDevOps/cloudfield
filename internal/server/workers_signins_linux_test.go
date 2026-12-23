@@ -134,7 +134,7 @@ func (b *signInBed) Serve(_ context.Context, _ string, _ int64, _ string, files 
 	return b.step("serve")
 }
 
-func (b *signInBed) Released(context.Context, domain.RunID, int64) error { return b.step("release") }
+func (b *signInBed) End(context.Context, string) error { return b.step("end") }
 
 func (b *signInBed) destroy(_ context.Context, worker, name string) error {
 	if err := b.step("destroy " + worker); err != nil {
@@ -289,7 +289,7 @@ func TestASignInIsRemovedOnlyOnItsWorkersAnswer(t *testing.T) {
 	if err := b.signs.RemoveSignIn(ctx, signInMember, "", signInKeyOf1); err != nil {
 		t.Fatal(err)
 	}
-	if got := b.took(); !slices.Equal(got, []string{"destroy w1", "release", "forget"}) {
+	if got := b.took(); !slices.Equal(got, []string{"destroy w1", "end", "forget"}) {
 		t.Errorf("the removal went %v", got)
 	}
 	left := b.recorded()
