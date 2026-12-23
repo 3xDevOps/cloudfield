@@ -230,6 +230,7 @@ func (s *Server) describeAgent(member, account domain.MemberID, profile harness.
 		Source:                 source,
 		Enhanced:               string(profile.EnhancedSupport()),
 		Switchable:             profile.Capabilities.ModeSwitch,
+		Unwindable:             source == "shipped" && profile.Capabilities.Unwind && !overridden,
 		SideQuestions:          nativeSide,
 		StandardSideQuestions:  nativeSide,
 		AssistantSideQuestions: !nativeSide,

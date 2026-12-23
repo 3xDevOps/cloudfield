@@ -32,17 +32,17 @@ agent once without input, commits the result and exits.
 
 What each agent can do (side questions require a developer nightly):
 
-| `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Side questions | Set up suggests |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `antigravity` | none | none | none | no | no | no | no | Standard |
-| `claude` | turn start and end | hooks and idle wake | adapter | yes | yes | yes | yes | Enhanced |
-| `codex` | turn start and end | idle wake and mid-turn steer | adapter | no | no | no | no | Enhanced |
-| `copilot` | none | hooks and typed idle wake | built in | no | no | no | no | Enhanced |
-| `cursor` | none | hooks you install and typed idle wake | built in | no | no | no | no | Enhanced |
-| `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | no | Enhanced |
-| `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | Enhanced |
-| `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | no | Enhanced |
-| `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | yes | Standard |
+| `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Side questions | Unwind | Set up suggests |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `antigravity` | none | none | none | no | no | no | no | no | Standard |
+| `claude` | turn start and end | hooks and idle wake | adapter | yes | yes | yes | yes | yes | Enhanced |
+| `codex` | turn start and end | idle wake and mid-turn steer | adapter | no | no | no | no | yes | Enhanced |
+| `copilot` | none | hooks and typed idle wake | built in | no | no | no | no | no | Enhanced |
+| `cursor` | none | hooks you install and typed idle wake | built in | no | no | no | no | no | Enhanced |
+| `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | no | no | Enhanced |
+| `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | no | Enhanced |
+| `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | no | no | Enhanced |
+| `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | yes | no | Standard |
 
 - **Standard status** is what a Standard session reports of its turns
   ([Status reporting](#status-reporting)). With none, a session that goes quiet for
@@ -78,6 +78,9 @@ What each agent can do (side questions require a developer nightly):
   in the dashboard asks you before sending the question and session context
   to your own Claude Code Assistant instead
   ([Side questions](enhanced-sessions.md#side-questions)).
+- **Unwind**: whether `/unwind` can take an Enhanced session back to an
+  earlier message
+  ([Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message)).
 - **Set up suggests** is the mode **Set up** picks first. The dashboard then
   remembers your choice per agent
   ([Choose Enhanced](enhanced-sessions.md#choose-enhanced)), and `cfd session`
