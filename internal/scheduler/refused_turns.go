@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // refusedTurnsStop is how many turns in a row the model provider refuses
@@ -69,6 +71,7 @@ func (d *acpDriver) turnEnded(entry *supervised, stop string) {
 			entry.refusedSince = since
 		}
 		d.s.noteRefusals(entry)
+		d.s.saveRefusalsLocked(entry)
 	})
 	c := d.s.coordinationSeam()
 	if turns != refusedTurnsStop || c == nil || !c.enabled {
@@ -83,6 +86,27 @@ func (d *acpDriver) turnEnded(entry *supervised, stop string) {
 	})
 }
 
+// saveRefusalsLocked records entry's refused turns on its row, where a
+// resume of the session finds them once it has ended.
+func (s *Scheduler) saveRefusalsLocked(entry *supervised) {
+	ctx, cancel := context.WithTimeout(context.Background(), acpSteerTimeout)
+	defer cancel()
+	if err := s.cfg.Store.SetRunRefusals(ctx, entry.runID, entry.agentSessionID, entry.refusedTurns, entry.refusedSince); err != nil && !errors.Is(err, store.ErrNotFound) {
+		slog.Warn("scheduler: record the session's refused turns", "run", entry.runID, "error", err)
+	}
+}
+
+// clearRefusalsLocked has entry count refused turns from zero.
+func (s *Scheduler) clearRefusalsLocked(entry *supervised) {
+	entry.refusedTurns, entry.refusedSince = 0, time.Time{}
+	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
+	s.noteRefusals(entry)
+	s.saveRefusalsLocked(entry)
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		slog.Warn("scheduler: record the end of the refused turns", "run", entry.runID, "error", err)
+	}
+}
+
 // endRefusals starts the count of refused turns over, and reports whether
 // there was one: the mail whose wakes were refused is owed again then.
 func (s *Scheduler) endRefusals(entry *supervised) bool {
@@ -91,14 +115,8 @@ func (s *Scheduler) endRefusals(entry *supervised) bool {
 		s.mu.Unlock()
 		return false
 	}
-	entry.refusedTurns, entry.refusedSince = 0, time.Time{}
-	s.noteRefusals(entry)
-	entry.parkedSince, entry.owedWake = time.Now().UTC(), ""
-	err := s.writeSidecar(entry.sidecar())
+	s.clearRefusalsLocked(entry)
 	s.mu.Unlock()
-	if err != nil {
-		slog.Warn("scheduler: record the end of the refused turns", "run", entry.runID, "error", err)
-	}
 	if c := s.coordinationSeam(); c != nil && c.enabled {
 		c.svc.MailOwedAgain(entry.runID)
 	}

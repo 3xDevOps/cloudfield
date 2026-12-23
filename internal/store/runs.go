@@ -719,6 +719,39 @@ func (d *DB) SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64)
 	return err
 }
 
+func (d *DB) RunRefusals(ctx context.Context, id domain.RunID, conversation string) (turns int, since time.Time, err error) {
+	var at *int64
+	err = d.db.QueryRowContext(ctx, `SELECT refused_turns, refused_since FROM `+d.runTable()+`
+		WHERE id = ? AND refused_turns > 0 AND refused_conversation = ?`, id, conversation).Scan(&turns, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, time.Time{}, nil
+	}
+	if err != nil {
+		return 0, time.Time{}, fmt.Errorf("store: read session refused turns: %w", err)
+	}
+	if at != nil {
+		since = decodeTime(*at)
+	}
+	return turns, since, nil
+}
+
+func (d *DB) SetRunRefusals(ctx context.Context, id domain.RunID, conversation string, turns int, since time.Time) error {
+	var at *int64
+	if !since.IsZero() {
+		encoded, err := encodeTime(since)
+		if err != nil {
+			return fmt.Errorf("store: set session refused turns: %w", err)
+		}
+		at = &encoded
+	}
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET refused_turns = ?, refused_since = ?, refused_conversation = ? WHERE id = ?`, turns, at, conversation, id))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		err = fmt.Errorf("store: set session refused turns: %w", err)
+	}
+	return err
+}
+
 // SetRunTitle updates only the run's title, leaving all other columns
 // untouched.
 func (d *DB) SetRunTitle(ctx context.Context, id domain.RunID, title string) error {
