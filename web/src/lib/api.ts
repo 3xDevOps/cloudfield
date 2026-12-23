@@ -989,6 +989,9 @@ export const api = {
     call<{ run: Run }>('run.subscription.switch', { run_id: runID, account_member_id, login, ...lease }).then((r) => r.run),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
+  /** Takes the agent's conversation back to before the message of item `seq`, or with `undo` takes back the unwind of that item. */
+  runUnwind: (runID: string, seq: number, undo: boolean, lease?: SessionLease) =>
+    call<{ run: Run }>('run.unwind', { run_id: runID, seq, ...(undo ? { undo } : {}), ...lease }).then((r) => r.run),
   runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
     call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
@@ -1029,7 +1032,8 @@ export const api = {
   }) => call<RoomPostResult>('run.room.post', params),
   runRoomDecide: (params: {
     message_id: string
-    decision: 'approve' | 'deny'
+    /** `deliver` sends a message queued behind the running turn into it. */
+    decision: 'approve' | 'deny' | 'deliver'
     control_session_id: string
     control_generation: number
   }) => call<RoomDecideResult>('run.room.decide', params),

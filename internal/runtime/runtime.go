@@ -169,6 +169,10 @@ type SliceWeightRuntime interface {
 	SessionSliceWeight(ctx context.Context) (int, error)
 }
 
+// ErrHaltPending leaves a session held for a retry. A pause may already
+// have landed, or its recovery point or resume may still be outstanding.
+var ErrHaltPending = errors.New("runtime: the session's sleep or wake is unfinished")
+
 // HaltRuntime optionally stops a running container's CPUs and lets them run
 // on later. A halted container keeps its memory, its processes and every
 // connection the server holds into it, and answers nothing until Unhalt,
@@ -178,6 +182,13 @@ type HaltRuntime interface {
 	Halt(context.Context, ID) error
 	Unhalt(context.Context, ID) error
 	Halted(context.Context, ID) bool
+}
+
+// ResidentRuntime identifies sessions whose only wake is Unhalt. Their
+// guests must stay in memory, including across a controller restart.
+type ResidentRuntime interface {
+	HaltRuntime
+	WarmWakeOnly(ID) bool
 }
 
 // EndRuntime optionally ends a container at once, asking nothing of what
@@ -372,7 +383,7 @@ type ContainerInfo struct {
 	// its exit status. A created or running container is not exited.
 	Exited   bool
 	ExitCode int
-	// Paused reports a container that is frozen. Only Docker reports it.
+	// Paused reports a paused Docker container or a paused session on a worker.
 	Paused bool
 }
 

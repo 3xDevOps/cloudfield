@@ -116,7 +116,7 @@ export function SuggestionList({ id, people, items, active, onPerson, onPick }: 
               <SuggestionRow key={item.id} id={`${id}-${people.length + index}`} active={people.length + index === active} onPick={() => onPick(item)}>
                 <SuggestionIcon item={item} />
                 <span className="max-w-[60%] min-w-20 shrink-0 truncate font-code text-ui-sm text-text">{item.label}</span>
-                {item.detail && <span className="min-w-0 flex-1 truncate">{item.detail}</span>}
+                {item.detail && <span className="min-w-0 flex-1 truncate coarse:line-clamp-2 coarse:whitespace-normal">{item.detail}</span>}
               </SuggestionRow>
             ))}
           </SuggestionGroup>

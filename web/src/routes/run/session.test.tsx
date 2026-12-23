@@ -535,7 +535,7 @@ describe('the Enhanced session view', () => {
     it.each([
       ['the server does not say the agent can take it into the turn', steering, { ...queued, behind_turn_steerable: undefined }, {}],
       ['another member controls the session', { ...steering, has_control: false }, queued, { controller_member_id: bob.id }],
-      ['another member sent it', steering, { ...queued, actor_id: bob.id }, {}],
+      ["another member controls the session a teammate's message waits in", { ...steering, has_control: false }, { ...queued, actor_id: bob.id }, { controller_member_id: bob.id }],
       ['it is held for the controller instead', steering, { ...queued, state: 'queued' as const, agent_delivery: undefined, deliver_after: '2099-01-01T00:00:00Z' }, {}],
     ])('offers no Deliver now when %s', async (_, socket, message, over) => {
       const log = await openQueued(socket, message, over)
@@ -552,6 +552,22 @@ describe('the Enhanced session view', () => {
       await act(async () => sent.resolve({ message: { ...queued, agent_delivery: 'delivered' }, receipt: 'sent', outcome: 'injected' }))
       expect(await within(log).findByText('Sent')).toBeDefined()
       expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull()
+      expect(within(log).queryByRole('alert')).toBeNull()
+    })
+
+    it("delivers a teammate's message by its id for the member in control", async () => {
+      vi.mocked(api.runRoomDecide).mockReset()
+      const theirs = { ...queued, actor_id: bob.id }
+      const log = await openQueued(steering, theirs)
+      const reason = 'the agent is waiting for an answer to its request'
+      vi.mocked(api.runRoomDecide).mockResolvedValueOnce({ message: theirs, receipt: 'sent', not_delivered: reason })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      expect(api.runRoomDecide).toHaveBeenCalledWith(expect.objectContaining({ message_id: 'msg_q', decision: 'deliver', control_generation: 4 }))
+      expect(api.runInject).not.toHaveBeenCalled()
+      expect((await within(log).findByRole('alert')).textContent).toBe(`Not delivered now: ${reason}`)
+      vi.mocked(api.runRoomDecide).mockResolvedValueOnce({ message: { ...theirs, agent_delivery: 'delivered' }, receipt: 'sent', outcome: 'injected' })
+      await userEvent.click(within(log).getByRole('button', { name: 'Deliver now' }))
+      await waitFor(() => expect(within(log).queryByRole('button', { name: /Deliver/ })).toBeNull())
       expect(within(log).queryByRole('alert')).toBeNull()
     })
 

@@ -563,8 +563,9 @@ account owner's home, whose `~/.omp/agent` the session mounts:
 | oh-my-pi | `~/.omp/agent/sessions`, `~/.omp/agent/blobs` |
 
 Deleting a session (`cloudfield delete <session-id>`) deletes the files of
-the conversation it recorded, for these four agents, unless another session
-records the same conversation: a person can open any of their conversations
+the conversation it recorded, and of those its
+[unwinds](enhanced-sessions.md#unwind-to-an-earlier-message) left, for these
+four agents, unless another session records the same conversation: a person can open any of their conversations
 from the agent's own resume list. It deletes only files and folders named by
 an id of the form the agent gives conversations, a UUID, and made after the
 session was created, by their birth time. A conversation begun before the

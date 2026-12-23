@@ -5596,25 +5596,26 @@ refused the change before it, whose error stays at the composer.
 Picking a model closes the picker; picking an effort leaves it open. An agent that offers an effort option and no model
 option gets the effort as a menu of its own. Selections use
 `run.acp.set_option`; `/` completes the agent's commands, led by the
-dashboard's own `/btw` ([Side questions](#side-questions)). `@` lists the
-people of `run.room.mentionable` first (`useMentionable`, as the note box
-does), at most three until a letter follows, then paths from the Files tree
-cache; only paths once the text holds "/" or ".". Rows that arrive late never
-move the highlight (`useMentionMenu`). A name typed out counts as picked once
-the text after it is no longer a name's (`completeTyped`) or the message is
-sent (`completeAtEnd`), unless the root of the checkout has a file or folder of
-that name (`namesFile`), a member who cannot open the session shares it, or
-**Escape** closed the list for that "@". A `/btw` draft, a Standard session's
-box and the launch page offer no people. `run.inject` gets the text without the
-"@" and the ranges in `mentions` (`sentMessage`), so what the agent logs pairs
-with the message by its text. The composer closes with one line of reason while
-switching, for a Background session, while connecting, or while the controller
-has a pending request (keeping **Interrupt**). An authorized non-controller can
-**Send** through the existing 45-second moderated path even while an agent
-request waits for an answer; model and mode menus stay disabled and the hint
-explains controller approval. A press or first edit in the composer asks for
-free control, never a takeover. A send during that request waits for this tab's
-grant, not just a controller event naming the same person. `useImplicitControl`
+dashboard's own `/btw` ([Side questions](#side-questions)) and `/unwind`
+([Unwind](#unwind)). `@` lists the people of `run.room.mentionable` first
+(`useMentionable`, as the note box does), at most three until a letter follows,
+then paths from the Files tree cache; only paths once the text holds "/" or
+".". Rows that arrive late never move the highlight (`useMentionMenu`). A name
+typed out counts as picked once the text after it is no longer a name's
+(`completeTyped`) or the message is sent (`completeAtEnd`), unless the root of
+the checkout has a file or folder of that name (`namesFile`), a member who
+cannot open the session shares it, or **Escape** closed the list for that "@".
+A `/btw` draft, a Standard session's box and the launch page offer no people.
+`run.inject` gets the text without the "@" and the ranges in `mentions`
+(`sentMessage`), so what the agent logs pairs with the message by its text. The
+composer closes with one line of reason while switching, for a Background
+session, while connecting, or while the controller has a pending request
+(keeping **Interrupt**). An authorized non-controller can **Send** through the
+existing 45-second moderated path even while an agent request waits for an
+answer; model and mode menus stay disabled and the hint explains controller
+approval. A press or first edit in the composer asks for free control, never a
+takeover. A send during that request waits for this tab's grant, not just a
+controller event naming the same person. `useImplicitControl`
 (`agent-terminal.ts`) lets the owner of a session nobody controls act in one step
 on any screen: Send, the Standard composer's Send and a request's options
 request the lease and run the action once it is held (given up after 10
@@ -7905,6 +7906,22 @@ gathered for 1.5 seconds from the first, then up to three are read, Needs
 you and Failed first. Only live marks move (Working's tiles slide, Needs you nods), and rows added after the first
 render enter with `animate-entrance` (a fade and a 4px rise over 360ms); with
 reduced motion requested, neither animates.
+
+### Unwind
+
+`routes/run/unwind.tsx` holds the `/unwind` picker, the confirmation and the
+**Unwound** row of
+[an unwind](../docs/enhanced-sessions.md#unwind-to-an-earlier-message). They
+show where the `agentEntry` has `unwindable`, the server serves `run.unwind`
+and the viewer may steer. A draft that is `/unwind` never reaches the agent.
+
+The log keeps every item, so `store/session-unwind.ts` derives what is out of
+the conversation from the `unwind` items on each render. `rowsWithUnwinds`
+marks a turn's removed rows, which must happen before room messages are
+matched to rows: a removed message would otherwise come back as one still to
+deliver. `foldUnwound` then moves everything between the first removed row and
+the **Unwound** row behind it. A range whose start is not loaded yet folds
+from the first loaded row.
 
 ### Side questions
 

@@ -38,7 +38,7 @@ func TestSideQuestionActivityRequiresSeparateAssistantConsent(t *testing.T) {
 	tool(acphost.ToolCall{ID: "1", Title: "old conversation"})
 	add(acphost.Item{Kind: acphost.KindReset})
 	add(acphost.Item{Kind: acphost.KindPlan, Plan: []acphost.PlanEntry{{Content: "old plan"}}})
-	add(acphost.Item{Kind: acphost.KindNotice, Notice: &acphost.Notice{Title: switchedFromStandard}})
+	add(acphost.Item{Kind: acphost.KindNotice, Notice: &acphost.Notice{Title: acphost.SwitchedFromStandard}})
 	add(acphost.Item{Kind: acphost.KindMessage, Message: &acphost.Message{Role: "user", Text: "Test the parser"}})
 	add(acphost.Item{Kind: acphost.KindPlan, Plan: []acphost.PlanEntry{{Content: "check parser", Status: "in_progress"}}})
 	add(acphost.Item{Kind: acphost.KindBackground, Tasks: []acphost.Task{{Description: "check syntax"}}})

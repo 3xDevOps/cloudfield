@@ -544,6 +544,7 @@ var noReplay = map[string]bool{
 	protocol.MethodRunHandoff:            true,
 	protocol.MethodRunSubscriptionSwitch: true,
 	protocol.MethodRunModeSwitch:         true,
+	protocol.MethodRunUnwind:             true,
 	protocol.MethodRunInputAnswer:        true,
 	protocol.MethodRunInputRespond:       true,
 	protocol.MethodQuestionAnswer:        true,

@@ -33,6 +33,7 @@ import { TemplateInsert } from '@/routes/run/composer-templates'
 import { assistantQuestionContext, btwCommand, sideQuestionOf, useSideQuestionMode } from '@/routes/run/side-questions'
 import type { RunRoom } from '@/routes/run/room'
 import { DraftNotice, TypingIndicator, typingWakes, useWakeOnTyping } from '@/routes/run/typing'
+import { unwindCommand } from '@/routes/run/unwind'
 import { useStore } from '@/store'
 import { assistantSwitchOn } from '@/store/assistant'
 import { useCapability, useSelf } from '@/store/hooks'
@@ -61,6 +62,8 @@ interface ComposerProps {
   tray?: React.ReactNode
   onEscape: () => void
   onDropStatus?: (status: ComposerDropStatus) => void
+  /** Asks which earlier message to go back to; absent when the session cannot. */
+  onUnwind?: () => void
 }
 
 const endedPlaceholder = 'Write a message to send when it resumes'
@@ -358,7 +361,7 @@ function useQueueHeld(active: boolean): boolean {
   return held
 }
 
-function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, shelf, tray, onEscape, onDropStatus }: ComposerProps) {
+function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, shelf, tray, onEscape, onDropStatus, onUnwind }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -445,10 +448,8 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const matches = !word || /[/.]/.test(word.query) ? noPeople : word.query ? word.people : word.people.slice(0, firstPeople)
   const btw = assistant ? { ...btwCommand, description: 'Ask your Claude Code Assistant after review' } : btwCommand
   const agentCommands = state?.commands ?? []
-  const commands = !reserved ? agentCommands : [
-    ...(sideQuestions ? [btw] : []),
-    ...agentCommands.filter((command) => command.name !== btw.name),
-  ]
+  const own = [...(sideQuestions ? [btw] : []), ...(onUnwind ? [unwindCommand] : [])]
+  const commands = [...own, ...agentCommands.filter(({ name }) => !(reserved && name === btw.name) && !(onUnwind && name === unwindCommand.name))]
   const suggestions: Suggestion[] = trigger?.kind === '/' ? commandSuggestions(commands, trigger.query) : trigger?.kind === '@' ? files : []
   const recall = usePromptHistory(run.id, draft, (next) => {
     saveComposerDraft(run.id, next)
@@ -490,6 +491,11 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   }
   const pick = (item: Suggestion) => {
     if (composerDraft(run.id).busy || !trigger) return
+    if (onUnwind && trigger.kind === '/' && item.id === unwindCommand.name) {
+      setBody(body.slice(0, trigger.start) + body.slice(caret))
+      onUnwind()
+      return
+    }
     write({ body: body.slice(0, trigger.start) + item.insert + body.slice(caret), caret: trigger.start + item.insert.length })
   }
   const mention = (person: Member) => {
@@ -566,6 +572,11 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   }
 
   const act = (chosen: Pill) => {
+    if (onUnwind && composerDraft(run.id).body.trim() === `/${unwindCommand.name}`) {
+      setBody('')
+      onUnwind()
+      return
+    }
     if (early) {
       setPressedEarly(true)
       return

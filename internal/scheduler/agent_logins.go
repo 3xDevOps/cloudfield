@@ -65,9 +65,15 @@ type loginSignIn struct {
 	// homeGone removes a default sign-in's home before the sign-in reads
 	// as ended, so the member's next one cannot lose its own.
 	homeGone sync.Once
+	// ownsHome: it began to clear the member's sign-in home for its own.
+	// Until then that home is what an earlier sign-in left.
+	ownsHome bool
 	// console: it runs the profile's ConsoleLoginCommand.
 	console bool
 	apiKey  bool
+	// onWorker: a worker was asked to start it, so only the worker's own
+	// answer says it is gone.
+	onWorker bool
 	// started: its terminal opened; created: this attempt made the login's
 	// directory, which only it may remove; cancelled: why it was ended from
 	// outside, so it must not provision further nor add a login.
@@ -265,6 +271,9 @@ func (s *Scheduler) replaceConsole(member domain.MemberID, agent string, login d
 }
 
 func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) {
+	if err := s.refuseOnWorkers(sign.agent, sign.replaces, sign.console); err != nil {
+		return "", err
+	}
 	id, err := store.NewLoginID()
 	if err != nil {
 		return "", err
@@ -273,6 +282,9 @@ func (s *Scheduler) beginLoginSignIn(sign *loginSignIn) (domain.LoginID, error) 
 	sign.id, sign.done, sign.endsAt = id, make(chan struct{}), time.Now().Add(loginSignInOpenWithin)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.signInSweeps[member] {
+		return "", &loginError{store.ErrConflict, "what an earlier sign-in left is being removed; sign in again in a moment"}
+	}
 	for _, other := range s.loginSignIns {
 		if other.member == member && !other.ended {
 			if other.apiKey {
@@ -361,7 +373,7 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 	s.mu.Lock()
 	sign.endsAt = time.Now().Add(loginSignInTimeout)
 	sign.timer = time.AfterFunc(loginSignInTimeout, func() {
-		if removeErr := s.removeByCreationKey(context.Background(), sign.creationKey()); removeErr != nil {
+		if removeErr := s.removeSignIn(context.Background(), sign); removeErr != nil {
 			slog.Warn("scheduler: end a sign-in that ran too long", "login", id, "error", removeErr)
 		}
 	})
@@ -413,6 +425,12 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	if err = s.signInGoes(ctx, sign); err != nil {
 		return nil, err
 	}
+	// The plan makes the sign-in's home where an earlier one's was.
+	if sign.signsInDefault() {
+		if err = s.clearForDefaultSignIn(ctx, sign); err != nil {
+			return nil, err
+		}
+	}
 	plan, err := s.BuildEnvironmentPlan(ctx, run, nil, member, profile, EnvironmentPurposeLogin)
 	if err != nil {
 		return nil, err
@@ -452,12 +470,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		}
 		plan.Mounts = append(plan.Mounts, mounts...)
 	}
-	if sign.signsInDefault() {
-		if err = s.removeLeftDefaultSignIn(ctx, sign.member); err != nil {
-			return nil, err
-		}
-	}
-	cid, err := s.createContainer(ctx, runtime.Spec{
+	cid, err := s.startSignInSandbox(ctx, sign, runtime.Spec{
 		Name:             "login-" + string(sign.id),
 		Image:            plan.Image,
 		Env:              plan.Env,
@@ -471,9 +484,6 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		PidsLimit:        limits.Pids,
 	})
 	if err != nil {
-		return nil, err
-	}
-	if err = s.cfg.Runtime.Start(ctx, cid); err != nil {
 		return nil, err
 	}
 	if err = s.signInGoes(ctx, sign); err != nil {
@@ -517,7 +527,7 @@ func (s *Scheduler) cleanUpSignIn(ctx context.Context, sign *loginSignIn) error 
 	var err error
 retry:
 	for wait := time.Second; ; wait *= 2 {
-		if err = s.removeByCreationKey(ctx, sign.creationKey()); err == nil || wait > 4*time.Second {
+		if err = s.removeSignIn(ctx, sign); err == nil || wait > 4*time.Second {
 			break
 		}
 		select {
@@ -562,9 +572,10 @@ func (s *Scheduler) finishLoginSignIn(sign *loginSignIn) {
 		return
 	}
 	s.mu.Lock()
-	cancelled := sign.cancelled
+	cancelled, ended := sign.cancelled, sign.ended
 	s.mu.Unlock()
-	if cancelled != nil {
+	// Once it ended, its home may be the member's next sign-in's.
+	if cancelled != nil || ended {
 		s.endLoginSignIn(sign, domain.AgentLogin{}, cancelled)
 		return
 	}
@@ -578,6 +589,12 @@ func (s *Scheduler) finishLoginSignIn(sign *loginSignIn) {
 func (s *Scheduler) endLoginSignIn(sign *loginSignIn, login domain.AgentLogin, err error) {
 	if sign.signsInDefault() {
 		sign.homeGone.Do(func() {
+			s.mu.Lock()
+			owns := sign.ownsHome
+			s.mu.Unlock()
+			if !owns {
+				return
+			}
 			name := signInScratchTag + string(sign.member)
 			s.removeScratch(name)
 			s.mu.Lock()
@@ -675,7 +692,7 @@ func (s *Scheduler) cancelLoginSignIn(ctx context.Context, sign *loginSignIn, re
 		s.endLoginSignIn(sign, domain.AgentLogin{}, reason)
 		return nil
 	}
-	return s.removeByCreationKey(ctx, sign.creationKey())
+	return s.removeSignIn(ctx, sign)
 }
 
 // CancelLoginSignIn ends member's sign-in id, unless it is ending already,

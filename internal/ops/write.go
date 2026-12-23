@@ -712,7 +712,7 @@ func messageRun(ctx context.Context, c calls, in connectorMessageInput) (string,
 		summary = fmt.Sprintf("Message to session %s is sent and held (agent_delivery queued): %s. Do not send it again.", in.RunID, heldUntil[m.Cause])
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && res.NotDelivered != "":
 		out["not_delivered"] = res.NotDelivered
-		summary = fmt.Sprintf("Message to session %s is still queued for the agent behind its running turn (agent_delivery queued); it was not delivered into that turn now: %s. It is delivered when the turn ends; do not send it again.", in.RunID, res.NotDelivered)
+		summary = fmt.Sprintf("Message to session %s is still queued for the agent behind its running turn (agent_delivery queued); it was not delivered into that turn now: %s. It is delivered when the turn ends, if not before; do not send it again.", in.RunID, res.NotDelivered)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && in.Steer && res.Outcome == "sent":
 		summary = fmt.Sprintf("Message to session %s is sent: the running turn ended as it was steered, so it started a turn of its own; the server has not yet recorded the agent taking it (agent_delivery queued). Do not send it again.", in.RunID)
 	case m.State == protocol.RoomMessageSent && m.AgentDelivery == "queued" && in.Steer && res.Outcome == "queued":

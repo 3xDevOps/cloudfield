@@ -288,9 +288,13 @@ type RunRoomPostResult struct {
 	NotDelivered string `json:"not_delivered,omitempty"`
 }
 
+// RunRoomDecideResult holds Outcome and NotDelivered as RunRoomPostResult
+// does; "deliver" sets NotDelivered.
 type RunRoomDecideResult struct {
-	Message RoomMessage `json:"message"`
-	Receipt string      `json:"receipt,omitempty"`
+	Message      RoomMessage `json:"message"`
+	Receipt      string      `json:"receipt,omitempty"`
+	Outcome      string      `json:"outcome,omitempty"`
+	NotDelivered string      `json:"not_delivered,omitempty"`
 }
 
 type RunRoomResolveParams struct {

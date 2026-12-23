@@ -927,12 +927,16 @@ func (l *Lifecycle) callThenPoint(ctx context.Context, run domain.RunID, op stri
 			ended = fmt.Errorf("%w: stop the streams of session %s generation %d: %w", ErrUnsettled, run, p.Generation, ended)
 		}
 	}
+	taken, err := l.takePoint(ctx, run, p, point)
+	return taken, errors.Join(err, ended)
+}
+
+func (l *Lifecycle) takePoint(ctx context.Context, run domain.RunID, p store.WorkerPlacement, point func(context.Context, workerpoint.Session) (artifact.Point, error)) (artifact.Point, error) {
 	s, err := l.session(ctx, run, p)
 	if err != nil {
-		return artifact.Point{}, errors.Join(err, ended)
+		return artifact.Point{}, err
 	}
-	taken, err := point(ctx, s)
-	return taken, errors.Join(err, ended)
+	return point(ctx, s)
 }
 
 // Resume resumes run's paused sandbox on the worker that holds it. It

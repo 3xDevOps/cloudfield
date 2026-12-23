@@ -429,7 +429,7 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
 	}); ok {
 		if prior, lookupErr := lookup.GetRoomMessageByIdempotency(ctx, actor.ID, run.ID, in.IdempotencyKey); lookupErr == nil {
-			if in.Steer && prior.Kind == store.RoomMessageSteerRequest && prior.State == store.RoomMessageSent && (prior.AgentDelivery == store.AgentQueued || prior.AgentDelivery == store.AgentTaken) {
+			if in.Steer && behindTurn(prior) {
 				if in.Body == prior.Body && slices.Equal(in.Attachments, prior.Attachments) {
 					return s.deliverNow(ctx, in, prior)
 				}

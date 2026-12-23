@@ -1363,8 +1363,8 @@ remote before pushing. A PR's head repository can be a fork. The session's
 backup branch is not a push instruction.
 
 A session's branch starts as `<prefix><task>`, named after its task under
-the workspace's branch prefix, `cloudfield/` by default. After reading its
-first prompt, the agent names it:
+the workspace's branch prefix, `cloudfield/` by default. The agent can name
+it once during the first turn, before any push, pull, PR or subsession.
 
 ```sh
 cloudfield-internal branch fix-login-redirect
@@ -1381,8 +1381,7 @@ moves the branch at its tip in the workspace's repository, runs
 `git branch -m` and sets `cloudfield.branch` in the checkout, records the
 name, and publishes `git.branch.renamed` with `from` and `to`.
 
-The name is final at the first of these; a later call is refused with
-`-32002` and the reason, and naming the final name again returns it:
+The first of these events makes the name final.
 
 - the agent named it;
 - the session's first turn ended. An agent that named nothing gets the
@@ -1397,6 +1396,11 @@ The name is final at the first of these; a later call is refused with
 - a member pulled it (`cfd pull`, **Pull branch**) or pushed it with
   **Push only**;
 - the session ended, also when it is resumed or reopened after.
+
+A different name then returns `-32002` with the reason and what to do next.
+Keep the name and describe the change in the pull request title. Next time,
+name the branch at launch or during the first turn. Repeating the same name
+while the session is running returns it.
 
 A person can name the branch at launch instead: `cfd session --branch
 <name>`, the **auto-named** branch name field in **New session**, or `branch` on
