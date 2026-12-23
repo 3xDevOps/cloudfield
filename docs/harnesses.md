@@ -591,7 +591,7 @@ prints:
 ```text
 codex-cli 0.130.0 is too old: Cloudfield attaches Codex's terminal to its app-server, which needs Codex 0.131.0 or newer.
 Update it here, then start a new session:
-  npm install -g --prefix "$HOME/.local" @openai/codex@latest
+  npm install -g --force --prefix "$HOME/.local" @openai/codex@latest
 ```
 
 If the app-server exits before it listens, the terminal prints
@@ -826,6 +826,12 @@ that a recipient's session borrows. A `codex`, `pi`, `copilot` or `gemini` in
 `~/.local/bin` that `npm` did not install is not updated and reports, for
 example, `codex in ~/.local/bin was not installed with npm, so Cloudfield cannot
 update it`.
+
+To have Cloudfield update it, install the agent again, with **Set up** or
+`cloudfield agent add <name>`. This replaces the file or link in `~/.local/bin`
+with the `npm` one. Your sign-in and settings stay. On v0.10.0, delete that
+file or link in `cloudfield terminal` first, or the install fails with
+`npm error EEXIST: file already exists`.
 
 Cloudfield does not roll an update back. To turn updates off for the whole
 server, run `sudo cfd-server config set agent-update false` (`cloudfield-server`

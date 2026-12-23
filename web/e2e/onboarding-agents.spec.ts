@@ -57,7 +57,7 @@ test('setting an agent up installs it, opens its login, and checks it', async ({
   await expect(status).toContainText('No login found')
   await expect(agent.section).not.toContainText(/signed in/i)
   await expect(agent.done()).toHaveCount(0)
-  expect(readFileSync(path.join(home, 'npm-calls.log'), 'utf8')).toBe('install -g --prefix /root/.local @openai/codex\n')
+  expect(readFileSync(path.join(home, 'npm-calls.log'), 'utf8')).toBe('install -g --force --prefix /root/.local @openai/codex\n')
 
   // Stand in for a completed sign-in outside the dashboard.
   aether.giveCodexLogin(id)
@@ -101,7 +101,7 @@ test('choosing Enhanced installs the adapter with the agent and seeds the first 
   await expect(status).toContainText('Login found')
   const calls = readFileSync(path.join(home, 'npm-calls.log'), 'utf8').trim().split('\n')
   expect(calls).toHaveLength(2)
-  expect(calls[1]).toMatch(/^install -g --prefix \/root\/\.local @agentclientprotocol\/codex-acp@\d+\.\d+\.\d+$/)
+  expect(calls[1]).toMatch(/^install -g --force --prefix \/root\/\.local @agentclientprotocol\/codex-acp@\d+\.\d+\.\d+$/)
   await agent.done().click()
 
   await agent.continue().click()
