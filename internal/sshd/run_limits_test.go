@@ -63,6 +63,7 @@ func TestOperatorManagedSuperAdmin(t *testing.T) {
 		protocol.MethodServerAutoUpdateSet:     struct{}{},
 		protocol.MethodServerReleaseChannelSet: struct{}{},
 		protocol.MethodHostSet:                 struct{}{},
+		protocol.MethodHostJoinCode:            struct{}{},
 	} {
 		err := controlClient(t, e).Call(method, params, nil)
 		if err == nil || !strings.Contains(err.Error(), "set by your operator") {

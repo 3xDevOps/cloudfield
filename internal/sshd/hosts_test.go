@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -102,10 +104,11 @@ func TestHostMethodsAuthorization(t *testing.T) {
 		protocol.MethodHostWorkspaceSet: protocol.HostWorkspaceSetParams{HostID: id, WorkspaceID: string(e.ws.ID), Allowed: true},
 		protocol.MethodHostMemberSet:    protocol.HostMemberSetParams{HostID: id, Allowed: true},
 		protocol.MethodHostRemove:       protocol.HostRemoveParams{HostID: id},
+		protocol.MethodHostJoinCode:     protocol.HostJoinCodeParams{Address: "server.example:2222"},
 	}
 	// host.remove last: after it the host is gone.
 	methods := []string{protocol.MethodHostList, protocol.MethodHostSet, protocol.MethodHostWorkspaceSet,
-		protocol.MethodHostMemberSet, protocol.MethodHostRemove}
+		protocol.MethodHostMemberSet, protocol.MethodHostJoinCode, protocol.MethodHostRemove}
 	const (
 		ok          = ""
 		superOnly   = "requires the super_admin role"
@@ -125,17 +128,17 @@ func TestHostMethodsAuthorization(t *testing.T) {
 		want map[string]string
 	}{
 		{"collaborator", localCall(e.srv.Local(collab.ID)), map[string]string{
-			protocol.MethodHostSet: superOnly, protocol.MethodHostWorkspaceSet: superOnly, protocol.MethodHostRemove: superOnly}},
+			protocol.MethodHostSet: superOnly, protocol.MethodHostJoinCode: superOnly, protocol.MethodHostWorkspaceSet: superOnly, protocol.MethodHostRemove: superOnly}},
 		{"admin", localCall(e.srv.Local(admin.ID)), map[string]string{
-			protocol.MethodHostSet: superOnly, protocol.MethodHostWorkspaceSet: superOnly, protocol.MethodHostRemove: superOnly}},
+			protocol.MethodHostSet: superOnly, protocol.MethodHostJoinCode: superOnly, protocol.MethodHostWorkspaceSet: superOnly, protocol.MethodHostRemove: superOnly}},
 		{"assistant", localCall(e.srv.AssistantLocal(e.member.ID)), map[string]string{
-			protocol.MethodHostSet: noAssistant, protocol.MethodHostWorkspaceSet: noAssistant,
+			protocol.MethodHostSet: noAssistant, protocol.MethodHostJoinCode: noAssistant, protocol.MethodHostWorkspaceSet: noAssistant,
 			protocol.MethodHostMemberSet: noAssistant, protocol.MethodHostRemove: noAssistant}},
 		{"connector", localCall(connector), map[string]string{protocol.MethodHostList: noConnector,
-			protocol.MethodHostSet: noConnector, protocol.MethodHostWorkspaceSet: noConnector,
+			protocol.MethodHostSet: noConnector, protocol.MethodHostJoinCode: noConnector, protocol.MethodHostWorkspaceSet: noConnector,
 			protocol.MethodHostMemberSet: noConnector, protocol.MethodHostRemove: noConnector}},
 		{"pending member", localCall(e.srv.Local(pending.ID)), map[string]string{protocol.MethodHostList: isPending,
-			protocol.MethodHostSet: isPending, protocol.MethodHostWorkspaceSet: isPending,
+			protocol.MethodHostSet: isPending, protocol.MethodHostJoinCode: isPending, protocol.MethodHostWorkspaceSet: isPending,
 			protocol.MethodHostMemberSet: isPending, protocol.MethodHostRemove: isPending}},
 		{"super admin on a registered device", device, map[string]string{}},
 	} {
@@ -304,5 +307,62 @@ func TestHostWireShapesTheLinkState(t *testing.T) {
 	}
 	if link.Report.VMHostError != "open /dev/kvm: permission denied" {
 		t.Fatal("wire changed the link's own report")
+	}
+}
+
+// A code the dashboard made joins a machine as one the console printed
+// does, a second code replaces the first, and neither reaches the audit
+// history.
+func TestHostJoinCode(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	ctx := context.Background()
+	super := e.srv.Local(e.member.ID)
+	newCode := func(address string) (protocol.HostJoinCodeResult, *protocol.Error) {
+		t.Helper()
+		raw, perr := hostCall(t, super, protocol.MethodHostJoinCode, protocol.HostJoinCodeParams{Address: address})
+		var res protocol.HostJoinCodeResult
+		if perr == nil {
+			if err := json.Unmarshal(raw, &res); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return res, perr
+	}
+	for _, bad := range []string{"server.example", ":2222", "server.example:0", "a b:2222", "$(id):2222"} {
+		if _, perr := newCode(bad); perr == nil || perr.Code != protocol.CodeInvalidParams || !strings.Contains(perr.Message, "want the host:port") {
+			t.Errorf("host.join_code %q = %v", bad, perr)
+		}
+	}
+	first, perr := newCode("")
+	if perr != nil || first.Address == "" {
+		t.Fatalf("host.join_code = %+v, %v; want the server's own address", first, perr)
+	}
+	second, perr := newCode("server.example:2222")
+	if perr != nil || second.Address != "server.example:2222" || time.Until(second.ExpiresAt) <= 0 {
+		t.Fatalf("host.join_code = %+v, %v", second, perr)
+	}
+	if _, id, err := hostproto.ParseJoinCode(second.Code); err != nil || id != edgeproto.ServerID(e.srv.HostKey().PublicKey()) {
+		t.Fatalf("code names server %q, %v", id, err)
+	}
+	join := func(code string) error {
+		h := &domain.Host{Name: "box", PublicKey: string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey()))}
+		return e.db.JoinHost(ctx, hostproto.HashJoinCode(code), h, time.Now())
+	}
+	if err := join(first.Code); !errors.Is(err, store.ErrJoinCodeWrong) {
+		t.Fatalf("join with the replaced code = %v", err)
+	}
+	if err := join(second.Code); err != nil {
+		t.Fatalf("join with the code = %v", err)
+	}
+	entries, err := e.db.ListAudit(ctx, store.AuditQuery{Limit: 50})
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("audit = %v, %v", entries, err)
+	}
+	for _, entry := range entries {
+		if entry.Method != protocol.MethodHostJoinCode || strings.Contains(entry.Target, "-") {
+			t.Errorf("audit entry %+v", entry)
+		}
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -16,6 +18,7 @@ func init() {
 	registerMethod(protocol.MethodHostRemove, (*Server).hostRemove)
 	registerMethod(protocol.MethodHostWorkspaceSet, (*Server).hostWorkspaceSet)
 	registerMethod(protocol.MethodHostMemberSet, (*Server).hostMemberSet)
+	registerMethod(protocol.MethodHostJoinCode, (*Server).hostJoinCode)
 }
 
 // HostLinkState is what the server holds in memory of one host's link.
@@ -137,6 +140,16 @@ func (s *Server) hostAsIs(ctx context.Context, member domain.MemberID, id domain
 // by signing in at the edge, and, when superAdmin, to anyone but a super
 // admin.
 func (s *Server) hostChange(ctx context.Context, member domain.MemberID, method, hostID string, superAdmin bool) *protocol.Error {
+	if perr := s.mayChangeHosts(ctx, member, method, superAdmin); perr != nil {
+		return perr
+	}
+	if hostID == "" {
+		return invalidParams(method + ": host_id is required")
+	}
+	return nil
+}
+
+func (s *Server) mayChangeHosts(ctx context.Context, member domain.MemberID, method string, superAdmin bool) *protocol.Error {
 	if fromAssistant(ctx) {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": the assistant cannot change a host; a person does"}
 	}
@@ -145,13 +158,42 @@ func (s *Server) hostChange(ctx context.Context, member domain.MemberID, method,
 			return perr
 		}
 	}
-	if perr := refuseEdgeSignIn(ctx, method); perr != nil {
-		return perr
+	return refuseEdgeSignIn(ctx, method)
+}
+
+// hostJoinCode makes the one join code. The code is in the answer only:
+// the store keeps its hash, and the audit entry names neither.
+func (s *Server) hostJoinCode(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	p, perr := decodeParams[protocol.HostJoinCodeParams](raw)
+	if perr != nil {
+		return nil, perr
 	}
-	if hostID == "" {
-		return invalidParams(method + ": host_id is required")
+	if perr = s.mayChangeHosts(ctx, member, protocol.MethodHostJoinCode, true); perr != nil {
+		return nil, perr
 	}
-	return nil
+	address := p.Address
+	if address == "" {
+		var err error
+		if address, err = hostproto.DefaultJoinAddress(s.cfg.Addr); err != nil {
+			return nil, rpcError(err)
+		}
+	} else if err := hostproto.CheckJoinAddress(address); err != nil {
+		return nil, invalidParams("host.join_code: " + err.Error())
+	}
+	code, err := hostproto.NewJoinCode(edgeproto.ServerID(s.hostKey.PublicKey()))
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	normalized, _, err := hostproto.ParseJoinCode(code)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	expires := time.Now().Add(hostproto.JoinCodeTTL)
+	if err := s.cfg.Store.SetHostJoinCode(ctx, hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts); err != nil {
+		return nil, rpcError(err)
+	}
+	noteChange(ctx)
+	return protocol.HostJoinCodeResult{Code: normalized, Address: address, ExpiresAt: expires}, nil
 }
 
 func (s *Server) hostSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
