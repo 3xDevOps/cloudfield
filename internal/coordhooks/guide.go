@@ -161,7 +161,7 @@ const (
 		"Any other condition, a live subsession, a person's message or another outcome starts that count over."
 	// waitingCard is WaitingUse as the role card gives it; report --help
 	// and aether_report carry the whole of it.
-	waitingCard = "work continues; --for (waiting_for) agents (default), ci or process. Needs a held condition, a live subsession or --until <PR, checks, session, terminal or time:20m> (`aether-internal report --help`); messages do not end it. Not while aether_status shows protected: wait in your turn."
+	waitingCard = "work continues; --for (waiting_for) agents (default), ci or process. Needs a held wait, live subsession or --until <PR, checks, session, terminal or time> (`aether-internal report --help`); messages never end it. Not while aether_status shows protected: wait in your turn."
 	BlockedUse  = "a human must act, such as missing access or a broken environment; not a way to wait."
 	ReviewRule  = "Success shows the session as Finished: review until the user marks it complete or later."
 	neverRule   = "Never report while still working, and report only what you verified."
