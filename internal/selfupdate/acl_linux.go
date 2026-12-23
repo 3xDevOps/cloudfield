@@ -32,7 +32,7 @@ func aclReason(p string) string {
 		case maskWrites && l.attr == "system.posix_acl_access":
 			// The mode's group bits show this mask, so the mode test would
 			// refuse p although no entry gives anyone else write.
-			return fmt.Sprintf("the mask of the %s on %s allows write; its owner can clear that with `chmod g-w %s`", l.name, p, p)
+			return fmt.Sprintf("the mask of the %s on %s allows write; %s", l.name, p, writeRemedy(p, "g-w"))
 		}
 	}
 	return ""

@@ -3,6 +3,8 @@ package selfupdate
 import (
 	"fmt"
 	"os/exec"
+
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // aclReason says why p's access control list may let others write, empty when
@@ -14,7 +16,7 @@ func aclReason(p string) string {
 	cmd.Env = []string{"LC_ALL=C"}
 	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Sprintf("`ls -lde %s` failed: %v", p, err)
+		return fmt.Sprintf("`ls -lde %s` failed: %v", shellquote.Quote(p), err)
 	}
 	return macListReason(string(out), p)
 }

@@ -24,18 +24,20 @@ func TestCheckSoleOwnerReadsAccessLists(t *testing.T) {
 		list []byte
 		// before and after surround the folder's path in the reason.
 		before, after string
+		sticky        os.FileMode
 	}{
-		"group reads":             {access, reads, "", ""},
-		"group writes":            {access, writes, "the access list on ", " grants write to group 12345"},
-		"only you in a wide mask": {access, youWrite, "the mask of the access list on ", " allows write; its owner can clear that with `chmod g-w FOLDER`"},
-		"new files, group reads":  {byDefault, reads, "", ""},
-		"new files, group writes": {byDefault, writes, "the default access list on ", " grants write to group 12345"},
+		"group reads":                    {access, reads, "", "", 0},
+		"group writes":                   {access, writes, "the access list on ", " grants write to group 12345", 0},
+		"only you in a wide mask":        {access, youWrite, "the mask of the access list on ", " allows write; its owner can clear that with `chmod g-w 'FOLDER'`", 0},
+		"a wide mask on a sticky folder": {access, youWrite, "the mask of the access list on ", " allows write; its sticky bit does not change that, so keep the client in a folder of your own, such as ~/.local/bin", os.ModeSticky},
+		"new files, group reads":         {byDefault, reads, "", "", 0},
+		"new files, group writes":        {byDefault, writes, "the default access list on ", " grants write to group 12345", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			top := t.TempDir()
-			folder := filepath.Join(top, "local")
+			folder := filepath.Join(top, "a folder")
 			self := filepath.Join(folder, "bin", "aether")
-			if err := errors.Join(os.Chmod(top, 0o700), os.MkdirAll(filepath.Dir(self), 0o700), os.WriteFile(self, nil, 0o700)); err != nil {
+			if err := errors.Join(os.Chmod(top, 0o700), os.MkdirAll(filepath.Dir(self), 0o700), os.WriteFile(self, nil, 0o700), os.Chmod(folder, 0o700|tc.sticky)); err != nil {
 				t.Fatal(err)
 			}
 			was := soleOwnerTop

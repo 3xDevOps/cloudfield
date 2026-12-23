@@ -48,11 +48,11 @@ func TestDeniesOnlyReadsMacLists(t *testing.T) {
 }
 
 func TestMacListReasonSaysWhatLsShowed(t *testing.T) {
-	const dir, mode = "/Users/USER", "  30 USER  staff  960 Dec 22 12:32 /Users/USER\n"
+	const dir, mode = "/Users/A USER", "  30 USER  staff  960 Dec 22 12:32 /Users/A USER\n"
 	for name, tc := range map[string]struct{ out, want string }{
 		"no list":   {"drwxr-x--- " + mode, ""},
-		"attribute": {"drwx------@" + mode, "/Users/USER has extended attributes (the @ in `ls -lde /Users/USER`), which automatic updates do not accept"},
-		"allow":     {"drwxr-x---+" + mode + " 0: user:other allow add_file\n", "`ls -lde /Users/USER` shows an access list with more than plain deny entries, or output this client does not fully understand"},
+		"attribute": {"drwx------@" + mode, "/Users/A USER has extended attributes (the @ in `ls -lde '/Users/A USER'`), which automatic updates do not accept"},
+		"allow":     {"drwxr-x---+" + mode + " 0: user:other allow add_file\n", "`ls -lde '/Users/A USER'` shows an access list with more than plain deny entries, or output this client does not fully understand"},
 	} {
 		if got := macListReason(tc.out, dir); got != tc.want {
 			t.Errorf("%s: macListReason = %q, want %q", name, got, tc.want)

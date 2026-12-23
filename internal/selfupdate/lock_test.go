@@ -137,7 +137,7 @@ func TestCheckSoleOwnerRefusesAnotherUsersBinary(t *testing.T) {
 
 func TestSharedReasonSaysWhatItSaw(t *testing.T) {
 	top := t.TempDir()
-	folder, link, file := filepath.Join(top, "folder"), filepath.Join(top, "link"), filepath.Join(top, "file")
+	folder, link, file := filepath.Join(top, "a folder"), filepath.Join(top, "link"), filepath.Join(top, "file")
 	if err := errors.Join(os.Mkdir(folder, 0o700), os.Symlink(folder, link), os.WriteFile(file, nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
@@ -148,9 +148,10 @@ func TestSharedReasonSaysWhatItSaw(t *testing.T) {
 		want string
 	}{
 		{folder, 0o755, ""},
-		{folder, 0o770, "the mode of " + folder + " lets its group write; its owner can clear that with `chmod g-w " + folder + "`"},
-		{folder, 0o702, "the mode of " + folder + " lets others write; its owner can clear that with `chmod o-w " + folder + "`"},
-		{folder, 0o777 | os.ModeSticky, "the mode of " + folder + " lets its group and others write; its owner can clear that with `chmod go-w " + folder + "`"},
+		{folder, 0o770, "the mode of " + folder + " lets its group write; its owner can clear that with `chmod g-w '" + folder + "'`"},
+		{folder, 0o702, "the mode of " + folder + " lets others write; its owner can clear that with `chmod o-w '" + folder + "'`"},
+		{folder, 0o777, "the mode of " + folder + " lets its group and others write; its owner can clear that with `chmod go-w '" + folder + "'`"},
+		{folder, 0o777 | os.ModeSticky, "the mode of " + folder + " lets its group and others write; its sticky bit does not change that, so keep the client in a folder of your own, such as ~/.local/bin"},
 		{link, 0o700, link + " is a link"},
 		{file, 0o700, file + " is not a folder"},
 		{folder + "x", 0o700, folder + "x cannot be examined: lstat " + folder + "x: no such file or directory"},

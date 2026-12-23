@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/macinstall"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // adminInstaller installs one staged file through the platform's
@@ -115,13 +116,23 @@ func sharedReason(p string, acl func(string) string, uids ...uint32) string {
 	}
 	switch perm := info.Mode().Perm(); {
 	case perm&0o022 == 0o022:
-		return fmt.Sprintf("the mode of %s lets its group and others write; its owner can clear that with `chmod go-w %s`", p, p)
+		return fmt.Sprintf("the mode of %s lets its group and others write; %s", p, writeRemedy(p, "go-w"))
 	case perm&0o020 != 0:
-		return fmt.Sprintf("the mode of %s lets its group write; its owner can clear that with `chmod g-w %s`", p, p)
+		return fmt.Sprintf("the mode of %s lets its group write; %s", p, writeRemedy(p, "g-w"))
 	case perm&0o002 != 0:
-		return fmt.Sprintf("the mode of %s lets others write; its owner can clear that with `chmod o-w %s`", p, p)
+		return fmt.Sprintf("the mode of %s lets others write; %s", p, writeRemedy(p, "o-w"))
 	}
 	return ""
+}
+
+// writeRemedy is what to do about p, a folder whose mode change would close.
+// A folder with the sticky bit, such as /tmp, is shared on purpose and must
+// stay writable.
+func writeRemedy(p, change string) string {
+	if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSticky != 0 {
+		return "its sticky bit does not change that, so keep the client in a folder of your own, such as ~/.local/bin"
+	}
+	return fmt.Sprintf("its owner can clear that with `chmod %s %s`", change, shellquote.Quote(p))
 }
 
 // hasACL says that p carries an access control list, which can grant another
@@ -133,11 +144,11 @@ func sharedReason(p string, acl func(string) string, uids ...uint32) string {
 func hasACL(p string) string {
 	out, err := exec.Command("/bin/ls", "-ld", p).Output()
 	if err != nil {
-		return fmt.Sprintf("`ls -ld %s` failed: %v", p, err)
+		return fmt.Sprintf("`ls -ld %s` failed: %v", shellquote.Quote(p), err)
 	}
 	fields := strings.Fields(string(out))
 	if len(fields) == 0 {
-		return fmt.Sprintf("`ls -ld %s` printed nothing", p)
+		return fmt.Sprintf("`ls -ld %s` printed nothing", shellquote.Quote(p))
 	}
 	if strings.HasSuffix(fields[0], "+") {
 		return p + " has an access list"

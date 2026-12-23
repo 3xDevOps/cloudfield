@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 var (
@@ -39,9 +41,9 @@ func macListReason(out, dir string) string {
 	case deniesOnly(out, dir):
 		return ""
 	case aclMark.MatchString(out):
-		return fmt.Sprintf("%s has extended attributes (the @ in `ls -lde %s`), which automatic updates do not accept", dir, dir)
+		return fmt.Sprintf("%s has extended attributes (the @ in `ls -lde %s`), which automatic updates do not accept", dir, shellquote.Quote(dir))
 	}
-	return fmt.Sprintf("`ls -lde %s` shows an access list with more than plain deny entries, or output this client does not fully understand", dir)
+	return fmt.Sprintf("`ls -lde %s` shows an access list with more than plain deny entries, or output this client does not fully understand", shellquote.Quote(dir))
 }
 
 // aclWriter reads list, the bytes of a Linux system.posix_acl_* attribute as
