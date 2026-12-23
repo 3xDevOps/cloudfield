@@ -575,17 +575,21 @@ conditions, only once the scheduler accepts it: a refused report leaves the
 earlier conditions as they were. Only the latest report's conditions and
 the latest that woke the session are kept. A waiting report without `--until`
 keeps the current conditions, and so does a report of any other outcome:
-its `held_waits` lists them. `--drop-waits` on any report ends them.
+its `held_waits` lists them. `--drop-waits` on any report ends them as the
+report is accepted.
 
-A person's prompt ends none of them. The agent gets one more line after the
-prompt, which no transcript shows as the person's:
+A person's prompt ends none of them. An Enhanced agent gets one more line
+beside the prompt, written when the prompt is sent to it, which no transcript
+shows:
 
 ```text
 Cloudfield: you still wait on pr:acme/app#7:merged (open; deadline 14:05Z on 2026-12-30). This message ends none of them: each stays until it fires, or until you report with --drop-waits (drop_waits).
 ```
 
 A prompt that starts with `/` or `!` goes without the line, which the agent's
-program would read as part of the command.
+program would read as part of the command. So does every prompt to a Standard
+session: whoever watches its terminal would read the line there. Its agent
+reads `held_waits` in the result of its next report.
 
 A `waiting` report that leaves the session with no pending condition is
 refused, unless a subsession still owes it a report: then the server adds
@@ -596,13 +600,14 @@ When a `time:` condition fires and the next report only sets another, three
 times in a row, the third is accepted but not set, and the session is in
 **Needs you** with `This session has only re-set a timer 3 times`. A condition
 of another kind, a live subsession, a person's prompt or a report of another
-outcome starts the count over; a server restart does not. A message typed
+outcome starts the count over, and so does a handover; a server restart does
+not. A message typed
 straight into a Standard session's terminal does not reach the server and
 starts nothing over.
 
 A handover ends the session's pending conditions in the same commit that
-changes its owner, with wakes not yet written to its inbox, and writes one
-message there so the agent can set them again. The message names each
+changes its owner, with wakes not yet written to its inbox, and in that commit
+writes one message there so the agent can set them again. The message names each
 `time:` and `terminal:` condition, and those on a repository or session of
 the session's own workspaces; it only counts the others, which the new owner
 may not see. Members other than the session's owner and admins read only its
