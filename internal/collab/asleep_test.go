@@ -1,0 +1,315 @@
+package collab
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/control"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// asleepFixture is mentionFixture with the control service a server runs, a
+// clock that later moves, and an agent that takes each message it gets.
+type asleepFixture struct {
+	*mentionFixture
+	ctl   *control.Service
+	later atomic.Int64
+	mu    sync.Mutex
+	agent []string
+}
+
+func newAsleepFixture(t *testing.T) *asleepFixture {
+	t.Helper()
+	f := &asleepFixture{mentionFixture: newMentionFixture(t)}
+	f.ctl = control.New(control.Config{})
+	f.svc = f.server(t)
+	return f
+}
+
+// server is a server process over the fixture's store.
+func (f *asleepFixture) server(t *testing.T) *Service {
+	t.Helper()
+	return f.serviceWith(t, func(c *Config) {
+		c.Control = f.ctl
+		c.Now = func() time.Time { return time.Now().UTC().Add(time.Duration(f.later.Load())) }
+		c.Inject = func(ctx context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
+			if taken, err := f.db.TakeRoomMessage(ctx, prompt.MessageID); err != nil || !taken {
+				return "", errors.Join(acphost.ErrNotTaken, err)
+			}
+			f.mu.Lock()
+			f.agent = append(f.agent, prompt.Text)
+			f.mu.Unlock()
+			return acphost.OutcomeSent, f.db.ConfirmRoomMessage(ctx, prompt.MessageID)
+		}
+	})
+}
+
+func (f *asleepFixture) got(t *testing.T, want ...string) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.agent, want) {
+		t.Fatalf("the agent got %q, want %q", f.agent, want)
+	}
+}
+
+func (f *asleepFixture) due(t *testing.T) {
+	t.Helper()
+	if _, err := f.svc.DeliverDue(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ask is a message of from's that mentions the other member and wakes the
+// session with wake.
+func (f *asleepFixture) ask(from *domain.Member, key string, wake func(context.Context) error) MessageInput {
+	name, member := "Lin", f.other
+	if from == f.other {
+		name, member = "Ada", f.owner
+	}
+	in := f.input(store.RoomMessageSteerRequest, key, name+" look", store.RoomMention{MemberID: member.ID, Length: 3})
+	in.ActorID, in.Wake = from.ID, wake
+	return in
+}
+
+// The teammate is told and finds the message while the session still wakes,
+// with its control free. A retry meanwhile answers with the stored message,
+// and the agent gets it once, also after the sender's client went away.
+func TestAMentionIsToldBeforeTheSessionWakes(t *testing.T) {
+	f := newAsleepFixture(t)
+	ctx, leave := context.WithCancel(t.Context())
+	in := f.ask(f.owner, "k", nil)
+	wakes := 0
+	in.Wake = func(wakeCtx context.Context) error {
+		wakes++
+		f.told(t, f.other.ID)
+		if got := f.unseen(t, f.other); !slices.Equal(got, []string{"Lin look"}) {
+			t.Errorf("Lin's unseen mentions during the wake = %q", got)
+		}
+		if err := f.ctl.TryAdmit(string(f.run.ID), func() error { return nil }); err != nil {
+			t.Errorf("the session's control during the wake: %v", err)
+		}
+		for _, steer := range []bool{false, true} {
+			again := in
+			again.Steer = steer
+			result, err := f.svc.Post(ctx, again)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := result.Message; m.State != store.RoomMessageSent || m.AgentDelivery != store.AgentQueued || m.Cause != store.CauseSandbox || (result.NotDelivered != "") != steer {
+				t.Errorf("a retry with steer %t during the wake = %+v, not delivered %q; want it waiting for the sandbox", steer, m, result.NotDelivered)
+			}
+		}
+		f.due(t)
+		f.got(t)
+		leave()
+		return wakeCtx.Err()
+	}
+	result, err := f.svc.Post(ctx, in)
+	if err != nil || result.Receipt != ReceiptSent || result.Message.AgentDelivery != store.AgentDelivered || wakes != 1 {
+		t.Fatalf("post = %+v, %v after %d wakes; want it delivered after one", result, err, wakes)
+	}
+	f.due(t)
+	f.got(t, "Lin look")
+	f.told(t)
+}
+
+// A message whose session does not wake is not sent, with the wake's error,
+// and its mention stands. Sent again, the message takes the mention over as
+// it was, so nobody is told twice; the same words after that are new.
+func TestAMentionMovesToTheMessageSentAgain(t *testing.T) {
+	for name, seen := range map[string]bool{"unseen": false, "seen": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newAsleepFixture(t)
+			listed := func(want ...string) {
+				t.Helper()
+				messages, err := f.db.ListUnseenMentions(t.Context(), f.other.ID, []domain.RunID{f.run.ID}, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ids []string
+				for _, m := range messages {
+					ids = append(ids, m.ID)
+				}
+				if !slices.Equal(ids, want) {
+					t.Fatalf("Lin's unseen mentions = %q, want %q", ids, want)
+				}
+			}
+			failed, err := f.svc.Post(t.Context(), f.ask(f.owner, "failed", func(context.Context) error { return errors.New("wake the session: no room") }))
+			if err != nil || failed.Receipt != ReceiptNotSent || failed.Message.State != store.RoomMessageNotSent || !strings.Contains(failed.Message.Failure.Message, "wake the session: no room") {
+				t.Fatalf("post = %+v, %v; want it not sent with the wake's error", failed, err)
+			}
+			f.told(t, f.other.ID)
+			listed(failed.Message.ID)
+			if seen {
+				if err := f.svc.SeeMentions(t.Context(), f.other.ID, []string{failed.Message.ID}); err != nil {
+					t.Fatal(err)
+				}
+				f.told(t, f.other.ID)
+			}
+			other := f.ask(f.owner, "other words", nil)
+			other.Body = "Lin wait"
+			different := f.post(t, other)
+			if err := f.svc.SeeMentions(t.Context(), f.other.ID, []string{different.ID}); err != nil {
+				t.Fatal(err)
+			}
+
+			again := f.post(t, f.ask(f.owner, "again", nil))
+			if seen {
+				listed()
+			} else {
+				listed(again.ID)
+			}
+			if got := f.row(t, again.ID).Mentions; len(got) != 1 || f.row(t, failed.Message.ID).Mentions != nil {
+				t.Fatalf("mentions sent again = %+v, of the failed message %+v; want them moved", got, f.row(t, failed.Message.ID).Mentions)
+			}
+			fresh := f.post(t, f.ask(f.owner, "fresh", nil))
+			if seen {
+				listed(fresh.ID)
+			} else {
+				listed(again.ID, fresh.ID)
+			}
+			f.got(t, "Lin wait", "Lin look", "Lin look")
+		})
+	}
+}
+
+// A message waiting for its session to wake is cancelled by protecting the
+// session, which its mention outlives, and by its author, who takes the
+// mention with it. The agent gets neither.
+func TestAMessageCancelledWhileTheSessionWakes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cancel func(f *asleepFixture, id string) error
+		stands []string
+	}{
+		"protected": {func(f *asleepFixture, _ string) error {
+			return f.svc.Protect(context.Background(), f.run.ID, f.owner.ID)
+		}, []string{"Ada look"}},
+		"taken back": {func(f *asleepFixture, id string) error {
+			_, err := f.svc.TakeBack(context.Background(), f.ws.ID, f.run.ID, id, f.other.ID)
+			return err
+		}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAsleepFixture(t)
+			if _, _, err := f.ctl.Acquire(string(f.run.ID), string(f.other.ID), "lin", false); err != nil {
+				t.Fatal(err)
+			}
+			result, err := f.svc.Post(t.Context(), f.ask(f.other, "k", func(ctx context.Context) error {
+				msg, err := f.db.GetRoomMessageByIdempotency(ctx, f.other.ID, f.run.ID, "k")
+				if err != nil {
+					return err
+				}
+				return tc.cancel(f, msg.ID)
+			}))
+			if err != nil || result.Message.State != store.RoomMessageCancelled || result.Receipt != "" {
+				t.Fatalf("post = %+v, %v; want it cancelled", result, err)
+			}
+			f.got(t)
+			if got := f.unseen(t, f.owner); !slices.Equal(got, tc.stands) {
+				t.Fatalf("Ada's unseen mentions = %q, want %q", got, tc.stands)
+			}
+		})
+	}
+}
+
+// A message held for the member in control is told at once too. Neither the
+// end of its 45 seconds nor an approval delivers it into a session that
+// still wakes, and each delivers it once after.
+func TestAHeldMentionWaitsForTheWakeOnce(t *testing.T) {
+	f := newAsleepFixture(t)
+	lease, _, err := f.ctl.Acquire(string(f.run.ID), string(f.owner.ID), "ada", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overdue := f.ask(f.other, "overdue", func(context.Context) error {
+		f.told(t, f.owner.ID)
+		f.later.Add(int64(SteeringDelay))
+		f.due(t)
+		f.got(t)
+		return nil
+	})
+	if msg := f.post(t, overdue); msg.State != store.RoomMessageQueued {
+		t.Fatalf("post = %+v, want it held", msg)
+	}
+	f.due(t)
+	f.due(t)
+	f.got(t, "Ada look")
+
+	approved := make(chan error, 1)
+	f.post(t, f.ask(f.other, "approved", func(ctx context.Context) error {
+		msg, err := f.db.GetRoomMessageByIdempotency(ctx, f.other.ID, f.run.ID, "approved")
+		if err != nil {
+			return err
+		}
+		go func() {
+			_, err := f.svc.ApproveNow(context.Background(), msg.ID, f.owner.ID, lease.SessionID, lease.Generation)
+			approved <- err
+		}()
+		select {
+		case err := <-approved:
+			t.Errorf("an approval ended before the wake: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		f.got(t, "Ada look")
+		return nil
+	}))
+	if err := <-approved; err != nil {
+		t.Fatal(err)
+	}
+	f.got(t, "Ada look", "Ada look")
+
+	denied := f.post(t, f.ask(f.other, "denied", func(ctx context.Context) error {
+		msg, err := f.db.GetRoomMessageByIdempotency(ctx, f.other.ID, f.run.ID, "denied")
+		if err != nil {
+			return err
+		}
+		_, err = f.svc.Deny(ctx, msg.ID, f.owner.ID, lease.SessionID, lease.Generation)
+		return errors.Join(err, errors.New("no room"))
+	}))
+	failed := f.post(t, f.ask(f.other, "failed", func(context.Context) error { return errors.New("no room") }))
+	if denied.State != store.RoomMessageDenied || failed.State != store.RoomMessageNotSent {
+		t.Fatalf("after a failed wake the denied message is %s and the held one %s", denied.State, failed.State)
+	}
+	f.later.Add(int64(SteeringDelay))
+	f.due(t)
+	f.got(t, "Ada look", "Ada look")
+}
+
+// A server that stopped between storing a message and delivering it leaves
+// the message for the next one, which delivers it once.
+func TestAMessageStoredBeforeTheWakeSurvivesARestart(t *testing.T) {
+	for name, from := range map[string]func(*asleepFixture) *domain.Member{
+		"sent at once": func(f *asleepFixture) *domain.Member { return f.owner },
+		"held":         func(f *asleepFixture) *domain.Member { return f.other },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAsleepFixture(t)
+			in := f.ask(from(f), "k", func(context.Context) error {
+				time.Sleep(10 * time.Millisecond)
+				f.later.Add(int64(SteeringDelay))
+				f.server(t)
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+					f.mu.Lock()
+					delivered := len(f.agent) != 0
+					f.mu.Unlock()
+					if delivered {
+						break
+					}
+				}
+				return nil
+			})
+			f.post(t, in)
+			f.due(t)
+			f.got(t, in.Body)
+		})
+	}
+}

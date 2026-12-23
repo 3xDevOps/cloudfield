@@ -867,12 +867,13 @@ export const api = {
     runID: string,
     message: string,
     idempotencyKey: string,
-    opts?: { steer?: boolean; lease?: SessionLease; attachments?: string[] },
+    opts?: { steer?: boolean; lease?: SessionLease; attachments?: string[]; mentions?: RoomMention[] },
   ) =>
     call<RoomPostResult>('run.inject', {
       run_id: runID,
       message,
       idempotency_key: idempotencyKey,
+      ...(opts?.mentions?.length ? { mentions: opts.mentions } : {}),
       ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
       ...(opts?.steer ? { steer: true } : {}),
       ...opts?.lease,

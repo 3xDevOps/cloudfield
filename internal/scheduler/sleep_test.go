@@ -964,6 +964,9 @@ func TestACPCallsInsideControlAdmissionDoNotWaitForASleep(t *testing.T) {
 	entry := e.sched.runs[run.ID]
 	entry.sleeping, entry.sleepDone = true, make(chan struct{})
 	e.sched.mu.Unlock()
+	if got := e.sched.Sleep(run.ID); !got.Changing || got.AsleepSince != nil {
+		t.Fatalf("Sleep while falling asleep = %+v, want it changing", got)
+	}
 	if err := e.sched.ACPCancel(t.Context(), run.ID); !errors.Is(err, errFallingAsleep) {
 		t.Fatalf("Cancel while falling asleep = %v, want errFallingAsleep", err)
 	}
