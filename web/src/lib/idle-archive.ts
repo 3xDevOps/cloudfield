@@ -1,6 +1,6 @@
 import { closeState } from '@/lib/close-check'
 import type { RunActionCandidate } from '@/lib/commands'
-import { keptCheckout, needsYou, sessionContext, type StateContext } from '@/lib/needs-you'
+import { keptCheckout, needsYou, sessionContext, terminalInUse, type StateContext } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { Member, RunCloseCheck } from '@/lib/types'
 import type { Capability } from '@/lib/capability'
@@ -105,6 +105,7 @@ function holds(run: RunRecord, ctx: StateContext): string | undefined {
   if (parent && (!isTerminal(parent.status) || (parent.status === 'completed' && parent.review !== 'accepted'))) return 'its parent session is still open'
   if (needsYou(run, sessionContext(run, ctx))) return 'needs you'
   if (keptCheckout(run)) return 'checkout kept'
+  if (terminalInUse(run, ctx)) return 'a program is running in its terminal'
   // needsYou asks about the viewer; a question to a teammate who owns the run counts too.
   if (run.unanswered_questions) return 'a question is waiting for its owner'
   if (queuedSteers(ctx.roomMessages[run.id] ?? []).length > 0 || (ctx.roomStatus[run.id]?.queued_steers ?? 0) > 0) return 'a queued message waits to reach its agent'

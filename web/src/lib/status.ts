@@ -7,6 +7,7 @@ import {
   needsYou,
   outcomeHeld,
   sessionContext,
+  terminalInUse,
   waitingOn,
   waitsForSubsessions,
   type NeedsYouCondition,

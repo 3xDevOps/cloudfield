@@ -87,6 +87,13 @@ describe('idle archive plan', () => {
     expect(reasons(got.excluded)).toEqual({ asked: 'needs you' })
   })
 
+  it('never offers to close a terminal running another CLI after the managed agent exits', () => {
+    const shell = live('manual', { mode: 'tui', status: 'needs-attention', state: 'waiting', cause: 'turn-end', conversation_error: 'the agent exited' })
+    const got = plan([shell], { terminals: { manual: { ...initialTerminal, connection: 'live', foregroundProgram: true } } })
+    expect(got.done).toEqual([])
+    expect(reasons(got.excluded)).toEqual({ manual: 'a program is running in its terminal' })
+  })
+
   it('ignores sessions that are already finished', () => {
     const got = plan([live('closed', { status: 'merged' })])
     expect(got.done).toEqual([])
