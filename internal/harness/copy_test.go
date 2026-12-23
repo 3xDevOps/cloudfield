@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -11,6 +12,9 @@ import (
 // Gemini CLI writes the messages it keeps through a compression again, and
 // takes an interrupted turn back.
 func TestGeminiCopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the copy runs in a Linux sandbox")
+	}
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("the copy runs in Gemini CLI's node")
