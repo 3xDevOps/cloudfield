@@ -226,10 +226,19 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 	for i := 0; err == nil && i < len(bodies); i++ {
 		err = bodies[i].send(ch)
 	}
-	if err != nil {
+	if err != nil && h.Blocks == 0 {
 		return err
 	}
+	if err != nil {
+		// A machine that is out of room says so and reads no further. One
+		// that waits for the rest answers once there is none.
+		_ = ch.CloseWrite()
+	}
 	switch answer, readErr := linkwire.ReadLine(ch); {
+	case readErr == nil && answer == linkwire.NoRoom:
+		return fmt.Errorf("machine %s has not enough free disk for the files of session %s", w.r.Order.Worker, h.Run)
+	case err != nil:
+		return err
 	case readErr != nil:
 		return fmt.Errorf("the worker's answer to %s of %s generation %d was lost: %w", h.Op, h.Run, h.Generation, readErr)
 	case answer != linkwire.Taken:

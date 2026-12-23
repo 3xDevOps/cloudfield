@@ -44,6 +44,14 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
+	b.mu.Lock()
+	full := b.noRoom
+	b.mu.Unlock()
+	if full {
+		_, _ = io.ReadFull(ch, make([]byte, 1))
+		_ = linkwire.WriteLine(ch, linkwire.NoRoom)
+		return
+	}
 	step := stagedStep{header: h}
 	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
 		if image == nil {

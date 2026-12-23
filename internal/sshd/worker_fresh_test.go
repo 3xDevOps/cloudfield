@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strings"
@@ -260,6 +261,43 @@ func TestSavedDisksAreStagedForAReturningSession(t *testing.T) {
 	}
 	if staged = b.steps(t, 3); staged[2].header.Op != linkwire.OpDiscard || staged[2].header.Create != "create-3" || !staged[2].committed {
 		t.Fatalf("the last step: %+v, committed %v", staged[2].header, staged[2].committed)
+	}
+}
+
+// A joined machine that runs out of disk while saved disks arrive says so
+// and reads no further, and the person is told that and not how the stream
+// broke. Disks that cannot be read here are told as that.
+func TestAMachineOutOfDiskIsNamedToTheReturningSession(t *testing.T) {
+	t.Parallel()
+	b, _ := newResidentBed(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	// No smaller packed, and longer than the stream takes with no reader.
+	state := make([]byte, 4*artifact.BlockSize)
+	_, _ = rand.NewChaCha8([32]byte{1}).Read(state)
+	sum := sha256.Sum256(state)
+	returning := sshd.FirstCheckout{
+		Links: b.links, Scope: b.scope, Order: b.row, Run: "run-1", Generation: 3, Create: "create-3",
+		Checkout: &hostpb.CheckoutStage{PackDigest: "sha256:" + hex.EncodeToString(sum[:]), Commit: strings.Repeat("c", 40)}, PackSize: 1,
+		Pack:   func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("p")), nil },
+		Check:  func(context.Context) error { return nil },
+		Blocks: true,
+	}
+	send := func(data io.Reader) error {
+		point := artifact.Point{Size: int64(len(state)), Disk: sum}
+		return returning.StageSaved(ctx, nil, workerrecovery.Restore{
+			Point: point, State: data, Park: &artifact.Park{Point: point, Checkout: "run-1"}, Checkout: bytes.NewReader(state),
+		})
+	}
+	if err := send(bytes.NewReader(state[:artifact.BlockSize])); err == nil || !errors.Is(err, io.EOF) {
+		t.Fatalf("a state disk that ends early = %v", err)
+	}
+	b.mu.Lock()
+	b.noRoom = true
+	b.mu.Unlock()
+	want := "machine " + b.row.Worker + " has not enough free disk for the files of session run-1"
+	if err := send(bytes.NewReader(state)); err == nil || err.Error() != want {
+		t.Fatalf("a machine out of disk = %v, want %q", err, want)
 	}
 }
 

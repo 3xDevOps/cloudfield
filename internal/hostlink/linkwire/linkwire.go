@@ -35,13 +35,15 @@ const (
 //
 // Where the header's Blocks is artifact.BlockSize, the state and park images
 // come as SendBlocks writes them. Only a server sends so, to a machine
-// joined to it.
+// joined to it, and only that machine answers NoRoom, before the images' end
+// too: its disk has not the room for what they hold.
 const (
 	StageStream = `{"stage":1}`
 	HeaderMax   = 4096
 	Commit      = "commit"
 	Taken       = "ok"
 	Refused     = "refused"
+	NoRoom      = "no room"
 )
 
 // The steps a Header names.
