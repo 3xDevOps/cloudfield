@@ -22,6 +22,9 @@ type Machines interface {
 	// for this server. With a pin its error says why that machine takes no
 	// session.
 	Pick(ctx context.Context, need MachineNeed) (machine string, err error)
+	// Unpick gives back what Pick set aside for a session that does not go
+	// to its machine after all. It does nothing for any other session.
+	Unpick(session string)
 }
 
 // MachineNeed is what a new session asks of the machine it goes to:
@@ -255,6 +258,15 @@ const (
 	roomWait  = 10 * time.Minute
 )
 
+// unpick gives back the place of a launch whose machine makes nothing for
+// it. What the machine may still make is counted there by its create, and is
+// not given back.
+func (s *Scheduler) unpick(run *domain.Run) {
+	if s.cfg.Machines != nil && run.ChosenMachine != "" {
+		s.cfg.Machines.Unpick(string(run.ID))
+	}
+}
+
 // backFromMachine has a launch whose machine could not take it start on
 // this server instead, once it has the room, and returns what gives that
 // room back. It answers false for any other launch, which failed for cause:
@@ -273,6 +285,7 @@ func (s *Scheduler) backFromMachine(ctx context.Context, entry *supervised, run 
 		return nil, false
 	}
 	slog.Info("scheduler: a launch goes on on this server; its machine did not take it", "run", run.ID, "machine", run.ChosenMachine, "reason", cause)
+	s.unpick(run)
 	run.ChosenMachine, run.Machine, run.VMGeneration = "", "", 0
 	for until := time.Now().Add(roomWait); ; {
 		room, err := s.reserveLaunch(ctx, run.ID, true, nil)

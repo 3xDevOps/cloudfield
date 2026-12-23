@@ -97,6 +97,9 @@ type Host struct {
 	SessionCap int    `json:"session_cap"`
 	Release    string `json:"release,omitempty"`
 	Protocol   int    `json:"protocol,omitempty"`
+	// TakesNone is why a host that is on or named takes no new session now,
+	// a sentence to show as it is, and absent while it takes one.
+	TakesNone string `json:"takes_none,omitempty"`
 	// Link is connected while a heartbeat was answered within the grace
 	// period, unreachable since LinkSince otherwise, and never for a host
 	// that has not connected since the server started.

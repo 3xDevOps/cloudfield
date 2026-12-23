@@ -18,10 +18,13 @@ import (
 )
 
 type fakeMachines struct {
-	answer string
-	err    error
-	needs  []MachineNeed
+	answer   string
+	err      error
+	needs    []MachineNeed
+	unpicked []string
 }
+
+func (f *fakeMachines) Unpick(session string) { f.unpicked = append(f.unpicked, session) }
 
 func (f *fakeMachines) Pick(_ context.Context, need MachineNeed) (string, error) {
 	f.needs = append(f.needs, need)
@@ -277,6 +280,9 @@ func TestALaunchItsMachineDidNotTakeStartsHere(t *testing.T) {
 			if workers.asked != tc.asked {
 				t.Fatalf("asked to come back %d times; want %d", workers.asked, tc.asked)
 			}
+			if len(machines.needs) != 1 || !slices.Equal(machines.unpicked, []string{machines.needs[0].Session}) {
+				t.Fatalf("given back %v after picks %+v; want the one pick", machines.unpicked, machines.needs)
+			}
 			if name == "nothing was made" {
 				if err != nil || run.Status != domain.RunRunning {
 					t.Fatalf("launch = %+v, %v; want it running on this server", run, err)
@@ -364,5 +370,33 @@ func TestASandboxWhoseCreateWasNotAnsweredIsRemoved(t *testing.T) {
 			defer e.rt.mu.Unlock()
 			return len(e.rt.containers) == 0
 		})
+	}
+}
+
+// A launch that ends after its pick gives the pick back, whether it was
+// refused before its row was stored or failed before its machine was asked
+// for a sandbox. One that starts keeps it.
+func TestARefusedLaunchGivesItsPickBack(t *testing.T) {
+	t.Parallel()
+	e, machines, _ := newMachineEnv(t, domain.HostOn)
+	if _, err := e.launchLimited(t, domain.LaunchOptions{}); err != nil || len(machines.unpicked) != 0 {
+		t.Fatalf("a launch that went there: %v, given back %v; want nothing given back", err, machines.unpicked)
+	}
+	e.base.err = errors.New("the base cannot be read")
+	if _, err := e.launchLimited(t, domain.LaunchOptions{}); err == nil {
+		t.Fatal("a launch with no base succeeded")
+	}
+	if len(machines.needs) != 2 || !slices.Equal(machines.unpicked, []string{machines.needs[1].Session}) {
+		t.Fatalf("given back %v after picks %+v; want the second", machines.unpicked, machines.needs)
+	}
+	e.base.err, machines.unpicked = nil, nil
+	e.git.mu.Lock()
+	e.git.createErr = errors.New("the checkout cannot be made")
+	e.git.mu.Unlock()
+	if _, err := e.launchLimited(t, domain.LaunchOptions{}); err == nil || !strings.Contains(err.Error(), "the checkout cannot be made") {
+		t.Fatalf("a launch with no checkout: %v", err)
+	}
+	if len(machines.needs) != 3 || !slices.Equal(machines.unpicked, []string{machines.needs[2].Session}) {
+		t.Fatalf("given back %v after picks %+v; want the third", machines.unpicked, machines.needs)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/hostprobe"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
@@ -82,9 +84,47 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		return nil, err
 	}
 	defer unlock()
-	if _, err = hostlink.ReadLink(dataDir); err == nil {
+	return join(ctx, dataDir, e, cred, now, false)
+}
+
+// enrolToken is the credential of an Enrol. It is no secret: the server
+// knows the machine by the key of the link the call comes on.
+const enrolToken = "joined-host"
+
+// Enrol is Join for a host of a Cloudfield server: that server, which the
+// host reaches through dialer at address, the one it joined, and knows by
+// serverKey, its SSH host key, is the whole fleet service. A machine that
+// is enrolled already gets what it has.
+func Enrol(ctx context.Context, dataDir, address string, serverKey ed25519.PublicKey, dialer Dialer, now time.Time) (*Joined, error) {
+	unlock, err := LockJoin(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	have, err := ReadJoined(dataDir)
+	if err == nil && have.OfServer {
+		return have, nil
+	}
+	spki, err := x509.MarshalPKIXPublicKey(serverKey)
+	if err != nil {
+		return nil, fmt.Errorf("the server's host key: %w", err)
+	}
+	sum := sha256.Sum256(spki)
+	e := Endpoint{URL: "https://" + address, Pin: pinPrefix + base64.RawURLEncoding.EncodeToString(sum[:]), Dialer: dialer}
+	return join(ctx, dataDir, e, Credential{Token: enrolToken}, now, true)
+}
+
+// join is Join and Enrol under the join lock. ofServer says the service is
+// the server this machine is a host of.
+func join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now time.Time, ofServer bool) (*Joined, error) {
+	link, err := hostlink.ReadLink(dataDir)
+	switch {
+	case ofServer && err != nil:
+		return nil, err
+	case ofServer:
+	case err == nil:
 		return nil, fmt.Errorf("this machine is a host of one Cloudfield server (%s) and cannot also join a fleet: use another machine", hostlink.LinkPath(dataDir))
-	} else if !errors.Is(err, hostlink.ErrNotJoined) {
+	case !errors.Is(err, hostlink.ErrNotJoined):
 		return nil, fmt.Errorf("cannot tell whether this machine is a host of a Cloudfield server, so it does not join a fleet: %w", err)
 	}
 	have, err := ReadJoined(dataDir)
@@ -124,6 +164,9 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		credential = sha256.Sum256(cred.IdentityDocument)
 	}
 	spent := func(err error) error {
+		if ofServer {
+			return fmt.Errorf("this machine cannot accept what the server at %s enrolled it with: %w", e.URL, err)
+		}
 		return fmt.Errorf("the fleet service at %s answered the join, so the token or identity is spent, but this machine cannot accept the answer: %w", e.URL, err)
 	}
 	var reply fleet.JoinReply
@@ -143,7 +186,7 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		var refusal *Refusal
 		var lost unanswered
 		unavailable := errors.As(err, &refusal) && refusal.Status == http.StatusServiceUnavailable
-		if !unavailable && (!errors.As(err, &lost) || errors.Is(err, errWrongKey)) {
+		if !unavailable && (!errors.As(err, &lost) || errors.Is(err, errWrongKey) || errors.Is(err, hostlink.ErrNoFleet)) {
 			return nil, fmt.Errorf("join %s: %w", e.URL, err)
 		}
 		if time.Since(started)+joinRetry > joinBudget {
@@ -156,7 +199,14 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		case <-time.After(joinRetry):
 		}
 	}
-	j := &Joined{Endpoint: e, WorkerID: reply.WorkerID, trust: trust{Anchor: reply.OperatorAnchor}, MachineCertificate: reply.MachineCertificate, Settings: reply.Settings}
+	j := &Joined{Endpoint: e, WorkerID: reply.WorkerID, trust: trust{Anchor: reply.OperatorAnchor}, MachineCertificate: reply.MachineCertificate, Settings: reply.Settings, OfServer: ofServer}
+	switch {
+	case !ofServer:
+	case !j.own():
+		return nil, spent(fmt.Errorf("it named the profile %q, and a host of one server is under %q", reply.Settings.Profile, hostprobe.ProfileOwn))
+	case link.HostID != "" && reply.WorkerID != link.HostID:
+		return nil, spent(fmt.Errorf("it named this machine %q, and the server lists it as host %q", reply.WorkerID, link.HostID))
+	}
 	if !fleet.ValidWorkerID(reply.WorkerID) {
 		return nil, spent(fmt.Errorf("worker id %q is not 1 to 63 lowercase letters, digits and dashes", reply.WorkerID))
 	}

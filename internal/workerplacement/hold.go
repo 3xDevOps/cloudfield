@@ -62,6 +62,12 @@ type Holder interface {
 	Finalize(ctx context.Context, r FinalizeRequest) (Reply, error)
 }
 
+// Releaser is a Holder that gives a hold's room back once its create is
+// known never to leave. One that holds nothing for r answers nil.
+type Releaser interface {
+	Release(ctx context.Context, r HoldRequest) error
+}
+
 // Holding returns s taking holds at hold and their finalizations at
 // finalize, paths as At reads one, on the same pinned connection.
 func (s Service) Holding(hold, finalize string) (Service, error) {

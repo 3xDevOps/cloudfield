@@ -134,8 +134,8 @@ func TestASessionIsGivenBackOnlyBeforeItsCreateLeft(t *testing.T) {
 	if err := f.life.GiveBack(t.Context(), testRun); err != nil {
 		t.Fatal(err)
 	}
-	if _, still := f.records.placements[testRun]; still || len(f.unstaged) != 1 {
-		t.Fatalf("placements %+v, discards %d; want none left and one discard", f.records.placements, len(f.unstaged))
+	if _, still := f.records.placements[testRun]; still || len(f.unstaged) != 1 || f.placer.abandoned != 1 || !f.unstaged[0].Closed {
+		t.Fatalf("placements %+v, discards %+v, abandoned %d; want none left and one discard of the closed create", f.records.placements, f.unstaged, f.placer.abandoned)
 	}
 }
 

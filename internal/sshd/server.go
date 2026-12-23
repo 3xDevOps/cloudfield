@@ -5,6 +5,7 @@ package sshd
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -184,6 +185,19 @@ type Config struct {
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
+	// HostFleet serves the fleet endpoints to a host on conn, one channel
+	// the host opened on its control connection, and returns once conn is
+	// closed. key is the host's own, which that connection proved. Nil
+	// refuses the channel with HostFleetOff, which says why this server
+	// makes no session on a joined machine.
+	HostFleet    func(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn)
+	HostFleetOff string
+	// MachineTakesNone is why host takes no new session though it is turned
+	// on: protocol.Host.TakesNone. Nil says nothing.
+	MachineTakesNone func(ctx context.Context, host domain.HostID) string
+	// MachineSettingsMissing names the settings this server started without
+	// that a session on a joined machine needs: protocol.MachinesOff.
+	MachineSettingsMissing []string
 	// WorkerAdmit admits the connection of a certified worker, which has
 	// no host record: p is the key the connection proved and what the
 	// worker claims. It returns this controller's team certificate once it
@@ -192,6 +206,10 @@ type Config struct {
 	// nothing of the team. Nil, the default, takes no such connection:
 	// the worker's user name is then any other name.
 	WorkerAdmit func(ctx context.Context, conn *HostConn, p workeradmission.Presented) (teamCertificate string, ended func(), err error)
+	// WorkersAreHosts says that every worker is a host joined to this
+	// server: the key of no such host, or of one removed or lost, signs in
+	// as no worker.
+	WorkersAreHosts bool
 	// WorkerStreams takes each tunnel stream an admitted certified worker
 	// opens from a VM: it accepts or rejects nc. Nil refuses them.
 	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
@@ -494,7 +512,7 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 	defer cancel()
 	if cm != nil {
 		if s.cfg.WorkerAdmit != nil && cm.User() == linkwire.UserWorker {
-			return s.authenticateWorker(key)
+			return s.authenticateWorker(ctx, key)
 		}
 		if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
 			return s.authenticateHost(ctx, cm, key, kind)

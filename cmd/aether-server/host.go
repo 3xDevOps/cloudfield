@@ -318,7 +318,7 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	if err = refuseFleetWorker(dataDir); err != nil {
 		return err
 	}
-	joined, err := hostlink.Join(ctx, dataDir, addr, code, bareVMs)
+	joined, err := hostlink.Join(ctx, dataDir, addr, code, "", bareVMs)
 	if err != nil {
 		return err
 	}

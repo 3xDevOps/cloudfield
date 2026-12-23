@@ -80,6 +80,13 @@ func (l *Lifecycle) unasked(ctx context.Context, run domain.RunID, p store.Worke
 	if reserved && r.Create.State != "" {
 		return fmt.Errorf("%w: end session %s generation %d: %s", ErrUnsettled, run, p.Generation, note)
 	}
+	if reserved {
+		// Closed first, so that none leaves after the worker discarded, and
+		// its room is free also where that worker cannot be reached.
+		if r, err = l.cfg.Placer.Abandon(ctx, string(run), p.Generation); err != nil {
+			return err
+		}
+	}
 	if reserved && r.Worker != "" {
 		if err = l.cfg.Unstage(ctx, run, r); err != nil {
 			return fmt.Errorf("%w: discard what was staged for session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)

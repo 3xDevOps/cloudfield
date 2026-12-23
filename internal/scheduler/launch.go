@@ -421,7 +421,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// Chosen once, here, and stored with the session's row: nothing later
 	// moves the session. A spare, and what runs in one or beside its
 	// parent, is this server's.
-	var machine domain.HostID
+	var machine, stored domain.HostID
 	createID := reservedID
 	if sp == nil && reserved == "" && opts.HelperHost == "" {
 		session := reservedID
@@ -435,6 +435,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		}
 		if machine != "" {
 			createID = session
+			// Until its row is stored with the machine, nothing else says
+			// that the session goes there.
+			defer func() {
+				if stored == "" {
+					s.cfg.Machines.Unpick(string(session))
+				}
+			}()
 		}
 	}
 	// A launch that may claim the member's spare captures its base first:
@@ -520,7 +527,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		defer s.launchRows.RUnlock()
 		createErr := s.createRun(ctx, run, createID, opts.Intent)
 		if createErr == nil {
-			pending = s.beginPending(run.ID)
+			stored, pending = run.ChosenMachine, s.beginPending(run.ID)
 		}
 		return createErr
 	}
@@ -529,6 +536,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if opts.Machine != "" {
 			return nil, machineRefusal("machine %s cannot run this session: it is a carried session", s.machineName(ctx, machine))
 		}
+		s.cfg.Machines.Unpick(string(createID))
 		room, roomErr := s.reserveLaunch(ctx, reservedID, opts.Retry, opts.Reclaim)
 		if roomErr != nil {
 			return nil, roomErr
@@ -637,6 +645,8 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		cancel()
 		if getErr == nil && r.Status == domain.RunQueued {
 			s.failProvisioning(run, actor.ID, err)
+		} else {
+			s.unpick(run)
 		}
 		return err
 	}
@@ -1515,6 +1525,7 @@ func (s *Scheduler) lockRunCaches(ctx context.Context, home, account domain.Memb
 // a consistent state.
 func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cause error) {
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
+	s.unpick(run)
 	s.mu.Lock()
 	entry := s.runs[run.ID]
 	s.dropHeldPlaceLocked(entry)

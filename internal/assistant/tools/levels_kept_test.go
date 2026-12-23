@@ -633,7 +633,7 @@ var outsidePaths = func() map[string][]string {
 			logins[].organization_id logins[].organization_name logins[].plan logins[].problem paid_by sign_in.login_id
 			sign_in.replaces`,
 		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
-			hosts[].report.vm_host_error hosts[].workspaces[]`,
+			hosts[].report.vm_host_error hosts[].takes_none hosts[].workspaces[]`,
 	}
 	paths := map[string][]string{}
 	for m, l := range out {
