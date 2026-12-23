@@ -5,6 +5,7 @@ package codexapp_test
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,6 +45,17 @@ func TestMain(m *testing.M) {
 // a message longer than the server's client reads.
 func fakeAppServer(args []string) int {
 	dir := os.Getenv("FAKE_DIR")
+	if err := readSaved(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if len(args) == 1 {
+		in := bufio.NewReader(os.Stdin)
+		_, _ = in.ReadString('\n')
+		fmt.Println(`{"id":1,"result":{}}`)
+		_, _ = io.Copy(io.Discard, in)
+		return 0
+	}
 	_ = os.WriteFile(filepath.Join(dir, "server-args"), []byte(strings.Join(args, "\n")), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "server-pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	if os.Getenv("FAKE_APP_SERVER_FAIL") != "" {
@@ -80,6 +93,27 @@ func fakeAppServer(args []string) int {
 	return 0
 }
 
+// readSaved is the start of a Codex with CODEX_SQLITE_HOME set: without a
+// state database it reads every saved conversation, a second each, and
+// keeps their number in a new one.
+func readSaved() error {
+	dir := os.Getenv("CODEX_SQLITE_HOME")
+	state := filepath.Join(dir, "state_5.sqlite")
+	if _, err := os.Stat(state); dir == "" || err == nil {
+		return nil
+	}
+	home := cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(os.Getenv("HOME"), ".codex"))
+	saved, err := filepath.Glob(filepath.Join(home, "sessions", "*.jsonl"))
+	if err != nil {
+		return err
+	}
+	time.Sleep(time.Duration(len(saved)) * time.Second)
+	if err := os.WriteFile(filepath.Join(dir, "logs_2.sqlite"), nil, 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(state, []byte(strconv.Itoa(len(saved))), 0o600)
+}
+
 type fakeCodex struct {
 	dir string
 	env []string
@@ -102,7 +136,7 @@ func newFakeCodex(t *testing.T, version string, env ...string) *fakeCodex {
 	script := `#!/bin/sh
 case "$1" in
 --version) echo "codex-cli ` + version + `" ;;
-app-server) CODEXAPP_TEST_ROLE=app-server exec "$FAKE_TEST_BINARY" "$@" ;;
+app-server) echo run >> "` + dir + `/app-servers"; CODEXAPP_TEST_ROLE=app-server exec "` + os.Args[0] + `" "$@" ;;
 *) printf '%s\n' "$@" > "$FAKE_DIR/tui-args"; while [ ! -e "$FAKE_DIR/stop" ]; do sleep 0.05; done ;;
 esac
 `
@@ -114,7 +148,7 @@ esac
 	}
 	return &fakeCodex{dir: dir, env: append(append(os.Environ(),
 		"PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"), "TMPDIR="+dir,
-		"FAKE_DIR="+dir, "FAKE_TEST_BINARY="+os.Args[0]), env...)}
+		"FAKE_DIR="+dir), env...)}
 }
 
 func (f *fakeCodex) launch(t *testing.T, args ...string) (*exec.Cmd, *bytes.Buffer) {
@@ -193,6 +227,67 @@ func TestLaunchAttachesTheTerminalToItsAppServer(t *testing.T) {
 			t.Fatal("the app-server outlived its terminal")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// saveConversations gives codex's home more saved conversations than its
+// app-server reads within the launch's wait, and a new database directory.
+func (f *fakeCodex) saveConversations(t *testing.T) (sqlite string) {
+	t.Helper()
+	sessions := filepath.Join(f.dir, ".codex", "sessions")
+	sqlite = filepath.Join(f.dir, ".codex", "vm-sqlite")
+	for _, d := range []string{sessions, sqlite} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 60 {
+		if err := os.WriteFile(filepath.Join(sessions, fmt.Sprintf("rollout-%d.jsonl", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.env = append(f.env, "HOME="+f.dir, "CODEX_SQLITE_HOME="+sqlite)
+	return sqlite
+}
+
+func TestLaunchDoesNotWaitForSavedConversations(t *testing.T) {
+	codex := newFakeCodex(t, "0.180.0")
+	sqlite := codex.saveConversations(t)
+	for _, want := range []string{"run\nrun\n", "run\nrun\nrun\n"} {
+		_ = os.Remove(filepath.Join(codex.dir, "stop"))
+		_ = os.Remove(filepath.Join(codex.dir, "tui-args"))
+		cmd, stderr := codex.launch(t, "--", "codex", "a task")
+		codex.read(t, "tui-args")
+		if err := os.WriteFile(filepath.Join(codex.dir, "stop"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Wait(); err != nil || stderr.Len() > 0 {
+			t.Fatalf("terminal exit: %v\n%s", err, stderr)
+		}
+		if got := codex.read(t, "app-servers"); got != want {
+			t.Fatalf("app-server starts = %q, want %q: only a new directory is prepared", got, want)
+		}
+	}
+	var names []string
+	entries, err := os.ReadDir(sqlite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"logs_2.sqlite", "state_5.sqlite"}; !slices.Equal(names, want) {
+		t.Fatalf("database directory holds %q, want %q", names, want)
+	}
+}
+
+func TestPrepareCommandStartsTheAdapterWhateverPrepareDoes(t *testing.T) {
+	for _, server := range []string{"/bin/true", "/bin/false", "/missing"} {
+		argv := codexapp.PrepareCommand(server, []string{"printf", "%s|", "codex-acp", "a b"})
+		out, err := exec.Command(argv[0], argv[1:]...).Output()
+		if err != nil || string(out) != "codex-acp|a b|" {
+			t.Errorf("%s: output %q (%v)", server, out, err)
+		}
 	}
 }
 

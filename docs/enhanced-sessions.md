@@ -1010,7 +1010,7 @@ Standard session whose agent reports its turns. The reason tells you how it ende
 | `turn ended: <stop reason>` | `needs-you` | Any other ACP stop reason, such as `max_tokens`, or `refusal` when the model provider refused the turn. A Codex turn that ran no tool also ends with `refusal` when its whole reply is exactly one of the provider's refusal messages Cloudfield knows; any other wording counts as an ordinary reply until it is added. Send a message to continue |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
 | `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
-| `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes |
+| `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes. `the agent did not answer initialize within <time>` means its program was still starting at the deadline |
 
 ### Background work
 

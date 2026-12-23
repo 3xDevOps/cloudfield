@@ -23,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -1629,7 +1630,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		} else {
 			d.forget(entry, exec)
 		}
-		return adapterError(fmt.Errorf("open the agent conversation: %w", err), stderr)
+		err = fmt.Errorf("open the agent conversation: %w", err)
+		if late, ok := errors.AsType[*acphost.NoAnswerError](err); ok && run.Harness == "codex" && late.Method == acp.AgentMethodInitialize {
+			err = fmt.Errorf("%w; %s", err, codexapp.ReadsSaved)
+		}
+		return adapterError(err, stderr)
 	}
 	if starting != nil {
 		d.s.startedPack(ctx, owned, starting, nil)

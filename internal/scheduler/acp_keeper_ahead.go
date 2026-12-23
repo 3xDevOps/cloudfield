@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/codexapp"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -57,7 +59,13 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if profile.ShellPrefixEnv != "" {
 		protect = []string{acpkeeper.CommandPrefixEnv + "=" + profile.ShellPrefixEnv}
 	}
-	return &agentCommand{run: run, profile: profile, adapter: adapter, command: profile.ACPCommand(adapter, cli, version), protect: protect, managed: managed}, nil
+	command := profile.ACPCommand(adapter, cli, version)
+	if run.Harness == "codex" && d.s.sessionVMs() {
+		// Inside ACPCommand's script, which picks the Codex to prepare for.
+		at := len(command) - len(adapter)
+		command = append(slices.Clone(command[:at]), codexapp.PrepareCommand(coordtransport.CloudfieldBinaryPath, adapter)...)
+	}
+	return &agentCommand{run: run, profile: profile, adapter: adapter, command: command, protect: protect, managed: managed}, nil
 }
 
 // keeperAhead is the keeper of a launch's agent, started beside the rest of

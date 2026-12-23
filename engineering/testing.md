@@ -885,6 +885,10 @@ a `usageLimitExceeded` error, and the run must end needing you with the reason
 `Usage limit reached on Ada's account; no other account is shared to fall back
 on`. The suite has no second Codex login, so it does not show the session
 moving to one.
+`TestIntegrationRealCodexStartsBesideSavedConversations`
+(`internal/server/realagents_codex_saved_integration_test.go`) starts the real
+Codex with an empty database directory beside 20 saved conversations: it must
+read none of them before it answers, and must still resume one.
 `TestIntegrationRealCodexEnhancedSession`
 (`internal/server/realagents_codex_integration_test.go`) reads what the real
 Enhanced Codex adapter offers without a model: its sign-in methods must be
