@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -691,5 +692,17 @@ func TestAStagedSessionListsItsAgentsStateDirectories(t *testing.T) {
 				t.Fatalf("create on machines that take no list = %v; want a refusal", err)
 			}
 		})
+	}
+}
+
+// The memory events of a VM on another machine are its machine's. Here
+// they read as a counter that is not there, which a watcher passes over.
+func TestAVMElsewhereHasNoMemoryEventsHere(t *testing.T) {
+	r := stagedRuntime(t, newStagerHosts())
+	if _, err := r.Create(t.Context(), stagedSessionSpec(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, own, err := r.MemoryEvents(t.Context(), idPrefix+"run-a"); !own || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("MemoryEvents = %v, %v; want the runtime's own answer that there is none", own, err)
 	}
 }

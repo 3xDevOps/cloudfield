@@ -306,3 +306,11 @@ func TestHostWireShapesTheLinkState(t *testing.T) {
 		t.Fatal("wire changed the link's own report")
 	}
 }
+
+func TestAHostShowsHowManySessionsItHolds(t *testing.T) {
+	t.Parallel()
+	v := hostView{sessions: map[domain.HostID]int{"host-a": 5}}
+	if a, b := v.wire(&domain.Host{ID: "host-a"}, HostLinkState{}), v.wire(&domain.Host{ID: "host-b"}, HostLinkState{}); a.Sessions != 5 || b.Sessions != 0 {
+		t.Fatalf("sessions = %d and %d; want 5 and 0", a.Sessions, b.Sessions)
+	}
+}
