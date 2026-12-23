@@ -166,23 +166,35 @@ func TestAManagedCommandNeverRunsWithoutItsSecrets(t *testing.T) {
 	}
 }
 
+// The VM that takes over is another one on any machine, the same included:
+// its generation tells it apart.
 func TestAManagedCommandIsNotControlledInTheVMThatReplacedItsOwn(t *testing.T) {
-	h := newHarness(t)
-	hosts := newFakeHosts("run-a")
-	r, id := bootedRemoteRun(t, h, hosts)
-	m, err := r.StartExecPipe(t.Context(), id, keeperSpec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hosts.move("machine-2", 4)
-	if _, err = m.Stop(t.Context(), time.Second); !errors.Is(err, errReplaced) || !errors.Is(err, runtime.ErrExecUnavailable) {
-		t.Errorf("stop after the VM was replaced = %v", err)
-	}
-	g := h.guest("run-a")
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if slices.Contains(g.actions, "stop") {
-		t.Error("the VM that took over was asked to stop the command")
+	for _, next := range []HostRun{
+		{Run: "run-a", Host: "machine-2", Generation: 4},
+		{Run: "run-a", Host: "machine-1", Generation: 5},
+	} {
+		t.Run(string(next.Host), func(t *testing.T) {
+			h := newHarness(t)
+			hosts := newFakeHosts("run-a")
+			r, id := bootedRemoteRun(t, h, hosts)
+			m, err := r.StartExecPipe(t.Context(), id, keeperSpec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hosts.move(next.Host, next.Generation)
+			if v, ok := r.remote.on("run-a"); !ok || v.host != next.Host || v.generation != next.Generation {
+				t.Fatalf("the session's VM is %+v, want the one on %s at generation %d", v, next.Host, next.Generation)
+			}
+			if _, err = m.Stop(t.Context(), time.Second); !errors.Is(err, errReplaced) || !errors.Is(err, runtime.ErrExecUnavailable) {
+				t.Errorf("stop after the VM was replaced = %v", err)
+			}
+			g := h.guest("run-a")
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if slices.Contains(g.actions, "stop") {
+				t.Error("the VM that took over was asked to stop the command")
+			}
+		})
 	}
 }
 
