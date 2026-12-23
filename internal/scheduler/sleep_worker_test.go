@@ -16,7 +16,7 @@ import (
 
 type residentVM struct {
 	scopedVMs
-	offline, pending, loseResume atomic.Bool
+	offline, pending, loseResume, loseReply atomic.Bool
 }
 
 func (*residentVM) WarmWakeOnly(runtime.ID) bool { return true }
@@ -43,7 +43,11 @@ func (r *residentVM) Unhalt(ctx context.Context, id runtime.ID) error {
 		return runtime.ErrHaltPending
 	}
 	r.pending.Store(false)
-	return r.haltRuntime.Unhalt(ctx, id)
+	err := r.haltRuntime.Unhalt(ctx, id)
+	if err == nil && r.loseReply.Swap(false) {
+		return runtime.ErrHaltPending
+	}
+	return err
 }
 
 func newResidentVM(t *testing.T, task string, paused *atomic.Bool) (*testEnv, *residentVM, runtime.ID) {
@@ -149,4 +153,52 @@ func TestWorkerSleepDuringTurn(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestWorkerSleepLostTakeUpResume(t *testing.T) {
+	t.Parallel()
+	e, vm, cid := newResidentVM(t, "say pong", nil)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	s := e.restartAfter(t, func() { vm.loseReply.Store(true) })
+	waitFor(t, "the worker to resume during take-up", func() bool { return !vm.loseReply.Load() })
+	s.mu.Lock()
+	entry := s.runs[run]
+	s.mu.Unlock()
+	if err := entry.lockLifecycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer entry.lifecycleMu.Unlock()
+	s.mu.Lock()
+	counted := entry.sleepingButRunningLocked()
+	s.mu.Unlock()
+	if !counted || vm.Halted(t.Context(), cid) {
+		t.Fatal("the running worker was omitted from the awake limit")
+	}
+}
+
+func TestWorkerSleepPendingTakeUpPause(t *testing.T) {
+	t.Parallel()
+	e, vm, cid := newResidentVM(t, "say pong", nil)
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	ready := make(chan struct{})
+	var s *Scheduler
+	s = e.restartAfter(t, func() {
+		vm.beforeHalt = func() error {
+			<-ready
+			agent := s.acp.session(run)
+			if agent == nil {
+				return errors.New("agent did not reconnect")
+			}
+			vm.pending.Store(true)
+			_, err := agent.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(acpmock.PromptWait)}, false, nil)
+			return err
+		}
+	})
+	close(ready)
+	waitFor(t, "the recovered turn to resume automatically", func() bool {
+		agent := s.acp.session(run)
+		return vm.unhalts.Load() >= 2 && s.Sleep(run).AsleepSince == nil && !vm.Halted(t.Context(), cid) && agent != nil && agent.State().TurnInFlight
+	})
 }

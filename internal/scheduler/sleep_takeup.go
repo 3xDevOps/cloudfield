@@ -52,7 +52,7 @@ func (s *Scheduler) takeUpHalted(ctx context.Context) {
 			defer cancel()
 			working, err := s.takeUpHaltedRun(timed, entry, vms)
 			if err != nil {
-				slog.Warn("scheduler: take up a halted session VM; its wake reattaches to it", "run", entry.runID, "error", err)
+				slog.Warn("scheduler: take up a halted session VM", "run", entry.runID, "error", err)
 			}
 			if working {
 				if err := s.WakeRun(context.WithValue(ctx, autoWake{}, true), entry.runID, ""); err != nil {
@@ -105,6 +105,13 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	cpu := s.markCPU(ctx, cid)
 	err = vms.Unhalt(ctx, cid)
 	if errors.Is(err, runtime.ErrHaltPending) {
+		// A resume may have landed just as the take-up timed out.
+		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
+		defer cancel()
+		halted := s.runHalted(check, entry.runID)
+		s.mu.Lock()
+		entry.asleepHalted = halted
+		s.mu.Unlock()
 		return false, err
 	}
 	runtime.Step(ctx, "resume")
@@ -125,11 +132,16 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	}
 	haltErr := vms.Halt(context.WithoutCancel(ctx), cid)
 	runtime.Step(ctx, "halt")
+	// An unanswered closing pause still has a live attachment. Keep
+	// it for the wake, just as when a turn races the original halt.
+	pending := err == nil && errors.Is(haltErr, runtime.ErrHaltPending)
+	halted := haltErr == nil || pending && s.runHalted(ctx, entry.runID)
 	err = errors.Join(err, haltErr)
 	s.mu.Lock()
-	entry.asleepHalted, entry.asleepHeld = haltErr == nil, err == nil
+	entry.asleepHalted, entry.asleepHeld = halted, err == nil || pending
+	since := entry.asleepSince
 	s.mu.Unlock()
-	if err != nil {
+	if err != nil && !pending {
 		// A wake that found the agent's session still open would stop the
 		// agent to open it anew.
 		letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
@@ -138,5 +150,10 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	}
 	s.startSupervision(entry)
 	runtime.LogSteps(ctx, "scheduler: take-up steps", append([]any{"run", entry.runID}, cpuAttrs(ctx, cpu)...)...)
-	return s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != "", nil
+	working = s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != ""
+	if pending && working {
+		s.goMove(func() { s.wakeRacingTurn(entry, since) })
+		return false, err
+	}
+	return working, err
 }
