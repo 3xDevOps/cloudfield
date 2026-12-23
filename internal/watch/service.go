@@ -65,6 +65,7 @@ type Store interface {
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error)
+	ListWorkspaceMirrors(ctx context.Context) ([]domain.WorkspaceMirror, error)
 	RunResumedSince(ctx context.Context, id domain.RunID, at time.Time) (bool, error)
 	RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error)
 	HoldWatch(ctx context.Context, id string) error

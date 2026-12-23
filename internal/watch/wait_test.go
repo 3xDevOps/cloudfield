@@ -35,9 +35,22 @@ type fakeInbox struct {
 	calls []notifyCall
 	kept  map[string]notifyCall
 	fail  atomic.Bool
+	// claimed runs between the claim of a wait's delivery and its write.
+	claimed atomic.Pointer[func()]
 }
 
 func (f *fakeInbox) NotifyRun(ctx context.Context, from, to, source domain.RunID, body, corr, key string) (bool, error) {
+	return f.notify(ctx, from, to, source, body, corr, key, nil)
+}
+
+func (f *fakeInbox) NotifyWait(ctx context.Context, claim *store.RunWait, source domain.RunID, body, corr, key string) (bool, error) {
+	if hook := f.claimed.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	return f.notify(ctx, claim.OwnerRunID, claim.OwnerRunID, source, body, corr, key, claim)
+}
+
+func (f *fakeInbox) notify(ctx context.Context, from, to, source domain.RunID, body, corr, key string, claim *store.RunWait) (bool, error) {
 	if f.fail.Load() {
 		return false, errors.New("inbox unavailable")
 	}
@@ -54,7 +67,7 @@ func (f *fakeInbox) NotifyRun(ctx context.Context, from, to, source domain.RunID
 	f.calls = append(f.calls, c)
 	created, err := f.db.AppendRunMessageCreated(ctx, &store.RunMessage{
 		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, SourceRun: source, Kind: store.RunMessageKindMessage,
-		Body: body, CorrelationID: corr, IdempotencyKey: key,
+		Body: body, CorrelationID: corr, IdempotencyKey: key, Claim: claim,
 	}, protocol.CoordMaxUnread)
 	if err != nil {
 		return false, err

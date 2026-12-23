@@ -601,8 +601,13 @@ straight into a Standard session's terminal does not reach the server and
 starts nothing over.
 
 A handover ends the session's pending conditions in the same commit that
-changes its owner, with wakes not yet delivered, and writes one message to
-its inbox that names them, so the agent can set them again.
+changes its owner, with wakes not yet written to its inbox, and writes one
+message there so the agent can set them again. The message names each
+`time:` and `terminal:` condition, and those on a repository or session of
+the session's own workspaces; it only counts the others, which the new owner
+may not see. A wake written before the handover stays in the inbox, as the
+conversation it belongs to does. A condition set after the handover is
+checked against what the new owner may see.
 
 Deleting the session deletes its waits. The
 receipt and the conditions commit in one transaction, and accepting the

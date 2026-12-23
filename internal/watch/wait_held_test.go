@@ -1,12 +1,14 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -270,5 +272,134 @@ func TestAWaitSetAfterAHandoverIsCheckedAsTheNewOwner(t *testing.T) {
 		if err = h.register(owner, "again-"+until, until); err == nil || !strings.HasSuffix(err.Error(), "no such run") {
 			t.Fatalf("%s as the new owner = %v, want it refused as missing", until, err)
 		}
+	}
+}
+
+// handOver gives run to bob in one of the two transfers.
+func (h *waitHarness) handOver(run *domain.Run) {
+	h.t.Helper()
+	if err := h.db.TransferRun(h.ctx, run.ID, h.bob.ID); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// A handover that lands after a wake was claimed and before it was written
+// wins: the wake, which quotes what the earlier owner could read, is not.
+func TestAHandoverStopsAWakeAlreadyClaimed(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
+	h.mustReport(owner, finished(a.ID))
+	handed := func() { h.handOver(owner) }
+	h.inbox.claimed.Store(&handed)
+	h.status(a, domain.RunCompleted, "", "a secret")
+	h.eventually("the mail", func() bool { return len(h.inbox.messages(owner.ID)) > 0 })
+	h.settle()
+	mail := h.inbox.messages(owner.ID)
+	if len(mail) != 1 || !strings.Contains(mail[0].body, "handed to another member") || strings.Contains(mail[0].body, "secret") {
+		t.Fatalf("mail = %+v, want only the handover's", mail)
+	}
+}
+
+// A wake already written is part of the conversation that is handed over: it
+// stays, and the handover does not name its wait again.
+func TestAHandoverLeavesAWakeAlreadyWritten(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
+	h.mustReport(owner, finished(a.ID))
+	h.status(a, domain.RunCompleted, "", "")
+	h.awaitWake(owner.ID)
+	h.eventually("the wake settled", func() bool { return h.only(owner.ID).DeliveredAt != "" })
+	h.handOver(owner)
+	h.clock.advance(maxBackoff)
+	h.settle()
+	if mail := h.inbox.messages(owner.ID); len(mail) != 1 || strings.Contains(mail[0].body, "handed to another member") {
+		t.Fatalf("mail = %+v, want the wake alone", mail)
+	}
+}
+
+// openPR answers that every pull request is open.
+type openPR struct{ mergedPR }
+
+func (p openPR) Snapshot(ctx context.Context, member domain.MemberID, repo string, number int, ci, fresh bool) (github.Snapshot, error) {
+	snap, err := p.mergedPR.Snapshot(ctx, member, repo, number, ci, fresh)
+	snap.State, snap.MergedAt = "open", nil
+	return snap, err
+}
+
+// Every kind of condition ends, and the mail names only what everyone who
+// reads the session may read about, with nothing a read found.
+func TestAHandoverMailNamesOnlyWhatItsReadersMaySee(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	h.pr = openPR{}
+	h.restart()
+	secret := &domain.Workspace{Name: "secret", BaseBranch: domain.DefaultBaseBranch, Origin: "https://github.com/acme/secret.git"}
+	if err := h.db.CreateWorkspace(h.ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	mine := &domain.Workspace{Name: "mine", BaseBranch: domain.DefaultBaseBranch, Origin: "https://github.com/Acme/App.git"}
+	if err := h.db.CreateWorkspace(h.ctx, mine); err != nil {
+		t.Fatal(err)
+	}
+	for _, ws := range []domain.WorkspaceID{secret.ID, mine.ID} {
+		if err := h.db.GrantWorkspace(h.ctx, ws, h.ada.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(extras ...domain.RunRepo) *domain.Run {
+		r := &domain.Run{WorkspaceID: mine.ID, MemberID: h.ada.ID, Task: "Ship", Harness: "claude", Mode: domain.LaunchACP, ACP: true,
+			Status: domain.RunRunning, Extras: extras}
+		if err := h.db.CreateRun(h.ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	target := run(domain.RunRepo{WorkspaceID: secret.ID, Name: "lib", Path: "/repos/lib", Branch: "cloudfield/e"})
+	for name, tc := range map[string]struct {
+		until []string
+		more  string
+	}{
+		"hidden": {[]string{"pr:acme/secret#5:merged", finished(target.ID), "time:5h"}, "- 2 more, about a repository or session outside"},
+		"shown":  {[]string{"pr:acme/app#7:merged", "terminal:build:exited", "time:5h"}, ""},
+	} {
+		owner := run()
+		h.terms.set(owner.ID, "build", "b1", runningProcess)
+		h.mustReport(owner, tc.until...)
+		h.handOver(owner)
+		for _, w := range h.waits(owner.ID) {
+			if w.State != protocol.WaitCancelled {
+				t.Fatalf("%s: wait = %+v, want it ended", name, w)
+			}
+		}
+		h.eventually("the mail", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
+		body := h.inbox.messages(owner.ID)[0].body
+		if tc.more == "" {
+			for _, spec := range tc.until {
+				if !strings.Contains(body, "- "+spec+"\n") {
+					t.Fatalf("%s: mail =\n%s\nwant it to name %s", name, body, spec)
+				}
+			}
+			continue
+		}
+		if !strings.Contains(body, tc.more) || !strings.Contains(body, "- time:5h\n") || strings.Contains(body, "acme/secret") || strings.Contains(body, string(target.ID)) {
+			t.Fatalf("%s: mail =\n%s", name, body)
+		}
+	}
+}
+
+// A report that read its session just before the handover registers nothing
+// for the earlier owner.
+func TestAReportOfTheEarlierOwnerRegistersNothing(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner := h.run(h.ada, "Integrate")
+	h.handOver(owner)
+	if err := h.register(owner, "late", "time:20m"); err == nil || !strings.Contains(err.Error(), "handed to another member while it reported") {
+		t.Fatalf("a report as the earlier owner = %v, want it refused", err)
+	}
+	if _, err := h.db.GetCoordStateReport(h.ctx, owner.ID, "late"); err == nil {
+		t.Fatal("the refused report kept its key")
 	}
 }
