@@ -122,6 +122,10 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	waits := entry != nil && entry.acp && entry.launchMode == domain.LaunchACP && entry.conversationErr != ""
 	refused := entry != nil && anew && entry.refusedStop()
 	replaces := refused && !waits
+	before := ""
+	if entry != nil {
+		before = entry.agentSessionID
+	}
 	var refusal error
 	if entry != nil {
 		refusal = entry.noSandboxRefusal()
@@ -179,10 +183,14 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	// This call's wake started the agent on the recorded conversation from
 	// the sandbox's disk, as Resume's does: that was the retry.
 	booted := !anew && entry.agentStartedAt.After(began)
+	// The wake's agent restores no conversation and started a new one.
+	renewed := asleep && replaces && entry.agentSessionID != before
 	s.mu.Unlock()
 	switch {
 	case refusal != nil:
 		return false, refusal
+	case renewed:
+		return false, nil
 	case standard && booted:
 		runs, syncErr := s.syncTerminal(ctx, entry)
 		switch {

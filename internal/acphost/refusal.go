@@ -1,6 +1,7 @@
 package acphost
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -63,10 +64,13 @@ type SentPrompt struct {
 	Refused   bool
 }
 
-// SentPrompts are the prompts the log records, oldest first.
+// SentPrompts are the prompts the log records, oldest first. A steered
+// message can be recorded after the end of the turn it joined.
 func SentPrompts(log *Log) ([]SentPrompt, error) {
 	var prompts []SentPrompt
-	turn := 0
+	var turns []int64
+	first := 0
+	refused := map[int64]bool{}
 	for after := int64(0); ; {
 		items, err := log.ReadAfter(after, 512)
 		if err != nil {
@@ -78,14 +82,20 @@ func SentPrompts(log *Log) ([]SentPrompt, error) {
 		for _, it := range items {
 			switch {
 			case it.Kind == KindTurnStart:
-				turn = len(prompts)
+				// A log opened again can number its turns from 1 again.
+				first = len(prompts)
+				delete(refused, it.Turn)
 			case it.Kind == KindMessage && it.Message.Role == "user" && it.Message.ParentID == "":
-				prompts = append(prompts, SentPrompt{Tag: it.Message.PromptTag, Text: it.Message.Text, Truncated: it.Truncated})
+				turn := cmp.Or(it.Message.PromptTurn, it.Turn)
+				turns = append(turns, turn)
+				prompts = append(prompts, SentPrompt{Tag: it.Message.PromptTag, Text: it.Message.Text, Truncated: it.Truncated, Refused: refused[turn]})
 			case it.Kind == KindTurnEnd:
-				for i := turn; i < len(prompts); i++ {
-					prompts[i].Refused = acp.StopReason(it.StopReason) == acp.StopReasonRefusal
+				refused[it.Turn] = acp.StopReason(it.StopReason) == acp.StopReasonRefusal
+				for i := first; i < len(prompts); i++ {
+					if turns[i] == it.Turn {
+						prompts[i].Refused = refused[it.Turn]
+					}
 				}
-				turn = len(prompts)
 			}
 		}
 		after = items[len(items)-1].Seq

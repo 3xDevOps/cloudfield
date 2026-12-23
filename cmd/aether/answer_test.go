@@ -119,8 +119,9 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 	waiting := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r4", Reason: "which database?"}
 	stalled := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r5", Stalled: "owed-wake", Since: "2026-11-26T10:00:00Z",
 		Reason: "Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue"}
+	refused := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r6", Reason: "The model provider refused 3 turns in a row"}
 	var lines []string
-	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting, stalled} {
+	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting, stalled, refused} {
 		lines = append(lines, needLines(it, dated)...)
 	}
 	want := "r1 permission req-1: Run rm -rf build\n" +
@@ -132,7 +133,10 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 		named("  cloudfield message r4 \"<reply>\"\n") +
 		"r5 needs-input: Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue\n" +
 		"  since 2026-11-26T10:00:00Z\n" +
-		named("  cloudfield message r5 \"<reply>\"")
+		named("  cloudfield message r5 \"<reply>\"\n") +
+		"r6 needs-input: The model provider refused 3 turns in a row\n" +
+		named("  cloudfield session conversation r6 new    # starts another in its place\n") +
+		named("  cloudfield session set r6 --model <model>")
 	if got := strings.Join(lines, "\n"); got != want {
 		t.Fatalf("need lines = %q\nwant %q", got, want)
 	}

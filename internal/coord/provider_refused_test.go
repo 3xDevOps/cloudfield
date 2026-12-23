@@ -3,6 +3,7 @@ package coord
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,6 +95,12 @@ func TestMailToASessionItsProviderRefuses(t *testing.T) {
 	reply, rpcErr := h.svc.Reply(ctx, a, protocol.CoordReplyParams{QuestionID: asked.QuestionID, Body: "8080", IdempotencyKey: "reply-1"})
 	if rpcErr != nil || reply.RecipientStatus != want {
 		t.Fatalf("reply receipt %q, %v, want %q", reply.RecipientStatus, rpcErr, want)
+	}
+	h.svc.cfg.Children = parentOf{child: b, parent: c}
+	h.svc.cfg.Controlled = func(run domain.RunID) bool { return run == b }
+	want = "held" + strings.TrimPrefix(want, "needs-attention")
+	if sent, rpcErr = h.svc.Send(ctx, c, sendParams(b, "third")); rpcErr != nil || sent.RecipientStatus != want {
+		t.Fatalf("send receipt while a member is in control %q, %v, want %q", sent.RecipientStatus, rpcErr, want)
 	}
 	if n := waker.count(); n != 1 {
 		t.Fatalf("%d wakes, want only the one before the refusals", n)

@@ -62,7 +62,8 @@ func refuseTurns(t *testing.T, e *testEnv, rt *acpRuntime, run domain.RunID) {
 // reminders start no turn, and what a person types still does.
 func TestRefusedTurnsStopMailWakes(t *testing.T) {
 	t.Parallel()
-	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	// The poll would read the mail set below first.
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) { cfg.PollInterval = time.Hour })
 	refuses := new(atomic.Bool)
 	rt.fixture.ProviderRefuses = refuses
 	coord, _ := withCoordination(t, e)
@@ -100,14 +101,33 @@ func TestRefusedTurnsStopMailWakes(t *testing.T) {
 	if e.sched.Wakeable(run) || e.sched.MailWakes(run) {
 		t.Fatal("the refused session says mail wakes it")
 	}
-	e.sched.mu.Lock()
-	e.sched.runs[run].parkedSince = time.Now().Add(-time.Hour)
-	e.sched.mu.Unlock()
 	owed := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: run, ToRun: run, Body: "hello", IdempotencyKey: "m", CreatedAt: time.Now().Add(-time.Hour)}
 	if err := e.db.AppendRunMessage(t.Context(), owed, 10); err != nil {
 		t.Fatal(err)
 	}
+	// A resumed session shows no reason until its agent is back, an activity
+	// a stall replaces.
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	turn := entry.turnStartedAt
+	err := e.sched.transitionOutcomeLocked(t.Context(), run, entry.workspaceID, entry.status, domain.RunNeedsAttention, "", "", causeStarted)
+	entry.turnStartedAt, entry.parkedSince = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
+	shows := owedWakeShows(entry.activity)
+	e.sched.mu.Unlock()
+	if err != nil || !shows {
+		t.Fatalf("the session with no reason: %v, an activity a stall replaces %t", err, shows)
+	}
 	e.sched.readOwedWakes(t.Context())
+	if row, getErr := e.db.GetRun(t.Context(), run); getErr != nil || row.Reason != "" {
+		t.Fatalf("the refused session's mail made it %q, %v, want no stall", row.Reason, getErr)
+	}
+	e.sched.mu.Lock()
+	entry.turnStartedAt = turn
+	err = e.sched.endServerReasonLocked(t.Context(), entry)
+	e.sched.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	waitRefusalReason(t, e, e.sched, run, "The model provider refused 4 turns in a row")
 	if now := len(rt.all()[0].wire.prompts(t)); now != prompts {
 		t.Fatalf("the agent got %d prompts after the refusals", now-prompts)
@@ -179,6 +199,19 @@ func TestARefusedSessionKeepsItsReason(t *testing.T) {
 // and offers its mail again.
 func TestWhatEndsTheRefusedTurns(t *testing.T) {
 	t.Parallel()
+	// offered counts the wakes offered once no refusal stops them.
+	offered := func(e *testEnv, coord *fakeCoordinator) {
+		coord.mu.Lock()
+		defer coord.mu.Unlock()
+		coord.idleWakes = nil
+		coord.onWake = func(run domain.RunID) {
+			if turns, _ := e.sched.ProviderRefused(run); turns != 0 {
+				coord.mu.Lock()
+				defer coord.mu.Unlock()
+				coord.idleWakes = nil
+			}
+		}
+	}
 	ended := func(t *testing.T, e *testEnv, coord *fakeCoordinator, run domain.RunID) {
 		t.Helper()
 		waitFor(t, "the refusals over", func() bool {
@@ -199,6 +232,7 @@ func TestWhatEndsTheRefusedTurns(t *testing.T) {
 		coord, _ := withCoordination(t, e)
 		run, _ := e.launchTalked(t)
 		refuseTurns(t, e, rt, run)
+		offered(e, coord)
 		say(t, e, e.sched, run, "say pong")
 		ended(t, e, coord, run)
 	})
@@ -220,6 +254,7 @@ func TestWhatEndsTheRefusedTurns(t *testing.T) {
 		if turns, _ := e.sched.ProviderRefused(run.ID); turns != 3 {
 			t.Fatalf("the model it had left %d refused turns, want 3", turns)
 		}
+		offered(e, coord)
 		if _, _, err = e.sched.ACPSetModelEffort(t.Context(), run, e.member.ID, "Opus", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -243,22 +278,34 @@ func TestWhatEndsTheRefusedTurns(t *testing.T) {
 			return e.sched.runs[run].refusedTurns == 0 && e.coord.owedAgain == 1
 		})
 	})
-	t.Run("another login", func(t *testing.T) {
-		t.Parallel()
-		e, rt, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { enhancedClaude(cfg); server(cfg) })
-		rt.fixture.ProviderRefuses = new(atomic.Bool)
-		coord, _ := withCoordination(t, e.testEnv)
-		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP)
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-		refuseTurns(t, e.testEnv, rt, run.ID)
-		if err = e.sched.SwitchSubscription(t.Context(), run.ID, e.member.ID, second, admitNow); err != nil {
-			t.Fatal(err)
-		}
-		ended(t, e.testEnv, coord, run.ID)
-	})
+	for name, lost := range map[string]bool{"another login": false, "another login, its conversation restored by a retry": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, rt, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { enhancedClaude(cfg); server(cfg) })
+			rt.fixture.ProviderRefuses, rt.fixture.LoseSessions = new(atomic.Bool), new(atomic.Bool)
+			coord, _ := withCoordination(t, e.testEnv)
+			run := e.launchClaudeACP(t, "say pong").ID
+			waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
+			refuseTurns(t, e.testEnv, rt, run)
+			conversation := e.sched.acp.session(run).SessionID()
+			offered(e.testEnv, coord)
+			rt.fixture.LoseSessions.Store(lost)
+			err := e.sched.SwitchSubscription(t.Context(), run, e.member.ID, second, admitNow)
+			if (err != nil) != lost {
+				t.Fatalf("the switch: %v, want it to fail %t", err, lost)
+			}
+			if lost {
+				rt.fixture.LoseSessions.Store(false)
+				if restored, openErr := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); openErr != nil || !restored {
+					t.Fatalf("the retry on the new login: restored %t, %v", restored, openErr)
+				}
+			}
+			ended(t, e.testEnv, coord, run)
+			if row, err := e.db.GetRun(t.Context(), run); err != nil || row.HarnessSessionID != conversation || row.Account() != second {
+				t.Fatalf("the session is on %s with %q, %v, want %s with %s", row.Account(), row.HarnessSessionID, err, second, conversation)
+			}
+		})
+	}
 	for name, asleep := range map[string]bool{"a new conversation": false, "a new conversation while asleep": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -301,6 +348,7 @@ func TestWhatEndsTheRefusedTurns(t *testing.T) {
 			if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, false); err == nil {
 				t.Fatal("a retry replaced the open conversation")
 			}
+			offered(e, coord)
 			rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"second"}`)
 			anew := startedAnew(rt)
 			if restored, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil || restored {
@@ -464,5 +512,148 @@ func TestRefusalsBelowTheStopOfferTheirMailAgain(t *testing.T) {
 	waitFor(t, "the accepted turn to say an answer reaches it", func() bool { return e.sched.MailWakes(run) })
 	if e.sched.Wakeable(run) {
 		t.Fatal("mail wakes the session during its turn")
+	}
+}
+
+// Refusals show between prompt turns while background tasks run on.
+func TestRefusedTurnsShowWhileBackgroundTasksRun(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	withCoordination(t, e)
+	run := e.launchClaudeACP(t, acpmock.PromptHold).ID
+	waitItems(t, e.sched, run, "the task's turn", turnEnded("end_turn", 1))
+	rt.fixture.ProviderRefuses.Store(true)
+	for i := range refusedTurnsStop {
+		say(t, e, e.sched, run, "refused")
+		waitItems(t, e.sched, run, "the refused turn", turnEnded("refusal", i+1))
+	}
+	waitRefusalReason(t, e, e.sched, run, "The model provider refused 3 turns in a row")
+	if !e.sched.acp.session(run).State().Background {
+		t.Fatalf("the background task ended: %+v", e.sched.acp.session(run).State())
+	}
+	rt.fixture.ProviderRefuses.Store(false)
+	say(t, e, e.sched, run, acpmock.PromptWait)
+	waitFor(t, "the turn in flight shown", func() bool {
+		row, err := e.db.GetRun(t.Context(), run)
+		return err == nil && row.Activity == domain.ActivityWorking && !strings.HasPrefix(row.Reason, domain.ProviderRefusedReasonPrefix)
+	})
+}
+
+// A sleeping session whose wake starts a new conversation by itself, as its
+// agent restores none, has the one that was asked for.
+func TestANewConversationTheWakeStartedIsTheOneAskedFor(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, func(cfg *Config) { cfg.RunSleepAfter, cfg.sleepAnyAgent = 10*time.Millisecond, true })
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	run, _ := e.launchTalked(t)
+	refuseTurns(t, e, rt, run)
+	e.sleepRun(t, run)
+	forgetConversations(rt)
+	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"second"}`)
+	if restored, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil || restored {
+		t.Fatalf("a new conversation: restored %t, %v", restored, err)
+	}
+	row, err := e.db.GetRun(t.Context(), run)
+	if turns, _ := e.sched.ProviderRefused(run); err != nil || row.HarnessSessionID != "second" || turns != 0 || startedAnew(rt) != 2 {
+		t.Fatalf("the session records %q, %v, with %d refused turns and %d conversations started, want second, 0 and 2", row.HarnessSessionID, err, turns, startedAnew(rt))
+	}
+}
+
+// forgettingStore calls forgets as a session's recorded conversation is
+// cleared.
+type forgettingStore struct {
+	store.Store
+	forgets func()
+}
+
+func (s *forgettingStore) SetRunAgentSession(ctx context.Context, run domain.RunID, session string) error {
+	if session == "" && s.forgets != nil {
+		s.forgets()
+	}
+	return s.Store.SetRunAgentSession(ctx, run, session)
+}
+
+// A prompt typed while a new conversation takes the place of the open one
+// reaches the new one.
+func TestAPromptTypedAsANewConversationStartsReachesIt(t *testing.T) {
+	t.Parallel()
+	st := &forgettingStore{}
+	e, rt := newACPEnv(t, func(cfg *Config) { st.Store, cfg.Store = cfg.Store, st })
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	run, _ := e.launchTalked(t)
+	refuseTurns(t, e, rt, run)
+	old := rt.all()[0]
+	before := len(old.wire.prompts(t))
+	var typed error
+	st.forgets = func() {
+		_, typed = e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "typed meanwhile"}, false, nil)
+	}
+	if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err != nil || typed != nil {
+		t.Fatalf("the new conversation: %v; the prompt: %v", err, typed)
+	}
+	agent := rt.all()[len(rt.all())-1]
+	waitFor(t, "the prompt at the new agent", func() bool { return len(agent.wire.prompts(t)) == 1 })
+	if sent := textOf(agent.wire.prompts(t)[0]); sent[0] != "typed meanwhile" || len(old.wire.prompts(t)) != before {
+		t.Fatalf("the new agent got %q and the old one %d more prompts, want what was typed and none", sent, len(old.wire.prompts(t))-before)
+	}
+
+	// A turn that began first is not cut off.
+	refuseAgain := e.sched.acp.session(run)
+	waitItems(t, e.sched, run, "the typed prompt's turn", turnEnded("end_turn", 2))
+	say(t, e, e.sched, run, acpmock.PromptWait)
+	if refuseAgain.CloseIdle() {
+		t.Fatal("a session with a turn in flight closed as idle")
+	}
+}
+
+// A receipt asks every session for its refusals, so the answer waits for no
+// write made under the scheduler's lock.
+func TestProviderRefusedTakesNoSchedulerLock(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run, _ := e.launchTalked(t)
+	e.sched.mu.Lock()
+	defer e.sched.mu.Unlock()
+	answered := make(chan struct{})
+	go func() {
+		e.sched.ProviderRefused(run)
+		close(answered)
+	}()
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ProviderRefused waited for the scheduler's lock")
+	}
+}
+
+// A turn that leaves the session refused forwards no last message to its
+// parent, which has a notice of its own; one below the stop does.
+func TestARefusedChildForwardsNoProvisionalReport(t *testing.T) {
+	shortProvisionalGrace(t)
+	e, rt := newACPEnv(t)
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	coord, _ := withCoordination(t, e)
+	parent := e.launchACP(t, "")
+	child := launchChildRun(t, e, parent, "fake", domain.LaunchACP).ID
+	waitItems(t, e.sched, child, "the task's turn", turnEnded("end_turn", 1))
+	e.waitStoreStatus(t, child, domain.RunNeedsAttention)
+	forwarded := func(n int) {
+		t.Helper()
+		waitFor(t, "the last message at the parent", func() bool { return len(coord.provisionalReports()) == n })
+	}
+	forwarded(1)
+	rt.fixture.ProviderRefuses.Store(true)
+	for i := range refusedTurnsStop {
+		say(t, e, e.sched, child, "refused")
+		waitItems(t, e.sched, child, "the refused turn", turnEnded("refusal", i+1))
+		if i+1 < refusedTurnsStop {
+			forwarded(i + 2)
+		}
+	}
+	waitRefusalReason(t, e, e.sched, child, "The model provider refused 3 turns in a row")
+	time.Sleep(provisionalGrace * 3 / 2)
+	if calls := coord.provisionalReports(); len(calls) != refusedTurnsStop {
+		t.Fatalf("%d last messages forwarded, want none for the turn that stopped the wakes: %+v", len(calls), calls)
 	}
 }

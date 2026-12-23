@@ -430,7 +430,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		s.clearedLocked()
 		s.steeredReset = true
 	}
-	starting := s.starting
+	starting, joined := s.starting, s.turn
 	s.mu.Unlock()
 
 	done := func() {}
@@ -461,7 +461,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		if starting != nil && s.starting == starting {
 			s.acceptedLocked()
 		}
-		s.userMessageLocked(blocks, tag)
+		s.userMessageLocked(blocks, tag, joined)
 		if now != nil {
 			s.callback(func() { now(nil) })
 		}
@@ -469,7 +469,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		return Receipt{Outcome: OutcomeInjected}, nil
 	case "startedNewTurn":
 		// The agent has the input; re-sending it would deliver it twice.
-		s.userMessageLocked(blocks, tag)
+		s.userMessageLocked(blocks, tag, s.turn)
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{
 			Severity:    "warning",
 			Title:       "Steered message stopped",
@@ -629,7 +629,7 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 		s.relogTasksLocked()
 	}
 	if s.historyErr == nil {
-		s.userMessageLocked(blocks, tag)
+		s.userMessageLocked(blocks, tag, s.turn)
 	}
 	if s.historyErr != nil {
 		sent()
@@ -709,7 +709,10 @@ func (s *Session) acceptedLocked() {
 	}
 }
 
-func (s *Session) userMessageLocked(blocks []acp.ContentBlock, tag string) {
+func (s *Session) userMessageLocked(blocks []acp.ContentBlock, tag string, turn int64) {
+	if turn == s.turn {
+		turn = 0
+	}
 	s.proj.closeText()
 	var text, sent strings.Builder
 	var attachments []Content
@@ -730,7 +733,7 @@ func (s *Session) userMessageLocked(blocks []acp.ContentBlock, tag string) {
 	s.message = UserMessage{Turn: s.turn, MessageID: rand.Text(), Text: text.String(), Context: forAgent}
 	body, cut := cutTail(text.String(), maxTextSegment)
 	s.emitLocked(Item{Kind: KindMessage, Truncated: cut, Message: &Message{
-		Role: "user", MessageID: s.message.MessageID, Text: body, Attachments: attachments, Complete: true, PromptTag: tag,
+		Role: "user", MessageID: s.message.MessageID, Text: body, Attachments: attachments, Complete: true, PromptTag: tag, PromptTurn: turn,
 	}})
 }
 

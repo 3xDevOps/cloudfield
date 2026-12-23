@@ -1495,7 +1495,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if sc.HelperHost != "" {
 		helper = &helperSandbox{host: sc.HelperHost, links: sc.HelperLinks}
 	}
-	return &supervised{
+	entry := &supervised{
 		runID:  r.ID,
 		helper: helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
@@ -1617,4 +1617,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		revivedAt:     sc.RevivedAt,
 		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
+	s.noteRefusals(entry)
+	return entry
 }
