@@ -80,6 +80,14 @@ type StateDirStager interface {
 	StateDirs() bool
 }
 
+// EnvironmentStager is a SessionStager whose machines hold copies of saved
+// environments, which no registry has.
+type EnvironmentStager interface {
+	// Environment is the SHA-256 machines name image's disk by, and empty
+	// for an image that is no saved environment.
+	Environment(image string) (string, error)
+}
+
 // SessionSleeper pauses a worker session and keeps its state disk before
 // acknowledging the pause. The sequence identifies that exact saved pause.
 // After a restart, or if sleep failed, WakeSession gets zero and checks
@@ -215,6 +223,11 @@ func (r *Runtime) onHost(id runtime.ID) (*remoteVM, bool) {
 
 // errNotHere is a call that does not reach a VM on another machine yet.
 var errNotHere = errors.New("this server does not reach a VM on another machine for that yet")
+
+// ErrGivenUp is the create of a generation that Hosts gave up before it
+// left, since it was reserved for another VM than the one now asked for. The
+// session's record names the generation to make in its place.
+var ErrGivenUp = errors.New("the generation was reserved for another VM, and is given up")
 
 // errRefused is a host's definitive refusal of a call (a clean StatusRefused,
 // not the never-received variant). A create it refuses made no VM.
@@ -386,9 +399,16 @@ func (m *remote) helperOf(v *remoteVM) (helper, error) {
 }
 
 // attach is Main's output of v's VM, from its start for the first attach
-// after a boot this server asked for.
+// after a boot this server asked for. Main may have exited by that one: its
+// machine records that by itself, and the output is still there.
 func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, error) {
-	if _, err := m.running(ctx, v, "attach to"); err != nil {
+	m.mu.Lock()
+	reachable := m.running
+	if v.fresh {
+		reachable = m.up
+	}
+	m.mu.Unlock()
+	if _, err := reachable(ctx, v, "attach to"); err != nil {
 		return nil, err
 	}
 	h, err := m.helperOf(v)
@@ -739,6 +759,11 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	var uid, gid uint32
 	if _, err = fmt.Sscanf(spec.User, "%d:%d", &uid, &gid); err != nil || spec.User != fmt.Sprintf("%d:%d", uid, gid) {
 		return refuse("a user that is not a numeric uid:gid")
+	}
+	if e, ok := stager.(EnvironmentStager); ok {
+		if hs.ImageDigest, err = e.Environment(spec.Image); err != nil {
+			return nil, nil, nil, fmt.Errorf("vm runtime: %w", err)
+		}
 	}
 	lister, listed := stager.(StateDirStager)
 	listed = listed && lister.StateDirs()

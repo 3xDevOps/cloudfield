@@ -97,6 +97,9 @@ func (s *Server) hostWire(ctx context.Context, v hostView, h *domain.Host) proto
 	if s.cfg.MachineTakesNone != nil {
 		out.TakesNone = s.cfg.MachineTakesNone(ctx, h.ID)
 	}
+	if s.cfg.MachineEnvironments != nil {
+		out.EnvironmentsCopied, out.Environments = s.cfg.MachineEnvironments(h.ID)
+	}
 	return out
 }
 

@@ -40,6 +40,9 @@ type WorkerSessions struct {
 	Service     fleetlink.Endpoint
 	Path        string
 	Certificate tls.Certificate
+	// Environment is the SHA-256 the machines name the disk of the saved
+	// environment image by, and empty for any other image; nil has none.
+	Environment func(image string) (string, error)
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string

@@ -192,9 +192,16 @@ type Config struct {
 	// makes no session on a joined machine.
 	HostFleet    func(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn)
 	HostFleetOff string
+	// HostCopy serves large downloads to a host on conn, one channel of a
+	// connection that carries nothing else, as HostFleet serves the fleet
+	// endpoints. Nil refuses the channel.
+	HostCopy func(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn)
 	// MachineTakesNone is why host takes no new session though it is turned
 	// on: protocol.Host.TakesNone. Nil says nothing.
 	MachineTakesNone func(ctx context.Context, host domain.HostID) string
+	// MachineEnvironments is how many saved environments host is to have a
+	// copy of and how many it has; nil copies none.
+	MachineEnvironments func(host domain.HostID) (held, wanted int)
 	// MachineSettingsMissing names the settings this server started without
 	// that a session on a joined machine needs: protocol.MachinesOff.
 	MachineSettingsMissing []string

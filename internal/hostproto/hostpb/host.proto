@@ -236,7 +236,8 @@ message GroupReply {
 // host resolves every kind of disk and socket to its own.
 message HostSpec {
   string image = 1;
-  // The image's config digest, for an image only the primary had and sent.
+  // The SHA-256 of the disk, in lower-case hex, for a saved environment the
+  // host holds a copy of.
   string image_digest = 2;
   // Numeric uid:gid.
   string user = 3;

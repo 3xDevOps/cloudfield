@@ -29,7 +29,8 @@ func (r *Refused) Error() string { return r.Reason }
 // from min to max, and the wait after a refusal.
 type keepTimes struct{ poll, min, max, refused time.Duration }
 
-var defaultKeepTimes = keepTimes{poll: 2 * time.Second, min: time.Second, max: 30 * time.Second, refused: 5 * time.Minute}
+// RefusedRetry is the wait after a refusal on a machine of a fleet.
+const RefusedRetry = 5 * time.Minute
 
 // kept is the connections being made, one after another, to one team's
 // controller under one order.
@@ -46,9 +47,10 @@ type kept struct {
 // order is replaced or gone, the connection made under it is ended, and
 // one is made under the order that took its place. While no link would
 // open, no connection is begun and none is ended for it: one that is up
-// goes on, as its link does.
-func (s *Sessions) KeepLinks(ctx context.Context, connect Connect) {
-	s.keepLinks(ctx, connect, defaultKeepTimes)
+// goes on, as its link does. A controller that refused the link is asked
+// again after refused.
+func (s *Sessions) KeepLinks(ctx context.Context, connect Connect, refused time.Duration) {
+	s.keepLinks(ctx, connect, keepTimes{poll: 2 * time.Second, min: time.Second, max: 30 * time.Second, refused: refused})
 }
 
 func (s *Sessions) keepLinks(ctx context.Context, connect Connect, times keepTimes) {

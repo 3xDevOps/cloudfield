@@ -121,6 +121,8 @@ func join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 	switch {
 	case ofServer && err != nil:
 		return nil, err
+	case ofServer && e.URL != "https://"+link.Primary:
+		return nil, fmt.Errorf("this machine joined the server at %s meanwhile, not %s", link.Primary, e.URL)
 	case ofServer:
 	case err == nil:
 		return nil, fmt.Errorf("this machine is a host of one Cloudfield server (%s) and cannot also join a fleet: use another machine", hostlink.LinkPath(dataDir))

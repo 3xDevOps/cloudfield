@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -94,6 +95,8 @@ type Service struct {
 	disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)
 	// stateDirs is what BindStateDirs set as the service was made.
 	stateDirs bool
+	// environments is what BindEnvironments set as the service was made.
+	environments bool
 	// unlisten ends the streams of a VM that is removed; nil where the
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.
@@ -335,6 +338,7 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: s.words(err), RefusedClass: string(hostcall.ClassOf(err))}
 	case err != nil:
 		reply.Status, reply.Error = hostcall.StatusFailed, err.Error()
+		slog.Warn("a call on a session VM failed", "session", run, "generation", req.GetGeneration(), "op", req.GetOp(), "error", err)
 	}
 	if req.GetOp() == "destroy" && err == nil {
 		return reply

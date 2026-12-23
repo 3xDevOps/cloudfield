@@ -68,6 +68,13 @@ func (l *single) Addr() net.Addr { return l.addr }
 // host connection, whose deadlines do nothing: it is carried over a pipe
 // that has them.
 func (i *Issuer) ServeConn(ctx context.Context, caller Caller, conn net.Conn) {
+	i.ServeOn(ctx, caller, conn, i.Handler())
+}
+
+// ServeOn is ServeConn for another handler, whose requests carry caller in
+// their context. A handler that takes longer than a request may moves its
+// deadlines itself.
+func (i *Issuer) ServeOn(ctx context.Context, caller Caller, conn net.Conn, handler http.Handler) {
 	near, far := net.Pipe()
 	var carried sync.WaitGroup
 	for _, way := range [2][2]net.Conn{{far, conn}, {conn, far}} {
@@ -80,7 +87,7 @@ func (i *Issuer) ServeConn(ctx context.Context, caller Caller, conn net.Conn) {
 	l := &single{conn: make(chan net.Conn, 1), done: make(chan struct{}), addr: conn.LocalAddr()}
 	l.conn <- tls.Server(near, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{i.tls}})
 	srv := &http.Server{
-		Handler: i.Handler(), ReadTimeout: requestTimeout, WriteTimeout: requestTimeout, IdleTimeout: requestTimeout,
+		Handler: handler, ReadTimeout: requestTimeout, WriteTimeout: requestTimeout, IdleTimeout: requestTimeout,
 		BaseContext: func(net.Listener) context.Context { return context.WithValue(ctx, callerKey{}, caller) },
 		ConnState: func(_ net.Conn, s http.ConnState) {
 			if s == http.StateClosed {

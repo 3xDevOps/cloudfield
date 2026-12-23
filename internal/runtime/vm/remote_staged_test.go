@@ -743,3 +743,52 @@ func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
 		}
 	}
 }
+
+type environmentHosts struct {
+	*builtHosts
+	digests map[string]string
+}
+
+func (h environmentHosts) Environment(image string) (string, error) {
+	digest, saved := h.digests[image]
+	if saved && digest == "" {
+		return "", errors.New("no copy yet")
+	}
+	return digest, nil
+}
+
+// A saved environment is named to its machine by its digest, and a session
+// that starts from one with no digest yet sends no create.
+func TestAStagedSessionNamesItsSavedEnvironment(t *testing.T) {
+	digest := strings.Repeat("ab", 32)
+	for name, c := range map[string]struct {
+		digests map[string]string
+		want    string
+		refused bool
+	}{
+		"an image":              {nil, "", false},
+		"a saved one":           {map[string]string{"aether/member-a:1": digest}, digest, false},
+		"a saved one, uncopied": {map[string]string{"aether/member-a:1": ""}, "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hosts := environmentHosts{newStagerHosts(), c.digests}
+			spec := stagedSessionSpec(t)
+			if c.digests != nil {
+				spec.Image = "aether/member-a:1"
+			}
+			_, err := stagedRuntime(t, hosts).Create(t.Context(), spec)
+			if c.refused {
+				if err == nil || !strings.Contains(err.Error(), "no copy yet") || len(hosts.sent()) != 0 {
+					t.Fatalf("create = %v, sent %v; want it refused before any call", err, hosts.sent())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := hosts.specs[0].GetImageDigest(); got != c.want {
+				t.Errorf("image digest = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

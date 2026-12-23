@@ -37,6 +37,7 @@ import (
 	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/egress"
+	"github.com/3xDevOps/cloudfield/internal/envcopy"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
@@ -365,6 +366,9 @@ type Server struct {
 	// issuer is the fleet service of the machines joined to this server,
 	// nil where workers is not theirs.
 	issuer *localfleet.Issuer
+	// environments copies saved environments to those machines, nil where
+	// issuer is.
+	environments *envcopy.Server
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -585,6 +589,13 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 				return nil, vmErr
 			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
+			if s.issuer != nil {
+				if s.environments, err = s.openEnvironments(cfg.DataDir, images, func(ctx context.Context, member domain.MemberID) (string, error) {
+					return s.sched.EnvironmentInUse(ctx, member)
+				}); err != nil {
+					return nil, fmt.Errorf("server: %w", err)
+				}
+			}
 			captureBootLimit = vm.BootTimeout
 			uid, gid, userErr := serversetup.EnsureSystemUser(ctx, serversetup.OMPBrokerUser)
 			if userErr != nil {
@@ -762,6 +773,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.issuer != nil {
 		machines = joinedPicker{s.issuer}
 	}
+	var environments scheduler.Environments
+	if s.environments != nil {
+		environments = s.environments
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
 		AwakeChanged:   changed,
 		AwakeAtStart:   openUsage,
@@ -777,6 +792,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Egress:         egressProxy,
 		WorkerSessions: s.workers,
 		Machines:       machines,
+		Environments:   environments,
 		EventSeq:       s.log.LastSeq,
 		Git:            lazyGit{s.git},
 		PTY:            s.pty,
@@ -912,6 +928,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	if s.issuer != nil {
 		sshCfg.HostFleet, sshCfg.WorkersAreHosts = s.serveFleet, true
+		if s.environments != nil {
+			sshCfg.HostCopy = s.serveEnvironments
+			sshCfg.MachineEnvironments = func(host domain.HostID) (held, wanted int) { return s.environments.Copied(string(host)) }
+		}
 		sshCfg.MachineTakesNone = func(ctx context.Context, host domain.HostID) string {
 			return s.issuer.TakesNone(ctx, string(host))
 		}
@@ -1474,6 +1494,9 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	if s.issuer != nil {
 		wg.Go(func() { s.issuer.Run(runCtx) })
+	}
+	if s.environments != nil {
+		wg.Go(func() { s.environments.Run(runCtx) })
 	}
 	wg.Add(1)
 	go func() {

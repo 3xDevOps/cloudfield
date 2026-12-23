@@ -50,9 +50,10 @@ type workerHosts struct {
 }
 
 var (
-	_ vm.SessionStager = workerHosts{}
-	_ vm.BuildChecker  = workerHosts{}
-	_ vm.MovedHosts    = workerHosts{}
+	_ vm.SessionStager     = workerHosts{}
+	_ vm.BuildChecker      = workerHosts{}
+	_ vm.MovedHosts        = workerHosts{}
+	_ vm.EnvironmentStager = workerHosts{}
 )
 
 // OnMoved keeps what the VM runtime gave to be told of a handover: the
@@ -216,6 +217,14 @@ func (h workerHosts) StateTarget() string { return h.s.state.Target }
 // StateDirs has every agent run on a joined machine: each directory an
 // agent keeps on its state disk is one of the disk's.
 func (h workerHosts) StateDirs() bool { return h.s.joined }
+
+// Environment names a saved environment to the machines that hold a copy.
+func (h workerHosts) Environment(image string) (string, error) {
+	if h.s.environment == nil {
+		return "", nil
+	}
+	return h.s.environment(image)
+}
 
 // Serve serves the home and the sockets files and ports name to the
 // sandbox of generation of run. The streams are given the sum of spec,

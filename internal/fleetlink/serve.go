@@ -78,6 +78,10 @@ type Options struct {
 	// limits that are out of date. They go into each report and change
 	// nothing else.
 	StaleLimits func(now time.Time) []string
+	// Preparing, when set, is why this machine does not hold its settings'
+	// session image yet, and nil once it does. Until then a machine that
+	// passed every check is still testing.
+	Preparing func() error
 	// Capacity is the machine's CPU count, memory and data disk.
 	Capacity func() (cores int, memoryBytes, diskBytes uint64)
 	// Observer enables a separate subscription for resource readings.
@@ -305,6 +309,11 @@ func (w *worker) assess(ctx context.Context) Status {
 	s := Status{State: fleet.StateReady, Failures: failures, MaxRTTMicros: w.rtt.Microseconds(), VMs: vms}
 	if len(failures) > 0 {
 		s.State, s.Reason = fleet.StateRefused, failures[0].Code
+	} else if w.opts.Preparing != nil {
+		if err := w.opts.Preparing(); err != nil {
+			s.State, s.Reason = fleet.StateTesting, fleet.ReasonSessionImage
+			s.Failures = []Failure{{Code: fleet.ReasonSessionImage, Detail: err.Error()}}
+		}
 	}
 	return s
 }

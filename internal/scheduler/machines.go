@@ -8,6 +8,7 @@ import (
 	"math"
 	goruntime "runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -25,6 +26,28 @@ type Machines interface {
 	// Unpick gives back what Pick set aside for a session that does not go
 	// to its machine after all. It does nothing for any other session.
 	Unpick(session string)
+}
+
+// Environments is the copies of saved environments on joined machines.
+type Environments interface {
+	// Holding is those of machines that hold the saved environment image.
+	Holding(image string, machines []string) []string
+}
+
+// IsSavedEnvironment reports whether image is a member's saved environment,
+// which no registry has.
+func IsSavedEnvironment(image string) bool { return strings.HasPrefix(image, "aether/member-") }
+
+// EnvironmentInUse is the saved environment new sessions of member start
+// from: the newest one no launch has found unable to start, and "" for the
+// standard image.
+func (s *Scheduler) EnvironmentInUse(ctx context.Context, member domain.MemberID) (string, error) {
+	m, err := s.cfg.Store.GetMember(ctx, member)
+	if err != nil {
+		return "", err
+	}
+	image, _, err := s.sessionImage(ctx, m)
+	return image, err
 }
 
 // MachineNeed is what a new session asks of the machine it goes to:
@@ -154,11 +177,28 @@ func (s *Scheduler) chooseMachine(ctx context.Context, ws *domain.Workspace, mem
 	if err != nil {
 		return "", err
 	}
-	if why := notOnMachines(ws, member, opts, limits); why != "" {
+	if why := notOnMachines(ws, opts, limits); why != "" {
 		if pin != "" {
 			return "", machineRefusal("machine %s cannot run this session: %s", hosts[0].Name, why)
 		}
 		return "", nil
+	}
+	image, _, err := s.sessionImage(ctx, member)
+	if err != nil {
+		return "", err
+	}
+	if image != "" {
+		if s.cfg.Environments == nil {
+			among = nil
+		} else {
+			among = s.cfg.Environments.Holding(image, among)
+		}
+		if len(among) == 0 {
+			if pin != "" {
+				return "", machineRefusal("machine %s has no copy of your saved environment yet. The server copies it in the background: try again in a few minutes, or launch without naming a machine", hosts[0].Name)
+			}
+			return "", nil
+		}
 	}
 	machine, err := s.cfg.Machines.Pick(ctx, MachineNeed{
 		Session: string(session), CPUMillis: int64(math.Ceil(limits.CPUs * 1000)), MemoryBytes: limits.MemoryBytes, Pin: pin, Among: among,
@@ -179,14 +219,12 @@ func (s *Scheduler) chooseMachine(ctx context.Context, ws *domain.Workspace, mem
 // when one can. Each is something its create would refuse once the session
 // was stored as the machine's. A carried session is told only as its row
 // is stored (store.ErrCarriedOnMachine).
-func notOnMachines(ws *domain.Workspace, member *domain.Member, opts domain.LaunchOptions, limits domain.RunLimits) string {
+func notOnMachines(ws *domain.Workspace, opts domain.LaunchOptions, limits domain.RunLimits) string {
 	switch {
 	case len(opts.ExtraWorkspaces) > 0:
 		return "it has more than one repository"
 	case ws.Environment.Egress.On || opts.Permission == domain.PermissionIsolated:
 		return "its network access is limited"
-	case member.Image != "":
-		return "it starts from your saved environment, which only the main server has"
 	case limits.CPUs <= 0 || limits.MemoryBytes <= 0:
 		return "it has no CPU or memory limit"
 	}

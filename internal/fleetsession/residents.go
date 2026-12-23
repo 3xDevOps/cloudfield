@@ -65,6 +65,8 @@ type Residents struct {
 	removals *workerrelease.Removals
 	// stages is set by BindStages.
 	stages *stages
+	// unstarted is set by DiscardUnstarted.
+	unstarted bool
 	// accounts is set by BindAccounts.
 	accounts *Accounts
 	// claims is set by BindClaims.

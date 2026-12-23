@@ -3,9 +3,11 @@
 package fleetsession_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
@@ -40,7 +44,7 @@ func (r *room) book(n uint64, _ string) (func(), error) {
 		return nil, r.refuse
 	}
 	if r.free != 0 && r.held+n > r.free {
-		return nil, errors.New("the filesystem has no room for that")
+		return nil, &disk.Shortage{Filesystem: "data", What: "the stage", Need: n, Free: r.free, Booked: r.held}
 	}
 	r.held += n
 	var once sync.Once
@@ -317,4 +321,72 @@ func TestAStateDiskIsRefusedWhereOnlyOneCopyFits(t *testing.T) {
 	if asked, _ := e.room.booked(); !slices.Equal(asked, []uint64{2 * size, 2 * size}) {
 		t.Fatalf("the machine booked %d", asked)
 	}
+}
+
+// A disk that comes in blocks books room for what it holds and not for its
+// length, a step at a time: what is on the disk already is booked for the
+// copy alone. Where that runs short the machine says so, with nothing kept
+// and all of its room given back.
+func TestADiskInBlocksBooksWhatItHolds(t *testing.T) {
+	const step = 256 << 20
+	const holds, size = step + artifact.BlockSize, 4 * step
+	disk := func() io.Reader {
+		return io.MultiReader(io.LimitReader(repeated(1), holds), io.LimitReader(repeated(0), size-holds))
+	}
+	sum := sha256.New()
+	if _, err := io.Copy(sum, disk()); err != nil {
+		t.Fatal(err)
+	}
+	e := newTeamEndWith(t, nil, func(s *teamend.Stage) { s.Blocks = true })
+	if err := e.b.Limit(); err != nil {
+		t.Fatal(err)
+	}
+	e.b.Sessions().LocalReady(true)
+	e.disks.unread = true
+	send := func() (ssh.Channel, string) {
+		ch := e.open(t, linkwire.StageStream)
+		if err := linkwire.WriteHeader(ch, linkwire.Header{
+			Op: linkwire.OpStage, Run: stagedRun, Generation: 1, Create: "create-a",
+			State: linkwire.ImageOf(size, [sha256.Size]byte(sum.Sum(nil))), Blocks: artifact.BlockSize,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// A machine out of room reads no further.
+		_ = linkwire.SendBlocks(ch, disk(), size, nil)
+		line, err := linkwire.ReadLine(ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ch, line
+	}
+
+	e.room.holds(3*step - 1)
+	if _, got := send(); got != linkwire.NoRoom {
+		t.Fatalf("a disk that does not fit was answered %q", got)
+	}
+	e.room.released(t)
+	if left, err := os.ReadDir(e.scratch); err != nil || len(left) != 0 || e.disks.staged() != 0 {
+		t.Fatalf("the refused disk left %d files and staged %d: %v", len(left), e.disks.staged(), err)
+	}
+
+	e.room.holds(3 * step)
+	ch, got := send()
+	if _, held := e.room.booked(); got != linkwire.Taken || held != 3*step {
+		t.Fatalf("a disk of %d bytes that holds %d was answered %q with %d booked", size, holds, got, held)
+	}
+	if err := linkwire.WriteLine(ch, linkwire.Commit); err != nil {
+		t.Fatal(err)
+	}
+	if kept := answered(t, ch); kept != linkwire.Taken || e.disks.staged() != 1 {
+		t.Fatalf("the commit was answered %q with %d staged", kept, e.disks.staged())
+	}
+	e.room.released(t)
+}
+
+// repeated reads as its one byte without end.
+type repeated byte
+
+func (r repeated) Read(p []byte) (int, error) {
+	copy(p, bytes.Repeat([]byte{byte(r)}, len(p)))
+	return len(p), nil
 }
