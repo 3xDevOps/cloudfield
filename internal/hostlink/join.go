@@ -73,7 +73,7 @@ func Join(ctx context.Context, dataDir, addr, code, name string, bareVMs bool) (
 		return nil, err
 	}
 	j := &Joined{
-		Link:        Link{Primary: addr, ServerID: serverID, Team: pinned.Team, PlacementKey: pinned.PlacementKey, BareVMs: bareVMs},
+		Link:        Link{Primary: addr, ServerID: serverID, Name: name, Team: pinned.Team, PlacementKey: pinned.PlacementKey, BareVMs: bareVMs},
 		Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()),
 	}
 	shown := false
@@ -108,12 +108,12 @@ func Join(ctx context.Context, dataDir, addr, code, name string, bareVMs bool) (
 		return nil, fmt.Errorf("join %s: %w", addr, err)
 	}
 	defer client.Close() //nolint:errcheck // the join is over either way
-	return j, j.finish(ctx, dataDir, client, name)
+	return j, j.finish(ctx, dataDir, client)
 }
 
 // Resume finishes a join whose code the primary took and whose Hello did
-// not come back, on the link and the key the join wrote. name is as for
-// Join. A join the primary already named a host for is returned as it is,
+// not come back, on the link and the key the join wrote. name replaces the
+// one given to Join, unless it is empty. A join the primary already named a host for is returned as it is,
 // and one whose Hello fails again says so in HelloErr.
 func Resume(ctx context.Context, dataDir, name string) (*Joined, error) {
 	link, err := ReadLink(dataDir)
@@ -131,25 +131,26 @@ func Resume(ctx context.Context, dataDir, name string) (*Joined, error) {
 	if link.HostID != "" {
 		return j, nil
 	}
+	j.Name = cmp.Or(name, j.Name)
 	client, err := dial(ctx, link.Primary, link.ServerID, hostproto.UserLink, signer)
 	if err != nil {
 		j.HelloErr = err
 		return j, nil
 	}
 	defer client.Close() //nolint:errcheck // the join is over either way
-	return j, j.finish(ctx, dataDir, client, name)
+	return j, j.finish(ctx, dataDir, client)
 }
 
 // finish says the join's Hello on client and writes what the primary
 // answered. A Hello that failed is j.HelloErr.
-func (j *Joined) finish(ctx context.Context, dataDir string, client *ssh.Client, name string) error {
+func (j *Joined) finish(ctx context.Context, dataDir string, client *ssh.Client) error {
 	pc, closePC, err := primaryClient(client)
 	if err != nil {
 		j.HelloErr = err
 		return nil
 	}
 	defer closePC()
-	reply, err := hello(ctx, pc, version.String(), cmp.Or(name, MachineName()), bootID())
+	reply, err := hello(ctx, pc, version.String(), cmp.Or(j.Name, MachineName()), bootID())
 	if err != nil {
 		j.HelloErr = err
 		return nil

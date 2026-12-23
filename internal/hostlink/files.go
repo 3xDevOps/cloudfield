@@ -33,6 +33,9 @@ type Link struct {
 	Primary  string `json:"primary"`
 	ServerID string `json:"server_id"`
 	HostID   string `json:"host_id"`
+	// Name is what the person who joined this machine called it, and empty
+	// for its hostname. Each Hello says it: the primary takes the first.
+	Name string `json:"name,omitempty"`
 	// Team and PlacementKey are what the primary showed when this machine
 	// joined it: the team it speaks for and the public half of the key
 	// that signs its placement grants. Only a join writes them, and none

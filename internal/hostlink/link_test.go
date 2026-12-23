@@ -49,7 +49,9 @@ type fakePrimary struct {
 	ln     net.Listener
 	hellos atomic.Int32
 	mu     sync.Mutex
-	refuse error
+	// hostname is what the last Hello called its machine.
+	hostname string
+	refuse   error
 	// mode is what Hello and heartbeats answer.
 	mode string
 	// controls, downs and streams get each control connection, each down
@@ -163,13 +165,14 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	}
 }
 
-func (p *fakePrimary) Hello(context.Context, *hostpb.HelloRequest) (*hostpb.HelloReply, error) {
+func (p *fakePrimary) Hello(_ context.Context, req *hostpb.HelloRequest) (*hostpb.HelloReply, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.refuse != nil {
 		return nil, p.refuse
 	}
 	p.hellos.Add(1)
+	p.hostname = req.GetHostname()
 	return &hostpb.HelloReply{HostId: "host-hello", ServerId: edgeproto.ServerID(p.key.PublicKey()),
 		Protocol: hostproto.Version, MinProtocol: hostproto.MinVersion, Mode: p.mode, Release: "v1.0.0 (test)"}, nil
 }
@@ -452,7 +455,7 @@ func TestAJoinWhoseAnswerIsLostIsResumed(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if _, err = Join(t.Context(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "run the same command again") {
+	if _, err = Join(t.Context(), dir, p.ln.Addr().String(), code, "build-box", false); err == nil || !strings.Contains(err.Error(), "run the same command again") {
 		t.Fatalf("join whose answer was lost = %v", err)
 	}
 	key, err := os.ReadFile(KeyPath(dir))
@@ -465,6 +468,12 @@ func TestAJoinWhoseAnswerIsLostIsResumed(t *testing.T) {
 	j, err := Resume(t.Context(), dir, "")
 	if err != nil || j.HelloErr != nil || j.HostID != "host-hello" {
 		t.Fatalf("resume = %+v, %v", j, err)
+	}
+	p.mu.Lock()
+	name := p.hostname
+	p.mu.Unlock()
+	if name != "build-box" {
+		t.Errorf("the primary was told the name %q, want the one the join was given", name)
 	}
 	if link, linkErr := ReadLink(dir); linkErr != nil || link.HostID != "host-hello" {
 		t.Errorf("link.json = %+v, %v", link, linkErr)

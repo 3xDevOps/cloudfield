@@ -1,6 +1,7 @@
 package hostlink
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -240,7 +241,7 @@ func (l *linker) session(ctx context.Context) error {
 			}
 		}()
 	}
-	reply, err := hello(ctx, pc, version.String(), MachineName(), bootID())
+	reply, err := hello(ctx, pc, version.String(), cmp.Or(l.link.Name, MachineName()), bootID())
 	if err != nil {
 		return err
 	}
