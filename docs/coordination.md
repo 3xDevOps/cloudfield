@@ -124,7 +124,7 @@ line. The base coordination method set is:
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
 | `coord.withdraw` | `question_id` | `question_id`, `state` |
 | `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at`, and for an option with pictures `checkout`, `checkout_observed_at`, `checkout_dirty`, `pictures_out_of_date` |
-| `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
+| `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `drop_waits`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `held_waits`, `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
 The six advertised coordination methods are unchanged; `coord.withdraw`
 closes a question to the owner and needs the workspace's questions setting
