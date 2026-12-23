@@ -1305,6 +1305,19 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	return "", fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession)
 }
 
+// MessageWakes reports whether Inject would wait for run to wake: it
+// sleeps, falls asleep or wakes, and Inject does not hold the message or
+// refuse it instead. Inject runs within the run's control admission, which
+// a wake must not hold, so its caller wakes such a run first.
+func (s *Scheduler) MessageWakes(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention) &&
+		!entry.gone && !entry.shellLocked() && !entry.endingLocked() &&
+		(entry.sleeping || !entry.asleepSince.IsZero() || entry.waking != nil)
+}
+
 // movingError refuses a message to run, which a move holds.
 func (s *Scheduler) movingError(ctx context.Context, run domain.RunID) error {
 	var to domain.MemberID

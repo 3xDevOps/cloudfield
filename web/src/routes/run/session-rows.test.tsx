@@ -46,6 +46,17 @@ it('shows a held mail wake as an event that the member in control types now or d
   expect(screen.queryByRole('button')).toBeNull()
 })
 
+it.each([
+  ['Queued', undefined],
+  ['Queued for the agent', [{ member_id: bob.id, start: 0, length: 3 }]],
+])('marks a message queued behind the turn "%s" by whether it mentions someone, who is told already', (word, mentions) => {
+  useStore.setState({ info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob }, roomActionError: {}, roomMessages: {} })
+  const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
+  const sent: SessionRow = { kind: 'user', id: 'q', at: '2026-08-14T10:00:00Z', body: 'Bob look', mentions, authorID: alice.id, delivery: 'Queued' }
+  render(<TimelineRow item={{ kind: 'row', key: sent.id, row: sent, open: false }} ctx={ctx} />)
+  expect(screen.getByText(/^Queued/).textContent).toBe(word)
+})
+
 it('names your own Assistant, not you, with Your and the Assistant badge', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice } })
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }

@@ -569,11 +569,29 @@ focus a control for its name.
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
-side questions and `/unwind` where it can [unwind](#unwind-to-an-earlier-message), and `@` completes a path in the session's checkout. Pick a
+side questions and `/unwind` where it can
+[unwind](#unwind-to-an-earlier-message). `@` lists people and the files in the session's checkout. Pick a
 suggestion to insert it at the cursor and keep typing after it. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
+
+To ask a teammate something in a message, type `@` and pick them. The list
+starts with up to three people, then the files; type letters of a name to find
+anyone else who can open the session. A path (`/` or `.`) lists files alone.
+Or type the name and go on, or send: `@bob can you check` mentions Bob Tran
+when no other teammate is called Bob and no file or folder is
+called that. Among those who can open the session, a whole name goes first.
+Close the list with **Escape** to leave the name as text. The message goes to
+both: the agent gets it as text with the name in it, and the teammate finds it
+in their **Needs you**, under **Mentions**. They are told when you send it,
+also while the message reads **Queued for the agent**, waits for the member in
+control or waits for the sandbox. If the session cannot wake, the message
+reads **Not sent** and stays in your box; sending it again does not tell them
+twice. **Open** in **Needs you** brings them to the message in Chat. **Take
+back** removes the mention with the message. To write to teammates without the
+agent, [add a note](terminal.md#notes-for-people). A `/btw` side question
+mentions nobody.
 
 People watching this session can [preview your draft](terminal.md#messages-and-notes)
 while it's in the message box. Click a teammate's preview to expand it.

@@ -1,25 +1,31 @@
 import { useEffect, useMemo, useState } from 'react'
 import type * as React from 'react'
+import { draftOf, type DraftMention } from '@/lib/mentions'
 import type { RoomMessage } from '@/lib/types'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 
 const noMessages: RoomMessage[] = []
 
-/** The member's own prompts on the run, newest first, without repeats in a row. */
-export function sentPrompts(messages: RoomMessage[], selfID: string | null): string[] {
-  const bodies = messages
-    .filter((m) => m.kind === 'steer_request' && m.actor_id === selfID && m.via !== agentMailVia && m.body.trim())
-    .map((m) => m.body)
-    .reverse()
-  return bodies.filter((body, index) => body !== bodies[index - 1])
+interface Prompt {
+  body: string
+  mentions: DraftMention[]
 }
 
-export function usePromptHistory(runID: string, body: string, setBody: (next: string) => void) {
+/** The member's own prompts on the run, newest first, without repeats in a row. */
+export function sentPrompts(messages: RoomMessage[], selfID: string | null): Prompt[] {
+  const prompts = messages
+    .filter((m) => m.kind === 'steer_request' && m.actor_id === selfID && m.via !== agentMailVia && m.body.trim())
+    .map(draftOf)
+    .reverse()
+  return prompts.filter(({ body }, index) => body !== prompts[index - 1]?.body)
+}
+
+export function usePromptHistory(runID: string, { body, mentions }: Prompt, setDraft: (next: Prompt) => void) {
   const selfID = useStore((s) => s.info?.member.id ?? null)
   const messages = useStore((s) => s.roomMessages[runID] ?? noMessages)
   const prompts = useMemo(() => sentPrompts(messages, selfID), [messages, selfID])
-  const [walk, setWalk] = useState<{ prompts: string[]; index: number; shown: string; draft: string }>()
+  const [walk, setWalk] = useState<{ prompts: Prompt[]; index: number; shown: string; draft: Prompt }>()
   const walking = walk && walk.shown === body ? walk : undefined
 
   useEffect(() => {
@@ -42,10 +48,10 @@ export function usePromptHistory(runID: string, body: string, setBody: (next: st
       index = walking.index - 1
     }
     event.preventDefault()
-    const draft = walking?.draft ?? body
+    const draft = walking?.draft ?? { body, mentions }
     const next = index < 0 ? draft : list[index]!
-    setWalk(index < 0 ? undefined : { prompts: list, index, shown: next, draft })
-    setBody(next)
-    requestAnimationFrame(() => field.setSelectionRange(next.length, next.length))
+    setWalk(index < 0 ? undefined : { prompts: list, index, shown: next.body, draft })
+    setDraft(next)
+    requestAnimationFrame(() => field.setSelectionRange(next.body.length, next.body.length))
   }
 }

@@ -102,3 +102,9 @@ export function foldUnwound(rows: SessionRow[], expanded: Record<string, boolean
   }
   return [...out, ...folded]
 }
+
+/** The unwind whose shut row `foldUnwound` hides the message `id` behind. */
+export function unwindHiding(rows: SessionRow[], id: string): string | undefined {
+  const at = rows.findIndex((row) => row.id === id)
+  return at === -1 ? undefined : rows.slice(at).find((row) => row.kind === 'unwound')?.id
+}

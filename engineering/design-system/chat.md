@@ -64,7 +64,8 @@ drawer rather than a frame. Without a tray the shell draws nothing of its own.
   shows Queue alone, in ink. An empty box during a turn shows the square, disabled, named for what Enter will do. Resume,
   Resume and send, and Ask are ink buttons with words in the same slot; a busy one reads Sending… or Still waiting with
   Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now
-  for whoever controls the session, whoever sent it.
+  for whoever controls the session, whoever sent it; one that mentions someone reads Queued for the agent, since
+  they are told already.
 - Interrupt: while a turn runs, Interrupt sits at the trailing end of the shelf, whatever the box holds, away from
   Send: a shelf item in `text-text` 500 with a `--state-failed` stop square, which tints red (`bg-state-failed-soft`)
   under the pointer. While the agent only waits on background work, Stop waiting takes its place. Neither takes a key.
@@ -88,10 +89,13 @@ drawer rather than a frame. Without a tray the shell draws nothing of its own.
   45 s, a finished session that resumes first) is the text box's screen-reader description, never a visible line.
   "People watching can see your draft", and why a held `/btw` draft is not sent, sit above the box with the errors; an
   upload shows on its chip and on Attach, and on Send in the one-line docked box.
-- Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
-  Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command, or the file or
-  folder name within the typed folder, in `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked
-  row is on `bg-hover` with an Enter keycap. Picking a file inserts its whole path.
+- Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), at most 256px
+  tall. Its groups, Commands, or People then Files, are headed in `text-eyebrow`; a heading stays at the top while its
+  group scrolls under it. People rows are those of [the note box](forms.md#mentioning-people). Rows are 32px: a 14px
+  icon in `text-icon-faint`, the command, or the file or folder name within the typed folder, in `text-ui-sm` code in
+  `text-text`, its description in `text-muted`; the picked row is on `bg-hover` with an Enter keycap. Picking a file
+  inserts its whole path. The empty box says it in one line on a 360px phone, in the list's order: "Message, / commands,
+  @ people and files", or "Message the agent, / for commands, @ for files" where there is nobody to mention.
 - Drop: dragged files show an overlay inset 6px with a 1.5px dashed edge, an upload icon and one line on what a drop
   does. A drop that attaches turns the edge `--accent-mark` with an accent wash (`--tone-wash`); a refused one keeps a
   `--control-border` edge and no wash. Over the whole chat the overlay lays an 80% `--canvas` scrim and sets its line
@@ -165,7 +169,9 @@ chat only when they left New session early or opened the session from elsewhere.
 - A person's message: on the trailing side, a bubble at most 82% wide on `bg-hover`, padding 8px 13px, 16px corners with
   5px at the bottom trailing corner, in `text-prose`. 6px under it: "Sent 48 seconds ago" in `text-ui-sm`
   `text-icon-faint`, and Copy on hover and focus. A teammate's message names them and rings in their member colour
-  ([status-identity.md](status-identity.md#where-the-colour-shows)). A sent file is a chip under the bubble.
+  ([status-identity.md](status-identity.md#where-the-colour-shows)). A sent file is a chip under the bubble. A message
+  a mention brings its person to is centred above the composer, and its bubble is lit in its own shape, under the
+  border ([motion.md](motion.md#confirmations)).
 - An agent's turn opens with a 20px author row: the agent's logo, its name in `text-ui` 500, the time in
   `text-icon-faint`. The row shows once per turn, on its first block after a person's message or the last outcome. Prose
   is `text-prose` in `text-text`, 10px between paragraphs; streaming text ends in a still 7 by 14px caret in
