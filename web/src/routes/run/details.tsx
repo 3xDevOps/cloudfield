@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { CopyableCommand } from '@/components/copyable-command'
 import { ArrowUp, CircleAlert, TriangleAlert } from '@/components/icons'
 import { placementText, usePlacement } from '@/components/machine-label'
+import { machineAway } from '@/routes/run/machine-callout'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -712,9 +713,8 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
         {autoAllow && <AutoAllowStatus run={run} />}
         <Row label="Sandbox">{container(run, parks)}</Row>
         {placement && <Row label="Machine">{placementText(placement)}</Row>}
-        <Held run={run} />
-        <SandboxUse run={run} active={!covered} />
-        {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
+        {!machineAway(run) && <><Held run={run} /><SandboxUse run={run} active={!covered} /></>}
+        {!machineAway(run) && run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
         <Row label="In control">

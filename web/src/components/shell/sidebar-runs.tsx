@@ -465,7 +465,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       words.detail,
       run.warning,
       counts,
-      placement && `on ${placement.name}${placement.state === 'unreachable' || placement.state === 'lost' ? `, ${placement.state === 'lost' ? 'which is gone' : 'which is unreachable'}` : ''}`,
+      placement && `on ${placement.name}${placement.state === 'lost' ? ', gone' : placement.state === 'unreachable' ? ', unreachable' : ''}`,
       unopened && 'Not opened yet',
       timeAgo(since, now),
       run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
@@ -489,7 +489,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       )}
     >
       {run.protected && <ProtectedMark />}
-      {mobile ? <MachineLabel run={run} className="max-w-28" /> : run.machine && <MachineLabel run={run} mark />}
+      <MachineLabel run={run} mark={!mobile} className="max-w-36" />
       {childCount !== undefined && (
         <span className="flex items-center gap-0.5" title={counts}>
           <Network aria-hidden className="size-3" />

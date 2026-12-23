@@ -386,3 +386,38 @@ func TestHostJoinCode(t *testing.T) {
 		}
 	}
 }
+
+// Removing a machine puts each open session on it in its owner's Needs you,
+// once, paused or not, and in nobody else's; one that is only out of reach
+// asks nothing of anybody.
+func TestAttentionListsASessionWhoseMachineWasRemoved(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
+	ctx := context.Background()
+	h := joinTestHost(t, e, "old-box")
+	run := *e.run
+	run.ID, run.Branch, run.ChosenMachine = "", "on-a-machine", h.ID
+	if err := e.db.CreateRun(ctx, &run); err != nil {
+		t.Fatal(err)
+	}
+	listed := func(member domain.MemberID) (protocol.AttentionItem, bool) {
+		t.Helper()
+		it, ok := attentionItems(t, e, member, protocol.AttentionListParams{})[run.ID]
+		return it, ok
+	}
+	if it, ok := listed(e.member.ID); ok {
+		t.Fatalf("a session on an unreachable machine is listed: %+v", it)
+	}
+	if err := e.db.RemoveHost(ctx, h.ID, e.member.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	it, ok := listed(e.member.ID)
+	if !ok || it.Kind != protocol.AttentionKindMachineGone || it.Reason != "old-box is gone. Start again to go on from the last save." || it.Since == "" {
+		t.Fatalf("the owner's item = %+v, %t", it, ok)
+	}
+	if it, ok := listed(bob.ID); ok {
+		t.Fatalf("another member's item = %+v", it)
+	}
+}

@@ -23,11 +23,14 @@ import { cn } from '@/lib/utils'
 import { useAttentionFeed, useKeptRefresh, useQuestionRefresh } from '@/routes/needs-you/attention'
 import { ProfileDialog } from '@/routes/members/personal'
 import { useTeamRefresh } from '@/routes/team'
+import { api } from '@/lib/api'
 import { useStore } from '@/store'
+import { useMachinesPoll } from '@/store/machines'
 
 export function AppShell() {
   useNavShortcuts()
   useTeamRefresh()
+  useMachinesPoll(useStore, api)
   useSharedPrompt()
   const profileOpen = useStore((s) => s.profileOpen)
   const setProfileOpen = useStore((s) => s.setProfileOpen)

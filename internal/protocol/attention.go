@@ -38,10 +38,13 @@ const (
 	// new one.
 	AttentionKindConversation = "conversation"
 	AttentionKindDisconnected = "disconnected"
-	AttentionKindBlocked      = "blocked"
-	AttentionKindNeedsInput   = "needs-input"
-	AttentionKindReady        = "ready"
-	AttentionKindFailed       = "failed"
+	// AttentionKindMachineGone is an open session whose machine a person
+	// removed: run.start_elsewhere starts it again on the main server.
+	AttentionKindMachineGone = "machine-gone"
+	AttentionKindBlocked     = "blocked"
+	AttentionKindNeedsInput  = "needs-input"
+	AttentionKindReady       = "ready"
+	AttentionKindFailed      = "failed"
 	// AttentionKindEnded is a session the server ended, failed with no
 	// report from its agent or interrupted, that no member has opened since.
 	AttentionKindEnded = "ended"

@@ -40,6 +40,9 @@ type attentionRun struct {
 	conversationErr string
 	// refused is the refusal of the run's checkout that stops its diff.
 	refused *store.CheckoutRefusal
+	// machine is the joined machine the open session is on, and nil on
+	// this server.
+	machine *protocol.RunMachine
 	// opened is when each of inputs opened, and asked the one the item
 	// being built carries.
 	opened     map[domain.RunInputRequest]time.Time
@@ -349,6 +352,9 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		if ok {
 			r.refused = &refused
 		}
+		if run.ChosenMachine != "" {
+			r.machine = s.runMachine(ctx, run)
+		}
 	}
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {
@@ -418,7 +424,9 @@ type attentionRow struct {
 	admins     bool
 	background bool
 	completed  bool
-	fill       func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem)
+	// heldToo lists a paused run as well: nothing it does clears the row.
+	heldToo bool
+	fill    func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem)
 }
 
 const (
@@ -556,6 +564,19 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 }
 
 var attentionRows = []attentionRow{
+	// First: nothing else the session asked for can be answered any more.
+	{
+		kind:       protocol.AttentionKindMachineGone,
+		background: true,
+		heldToo:    true,
+		holds: func(r *attentionRun, _ attentionViewer) bool {
+			return r.machine != nil && r.machine.State == protocol.RunMachineLost
+		},
+		resolvers: owner,
+		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
+			item.Reason, item.Since = r.machine.Name+" is gone. Start again to go on from the last save.", since(r.machine.Since)
+		},
+	},
 	{
 		kind:       protocol.AttentionKindPermission,
 		background: true,
@@ -742,7 +763,7 @@ var attentionRows = []attentionRow{
 
 func (row attentionRow) applies(r *attentionRun, viewer attentionViewer) bool {
 	run := r.run
-	standing := r.live() && !r.held || row.completed && run.Status == domain.RunCompleted
+	standing := r.live() && (row.heldToo || !r.held) || row.completed && run.Status == domain.RunCompleted
 	if !standing || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r, viewer) {
 		return false
 	}

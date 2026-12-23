@@ -8,6 +8,8 @@ const MethodServerCapacity = "server.capacity"
 // ServerCapacityResult is the one machine the server runs on. A measurement
 // that failed leaves its figures zero and its error says why.
 type ServerCapacityResult struct {
+	// CPUCount is the server's logical CPUs, as HostReport counts a host's.
+	CPUCount             int    `json:"cpu_count,omitempty"`
 	MemoryTotalBytes     uint64 `json:"memory_total_bytes"`
 	MemoryAvailableBytes uint64 `json:"memory_available_bytes"`
 	// MemoryFloorBytes is the available memory the server keeps: under it

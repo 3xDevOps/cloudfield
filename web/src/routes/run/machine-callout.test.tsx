@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MachineLabel } from '@/components/machine-label'
 import { ApiError, api } from '@/lib/api'
 import type { Host, Run } from '@/lib/types'
+import { needsYou, type StateContext } from '@/lib/needs-you'
+import { composerDraft, enhancedBlock } from '@/routes/run/composer-state'
 import { MachineCallout } from '@/routes/run/machine-callout'
 import { useStore } from '@/store'
 import { run, runRecords } from '@/test/fixtures'
@@ -51,21 +53,57 @@ describe('MachineCallout', () => {
   })
 
   it('starts a lost session again on the main server, keeping the real error of a try that failed', async () => {
-    const start = vi.spyOn(api, 'runStartElsewhere').mockRejectedValueOnce(new ApiError(503, 'no machine has room'))
-    render(<MachineCallout run={on({ state: 'lost' }, { last_commit: '0123456789abcdef' })} />)
-    expect(screen.getByText(/Nothing was saved from old-name/).textContent).toContain('(012345678)')
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start again on the main server' })))
-    expect(screen.getByText('Start failed')).toBeDefined()
-    expect(screen.getAllByText('no machine has room').length).toBeGreaterThan(0)
+    const lost = on({ state: 'lost' }, { last_commit: '0123456789abcdef' })
+    useStore.setState({ runs: { run_1: lost } })
+    const start = vi.spyOn(api, 'runStartElsewhere').mockRejectedValueOnce(new ApiError(503, 'the main server has no room'))
+    render(<MachineCallout run={lost} noComposer />)
+    expect(screen.getByText(/Nothing was saved from old-name\./).textContent).toMatch(/^Starts again on the main server from the last commit there \(012345678\)/)
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start again' })))
+    expect(start).toHaveBeenCalledWith('run_1')
+    expect(composerDraft('run_1').error).toContain('the main server has no room')
     start.mockResolvedValueOnce(run({ id: 'run_1', status: 'provisioning' }))
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start again on the main server' })))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start again' })))
     expect(useStore.getState().runs.run_1?.status).toBe('provisioning')
+    expect(useStore.getState().runs.run_1?.machine).toBeUndefined()
   })
 
   it('offers a member who may not steer the session no button', () => {
     useStore.setState({ info: { member: { id: 'mem_v', role: 'viewer' } } } as never)
-    render(<MachineCallout run={on({ state: 'lost', saved_at: '2026-11-11T09:00:00Z' })} />)
-    expect(screen.queryByRole('button', { name: 'Start again on the main server' })).toBeNull()
-    expect(screen.getByText(/^Lost: later file changes/)).toBeDefined()
+    render(<MachineCallout run={on({ state: 'lost', saved_at: '2026-11-11T09:00:00Z' })} noComposer />)
+    expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull()
+    expect(screen.getByText(/^Lost: later file changes, files Git ignores such as \.env/)).toBeDefined()
+  })
+
+  it('leaves Start again to the message box where one is on screen', () => {
+    render(<MachineCallout run={on({ state: 'lost' })} />)
+    expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull()
+    const gate = (maySteer: boolean) => enhancedBlock({ run: on({ state: 'lost' }), maySteer, canResume: maySteer, refused: undefined, pending: 1, hasLease: true })
+    expect(gate(true)).toEqual({ reason: 'old-name is gone. Start again to go on.', restart: true })
+    expect(gate(false)?.restart).toBe(false)
+  })
+})
+
+describe('a session on a joined machine', () => {
+  const ctx = { viewerID: 'mem_1', viewerRole: 'collaborator', members: {}, mergedInto: {}, runs: {}, workspaces: {}, roomMessages: {}, roomStatus: {}, pausedRuns: { run_1: true }, startingRuns: {}, now: 0 } as StateContext
+  const mine = { member_id: 'mem_1', state: 'disconnected' as const, status: 'running' as const }
+
+  it('waits in Needs you for its owner once the machine is removed, and not while it is only out of reach', () => {
+    const lost = needsYou(on({ state: 'lost' }, mine), ctx)
+    expect(lost?.id).toBe('machine-gone')
+    expect(lost?.reason(on({ state: 'lost' }, mine), ctx)).toBe('old-name is gone. Start again to go on from the last save.')
+    expect(needsYou(on({ state: 'lost' }, mine), { ...ctx, viewerID: 'mem_2' })).toBeUndefined()
+    expect(needsYou(on({ state: 'unreachable' }, mine), { ...ctx, pausedRuns: {} })).toBeUndefined()
+  })
+
+  it('follows each read of the machines, since the server sends no event for one', () => {
+    useStore.setState({ runs: { run_1: on({}) } })
+    const read = (hosts: Partial<Host>[]) => act(() => useStore.getState().setMachines({ hosts: hosts as Host[] }))
+    const state = () => useStore.getState().runs.run_1?.machine?.state
+    read([{ id: 'host-1', name: 'big-1', link: 'unreachable', link_since: '2026-11-11T09:00:00Z' }])
+    expect(state()).toBe('unreachable')
+    read([{ id: 'host-1', name: 'big-1', link: 'connected' }])
+    expect(state()).toBe('connected')
+    read([])
+    expect(state()).toBe('lost')
   })
 })

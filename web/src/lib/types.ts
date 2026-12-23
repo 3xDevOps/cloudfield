@@ -111,6 +111,7 @@ export type AttentionKind =
   | 'room-question'
   | 'conversation'
   | 'disconnected'
+  | 'machine-gone'
   | 'blocked'
   | 'needs-input'
   | 'ready'
@@ -3001,6 +3002,8 @@ export interface ServerAwake {
  * server runs on. A failed measurement leaves its figures zero and sets its
  * error. */
 export interface ServerCapacity {
+  /** Logical CPUs; absent on an older server. */
+  cpu_count?: number
   memory_total_bytes: number
   memory_available_bytes: number
   /** Under it a launch is refused and session VMs are frozen and saved; a

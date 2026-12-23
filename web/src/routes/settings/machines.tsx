@@ -116,6 +116,7 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   const joinCode = client.hostJoinCode
   const hostList = listed && hosting && (
     <Hosts
+      key="hosts"
       hosts={hosts.result}
       error={hosts.error}
       client={hosting}
@@ -130,21 +131,16 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
       <p className="font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{error}</p>
     </Callout>
   )
-  // One fragment in every state, so the hosts keep their place, and an open dialog or a draft, when the machine is read.
-  return (
-    <>
-      {result
-        ? <Machine title={title} result={result} readAt={readAt} failed={failed} reading={reading} refresh={refresh} live={live} />
-        : (
-            <SettingsSection title={title} id="machine">
-              <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
-            </SettingsSection>
-          )}
-      {mayAdd && !unknown && joinCode && <AddMachine client={{ hostJoinCode: joinCode }} />}
-      {hostList}
-      {result && <History r={result} />}
-    </>
-  )
+  const machine = result
+    ? <Machine key="machine" title={title} result={result} readAt={readAt} failed={failed} reading={reading} refresh={refresh} live={live} />
+    : (
+        <SettingsSection key="machine" title={title} id="machine">
+          <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
+        </SettingsSection>
+      )
+  const add = mayAdd && !unknown && joinCode && <AddMachine key="add" client={{ hostJoinCode: joinCode }} />
+  // Keyed, so an open dialog or a draft stays when the first machine joins and the order changes.
+  return <>{listed ? [hostList, add, machine] : [machine, add]}{result && <History r={result} />}</>
 }
 
 function Machine({ title, result: r, readAt, failed, reading, refresh, live }: { title: string; result: ServerCapacity; readAt: string; failed: ReactNode; reading: boolean; refresh: () => void; live: boolean }) {

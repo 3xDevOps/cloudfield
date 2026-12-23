@@ -5,11 +5,13 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Code } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { RelativeTime } from '@/components/ui/relative-time'
+import type { NoticeTone } from '@/components/ui/status-dot'
 import { Switch } from '@/components/ui/switch'
 import { verbatim } from '@/components/update-banner-shared'
 import { ApiError, type Api } from '@/lib/api'
@@ -17,10 +19,13 @@ import { message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
 import type { Host, HostMode } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
+import { lostWithMachine } from '@/routes/run/machine-callout'
+import { MachinesOff } from '@/routes/settings/add-machine'
+import { SettingRow, settingsCard, TryAgain } from '@/routes/settings/layout'
 import { gib, Room } from '@/routes/settings/room'
 import { useStore } from '@/store'
 import { useIsSuperAdmin } from '@/store/hooks'
+import { takesNoneShort } from '@/store/machines'
 
 export type HostsClient = Pick<Api, 'hostList' | 'hostSet' | 'hostRemove' | 'hostWorkspaceSet' | 'hostMemberSet'>
 
@@ -88,35 +93,75 @@ export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
         </Callout>
       )}
       {!live && readAt && <p role="status" className="text-ui-sm text-muted">Not connected to the main server, so the machines below are as read <RelativeTime at={readAt} />.</p>}
-      {off && <Callout tone="warning" title="No session runs on these machines yet"><p className="[overflow-wrap:anywhere]">{off}</p></Callout>}
-      {hosts?.map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
+      {off && <MachinesOff title="No session runs on these machines yet" text={off} />}
+      {hosts && [...hosts].sort((a, b) => Number(stateOf(b).problem) - Number(stateOf(a).problem)).map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
     </>
   )
 }
 
+/** The one state a machine's header shows, and whether a person should look. */
+function stateOf(h: Host): { tone: NoticeTone; word: string; problem: boolean } {
+  if (h.mode === 'joined') return { tone: 'warning', word: 'Not checked yet', problem: true }
+  if (h.link === 'unreachable') return { tone: 'warning', word: 'Unreachable', problem: true }
+  if (h.link === 'never') return { tone: 'neutral', word: 'Not connected', problem: true }
+  if (h.takes_none) return { tone: 'warning', word: 'No new sessions', problem: true }
+  return { tone: 'done', word: 'Connected', problem: false }
+}
+
+/** "On", "On, disk full" while it takes no session, "Off, 2 sessions left" while it drains, and the sessions on it. */
+function heading(h: Host): string {
+  const sessions = h.sessions ? sessionCount(h.sessions) : ''
+  if (h.mode === 'off') return sessions ? `Off, ${sessions} left` : 'Off'
+  const mode = h.takes_none ? `${modeLabel[h.mode]}, ${takesNoneShort(h.takes_none).toLowerCase()}` : modeLabel[h.mode]
+  return sessions ? `${mode} / ${sessions}` : mode
+}
+
 function HostSection({ host: h, client, refresh, patch }: { host: Host; client: HostsClient; refresh: () => void; patch: (change: Partial<Host> | null) => void }) {
   const superAdmin = useIsSuperAdmin()
+  const id = useId()
   const joined = h.mode === 'joined'
+  const { tone, word, problem } = stateOf(h)
+  const [open, setOpen] = useState(problem)
+  const [had, setHad] = useState(problem)
+  const [removing, setRemoving] = useState(false)
+  // A new problem opens its machine; one that ends leaves it as the person has it.
+  if (had !== problem) {
+    setHad(problem)
+    if (problem) setOpen(true)
+  }
   const saved = (change: Partial<Host> | null) => {
     patch(change)
     refresh()
   }
   return (
-    <SettingsSection title={h.name} scope={h.mode === 'off' && h.sessions ? `Off, ${sessionCount(h.sessions)} left` : modeLabel[h.mode]}>
-      <LinkRow host={h} />
-      {joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
-      {h.takes_none && <SettingRow label="Right now" help={h.takes_none} control={<Badge tone="warning">No new sessions</Badge>} />}
-      {superAdmin && <ModeRow host={h} client={client} saved={saved} />}
-      <SessionsRow host={h} />
-      <ReportRows host={h} />
-      {superAdmin && <NameRow host={h} client={client} saved={saved} />}
-      <CapRow host={h} client={client} saved={saved} superAdmin={superAdmin} />
-      <HomeRow host={h} client={client} saved={saved} />
-      {superAdmin && <WorkspacesRow host={h} client={client} saved={saved} />}
-      <ReleaseRow host={h} />
-      {!joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
-      {superAdmin && <RemoveRow host={h} client={client} saved={saved} joined={joined} />}
-    </SettingsSection>
+    <Collapsible asChild open={open} onOpenChange={setOpen}>
+      <section aria-labelledby={id} className={settingsCard}>
+        <h3>
+          <CollapsibleTrigger className="min-h-12 gap-2 rounded-none px-3.5 py-2">
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
+              <span id={id} className="min-w-0 truncate text-title text-text">{h.name}</span>
+              <span className="text-ui-sm text-muted">{heading(h)}</span>
+            </span>
+            <Badge tone={tone}>{word}</Badge>
+          </CollapsibleTrigger>
+        </h3>
+        <CollapsibleContent className="flex min-w-0 flex-col divide-y divide-seam overflow-hidden">
+          <LinkRow host={h} />
+          {joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
+          {h.takes_none && <SettingRow label="Right now" help={h.takes_none} />}
+          {superAdmin && <ModeRow host={h} client={client} saved={saved} onRemove={() => setRemoving(true)} />}
+          <SessionsRow host={h} />
+          <ReportRows host={h} />
+          {superAdmin && <NameRow host={h} client={client} saved={saved} />}
+          <CapRow host={h} client={client} saved={saved} superAdmin={superAdmin} />
+          <HomeRow host={h} client={client} saved={saved} />
+          {superAdmin && <WorkspacesRow host={h} client={client} saved={saved} />}
+          <ReleaseRow host={h} />
+          {!joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
+          {superAdmin && <RemoveRow host={h} client={client} saved={saved} joined={joined} asking={removing} setAsking={setRemoving} />}
+        </CollapsibleContent>
+      </section>
+    </Collapsible>
   )
 }
 
@@ -130,7 +175,7 @@ function When({ at }: { at: string }) {
 }
 
 function LinkRow({ host: h }: { host: Host }) {
-  const badge = h.link === 'connected' ? <Badge tone="done">Connected</Badge> : h.link === 'unreachable' ? <Badge tone="failed">Unreachable</Badge> : <Badge>Not connected</Badge>
+  const badge = h.link === 'connected' ? <Badge tone="done">Connected</Badge> : h.link === 'unreachable' ? <Badge tone="warning">Unreachable</Badge> : <Badge>Not connected</Badge>
   const help: ReactNode = h.link === 'connected'
     ? <>Round trip {h.round_trip_ms === undefined ? 'not measured yet' : `${h.round_trip_ms < 10 ? h.round_trip_ms.toFixed(1) : Math.round(h.round_trip_ms)} ms`}.</>
     : h.link === 'unreachable'
@@ -175,7 +220,7 @@ function FingerprintRow({ host: h, superAdmin }: { host: Host; superAdmin: boole
   )
 }
 
-function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; saved: (change: Partial<Host>) => void }) {
+function ModeRow({ host: h, client, saved, onRemove }: { host: Host; client: HostsClient; saved: (change: Partial<Host>) => void; onRemove: () => void }) {
   const change = useChange()
   const [asking, setAsking] = useState<Chosen | null>(null)
   const set = (mode: Chosen) => void change.run(() => client.hostSet(h.id, { mode }), () => saved({ mode }))
@@ -204,7 +249,7 @@ function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
       <Dialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Is this the machine you joined?</DialogTitle>
+            <DialogTitle>Is this {h.name}?</DialogTitle>
             <DialogDescription>
               Compare this fingerprint with the one the join command printed on that machine. If they differ, remove this machine instead.
             </DialogDescription>
@@ -213,6 +258,15 @@ function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
           {asking !== 'off' && <p className="text-ui text-text">{loginsReadable}</p>}
           <DialogFooter>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setAsking(null)
+                onRemove()
+              }}
+            >
+              Remove machine…
+            </Button>
             <Button
               onClick={() => {
                 if (asking) set(asking)
@@ -427,9 +481,8 @@ function NameRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
   )
 }
 
-function RemoveRow({ host: h, client, saved, joined }: { host: Host; client: HostsClient; saved: (change: null) => void; joined: boolean }) {
+function RemoveRow({ host: h, client, saved, joined, asking, setAsking }: { host: Host; client: HostsClient; saved: (change: null) => void; joined: boolean; asking: boolean; setAsking: (asking: boolean) => void }) {
   const change = useChange()
-  const [asking, setAsking] = useState(false)
   const sessions = h.sessions ?? 0
   const remove = (force: boolean) => void change.run(() => client.hostRemove(h.id, force), () => saved(null))
   return (
@@ -446,8 +499,8 @@ function RemoveRow({ host: h, client, saved, joined }: { host: Host; client: Hos
               {sessions === 0
                 ? 'No session is on it. The main server refuses its key from now on.'
                 : h.link === 'connected'
-                  ? `The ${sessionCount(sessions)} on it stop. The main server saves each one first, and its running processes are lost.`
-                  : `It is not connected, so the ${sessionCount(sessions)} on it cannot be saved now. Work after each one's last save is lost.`}
+                  ? `The ${sessionCount(sessions)} on it stop. The main server saves each one first. Lost: ${lostWithMachine}.`
+                  : `It is not connected, so the ${sessionCount(sessions)} on it cannot be saved now. Lost: work after each one's last save, ${lostWithMachine}.`}
             </DialogDescription>
           </DialogHeader>
           <ul className="list-disc space-y-1.5 pl-5 text-ui text-muted">

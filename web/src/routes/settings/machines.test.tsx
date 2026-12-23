@@ -336,6 +336,8 @@ describe('Machines with hosts', () => {
     await act(async () => {})
   }
 
+  const unfold = (name: string) => fireEvent.click(within(screen.getByRole('region', { name })).getByRole('button', { name: new RegExp(`^${name}`) }))
+
   test('with no host the page is exactly today’s', async () => {
     await show(full())
     const today = page()
@@ -375,7 +377,7 @@ describe('Machines with hosts', () => {
     expect(card.getByRole('checkbox', { name: 'main-repo' }).hasAttribute('disabled')).toBe(true)
 
     fireEvent.click(card.getByRole('radio', { name: 'Only when picked' }))
-    const dialog = within(screen.getByRole('dialog', { name: 'Is this the machine you joined?' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Is this build-box?' }))
     expect(dialog.getByText(fingerprint)).toBeDefined()
     expect(client.hostSet).not.toHaveBeenCalled()
     expect(dialog.getByText('The administrator of that machine can read the logins of the sessions it runs.')).toBeDefined()
@@ -416,6 +418,9 @@ describe('Machines with hosts', () => {
   test('a member who is not a super admin sees the host and their own switch, no admin control', async () => {
     const client = hostsClient([host({ mode: 'named', session_cap: 2, workspaces: undefined })])
     await showHosts(client, bob)
+    // A machine that is well starts closed.
+    expect(screen.queryByRole('switch', { name: 'Run my sessions on this machine' })).toBeNull()
+    unfold('build-box')
     const card = within(screen.getByRole('region', { name: 'build-box' }))
     expect(card.queryByRole('radiogroup')).toBeNull()
     expect(card.queryByRole('button', { name: 'Remove…' })).toBeNull()
@@ -446,6 +451,8 @@ describe('Machines with hosts', () => {
     expect(gone.queryByRole('meter')).toBeNull()
     expect(gone.getByText('Needs update')).toBeDefined()
     expect(gone.getByRole('alert').textContent).toBe('host protocol 0 is below this server\'s minimum 1')
+    // Both have a problem to read, or are folded: the one that is well is.
+    unfold('twin-box')
     const twin = within(screen.getByRole('region', { name: 'twin-box' }))
     expect(twin.getByRole('alert').textContent).toMatch(/^Another machine connected with this machine's key .*; the main server closed it\.$/)
     expect(twin.getByText('open /dev/kvm: no such file or directory')).toBeDefined()
@@ -459,10 +466,10 @@ describe('Machines with hosts', () => {
     client.serverCapacity.mockImplementation(() => new Promise<ServerCapacity>((resolve) => { answer = resolve }))
     await showHosts(client)
     fireEvent.click(screen.getByRole('radio', { name: 'On' }))
-    expect(screen.getByRole('dialog', { name: 'Is this the machine you joined?' })).toBeDefined()
+    expect(screen.getByRole('dialog', { name: 'Is this build-box?' })).toBeDefined()
     await act(async () => answer(full()))
     expect(screen.getByText("Memory is under the launch line and the server's memory stall is at its limit.")).toBeDefined()
-    expect(screen.getByRole('dialog', { name: 'Is this the machine you joined?' })).toBeDefined()
+    expect(screen.getByRole('dialog', { name: 'Is this build-box?' })).toBeDefined()
   })
 
   test('a failed read of an empty host list leaves the page as it was', async () => {
@@ -487,6 +494,7 @@ describe('Machines with hosts', () => {
     const client = hostsClient([host({ mode: 'on' })])
     client.hostWorkspaceSet.mockRejectedValueOnce(new Error('host.workspace.set: permission denied: super admin only'))
     await showHosts(client)
+    unfold('build-box')
     fireEvent.click(screen.getByRole('checkbox', { name: 'docs-site' }))
     await act(async () => {})
     expect(screen.getByRole('alert').textContent).toBe('host.workspace.set: permission denied: super admin only')
@@ -517,7 +525,7 @@ describe('Machines with hosts', () => {
   test('a super admin adds a machine on a server with none, and a member cannot', async () => {
     const methods = ['server.capacity', 'host.list', 'host.join_code']
     const client = hostsClient([])
-    client.hostJoinCode.mockResolvedValueOnce({ code: 'srv-secret', address: 'server.example:2222', expires_at: '2026-11-27T10:30:00Z', machines_off: 'Sessions can\u2019t run on joined machines yet' })
+    client.hostJoinCode.mockResolvedValueOnce({ code: 'srv-secret', address: 'server.example:2222', expires_at: '2026-11-27T10:30:00Z', machines_off: 'Turn on two settings, then restart it. Run `sudo cfd-server config set a true`, `sudo cfd-server config set b true` there.' })
     await showHosts(client, bob, methods)
     expect(screen.queryByRole('button', { name: 'Add machine…' })).toBeNull()
     cleanup()
@@ -529,7 +537,8 @@ describe('Machines with hosts', () => {
     expect(client.hostJoinCode).toHaveBeenCalledWith('server.example:2222')
     expect(screen.getByText(/sudo cloudfield-server host join server\.example:2222$/)).toBeDefined()
     expect(screen.getByText('srv-secret')).toBeDefined()
-    expect(screen.getByText('Sessions can\u2019t run on joined machines yet')).toBeDefined()
+    expect(screen.getByText('Turn on two settings, then restart it.')).toBeDefined()
+    expect(screen.getByText(/^sudo cfd-server config set a true\s+sudo cfd-server config set b true\s+sudo systemctl restart aether-server$/)).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.queryByText('srv-secret')).toBeNull()
   })
@@ -537,5 +546,25 @@ describe('Machines with hosts', () => {
   test('the join command pins a release and nothing else', () => {
     expect(joinCommand('a:2222', 'v0.11.0-nightly.233 (60eac5d)')).toContain('--role none --version v0.11.0-nightly.233 && sudo')
     expect(joinCommand('a:2222', 'dev')).toContain('--role none && sudo')
+  })
+
+  test('machines with a problem come first and open, above the main server', async () => {
+    const client = hostsClient([
+      host({ id: 'h1', name: 'fine-box', mode: 'on', sessions: 2 }),
+      host({ id: 'h2', name: 'full-box', mode: 'on', takes_none: 'Takes no new session: its disk is full.' }),
+    ])
+    await showHosts(client)
+    const names = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)
+    expect(names.slice(0, 2)).toEqual(['full-boxOn, disk fullNo new sessions', 'fine-boxOn / 2 sessionsConnected'])
+    expect(names.indexOf('Main server')).toBeGreaterThan(1)
+    expect(screen.getByText('Takes no new session: its disk is full.')).toBeDefined()
+    expect(screen.queryByText('2 sessions on this machine.')).toBeNull()
+  })
+
+  test('a fingerprint that differs leads from the check to the removal', async () => {
+    await showHosts(hostsClient([host()]))
+    fireEvent.click(screen.getByRole('radio', { name: 'On' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Is this build-box?' })).getByRole('button', { name: 'Remove machine…' }))
+    expect(screen.getByRole('dialog', { name: 'Remove build-box?' })).toBeDefined()
   })
 })

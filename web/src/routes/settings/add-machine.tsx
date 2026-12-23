@@ -21,6 +21,17 @@ export function joinCommand(address: string, serverVersion: string): string {
   return `curl -fsSL ${installer} | sh -s -- --server --role none${release ? ` --version v${release}` : ''} && sudo cloudfield-server host join ${address}`
 }
 
+/** The server's sentence on why no session runs on a joined machine, and every command it names as one to copy, the restart last. */
+export function MachinesOff({ title, text }: { title: string; text: string }) {
+  const commands = [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1])
+  return (
+    <Callout tone="warning" title={title}>
+      <p className="[overflow-wrap:anywhere]">{commands.length ? text.slice(0, text.indexOf(' Run `')) : text}</p>
+      {commands.length > 0 && <div className="mt-1.5"><CopyableCommand command={[...commands, 'sudo systemctl restart aether-server'].join('\n')} wrap /></div>}
+    </Callout>
+  )
+}
+
 function Step({ n, title, children }: { n: number; title: ReactNode; children?: ReactNode }) {
   return (
     <li className="flex min-w-0 gap-2.5">
@@ -71,6 +82,7 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
             <DialogTitle>Add a machine</DialogTitle>
             <DialogDescription>Add only machines you control: the administrator of a machine can read the logins of the sessions it runs.</DialogDescription>
           </DialogHeader>
+          {code?.machines_off && <MachinesOff title="No session runs on it yet" text={code.machines_off} />}
           {code ? (
             <ol className="flex min-w-0 flex-col gap-4">
               <Step n={1} title="On the new machine, run:"><CopyableCommand command={joinCommand(code.address, version)} wrap /></Step>
@@ -87,7 +99,6 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
               </FormField>
             </form>
           )}
-          {code?.machines_off && <Callout tone="warning" title="No session runs on it yet"><p className="[overflow-wrap:anywhere]">{code.machines_off}</p></Callout>}
           {error && <p role="alert" className={verbatim}>{error}</p>}
           <DialogFooter>
             {code ? (

@@ -215,7 +215,7 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
       {/* A Standard session's main view, with no message box to hold a refused Resume or offer one. */}
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-2 empty:hidden">
         {!run.acp && <DraftFailure runID={run.id} failure={resumeError} compact />}
-        <MachineCallout run={run} />
+        <MachineCallout run={run} noComposer={!run.acp} />
         {!machineAway(run) && <SleepCallout run={run} noComposer={!run.acp} />}
       </div>
       <div className="relative min-h-0 flex-1">
