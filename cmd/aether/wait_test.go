@@ -22,13 +22,26 @@ func TestWaitExitsWithTheRunsOutcome(t *testing.T) {
 		name     string
 		run      protocol.Run
 		items    []protocol.AttentionItem
+		optional []protocol.AttentionItem
 		deadline <-chan time.Time
 		code     int
 		lines    []string
 	}{
 		{name: "completed", run: protocol.Run{Status: "completed"}, code: waitFinished, lines: []string{"session r1 Completed\n"}},
-		{name: "reported success", run: protocol.Run{Status: "needs-attention", Activity: "finished", Review: "ready"},
-			items: []protocol.AttentionItem{{Kind: protocol.AttentionKindReady, RunID: "r1"}}, code: waitFinished},
+		{name: "reported success", run: protocol.Run{Status: "needs-attention", Activity: "finished", Review: "ready"}, code: waitFinished},
+		{name: "older server reported success", run: protocol.Run{Status: "needs-attention", Activity: "finished", Review: "ready"},
+			items: []protocol.AttentionItem{{Kind: "ready", RunID: "r1"}}, code: waitFinished},
+		{name: "older server optional while working", run: protocol.Run{Status: "running", Activity: "needs-you"},
+			items: []protocol.AttentionItem{askItem()}, deadline: timedOut, code: waitTimedOut},
+		{name: "older server interrupted turn", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Reason: "turn interrupted"},
+			items: []protocol.AttentionItem{{Kind: protocol.AttentionKindNeedsInput, RunID: "r1", Reason: "Turn interrupted — warning · reply to continue"}}, code: waitWaiting},
+		{name: "optional while working", run: protocol.Run{Status: "running", Activity: "needs-you"},
+			optional: []protocol.AttentionItem{askItem()}, deadline: timedOut, code: waitTimedOut},
+		{name: "blocked beside optional", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Reason: "blocked: no token"},
+			optional: []protocol.AttentionItem{askItem()}, code: waitNeedsYou},
+		{name: "interrupted turn", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Reason: "turn interrupted"}, code: waitWaiting},
+		{name: "refusal", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Reason: "turn ended: refusal"}, code: waitNeedsYou},
+		{name: "start blocked", run: protocol.Run{Status: "provisioning"}, items: []protocol.AttentionItem{{Kind: protocol.AttentionKindBlocked, RunID: "r1"}}, code: waitNeedsYou},
 		{name: "failed", run: protocol.Run{Status: "failed", Reason: "agent exited 1: boom"}, code: waitFailed,
 			lines: []string{"session r1 Failed: agent exited 1: boom\n"}},
 		{name: "permission request", run: protocol.Run{Status: "needs-attention", Activity: "needs-you"},
@@ -62,7 +75,7 @@ func TestWaitExitsWithTheRunsOutcome(t *testing.T) {
 			tc.run.ID, tc.run.WorkspaceID = "r1", "ws1"
 			c := fakeControlMethods(t, map[string]*fakeReply{
 				protocol.MethodRunGet:            {result: protocol.RunResult{Run: tc.run}},
-				protocol.MethodAttentionList:     {result: protocol.AttentionListResult{Items: tc.items}},
+				protocol.MethodAttentionList:     {result: protocol.AttentionListResult{Items: tc.items, Optional: tc.optional}},
 				protocol.MethodWorkspaceList:     {result: protocol.WorkspaceListResult{}},
 				protocol.MethodWorkspaceTimeline: {result: protocol.WorkspaceTimelineResult{}},
 			})

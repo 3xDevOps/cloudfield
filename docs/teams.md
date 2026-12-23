@@ -975,7 +975,8 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 The dashboard shows each session as **Needs you**, **Finished: review the
 result**, **Working**, **Paused**, **Done** or **Failed**. **Needs you** means
 something blocks the session that you can resolve, such as a permission or
-question or a stalled session of yours. A session whose agent reported success
+question or a stalled session of yours. Questions that can use a default
+without blocking work are under **Optional** and do not count. A session whose agent reported success
 is **Finished: review**: it blocks nothing, so check its work before
 you close it. Everyone else sees that session as **Working** with
 "Waiting for Alice" ([failure-handling.md](failure-handling.md#needs-you)).

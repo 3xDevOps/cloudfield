@@ -19,7 +19,7 @@ const CloseWarningUnpublished = "unpublished"
 
 // RunReviewFinishedParams.WorkspaceID narrows the check to one workspace;
 // empty checks every workspace the caller reaches. ReadyOnly leaves out
-// the sessions put off for later, as Needs you does. Close names the
+// the sessions put off for later or awaiting a decision. Close names the
 // sessions to close, each as the caller was shown it.
 type RunReviewFinishedParams struct {
 	WorkspaceID string                `json:"workspace_id,omitempty"`

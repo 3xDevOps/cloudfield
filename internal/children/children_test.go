@@ -1738,7 +1738,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 	park(asked.RunID, domain.NeedsInputReasonPrefix+"which branch?", domain.ActivityNeedsYou)
 	park(paused.RunID, exited, domain.ActivityDisconnected)
 	h.runs.paused[domain.RunID(paused.RunID)] = true
-	park(interrupted.RunID, domain.InterruptedReason, domain.ActivityNeedsYou)
+	park(interrupted.RunID, domain.InterruptedReason, domain.ActivityWaiting)
 	vendorLimit := "You've hit your usage limit · resets 3pm"
 	park(limited.RunID, vendorLimit, domain.ActivityNeedsYou)
 	waitBroken := domain.WaitBrokenReasonPrefix + "pr:acme/app#7:checks resolved, wake undelivered"
@@ -1793,7 +1793,7 @@ func TestParentIsToldWhenASubsessionStops(t *testing.T) {
 	for id, want := range map[string][]string{
 		crashed.RunID:     {"review", "disconnected", exited, "Retry Enhanced", "cloudfield-internal subsession cancel --run-id " + crashed.RunID},
 		refused.RunID:     {"fix", "failed", "Authentication required", "cloudfield-internal send --to " + refused.RunID, "cloudfield-internal subsession cancel --run-id " + refused.RunID},
-		interrupted.RunID: {"port", "needs-you", domain.InterruptedReason, "cloudfield-internal send --to " + interrupted.RunID},
+		interrupted.RunID: {"port", "waiting", domain.InterruptedReason, "cloudfield-internal send --to " + interrupted.RunID},
 		limited.RunID:     {"docs", vendorLimit},
 		broken.RunID:      {"ci", waitBroken, "cloudfield-internal send --to " + broken.RunID},
 	} {

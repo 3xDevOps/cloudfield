@@ -77,6 +77,25 @@ func TestTranscribeWordsEachNoticeAndLinksItsWatch(t *testing.T) {
 	}
 }
 
+func TestTranscribeKeepsAnAutomaticFinishInTheConversation(t *testing.T) {
+	t.Parallel()
+	svc, sub := newNoticeService(t)
+	finish := runNotice(protocol.WatchFinished, "reported|1", "Agent reported done")
+	finish.Quiet = true
+	if err := svc.Transcribe(t.Context(), "m1", finish); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Transcribe(t.Context(), "m1", runNotice(protocol.WatchNeedsYou, "status:x", "Blocked: no credentials")); err != nil {
+		t.Fatal(err)
+	}
+	if e := <-sub.Events(); e.Payload.(events.AssistantNoticePayload).Kind != events.AssistantNoticeNeedsAttention {
+		t.Fatalf("first toast = %+v, want the blocker", e)
+	}
+	if b, err := os.ReadFile(svc.logPath("m1")); err != nil || !strings.Contains(string(b), finish.Body) {
+		t.Fatalf("transcript = %s, %v; want the finish", b, err)
+	}
+}
+
 func TestTranscribeWritesNothingForAMemberBeingRemoved(t *testing.T) {
 	t.Parallel()
 	svc, sub := newNoticeService(t)

@@ -154,10 +154,7 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 	}
 	waitRunStatus(t, sub, &seen, string(runID), domain.RunRunning)
 	close(release)
-	waitEvent(t, sub, &seen, "the finished notice", func(e events.Event) bool {
-		p, ok := e.Payload.(events.AssistantNoticePayload)
-		return ok && e.RunID == runID && p.Kind == events.AssistantNoticeFinished
-	})
+	waitAssistantDelivery(t, env, sub, &seen, watches.Watches[0].ID, protocol.WatchFinished)
 
 	_, graceSigner := writeClientKey(t)
 	grace := &domain.Member{DisplayName: "Grace", Color: "#911eb4", Role: domain.RoleSuperAdmin}

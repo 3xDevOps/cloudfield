@@ -639,10 +639,11 @@ const (
 // in a working one.
 func insightsStateTimes(ctx context.Context, tx *sql.Tx, q InsightsQuery, args []any, out *Insights) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT t.run_id, t.from_status, t.to_status, t.activity, t.at
+		SELECT t.run_id, t.from_status, t.to_status,
+			CASE WHEN t.activity IN ('needs-you', '') AND t.reason = :interrupted THEN 'waiting' ELSE t.activity END, t.at
 		FROM visible_runs r JOIN run_state_transitions t ON t.run_id = r.id
 		WHERE `+q.ownerScope()+` AND `+insightsFinishedIn+`
-		ORDER BY t.run_id, t.at, t.rowid`, args...)
+		ORDER BY t.run_id, t.at, t.rowid`, append(args, sql.Named("interrupted", domain.InterruptedReason))...)
 	if err != nil {
 		return fmt.Errorf("store: insights: state times: %w", err)
 	}

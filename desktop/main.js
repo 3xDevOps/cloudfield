@@ -386,6 +386,16 @@ function main() {
     if (target && (step === 'in' || step === 'out' || step === 'reset')) zoom.zoomWindow(target, step)
   })
 
+  ipcMain.on('attention:read-ignored', (event, identity) => {
+    event.returnValue = senderWindow(event) ? notify.readIgnored(identity) : undefined
+  })
+  ipcMain.on('attention:save-ignored', (event, identity, keys) => {
+    if (senderWindow(event)) notify.saveIgnored(identity, keys)
+  })
+  ipcMain.on('attention:count', (event, count) => {
+    if (senderWindow(event)) notify.setNeedsYouCount(count)
+  })
+
   ipcMain.on('updates:notify', (event, update) => {
     if (!senderWindow(event)) return
     const { key, title, body } = update || {}

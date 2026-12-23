@@ -139,7 +139,6 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	want := map[domain.RunID][2]string{
 		permission.ID:       {protocol.AttentionKindPermission, "Permission requested"},
 		asks.ID:             {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
-		interrupted.ID:      {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
 		warned.ID:           {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — Codex dismissed questions that could not be recorded for you to see: no space left on device · reply to continue"},
 		overDisk.ID:         {protocol.AttentionKindNeedsInput, "disk limit: 32.1 GB of 32.0 GB"},
 		notStarted.ID:       {protocol.AttentionKindNeedsInput, "Sandbox did not start: fake runtime: no room to start"},
@@ -155,7 +154,6 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		cannotCarry.ID:      {protocol.AttentionKindNeedsInput, "Sandbox did not start: " + carriedOnly},
 		childCannotCarry.ID: {protocol.AttentionKindNeedsInput, "Sandbox did not start: " + carriedChild},
 		failed.ID:           {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
-		finished.ID:         {protocol.AttentionKindReady, "Finished: review the result"},
 		childBlocked.ID:     {protocol.AttentionKindBlocked, "Blocked: no credentials"},
 	}
 	for id, w := range want {
@@ -164,7 +162,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 			t.Errorf("session %s = %+v, want kind %q reason %q", id, item, w[0], w[1])
 		}
 	}
-	for _, id := range []domain.RunID{paused.ID, working.ID, subsessions.ID, ci.ID, process.ID, lead.ID, heldSuccess.ID, heldFailure.ID, bobs.ID, e.run.ID} {
+	for _, id := range []domain.RunID{interrupted.ID, finished.ID, paused.ID, working.ID, subsessions.ID, ci.ID, process.ID, lead.ID, heldSuccess.ID, heldFailure.ID, bobs.ID, e.run.ID} {
 		if item, ok := got[id]; ok {
 			t.Errorf("session %s listed for Ada: %+v", id, item)
 		}
@@ -179,18 +177,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		t.Errorf("stalled = %q on the stalled session, %q on a broken wait and %q on a question, want it on the first only",
 			got[late.ID].Stalled, got[stranded.ID].Stalled, got[asks.ID].Stalled)
 	}
-	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
-	if perr != nil {
-		t.Fatal(perr)
-	}
-	var listed protocol.AttentionListResult
-	if err := json.Unmarshal(raw, &listed); err != nil {
-		t.Fatal(err)
-	}
-	if last := listed.Items[len(listed.Items)-1]; last.RunID != string(finished.ID) {
-		t.Errorf("last item = %s, want the oldest item, finished, after every item that asks something", last.RunID)
-	}
-	raw, perr = callJSON(t, e, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(warned.ID)})
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(warned.ID)})
 	if perr != nil {
 		t.Fatal(perr)
 	}
@@ -311,14 +298,44 @@ func TestAttentionListFindsRoomRequestsBeyondTheNewestPage(t *testing.T) {
 	if _, _, err := e.srv.cfg.Control.Acquire(string(bobs.ID), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)
 	}
-	if q := attentionItems(t, e, bob.ID, protocol.AttentionListParams{})[bobs.ID]; q.Kind != protocol.AttentionKindQueuedMessage || q.Message == nil || q.Message.ID != wake.ID ||
-		q.Message.Via != domain.ViaAgentMail || q.Reason != domain.AgentMailReason {
+	second := post(bobs.ID, store.RoomMessageQuestion, "", "And the backup?", "q2")
+	other := post(e.run.ID, store.RoomMessageSteerRequest, store.RoomMessageQueued, "use main", "s2")
+	messages := map[string]protocol.AttentionItem{}
+	for _, it := range attentionResult(t, e, bob.ID).Items {
+		if it.Message != nil {
+			messages[it.Message.ID] = it
+		}
+	}
+	for _, m := range []*store.RoomMessage{question, second, steer, other, wake} {
+		if messages[m.ID].RunID != string(m.RunID) {
+			t.Fatalf("request %s hidden by another request: %+v", m.ID, messages)
+		}
+	}
+	if q := messages[wake.ID]; q.Kind != protocol.AttentionKindQueuedMessage || q.Message.Via != domain.ViaAgentMail || q.Reason != domain.AgentMailReason {
 		t.Errorf("a held mail wake on the controller's own session = %+v, want it listed as agent mail", q)
 	}
 
 	e.srv.cfg.Store = noOpenRoomRequests{e.store}
 	if q := attentionItems(t, e, bob.ID, protocol.AttentionListParams{})[bobs.ID]; q.Kind != protocol.AttentionKindRoomQuestion || q.Reason != "A teammate asked a question" || q.Message != nil {
 		t.Errorf("room question without its text = %+v", q)
+	}
+}
+
+func TestAttentionKeepsIndependentRequestsBesideABlocker(t *testing.T) {
+	e := newTestEnv(t, nil)
+	stamp, err := e.store.UpdateRunStatus(t.Context(), e.run.ID, domain.RunNeedsAttention, "blocked: missing access", domain.ActivityNeedsYou, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.runs.mu.Lock()
+	e.runs.acpPending = map[domain.RunID][]acphost.Request{e.run.ID: {
+		{ID: "first", Kind: acphost.RequestPermission}, {ID: "second", Kind: acphost.RequestPermission},
+	}}
+	e.runs.mu.Unlock()
+	list := attentionResult(t, e, e.member.ID)
+	if len(list.Items) != 3 || list.Items[0].Kind != protocol.AttentionKindBlocked || list.Items[0].StatusSeq != stamp.StatusSeq ||
+		list.Items[1].Request.ID != "first" || list.Items[2].Request.ID != "second" {
+		t.Fatalf("want both permissions and the blocker: %+v", list.Items)
 	}
 }
 

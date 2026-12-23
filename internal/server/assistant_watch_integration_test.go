@@ -136,28 +136,9 @@ func TestIntegrationAssistantWatchesRun(t *testing.T) {
 	}
 	// The notice is announced before its assistant delivery is recorded;
 	// the record's watch.changed follows.
-	var got protocol.WatchGetResult
-	statuses := map[string]string{}
-	waitEvent(t, sub, &seen, "the assistant delivery record", func(e events.Event) bool {
-		if p, ok := e.Payload.(events.WatchChangedPayload); !ok || p.WatchID != watchID {
-			return false
-		}
-		if perr := env.call(protocol.MethodWatchGet, protocol.WatchIDParams{WatchID: watchID}, &got); perr != nil {
-			t.Fatalf("watch.get: %v", perr)
-		}
-		if len(got.Notifications) != 1 || got.Notifications[0].Condition != protocol.WatchNeedsYou || got.Notifications[0].Body != "pick a database" {
-			t.Fatalf("watch notifications = %+v, want the one need", got.Notifications)
-		}
-		for _, d := range got.Notifications[0].Deliveries {
-			statuses[d.Channel] = d.Status
-		}
-		return statuses[protocol.WatchChannelAssistant] != protocol.WatchStatusPending
-	})
-	// The owner has no push device, so nothing pushed the need; skipped is
-	// only for a push the run's own notification already made.
-	if statuses[protocol.WatchChannelInApp] != protocol.WatchStatusDelivered || statuses[protocol.WatchChannelAssistant] != protocol.WatchStatusDelivered ||
-		statuses[protocol.WatchChannelPush] != protocol.WatchStatusNoDestination {
-		t.Fatalf("deliveries = %+v, want in-app and assistant delivered, push no_destination", got.Notifications[0].Deliveries)
+	got := waitAssistantDelivery(t, env, sub, &seen, watchID, protocol.WatchNeedsYou)
+	if len(got.Notifications) != 1 || got.Notifications[0].Body != "pick a database" {
+		t.Fatalf("watch notifications = %+v, want the one need", got.Notifications)
 	}
 	publishStatus()
 	waitEvent(t, sub, &seen, "the second status event", func(e events.Event) bool {
@@ -173,14 +154,8 @@ func TestIntegrationAssistantWatchesRun(t *testing.T) {
 	}
 
 	close(release)
-	finished := waitEvent(t, sub, &seen, "the finished notice", noticeOf(events.AssistantNoticeFinished))
-	if p := finished.Payload.(events.AssistantNoticePayload); !strings.Contains(p.Title, "finished") && !strings.Contains(p.Title, "failed") {
-		t.Fatalf("finished notice = %+v", p)
-	}
-	if perr := env.call(protocol.MethodWatchGet, protocol.WatchIDParams{WatchID: watchID}, &got); perr != nil {
-		t.Fatalf("watch.get: %v", perr)
-	}
-	if len(got.Notifications) != 2 || got.Notifications[0].Condition != protocol.WatchFinished {
+	got = waitAssistantDelivery(t, env, sub, &seen, watchID, protocol.WatchFinished)
+	if len(got.Notifications) != 2 {
 		t.Fatalf("watch notifications after the run ended = %+v, want the finish on top of the need", got.Notifications)
 	}
 
@@ -204,6 +179,42 @@ func TestIntegrationAssistantWatchesRun(t *testing.T) {
 	if attentionNotices != 1 || finishedNotices != 1 {
 		t.Fatalf("transcript holds %d needs-attention and %d finished notices, want one each: %v", attentionNotices, finishedNotices, history.Frames)
 	}
+}
+
+func waitAssistantDelivery(t *testing.T, env *assistantEnv, sub events.Subscription, seen *[]events.Event, watchID, condition string) protocol.WatchGetResult {
+	t.Helper()
+	var got protocol.WatchGetResult
+	waitEvent(t, sub, seen, "assistant delivery of "+condition, func(e events.Event) bool {
+		if p, ok := e.Payload.(events.AssistantNoticePayload); ok && p.WatchID == watchID && p.Kind == events.AssistantNoticeFinished {
+			t.Fatalf("automatic follow announced the finish: %+v", p)
+		}
+		if p, ok := e.Payload.(events.WatchChangedPayload); !ok || p.WatchID != watchID {
+			return false
+		}
+		if perr := env.call(protocol.MethodWatchGet, protocol.WatchIDParams{WatchID: watchID}, &got); perr != nil {
+			t.Fatalf("watch.get: %v", perr)
+		}
+		if len(got.Notifications) == 0 || got.Notifications[0].Condition != condition {
+			return false
+		}
+		statuses := map[string]string{}
+		for _, d := range got.Notifications[0].Deliveries {
+			statuses[d.Channel] = d.Status
+		}
+		if statuses[protocol.WatchChannelAssistant] == protocol.WatchStatusPending {
+			return false
+		}
+		// There is no push device. An automatic finish skips push altogether.
+		push := protocol.WatchStatusNoDestination
+		if condition == protocol.WatchFinished {
+			push = protocol.WatchStatusSkipped
+		}
+		if statuses[protocol.WatchChannelInApp] != protocol.WatchStatusDelivered || statuses[protocol.WatchChannelAssistant] != protocol.WatchStatusDelivered || statuses[protocol.WatchChannelPush] != push {
+			t.Fatalf("%s deliveries = %+v, want in-app and assistant delivered, push %s", condition, got.Notifications[0].Deliveries, push)
+		}
+		return true
+	})
+	return got
 }
 
 // seedAssistantWorkspace creates a workspace with one commit on main, pushed

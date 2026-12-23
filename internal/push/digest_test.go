@@ -86,6 +86,36 @@ func (waiting) Sent(context.Context, *store.DigestItem, []DeviceResult, error, b
 }
 func (waiting) Dropped(context.Context, *store.DigestItem, string) error { return nil }
 
+// A requested watch's finish, unlike a run's own needs, is batched.
+func (h *harness) queueFinish(title string) {
+	h.t.Helper()
+	if err := h.svc.Queue(h.ctx, &store.DigestItem{
+		MemberID: h.ada.ID, Source: "watch", Key: title, Kind: KindDone, Workspace: "proj",
+		Title: title, Body: "Agent reported done", CreatedAt: h.clock.now(),
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) quietForHalfHour() {
+	h.t.Helper()
+	now := h.clock.now().UTC()
+	if err := h.db.PutNotifyPrefs(h.ctx, h.ada.ID, store.NotifyPrefs{
+		Push: true, Level: protocol.NotifyBatched, DigestAt: "09:00",
+		QuietStart: now.Add(-time.Hour).Format("15:04"), QuietEnd: now.Add(30 * time.Minute).Format("15:04"), QuietTZ: "UTC",
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) liveFailure(run *domain.Run) {
+	h.t.Helper()
+	if _, err := h.db.FinishRunReported(h.ctx, run.ID, domain.RunNeedsAttention, "agent reported failure", domain.ActivityFailed, nil, nil); err != nil {
+		h.t.Fatal(err)
+	}
+	h.publish(run, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFailed, OutcomeUnseen: true})
+}
+
 func TestAnItemThatWaitsDoesNotMakeTheDigestDue(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -96,9 +126,7 @@ func TestAnItemThatWaitsDoesNotMakeTheDigestDue(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
-	h.finish(run)
-	h.eventuallyQueued(h.ada, 2)
+	h.queueFinish("Upgrade the linter")
 	if err := h.svc.sendDigest(h.ctx, h.ada.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +136,7 @@ func TestAnItemThatWaitsDoesNotMakeTheDigestDue(t *testing.T) {
 	if err := h.svc.sendDigest(h.ctx, h.ada.ID); err != nil {
 		t.Fatal(err)
 	}
-	phone.expect(t, notification{Title: "Cloudfield · 1 done", Body: "proj  Upgrade the linter: Finished: review the result  [Review]", Notice: true})
+	phone.expect(t, notification{Title: "Cloudfield · 1 done", Body: "proj  Upgrade the linter: Agent reported done  [Review]", Notice: true})
 	if got := h.digestItems(h.ada); len(got) != 1 || got[0].Key != "old" {
 		t.Fatalf("digest holds %+v, want the waiting item alone", got)
 	}
@@ -118,12 +146,9 @@ func TestTheBatchedLevelSendsOneDigestOnTheHalfHour(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
-	a, b := h.run(h.ada, "Upgrade the linter", domain.LaunchACP), h.run(h.ada, "Rotate the keys", domain.LaunchACP)
-
-	h.finish(a)
-	h.eventuallyQueued(h.ada, 1)
-	h.finish(b)
-	h.eventuallyQueued(h.ada, 2)
+	h.queueFinish("Upgrade the linter")
+	h.clock.advance(time.Millisecond)
+	h.queueFinish("Rotate the keys")
 	phone.expectNone(t, testQuiet)
 	h.svc.sendDigests(h.ctx)
 	phone.expectNone(t, testQuiet)
@@ -132,7 +157,7 @@ func TestTheBatchedLevelSendsOneDigestOnTheHalfHour(t *testing.T) {
 	h.svc.sendDigests(h.ctx)
 	phone.expect(t, notification{
 		Title:  "Cloudfield · 2 done",
-		Body:   "proj  Upgrade the linter: Finished: review the result  [Review]\nproj  Rotate the keys: Finished: review the result  [Review]",
+		Body:   "proj  Upgrade the linter: Agent reported done  [Review]\nproj  Rotate the keys: Agent reported done  [Review]",
 		Notice: true,
 	})
 	if got := h.digestItems(h.ada); len(got) != 0 {
@@ -147,27 +172,29 @@ func TestAnItemSeenBeforeTheDigestIsDroppedAndAnEmptyDigestIsNotSent(t *testing.
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	run, kept := h.run(h.ada, "Upgrade the linter", domain.LaunchACP), h.run(h.ada, "Rotate the keys", domain.LaunchACP)
-	h.finish(run)
+	h.quietForHalfHour()
+	h.liveFailure(run)
 	h.eventuallyQueued(h.ada, 1)
-	h.finish(kept)
+	h.liveFailure(kept)
 	h.eventuallyQueued(h.ada, 2)
 
-	if _, _, err := h.db.SetRunReview(h.ctx, run.ID, domain.ReviewAccepted, domain.ReviewReady); err != nil {
-		t.Fatalf("SetRunReview: %v", err)
+	if _, err := h.db.ClearRunOutcomeUnseen(h.ctx, run.ID, h.ada.ID); err != nil {
+		t.Fatal(err)
 	}
 	h.clock.advance(30 * time.Minute)
 	if err := h.svc.sendDigest(h.ctx, h.ada.ID); err != nil {
 		t.Fatal(err)
 	}
 	phone.expect(t, notification{
-		Title: "Cloudfield · 1 done", Body: "proj  Rotate the keys: Finished: review the result  [Review]", Notice: true,
+		Title: "Cloudfield · 1 need you", Body: "Overnight: proj  Rotate the keys: Agent reported failure, review the result  [Answer]", Notice: true,
 	})
 
 	late := h.run(h.ada, "Write the docs", domain.LaunchACP)
-	h.finish(late)
+	h.quietForHalfHour()
+	h.liveFailure(late)
 	h.eventuallyQueued(h.ada, 1)
-	if _, _, err := h.db.SetRunReview(h.ctx, late.ID, domain.ReviewAccepted, domain.ReviewReady); err != nil {
-		t.Fatalf("SetRunReview: %v", err)
+	if _, err := h.db.ClearRunOutcomeUnseen(h.ctx, late.ID, h.ada.ID); err != nil {
+		t.Fatal(err)
 	}
 	h.clock.advance(30 * time.Minute)
 	if err := h.svc.sendDigest(h.ctx, h.ada.ID); err != nil {
@@ -249,9 +276,10 @@ func TestAPausedSessionsItemWaitsAndAnOpenedResultLeavesTheDigest(t *testing.T) 
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	paused, opened := h.run(h.ada, "Paused", domain.LaunchACP), h.run(h.ada, "Opened", domain.LaunchACP)
-	h.finish(paused)
+	h.quietForHalfHour()
+	h.liveFailure(paused)
 	h.eventuallyQueued(h.ada, 1)
-	h.finish(opened)
+	h.liveFailure(opened)
 	h.eventuallyQueued(h.ada, 2)
 
 	h.runs.paused.Store(true)
@@ -271,7 +299,7 @@ func TestAPausedSessionsItemWaitsAndAnOpenedResultLeavesTheDigest(t *testing.T) 
 	if err := h.svc.sendDigest(h.ctx, h.ada.ID); err != nil {
 		t.Fatal(err)
 	}
-	phone.expect(t, notification{Title: "Cloudfield · 1 done", Body: "proj  Paused: Finished: review the result  [Review]", Notice: true})
+	phone.expect(t, notification{Title: "Cloudfield · 1 need you", Body: "Overnight: proj  Paused: Agent reported failure, review the result  [Answer]", Notice: true})
 	if got := h.digestItems(h.ada); len(got) != 0 {
 		t.Fatalf("digest still holds %d items", len(got))
 	}
@@ -284,7 +312,8 @@ func TestADigestItemIsCheckedOnOneRead(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	run := h.run(h.ada, "Moving", domain.LaunchACP)
-	h.finish(run)
+	h.quietForHalfHour()
+	h.liveFailure(run)
 	h.eventuallyQueued(h.ada, 1)
 	claim := func() { h.runs.paused.Store(true) }
 	h.runs.afterState.Store(&claim)
@@ -292,7 +321,7 @@ func TestADigestItemIsCheckedOnOneRead(t *testing.T) {
 	if err := h.svc.sendDigest(h.ctx, h.ada.ID); err != nil {
 		t.Fatal(err)
 	}
-	phone.expect(t, notification{Title: "Cloudfield · 1 done", Body: "proj  Moving: Finished: review the result  [Review]", Notice: true})
+	phone.expect(t, notification{Title: "Cloudfield · 1 need you", Body: "Overnight: proj  Moving: Agent reported failure, review the result  [Answer]", Notice: true})
 }
 
 func TestExpiredBurstsWithoutANeedAreForgotten(t *testing.T) {
@@ -348,17 +377,17 @@ func TestAResultQueuedAfterADashboardHoldKeepsItsTime(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.subscribe(h.ada)
-	h.level(h.ada, protocol.NotifyBatched)
+	h.quietForHalfHour()
 	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
 	h.svc.Active(h.ada.ID)
-	h.finish(run)
+	h.liveFailure(run)
 	h.eventuallyQueued(h.ada, 1)
 	got, err := h.db.GetRun(h.ctx, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if item := h.digestItems(h.ada)[0]; got.ReviewChangedAt == nil || !item.CreatedAt.Equal(got.ReviewChangedAt.UTC()) {
-		t.Fatalf("queued at %v, want when the session finished (%v)", item.CreatedAt, got.ReviewChangedAt)
+	if item := h.digestItems(h.ada)[0]; got.StatusChangedAt == nil || !item.CreatedAt.Equal(got.StatusChangedAt.UTC()) {
+		t.Fatalf("queued at %v, want when the session failed (%v)", item.CreatedAt, got.StatusChangedAt)
 	}
 }
 
@@ -399,7 +428,7 @@ func TestAResultFromQuietHoursHeldByTheDashboardStaysOvernight(t *testing.T) {
 	}
 	h.svc.Active(h.ada.ID)
 	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
-	h.finish(run)
+	h.liveFailure(run)
 	// Quiet hours end while the dashboard still holds the result.
 	h.clock.advance(time.Hour + time.Minute)
 	h.eventuallyQueued(h.ada, 1)

@@ -48,6 +48,52 @@ func TestRunActivityChangeRecordsTransition(t *testing.T) {
 	}
 }
 
+// An older server marked interrupted turns as needs-you. The next turn
+// after an interruption is not a response to a request.
+func TestInsightsDoesNotTimeAnInterruptionAsWaitingForAPerson(t *testing.T) {
+	ctx := t.Context()
+	db := openTestDB(t)
+	ws := mustCreateWorkspace(t, db).ID
+	owner := mustCreateMember(t, db).ID
+	now := time.Now().UTC()
+	day := Interval{Start: now.Add(-time.Hour), End: now.Add(time.Hour)}
+	q := InsightsQuery{From: day.Start, To: day.End, Now: now, Buckets: []Interval{day}, Days: []Interval{day},
+		Previous: Interval{Start: day.Start.Add(-2 * time.Hour), End: day.Start}}
+	r := mustCreateRun(t, db, ws, owner, domain.RunQueued)
+	from := r.Status
+	for _, step := range []struct {
+		minute   time.Duration
+		to       domain.RunStatus
+		activity domain.RunActivity
+		reason   string
+	}{
+		{0, domain.RunRunning, domain.ActivityWorking, ""},
+		{1, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.InterruptedReason},
+		{4, domain.RunRunning, domain.ActivityWorking, ""},
+		{5, domain.RunNeedsAttention, domain.ActivityNeedsYou, domain.StoppedShortReasonPrefix + "refusal"},
+		{12, domain.RunRunning, domain.ActivityWorking, ""},
+		{13, domain.RunCompleted, "", ""},
+	} {
+		at := day.Start.Add(step.minute * time.Minute)
+		if _, err := db.db.ExecContext(ctx, `INSERT INTO run_state_transitions
+			(run_id, workspace_id, from_status, to_status, reason, activity, at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, ws, from, step.to, step.reason, step.activity, at.UnixNano()); err != nil {
+			t.Fatal(err)
+		}
+		from = step.to
+	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE runs SET status = 'completed', finished_at = ? WHERE id = ?`, now.UnixNano(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.Insights(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Durations.MedianWaiting != 7*time.Minute || got.Durations.MedianResponse != 7*time.Minute {
+		t.Fatalf("durations = %+v, want only the seven minutes after the refusal", got.Durations)
+	}
+}
+
 func TestStartingPRIsSearchableButNotASessionOutcome(t *testing.T) {
 	db := openTestDB(t)
 	ctx := t.Context()

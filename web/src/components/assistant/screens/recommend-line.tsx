@@ -6,7 +6,7 @@ import { Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { SessionScreen } from '@/lib/session-types'
 import type { AttentionQuestion } from '@/lib/types'
-import { useAttention } from '@/routes/needs-you/attention'
+import { useOpenQuestions } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 
 /** Opens a question in Needs you; on a phone the Assistant covers the page, so it closes first. */
@@ -38,7 +38,7 @@ export function AssistantPick() {
 /** The Assistant's recommendation in the conversation, while its question is open at the version it named. */
 export function RecommendLine({ screen }: { screen: SessionScreen }) {
   const id = screen.question_ids?.[0] ?? ''
-  const items = useAttention((s) => s.items)
+  const items = useOpenQuestions()
   const item = items?.find((it) => it.question?.id === id)
   const open = useOpenQuestion()
   const q = item?.question

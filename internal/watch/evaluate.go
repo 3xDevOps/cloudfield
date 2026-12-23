@@ -305,23 +305,12 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 			}
 		}
 	}
-	fired := w.Fired[protocol.WatchFinished]
-	if at, live := strings.CutPrefix(fired, "reported|live|"); live && run.Status == domain.RunCompleted && at != "" {
-		nanos, err := strconv.ParseInt(at, 10, 64)
-		if err != nil {
-			return reading{}, fmt.Errorf("watch %s finished key %q: %w", w.ID, fired, err)
-		}
-		resumed, err := s.store.RunResumedSince(ctx, run.ID, time.Unix(0, nanos))
-		if err != nil {
-			return reading{}, fmt.Errorf("read session %s history: %w", run.ID, err)
-		}
-		if resumed {
-			fired = ""
-		}
-	}
 	var finished string
-	key, body, ok := runFinish(run, fired)
-	if ok && run.OutcomeHeld() && followed(w) && (strings.HasPrefix(key, "reported|") || key == "failed") {
+	key, body, ok, err := s.currentFinish(ctx, run, w.Fired[protocol.WatchFinished])
+	if err != nil {
+		return reading{}, err
+	}
+	if ok && run.OutcomeHeld() && automaticFollow(w) && (strings.HasPrefix(key, "reported|") || key == "failed") {
 		ok = false
 	}
 	if ok {
@@ -417,11 +406,9 @@ func (s *Service) runNeeds(run *domain.Run) ([]need, bool) {
 			}
 		}
 	}
-	if len(out) > 0 || !run.NeedsAttention(false) || run.Review == domain.ReviewReady {
+	if len(out) > 0 {
 		return out, false
 	}
-	// A need the push layer shows and does not announce is not announced
-	// to a watcher either.
 	body := push.AttentionBody(run)
 	if body == "" {
 		return out, false
@@ -429,12 +416,13 @@ func (s *Service) runNeeds(run *domain.Run) ([]need, bool) {
 	return []need{{key: "status:" + run.NeedKey(), body: body}}, false
 }
 
-// followed is whether Follow made w for the assistant, rather than a person
-// or an assistant asking for that session. Its finished notice skips a
-// subsession's outcome, which is for the parent agent only
-// (domain.Run.OutcomeHeld); an asked-for one does not.
+// followed reports whether Follow made w, even if the member later adopted it.
 func followed(w *store.Watch) bool {
 	return w.Source == protocol.WatchSourceAssistant && strings.HasPrefix(w.IdempotencyKey, followKeyPrefix)
+}
+
+func automaticFollow(w *store.Watch) bool {
+	return followed(w) && !w.Adopted
 }
 
 func (s *Service) requestLine(run *domain.Run, input *domain.RunInputRequest, label string) string {
@@ -454,6 +442,26 @@ func (s *Service) requestLine(run *domain.Run, input *domain.RunInputRequest, la
 
 func inputKey(r *domain.RunInputRequest) string {
 	return "input:" + r.SessionID + "|" + r.Kind + "|" + r.ID
+}
+
+// currentFinish distinguishes the completion of a live report from a
+// new finish after the session went back to work between checks.
+func (s *Service) currentFinish(ctx context.Context, run *domain.Run, prev string) (string, string, bool, error) {
+	if at, live := strings.CutPrefix(prev, "reported|live|"); live && run.Status == domain.RunCompleted && at != "" {
+		nanos, err := strconv.ParseInt(at, 10, 64)
+		if err != nil {
+			return "", "", false, fmt.Errorf("session %s finished key %q: %w", run.ID, prev, err)
+		}
+		resumed, err := s.store.RunResumedSince(ctx, run.ID, time.Unix(0, nanos))
+		if err != nil {
+			return "", "", false, fmt.Errorf("read session %s history: %w", run.ID, err)
+		}
+		if resumed {
+			prev = ""
+		}
+	}
+	key, body, ok := runFinish(run, prev)
+	return key, body, ok, nil
 }
 
 // runFinish words how the run ended, keeping apart what the agent
@@ -548,6 +556,8 @@ func (s *Service) notifications(ctx context.Context, w *store.Watch, notices []N
 		}
 		d := store.WatchDelivery{Channel: protocol.WatchChannelPush, At: now}
 		switch {
+		case quietFinish(w, n.Condition):
+			d.Status, d.Detail = protocol.WatchStatusSkipped, finishInConversation
 		case !prefs.Push:
 			d.Status, d.Detail = protocol.WatchStatusDisabled, "Push is off in your notification settings"
 		case s.push == nil:

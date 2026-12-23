@@ -149,6 +149,87 @@ func (e *testEnv) waitRunReason(t *testing.T, run domain.RunID, reason string) {
 	})
 }
 
+func TestEnhancedInterruptionKeepsOutstandingReports(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, reason string
+		held         bool
+	}{
+		{"question before turn end", heldQuestion, false},
+		{"question shown while tasks run", heldQuestion, true},
+		{"blocked before turn end", "blocked: on review", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := newACPEnv(t)
+			run := e.launchACP(t, "hello")
+			e.waitRunReason(t, run.ID, turnEndedReason)
+			s := e.sched
+			s.mu.Lock()
+			entry := s.runs[run.ID]
+			s.mu.Unlock()
+			agent := s.acp.current(run.ID)
+			state := func(st acphost.TurnState) { s.acp.turnState(entry, agent, false, st) }
+			check := func(activity domain.RunActivity, reason string) {
+				t.Helper()
+				r, err := e.db.GetRun(t.Context(), run.ID)
+				if err != nil || r.Activity != activity || r.Reason != reason {
+					t.Fatalf("run = %+v, %v; want %s, %q", r, err, activity, reason)
+				}
+			}
+			prompt := acphost.TurnState{Working: true, Reason: "prompt"}
+			interrupted := acphost.TurnState{Reason: "interrupted"}
+			state(prompt)
+			at := time.Now()
+			report := func() error {
+				if tc.reason == heldQuestion {
+					return s.ReportNeedsInput(t.Context(), run.ID, "question-1", "which region?", at)
+				}
+				return s.ReportBlocked(t.Context(), run.ID, "blocked-1", "on review", at)
+			}
+			if err := report(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.held {
+				state(acphost.TurnState{Working: true, Reason: "background", Tasks: 1})
+				check(domain.ActivityNeedsYou, tc.reason)
+			}
+			state(interrupted)
+			check(domain.ActivityNeedsYou, tc.reason)
+			state(prompt)
+			if tc.reason == heldQuestion {
+				check(domain.ActivityNeedsYou, tc.reason)
+				if err := s.answerReached(run.ID, at.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			state(interrupted)
+			if err := report(); err != nil {
+				t.Fatal(err)
+			}
+			check(domain.ActivityWaiting, acpInterruptedReason)
+		})
+	}
+}
+
+func TestEnhancedInterruptionDoesNotReshowAQuestionWithAnAcceptedAnswer(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchClaudeACP(t, acpmock.PromptWait)
+	e.waitAgentWorking(t, run.ID)
+	at := time.Now()
+	if err := e.sched.ReportNeedsInput(t.Context(), run.ID, "question-1", "which region?", at); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.promptTaken(run.ID, at.Add(time.Second))
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: acpInterruptedReason}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.finishOverdueReports()
+	if r, err := e.db.GetRun(t.Context(), run.ID); err != nil || r.Activity != domain.ActivityWaiting || r.Reason != acpInterruptedReason {
+		t.Fatalf("run = %+v, %v; want a quiet interruption after the answer", r, err)
+	}
+}
+
 func TestEnhancedClaudeRunShowsAQuestionAgainAfterAStopAndAWake(t *testing.T) {
 	t.Parallel()
 	e, _ := newACPEnv(t)
@@ -260,7 +341,7 @@ func TestACPWarningFollowsTheRunsReasonUntilTheNextTurn(t *testing.T) {
 	}{
 		{"background work", state(acphost.TurnState{Working: true, Reason: "background", Tasks: 1, Agents: 1, Warning: warning}),
 			"working in background: 1 task", warning, domain.ActivityWaitingAgents},
-		{"interrupted", state(acphost.TurnState{Reason: "interrupted", Warning: warning}), domain.InterruptedReason, warning, domain.ActivityNeedsYou},
+		{"interrupted", state(acphost.TurnState{Reason: "interrupted", Warning: warning}), domain.InterruptedReason, warning, domain.ActivityWaiting},
 		{"the report reminder refused", func() {
 			if _, err := e.sched.applyAgentReportIf(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle},
 				func(*supervised) bool { return true }); err != nil {

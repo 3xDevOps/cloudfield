@@ -56,11 +56,8 @@ func (h *harness) closeQuestion(run *domain.Run, q *store.Question, to string) {
 	h.publish(run, events.RunQuestionPayload{QuestionID: q.ID, State: to})
 }
 
-// A blocking or soon question pushes as a need does and clears once
-// answered; an fyi one goes to the digest; once two of a run's questions
-// took their default within the hour, its next one goes to the digest
-// too, but not once two were withdrawn, which the owner answered in chat;
-// with the questions setting off nothing is pushed or queued.
+// Optional questions stay out of both pushes and digests. Repeated defaults
+// still route a blocking question to the digest.
 func TestQuestionsPushByUrgency(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -70,18 +67,12 @@ func TestQuestionsPushByUrgency(t *testing.T) {
 	}
 
 	run := h.run(h.ada, "Ship the release notes", domain.LaunchACP)
-	soon := h.ask(run, "k1", protocol.QuestionUrgencySoon)
-	phone.expect(t, notification{Title: "Ship the release notes", Body: "Asks you: " + soon.Text, Run: string(run.ID)})
-	h.closeQuestion(run, soon, protocol.QuestionAnswered)
-	phone.expect(t, notification{Title: "Ship the release notes", Body: clearedBody, Run: string(run.ID), Clear: true})
-
-	quiet := h.run(h.ada, "Tidy the docs", domain.LaunchACP)
-	fyi := h.ask(quiet, "k2", protocol.QuestionUrgencyFYI)
-	h.eventuallyQueued(h.ada, 1)
-	if item := h.digestItems(h.ada)[0]; item.Key != string(h.ada.ID)+"|question:"+fyi.ID {
-		t.Fatalf("digest item %+v, want the fyi question", item)
-	}
+	h.ask(run, "k1", protocol.QuestionUrgencySoon)
+	h.ask(run, "k2", protocol.QuestionUrgencyFYI)
 	phone.expectNone(t, testQuiet)
+	if items := h.digestItems(h.ada); len(items) != 0 {
+		t.Fatalf("optional questions queued for a digest: %+v", items)
+	}
 
 	looping := h.run(h.ada, "Loop", domain.LaunchACP)
 	for i := range loopingDefaults {
@@ -91,7 +82,7 @@ func TestQuestionsPushByUrgency(t *testing.T) {
 		phone.expect(t, notification{Title: "Loop", Body: clearedBody, Run: string(looping.ID), Clear: true})
 	}
 	h.ask(looping, "d-next", protocol.QuestionUrgencyBlocking)
-	h.eventuallyQueued(h.ada, 2)
+	h.eventuallyQueued(h.ada, 1)
 	phone.expectNone(t, testQuiet)
 
 	chat := h.run(h.ada, "Answered in chat", domain.LaunchACP)
@@ -115,8 +106,8 @@ func TestQuestionsPushByUrgency(t *testing.T) {
 	off := h.run(h.ada, "Off", domain.LaunchACP)
 	h.ask(off, "k-off", protocol.QuestionUrgencyBlocking)
 	phone.expectNone(t, testQuiet)
-	if n := len(h.digestItems(h.ada)); n != 2 {
-		t.Fatalf("digest holds %d items with questions off, want the 2 queued before", n)
+	if n := len(h.digestItems(h.ada)); n != 1 {
+		t.Fatalf("digest holds %d items with questions off, want the one queued before", n)
 	}
 }
 
@@ -175,7 +166,6 @@ func TestQuestionPushKeepsTheStatusAndPicksTheMostUrgent(t *testing.T) {
 	}
 	run := h.run(h.ada, "Ship it", domain.LaunchACP)
 	h.ask(run, "k1", protocol.QuestionUrgencyFYI)
-	h.eventuallyQueued(h.ada, 1)
 	blocking := h.ask(run, "k2", protocol.QuestionUrgencyBlocking)
 	phone.expect(t, notification{Title: "Ship it", Body: "Asks you: " + blocking.Text, Run: string(run.ID)})
 	if got := phone.url.Load(); got != QuestionLink(blocking.ID) {
@@ -231,10 +221,49 @@ func TestNeedsInputPushGoesToTheQuestionsRecipient(t *testing.T) {
 	adas.expectNone(t, testQuiet)
 }
 
-// A queued question notification holds while its question is open and
-// its member's to answer, though a more urgent question of the same run
-// is pushed meanwhile.
-func TestQueuedQuestionStaysBesideAMoreUrgentOne(t *testing.T) {
+func TestFYIWithoutADefaultGoesToTheDigest(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Deploy", domain.LaunchACP)
+	q := &store.Question{RunID: run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "region", Text: "Which region?", Urgency: protocol.QuestionUrgencyFYI}
+	if _, err := h.db.CreateQuestion(h.ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(run, events.RunQuestionPayload{QuestionID: q.ID, State: q.State})
+	h.eventuallyQueued(h.ada, 1)
+	if item := h.digestItems(h.ada)[0]; item.Key != string(h.ada.ID)+"|question:"+q.ID {
+		t.Fatalf("digest item %+v, want the FYI question", item)
+	}
+	phone.expectNone(t, testQuiet)
+}
+
+func TestAnUnansweredQuestionWithoutADefaultNeedsARecipient(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Deploy", domain.LaunchACP)
+	q := &store.Question{RunID: run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "region", Text: "Which region?", Urgency: protocol.QuestionUrgencySoon}
+	if _, err := h.db.CreateQuestion(h.ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(run, events.RunQuestionPayload{QuestionID: q.ID, State: q.State})
+	phone.expect(t, notification{Title: "Deploy", Body: "Asks you: Which region?", Run: string(run.ID)})
+	h.status(run, domain.RunInterrupted, "", "server restarted")
+	phone.expect(t, notification{Title: "Deploy", Body: clearedBody, Run: string(run.ID), Clear: true})
+	item := &store.DigestItem{RunID: run.ID, Key: string(h.ada.ID) + "|question:" + q.ID}
+	if why, err := (runItems{h.svc}).Stale(h.ctx, item); err != nil || why == "" {
+		t.Fatalf("queued question after interruption: stale %q, %v; want it dropped", why, err)
+	}
+}
+
+func TestDigestDropsOptionalQuestionsButKeepsUnansweredBlockers(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.subscribe(h.ada)
@@ -243,14 +272,17 @@ func TestQueuedQuestionStaysBesideAMoreUrgentOne(t *testing.T) {
 	}
 	run := h.run(h.ada, "Ship it", domain.LaunchACP)
 	fyi := h.ask(run, "k1", protocol.QuestionUrgencyFYI)
-	h.eventuallyQueued(h.ada, 1)
-	h.ask(run, "k2", protocol.QuestionUrgencyBlocking)
-	item := h.digestItems(h.ada)[0]
-	if why, err := (runItems{h.svc}).Stale(h.ctx, item); err != nil || why != "" {
-		t.Fatalf("fyi beside a blocking question: stale %q, %v; want it kept", why, err)
+	blocking := h.ask(run, "k2", protocol.QuestionUrgencyBlocking)
+	h.ask(run, "k3", protocol.QuestionUrgencyBlocking)
+	check := func(q *store.Question, keep bool) {
+		t.Helper()
+		item := &store.DigestItem{RunID: run.ID, Key: string(h.ada.ID) + "|question:" + q.ID}
+		if why, err := (runItems{h.svc}).Stale(h.ctx, item); err != nil || (why == "") != keep {
+			t.Fatalf("%s: stale %q, %v; want keep=%v", q.Text, why, err, keep)
+		}
 	}
-	h.closeQuestion(run, fyi, protocol.QuestionAnswered)
-	if why, err := (runItems{h.svc}).Stale(h.ctx, item); err != nil || why == "" {
-		t.Fatalf("answered fyi: stale %q, %v; want it dropped", why, err)
-	}
+	check(fyi, false)
+	check(blocking, true)
+	h.closeQuestion(run, blocking, protocol.QuestionAnswered)
+	check(blocking, false)
 }

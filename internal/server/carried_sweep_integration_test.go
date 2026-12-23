@@ -791,10 +791,10 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err := srv.srv.db.SetWorkspaceQuestions(ctx, e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	// The controller's pushes wait in their digest, due a day from now,
-	// where the sweep reads them.
+	// Quiet hours keep the blocking question in the controller's digest for inspection.
+	quiet := time.Now().UTC()
 	if err := srv.srv.db.PutNotifyPrefs(ctx, di.ID, store.NotifyPrefs{Push: true, Level: protocol.NotifyBlockers,
-		DigestAt: time.Now().UTC().Add(-time.Minute).Format("15:04"), DigestTZ: "UTC"}); err != nil {
+		QuietStart: quiet.Add(-time.Hour).Format("15:04"), QuietEnd: quiet.Add(time.Hour).Format("15:04"), QuietTZ: "UTC"}); err != nil {
 		t.Fatal(err)
 	}
 	ada, _ := srv.control(t, e.ada.key)
@@ -949,7 +949,7 @@ func TestCarriedTextSweep(t *testing.T) {
 			{Text: question, CoordQuestionChoice: protocol.CoordQuestionChoice{
 				Options: []protocol.CoordQuestionOption{{ID: "quokkawait", Label: "quokkawait"}, {ID: "quokkago", Label: "quokkago"}},
 				Pick:    "quokkago", Default: "quokkawait",
-				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyBlocking,
 			}},
 			// A question that took its default: its controller reads that
 			// it went ahead on its default, its owner the default's label.

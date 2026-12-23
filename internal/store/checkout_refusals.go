@@ -111,18 +111,8 @@ func (d *DB) TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, sin
 	return nil
 }
 
-// TellKeptCheckouts records that run's owner is told, at at, of the
-// checkouts kept of its repositories keys.
-func (d *DB) TellKeptCheckouts(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error {
-	return d.tellKept(ctx, "told_at", run, keys, at)
-}
-
-// TellKeptParent is TellKeptCheckouts for run's parent session.
+// TellKeptParent records which kept repositories the parent agent heard about.
 func (d *DB) TellKeptParent(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error {
-	return d.tellKept(ctx, "parent_told_at", run, keys, at)
-}
-
-func (d *DB) tellKept(ctx context.Context, column string, run domain.RunID, keys []domain.RunID, at time.Time) error {
 	now, err := encodeTime(at)
 	if err != nil {
 		return fmt.Errorf("store: tell kept checkouts: %w", err)
@@ -132,7 +122,7 @@ func (d *DB) tellKept(ctx context.Context, column string, run domain.RunID, keys
 		args = append(args, key)
 	}
 	if _, err = d.db.ExecContext(ctx,
-		`UPDATE run_publish_refusals SET `+column+` = ? WHERE run_id = ? AND outcome = ? AND `+column+` IS NULL AND repo_key IN (`+
+		`UPDATE run_publish_refusals SET parent_told_at = ? WHERE run_id = ? AND outcome = ? AND parent_told_at IS NULL AND repo_key IN (`+
 			strings.TrimSuffix(strings.Repeat("?, ", len(keys)), ", ")+`)`,
 		args...,
 	); err != nil {
@@ -141,12 +131,10 @@ func (d *DB) tellKept(ctx context.Context, column string, run domain.RunID, keys
 	return nil
 }
 
-// UntoldCheckouts lists the sessions with a refusal standing, or a checkout
-// kept, that their owner was not told of.
+// UntoldCheckouts lists sessions with an unannounced refusal blocking the diff.
 func (d *DB) UntoldCheckouts(ctx context.Context) ([]domain.RunID, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT run_id FROM run_checkout_refusals WHERE since IS NOT NULL AND told_at IS NULL
-		 UNION SELECT run_id FROM run_publish_refusals WHERE outcome = ? AND told_at IS NULL ORDER BY run_id`, domain.PublishCheckoutKept)
+		`SELECT DISTINCT run_id FROM run_checkout_refusals WHERE since IS NOT NULL AND told_at IS NULL ORDER BY run_id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list untold checkouts: %w", err)
 	}
