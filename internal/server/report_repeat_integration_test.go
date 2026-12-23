@@ -190,7 +190,7 @@ func TestIntegrationRepeatReports(t *testing.T) {
 		}
 	})
 	t.Run("success after waiting wins", func(t *testing.T) {
-		mail, _, child := run(t, report("waiting", "on-ci", "a")+"; "+report("success", "done", "b"), 2, 0)
+		mail, _, child := run(t, report("waiting --until time:1h", "on-ci", "a")+"; "+report("success", "done", "b"), 2, 0)
 		if len(mail) != 1 || mail[0] != "done" || child.Reason != domain.ReportedSuccessReason {
 			t.Fatalf("parent mail %q, child %q; want the success", mail, child.Reason)
 		}
