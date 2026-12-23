@@ -240,7 +240,7 @@ func TestAConditionDecidesWhatAReportedWaitShows(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = expect("the source unreadable", domain.ActivityWaitingCI, events.CauseReport, "CI on #582", domain.WaitSourceUnknown)
-	if text := p.Wait.Text(time.Now()); strings.Contains(text, "running") || !strings.HasSuffix(text, ": gh: API rate limit exceeded") {
+	if text := p.Wait.Text(time.Now()); !strings.HasPrefix(text, checksName+": status unknown (last read ") || !strings.HasSuffix(text, ")") {
 		t.Fatalf("unknown source reads %q", text)
 	}
 	quietFor(t, e)
@@ -440,8 +440,8 @@ func TestAConditionStoreBreaksTheWaitOnlyAfterAnHourOfFailures(t *testing.T) {
 	if want := waitBrokenReasonPrefix + "cannot read this session's wait conditions for over 1h, so the agent will not be woken"; row.Reason != want {
 		t.Fatalf("reason = %q, want %q", row.Reason, want)
 	}
-	if got := e.sched.Wait(run.ID, domain.ActivityNeedsYou); got == nil || got.Kind != domain.WaitFault || !strings.Contains(got.Error, "database is locked") {
-		t.Fatalf("Wait = %+v, want a fault with the store's error", got)
+	if got := e.sched.Wait(run.ID, domain.ActivityNeedsYou); got == nil || got.Kind != domain.WaitFault || got.Error != "" {
+		t.Fatalf("Wait = %+v, want a fault without the store's error, which the log has", got)
 	}
 }
 
