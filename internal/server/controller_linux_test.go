@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -24,6 +26,7 @@ func controllerConfig(t *testing.T) Config {
 	site := newWorkerSite(t)
 	workers := site.cfg
 	workers.StateDir, workers.StateTarget, workers.Class, workers.Lifetime = "state", "/state", "std", time.Hour
+	workers.CPUs = 4
 	workers.Mark = workerrelease.LocalDisk
 	// The site's certificate is for its own host key, not this server's.
 	workers.Certificate = tls.Certificate{}
@@ -111,10 +114,10 @@ func TestAControllerRefusesASettingItCannotRunWith(t *testing.T) {
 	if err := checkController(base); err != nil {
 		t.Fatal(err)
 	}
-	unload := func(seconds string) *operator.Policy {
+	saved := func(settings string) *operator.Policy {
 		dir := t.TempDir()
-		saved := `{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{},"settings":{"vm_unload_seconds":` + seconds + `}}`
-		if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), []byte(saved), 0o600); err != nil {
+		file := `{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{},"settings":{` + settings + `}}`
+		if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), []byte(file), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		p, err := operator.Open(filepath.Join(dir, "operator.json"), dir)
@@ -131,7 +134,9 @@ func TestAControllerRefusesASettingItCannotRunWith(t *testing.T) {
 		"scoped-sessions":   func(c *Config) { c.ScopedSessions = false },
 		"vm-sleep-after":    func(c *Config) { c.VMSleepAfter = 0 },
 		"vm-unload-after":   func(c *Config) { c.VMUnloadAfter = 0 },
-		"vm_unload_seconds": func(c *Config) { c.Operator = unload("0") },
+		"vm_unload_seconds": func(c *Config) { c.Operator = saved(`"vm_unload_seconds":0`) },
+		"Workers.CPUs":      func(c *Config) { workers := *c.Workers; workers.CPUs = 0; c.Workers = &workers },
+		"boot_vcpus":        func(c *Config) { c.Operator = saved(`"boot_vcpus":5`) },
 		"shared-helpers":    func(c *Config) { c.SharedHelpers = true },
 		"Config.Runtime":    func(c *Config) { c.Runtime = workspaceDeletionRuntime{} },
 	} {
@@ -142,8 +147,33 @@ func TestAControllerRefusesASettingItCannotRunWith(t *testing.T) {
 		}
 	}
 	cfg := base
-	cfg.VMUnloadAfter, cfg.Operator = 0, unload("3600")
+	cfg.VMUnloadAfter, cfg.Operator = 0, saved(`"vm_unload_seconds":3600`)
 	if err := checkController(cfg); err != nil {
 		t.Errorf("the operator's vm_unload_seconds does not stand in for vm-unload-after: %v", err)
+	}
+}
+
+// A session's automatic CPU limit on a controller comes from its workers'
+// CPUs, not the controller's own, and a configured limit stays.
+func TestAControllerTakesItsSessionCPULimitFromItsWorkers(t *testing.T) {
+	workerCPUs := 3
+	if goruntime.NumCPU() == workerCPUs {
+		workerCPUs = 5
+	}
+	for configured, want := range map[float64]float64{0: float64(workerCPUs), 1.5: 1.5} {
+		cfg := controllerConfig(t)
+		cfg.Workers.CPUs, cfg.RunCPULimit = workerCPUs, configured
+		s, err := New(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		var got protocol.ServerRunLimits
+		if perr := memoryCall(t, s, memoryMember(t, s, "Ada"), protocol.MethodServerRunLimits, struct{}{}, &got); perr != nil {
+			t.Fatal(perr)
+		}
+		if got.Default.CPUs != want {
+			t.Errorf("run-cpus %v on workers of %d CPUs: a session gets %v, want %v", configured, workerCPUs, got.Default.CPUs, want)
+		}
 	}
 }

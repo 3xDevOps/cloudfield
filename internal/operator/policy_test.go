@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -140,5 +141,55 @@ func TestOperatorAdmissionSettings(t *testing.T) {
 	}
 	if _, err = parse([]byte(strings.Replace(data, "3600", "9999999999999", 1))); err == nil {
 		t.Fatal("accepted overflowing duration")
+	}
+}
+
+// The file of a server whose sessions run on workers is held to the CPUs
+// its workers have, whatever this machine has.
+func TestOperatorFileIsHeldToTheWorkersCPUs(t *testing.T) {
+	workers := runtime.NumCPU() + 1
+	dir := t.TempDir()
+	open := func() *Policy {
+		t.Helper()
+		p, err := Open(filepath.Join(dir, "source"), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	file := func(seq, vcpus, boot int) []byte {
+		return fmt.Appendf(nil, `{"seq":%d,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{"vcpus":%d},"settings":{"boot_vcpus":%d}}`, seq, vcpus, boot)
+	}
+	audit := func(string, string) error { return nil }
+
+	p := open()
+	if err := p.apply(file(1, workers, workers), audit); err == nil || !strings.Contains(err.Error(), "machine") {
+		t.Fatalf("a server without workers = %v, want a refusal that names its machine", err)
+	}
+	if err := p.UseWorkerCPUs(0); err == nil {
+		t.Fatal("an unset worker CPU count was accepted")
+	}
+	if err := (*Policy)(nil).UseWorkerCPUs(0); err == nil {
+		t.Fatal("an unset worker CPU count was accepted without an operator file")
+	}
+	if err := p.UseWorkerCPUs(workers); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.apply(file(1, workers, workers), audit); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Lookup(Limits{VCPUs: 1}).VCPUs; got != 1 {
+		t.Fatalf("a smaller local limit became %d", got)
+	}
+	for name, bad := range map[string][]byte{"vcpus": file(2, workers+1, 1), "boot_vcpus": file(2, 1, workers+1)} {
+		if err := p.apply(bad, audit); err == nil || !strings.Contains(err.Error(), name+" exceeds worker") || p.Current().Seq != 1 {
+			t.Errorf("%s above the workers' CPUs = %v, seq %d", name, err, p.Current().Seq)
+		}
+	}
+	if err := open().UseWorkerCPUs(workers); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	if err := open().UseWorkerCPUs(workers - 1); err == nil {
+		t.Fatal("a saved file above smaller workers was restored")
 	}
 }

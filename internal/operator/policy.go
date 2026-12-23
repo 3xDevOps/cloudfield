@@ -82,6 +82,38 @@ type Policy struct {
 	reloadSigned func() error
 	current      atomic.Pointer[Snapshot]
 	path, cache  string
+	workerCPUs   int
+}
+
+// UseWorkerCPUs has the operator's file checked against n, the CPUs each
+// worker is verified to have, in place of this machine's. Call it before
+// the first Reload. It refuses a restored file that asks for more.
+func (p *Policy) UseWorkerCPUs(n int) error {
+	if n < 1 {
+		return fmt.Errorf("the verified CPU count of each worker must be positive, not %d", n)
+	}
+	if p == nil {
+		return nil
+	}
+	p.workerCPUs = n
+	if err := p.checkCPUs(p.Current()); err != nil {
+		return fmt.Errorf("saved operator file: %w", err)
+	}
+	return nil
+}
+
+func (p *Policy) checkCPUs(v Snapshot) error {
+	cpus, owner := runtime.NumCPU(), "machine"
+	if p.workerCPUs > 0 {
+		cpus, owner = p.workerCPUs, "worker"
+	}
+	if v.limits.VCPUs > cpus {
+		return fmt.Errorf("vcpus exceeds %s CPUs", owner)
+	}
+	if v.Settings.BootVCPUs > cpus {
+		return fmt.Errorf("boot_vcpus exceeds %s CPUs", owner)
+	}
+	return nil
 }
 
 func (p *Policy) Current() Snapshot {
@@ -365,11 +397,8 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 	if v.Seq <= old.Seq {
 		return fmt.Errorf("seq must exceed %d", old.Seq)
 	}
-	if v.limits.VCPUs > runtime.NumCPU() {
-		return errors.New("vcpus exceeds machine CPUs")
-	}
-	if v.Settings.BootVCPUs > runtime.NumCPU() {
-		return errors.New("boot_vcpus exceeds machine CPUs")
+	if err = p.checkCPUs(v); err != nil {
+		return err
 	}
 	for _, change := range []struct {
 		name          string

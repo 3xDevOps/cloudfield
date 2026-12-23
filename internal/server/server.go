@@ -453,6 +453,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		if err = checkController(cfg); err != nil {
 			return nil, err
 		}
+		if err = cfg.Operator.UseWorkerCPUs(cfg.Workers.CPUs); err != nil {
+			return nil, fmt.Errorf("server: Workers.CPUs: %w", err)
+		}
+		if cfg.RunCPULimit == 0 {
+			cfg.RunCPULimit = float64(min(8, cfg.Workers.CPUs))
+		}
 	}
 	// Only the server's user reaches the directory the Assistant's sockets
 	// are under, whatever the data directory's own mode.
