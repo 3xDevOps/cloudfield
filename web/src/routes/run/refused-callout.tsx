@@ -23,7 +23,7 @@ import type { AcpSession } from '@/store/sessions'
 /** The provider's own words: the agent's last message in the newest refused turn. */
 function providerWords(session: AcpSession | undefined): string | undefined {
   const refused = [...(session?.turns ?? [])].reverse().find((turn) => turn.items.some((item) => item.kind === 'turn_end' && item.stop_reason === 'refusal'))
-  return refused && [...rowsOfTurn(refused)].reverse().find((row) => row.kind === 'assistant')?.text
+  return refused && [...rowsOfTurn(refused)].reverse().find((row) => row.kind === 'assistant')?.text.trim()
 }
 
 /** A session Cloudfield stopped waking because its model provider kept refusing: the provider's words and the ways out. */
