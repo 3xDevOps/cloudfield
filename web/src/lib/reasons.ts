@@ -11,6 +11,8 @@ export const diskLimitPrefix = 'disk limit: '
 export const guestStoppedPrefix = 'VM stopped: '
 // Mirrors domain.SandboxNotStartedReasonPrefix.
 export const sandboxNotStartedPrefix = 'sandbox did not start: '
+// Mirrors domain.TimerLoopReason.
+export const timerLoopReason = 'This session has only re-set a timer 3 times'
 
 // Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
 const stopReasons: Record<string, string> = {

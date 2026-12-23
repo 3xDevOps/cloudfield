@@ -166,3 +166,21 @@ func TestATimerLoopNeedsAPerson(t *testing.T) {
 		t.Fatalf("session = %s %q, %v; want answered", row.Activity, row.Reason, err)
 	}
 }
+
+// A turn cut off after the session only re-set a timer still needs a
+// person, as nothing else wakes it.
+func TestATimerLoopNeedsAPersonAfterAnInterruption(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchClaudeACP(t, acpmock.PromptWait)
+	e.waitAgentWorking(t, run.ID)
+	if err := e.sched.ReportTimerLoop(t.Context(), run.ID, "loop-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: acpInterruptedReason}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.db.GetRun(t.Context(), run.ID); err != nil || r.Activity != domain.ActivityNeedsYou || r.Reason != domain.TimerLoopReason {
+		t.Fatalf("session = %+v, %v; want needs-you with the reason", r, err)
+	}
+}

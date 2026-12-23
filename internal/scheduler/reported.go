@@ -632,7 +632,7 @@ func (s *Scheduler) promptTaken(run domain.RunID, sent time.Time) {
 // The caller must hold s.mu.
 func (e *supervised) outcomeDue(report agentstatus.Report) bool {
 	if report.State == agentstatus.Idle && report.Reason == acpInterruptedReason {
-		return strings.HasPrefix(e.idleReason, blockedReasonPrefix) ||
+		return strings.HasPrefix(e.idleReason, blockedReasonPrefix) || e.idleReason == domain.TimerLoopReason ||
 			(e.asks() && !e.idleReportAt.Before(e.answeredAt))
 	}
 	return turnEnd(report) || (e.betweenTurns && backgroundWork(report) && e.asks())

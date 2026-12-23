@@ -312,7 +312,7 @@ func statusBody(run *domain.Run) string {
 		if rest, ok := strings.CutPrefix(run.Reason, needsInputPrefix); ok {
 			return rest
 		}
-		if strings.HasPrefix(run.Reason, usageLimitPrefix) {
+		if strings.HasPrefix(run.Reason, usageLimitPrefix) || run.Reason == domain.TimerLoopReason {
 			return run.Reason
 		}
 		if rest, ok := strings.CutPrefix(run.Reason, turnEndedPrefix); ok {
