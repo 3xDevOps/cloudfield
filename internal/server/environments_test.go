@@ -1,11 +1,15 @@
 package server
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -33,7 +37,15 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 		if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1); err != nil {
 			t.Fatal(err)
 		}
-		h := &domain.Host{Name: name, PublicKey: "ssh-ed25519 " + name}
+		public, _, keyErr := ed25519.GenerateKey(rand.Reader)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		key, keyErr := ssh.NewPublicKey(public)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		h := &domain.Host{Name: name, PublicKey: string(ssh.MarshalAuthorizedKey(key))}
 		if err = db.JoinHost(ctx, "hash", h, time.Now()); err != nil {
 			t.Fatal(err)
 		}

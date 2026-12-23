@@ -15,6 +15,8 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -22,7 +24,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envcopy"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -34,6 +38,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -50,11 +55,14 @@ func TestTheSettingsAJoinedMachineNeedsAreNamed(t *testing.T) {
 	}
 }
 
-// channelDialer opens a fleet channel of a host's control connection.
-type channelDialer struct{ client *ssh.Client }
+// channelDialer opens a channel of its kind on a host's connection.
+type channelDialer struct {
+	client *ssh.Client
+	kind   string
+}
 
 func (d channelDialer) DialContext(context.Context, string, string) (net.Conn, error) {
-	ch, reqs, err := d.client.OpenChannel(hostproto.ChannelFleet, nil)
+	ch, reqs, err := d.client.OpenChannel(d.kind, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +96,13 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if s.workers, err = startWorkerSessions(*sessions, dir, policy, db, objects, func() *gitengine.Engine { return nil }, &streamTestHomes{}); err != nil {
 		t.Fatal(err)
 	}
+	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), "/nonexistent/vmlinux", nil, disk.NewLedger(nil, -1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.environments, err = s.openEnvironments(dir, images); err != nil {
+		t.Fatal(err)
+	}
 	bus, err := events.NewInProc(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +110,7 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	t.Cleanup(func() { _ = bus.Close() })
 	if s.ssh, err = sshd.New(sshd.Config{
 		Addr: "127.0.0.1:0", HostKeyPath: HostKeyPath(dir), Store: db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: noRuns{},
-		HostFleet: s.serveFleet, WorkersAreHosts: true, WorkerAdmit: s.workers.admit, WorkerStreams: s.workers.streamsOf,
+		HostFleet: s.serveFleet, HostCopy: s.serveEnvironments, WorkersAreHosts: true, WorkerAdmit: s.workers.admit, WorkerStreams: s.workers.streamsOf,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +186,7 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	}
 	pin := sha256.Sum256(spki)
 	client, err := fleetlink.Endpoint{
-		URL: "https://server.example:2222", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:]), Dialer: channelDialer{link},
+		URL: "https://server.example:2222", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:]), Dialer: channelDialer{link, hostproto.ChannelFleet},
 	}.Client()
 	if err != nil {
 		t.Fatal(err)
@@ -259,6 +274,60 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	}
 	if err = s.workers.(*workerSessions).eligible(ctx, enrolled.WorkerID); err != nil {
 		t.Fatalf("no create may be staged on the machine: %v", err)
+	}
+
+	// A member's saved environment reaches the machine over the connection
+	// for copies, and a session that starts from it may then go there.
+	member := &domain.Member{DisplayName: "One", Role: domain.RoleSuperAdmin}
+	if err = db.CreateMember(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	const image = "aether/member-one:1"
+	if err = db.UpdateMemberImage(ctx, member.ID, image); err != nil {
+		t.Fatal(err)
+	}
+	saved := make([]byte, 3<<20)
+	_, _ = rand.Read(saved)
+	root := filepath.Join(dir, "vm", "root")
+	if err = os.WriteFile(root, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = images.SaveBase(ctx, vmimage.Disk{Path: root, Format: vmimage.FormatRaw}, vmimage.Base{}, image, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.environments.Pack(ctx); err != nil {
+		t.Fatal(err)
+	}
+	copies, err := fleetlink.Endpoint{
+		URL: "https://server.example:2222", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:]), Dialer: channelDialer{dial(hostproto.UserLink), hostproto.ChannelCopy},
+	}.Client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies.Timeout = 0
+	own, err := vmimage.Open(filepath.Join(t.TempDir(), "images"), "/nonexistent/vmlinux", nil, disk.NewLedger(nil, -1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held := s.environments.Holding(image, []string{enrolled.WorkerID}); len(held) != 0 {
+		t.Fatalf("%v holds the environment before a copy", held)
+	}
+	if err = envcopy.NewPuller(copies, "https://server.example:2222", own).Pull(ctx); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := s.environmentDigest(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := own.LookupBase(envcopy.Ref(digest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, readErr := os.ReadFile(base.Path); readErr != nil || !bytes.Equal(got, saved) {
+		t.Fatalf("the machine's copy differs from the saved environment (%v)", readErr)
+	}
+	if held := s.environments.Holding(image, []string{enrolled.WorkerID}); len(held) != 1 {
+		t.Fatal("the machine holds the environment and the server does not know it")
 	}
 
 	if err = s.issuer.Withdraw(ctx, enrolled.WorkerID, time.Now()); err != nil {

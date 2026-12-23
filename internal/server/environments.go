@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
+	"net"
 	"path/filepath"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envcopy"
@@ -22,6 +25,11 @@ func (s *Server) openEnvironments(dataDir string, images *vmimage.Store) (*envco
 			return caller.Machine, ok
 		},
 	})
+}
+
+// serveEnvironments is sshd.Config.HostCopy.
+func (s *Server) serveEnvironments(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn) {
+	s.issuer.ServeOn(ctx, localfleet.Caller{Machine: string(host), Key: slices.Clone(key)}, conn, s.environments.Handler())
 }
 
 // wantedEnvironments is each saved environment with the machines that take

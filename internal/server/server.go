@@ -927,6 +927,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.issuer != nil {
 		sshCfg.HostFleet, sshCfg.WorkersAreHosts = s.serveFleet, true
 		if s.environments != nil {
+			sshCfg.HostCopy = s.serveEnvironments
 			sshCfg.MachineEnvironments = func(host domain.HostID) (held, wanted int) { return s.environments.Copied(string(host)) }
 		}
 		sshCfg.MachineTakesNone = func(ctx context.Context, host domain.HostID) string {
