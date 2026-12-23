@@ -162,6 +162,12 @@ last save. For now it cannot go to another joined machine.
 If nothing was saved, the session starts from the last commit the main server
 has, with a new conversation.
 
+### After you restore the main server from a backup
+
+A main server restored from a backup makes new keys for its machines, so each
+machine must join again with a new code. The sessions that were on them do not
+come back by themselves.
+
 ## What stays on the main server
 
 The dashboard, repositories, members' homes, Environments and the Assistant
