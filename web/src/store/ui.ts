@@ -52,7 +52,7 @@ export function normalizeBoardMapViewports(value: unknown): Record<string, Board
   return Object.fromEntries(viewports)
 }
 
-export function normalizeBoardMapFolded(value: unknown): Record<string, true> {
+export function normalizeFolded(value: unknown): Record<string, true> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   return Object.fromEntries(Object.entries(value).filter((entry) => entry[1] === true)) as Record<string, true>
 }
@@ -196,6 +196,8 @@ export interface UiSlice {
   /** Each member's `runViewMemory` on this browser, by identity key. */
   savedRunViews: Record<string, Record<string, RunView>>
   detailsOpen: boolean
+  /** Folded sections of a session's Details, keyed by the section's element id; one choice for every session. */
+  detailsFolded: Record<string, true>
   /** Whether a run's Session tree rail is open on a wide window. */
   workflowOpen: boolean
   /** The viewport preset each run's Browser was given; without one it follows
@@ -264,12 +266,13 @@ export interface UiSlice {
   setShortcutsOpen: (open: boolean) => void
   setProfileOpen: (open: boolean) => void
   setDetailsOpen: (open: boolean) => void
+  setDetailsFolded: (section: string, folded: boolean) => void
   setWorkflowOpen: (open: boolean) => void
   setBrowserPreset: (runID: string, preset: string | null) => void
   requestBrowser: (runID: string, address: string | null) => void
 }
 
-function withEntry(record: Record<string, string>, key: string, value: string | null): Record<string, string> {
+function withEntry<V>(record: Record<string, V>, key: string, value: V | null): Record<string, V> {
   const next = { ...record }
   if (value === null) delete next[key]
   else next[key] = value
@@ -313,6 +316,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   runViewMemory: {},
   savedRunViews: {},
   detailsOpen: true,
+  detailsFolded: {},
   workflowOpen: false,
   browserPresets: {},
   browserRequests: {},
@@ -440,6 +444,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setProfileOpen: (profileOpen) => set({ profileOpen }),
   setDetailsOpen: (detailsOpen) => set({ detailsOpen }),
+  setDetailsFolded: (section, folded) => set((s) => ({ detailsFolded: withEntry(s.detailsFolded, section, folded ? true : null) })),
   setWorkflowOpen: (workflowOpen) => set({ workflowOpen }),
   setBrowserPreset: (runID, preset) => set((s) => ({ browserPresets: withEntry(s.browserPresets, runID, preset) })),
   requestBrowser: (runID, address) => set((s) => ({ browserRequests: withEntry(s.browserRequests, runID, address) })),
