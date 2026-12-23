@@ -82,7 +82,7 @@ func TestAPersonIsShownTheirMentionsUntilTheySeeThem(t *testing.T) {
 	other := w.mention(t, "S", w.runB, protocol.RoomMessageComment, "B: a note", protocol.RoomMention{MemberID: w.b.ID, Length: 1})
 
 	got := expect("A", all, question.ID, note.ID)[0]
-	if got.Kind != protocol.RoomMessageQuestion || got.RunID != string(run.ID) || got.WorkspaceID != string(w.wsA.ID) || got.Harness != "claude" ||
+	if got.FirstMessageID != "" || got.Kind != protocol.RoomMessageQuestion || got.RunID != string(run.ID) || got.WorkspaceID != string(w.wsA.ID) || got.Harness != "claude" ||
 		got.Title != "task in a" || got.From != string(w.u.ID) || got.Body != question.Body || got.Since != question.CreatedAt || !got.Ended ||
 		!slices.Equal(got.Mentions, []protocol.RoomMention{forA, forV}) {
 		t.Fatalf("A's mention = %+v", got)
@@ -218,6 +218,29 @@ func TestPostingNeedsEveryRepositoryOfTheSession(t *testing.T) {
 			return protocol.RunRoomPostParams{WorkspaceID: workspace, RunID: run, Kind: protocol.RoomMessageComment, Body: "A, look", Mentions: mentions, IdempotencyKey: "k"}
 		}
 		w.sameAsMissing(t, "U", protocol.MethodRunRoomPost, post(string(w.runA.WorkspaceID), string(w.runA.ID)), post(noWorkspace, noRun))
+	}
+}
+
+// A mention a message sent again took over names the message it was made in.
+func TestAMentionTakenOverNamesItsFirstMessage(t *testing.T) {
+	t.Parallel()
+	w, _ := mentionWorld(t)
+	send := func(key string) string {
+		t.Helper()
+		m := &store.RoomMessage{WorkspaceID: w.wsA.ID, RunID: w.runUA.ID, ActorID: w.u.ID, Kind: store.RoomMessageSteerRequest, Body: "A look",
+			Mentions: []store.RoomMention{{MemberID: w.a.ID, Length: 1}}, IdempotencyKey: key}
+		if _, err := w.e.db.CreateClaimedRoomMessage(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.e.db.TransitionRoomMessage(t.Context(), m.ID, store.RoomMessageNotSent, nil, &store.RoomMessageFailure{Code: "wake_failed", Message: "no room"}); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	first, again := send("first"), send("again")
+	got := w.mentioned(t, "A", protocol.AttentionListParams{})
+	if len(got) != 1 || got[0].MessageID != again || got[0].FirstMessageID != first {
+		t.Fatalf("A is shown %+v, want %s made in %s", got, again, first)
 	}
 }
 

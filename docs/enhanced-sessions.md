@@ -584,9 +584,10 @@ when no other teammate is called Bob and no file or folder is
 called that. Among those who can open the session, a whole name goes first.
 Close the list with **Escape** to leave the name as text. The message goes to
 both: the agent gets it as text with the name in it, and the teammate finds it
-in their **Needs you**, under **Mentions**. They are told when you send it,
-also while the message reads **Queued for the agent**, waits for the member in
-control or waits for the sandbox. If the session cannot wake, the message
+in their **Needs you**, under **Mentions**. Their phone, browser and desktop app
+[notify them](networking.md#notifications) as soon as you send it, also while
+the message reads **Queued for the agent**, waits for the member in control or
+waits for the sandbox. If the session cannot wake, the message
 reads **Not sent** and stays in your box; sending it again does not tell them
 twice. **Open** in **Needs you** brings them to the message in Chat. **Take
 back** removes the mention with the message. To write to teammates without the
@@ -653,7 +654,9 @@ every built-in agent but Cursor, except where a definition overrides the
 agent's command.
 
 A confirmation says how many messages go and names the background tasks the
-agent runs. **Unwind** then:
+agent runs. It also asks what to do with the files, when Cloudfield has a
+record of them: **Unwind, keep files** or
+[**Unwind and restore files**](#restore-files-with-an-unwind). Either one then:
 
 1. Interrupts a turn in progress.
 2. Copies the agent's conversation up to that point. The original is kept.
@@ -663,8 +666,8 @@ agent runs. **Unwind** then:
 4. Starts the agent on the copy and puts the message's text back in the
    message box.
 
-Files stay as they are: the agent can find changes in the checkout that it no
-longer remembers making.
+Files that you keep stay as they are: the agent can find changes in the
+checkout that it no longer remembers making.
 
 The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
 it. **Undo** returns the agent to the original conversation until you send
@@ -693,6 +696,52 @@ while someone holds it. It is refused while a permission request, a question
 or a queued message waits, with the reason. If the agent does not
 open the copy, the error shows and the session returns to the conversation it
 had.
+
+#### Restore files with an unwind
+
+**Unwind and restore files** also puts the files in the checkout back as they
+were when the message was sent. It takes back every change since then, whoever
+made it: the agent, you, a shell tab or another program. **Undo** brings the
+changes back with the conversation.
+
+It never moves a branch or a commit. Commits the agent made since stay, and the
+restored files show as uncommitted changes against them.
+
+Cloudfield records the files while it sends a message to the agent. It has no
+record, and the confirmation offers only **Unwind**, when:
+
+- The agent used its first tool before the record was complete, as can happen
+  in a very large checkout.
+- The message was sent before the server was updated to a release with this.
+- The session has more than one repository.
+- More than 64 MiB of the files are not in the workspace's history yet.
+
+A hook that changes files as you send a message can run before the record is
+complete. A restore can then keep its changes.
+
+If the server stops during a restore, some files can be left as they were.
+Choose **Undo**, then unwind again.
+
+Files that git ignored when the message was sent are not recorded and stay as
+they are, also when the agent has added them to git since. Rules in
+`.git/info/exclude`, and in a `.gitignore` that git ignores itself, count as
+they are now. Git keeps files with its own
+[line-ending rules](https://git-scm.com/docs/gitattributes#_end_of_line_conversion),
+so with `text=auto` a deleted CRLF file can come back with LF.
+
+The restore is refused, with the reason and the file, and changes nothing when:
+
+- A merge, rebase, cherry-pick, revert or bisect is unfinished.
+- A file to restore is in a submodule, or goes through a filter such as Git LFS.
+- A file changes while it is restored, or an ignored one is in its place.
+- A folder took the place of a file, or a file that of a folder.
+- A file has line endings that git does not keep.
+- The files to change hold more than 64 MiB together, or all `.gitignore` and
+  `.gitattributes` files more than 4 MiB.
+
+You can still unwind and keep the files then. While a turn runs, stop it first.
+**Undo** is refused in the same cases, and when a restored file changed since:
+put that file back as the restore left it, then undo again.
 
 ### Side questions
 

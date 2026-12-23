@@ -1627,7 +1627,7 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session is asleep, while the session is paused, ended, switching or moving, has its conversation open or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
-| `run.unwind` | `{run_id, seq, undo, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
+| `run.unwind` | `{run_id, seq, undo, restore_files, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; `restore_files` (optional) also puts the files back as they were at that message, for which its turn must hold a `files` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
 | `run.side.ask` | `{run_id, question, idempotency_key}`, `question` at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
 | `run.side.list` | `{run_id}` (View) | `{side_questions: [...]}`, the session's newest 100, oldest first |
 
@@ -1835,9 +1835,10 @@ that was deleted answers without its text, mentions and attachments.
 #### Mention a teammate
 
 A message posted with `run.room.post` or `run.inject` can mention teammates.
-Each one is told at once, whether or not the message has reached the agent, and
-finds it in `attention.list`. `mentions` says which part of `body`, for
-`run.inject` of `message`, names which member:
+Each one is told at once, whether or not the message has reached the agent, by
+a [notification](networking.md#notifications) on their devices, and finds it in
+`attention.list`. `mentions` says which part of `body`, for `run.inject` of
+`message`, names which member:
 
 ```json
 {"workspace_id":"ws_...","run_id":"run_...","kind":"comment",
@@ -1877,10 +1878,13 @@ stored message without these checks. Only a person's own client may mention:
 
 `attention.list` returns the caller's unseen mentions in `mentions`, oldest
 first and apart from `items`. It holds the newest 100, and older ones as those
-are seen. Each is `{message_id, kind, run_id, workspace_id, title,
-harness, from, body, mentions, since, ended}`. `title` and `harness` are the
-session's, `from` is the author's member id, and `ended` says that the session
-has ended. The Assistant and connectors get no `mentions`. A mention is listed
+are seen. Each is `{message_id, first_message_id, kind, run_id, workspace_id,
+title, harness, from, body, mentions, since, ended}`. `title` and `harness` are
+the session's, `from` is the author's member id, and `ended` says that the
+session has ended. `first_message_id` is there only when the message took the
+mention over from one that was not sent, and is that first message's id: a
+client that notified the member of it need not do so again. The Assistant and
+connectors get no `mentions`. A mention is listed
 until the member marks it seen, the note is completed or deleted, or the author
 takes the message back. A message that was denied, was not delivered, or was
 cancelled by protecting the session keeps its mentions. While the session is
@@ -4468,7 +4472,9 @@ does not run its agent over ACP`. Every frame is JSON text.
    `acphost.Item` kinds `message`, `thought`, `tool_call`, `plan`, `request`,
    `mode_change`, `config_options`, `commands`, `usage`, `auth_status`,
    `session_info`, `notice`, `turn_start`, `turn_end`, `background`,
-   `reset` and `unwind`; skip kinds you do not know. An `unwind` item takes the
+   `reset`, `unwind` and `files`; skip kinds you do not know. A `files` item
+   records the checkout's files as its turn's message found them, for
+   `restore_files` of `run.unwind`. An `unwind` item takes the
    items from seq `unwind.from` up to itself, with `unwind.messages` messages
    among them, out of the agent's conversation; one with `unwind.undo` puts
    back what the `unwind` item at `unwind.from` took. `turn_start`, `turn_end` and

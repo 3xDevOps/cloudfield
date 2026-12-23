@@ -302,17 +302,19 @@ removed.
 
 When one of your sessions starts needing you, or a session your
 [assistant](assistant.md#notifications) launched or messaged finishes, or
-needs you and is another member's, your server sends one HTTPS request per
-subscribed browser to that browser's address, and one more to each of those
-browsers when the session stops needing you. Nothing is sent for a member
-with no subscribed browser, and nothing is sent to the publisher. The
-push service receives:
+needs you and is another member's, or a message mentions you, your server
+sends one HTTPS request per subscribed browser to that browser's address, and
+one more to each of those browsers when the session stops needing you or you
+have seen the message. Nothing is sent for a member with no subscribed
+browser, and nothing is sent to the publisher. The push service receives:
 
 - **The address**, which is its own identifier for your browser, and your
   server's IP address.
 - **The notification, encrypted** on your server so that only that browser
   can read it (RFC 8291): the session's title or the first line of its task, one
-  line saying why it needs you, and the session's ID. A
+  line saying why it needs you, and the session's ID. For a mention it holds
+  the author's name, the session's title, the start of the message (at most
+  240 characters with the title), and the IDs of the session and the message. A
   [digest or a burst's summary](watches.md#notification-levels) holds up to 5
   such lines, each with its workspace's name. The push service sees its
   size, at most 4096 bytes, and when it was sent.
@@ -322,10 +324,16 @@ push service receives:
   your server nor you.
 - **Delivery settings**: a 24-hour time to live, high urgency (normal for a
   reported success and for the message that clears a need), and a topic,
-  which is a hash of the session's ID (of your member ID for a digest), so
-  that a newer notification for a session replaces an undelivered older one.
+  which is a hash of the session's ID (of the message's for a mention, of
+  your member ID for a digest), so that a newer notification for a session
+  replaces an undelivered older one.
 
 The push service relays the message to your browser under its own policy.
+
+Your server's database keeps the ID of each mention and assistant card it told
+you of until it ends, so that a restart does not repeat it and can still
+withdraw it. What waits for a digest is stored with its text until the digest
+is sent.
 
 In the Android app, turning it on registers the app with the UnifiedPush
 distributor app you installed, such as ntfy. The distributor's server issues

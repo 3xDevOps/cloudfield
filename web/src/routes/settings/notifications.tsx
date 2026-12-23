@@ -357,7 +357,7 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
           ))}
         </RadioGroup>
         <HowItWorks>
-          <p><Guide page="failure-handling" to="needs-you">Needs you</Guide> is what waits on you: a question, a permission, a blocked or failed session. Needs you and Assistant cards push at once.</p>
+          <p><Guide page="failure-handling" to="needs-you">Needs you</Guide> is what waits on you: a question, a permission, a blocked or failed session. Needs you, mentions and Assistant cards push at once.</p>
           <p>The rest is {later}.</p>
         </HowItWorks>
         {level === 'blockers' && (

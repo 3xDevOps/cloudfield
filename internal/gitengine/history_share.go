@@ -74,17 +74,21 @@ func filesIn(dir string, match func(name string) bool) ([]string, error) {
 	return paths, nil
 }
 
-// removeShareScratches removes the share scratches (scratchBeside) a server
-// stopped during a share left beside their stores. It runs at start, before
-// any share.
-func (e *Engine) removeShareScratches() {
+// restoreScratch is the scratchBeside kind of a restore.
+const restoreScratch = "restore"
+
+// removeLeftScratches removes the scratches (scratchBeside) a server stopped
+// during a share or a restore left beside their stores. It runs at start,
+// before any of either.
+func (e *Engine) removeLeftScratches() {
 	scratches, _ := filesIn(e.cfg.CheckoutsDir, func(name string) bool {
-		_, scratch, ok := strings.Cut(name, snapshotStoreSuffix+".share-")
-		return ok && scratch != ""
+		_, scratch, _ := strings.Cut(name, snapshotStoreSuffix+".")
+		kind, made, _ := strings.Cut(scratch, "-")
+		return made != "" && (kind == "share" || kind == restoreScratch)
 	})
 	for _, scratch := range scratches {
 		if err := os.RemoveAll(scratch); err != nil {
-			slog.Warn("gitengine: cannot remove a history's share scratch", "path", scratch, "error", err)
+			slog.Warn("gitengine: cannot remove a scratch directory", "path", scratch, "error", err)
 		}
 	}
 }

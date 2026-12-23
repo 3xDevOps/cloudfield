@@ -131,6 +131,13 @@ type GitEngine interface {
 	// SnapshotNow publishes the changes run's watch has seen, so an event
 	// published after it falls after them (gitengine.Engine.SnapshotNow).
 	SnapshotNow(ctx context.Context, run domain.RunID)
+	// CheckoutTree records the files of run's checkout as a git tree, and
+	// PlanRestore checks that the files can go from one of them to an older
+	// one and returns the two that RestoreFiles takes, to do it and to undo
+	// it (gitengine.Engine.PlanRestore).
+	CheckoutTree(ctx context.Context, run domain.RunID) (tree string, err error)
+	PlanRestore(ctx context.Context, run domain.RunID, from, to string) (before, after string, err error)
+	RestoreFiles(ctx context.Context, run domain.RunID, from, to string) error
 	// IsVMCheckout reports a checkout on a disk of the session's VM, whose
 	// files the VM's own user already owns.
 	IsVMCheckout(run domain.RunID) bool

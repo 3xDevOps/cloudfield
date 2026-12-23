@@ -11,7 +11,8 @@
 // once they have been away from it for DefaultQuiet.
 //
 // It also tells every admin, the same way, when a workspace's spend rises
-// past its budget's warning or its cap.
+// past its budget's warning or its cap, and a member of their assistant's
+// cards and of the messages that mention them.
 package push
 
 import (
@@ -56,6 +57,10 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
+	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
+	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
+	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*store.RoomMessage, error)
+	MentionOrigins(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[string]string, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
 	GetCarryRequest(ctx context.Context, id string) (*store.CarryRequest, error)
@@ -190,9 +195,9 @@ type Service struct {
 	// to send, what hands its watcher the state to announce.
 	notices map[budgetKey]chan budgetDue
 	bursts  map[domain.MemberID][]*burst
-	// cardPushes has a lock of its own: reading cards and pushing them
-	// must not hold mu.
-	cardPushes cardPushes
+	// waitingPushes has a lock of its own: reading cards and mentions and
+	// pushing them must not hold mu.
+	waitingPushes waitingPushes
 	// digestRetry and digestAttempts hold, for a member whose digest no
 	// device took, when to try again and how often it was tried.
 	digestRetry    map[domain.MemberID]time.Time
@@ -275,7 +280,7 @@ func New(cfg Config) (*Service, error) {
 		notices:   map[budgetKey]chan budgetDue{},
 		bursts:    map[domain.MemberID][]*burst{},
 
-		cardPushes: cardPushes{cards: map[domain.MemberID]map[string]announced{}, held: map[domain.MemberID]bool{}, members: map[domain.MemberID]*sync.Mutex{}},
+		waitingPushes: waitingPushes{known: map[domain.MemberID]map[string]announced{}, held: map[domain.MemberID]bool{}, members: map[domain.MemberID]*sync.Mutex{}},
 
 		digestRetry:    map[domain.MemberID]time.Time{},
 		digestAttempts: map[domain.MemberID]int{},
@@ -293,7 +298,8 @@ func (s *Service) Start(ctx context.Context) error {
 		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen, events.TypeRunFinishOpened,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
 		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
-		events.TypeRunDiff, events.TypeRunChildren,
+		events.TypeRunDiff, events.TypeRunChildren, events.TypeRoomMention, events.TypeMemberAccess,
+		events.TypeMemberMerged,
 	}}})
 	if err != nil {
 		return fmt.Errorf("push: subscribe: %w", err)
@@ -302,18 +308,13 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	s.sub, s.stop, s.started, s.loop = sub, cancel, time.Now(), loopCtx
 	s.mu.Unlock()
-	restored := s.restoreCards(ctx)
 	s.wg.Go(func() { s.consume(loopCtx, sub) })
 	s.wg.Go(func() { s.digests(loopCtx) })
 	if s.holds != nil {
 		s.wg.Go(func() { s.recheckOwed(loopCtx) })
 	}
 	s.wg.Go(func() { s.untold(loopCtx) })
-	s.wg.Go(func() {
-		for _, member := range restored {
-			s.cardsChanged(loopCtx, member)
-		}
-	})
+	s.wg.Go(func() { s.checkEveryone(loopCtx) })
 	return nil
 }
 
@@ -353,7 +354,16 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 			case events.BudgetPayload:
 				s.budget(ctx, e, p)
 			case events.AssistantCardsPayload:
-				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
+				s.wg.Go(func() { s.waitingChanged(ctx, p.MemberID) })
+			case events.RoomMentionPayload:
+				s.wg.Go(func() { s.waitingChanged(ctx, p.MemberID) })
+			case events.MemberAccessPayload:
+				s.wg.Go(func() { s.waitingChanged(ctx, p.MemberID) })
+			case events.MemberMergedPayload:
+				s.wg.Go(func() { s.waitingChanged(ctx, p.SurvivorID) })
+			case events.RunArchivedPayload, events.RunDeletedPayload:
+				s.changed(ctx, e.RunID)
+				s.wg.Go(func() { s.recheckTold(ctx) })
 			case events.RunDiffPayload:
 				// Only a refusal can start a need; any other diff can end only
 				// one a watcher already follows.

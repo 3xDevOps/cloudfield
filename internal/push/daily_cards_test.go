@@ -34,7 +34,7 @@ func TestPendingCardUnpushedBeforeARestartIsPushedAfterIt(t *testing.T) {
 // whether it has a notification of its own.
 func (h *harness) recorded(member domain.MemberID, ids map[string]bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for {
 		got, err := h.db.PushedCards(h.ctx)
 		if err != nil {
