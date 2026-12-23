@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
@@ -39,13 +40,13 @@ func TestAWorkerSessionSleepsWithItsStateAndWakesInPlace(t *testing.T) {
 			ctx, s := c.ctx, c.e.s
 			h := s.hosts().(vm.SessionSleeper)
 			at := vm.HostRun{Run: c.id, Host: "w0", Generation: 1}
-			before, err := s.db.GetRun(ctx, c.run)
-			if err != nil {
-				t.Fatal(err)
+			before, runErr := s.db.GetRun(ctx, c.run)
+			if runErr != nil {
+				t.Fatal(runErr)
 			}
-			r, ok, err := s.placer.Reservation(c.id, 1)
-			if err != nil || !ok {
-				t.Fatalf("reservation: %v, %v", ok, err)
+			r, ok, reservationErr := s.placer.Reservation(c.id, 1)
+			if reservationErr != nil || !ok {
+				t.Fatalf("reservation: %v, %v", ok, reservationErr)
 			}
 			data := strings.Repeat("a saved conversation\n", 300)
 			digest := sha256.Sum256([]byte(data))
@@ -162,5 +163,27 @@ func TestAWorkerSessionSleepsWithItsStateAndWakesInPlace(t *testing.T) {
 				t.Fatalf("original stream: %q", got)
 			}
 		})
+	}
+}
+
+func TestWorkerSleepReplayFindsARolledBackPause(t *testing.T) {
+	c := newRunningLinkCase(t)
+	h := c.e.s.hosts().(vm.SessionSleeper)
+	at := vm.HostRun{Run: c.id, Host: "w0", Generation: 1}
+	c.lost.set(func(l *linkEnd) { l.loseAnswer = "pause"; l.failPause = true })
+	if _, err := h.SleepSession(c.ctx, at); !errors.Is(err, runtime.ErrHaltPending) {
+		t.Fatalf("lost pause: %v", err)
+	}
+	if err := h.WakeSession(c.ctx, at, 0); err == nil {
+		t.Fatal("accepted a rollback without observing the guest")
+	}
+	c.lost.set(func(l *linkEnd) {
+		l.listed = []*hostpb.VMState{{RunId: c.id, Generation: 1, Booted: true, UnitActive: true}}
+	})
+	if err := h.WakeSession(c.ctx, at, 0); err != nil {
+		t.Fatalf("the guest runs again: %v", err)
+	}
+	if calls, _ := c.lost.took(); calls != "create boot pause pause" {
+		t.Fatalf("calls: %s", calls)
 	}
 }

@@ -34,7 +34,7 @@ var errScopedReboot = fmt.Errorf("%w save no memory to disk, and a stop of this 
 // Caller holds s.mu.
 func (s *Scheduler) staysPausedLocked(e *supervised) bool {
 	conversation := e.agentSessionID != "" && (e.launchMode != domain.LaunchTUI || domain.ValidAgentSessionID(e.agentSessionID))
-	return !s.resumes(e.harness) || !conversation || len(e.pendingInputs) > 0 || len(e.sudo) > 0
+	return s.warmWakeOnly(e.containerID) || !s.resumes(e.harness) || !conversation || len(e.pendingInputs) > 0 || len(e.sudo) > 0
 }
 
 // turnPending reports whether e's agent is in a turn or has work of one
@@ -245,16 +245,18 @@ func (s *Scheduler) haltForOperator(ctx context.Context, e *supervised, cid runt
 		}
 	}
 	detachErr := errors.Join(detachErrs...)
-	if err := vms.Halt(ctx, cid); err != nil {
+	err := vms.Halt(ctx, cid)
+	if err != nil && !errors.Is(err, runtime.ErrHaltPending) {
 		s.mu.Lock()
 		e.paused = false
 		e.saveFailedAt = time.Now().UTC()
 		s.mu.Unlock()
 		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), e), s.unmarkAsleep(e))
 	}
+	halted := err == nil || s.runHalted(ctx, e.runID)
 	s.mu.Lock()
-	e.asleepRunning, e.asleepHeld, e.asleepHalted = true, true, true
+	e.asleepRunning, e.asleepHeld, e.asleepHalted = true, true, halted
 	s.mu.Unlock()
 	s.endSleep(e, true)
-	return detachErr
+	return errors.Join(err, detachErr)
 }

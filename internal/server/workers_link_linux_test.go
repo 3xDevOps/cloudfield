@@ -60,6 +60,7 @@ type linkEnd struct {
 	// calls is each call taken: "create", "boot" or its op.
 	calls      []string
 	loseAnswer string
+	failPause  bool
 	// stages is the header of each stage stream that was committed, and
 	// refused that of each one refused: as a worker does, it takes no
 	// stage, fresh checkout or discard for a create it already made.
@@ -101,6 +102,9 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 	if l.loseAnswer == call {
 		l.loseAnswer = ""
 		return nil, errors.New("lost call answer")
+	}
+	if call == "pause" && l.failPause {
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusFailed, Error: "freeze failed"}, nil
 	}
 	if call == "create" {
 		l.made[linkMade(req.GetRunId(), req.GetGeneration())] = true

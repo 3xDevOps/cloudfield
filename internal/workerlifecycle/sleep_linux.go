@@ -32,6 +32,25 @@ func (h Hosts) holdSession(ctx context.Context, at vm.HostRun) (context.Context,
 	return ctx, release, nil
 }
 
+// observedPause distinguishes a failed freeze that rolled back from one
+// that left the guest paused. Only the current placement can answer.
+func (h Hosts) observedPause(ctx context.Context, at vm.HostRun) (bool, error) {
+	list, err := h.List(ctx, at.Host)
+	if err != nil {
+		return false, err
+	}
+	for _, st := range list.GetVms() {
+		if st.GetRunId() != at.Run || st.GetGeneration() != at.Generation {
+			continue
+		}
+		if list.GetGroupFrozen() || st.GetFrozen() || len(st.GetHolds()) != 0 || st.GetPartial() || !st.GetBooted() || !st.GetUnitActive() || st.GetExited() || st.GetSaved() {
+			break
+		}
+		return st.GetPaused(), nil
+	}
+	return false, fmt.Errorf("%w: cannot confirm the running guest of session %s generation %d", ErrState, at.Run, at.Generation)
+}
+
 // SleepSession keeps the guest and its streams in place. Once the pause
 // may have landed only a wake can settle it and take up those streams.
 func (h Hosts) SleepSession(ctx context.Context, at vm.HostRun) (int64, error) {
@@ -42,6 +61,11 @@ func (h Hosts) SleepSession(ctx context.Context, at vm.HostRun) (int64, error) {
 	defer release()
 	l, run := h.Life, domain.RunID(at.Run)
 	p, err := l.call(ctx, run, "pause")
+	if errors.Is(err, ErrRefused) {
+		if paused, check := h.observedPause(ctx, at); check != nil || paused {
+			return 0, errors.Join(runtime.ErrHaltPending, err, check)
+		}
+	}
 	if err != nil && !errors.Is(err, ErrUnsettled) {
 		return 0, err
 	}
@@ -73,19 +97,34 @@ func (h Hosts) WakeSession(ctx context.Context, at vm.HostRun, saved int64) erro
 	if err != nil {
 		return err
 	}
+	if last.Op == "pause" && (state == store.HostOpSent || state == store.HostOpInterrupted) {
+		_, err = l.call(ctx, run, "pause")
+		switch {
+		case errors.Is(err, ErrRefused):
+			state = store.HostOpRefused
+		case err != nil:
+			return err
+		default:
+			state = store.HostOpDone
+		}
+		saved = 0
+	}
+	// A failed pause can have thawed itself, and a server may have
+	// stopped before sending the pause or after recording the resume.
+	if last.Op == "" || state == store.HostOpFailed || state == store.HostOpRefused || last.Op == "resume" && state == store.HostOpDone {
+		paused, check := h.observedPause(ctx, at)
+		if check != nil {
+			return check
+		}
+		if !paused {
+			return nil
+		}
+	}
 	if last.Op != "pause" && last.Op != "resume" {
 		return fmt.Errorf("%w: session %s has no pause at generation %d", ErrState, run, at.Generation)
 	}
 	if last.Op == "pause" && (last.Seq != saved || state != store.HostOpDone) {
-		var p store.WorkerPlacement
-		switch state {
-		case store.HostOpSent, store.HostOpInterrupted:
-			p, err = l.call(ctx, run, "pause")
-		case store.HostOpDone:
-			p, err = l.placed(ctx, run)
-		default:
-			return fmt.Errorf("%w: the pause of session %s was %s", ErrState, run, state)
-		}
+		p, err := l.placed(ctx, run)
 		if err != nil {
 			return err
 		}

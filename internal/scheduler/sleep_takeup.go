@@ -104,6 +104,9 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	defer s.needGuest(cid)()
 	cpu := s.markCPU(ctx, cid)
 	err = vms.Unhalt(ctx, cid)
+	if errors.Is(err, runtime.ErrHaltPending) {
+		return false, err
+	}
 	runtime.Step(ctx, "resume")
 	if err == nil {
 		if acpDriven {

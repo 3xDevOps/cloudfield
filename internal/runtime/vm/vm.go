@@ -622,6 +622,16 @@ func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
 	return r.vms.save(ctx, key)
 }
 
+// WarmWakeOnly keeps a worker guest resident until the runtime can also
+// boot its disks with a new agent command.
+func (r *Runtime) WarmWakeOnly(id runtime.ID) bool {
+	if _, ok := r.onHost(id); !ok {
+		return false
+	}
+	_, ok := r.remote.hosts.(SessionSleeper)
+	return ok
+}
+
 func (r *Runtime) Halt(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
 		hosts, ok := r.remote.hosts.(SessionSleeper)

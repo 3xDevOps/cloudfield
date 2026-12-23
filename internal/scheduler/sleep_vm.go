@@ -455,6 +455,15 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	if err := s.clearForeignPack(ctx, entry); err != nil {
 		return woke{}, fmt.Errorf("clear the instructions file before the session runs again: %w", err)
 	}
+	// Recovery can precede the worker link. Even a guest we have not
+	// seen paused may owe a numbered call or a frozen disk export.
+	if s.warmWakeOnly(cid) {
+		if err := s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, cid); err != nil {
+			return woke{}, err
+		}
+		s.superviseWoken(entry)
+		return woke{restored: true, running: true}, nil
+	}
 	// Reusing a place permits taking up an existing guest only. A save
 	// can commit its snapshot before reporting a late stop error.
 	restoreErr := runtime.ErrNotSaved

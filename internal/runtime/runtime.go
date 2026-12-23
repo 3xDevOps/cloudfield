@@ -184,6 +184,13 @@ type HaltRuntime interface {
 	Halted(context.Context, ID) bool
 }
 
+// ResidentRuntime identifies sessions whose only wake is Unhalt. Their
+// guests must stay in memory, including across a controller restart.
+type ResidentRuntime interface {
+	HaltRuntime
+	WarmWakeOnly(ID) bool
+}
+
 // EndRuntime optionally ends a container at once, asking nothing of what
 // runs in it, so it waits for no guest and keeps nothing the guest had not
 // written out: for a container removed with everything it holds. Stop and
