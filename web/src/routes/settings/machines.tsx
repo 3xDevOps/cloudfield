@@ -140,8 +140,8 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
               <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
             </SettingsSection>
           )}
-      {hostList}
       {mayAdd && !unknown && joinCode && <AddMachine client={{ hostJoinCode: joinCode }} />}
+      {hostList}
       {result && <History r={result} />}
     </>
   )
