@@ -195,6 +195,13 @@ type Config struct {
 	// WorkerStreams takes each tunnel stream an admitted certified worker
 	// opens from a VM: it accepts or rejects nc. Nil refuses them.
 	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
+	// MachineGone removes a joined machine that may have sessions, in place
+	// of the store's RemoveHost. Nil, no joined machine has any.
+	MachineGone func(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) error
+	// LastSave is when the work of a session on a joined machine was last
+	// kept on this server, nil before the first time, and why the newest
+	// save failed, if it did. Nil is a server that has no such session.
+	LastSave func(ctx context.Context, run *domain.Run) (at *time.Time, failed string)
 
 	// handshakeTimeout bounds the pre-auth SSH handshake; zero means
 	// defaultHandshakeTimeout. Unexported: a knob for tests only.

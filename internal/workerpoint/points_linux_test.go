@@ -525,6 +525,7 @@ func TestAnAnswerThatIsNotTheSessionsStoresNothing(t *testing.T) {
 			}
 			f.after(time.Hour)
 			f.log = nil
+			f.worker.data = "agent database, later"
 			if tc.worker != nil {
 				tc.worker(f.worker)
 			}

@@ -126,6 +126,9 @@ func (s *workerSessions) shown(ctx context.Context, worker string) error {
 // eligible is nil only while a create may be staged on worker now: the
 // one build stands and worker is shown to run it.
 func (s *workerSessions) eligible(ctx context.Context, worker string) error {
+	if s.removing.of(worker) {
+		return fmt.Errorf("server: machine %s is being removed", worker)
+	}
 	if err := s.oneBuild(ctx); err != nil {
 		return err
 	}
@@ -382,6 +385,9 @@ func (s *workerSessions) reconcile(worker string) {
 	}
 	for _, f := range findings {
 		slog.Info("server: a session on workers is not simply placed", "session", f.Run, "was", f.Was.State, "now", f.Now.State, "note", f.Note)
+	}
+	if s.joined {
+		s.settleRemovals(ctx, worker)
 	}
 }
 

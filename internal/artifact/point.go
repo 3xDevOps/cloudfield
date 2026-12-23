@@ -121,6 +121,28 @@ func (s *Folder) CheckState(ctx context.Context, p Point) error {
 	return nil
 }
 
+// KeptBlocks is the blocks of the state point p in their order, for a copy
+// that leaves out what is kept. One that does not read back whole is the
+// zero digest.
+func (s *Folder) KeptBlocks(ctx context.Context, p Point) ([]Digest, error) {
+	m, err := s.diskManifest(ctx, p, "state", "")
+	if err != nil {
+		return nil, err
+	}
+	whole := make(map[Digest]bool)
+	blocks := make([]Digest, len(m.Blocks))
+	for i, id := range m.Blocks {
+		if _, seen := whole[id]; !seen {
+			_, err = s.Get(ctx, id)
+			whole[id] = err == nil
+		}
+		if whole[id] {
+			blocks[i] = id
+		}
+	}
+	return blocks, ctx.Err()
+}
+
 // RestoreState publishes a complete state directory under the session lock.
 // It never modifies an existing disk. The directory numbers in the guest
 // depend on the exact order of dirs.json.

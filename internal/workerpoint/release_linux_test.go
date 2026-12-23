@@ -378,9 +378,12 @@ func TestAFreshReleaseIsOfTheWakeOfTheSessionsNewestPoint(t *testing.T) {
 	early := newReleasing(t)
 	early.worker.stopped, early.worker.lingers = false, false
 	early.after(time.Minute)
+	disk := early.worker.data
+	early.worker.data = "agent database, a minute later"
 	if _, err := early.points(t).Live(t.Context(), early.s); !errors.Is(err, workerrecovery.ErrTooSoon) {
 		t.Fatalf("a live point a minute after another = %v", err)
 	}
+	early.worker.data = disk
 	early.kept(t, early.live)
 	early.worker.stopped, early.worker.lingers, early.worker.requests, early.log = true, true, nil, nil
 	if _, err := early.points(t).Release(t.Context(), early.s, early.stored); err != nil || early.worker.requests[0].Finish != early.live.Wake {
