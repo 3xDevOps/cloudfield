@@ -556,9 +556,9 @@ func TestASessionsWaitsNameTheirFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"until      wat-1 checks:acme/app@release pending  since 2026-12-23T14:02:07Z  checked 2026-12-23T14:40:00Z   deadline 2026-12-24T14:02:07Z\n",
-		"until      wat-2 terminal:build:exited pending    since 2026-12-23T14:02:07Z  not checked yet                deadline 2026-12-30T14:02:07Z\n",
-		"until      wat-3 time:2h pending                  since 2026-12-23T14:02:07Z  deadline 2026-12-23T16:02:07Z\n",
+		"until      wat-1 checks:acme/app@release pending  since 2026-12-23T14:02:07Z  checked 2026-12-23T14:40:00Z  deadline 2026-12-24T14:02:07Z\n",
+		"until      wat-2 terminal:build:exited pending    since 2026-12-23T14:02:07Z  not checked yet               deadline 2026-12-30T14:02:07Z\n",
+		"until      wat-3 time:2h pending                  since 2026-12-23T14:02:07Z                                deadline 2026-12-23T16:02:07Z\n",
 		"until      wat-4 run:r2:finished merged           since 2026-12-23T14:02:07Z  checked 2026-12-23T14:30:00Z\n",
 	} {
 		if !strings.Contains(buf.String(), want) {
