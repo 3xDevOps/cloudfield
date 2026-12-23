@@ -374,7 +374,12 @@ func TestAHandoverMailNamesOnlyWhatItsReadersMaySee(t *testing.T) {
 			}
 		}
 		h.eventually("the mail", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
-		body := h.inbox.messages(owner.ID)[0].body
+		mail := h.inbox.messages(owner.ID)[0]
+		body := mail.body
+		// Members who read the first line alone are told apart by the wait.
+		if first, _, _ := strings.Cut(body, "\n"); !strings.HasPrefix(mail.corr, "wat-") || strings.ContainsAny(first, "#@") || strings.Contains(first, "time:") {
+			t.Fatalf("%s: mail about %q starts %q, want it to name no condition", name, mail.corr, first)
+		}
 		if tc.more == "" {
 			for _, spec := range tc.until {
 				if !strings.Contains(body, "- "+spec+"\n") {

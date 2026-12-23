@@ -459,7 +459,8 @@ func waitBody(w *store.RunWait, link string, held []*store.RunWait) string {
 
 // handoverBody tells run which of waits, its latest, a handover ended. It
 // names only those that everyone who reads run may read about, and nothing
-// a read found: the earlier owner may have reached more.
+// a read found: the earlier owner may have reached more. Its first line,
+// which is all most members read of a wait's mail, names none.
 func (s *Service) handoverBody(ctx context.Context, run *domain.Run, waits []*store.RunWait) (string, error) {
 	reach := append(run.ExtraWorkspaces(), run.WorkspaceID)
 	repos, err := s.workspaceRepositories(ctx, reach)

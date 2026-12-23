@@ -605,7 +605,8 @@ changes its owner, with wakes not yet written to its inbox, and writes one
 message there so the agent can set them again. The message names each
 `time:` and `terminal:` condition, and those on a repository or session of
 the session's own workspaces; it only counts the others, which the new owner
-may not see. A wake written before the handover stays in the inbox, as the
+may not see. Members other than the session's owner and admins read only its
+first line, which names no condition. A wake written before the handover stays in the inbox, as the
 conversation it belongs to does. A condition set after the handover is
 checked against what the new owner may see.
 
