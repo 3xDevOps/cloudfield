@@ -60,6 +60,32 @@ describe('RefusedCallout', () => {
     expect(screen.getByRole('status', { name: title }).querySelector('.font-code')!.textContent).toBe(flagged)
   })
 
+  it('folds a long message to its first line, with Show more outside the code font', () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(400)
+    show()
+    const more = screen.getByRole('button', { name: 'Show more' })
+    expect(more.closest('.font-code')).toBeNull()
+    expect(screen.getByText(/flagged/).parentElement!.className).toContain('max-h-[1lh]')
+    fireEvent.click(more)
+    expect(screen.getByText(/flagged/).parentElement!.className).not.toContain('max-h')
+  })
+
+  it('brings its title back into view when it grows past the strip above the composer', () => {
+    let grow = () => {}
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private resized: () => void) {}
+      observe(el: Element) { if (el.matches('[data-slot=callout]')) grow = this.resized }
+      disconnect() {}
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const { container } = show()
+    const strip = container.firstElementChild!.parentElement!
+    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue({ top: 200 } as DOMRect)
+    vi.spyOn(screen.getByRole('status', { name: title }), 'getBoundingClientRect').mockReturnValue({ top: 80 } as DOMRect)
+    grow()
+    expect(strip.scrollTop).toBe(-120)
+  })
+
   it('stands without the words of a refusal that is not loaded', () => {
     show({}, {})
     const notice = screen.getByRole('status', { name: title })
@@ -93,7 +119,8 @@ describe('RefusedCallout', () => {
     useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [] }, info: { ...serverInfo, features: ['sandbox'] } })
     const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
     show({ sandbox: { state: 'none' } })
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Resume', 'Close session…'])
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['', 'Resume', 'Close session…'])
+    expect(screen.getByRole('status', { name: title }).textContent).toContain('Cloudfield no longer wakes this session for mail or report reminders. Resume the session to start a new conversation or change the model.')
     const button = screen.getByRole('button', { name: 'Resume' })
     expect(await hintOn(button)).toBe('The session has no sandbox. Resume starts a new one on its branch.')
     await act(async () => fireEvent.click(button))
@@ -102,7 +129,7 @@ describe('RefusedCallout', () => {
 
   it.each(['awake', 'asleep'] as const)('offers a new conversation and no Resume with a sandbox that is %s', (state) => {
     show({ sandbox: { state } })
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Start a new conversation', 'Close session…'])
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['', 'Start a new conversation', 'Close session…'])
   })
 
   it('opens the close dialog', () => {
@@ -115,7 +142,7 @@ describe('RefusedCallout', () => {
     useStore.setState({ info: { member: { id: 'mem_viewer', role: 'viewer' } } } as never)
     show()
     expect(screen.getByRole('status', { name: title })).toBeDefined()
-    expect(screen.queryAllByRole('button')).toEqual([])
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(["Copy the provider's message"])
   })
 
   it.each([

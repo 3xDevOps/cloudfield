@@ -25,7 +25,7 @@ import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { markMentionsSeen, openMention, useAttention, useMentions } from '@/routes/needs-you/attention'
 import { needsYou, type StateContext } from '@/lib/needs-you'
-import { useCanResume } from '@/lib/resume'
+import { useRowResumes } from '@/lib/resume'
 import { groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
 import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { opensOnly, targetRoute, useRowResume } from '@/routes/board/card-action'
@@ -496,7 +496,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const exactTime = useId()
   const rowMenu = use(RowMenuContext)
   const menuOpen = rowMenu.openID === run.id
-  const resumes = useCanResume(run)
+  const resumes = useRowResumes(run)
   const name = (id: string) => memberName({ members, mergedInto }, id)
   const controller = run.controller_member_id
   const watching = people.filter((id) => id !== controller).map((id) => (id === self ? 'you' : name(id)))
