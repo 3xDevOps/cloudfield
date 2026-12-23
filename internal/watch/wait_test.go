@@ -1677,7 +1677,7 @@ func TestAConflictResolvesOnlyOnAReadThatAskedGitHub(t *testing.T) {
 		s := &Service{pr: snapshotPR{snap: snap}}
 		w := &store.RunWait{Spec: "pr:acme/app#7:checks@" + shaOne, Kind: protocol.WaitKindPRChecks, HeadSHA: shaOne, Observation: headSeen}
 		w.Repo, w.Number, w.CreatedAt, w.Observed = "acme/app", 7, since, observed
-		r, err := s.readWaitPR(context.Background(), w, "member", now, false)
+		r, err := s.readWaitPR(context.Background(), w, "member", now, false, false)
 		switch {
 		case err != nil:
 			t.Fatal(err)
