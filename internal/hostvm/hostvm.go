@@ -94,6 +94,8 @@ type Service struct {
 	disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)
 	// stateDirs is what BindStateDirs set as the service was made.
 	stateDirs bool
+	// environments is what BindEnvironments set as the service was made.
+	environments bool
 	// unlisten ends the streams of a VM that is removed; nil where the
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.

@@ -401,7 +401,6 @@ func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 		{"unhalt", func() error { return r.Unhalt(t.Context(), id) }},
 		{"signal", func() error { return r.Signal(t.Context(), id, syscall.SIGTERM) }},
 		{"commit", func() error { return r.Commit(t.Context(), id, "tag", nil) }},
-		{"boot for capture", func() error { return r.BootForCapture(t.Context(), id) }},
 		{"hold disks", func() error { return r.HoldDisks(t.Context(), id) }},
 		{"freeze", func() error { _, err := r.Freeze(id); return err }},
 		{"thaw", func() error { return r.Thaw(id) }},

@@ -127,7 +127,9 @@ func (s *Server) openJoined(cfg Config) (*WorkerSessions, error) {
 		}
 	})
 	s.issuer = issuer
-	return joinedSessions(issuer, build, cfg.Operator), nil
+	sessions := joinedSessions(issuer, build, cfg.Operator)
+	sessions.Environment = s.environmentDigest
+	return sessions, nil
 }
 
 // joinedSessions is the worker sessions of a server that is the fleet

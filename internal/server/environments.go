@@ -1,0 +1,70 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/envcopy"
+	"github.com/3xDevOps/cloudfield/internal/localfleet"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
+)
+
+// openEnvironments opens what copies saved environments to the machines
+// joined to this server.
+func (s *Server) openEnvironments(dataDir string, images *vmimage.Store) (*envcopy.Server, error) {
+	return envcopy.NewServer(envcopy.Config{
+		Dir: filepath.Join(dataDir, "vm", "environments"), Images: images, Wanted: s.wantedEnvironments,
+		Caller: func(ctx context.Context) (string, bool) {
+			caller, ok := localfleet.CallerFrom(ctx)
+			return caller.Machine, ok
+		},
+	})
+}
+
+// wantedEnvironments is each saved environment with the machines that take
+// its member's sessions now: a member who keeps their sessions off a
+// machine keeps their saved environment off it too.
+func (s *Server) wantedEnvironments(ctx context.Context) ([]envcopy.Wanted, error) {
+	hosts, err := s.db.ListHosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	saved, err := s.db.SavedEnvironments(ctx)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make([]envcopy.Wanted, 0, len(saved))
+	for _, e := range saved {
+		w := envcopy.Wanted{Ref: e.Image}
+		for _, h := range hosts {
+			if h.RemovedAt != nil || h.LostAt != nil || h.Mode != domain.HostOn && h.Mode != domain.HostNamed {
+				continue
+			}
+			takes, takesErr := s.db.MachineTakes(ctx, h.ID, "", e.Member)
+			if takesErr != nil {
+				return nil, takesErr
+			}
+			if takes {
+				w.Machines = append(w.Machines, string(h.ID))
+			}
+		}
+		wanted = append(wanted, w)
+	}
+	return wanted, nil
+}
+
+// environmentDigest is WorkerSessions.Environment.
+func (s *Server) environmentDigest(image string) (string, error) {
+	if !scheduler.IsSavedEnvironment(image) {
+		return "", nil
+	}
+	if s.environments != nil {
+		if digest := s.environments.Digest(image); digest != "" {
+			return digest, nil
+		}
+	}
+	return "", errors.New("the machine has no copy of this session's saved environment yet; the server copies it in the background, so try again in a few minutes")
+}

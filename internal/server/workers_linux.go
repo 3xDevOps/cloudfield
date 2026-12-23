@@ -488,6 +488,8 @@ type workerSessions struct {
 	class     string
 	lifetime  time.Duration
 	joined    bool
+	// environment is Config.Workers.Environment.
+	environment func(image string) (string, error)
 	// build is what Config.Workers.Build gave, with running the SHA-256
 	// of the binary this process was started from; nil where none was
 	// given.
@@ -579,7 +581,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return engine.SaveRunning(ctx, run, c)
 		},
-		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, fleet: cfg.Fleet,
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, environment: cfg.Environment, fleet: cfg.Fleet,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {

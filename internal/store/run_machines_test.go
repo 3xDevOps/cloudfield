@@ -233,3 +233,44 @@ func TestOnlyASessionWithNoVMComesBackToTheServer(t *testing.T) {
 		t.Fatalf("a return of a session that had a VM: %v; want ErrConflict", err)
 	}
 }
+
+// A member who launched last has their saved environment copied first.
+func TestSavedEnvironmentsAreInTheOrderOfTheLastLaunch(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := t.Context()
+	ws := mustCreateWorkspace(t, db).ID
+	member := func(image string, launched int) domain.MemberID {
+		m := mustCreateMember(t, db)
+		if err := db.UpdateMemberImage(ctx, m.ID, image); err != nil {
+			t.Fatal(err)
+		}
+		if launched > 0 {
+			r := &domain.Run{WorkspaceID: ws, MemberID: m.ID, Task: "t", Harness: "claude", Branch: "b", Mode: domain.LaunchTUI, Status: domain.RunQueued}
+			if err := db.CreateRun(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.db.ExecContext(ctx, `UPDATE runs SET created_at = ? WHERE id = ?`, launched, r.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return m.ID
+	}
+	never := member("aether/member-c:1", 0)
+	earlier := member("aether/member-a:1", 1000)
+	last := member("aether/member-b:1", 2000)
+	member("", 3000)
+	got, err := db.SavedEnvironments(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SavedEnvironment{{last, "aether/member-b:1"}, {earlier, "aether/member-a:1"}, {never, "aether/member-c:1"}}
+	if len(got) != len(want) {
+		t.Fatalf("%d saved environments, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if *got[i] != want[i] {
+			t.Errorf("environment %d = %+v, want %+v", i, *got[i], want[i])
+		}
+	}
+}

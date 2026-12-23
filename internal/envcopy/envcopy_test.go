@@ -43,13 +43,15 @@ type site struct {
 	dir      string
 	wanted   []string
 	machines []string
-	http     *httptest.Server
-	disks    map[string][]byte
+	// caller is the machine every connection is from.
+	caller string
+	http   *httptest.Server
+	disks  map[string][]byte
 }
 
 func newSite(t *testing.T) *site {
 	t.Helper()
-	s := &site{machines: []string{"a"}, disks: map[string][]byte{}}
+	s := &site{machines: []string{"a"}, caller: "a", disks: map[string][]byte{}}
 	s.images, s.dir = openStore(t, unchecked())
 	var err error
 	s.Server, err = NewServer(s.config())
@@ -67,9 +69,14 @@ func newSite(t *testing.T) *site {
 func (s *site) config() Config {
 	return Config{
 		Dir: filepath.Join(s.dir, "packed"), Images: s.images,
-		Wanted:   func(context.Context) ([]string, error) { return s.wanted, nil },
-		Machines: func(context.Context) ([]string, error) { return s.machines, nil },
-		Caller:   func(context.Context) (string, bool) { return "a", true },
+		Wanted: func(context.Context) ([]Wanted, error) {
+			var wanted []Wanted
+			for _, ref := range s.wanted {
+				wanted = append(wanted, Wanted{ref, s.machines})
+			}
+			return wanted, nil
+		},
+		Caller: func(context.Context) (string, bool) { return s.caller, s.caller != "" },
 	}
 }
 
@@ -108,11 +115,10 @@ func (s *site) packedFiles(t *testing.T) int {
 
 func (s *site) holding(t *testing.T, ref string, want ...string) string {
 	t.Helper()
-	digest, got := s.Holding(ref, []string{"a", "b"})
-	if !slices.Equal(got, want) {
+	if got := s.Holding(ref, []string{"a", "b"}); !slices.Equal(got, want) {
 		t.Errorf("machines that hold %s = %v, want %v", ref, got, want)
 	}
-	return digest
+	return s.Digest(ref)
 }
 
 func TestAMachineCopiesTheListedEnvironmentsAndDropsTheRest(t *testing.T) {
@@ -169,6 +175,15 @@ func TestAMachineCopiesTheListedEnvironmentsAndDropsTheRest(t *testing.T) {
 	}
 	if s.Server, err = NewServer(s.config()); err != nil {
 		t.Fatal(err)
+	}
+	// Until it read what is wanted, it lists nothing, and says so: a
+	// machine drops what is not listed.
+	s.http.Config.Handler = s.Handler()
+	if err = p.Pull(t.Context()); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Errorf("Pull before the first pass = %v, want a 503", err)
+	}
+	if _, err = store.LookupBase(Ref(before.Name()[:64])); err != nil {
+		t.Errorf("a machine dropped what it held: %v", err)
 	}
 	s.pack(t)
 	after, err := os.Stat(s.file(s.holding(t, "aether/member-two:2")))
@@ -268,8 +283,8 @@ func TestAnEnvironmentThatIsNotTheListedOneIsLeftForAWhile(t *testing.T) {
 	s.save(t, "aether/member-one:1", 100<<10)
 	s.save(t, "aether/member-two:1", 100<<10)
 	s.pack(t)
-	one, _ := s.Holding("aether/member-one:1", nil)
-	two, _ := s.Holding("aether/member-two:1", nil)
+	one := s.Digest("aether/member-one:1")
+	two := s.Digest("aether/member-two:1")
 	body, err := os.ReadFile(s.file(two))
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +306,7 @@ func TestAnEnvironmentThatIsNotTheListedOneIsLeftForAWhile(t *testing.T) {
 
 func TestOnlyAJoinedMachineIsServed(t *testing.T) {
 	s := newSite(t)
-	s.cfg.Caller = func(context.Context) (string, bool) { return "", false }
+	s.caller = ""
 	for _, path := range []string{ListPath, ListPath + "/" + strings.Repeat("ab", 32)} {
 		resp, err := s.http.Client().Get(s.http.URL + path)
 		if err != nil {
@@ -301,5 +316,38 @@ func TestOnlyAJoinedMachineIsServed(t *testing.T) {
 		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("GET %s = %s, want 403", path, resp.Status)
 		}
+	}
+}
+
+// A member may keep what is theirs off a machine.
+func TestAMachineHasOnlyWhatItMayHave(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.pack(t)
+	store, _ := openStore(t, unchecked())
+	p := NewPuller(s.http.Client(), s.http.URL, store)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	digest := s.holding(t, "aether/member-one:1", "a")
+	s.machines = []string{"b"}
+	s.pack(t)
+	resp, err := s.http.Client().Get(s.http.URL + ListPath + "/" + digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a download by a machine that may not have it = %s, want 404", resp.Status)
+	}
+	if err = p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.holding(t, "aether/member-one:1")
+	if _, err = store.LookupBase(Ref(digest)); !errors.Is(err, runtime.ErrNotFound) {
+		t.Errorf("what the machine may not have any more = %v, want it gone", err)
+	}
+	if held, wanted := s.Copied("a"); held != 0 || wanted != 0 {
+		t.Errorf("Copied = %d of %d, want none of none", held, wanted)
 	}
 }

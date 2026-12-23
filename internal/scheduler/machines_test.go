@@ -389,3 +389,42 @@ func TestARefusedLaunchGivesItsPickBack(t *testing.T) {
 		t.Fatalf("given back %v after picks %+v; want the second", machines.unpicked, machines.needs)
 	}
 }
+
+// heldEnvironments is the machines that hold each saved environment.
+type heldEnvironments map[string][]string
+
+func (h heldEnvironments) Holding(image string, machines []string) []string {
+	return slices.DeleteFunc(slices.Clone(machines), func(m string) bool { return !slices.Contains(h[image], m) })
+}
+
+// A session that starts from a saved environment goes only to a machine that
+// holds a copy, and stays here without a word until one does.
+func TestASavedEnvironmentGoesOnlyWhereACopyIs(t *testing.T) {
+	t.Parallel()
+	const image = "aether/member-one:1"
+	held := heldEnvironments{}
+	machines := &fakeMachines{}
+	e := newTestEnv(t, func(c *Config) {
+		c.WorkerSessions, c.Machines, c.Environments = &fakeWorkerSessions{}, machines, held
+	})
+	h := joinMachine(t, e, domain.HostOn)
+	machines.answer = string(h.ID)
+	member := *e.member
+	member.Image = image
+	choose := func(pin string) (domain.HostID, error) {
+		return e.sched.chooseMachine(t.Context(), e.ws, &member, e.member.ID, "run-0000000001", withLimits(domain.LaunchOptions{Machine: pin}))
+	}
+	if machine, err := choose(""); err != nil || machine != "" || len(machines.needs) != 0 {
+		t.Fatalf("without a copy = %q, %v, asked %v; want this server", machine, err, machines.needs)
+	}
+	var refusal *protocol.Error
+	if _, err := choose(string(h.ID)); !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "machine rack has no copy of your saved environment yet") {
+		t.Fatalf("pinned without a copy: %v; want a refusal that says so", err)
+	}
+	held[image] = []string{string(h.ID)}
+	for _, pin := range []string{"", string(h.ID)} {
+		if machine, err := choose(pin); err != nil || machine != h.ID {
+			t.Fatalf("with a copy, pin %q = %q, %v; want %s", pin, machine, err, h.ID)
+		}
+	}
+}

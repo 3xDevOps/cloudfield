@@ -47,22 +47,18 @@ type Config struct {
 	// Dir holds the packed environments. The Server owns it.
 	Dir    string
 	Images Images
-	// Wanted is the image names of the saved environments sessions start
-	// from now, in the order to copy them.
-	Wanted func(context.Context) ([]string, error)
-	// Machines is the joined machines that take sessions. With none,
-	// nothing is packed.
-	Machines func(context.Context) ([]string, error)
+	// Wanted is the saved environments sessions start from now, in the
+	// order to copy them. One for no machine is not packed.
+	Wanted func(context.Context) ([]Wanted, error)
 	// Caller is the machine a request is from.
 	Caller func(context.Context) (machine string, ok bool)
 }
 
-// packed is a stored entry of the index, by the ID of its base disk.
-type packed struct {
-	vmimage.PackedBase
-	// ref is one name of it that is wanted now, and order its place.
-	ref   string
-	order int
+// Wanted is a saved environment by its image name, and the machines that may
+// have it: those that take its member's sessions.
+type Wanted struct {
+	Ref      string
+	Machines []string
 }
 
 // Server packs the wanted environments and serves them to the machines.
@@ -71,15 +67,22 @@ type Server struct {
 	send *rate.Limiter
 
 	mu sync.Mutex
-	// entries is by base ID; held is what each machine last reported.
-	entries map[string]*packed
+	// wants is by base ID too, and nil until the first pass read it.
+	wants []want
+	// entries is what was packed, by base ID; held is what each machine
+	// last reported.
+	entries map[string]vmimage.PackedBase
 	held    map[string]map[string]bool
-	wanted  int
+}
+
+type want struct {
+	Wanted
+	id string
 }
 
 // NewServer reads what cfg.Dir holds of an earlier run.
 func NewServer(cfg Config) (*Server, error) {
-	s := &Server{cfg: cfg, send: rate.NewLimiter(sendRate, sendChunk), entries: map[string]*packed{}, held: map[string]map[string]bool{}}
+	s := &Server{cfg: cfg, send: rate.NewLimiter(sendRate, sendChunk), entries: map[string]vmimage.PackedBase{}, held: map[string]map[string]bool{}}
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("envcopy: %w", err)
 	}
@@ -91,7 +94,9 @@ func NewServer(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("envcopy: %w", err)
 	}
 	if err = json.Unmarshal(data, &s.entries); err != nil {
-		return nil, fmt.Errorf("envcopy: read %s: %w", filepath.Join(cfg.Dir, indexFile), err)
+		// It is only a record of work that can be done again.
+		slog.Warn("envcopy: the record of packed environments cannot be read; they are packed again", "error", err)
+		s.entries = map[string]vmimage.PackedBase{}
 	}
 	return s, nil
 }
@@ -119,80 +124,69 @@ func (s *Server) Run(ctx context.Context) {
 }
 
 // Pack makes one pass: it drops what is not wanted any more and every packed
-// copy all machines hold, then packs, one after another, what a machine
-// lacks.
+// copy no machine lacks, then packs, one after another, what one does.
 func (s *Server) Pack(ctx context.Context) error {
-	machines, err := s.cfg.Machines(ctx)
+	wanted, err := s.cfg.Wanted(ctx)
 	if err != nil {
 		return err
 	}
-	refs, err := s.cfg.Wanted(ctx)
-	if err != nil {
-		return err
-	}
-	type want struct{ id, ref string }
-	var wants []want
-	for _, ref := range refs {
-		base, lookErr := s.cfg.Images.LookupBase(ref)
+	wants := []want{}
+	for _, w := range wanted {
+		base, lookErr := s.cfg.Images.LookupBase(w.Ref)
 		if errors.Is(lookErr, runtime.ErrNotFound) {
 			continue
 		}
 		if lookErr != nil {
 			return lookErr
 		}
-		if !slices.ContainsFunc(wants, func(w want) bool { return w.id == base.ID }) {
-			wants = append(wants, want{base.ID, ref})
-		}
+		wants = append(wants, want{w, base.ID})
 	}
 	s.mu.Lock()
-	s.wanted = len(wants)
-	for id, e := range s.entries {
-		e.order = slices.IndexFunc(wants, func(w want) bool { return w.id == id })
-		if e.order < 0 {
+	s.wants = wants
+	for id := range s.entries {
+		if !slices.ContainsFunc(wants, func(w want) bool { return w.id == id }) {
 			delete(s.entries, id)
-			continue
 		}
-		e.ref = wants[e.order].ref
 	}
-	err = s.storeLocked()
+	err = errors.Join(s.storeLocked(), s.dropFilesLocked())
 	s.mu.Unlock()
-	if err = errors.Join(err, s.dropFiles(machines)); err != nil {
+	if err != nil {
 		return err
 	}
-	for i, w := range wants {
-		if !s.lacking(w.id, machines) {
+	for _, w := range wants {
+		if !s.lacking(w) {
 			continue
 		}
-		if err = s.packOne(ctx, w.id, w.ref, i); err != nil {
+		if err = s.packOne(ctx, w); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// lacking reports whether a machine still needs the packed copy of the base
-// id and there is none.
-func (s *Server) lacking(id string, machines []string) bool {
+// lacking reports whether a machine needs a packed copy of w and there is
+// none.
+func (s *Server) lacking(w want) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.entries[id]
-	if e == nil {
-		return len(machines) > 0
-	}
-	if !s.neededLocked(e.Digest, machines) {
+	if !s.neededLocked(w) {
 		return false
+	}
+	e, known := s.entries[w.id]
+	if !known {
+		return true
 	}
 	_, err := os.Stat(s.file(e.Digest))
 	return err != nil
 }
 
-func (s *Server) neededLocked(digest string, machines []string) bool {
-	return slices.ContainsFunc(machines, func(m string) bool { return !s.held[m][digest] })
+func (s *Server) neededLocked(w want) bool {
+	return slices.ContainsFunc(w.Machines, func(m string) bool { return !s.held[m][s.entries[w.id].Digest] })
 }
 
-func (s *Server) packOne(ctx context.Context, id, ref string, order int) error {
+func (s *Server) packOne(ctx context.Context, w want) error {
 	tmp := filepath.Join(s.cfg.Dir, "new")
-	p, err := s.cfg.Images.PackBase(ctx, ref, tmp)
+	p, err := s.cfg.Images.PackBase(ctx, w.Ref, tmp)
 	if err != nil {
 		return err
 	}
@@ -201,23 +195,21 @@ func (s *Server) packOne(ctx context.Context, id, ref string, order int) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries[id] = &packed{PackedBase: p, ref: ref, order: order}
+	s.entries[w.id] = p
 	return s.storeLocked()
 }
 
-// dropFiles deletes every packed copy no machine needs. A download under
-// way keeps its open file.
-func (s *Server) dropFiles(machines []string) error {
+// dropFilesLocked deletes every packed copy no machine needs. A download
+// under way keeps its open file.
+func (s *Server) dropFilesLocked() error {
 	files, err := os.ReadDir(s.cfg.Dir)
 	if err != nil {
 		return fmt.Errorf("envcopy: %w", err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	keep := map[string]bool{indexFile: true}
-	for _, e := range s.entries {
-		if s.neededLocked(e.Digest, machines) {
-			keep[e.Digest+packedExt] = true
+	for _, w := range s.wants {
+		if s.neededLocked(w) {
+			keep[s.entries[w.id].Digest+packedExt] = true
 		}
 	}
 	for _, f := range files {
@@ -245,38 +237,59 @@ func (s *Server) storeLocked() error {
 
 func (s *Server) file(digest string) string { return filepath.Join(s.cfg.Dir, digest+packedExt) }
 
-// Holding is the digest of the saved environment ref names, and those of
-// machines that hold it. The digest is empty while it is not packed yet.
-func (s *Server) Holding(ref string, machines []string) (digest string, holding []string) {
-	base, err := s.cfg.Images.LookupBase(ref)
-	if err != nil {
-		return "", nil
-	}
+// Digest names the saved environment ref to a machine, and is empty while
+// it was not packed.
+func (s *Server) Digest(ref string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.entries[base.ID]
-	if e == nil {
-		return "", nil
+	for _, w := range s.wants {
+		if w.Ref == ref {
+			return s.entries[w.id].Digest
+		}
 	}
+	return ""
+}
+
+// Holding is those of machines that hold the saved environment ref.
+func (s *Server) Holding(ref string, machines []string) []string {
+	digest := s.Digest(ref)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var holding []string
 	for _, m := range machines {
-		if s.held[m][e.Digest] {
+		if digest != "" && s.held[m][digest] {
 			holding = append(holding, m)
 		}
 	}
-	return e.Digest, holding
+	return holding
 }
 
-// Copied is how many of the wanted environments machine holds, and how many
-// are wanted.
+// Copied is how many saved environments machine is to have, and how many
+// of them it holds.
 func (s *Server) Copied(machine string) (held, wanted int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, e := range s.entries {
-		if s.held[machine][e.Digest] {
+	for _, w := range s.wants {
+		if !slices.Contains(w.Machines, machine) {
+			continue
+		}
+		wanted++
+		if s.held[machine][s.entries[w.id].Digest] {
 			held++
 		}
 	}
-	return held, s.wanted
+	return held, wanted
+}
+
+// listedLocked is what machine is to have and was packed, in order.
+func (s *Server) listedLocked(machine string) []vmimage.PackedBase {
+	listed := []vmimage.PackedBase{}
+	for _, w := range s.wants {
+		if e, known := s.entries[w.id]; known && slices.Contains(w.Machines, machine) {
+			listed = append(listed, e)
+		}
+	}
+	return listed
 }
 
 // Handler is the service. Every request is from a machine cfg.Caller knows.
@@ -294,18 +307,16 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-func (s *Server) list(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) list(w http.ResponseWriter, r *http.Request) {
+	machine, _ := s.cfg.Caller(r.Context())
 	s.mu.Lock()
-	entries := make([]*packed, 0, len(s.entries))
-	for _, e := range s.entries {
-		entries = append(entries, e)
-	}
-	slices.SortFunc(entries, func(a, b *packed) int { return a.order - b.order })
-	listing := Listing{Environments: []vmimage.PackedBase{}}
-	for _, e := range entries {
-		listing.Environments = append(listing.Environments, e.PackedBase)
-	}
+	known, listing := s.wants != nil, Listing{Environments: s.listedLocked(machine)}
 	s.mu.Unlock()
+	if !known {
+		// A machine drops what is not listed.
+		http.Error(w, "the saved environments are not read yet", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(listing)
 }
@@ -320,7 +331,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	holds := map[string]bool{}
-	for _, e := range s.entries {
+	for _, e := range s.listedLocked(machine) {
 		if slices.Contains(held.Digests, e.Digest) {
 			holds[e.Digest] = true
 		}
@@ -333,6 +344,14 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	digest := r.PathValue("digest")
 	if !vmimage.ValidDigest(digest) {
 		http.Error(w, "that is not the SHA-256 of a saved environment", http.StatusBadRequest)
+		return
+	}
+	machine, _ := s.cfg.Caller(r.Context())
+	s.mu.Lock()
+	listed := slices.ContainsFunc(s.listedLocked(machine), func(e vmimage.PackedBase) bool { return e.Digest == digest })
+	s.mu.Unlock()
+	if !listed {
+		http.Error(w, "no such saved environment is listed for this machine", http.StatusNotFound)
 		return
 	}
 	f, err := os.Open(s.file(digest))

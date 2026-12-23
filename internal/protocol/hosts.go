@@ -93,10 +93,15 @@ type Host struct {
 	// zero.
 	Mode string `json:"mode"`
 	// Sessions is how many sessions have their VM on the machine.
-	Sessions   int    `json:"sessions"`
-	SessionCap int    `json:"session_cap"`
-	Release    string `json:"release,omitempty"`
-	Protocol   int    `json:"protocol,omitempty"`
+	Sessions int `json:"sessions"`
+	// Environments is how many saved environments the machine is to have a
+	// copy of, and EnvironmentsCopied how many of them it has. A session
+	// that starts from another runs on the main server.
+	Environments       int    `json:"environments,omitempty"`
+	EnvironmentsCopied int    `json:"environments_copied,omitempty"`
+	SessionCap         int    `json:"session_cap"`
+	Release            string `json:"release,omitempty"`
+	Protocol           int    `json:"protocol,omitempty"`
 	// TakesNone is why a host that is on or named takes no new session now,
 	// a sentence to show as it is, and absent while it takes one.
 	TakesNone string `json:"takes_none,omitempty"`

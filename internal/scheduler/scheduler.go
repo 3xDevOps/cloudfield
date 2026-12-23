@@ -167,6 +167,9 @@ type Config struct {
 	// Machines picks the joined machine a new session goes to; nil keeps
 	// every session where WorkerSessions says.
 	Machines Machines
+	// Environments says which joined machines hold a member's saved
+	// environment; nil has none hold any.
+	Environments Environments
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
 	// CarryStarts asks the owner of a session held to a carried start that

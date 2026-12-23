@@ -195,6 +195,9 @@ type Config struct {
 	// MachineTakesNone is why host takes no new session though it is turned
 	// on: protocol.Host.TakesNone. Nil says nothing.
 	MachineTakesNone func(ctx context.Context, host domain.HostID) string
+	// MachineEnvironments is how many saved environments host is to have a
+	// copy of and how many it has; nil copies none.
+	MachineEnvironments func(host domain.HostID) (held, wanted int)
 	// MachineSettingsMissing names the settings this server started without
 	// that a session on a joined machine needs: protocol.MachinesOff.
 	MachineSettingsMissing []string
