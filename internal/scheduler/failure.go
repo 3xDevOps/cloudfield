@@ -31,6 +31,24 @@ func failureText(f runtime.Failure) string {
 	return f.Reason + "\n" + f.Evidence
 }
 
+func (s *Scheduler) sandboxFailure(ctx context.Context, run domain.RunID, cid runtime.ID, code int) runtime.Failure {
+	reporter, ok := s.cfg.Runtime.(runtime.FailureReporter)
+	if !ok {
+		return runtime.Failure{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	failure, err := reporter.SandboxFailure(ctx, cid, code)
+	if err != nil {
+		slog.Warn("scheduler: read sandbox exit", "run", run, "error", err)
+		if failure.Reason == "" {
+			failure.Reason = fmt.Sprintf("The runtime reported status %d. The cause is unknown.", code)
+			failure.CodeOnly = true
+		}
+	}
+	return failure
+}
+
 // The adapter must have stopped, but the checkout's save boot must not
 // have started: it would replace the dead guest's serial console.
 func (s *Scheduler) sandboxExit(ctx context.Context, entry *supervised, code int) string {
@@ -41,18 +59,8 @@ func (s *Scheduler) sandboxExit(ctx context.Context, entry *supervised, code int
 	var failure runtime.Failure
 	if code < 0 {
 		failure.Reason = "The sandbox disappeared without an exit status. The cause is unknown."
-	} else if reporter, ok := s.cfg.Runtime.(runtime.FailureReporter); ok {
-		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
-		var err error
-		failure, err = reporter.SandboxFailure(probe, cid, code)
-		cancel()
-		if err != nil {
-			slog.Warn("scheduler: read sandbox exit", "run", run, "error", err)
-			if failure.Reason == "" {
-				failure.Reason = fmt.Sprintf("The runtime reported status %d. The cause is unknown.", code)
-				failure.CodeOnly = true
-			}
-		}
+	} else {
+		failure = s.sandboxFailure(ctx, run, cid, code)
 	}
 	if failure.Reason == "" || failure.CodeOnly && !interactive {
 		return ""

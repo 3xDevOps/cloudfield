@@ -153,7 +153,11 @@ Everything waiting on you, one card per request, worked through from the top.
   `Esc` keycap. Focusing anything inside a card makes it the one in hand.
 - **After an answer** the card shows its outcome in a green soft-filled line (Answered; Dismissed in grey) until the
   list drops it, and the [count](status-identity.md#needs-you-count) falls everywhere at once.
-- **Below the list:** **Approvals** (sign-in merges) under its own head, then **While you were away** ("Since 13:40"):
+- **Below the list:** **Mentions** (`AtSign`) under its own head: a card per message that mentions you, in the listed
+  layout with the writer's 32px avatar, "Bob Tran mentioned you", the session's title and the age, the text with its
+  [mention chips](status-identity.md#where-the-colour-shows) clamped to eight lines, then Mark as read
+  (`quiet`) and Open, which lands on the message. The list's keys leave them alone. Then **Approvals** (sign-in merges) under
+  its own head, then **While you were away** ("Since 13:40"):
   what went ahead on its default, as grey cards with Send a different answer, and Finished: review as rows
   with Resume, Mark all complete… at the trailing end of its head.
 - **States:** empty is the good-news [empty state](surfaces.md#empty-states) with See past questions. Loading is two
@@ -272,7 +276,8 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
   failed read with its Retry, a note that was not sent, a saved branch that was not restored. While shut, Subsessions
   adds a state badge after its count for what it hides: "1 needs you" or "2 need you", else "1 failed". A jump to a
   section, such as Leave a comment, opens it; a press that opens one scrolls the panel only as far as showing it takes.
-  The body keeps the panel's whole width instead of a fold's indent, and fades in ([motion.md](motion.md#folds)).
+  One to a note, as from a mention, also centres the note, focuses it and [marks it](motion.md#confirmations). The body
+  keeps the panel's whole width instead of a fold's indent, and fades in ([motion.md](motion.md#folds)).
 
 ### Changes
 
@@ -860,7 +865,7 @@ leaving it. It sits at the far right of every toolbar ([layout.md](layout.md#too
   numbers and drops the words, which stay in its name and tooltip. The session's tile strip and a phone page head,
   which share their row with tabs or the workspace switcher, keep only the most urgent count.
 - **Its numbers** come from the sidebar's groups: the [Needs you count](status-identity.md#needs-you-count) (the
-  Needs you group and the Assistant's waiting cards), the same number the Needs you tab, the Needs you page and the
+  Needs you group, mentions included, and the Assistant's waiting cards), the same number the Needs you tab, the Needs you page and the
   app badge show; the failures among it (a session that failed and that nobody has opened; one a server restart ended
   needs you but did not fail), so failed is a part of need you, never added to it; the Working group, which follows
   the workspace and owner filter as the sidebar does. The Needs you segment pops as it rises; every other number
@@ -873,7 +878,7 @@ leaving it. It sits at the far right of every toolbar ([layout.md](layout.md#too
 - **The panel** opens from the pill or `⌘J` (`Alt+J` on Windows and Linux) as a [popover](surfaces.md#popovers),
   480px wide at most and aligned to the pill's right edge; on a phone it is a [bottom sheet](surfaces.md#sheets).
   Sections in `text-eyebrow` with their count, 16px apart: **Needs you**, the same cards as the
-  [Needs you](#needs-you) page, answered in place; **Working**, rows with the status mark, the title, the to-dos done
+  [Needs you](#needs-you) page, answered in place, with **Mentions** and **Approvals** under the page's own heads; **Working**, rows with the status mark, the title, the to-dos done
   ("2/3") where the agent reports them and the age; **Since you looked**, the sessions in Finished and Finished: review
   that nobody has opened, each with **Open**. A sticky footer over a `--seam` line holds **Open Needs
   you**, **Open Home** and "⌘J opens this anywhere". A refused answer stays as a callout until dismissed, as on

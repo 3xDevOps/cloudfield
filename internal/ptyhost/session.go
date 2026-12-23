@@ -52,8 +52,8 @@ var errSlowClient = errors.New("ptyhost: client too slow, detached")
 // glance is what the server's loops over all sessions read of one. It is
 // written under session.mu and read without it: rendering holds that lock.
 type glance struct {
-	lastOut, lastIn, draftAt atomicTime
-	ended, stopped           atomic.Bool
+	lastOut, lastIn, draftAt, submitAt atomicTime
+	ended, stopped                     atomic.Bool
 }
 
 type atomicTime struct{ at atomic.Pointer[time.Time] }
@@ -110,6 +110,7 @@ type session struct {
 	ended              bool
 	stopped            bool
 	glance             glance
+	keys               submitScanner
 	paintQuietUntil    time.Time
 	done               chan struct{}
 	title              titleScanner
@@ -719,19 +720,27 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 	}
 	s.glance.lastIn.store(time.Now())
 	s.mu.Unlock()
-	if err := s.writeStdinContextLocked(ctx, p); err != nil || !typed {
+	if err := s.writeStdinContextLocked(ctx, p); err != nil {
 		return err
 	}
 	// Still under stdinMu: inject must not land between keys and their record.
-	s.noteTyped(p)
+	// Every write is scanned: half of a paste's marker is not yet typing.
+	submitted := s.keys.submits(p)
+	if typed {
+		s.noteTyped(p, submitted)
+	}
 	return nil
 }
 
 // noteTyped records what a person typed on an attach: p ending in Enter
 // submits what is in the agent's input box, and anything else leaves a
-// draft there. Alt+Enter, ESC CR, is a newline in the draft.
-func (s *session) noteTyped(p []byte) {
+// draft there. Alt+Enter, ESC CR, is a newline in the draft. submitted is
+// whether p holds an Enter outside a paste (submitScanner).
+func (s *session) noteTyped(p []byte, submitted bool) {
 	s.mu.Lock()
+	if submitted {
+		s.glance.submitAt.store(time.Now())
+	}
 	if p[len(p)-1] == '\r' && !bytes.HasSuffix(p, []byte("\x1b\r")) {
 		s.glance.draftAt.store(time.Time{})
 	} else {

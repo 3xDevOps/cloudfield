@@ -32,13 +32,15 @@ func appendScript(t *testing.T, log *Log, script string) map[string]int64 {
 		return it.Seq
 	}
 	for _, word := range strings.Fields(script) {
-		kind, text, _ := strings.Cut(word, ":")
+		kind, name, _ := strings.Cut(word, ":")
+		// "go@2" is a second message "go".
+		text, _, _ := strings.Cut(name, "@")
 		switch kind {
 		case "u", "s":
 			if kind == "u" {
 				add(Item{Kind: KindTurnStart})
 			}
-			seqs[text] = add(Item{Kind: KindMessage, Message: &Message{Role: "user", MessageID: "user-" + text, Text: text}})
+			seqs[name] = add(Item{Kind: KindMessage, Message: &Message{Role: "user", MessageID: "user-" + text, Text: text}})
 		case "a":
 			add(Item{Kind: KindMessage, Message: &Message{Role: "assistant", MessageID: text}})
 		case "sub":
@@ -213,5 +215,79 @@ func TestUnwoundConversationsIncludeUndoneOnes(t *testing.T) {
 	slices.Sort(got)
 	if got = slices.Compact(got); err != nil || !slices.Equal(got, []string{"copy", "copy2", "original"}) {
 		t.Fatalf("conversations %q, %v", got, err)
+	}
+}
+
+func TestFindSent(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, at string
+		// held is what the agent lists; the message is number want of it.
+		held     []string
+		want     int
+		messages int
+		refused  string
+	}{
+		{name: "its instructions follow a message", script: "u:one end u:two end u:three end", at: "two",
+			held: []string{"one\n\nDo this", " two\n\nDo that\n", "three"}, want: 1, messages: 2},
+		{name: "the first message", script: "u:one end u:two end", at: "one", held: []string{"one", "two"}, messages: 2},
+		{name: "the later of two alike", script: "u:go@1 end u:x end u:go@2 end u:y end", at: "go@2",
+			held: []string{"go", "x", "go", "y"}, want: 2, messages: 2},
+		{name: "the earlier of two alike", script: "u:go@1 end u:x end u:go@2 end", at: "go@1",
+			held: []string{"go", "x", "go"}, messages: 3},
+		{name: "a longer word is another message", script: "u:go end u:x end u:gone end", at: "go",
+			held: []string{"go", "x", "gone"}, messages: 3},
+		{name: "one the agent never took", script: "u:go@1 end u:go@2 cut u:go@3 end", at: "go@3",
+			held: []string{"go", "go"}, refused: "2 times and the chat shows it 3 times"},
+		{name: "one the agent holds in other words", script: "u:one end u:/greet end", at: "/greet",
+			held: []string{"one", "Say hello"}, refused: "0 times"},
+		{name: "messages of Standard are in the agent's list", script: "std u:one end u:two end", at: "one",
+			held: []string{"before", "one", "two"}, want: 1, messages: 2},
+		{name: "not one before a switch", script: "u:one end std u:two end", at: "one", refused: "not part"},
+		{name: "not across a new conversation", script: "u:one end reset u:two end", at: "one", refused: "not part"},
+		{name: "a new conversation holds none of the earlier one", script: "u:go@1 end reset u:x end u:go@2 end", at: "go@2",
+			held: []string{"x", "go"}, want: 1, messages: 1},
+		{name: "not to a steered message", script: "u:one s:two end", at: "two", refused: "running turn"},
+		{name: "not after a clear", script: "u:one end u:/clear end u:two end", at: "two", refused: "cleared"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log, seqs := unwindLog(t, tc.script)
+			sent, err := FindSent(log, seqs[tc.at])
+			n := 0
+			if err == nil {
+				n, err = sent.Find(tc.held)
+			}
+			if tc.refused != "" {
+				if !errors.Is(err, ErrUnwind) || !strings.Contains(err.Error(), tc.refused) {
+					t.Fatalf("found %d, %v, want refused for %q", n, err, tc.refused)
+				}
+				return
+			}
+			if err != nil || n != tc.want || sent.Messages != tc.messages {
+				t.Fatalf("found %d with %d messages, %v, want %d with %d", n, sent.Messages, err, tc.want, tc.messages)
+			}
+			if start, _, _ := log.Item(sent.From); start.Kind != KindTurnStart {
+				t.Fatalf("cuts from a %s, want a turn's start", start.Kind)
+			}
+		})
+	}
+}
+
+// The copy goes on from what the conversation had cost at the message, and a
+// message the log cut short is found by the part it holds.
+func TestFindSentLongMessage(t *testing.T) {
+	log, _ := unwindLog(t, "u:one end")
+	if err := log.Append(&Item{Kind: KindTurnStart}); err != nil {
+		t.Fatal(err)
+	}
+	it := Item{Kind: KindMessage, Truncated: true, Message: &Message{Role: "user", Text: "long tex"}}
+	if err := log.Append(&it); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := FindSent(log, it.Seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := sent.Find([]string{"one", "long text"}); err != nil || n != 1 {
+		t.Fatalf("found %d, %v, want 1", n, err)
 	}
 }

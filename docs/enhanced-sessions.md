@@ -630,8 +630,9 @@ notes](terminal.md#messages-and-notes)).
 
 `/unwind` takes the conversation back to before a message you pick, so the
 agent no longer knows that message or anything after it. **Unwind to here**
-under a message does the same for that one. It works in Claude Code and Codex
-sessions, except where a definition overrides the agent's command.
+under a message does the same for that one. It works in Enhanced sessions of
+every built-in agent but Cursor, except where a definition overrides the
+agent's command.
 
 A confirmation says how many messages go and names the background tasks the
 agent runs. **Unwind** then:
@@ -662,6 +663,12 @@ after it cannot be picked. Nor can any once `/clear`, `/reset` or `/new` was
 sent, because the agent cannot copy its conversation after that. If Codex was
 interrupted in the reply just before the message, that
 reply and its message go too, because Codex does not keep an unfinished reply.
+
+Copilot, Gemini, oh-my-pi, OpenCode and pi give their messages no id that
+Cloudfield can use, so it finds the message by its text in the agent's own
+list. It refuses, and changes nothing, when it cannot tell which one it is: a
+message with only pictures, a command the agent replaced with other text, or a
+text sent more often than the agent recorded.
 
 Unwinding needs permission to steer the session, and the session's control
 while someone holds it. It is refused while a permission request, a question
@@ -1500,7 +1507,10 @@ prints, a secret included, can be in it
 ## Limits
 
 - Enhanced mode does not isolate the agent from its tools. They share one
-  container, so a build that runs out of memory can end the agent.
+  sandbox. In a VM the kernel ends the session's other processes before the
+  agent when memory runs out; in a container a build that runs out of memory
+  can end the agent
+  ([What happens when](failure-handling.md#what-happens-when)).
 - Codex subagents do not nest in the timeline yet: a spawn shows as a
   `spawnAgent` tool call holding its prompt, the subagent's own work is not
   shown, and its permission requests are the session's (#1900).
@@ -1539,6 +1549,8 @@ prints, a secret included, can be in it
   only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.
+  After [the session's VM died](failure-handling.md#a-vm-that-dies),
+  Cloudfield sends the agent one that says so.
 - A mode switch discards the turn in progress.
 
 Next: [Teams](teams.md).

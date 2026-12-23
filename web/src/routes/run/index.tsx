@@ -14,6 +14,7 @@ import { minReadableWidth, useIsMobile } from '@/lib/breakpoints'
 import { useElementSize } from '@/lib/hooks'
 import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { redirectRoute } from '@/lib/url-state'
+import type { RoomMessageKind } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { BrowserView } from '@/routes/browser'
 import { ChangesView } from '@/routes/diff'
@@ -346,6 +347,16 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     if (mobile) setDetails(true)
     else bench.show('details')
   }
+  // Read once: the landing waits in the store for what draws the message, and the address drops it, so neither Back nor
+  // a reload lands again. Before the row is measured the tile cannot tell whether Details opens for this visit or for good.
+  useEffect(() => {
+    const { message, kind } = params
+    if (!focused || !message || underLaunch || (!mobile && !measured)) return
+    const { message: _, kind: __, ...rest } = useStore.getState().route.params
+    redirectRoute(useStore, { name: 'run', params: rest })
+    useStore.getState().landOnMessage(run.id, { messageID: message, kind: kind as RoomMessageKind | undefined })
+    if (kind !== 'steer_request') showDetails(notesSection)
+  }, [focused, params.message, underLaunch, mobile, measured])
   const nav: RunNavigation = {
     go,
     reveal: (cardID) => {

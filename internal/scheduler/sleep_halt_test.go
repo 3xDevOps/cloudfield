@@ -428,12 +428,19 @@ func TestATakeUpWhoseVMDoesNotHaltAgainLeavesItsAgentToTheWake(t *testing.T) {
 	}
 }
 
-type lostHaltVM struct{ *haltRuntime }
+type lostHaltVM struct {
+	*haltRuntime
+	// remote answers as a host that reports only the exit code.
+	remote *atomic.Bool
+}
 
 func (v lostHaltVM) SandboxFailure(ctx context.Context, id runtime.ID, code int) (runtime.Failure, error) {
 	info, err := v.Inspect(ctx, id)
 	if err != nil || !info.Exited || code != 255 {
 		return runtime.Failure{}, err
+	}
+	if v.remote.Load() {
+		return runtime.Failure{Reason: "Remote VM or main process exited with code 255; cause unknown", CodeOnly: true}, nil
 	}
 	return runtime.Failure{Reason: "VM monitor killed by signal 9"}, nil
 }
@@ -441,7 +448,7 @@ func (v lostHaltVM) SandboxFailure(ctx context.Context, id runtime.ID, code int)
 func TestAVMThatDiedHaltedStartsFromItsDisk(t *testing.T) {
 	t.Parallel()
 	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
-		return lostHaltVM{&haltRuntime{memoryRuntime: mr}}
+		return lostHaltVM{&haltRuntime{memoryRuntime: mr}, new(atomic.Bool)}
 	}, func(cfg *Config) {
 		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
 	})

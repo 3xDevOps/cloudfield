@@ -70,6 +70,8 @@ that picks the kind at the right end of the label row (`action`), so the label i
   the handle. The 24px expand button at the top right that opens long text in a tall editor has no component yet. The
   hint may name the key that sends it: ⌘Enter saves the template. A box that writes to an agent, as New session's
   task does, is the [composer](chat.md#the-composer), not a text area.
+  A box that starts as one line, such as Notes' Add a note, is a text area with one row at a field's height (32px, 44px
+  on touch) that grows the same way. Enter sends it and Shift+Enter starts a line.
 - **Search fields** are `SearchField` (`input.tsx`): the 14px search icon in `--icon-faint` leads, 10px in, and the text
   starts 32px in. They end with the keycap of the key that focuses them, and name what they search in the placeholder:
   "Search schedules". The browser's own clear button stays unless the field puts its own action at the trailing end (a
@@ -80,6 +82,17 @@ that picks the kind at the right end of the label row (`action`), so the label i
   suffix. A port or ID shows no thousands separator.
 - **Tag fields** hold each value as an [input chip](controls.md#input-chips). Enter adds one; a pasted list becomes one
   chip per item; the placeholder after the last chip says "Add more…".
+
+### Mentioning people
+
+Typing `@` in a box that can mention people lists them ([components.md](components.md#status-and-identity)).
+
+- The list is a popover over the box, never inside its panel, at least 256px wide and at most 256px tall, on the side
+  with room. Rows are 32px, 44px on touch: the avatar, the name, and an email or role only where two people share a name.
+- The first row is active. ↑ ↓ move, Enter, Tab or a press picks, Escape closes, and focus never leaves the box.
+  A name typed out completes by itself once the text goes on, when it is one person's; what follows it stays as typed.
+- The picked name is tinted at once ([status-identity.md](status-identity.md#where-the-colour-shows)) and stays plain
+  text to type around. The placeholder names the key: "Add a note, @ to mention someone". No line under the box does.
 
 ### Time fields
 

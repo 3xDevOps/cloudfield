@@ -374,7 +374,8 @@ const roomMessageKept = "via body idempotency_key " + roomMessageIDs
 // roomMessageIDs are the fields of a room message the server writes.
 const roomMessageIDs = `id workspace_id run_id actor_id kind state decided_by resolved_by
 	deliver_after decided_at delivered_at resolved_at created_at updated_at
-	anchor.start_line anchor.end_line anchor.transcript_offset behind_turn_steerable awaits_conversation`
+	anchor.start_line anchor.end_line anchor.transcript_offset behind_turn_steerable awaits_conversation
+	mentions[].member_id mentions[].start mentions[].length`
 
 const workspaceKept = "id owner_member_id questions knowledge"
 

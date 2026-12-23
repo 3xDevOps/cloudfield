@@ -67,9 +67,11 @@ type RoomMessage struct {
 	// through, "the Assistant" for the member's assistant, or "agent mail" on
 	// the notice the server writes as the run's owner for a mail wake it
 	// holds for the member in control.
-	Via            string              `json:"via,omitempty"`
-	Body           string              `json:"body"`
-	Kind           RoomMessageKind     `json:"kind"`
+	Via  string          `json:"via,omitempty"`
+	Body string          `json:"body"`
+	Kind RoomMessageKind `json:"kind"`
+	// Mentions are the members Body names, in its order.
+	Mentions       []RoomMention       `json:"mentions,omitempty"`
 	Attachments    []string            `json:"attachments,omitempty"`
 	Anchor         *RoomMessageAnchor  `json:"anchor,omitempty"`
 	CorrelationID  string              `json:"correlation_id,omitempty"`
@@ -240,6 +242,7 @@ type RunRoomPostParams struct {
 	RunID             string             `json:"run_id"`
 	Kind              RoomMessageKind    `json:"kind"`
 	Body              string             `json:"body"`
+	Mentions          []RoomMention      `json:"mentions,omitempty"`
 	Attachments       []string           `json:"attachments,omitempty"`
 	Anchor            *RoomMessageAnchor `json:"anchor,omitempty"`
 	CorrelationID     string             `json:"correlation_id,omitempty"`
@@ -384,7 +387,7 @@ func RoomMessageFromStore(m *store.RoomMessage) RoomMessage {
 	return RoomMessage{
 		ID: m.ID, WorkspaceID: string(m.WorkspaceID), RunID: string(m.RunID), ActorID: string(m.ActorID),
 		ActorDisplayName: m.ActorDisplayName, Via: m.Via,
-		Kind: RoomMessageKind(m.Kind), Body: m.Body, Attachments: attachments,
+		Kind: RoomMessageKind(m.Kind), Body: m.Body, Mentions: m.Mentions, Attachments: attachments,
 		Anchor: roomMessageAnchorFromStore(m.Anchor), CorrelationID: m.CorrelationID,
 		IdempotencyKey: m.IdempotencyKey, State: RoomMessageState(m.State),
 		DeliverAfter: collaborationTimePtr(m.DeliverAfter), DecidedBy: string(m.DecidedBy),
