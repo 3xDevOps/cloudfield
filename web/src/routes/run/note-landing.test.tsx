@@ -115,7 +115,7 @@ describe('landing on a note', () => {
     ['every page was read', () => {}],
     ['it was deleted', () => useStore.setState({ deletedRoomIDs: { [record.id]: new Set(['gone']) } })],
     ['the server repeats a cursor', () => useStore.setState({ roomPagination: { [record.id]: { initialized: true, exhausted: false } }, roomNextBefore: { [record.id]: 'before-1' } })],
-  ])('says the note is no longer here when %s, and marks its mention seen', async (_, given) => {
+  ])('says the note is no longer here when %s, and leaves its mention unseen', async (_, given) => {
     given()
     const of = room()
     of.loadOlder.mockImplementation(async () => useStore.getState().setRoomPage(record.id, [], 'before-1', true))
@@ -124,7 +124,7 @@ describe('landing on a note', () => {
     render(thread(of))
     const line = await screen.findByText('This note is no longer here.')
     expect(pending()).toBeUndefined()
-    expect(seen).toHaveBeenCalledExactlyOnceWith({ message_ids: ['gone'] })
+    expect(seen).not.toHaveBeenCalled()
     act(() => land('n8'))
     await waitFor(() => expect(focused()).toContain('note 8'))
     expect(line.isConnected).toBe(false)

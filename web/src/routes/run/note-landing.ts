@@ -44,11 +44,6 @@ export function useNoteLanding(runID: string, active: boolean, room: RunRoom, sh
   /** The cursors read for this landing, so a server that repeats one cannot loop. */
   const walked = useRef(new Set<string>())
 
-  const settle = useCallback((messageID: string) => {
-    useStore.getState().landOnMessage(runID, undefined)
-    void markMentionsSeen([messageID])
-  }, [runID])
-
   useEffect(() => {
     if (id === undefined) return
     setGone(false)
@@ -66,9 +61,10 @@ export function useNoteLanding(runID: string, active: boolean, room: RunRoom, sh
 
   useEffect(() => {
     if (id === undefined || here) return
+    // Not seen: a link can name a message of another session, whose mention nobody read.
     const miss = () => {
       setGone(true)
-      settle(id)
+      useStore.getState().landOnMessage(runID, undefined)
     }
     if (deleted) return miss()
     if (error !== undefined) return walked.current.clear()
@@ -92,8 +88,9 @@ export function useNoteLanding(runID: string, active: boolean, room: RunRoom, sh
   const land = useCallback((row: HTMLElement) => {
     bringIntoView(row)
     flash(row)
-    if (id !== undefined) settle(id)
-  }, [id, settle])
+    useStore.getState().landOnMessage(runID, undefined)
+    if (id !== undefined) void markMentionsSeen([id])
+  }, [runID, id])
 
   return { id, land, gone, dismiss: () => setGone(false) }
 }

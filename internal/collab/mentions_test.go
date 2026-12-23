@@ -71,7 +71,7 @@ func (f *mentionFixture) told(t *testing.T, want ...domain.MemberID) {
 
 func (f *mentionFixture) unseen(t *testing.T, member *domain.Member) []string {
 	t.Helper()
-	messages, err := f.db.ListUnseenMentions(t.Context(), member.ID)
+	messages, err := f.db.ListUnseenMentions(t.Context(), member.ID, []domain.RunID{f.run.ID}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestMentionsAMessageMayNotCarry(t *testing.T) {
 	for i := range MaxMentions + 1 {
 		many = append(many, lin(i, 1))
 	}
-	const ranges, gone = "do not mark whole characters", "one of the people mentioned can no longer open this session"
+	const ranges, gone, renamed = "do not mark whole characters", "one of the people mentioned can no longer open this session", "one of the people mentioned was renamed; pick them again"
 	// The party popper at 4 is two UTF-16 units; the body is 27 long.
 	const body = "Lin \U0001F389 abcdefghijklmnopqrst"
 	for name, c := range map[string]struct {
@@ -148,13 +148,15 @@ func TestMentionsAMessageMayNotCarry(t *testing.T) {
 		"past the body":     {[]store.RoomMention{lin(26, 2)}, ranges},
 		"starts past it":    {[]store.RoomMention{lin(40, 1)}, ranges},
 		"empty":             {[]store.RoomMention{lin(2, 0)}, ranges},
-		"overlapping":       {[]store.RoomMention{lin(1, 2), lin(0, 2)}, ranges},
+		"overlapping":       {[]store.RoomMention{lin(1, 2), lin(0, 3)}, ranges},
 		"ends in a pair":    {[]store.RoomMention{lin(3, 2)}, ranges},
 		"starts in a pair":  {[]store.RoomMention{lin(5, 2)}, ranges},
 		"the author":        {who(f.owner.ID), "you cannot mention yourself"},
 		"a pending member":  {who(pending.ID), gone},
 		"no access":         {who(stranger.ID), gone},
 		"no such member":    {who("mem-none"), gone},
+		"another name":      {[]store.RoomMention{lin(7, 3)}, renamed},
+		"part of the name":  {[]store.RoomMention{lin(0, 2)}, renamed},
 		"one of two unable": {[]store.RoomMention{lin(0, 3), {MemberID: stranger.ID, Start: 7, Length: 2}}, gone},
 	} {
 		for _, kind := range []store.RoomMessageKind{store.RoomMessageComment, store.RoomMessageSteerRequest} {
@@ -167,7 +169,21 @@ func TestMentionsAMessageMayNotCarry(t *testing.T) {
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("refused messages stored: %+v, %v", page, err)
 	}
-	f.post(t, f.input(store.RoomMessageComment, "whole", body, lin(0, 3), lin(4, 2), lin(26, 1)))
+	whole := f.input(store.RoomMessageComment, "whole", "Lin\U0001F389Lin", lin(0, 3), lin(5, 3))
+	f.post(t, whole)
+	f.told(t, f.other.ID)
+
+	// The text of a mention is the member's name now; a stored post is not
+	// checked again.
+	if err = f.db.UpdateMemberDisplayName(t.Context(), f.other.ID, "Lin  \u00d6zg\u00fcr"); err != nil {
+		t.Fatal(err)
+	}
+	f.post(t, whole)
+	whole.IdempotencyKey = "after the rename"
+	if _, err = f.svc.Post(t.Context(), whole); !errors.Is(err, ErrInvalidMention) || !strings.Contains(err.Error(), renamed) {
+		t.Fatalf("a mention by the old name = %v, want it refused with %q", err, renamed)
+	}
+	f.post(t, f.input(store.RoomMessageComment, "new name", "Lin  \u00d6zg\u00fcr, look", lin(0, 10)))
 	f.told(t, f.other.ID)
 }
 

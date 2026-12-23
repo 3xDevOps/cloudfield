@@ -13,6 +13,10 @@ const (
 
 	// MentionSeenMaxMessages bounds the ids of one run.room.mention_seen.
 	MentionSeenMaxMessages = 100
+
+	// AttentionMaxMentions bounds the mentions of one attention.list, the
+	// newest ones: each carries its message's whole text.
+	AttentionMaxMentions = 100
 )
 
 // RoomMention is the member a range of a message's body names. The range

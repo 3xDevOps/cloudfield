@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -78,16 +80,12 @@ func (s *Server) runRoomMentionSeen(ctx context.Context, member domain.MemberID,
 	return struct{}{}, nil
 }
 
-// unseenMentions are actor's unseen mentions in the sessions they still
-// reach, in workspace alone when it is set.
+// unseenMentions are actor's newest unseen mentions in the sessions they
+// still reach, in workspace alone when it is set, oldest first.
 func (s *Server) unseenMentions(ctx context.Context, actor permissions.Actor, workspace domain.WorkspaceID) ([]protocol.AttentionMention, error) {
-	messages, err := s.cfg.Store.ListUnseenMentions(ctx, actor.ID)
-	if err != nil || len(messages) == 0 {
+	ids, err := s.cfg.Store.UnseenMentionRuns(ctx, actor.ID)
+	if err != nil || len(ids) == 0 {
 		return nil, err
-	}
-	ids := make([]domain.RunID, len(messages))
-	for i, m := range messages {
-		ids[i] = m.RunID
 	}
 	listed, err := s.cfg.Store.ListRunsByID(ctx, ids)
 	if err != nil {
@@ -99,12 +97,13 @@ func (s *Server) unseenMentions(ctx context.Context, actor permissions.Actor, wo
 			runs[run.ID] = run
 		}
 	}
+	messages, err := s.cfg.Store.ListUnseenMentions(ctx, actor.ID, slices.Collect(maps.Keys(runs)), protocol.AttentionMaxMentions)
+	if err != nil {
+		return nil, err
+	}
 	var out []protocol.AttentionMention
 	for _, m := range messages {
 		run := runs[m.RunID]
-		if run == nil {
-			continue
-		}
 		out = append(out, protocol.AttentionMention{
 			MessageID: m.ID, Kind: protocol.RoomMessageKind(m.Kind), RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 			Title: push.RunTitle(run), Harness: run.Harness, From: string(m.ActorID), Body: m.Body, Mentions: m.Mentions,

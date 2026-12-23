@@ -68,7 +68,9 @@ export function sentMessage(body: string, mentions: DraftMention[]): { body: str
     from = mention.start + 1
     return { member_id: mention.member_id, start: text.length, length: mention.length - 1 }
   })
-  return { body: text + body.slice(from).trimEnd(), mentions: sent }
+  // A name can end in a space, which is not the text's to lose.
+  const last = mentions.at(-1)
+  return { body: text + body.slice(from, Math.max(body.trimEnd().length, last ? last.start + last.length : 0)), mentions: sent }
 }
 
 /** The draft a stored message came from. */
