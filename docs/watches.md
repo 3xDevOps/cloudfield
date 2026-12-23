@@ -472,8 +472,8 @@ facts:
 
 | Session | Its line on the board |
 | --- | --- |
-| Waits on the checks of a commit | `Waiting on checks acme/app@release since 14:02 / checked 1m ago / deadline 02:00` |
-| Holds two more waits | `Waiting on checks acme/app@release (+2 more) since 14:02 / ...`, the one due first |
+| Waits on the checks of a commit | `Waiting on checks for acme/app@release since 14:02 / checked 1m ago / deadline 02:00` |
+| Holds two more waits | `Waiting on checks for acme/app@release (+2 more) since 14:02 / ...`, the one due first |
 | Waits on a command in its terminal | `Awake because a command is running: make, since 14:02 / checked just now / deadline 16:02`. The command keeps the session from sleeping, so this line comes before a wait due sooner. |
 | Waits on a time | `Waiting until 02:00 / since 14:02` |
 | Waits on subsessions, with the check-back Cloudfield added | `Cloudfield wakes the agent to check at Dec 24, 14:02 / waiting since 14:02` |

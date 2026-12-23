@@ -174,7 +174,7 @@ evidence:
 | `unverified` | Every condition left pending before the current turn, or its wake was delivered. A session mail wakes cannot report `waiting` with nothing to check; a Background or protected one can, and so could any session before that rule. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
 The dashboard words the same evidence with what it waits on, since when and
-the deadline: "Waiting on checks acme/app#7 since 14:02 / checked 2m ago /
+the deadline: "Waiting on checks for acme/app#7 since 14:02 / checked 2m ago /
 deadline 02:00", the same with "status unknown since 01:10" in place of the
 check, or "Wait fault: <condition>". [Session waits](watches.md#session-waits)
 lists the line for each kind of wait. A session that reported another state and

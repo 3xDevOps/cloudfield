@@ -2791,7 +2791,7 @@ reads "Waiting for ...", which moves to the tooltip as "The agent reported:
 
 The held condition's line (`web/src/lib/held-wait.ts`) reads what the session waits
 on, since when, when it was last checked and its deadline: "Waiting on checks
-acme/app@release since 14:02 / checked 1m ago / deadline 02:00". It is the pending
+for acme/app@release since 14:02 / checked 1m ago / deadline 02:00". It is the pending
 condition due first, with "(+2 more)" for the others. A terminal condition that
 keeps the session awake comes before it: "Awake because a command is running: make,
 since 14:02 / ...". A session that shows another state and still holds a

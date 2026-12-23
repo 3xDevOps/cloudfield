@@ -30,9 +30,9 @@ describe('the line of a held wait', () => {
   const facts = `since ${clock(-20)} / checked 1m ago / deadline ${clock(600)}`
 
   it.each([
-    [wait({}), `Waiting on checks acme/app@release ${facts}`],
-    [wait({ spec: 'checks:acme/app@0123456789abcdef0123456789abcdef01234567' }), `Waiting on checks acme/app@01234567 ${facts}`],
-    [wait({ spec: 'pr:acme/app#7:checks@3f9c2ab', kind: 'pr_checks', number: 7 }), `Waiting on checks acme/app#7 ${facts}`],
+    [wait({}), `Waiting on checks for acme/app@release ${facts}`],
+    [wait({ spec: 'checks:acme/app@0123456789abcdef0123456789abcdef01234567' }), `Waiting on checks for acme/app@01234567 ${facts}`],
+    [wait({ spec: 'pr:acme/app#7:checks@3f9c2ab', kind: 'pr_checks', number: 7 }), `Waiting on checks for acme/app#7 ${facts}`],
     [wait({ spec: 'pr:acme/app#7:merged', kind: 'pr_merged', number: 7 }), `Waiting on acme/app#7 to merge ${facts}`],
     [wait({ spec: 'run:run_x:finished', kind: 'run_finished', repo: undefined, run_id: 'run_x' }), `Waiting on "Migrate the store" to finish ${facts}`],
     [wait({ spec: 'run:run_y:reported', kind: 'run_reported', repo: undefined, run_id: 'run_y' }), `Waiting on session run_y to report ${facts}`],
@@ -46,7 +46,7 @@ describe('the line of a held wait', () => {
   it('shows the condition due first with how many more, and puts the command that keeps it awake before it', () => {
     const later = wait({ id: 'wat-2', spec: 'pr:acme/app#7:merged', kind: 'pr_merged', number: 7, expires_at: at(700) })
     const ended = wait({ id: 'wat-3', state: 'cancelled', expires_at: at(1) })
-    expect(words([later, wait({}), ended]).detail).toBe(`Waiting on checks acme/app@release (+1 more) ${facts}`)
+    expect(words([later, wait({}), ended]).detail).toBe(`Waiting on checks for acme/app@release (+1 more) ${facts}`)
     expect(words([wait({}), terminal]).detail).toBe(`Awake because a command is running: make, since ${clock(-45)} / +1 more wait / checked 1m ago / deadline ${clock(900)}`)
   })
 
@@ -79,7 +79,7 @@ describe('the line of a held wait', () => {
     const failing = wait({ consecutive_failures: 2, source_checked_at: at(-50), expires_at: at(800) })
     const shown = show([time, failing], { wait: unknown })
     expect(plain(stateWords(shown, undefined, now).detail)).toBe(
-      `Waiting on checks acme/app@release (+1 more) since ${clock(-20)} / status unknown since ${clock(-50)} / deadline ${clock(800)}`)
+      `Waiting on checks for acme/app@release (+1 more) since ${clock(-20)} / status unknown since ${clock(-50)} / deadline ${clock(800)}`)
     expect(toneOf(shown)).toBe('wait-unknown')
     expect(words([wait({ consecutive_failures: 1, source_checked_at: undefined })], { wait: unknown }).detail).toContain(' / status never read / ')
     // Late, not failing: the server's words say what is not known.
@@ -94,7 +94,7 @@ describe('the line of a held wait', () => {
 })
 
 describe('waits held beside another state', () => {
-  const still = `Still waiting on checks acme/app@release since ${clock(-20)} / checked 1m ago / deadline ${clock(600)}`
+  const still = `Still waiting on checks for acme/app@release since ${clock(-20)} / checked 1m ago / deadline ${clock(600)}`
 
   it('keeps the reported state and reason, and says what it still waits on', () => {
     const answered = { state: 'answered', reason: 'Explained the retry', wait: undefined } as const

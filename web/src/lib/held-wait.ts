@@ -55,9 +55,9 @@ function target(w: WaitCondition, session: string): string {
     case 'pr_merged':
       return `on ${w.repo}#${w.number} to merge`
     case 'pr_checks':
-      return `on checks ${w.repo}#${w.number}`
+      return `on checks for ${w.repo}#${w.number}`
     case 'commit_checks':
-      return `on checks ${commitOf(w)}`
+      return `on checks for ${commitOf(w)}`
     case 'run_finished':
       return `on ${session} to finish`
     case 'run_reported':
