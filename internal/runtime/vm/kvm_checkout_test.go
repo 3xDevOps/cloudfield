@@ -282,6 +282,31 @@ func TestKVMCheckoutLivesOnTheVMDisk(t *testing.T) {
 		t.Fatalf("the VM's children ref is %s, want %s", got, childHead)
 	}
 
+	// An unwind's restore runs in the VM, and its undo takes it back.
+	state := "cat src/0/f0.txt new.txt added.txt 2>/dev/null; stat -c '%u %a %n' src/0/f0.txt new.txt added.txt 2>/dev/null; git rev-parse HEAD; true"
+	recorded, wasState := "", h.sh(t, key, state)
+	if recorded, err = h.git.CheckoutTree(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	h.sh(t, key, "echo three >> src/0/f0.txt && rm new.txt && echo added > added.txt")
+	changed, changedState := "", h.sh(t, key, state)
+	if changed, err = h.git.CheckoutTree(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.git.RestoreFiles(ctx, run, changed, recorded, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sh(t, key, state); got != wasState {
+		t.Fatalf("the restored files are\n%s\nwant\n%s", got, wasState)
+	}
+	if err = h.git.RestoreFiles(ctx, run, recorded, changed, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sh(t, key, state); got != changedState {
+		t.Fatalf("after the undo the files are\n%s\nwant\n%s", got, changedState)
+	}
+	h.sh(t, key, "git checkout -q -- src new.txt && rm added.txt")
+
 	// Pause freezes the session, not the VM: a writer in it stops, exec is
 	// refused, and git still serves the checkout, so a close can commit a
 	// paused session as it commits a paused container.
