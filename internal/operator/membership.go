@@ -36,21 +36,25 @@ func ParseMembershipRequest(data []byte) (MembershipRequest, error) {
 	if len(fields) != 0 {
 		return v, errors.New("expected team, provider and subject")
 	}
+	return v, v.validate()
+}
+
+func (v MembershipRequest) validate() error {
 	if !teamID.MatchString(v.Team) {
-		return v, errors.New("invalid team")
+		return errors.New("invalid team")
 	}
 	if !providerName.MatchString(v.Provider) {
-		return v, errors.New("invalid provider")
+		return errors.New("invalid provider")
 	}
 	if !subjectText.MatchString(v.Subject) {
-		return v, errors.New("invalid subject")
+		return errors.New("invalid subject")
 	}
 	if v.Provider == "github" {
 		if n, err := strconv.ParseInt(v.Subject, 10, 64); err != nil || n <= 0 || strconv.FormatInt(n, 10) != v.Subject {
-			return v, errors.New("invalid subject")
+			return errors.New("invalid subject")
 		}
 	}
-	return v, nil
+	return nil
 }
 
 // CheckTeam accepts only the team of the accepted operator file.

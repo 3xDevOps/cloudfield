@@ -27,6 +27,7 @@ var memberRefs = map[string]bool{
 	"connection_review_requests.member_id":     false,
 	"connection_reviews.reviewed_by":           false,
 	"connectors.member_id":                     true,
+	"first_owner_claim.member_id":              false,
 	"member_devices.member_id":                 true,
 	"member_identities.member_id":              true,
 	"member_pictures.member_id":                false,
