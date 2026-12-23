@@ -26,6 +26,10 @@ const (
 	MethodRunStartElsewhere = "run.start_elsewhere"
 )
 
+// FeatureMachines marks a server whose run.launch takes machine_id. A
+// server without it drops the field and runs the session itself.
+const FeatureMachines = "machines"
+
 // RunMachineServer is RunLaunchParams.MachineID for this server itself.
 const RunMachineServer = "server"
 

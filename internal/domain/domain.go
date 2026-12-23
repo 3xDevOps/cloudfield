@@ -577,6 +577,9 @@ type LaunchOptions struct {
 	// awake session goes to a person's start first, then the oldest.
 	Unattended bool
 	AskedAt    time.Time
+	// Machine pins the session to the joined machine of that ID, or to
+	// this server as "server"; empty lets the server pick.
+	Machine string
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
 	// Branch is the name a person gave the session's branch; empty lets

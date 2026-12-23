@@ -205,6 +205,10 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 // server's own configuration.
 func (h workerHosts) StateTarget() string { return h.s.state.Target }
 
+// StateDirs has every agent run on a joined machine: each directory an
+// agent keeps on its state disk is one of the disk's.
+func (h workerHosts) StateDirs() bool { return h.s.joined }
+
 // Serve serves the home and the sockets files and ports name to the
 // sandbox of generation of run. The streams are given the sum of spec,
 // the spec that create sent and files and ports were read with, and never

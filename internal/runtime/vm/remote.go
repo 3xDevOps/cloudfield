@@ -73,6 +73,13 @@ type SessionStager interface {
 	Serve(ctx context.Context, run string, generation int64, spec *hostpb.HostSpec, files *home.Config, ports map[uint32]string) error
 }
 
+// StateDirStager is a SessionStager whose machines also take a list of
+// directories of the state disk, each seen at a path of the session's home.
+// The disk itself is then always there, at StateTarget.
+type StateDirStager interface {
+	StateDirs() bool
+}
+
 // SessionSleeper pauses a worker session and keeps its state disk before
 // acknowledging the pause. The sequence identifies that exact saved pause.
 // After a restart, or if sleep failed, WakeSession gets zero and checks
@@ -713,6 +720,8 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	if _, err = fmt.Sscanf(spec.User, "%d:%d", &uid, &gid); err != nil || spec.User != fmt.Sprintf("%d:%d", uid, gid) {
 		return refuse("a user that is not a numeric uid:gid")
 	}
+	lister, listed := stager.(StateDirStager)
+	listed = listed && lister.StateDirs()
 	if spec.WorktreeHostPath != "" {
 		// Its machine makes a checkout only with a state disk, and puts
 		// that disk where its own settings say, not where a spec would.
@@ -724,10 +733,12 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		}
 		target := stager.StateTarget()
 		switch {
-		case len(state) != 1 || state[0].Subpath != "0":
+		case !listed && (len(state) != 1 || state[0].Subpath != "0"):
 			return refuse("a checkout and not exactly one state directory")
 		case target == "":
 			return refuse("a state directory, which its machine is not known to keep anywhere")
+		case listed:
+			hs.StateDisk = true
 		case state[0].ContainerPath != target:
 			return refuse("a state directory at " + state[0].ContainerPath + ", where its machine keeps none")
 		}
@@ -754,6 +765,10 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	for _, mount := range spec.Mounts {
 		switch mount.Kind {
 		case runtime.MountState:
+			if listed {
+				hs.StateDirs = append(hs.StateDirs, &hostpb.StateDir{Name: mount.Subpath, Target: mount.ContainerPath, After: uint32(len(hs.Home))})
+				continue
+			}
 			// The one directory a host's state disk holds is its first.
 			if hs.StateDisk || mount.Subpath != "0" {
 				return refuse("more than one state directory")
@@ -778,7 +793,13 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			scratch = true
 			continue
 		case runtime.MountSeed:
-			return refuse("a file copied onto its state disk at each boot")
+			i := slices.IndexFunc(hs.StateDirs, func(d *hostpb.StateDir) bool { return strings.HasPrefix(mount.ContainerPath, d.GetTarget()+"/") })
+			if i < 0 {
+				return refuse("a file copied onto its state disk at each boot")
+			}
+			dir := hs.StateDirs[i]
+			dir.Seed = append(dir.Seed, strings.TrimPrefix(mount.ContainerPath, dir.GetTarget()+"/"))
+			continue
 		case runtime.MountRootFile:
 			data, readErr := os.ReadFile(mount.HostPath)
 			if readErr != nil {

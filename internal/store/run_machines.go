@@ -33,6 +33,24 @@ type RunMachineStore interface {
 
 var _ RunMachineStore = (*DB)(nil)
 
+// ErrCarriedOnMachine refuses a new session given to a joined machine that
+// is marked carried as its row is stored: no machine confines one yet.
+var ErrCarriedOnMachine = errors.New("a carried session does not run on a joined machine")
+
+// giveRunMachine stores the machine a session was launched on, once the
+// transaction that makes its row has marked it carried or not.
+func giveRunMachine(ctx context.Context, tx *sql.Tx, run domain.RunID, machine domain.HostID, at int64) error {
+	err := notFoundOnZeroRows(tx.ExecContext(ctx,
+		`INSERT INTO run_machines (run_id, machine, chosen_at) SELECT id, ?, ? FROM runs WHERE id = ? AND carried_writer IS NULL`, machine, at, run))
+	if errors.Is(err, ErrNotFound) {
+		return ErrCarriedOnMachine
+	}
+	if err != nil {
+		return fmt.Errorf("keep its machine: %w", mapConstraint(err, ErrNotFound))
+	}
+	return nil
+}
+
 func (d *DB) MachineTakes(ctx context.Context, machine domain.HostID, workspace domain.WorkspaceID, members ...domain.MemberID) (bool, error) {
 	args := []any{machine, workspace}
 	for _, m := range members {

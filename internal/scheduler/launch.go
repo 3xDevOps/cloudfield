@@ -418,12 +418,21 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			opts.HelperHost = ""
 		}
 	}
+	// Chosen once, here, and stored with the session's row: nothing later
+	// moves the session. A spare, and what runs in one or beside its
+	// parent, is this server's.
+	var machine domain.HostID
+	if sp == nil && reserved == "" && opts.HelperHost == "" {
+		if machine, err = s.chooseMachine(ctx, ws, actor, account, opts); err != nil {
+			return nil, err
+		}
+	}
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
-	// Where workers may take a session, a spare left from before is not
+	// Where workers make every sandbox, a spare left from before is not
 	// claimed: its sandbox is this server's.
-	if sp == nil && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.cfg.WorkerSessions == nil && s.spareReady(member)) {
+	if sp == nil && machine == "" && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.ownSandboxes() && s.spareReady(member)) {
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
@@ -454,7 +463,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, launchBranchError(err)
 		}
 	}
-	if opts.Queue {
+	if opts.Queue && machine == "" {
 		ahead, countErr := s.cfg.Store.OpenLaunchIntents(ctx)
 		if countErr != nil {
 			return nil, countErr
@@ -469,6 +478,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		release, err = s.reserveSpare(ctx)
 	case opts.HelperHost != "":
 		// It starts no VM: the room it runs in is its session's.
+		release = func() {}
+	case machine != "":
+		// Its machine has the room.
 		release = func() {}
 	default:
 		release, err = s.reserveLaunch(ctx, reservedID, opts.Retry, opts.Reclaim)
@@ -491,14 +503,29 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, err
 		}
 	}
-	run.Spare = sp != nil
-	s.launchRows.RLock()
-	err = s.createRun(ctx, run, reservedID, opts.Intent)
+	run.Spare, run.ChosenMachine = sp != nil, machine
 	var pending *pendingRun
-	if err == nil {
-		pending = s.beginPending(run.ID)
+	create := func() error {
+		s.launchRows.RLock()
+		defer s.launchRows.RUnlock()
+		createErr := s.createRun(ctx, run, reservedID, opts.Intent)
+		if createErr == nil {
+			pending = s.beginPending(run.ID)
+		}
+		return createErr
 	}
-	s.launchRows.RUnlock()
+	err = create()
+	if errors.Is(err, store.ErrCarriedOnMachine) {
+		if opts.Machine != "" {
+			return nil, machineRefusal("machine %s cannot run this session: it is a carried session", s.machineName(ctx, machine))
+		}
+		room, roomErr := s.reserveLaunch(ctx, reservedID, opts.Retry, opts.Reclaim)
+		if roomErr != nil {
+			return nil, roomErr
+		}
+		release, run.ChosenMachine = room, ""
+		err = create()
+	}
 	if err != nil {
 		if reservedID != "" {
 			existing, getErr := s.cfg.Store.GetRun(ctx, reservedID)
@@ -520,7 +547,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			parent = stored.ParentRunID
 			run.ParentRunID = parent
 		}
-		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent != ""); spareable && opts.HelperHost == "" {
+		if kind, spareable := spareTargetOf(run, ws, opts, profile, parent != ""); spareable && opts.HelperHost == "" && run.ChosenMachine == "" {
 			target = &kind
 		}
 	}

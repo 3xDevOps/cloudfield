@@ -266,6 +266,23 @@ message HostSpec {
   repeated ProgramStage programs = 23;
   // runtime.Spec.Fingerprint, kept in the VM's record.
   string fingerprint = 24;
+  // The directories of the state disk the VM also sees at paths of its
+  // home. Empty for a VM whose state disk is seen at one path alone.
+  repeated StateDir state_dirs = 25;
+}
+
+// A directory of the session's state disk, bound over a path of the home.
+message StateDir {
+  // Its name on the disk, a plain number.
+  string name = 1;
+  // A guest path only, inside a part of the home.
+  string target = 2;
+  // Files under target copied from the home onto the disk at each boot,
+  // relative paths.
+  repeated string seed = 3;
+  // How many parts of the home are mounted before it. A later part may
+  // cover some of it.
+  uint32 after = 4;
 }
 
 // A socket the VM reaches the primary by, through a tunnel stream.

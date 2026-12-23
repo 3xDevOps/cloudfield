@@ -680,7 +680,7 @@ func sessionSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 		{"a home", len(h.GetHome()) > 0},
 		{"checkouts", len(h.GetCheckouts()) > 0},
 		{"a cache", h.GetCache()},
-		{"a state disk", h.GetStateDisk()},
+		{"a state disk", h.GetStateDisk() || len(h.GetStateDirs()) > 0},
 		{"program disks", len(h.GetPrograms()) > 0},
 	} {
 		if k.set {

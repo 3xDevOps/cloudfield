@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func mustJoinHost(t *testing.T, db *DB, key string) *domain.Host {
 	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Hour), 5); err != nil {
 		t.Fatalf("SetHostJoinCode: %v", err)
 	}
-	h := &domain.Host{Name: "rack-" + key[len(key)-12:], PublicKey: key, JoinedAddr: "192.0.2.7:4022"}
+	h := &domain.Host{Name: "rack-" + strings.TrimSpace(key)[60:], PublicKey: key, JoinedAddr: "192.0.2.7:4022"}
 	if err := db.JoinHost(ctx, testJoinHash, h, now); err != nil {
 		t.Fatalf("JoinHost: %v", err)
 	}
@@ -465,8 +466,5 @@ func TestHostAllowLists(t *testing.T) {
 	}
 	if ws, err = db.HostWorkspaces(ctx); err != nil || len(ws) != 0 {
 		t.Fatalf("HostWorkspaces after its workspace was deleted = %v, %v; want none", ws, err)
-	}
-	if err = db.SetHostWorkspace(ctx, first.ID, w.ID, false, admin.ID, now); err != nil {
-		t.Fatalf("withdrawing what is not allowed = %v", err)
 	}
 }

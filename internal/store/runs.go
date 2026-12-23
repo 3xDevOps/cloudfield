@@ -169,11 +169,6 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	if err = upsertRunRepos(ctx, tx, domain.RunID(id), r.Extras); err != nil {
 		return fmt.Errorf("store: create session: %w", err)
 	}
-	if r.ChosenMachine != "" {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO run_machines (run_id, machine, chosen_at) VALUES (?, ?, ?)`, id, r.ChosenMachine, createdAt); err != nil {
-			return fmt.Errorf("store: create session: keep its machine: %w", mapConstraint(err, ErrNotFound))
-		}
-	}
 	if also != nil {
 		if err = also(tx); err != nil {
 			return fmt.Errorf("store: create session: %w", err)
@@ -182,7 +177,10 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	launched := *r
 	launched.ID = domain.RunID(id)
 	adds := d.scope.begin()
-	if err = d.markCarriedAtLaunch(ctx, tx, adds, &launched); err != nil {
+	if err = d.markCarriedAtLaunch(ctx, tx, adds, &launched); err == nil && r.ChosenMachine != "" {
+		err = giveRunMachine(ctx, tx, launched.ID, r.ChosenMachine, createdAt)
+	}
+	if err != nil {
 		adds.end(false)
 		return fmt.Errorf("store: create session: %w", err)
 	}
