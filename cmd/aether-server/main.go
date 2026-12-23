@@ -382,6 +382,7 @@ type serveOptions struct {
 	conflictCoordination *bool
 	assistantMemory      *bool
 	assistantScreens     *bool
+	carryGitWork         *bool
 	agentUpdate          *bool
 	gitView              *bool
 	stallThreshold       *time.Duration
@@ -391,6 +392,8 @@ type serveOptions struct {
 	runSleepAfter        *time.Duration
 	vmUnloadAfter        *time.Duration
 	runReleaseAfter      *time.Duration
+	finishedReleaseAfter *time.Duration
+	helperReleaseAfter   *time.Duration
 	minFreeDisk          *int64
 	runCPUs              *runCPUValue
 	runMemory            *runCountValue
@@ -449,6 +452,8 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 		"let the Assistant keep memory and rules: memory tools, MEMORY.md, Settings → Memory's documents, Settings → Rules, rule and memory chips, and aether_present's rule kind (default off until release M1's proof)")
 	o.assistantScreens = fs.Bool("assistant-screens", false,
 		"let the Assistant recommend, order questions and offer buttons that open a place (aether_present's recommend, order and open kinds), and announce them to clients; takes effect only while -assistant-memory is on (default off)")
+	o.carryGitWork = fs.Bool("carry-git-work", false,
+		"when a sandbox is removed, copy its checkout's stashes, local tags, notes, other refs, linked worktree heads and the heads of an unfinished merge or rebase to the session's private archive, and put them back in its next sandbox, instead of keeping the checkout for them (default off)")
 	o.agentUpdate = fs.Bool("agent-update", true, "update a shipped agent installed in the member home before launching it")
 	o.gitView = fs.Bool("git-view", true, "run the git that stages or reads a session checkout in a view of that checkout alone")
 	o.stallThreshold = fs.Duration("stall-threshold", 0,
@@ -467,6 +472,11 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.runReleaseAfter = fs.Duration("run-release-after", scheduler.DefaultRunReleaseAfter,
 		"how long an open session goes unused before its work is committed to its branch and its sandbox is removed with the files git ignores (0 = never); "+
 			"the session stays open, and its next use starts a new sandbox")
+	o.finishedReleaseAfter = fs.Duration("finished-release-after", 0,
+		"how long after its agent reported finished, and after its last use and its last work, a sleeping session's sandbox is released as -run-release-after releases one (0 = never); "+
+			"none is released until the server can prove the work in it is saved and that a new sandbox can start")
+	o.helperReleaseAfter = fs.Duration("helper-release-after", 0,
+		"the same for a subsession, counted from when its parent's agent read its report (0 = never); one whose report was not read waits -finished-release-after")
 	o.minFreeDisk = fs.Int64("min-free-disk", 0,
 		"free-byte reserve on data/runtime filesystems (0 = automatic 5-20GiB, negative = disable disk admission, the free-space check on cache promotions and the reserve VM session homes keep)")
 	o.runCPUs = new(runCPUValue)
@@ -609,6 +619,7 @@ func serve(args []string) error {
 
 		AssistantMemory:  *o.assistantMemory,
 		AssistantScreens: *o.assistantScreens,
+		CarryGitWork:     *o.carryGitWork,
 
 		HarnessUpdateDisabled: !*o.agentUpdate,
 
@@ -619,19 +630,21 @@ func serve(args []string) error {
 		// no test binary can reach the host's service manager.
 		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
 
-		StallThreshold:   *o.stallThreshold,
-		FirstEventGrace:  *o.firstEventGrace,
-		StreamQuietGrace: *o.streamQuietGrace,
-		PollInterval:     *o.pollInterval,
-		RunSleepAfter:    *o.runSleepAfter,
-		VMSleepAfter:     vmSleepAfter,
-		VMUnloadAfter:    *o.vmUnloadAfter,
-		RunReleaseAfter:  *o.runReleaseAfter,
-		MinFreeDiskBytes: *o.minFreeDisk,
-		RunCPULimit:      float64(*o.runCPUs),
-		RunMemoryBytes:   int64(*o.runMemory),
-		RunPidsLimit:     int64(*o.runPids),
-		RunDiskBytes:     *o.runDisk,
+		StallThreshold:       *o.stallThreshold,
+		FirstEventGrace:      *o.firstEventGrace,
+		StreamQuietGrace:     *o.streamQuietGrace,
+		PollInterval:         *o.pollInterval,
+		RunSleepAfter:        *o.runSleepAfter,
+		VMSleepAfter:         vmSleepAfter,
+		VMUnloadAfter:        *o.vmUnloadAfter,
+		RunReleaseAfter:      *o.runReleaseAfter,
+		FinishedReleaseAfter: *o.finishedReleaseAfter,
+		HelperReleaseAfter:   *o.helperReleaseAfter,
+		MinFreeDiskBytes:     *o.minFreeDisk,
+		RunCPULimit:          float64(*o.runCPUs),
+		RunMemoryBytes:       int64(*o.runMemory),
+		RunPidsLimit:         int64(*o.runPids),
+		RunDiskBytes:         *o.runDisk,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,

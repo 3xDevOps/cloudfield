@@ -1,0 +1,263 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+type StatePointStore interface {
+	CaptureState(context.Context, *artifact.Folder, artifact.Capture, []string, io.Reader) (artifact.Point, error)
+	StatePoints(context.Context, domain.RunID) ([]artifact.Point, error)
+}
+
+type stoppedState interface {
+	WithStoppedState(context.Context, runtime.ID, func(*os.File, uint64, bool) error) error
+}
+
+func (s *Scheduler) captureStoppedState(ctx context.Context, run domain.RunID, cid runtime.ID) error {
+	if s.cfg.StateObjects == nil {
+		return nil
+	}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	if r.Spare || elsewhere(r) {
+		return nil
+	}
+	vm, ok := s.cfg.Runtime.(stoppedState)
+	if !ok {
+		return errors.New("scheduler: runtime cannot capture state disks")
+	}
+	return vm.WithStoppedState(ctx, cid, s.stateCapture(ctx, r))
+}
+
+type stateDestroyer interface {
+	DestroyWithState(context.Context, runtime.ID, func(*os.File, uint64, bool) error) error
+}
+
+func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid runtime.ID) error {
+	if s.cfg.StateObjects == nil {
+		return s.cfg.Runtime.Destroy(ctx, cid)
+	}
+	vm, ok := s.cfg.Runtime.(stateDestroyer)
+	if !ok {
+		return errors.New("scheduler: runtime cannot capture state disks on removal")
+	}
+	return vm.DestroyWithState(ctx, cid, func(disk *os.File, wake uint64, clean bool) error {
+		r, err := s.cfg.Store.GetRun(ctx, run)
+		if err != nil {
+			return err
+		}
+		if r.Spare {
+			return nil
+		}
+		if elsewhere(r) {
+			return errors.New("scheduler: cannot capture local state for a session on another machine")
+		}
+		return s.stateCapture(ctx, r)(disk, wake, clean)
+	})
+}
+
+func (s *Scheduler) stateCapture(ctx context.Context, r *domain.Run) func(*os.File, uint64, bool) error {
+	return func(disk *os.File, wake uint64, clean bool) error {
+		run := r.ID
+		// The confined sandbox's scratch disk is discarded with the sandbox.
+		if disk.Name() == filepath.Join(s.vmStateDir(run, true), "disk.img") {
+			return nil
+		}
+		dir := s.vmStateDir(run, false)
+		if disk.Name() != filepath.Join(dir, "disk.img") {
+			return errors.New("scheduler: state disk does not belong to session")
+		}
+		dirs, err := readStateDirs(dir)
+		if err != nil {
+			return err
+		}
+		c := artifact.Capture{Run: run, Generation: r.VMGeneration, Wake: wake, At: time.Now().UTC(), Clean: clean}
+		_, err = s.cfg.StatePoints.CaptureState(ctx, s.cfg.StateObjects, c, dirs, disk)
+		return err
+	}
+}
+
+// Restore only into a missing session directory. The current disk can have
+// newer writes than the most recent recovery point.
+func (s *Scheduler) restoreMissingState(ctx context.Context, run *domain.Run) error {
+	if s.cfg.StateObjects == nil || run.Spare || elsewhere(run) {
+		return nil
+	}
+	root := s.vmDatabasesRoot()
+	dir := s.vmStateDir(run.ID, false)
+	info, statErr := os.Lstat(dir)
+	if statErr == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("scheduler: expected a state directory at %s", dir)
+		}
+		disk, diskErr := os.Lstat(filepath.Join(dir, "disk.img"))
+		if diskErr == nil {
+			if !disk.Mode().IsRegular() || disk.Size() == 0 {
+				return fmt.Errorf("scheduler: invalid state disk in %s", dir)
+			}
+			_, listErr := readStateDirs(dir)
+			return listErr
+		}
+		if !errors.Is(diskErr, os.ErrNotExist) {
+			return diskErr
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
+	}
+	points, err := s.cfg.StatePoints.StatePoints(ctx, run.ID)
+	if err != nil || len(points) == 0 {
+		return err
+	}
+	if statErr == nil {
+		return fmt.Errorf("scheduler: missing disk.img in %s, preserve this directory and move it aside before restoring a recovery point", dir)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return err
+	}
+	var failed error
+	for _, p := range points {
+		if p.Run != run.ID || p.Generation > run.VMGeneration {
+			return errors.New("scheduler: recovery point does not belong to this session generation")
+		}
+		if err := s.cfg.StateObjects.RestoreState(ctx, p, dir); err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		if failed != nil {
+			slog.Warn("scheduler: recovered an earlier state disk", "run", run.ID, "captured", p.At, "err", failed)
+		}
+		return nil
+	}
+	return fmt.Errorf("scheduler: restore session state disk: %w", failed)
+}
+
+const (
+	livePointInterval = 10 * time.Minute
+	minPointInterval  = 2 * time.Minute
+)
+
+type runningState interface {
+	CloneRunningState(context.Context, runtime.ID, string) (*os.File, uint64, error)
+}
+
+func (s *Scheduler) queueLivePoints(now time.Time) {
+	if s.cfg.StateObjects == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.runs {
+		s.queueLivePointLocked(entry, now, false)
+	}
+}
+
+func (e *supervised) canCloneState() bool {
+	return e.spare == nil && !e.confined.Confined && e.status.Live() && e.containerID != "" && !e.paused && !e.sleeping &&
+		e.waking == nil && e.asleepSince.IsZero() && !e.killRequested
+}
+
+func (s *Scheduler) queueLivePointLocked(entry *supervised, now time.Time, turnEnded bool) {
+	if s.cfg.StateObjects == nil || entry.pointPending || !entry.canCloneState() || s.superCtx.Err() != nil {
+		return
+	}
+	if entry.nextPoint.IsZero() {
+		entry.nextPoint = entry.startedAt.Add(livePointInterval)
+	}
+	if !turnEnded && now.Before(entry.nextPoint) {
+		return
+	}
+	entry.pointPending = true
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		next, err := s.takeLivePoint(s.superCtx, entry)
+		if err != nil && s.superCtx.Err() == nil {
+			slog.Warn("scheduler: capture live state disk", "run", entry.runID, "err", err)
+		}
+		s.mu.Lock()
+		entry.pointPending = false
+		entry.nextPoint = next
+		s.mu.Unlock()
+	}()
+}
+
+// Serialize background disk reads. A mandatory stopped capture never waits
+// for this queue and supersedes a late live point at the database boundary.
+func (s *Scheduler) takeLivePoint(ctx context.Context, entry *supervised) (time.Time, error) {
+	if err := s.livePoints.LockContext(ctx); err != nil {
+		return time.Time{}, err
+	}
+	defer s.livePoints.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, minPointInterval)
+	defer cancel()
+	retry := time.Now().Add(minPointInterval)
+	if err := entry.lockLifecycle(ctx); err != nil {
+		return retry, err
+	}
+	s.mu.Lock()
+	current := s.runs[entry.runID] == entry && entry.canCloneState()
+	cid := entry.containerID
+	s.mu.Unlock()
+	if !current {
+		entry.lifecycleMu.Unlock()
+		return retry, nil
+	}
+	disk, dirs, c, err := s.cloneState(ctx, entry.runID, cid)
+	entry.lifecycleMu.Unlock()
+	if err != nil {
+		return retry, err
+	}
+	if disk != nil {
+		defer func() { _ = disk.Close() }()
+		if _, err = s.cfg.StatePoints.CaptureState(ctx, s.cfg.StateObjects, c, dirs, disk); err != nil {
+			return retry, err
+		}
+	}
+	return c.At.Add(livePointInterval), nil
+}
+
+func (s *Scheduler) cloneState(ctx context.Context, run domain.RunID, cid runtime.ID) (*os.File, []string, artifact.Capture, error) {
+	c := artifact.Capture{Run: run, At: time.Now().UTC()}
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil || r.Spare || elsewhere(r) {
+		return nil, nil, c, err
+	}
+	c.Generation = r.VMGeneration
+	points, err := s.cfg.StatePoints.StatePoints(ctx, run)
+	if err != nil {
+		return nil, nil, c, err
+	}
+	if len(points) > 0 && c.At.Sub(points[0].At) < minPointInterval {
+		c.At = points[0].At
+		return nil, nil, c, nil
+	}
+	vm, ok := s.cfg.Runtime.(runningState)
+	if !ok {
+		return nil, nil, c, errors.New("scheduler: runtime cannot clone state disks")
+	}
+	dir := s.vmStateDir(run, false)
+	disk, wake, err := vm.CloneRunningState(ctx, cid, filepath.Join(dir, "disk.img"))
+	if err != nil || disk == nil {
+		return nil, nil, c, err
+	}
+	c.Wake = wake
+	dirs, err := readStateDirs(dir)
+	if err != nil {
+		_ = disk.Close()
+		return nil, nil, c, err
+	}
+	return disk, dirs, c, nil
+}

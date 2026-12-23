@@ -4805,6 +4805,17 @@ CREATE TABLE awake_settings (
 	slice_weight_before  INTEGER NOT NULL DEFAULT 0 CHECK (slice_weight_before >= 0)
 );
 `,
+	// v201: verified session recovery points.
+	`
+CREATE TABLE state_points (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation INTEGER NOT NULL,
+	captured_at INTEGER NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	point BLOB NOT NULL,
+	PRIMARY KEY (run_id, generation, captured_at)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

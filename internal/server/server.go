@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/adapter"
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/assistant"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/carry"
@@ -182,6 +183,10 @@ type Config struct {
 	// beyond the rule chip. It takes effect only while AssistantMemory is
 	// on.
 	AssistantScreens bool
+	// CarryGitWork is -carry-git-work: a removed sandbox's git work that a
+	// commit cannot hold goes to the session's private archive and comes
+	// back in its next sandbox. Off, its checkout is kept for that work.
+	CarryGitWork bool
 	// HarnessUpdateDisabled stops pre-launch harness updates. The zero
 	// value keeps them on, which is the shipped default.
 	HarnessUpdateDisabled bool
@@ -234,7 +239,13 @@ type Config struct {
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
 	RunReleaseAfter  time.Duration
-	MinFreeDiskBytes int64
+	// FinishedReleaseAfter and HelperReleaseAfter release the sandbox of a
+	// session that long after its agent reported finished, and of a
+	// subsession that long after its parent's agent read its report (zero
+	// never does).
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	MinFreeDiskBytes     int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -491,6 +502,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:              s.bus,
 		EventLog:         s.log,
 		RemoveCheckout:   removeAgentFiles,
+		CarryGitWork:     cfg.CarryGitWork,
 		VM:               vmCheckouts,
 		View:             s.gitView,
 		Refusals:         s.db,
@@ -622,9 +634,20 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
+	var statePoints scheduler.StatePointStore
+	var stateObjects *artifact.Folder
+	if cfg.CarryGitWork && cfg.DurableCommits && cfg.SessionRuntime == SessionRuntimeVM {
+		stateObjects, err = artifact.OpenLocal(cfg.DataDir)
+		if err != nil {
+			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
+		}
+		statePoints = s.db
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
 		Operator:       cfg.Operator,
 		DurableHistory: cfg.DurableCommits,
+		StatePoints:    statePoints,
+		StateObjects:   stateObjects,
 		Store:          s.db.WithSpares(),
 		Runtime:        s.rt,
 		Bus:            s.bus,
@@ -661,6 +684,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
+		FinishedReleaseAfter: cfg.FinishedReleaseAfter,
+		HelperReleaseAfter:   cfg.HelperReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,

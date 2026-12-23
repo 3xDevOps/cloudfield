@@ -530,7 +530,7 @@ func (s *Scheduler) destroyDevelopmentContainer(ctx context.Context, id domain.R
 	if err = s.pauseDevelopmentBrowser(ctx, id, cid); err != nil {
 		return err
 	}
-	err = s.cfg.Runtime.Destroy(ctx, cid)
+	err = s.destroyWithState(ctx, id, cid)
 	s.spareVMEnded(id)
 	if err != nil && !errors.Is(err, containerruntime.ErrNotFound) {
 		return err

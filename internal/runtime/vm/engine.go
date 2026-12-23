@@ -512,7 +512,7 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 	rec.Booted, rec.Exited, rec.Frozen = true, false, false
 	rec.CacheRan, rec.CacheSynced = rec.Cache.Path != "", false
 	rec.Boots++
-	if err = e.store(rec); err != nil {
+	if err = e.reserveWake(rec); err != nil {
 		return err
 	}
 	if err = e.launch(ctx, rec, l); err != nil {
@@ -841,6 +841,11 @@ func (e *engine) boot(ctx context.Context, rec *record) error {
 				if gitErr == nil {
 					gitErr = e.cfg.CheckoutDisks.CheckoutReset(domain.RunID(key), reset)
 				}
+			}
+		}
+		for _, c := range checkouts {
+			if gitErr == nil && c.Head != "" {
+				gitErr = e.cfg.CheckoutDisks.RestoreVMCheckoutCarry(upCtx, domain.RunID(c.Key), g)
 			}
 		}
 		if gitErr != nil {
