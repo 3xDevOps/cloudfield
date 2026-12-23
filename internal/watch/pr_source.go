@@ -108,6 +108,9 @@ type commitRead struct {
 // ask conditionally.
 const commitKept = 3 * PRPollIdle
 
+// maxCommitsKept bounds the commits kept for one member; the oldest goes.
+const maxCommitsKept = 32
+
 // NewPRs builds the pull request source for Service.UsePRSource.
 func NewPRs(cfg PRConfig) (*PRs, error) {
 	if cfg.GitHub == nil || cfg.Store == nil {
@@ -372,6 +375,10 @@ func (p *PRs) CommitSnapshot(ctx context.Context, member domain.MemberID, repo, 
 	}
 	maps.DeleteFunc(m.commits, func(_ commitKey, r commitRead) bool { return at.Sub(r.at) > commitKept })
 	if pinned == "" || pinned == snap.HeadSHA {
+		if len(m.commits) >= maxCommitsKept {
+			oldest := slices.MinFunc(slices.Collect(maps.Keys(m.commits)), func(a, b commitKey) int { return m.commits[a].at.Compare(m.commits[b].at) })
+			delete(m.commits, oldest)
+		}
 		m.commits[commitKey{repo, ref, snap.HeadSHA}] = commitRead{snap: snap, at: at}
 	}
 	return snap, nil

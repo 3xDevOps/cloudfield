@@ -450,3 +450,23 @@ func TestTheReadAtADeadlineAsksGitHubAgain(t *testing.T) {
 	h.wakeHas(commit.ID, "resolved: passed.")
 	h.wakeHas(pull.ID, "resolved: passed.")
 }
+
+func TestOnlySoManyCommitsAreKeptForAMember(t *testing.T) {
+	h, gh := newWaitPRHarness(t)
+	gh.set(func(f *fakeGitHub) {
+		f.branches = map[string]string{}
+		for i := range maxCommitsKept + 5 {
+			f.branches[fmt.Sprintf("b%d", i)] = shaOne
+		}
+	})
+	prs := h.pr.(*PRs)
+	for i := range maxCommitsKept + 5 {
+		if _, err := prs.CommitSnapshot(h.ctx, h.ada.ID, "acme/app", fmt.Sprintf("b%d", i), "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := prs.member(h.ada.ID).commits
+	if _, newest := kept[commitKey{"acme/app", fmt.Sprintf("b%d", maxCommitsKept+4), shaOne}]; len(kept) != maxCommitsKept || !newest {
+		t.Fatalf("%d commits kept, the newest %v; want %d with it", len(kept), newest, maxCommitsKept)
+	}
+}
