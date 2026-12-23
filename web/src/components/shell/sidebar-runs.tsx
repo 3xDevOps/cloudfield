@@ -1,4 +1,5 @@
 import { createContext, memo, use, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { reopen } from '@/components/failure'
 import { openToSide } from '@/components/tiles/area'
 import { useTileDrag } from '@/components/tiles/drag'
@@ -7,7 +8,7 @@ import { RunDetails, RunDetailsGroup } from '@/components/shell/run-details'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button, coarseTarget } from '@/components/ui/button'
-import { ArrowUpRight, ChevronRight, Columns2, Copy, MessageSquare, Network, Play } from '@/components/icons'
+import { ArrowUpRight, AtSign, Check, ChevronRight, Columns2, Copy, MessageSquare, Network, Play } from '@/components/icons'
 import { OwnerHiddenLine } from '@/components/owner-filter'
 import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
@@ -27,7 +28,7 @@ import { useCanResume } from '@/lib/resume'
 import { groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
 import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { opensOnly, targetRoute, useRowResume } from '@/routes/board/card-action'
-import { useEndedRuns } from '@/routes/needs-you/attention'
+import { markMentionsSeen, openMention, useAttention, useEndedRuns, useMentions } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
 import { useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStale, useStateContext } from '@/store/hooks'
@@ -36,7 +37,7 @@ import { isTerminal, type RunRecord } from '@/store/runs'
 import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
 import { onScreenRuns } from '@/store/tiles'
 import type { Route } from '@/store/ui'
-import type { RunWait } from '@/lib/types'
+import type { AttentionMention, RunWait } from '@/lib/types'
 
 export const runRowSelector = '#sidebar-runs [data-run-row]'
 
@@ -272,6 +273,7 @@ function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGr
       <ul id={listID} hidden={!expanded} className={cn('flex flex-col gap-px', toggled && 'animate-fade-in motion-reduce:animate-none')}>
         {expanded && group.key === 'needs-you' && <MergesRow />}
         {expanded && runs.map((tree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} /></li>)}
+        {expanded && group.key === 'needs-you' && <Mentions />}
         {expanded && extra > 0 && (
           <li>
             <Button variant="quiet" className={quietRow} aria-expanded={all} onClick={() => setAll(!all)}>
@@ -364,6 +366,53 @@ function MergesRow() {
         {waiting === 1 ? 'A merge proposal' : `${waiting} merge proposals`} waiting for you
       </ListRow>
     </li>
+  )
+}
+
+/** The messages that mention the viewer, in every workspace, under a head of their own. */
+function Mentions() {
+  const mentions = useMentions()
+  if (mentions.length === 0) return null
+  return (
+    <li>
+      <h3 className="flex h-6.5 items-center gap-2 pr-1.5 pl-1 text-ui-sm text-icon-faint">
+        <AtSign aria-hidden className="size-3.5 shrink-0" />
+        Mentions
+      </h3>
+      <ul aria-label="Mentions" className="flex flex-col gap-px">
+        {mentions.map((mention) => <li key={mention.message_id}><MentionRow mention={mention} /></li>)}
+      </ul>
+    </li>
+  )
+}
+
+function MentionRow({ mention }: { mention: AttentionMention }) {
+  const name = useStore((s) => memberName(s, mention.from))
+  const member = useStore((s) => resolveMember(s, mention.from).member)
+  const label = useClockText((now) => `${name} mentioned you in ${mention.title} · ${timeAgo(mention.since, now)}`)
+  const read = async () => {
+    await markMentionsSeen([mention.message_id])
+    const error = useAttention.getState().mentionErrors[mention.message_id]
+    if (error) toast.error(error)
+  }
+  return (
+    <ListRow
+      data-run-row=""
+      aria-label={label}
+      title={mention.body}
+      className={rowClass}
+      leading={<Avatar name={name} member={member} className="size-3.5 bg-transparent" />}
+      trailing={<RelativeTime at={mention.since} compact title={undefined} className="text-icon-faint group-focus-within/row:hidden group-hover/row:hidden" />}
+      hoverAction={(
+        <Button variant="ghost" size="icon-sm" tabIndex={-1} label="Mark as read" onClick={() => void read()}>
+          <Check />
+        </Button>
+      )}
+      onClick={() => openMention(mention)}
+    >
+      <span className="inline-block max-w-[45%] truncate align-top font-semibold text-unread">{name}</span>
+      <span className="text-muted"> / {mention.title}</span>
+    </ListRow>
   )
 }
 
