@@ -11,7 +11,7 @@ import { memberID, seedWorkspace } from './harness/setup'
 // The run may still be provisioning, so the report retries; the Stop hook
 // then ends the turn on the reported wait.
 const waitingAgent = `end=$(($(date +%s) + 180))
-until aether-internal report --outcome waiting --for ci --summary 'CI on #582' --idempotency-key wait-fixture >/dev/null; do
+until aether-internal report --outcome waiting --for ci --until time:12h --summary 'CI on #582' --idempotency-key wait-fixture >/dev/null; do
   if [ "$(date +%s)" -ge "$end" ]; then exit 1; fi
   sleep 0.1
 done
@@ -82,7 +82,7 @@ export async function launchWaits(aether: Aether): Promise<{ alice: Member; ids:
 /** Sets each run's wait evidence on the server's answers to the dashboard. */
 export async function showEvidence(page: Page, ids: Record<Kind, string>) {
   const byID = new Map((Object.keys(ids) as Kind[]).map((kind) => [ids[kind], evidence(kind)]))
-  const patch = (run: { id: string }) => ({ ...run, ...byID.get(run.id) })
+  const patch = (run: { id: string }) => ({ ...run, wait: undefined, wait_conditions: [], ...byID.get(run.id) })
   await page.route('**/api/v1/run.list', async (route) => {
     const response = await route.fetch()
     const body = (await response.json()) as { runs: { id: string }[] }
