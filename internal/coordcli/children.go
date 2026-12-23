@@ -45,9 +45,16 @@ session's owner allows, and manage them. A subsession cannot start subsessions.
 A subsession's report arrives in your inbox and wakes you; do not poll. So does a
 notice that a subsession sat idle or waiting over an hour. Message a
 subsession with send --to <subsession>; it asks you with ask --to <your session>.
-A subsession is closed 24 hours after its success report if nothing happens in
-it: list then shows its ended_at, and send returns -32004 with how to go on
-from its branch.
+
+Once a subsession's success report reaches your inbox and its turn ends,
+Cloudfield checks that all its work is on its branch or yours and that it
+can resume. If either check fails, the subsession stays open. Your inbox
+and subsession list (kept_open) say why. If both pass, Cloudfield ends the
+subsession. You can still fetch its work. Your next message reopens it in
+the same conversation.
+
+Once each open subsession has reported success or failure, you can report
+success without cancelling any of them.
 ` + retryUsage
 
 func childCommand(ctx context.Context, socket string, args []string, in io.Reader, errOut io.Writer) (any, error) {
@@ -197,15 +204,16 @@ Steps:
    on an error for a minute, is reported to your inbox: check it, then wake it
    with send --to <subsession> or stop it with subsession cancel.
 5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
-   refs/remotes/children/<id> and verify. Cloudfield ends a subsession that
-   reported success once all its work is on a branch: fetch works as before,
-   and send --to <id> opens it again in the same conversation. One it cannot
-   prove saved stays open, and your inbox gets the reason: have it save the
-   work, or end it with aether-internal subsession cancel --run-id <id>.
-   A success report is refused only while a subsession has reported neither
-   success nor failure; other outcomes are not refused.
-   Nothing refuses a subsession you start after your success: that success
-   then waits for its result.
+   refs/remotes/children/<id> and verify. Once a subsession's success report
+   reaches your inbox and its turn ends, Cloudfield ends the subsession if
+   it can verify that all its work is on its branch or yours and that it can
+   resume. You can still fetch its work, and send --to <id> reopens it in
+   the same conversation. If either check fails, the subsession stays open.
+   Your inbox and subsession list (kept_open) say why.
+   Once each open subsession has reported success or failure, you can report
+   success without cancelling any of them. Subsessions do not block other
+   outcomes. If you start another after reporting success, your success
+   waits for its result.
 6. Cloudfield keeps an ended subsession's checkout while it holds work no
    branch has: leave it if the work matters, since your session's owner is
    asked about it once your session ends and can resume the subsession to save

@@ -8,6 +8,24 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+func TestSubsessionHelpAndSkillExplainReturn(t *testing.T) {
+	socket := newCLISocket(t, func(protocol.Request) protocol.Response {
+		return protocol.Response{Result: json.RawMessage(`{"capabilities":["child.start"]}`)}
+	})
+	for _, args := range [][]string{{"subsession", "--help"}, {"skill", "subsessions"}} {
+		code, out := runCLI(t, socket.path, args, "")
+		if code != ExitOK || strings.Contains(out, "24 hours") {
+			t.Fatalf("%v = %d, %s", args, code, out)
+		}
+		text := strings.Join(strings.Fields(out), " ")
+		for _, want := range []string{"its turn ends", "its branch or yours", "kept_open", "still fetch", "same conversation", "reported success or failure", "without cancelling"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%v lacks %q:\n%s", args, want, out)
+			}
+		}
+	}
+}
+
 // A parent discards a kept checkout by the subsession's id, which it must
 // give, and reads the server's answer as sent. No command keeps one.
 func TestSubsessionDiscardsAKeptCheckout(t *testing.T) {

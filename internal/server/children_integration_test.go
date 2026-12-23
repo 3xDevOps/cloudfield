@@ -17,8 +17,8 @@ import (
 
 // TestIntegrationChildRunEndToEnd drives child runs through the whole wired
 // server: a parent agent starts a child over its own socket, the child
-// reports to its parent's inbox, the parent may report success only once it
-// has ended the child, and a killed parent takes its attached child with it.
+// reports to its parent's inbox, the parent can then report success while
+// the child is open, and a killed parent takes its attached child with it.
 func TestIntegrationChildRunEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -26,8 +26,8 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 	e, srv := newCoordEnv(ctx, t, false)
 	release := make(chan struct{})
 	defer close(release)
-	// The parent ends its child only once the test has read the child's output.
-	childRead := make(chan struct{})
+	// Hold the verdict until the parent's early success has been refused.
+	allowVerdict := make(chan struct{})
 
 	const (
 		parentTask = "child parent task"
@@ -49,13 +49,13 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 			c.output("agent-error: child start: " + err.Error() + "\r\n")
 			return
 		}
-		c.output("child:" + receipt.RunID + "\r\n")
 		if err := call(c, protocol.MethodCoordReport, protocol.CoordReportParams{
 			Outcome: "success", Summary: "too early", IdempotencyKey: "early",
-		}, &refused); err == nil || !strings.Contains(err.Error(), "success is refused while subsessions are open: "+receipt.RunID+" (still working)") {
+		}, &refused); err == nil || !strings.Contains(err.Error(), "success is refused while subsessions have not reported a result: "+receipt.RunID+" (still working)") {
 			c.output(fmt.Sprintf("agent-error: early success = %v\r\n", err))
 			return
 		}
+		c.output("child:" + receipt.RunID + "\r\n")
 		ack := ""
 		for deadline := time.Now().Add(coordPoll); time.Now().Before(deadline); {
 			var in protocol.CoordInboxResult
@@ -65,7 +65,7 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 			}
 			ack = in.AckToken
 			for _, m := range in.Messages {
-				if m.FromRunID == receipt.RunID {
+				if m.FromRunID == receipt.RunID && m.Kind == protocol.CoordMessageKindReport && m.Outcome == protocol.CoordOutcomeSuccess {
 					c.output("result:" + m.Body + "\r\n")
 					var fetched protocol.ChildFetchResult
 					if err := call(c, protocol.MethodChildFetch, protocol.ChildRunParams{RunID: receipt.RunID}, &fetched); err != nil {
@@ -73,23 +73,6 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 						return
 					}
 					c.output("fetched:" + fetched.Ref + "@" + fetched.Commit + "\r\n")
-					if err := call(c, protocol.MethodCoordReport, protocol.CoordReportParams{
-						Outcome: "success", Summary: "child still open", IdempotencyKey: "open",
-					}, &refused); err == nil || !strings.Contains(err.Error(), "success is refused while subsessions are open: "+receipt.RunID+".") {
-						c.output(fmt.Sprintf("agent-error: success with an open child = %v\r\n", err))
-						return
-					}
-					select {
-					case <-childRead:
-					case <-release:
-						return
-					}
-					var ended protocol.Child
-					if err := call(c, protocol.MethodChildCancel, protocol.ChildRunParams{RunID: receipt.RunID}, &ended); err != nil {
-						c.output("agent-error: cancel: " + err.Error() + "\r\n")
-						return
-					}
-					c.output("ended:" + ended.EndedAt + "\r\n")
 					var done protocol.CoordReportResult
 					if err := call(c, protocol.MethodCoordReport, protocol.CoordReportParams{
 						Outcome: "success", Summary: "reviewed by a child", IdempotencyKey: "done",
@@ -97,7 +80,7 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 						c.output("agent-error: success: " + err.Error() + "\r\n")
 						return
 					}
-					c.output("reported\r\n")
+					c.output("reported:" + done.Outcome + "\r\n")
 					<-release
 					return
 				}
@@ -112,6 +95,11 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 			return
 		}
 		c.output("parent:" + status.ParentRunID + "\r\n")
+		select {
+		case <-allowVerdict:
+		case <-release:
+			return
+		}
 		var out protocol.CoordReportResult
 		if err := call(c, protocol.MethodCoordReport, protocol.CoordReportParams{
 			Outcome: "success", Summary: verdict, IdempotencyKey: "verdict",
@@ -155,13 +143,10 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 	}
 	childAtt := openAttach(t, client, childID)
 	childAtt.waitOutput(t, "parent:"+parent.ID)
-	close(childRead)
+	close(allowVerdict)
 	att.waitOutput(t, "result:"+verdict)
 	att.waitOutput(t, "fetched:refs/remotes/children/"+childID+"@"+child.BaseCommit)
-	if waitValue(t, att, "ended:") == "" {
-		t.Fatalf("child.cancel answered the child %s without an end time", childID)
-	}
-	att.waitOutput(t, "reported")
+	att.waitOutput(t, "reported:success")
 	assertNoAgentError(t, att)
 	assertNoAgentError(t, childAtt)
 
@@ -170,8 +155,12 @@ func TestIntegrationChildRunEndToEnd(t *testing.T) {
 		t.Fatalf("run.children: %v", err)
 	}
 	if len(tree.Children) != 1 || tree.Children[0].Report == nil || tree.Children[0].Report.Summary != verdict ||
-		tree.Children[0].State != protocol.ChildFinished || tree.Usage.Runs != 2 {
+		tree.Children[0].State != protocol.ChildFinished || tree.Children[0].EndedAt != "" || tree.Usage.Runs != 2 {
 		t.Fatalf("run.children = %+v", tree)
+	}
+	var ended protocol.Child
+	if err := call(e.container(t, parent.ID), protocol.MethodChildCancel, protocol.ChildRunParams{RunID: childID}, &ended); err != nil || ended.EndedAt == "" {
+		t.Fatalf("child.cancel = %+v, %v, want an end time", ended, err)
 	}
 
 	orphanParent := e.launch(t, ctrl, orphanTask, "fake")

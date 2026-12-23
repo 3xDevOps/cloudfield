@@ -353,7 +353,7 @@ func (c *Coord) report(req protocol.Request, n int) (any, *protocol.Error) {
 	}
 	if open := c.open(); p.Outcome == protocol.CoordOutcomeSuccess && len(open) > 0 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
-			"coord.report: success is refused while subsessions are open: %s. Wait for the report of one still working, inside your turn or by reporting waiting --for agents. Collect each with aether-internal subsession fetch --run-id <id>, then end it with aether-internal subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure", strings.Join(open, ", "))}
+			"coord.report: success is refused while subsessions have not reported a result: %s. Wait for the report of one still working, inside your turn or by reporting waiting --for agents. End one you no longer need with aether-internal subsession cancel --run-id <id>; or report another outcome: waiting, answered, needs-input, blocked or failure", strings.Join(open, ", "))}
 	}
 	return protocol.CoordReportResult{ReportID: fmt.Sprintf("report-eval-%d", n), Outcome: p.Outcome, Summary: p.Summary,
 		NextAction: "end your turn; the next prompt or mail resumes you", BodyBytes: len(p.Body)}, nil
