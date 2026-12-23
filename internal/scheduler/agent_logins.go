@@ -66,6 +66,9 @@ type loginSignIn struct {
 	// homeGone removes a default sign-in's home before the sign-in reads
 	// as ended, so the member's next one cannot lose its own.
 	homeGone sync.Once
+	// ownsHome: it began to clear the member's sign-in home for its own.
+	// Until then that home is what an earlier sign-in left.
+	ownsHome bool
 	// console: it runs the profile's ConsoleLoginCommand.
 	console bool
 	apiKey  bool
@@ -587,6 +590,12 @@ func (s *Scheduler) finishLoginSignIn(sign *loginSignIn) {
 func (s *Scheduler) endLoginSignIn(sign *loginSignIn, login domain.AgentLogin, err error) {
 	if sign.signsInDefault() {
 		sign.homeGone.Do(func() {
+			s.mu.Lock()
+			owns := sign.ownsHome
+			s.mu.Unlock()
+			if !owns {
+				return
+			}
 			name := signInScratchTag + string(sign.member)
 			s.removeScratch(name)
 			s.mu.Lock()

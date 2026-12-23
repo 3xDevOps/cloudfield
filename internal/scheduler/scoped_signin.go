@@ -141,6 +141,9 @@ func removeOnWorker(ctx context.Context, workers WorkerSignIns, member domain.Me
 // removal says nothing of that one, so a failure is kept in left: the
 // member's emptied home then stays for the scratch sweep.
 func (s *Scheduler) clearForDefaultSignIn(ctx context.Context, sign *loginSignIn) error {
+	s.mu.Lock()
+	sign.ownsHome = true
+	s.mu.Unlock()
 	if err := os.MkdirAll(s.scratchRoot(), 0o755); err != nil {
 		return fmt.Errorf("scheduler: create the scratch root: %w", err)
 	}
