@@ -248,7 +248,7 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 		}
 		entry.finalizing, entry.moving, entry.moveFrom = true, true, entry.containerID
 		entry.usageHeld = nil
-		midTurn = run.Activity == domain.ActivityWorking || entry.asksMember()
+		midTurn = run.Activity == domain.ActivityWorking || entry.asksMember() || s.worksUnderSuccessLocked(entry)
 		s.wg.Add(1)
 		return nil
 	})

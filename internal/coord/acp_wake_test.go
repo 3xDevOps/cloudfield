@@ -22,8 +22,10 @@ type fakeWaker struct {
 	idle    map[domain.RunID]bool
 	inTurn  map[domain.RunID]bool
 	prompts []string
-	woken   chan string
-	budget  time.Duration
+	// steerOnly is, for each prompt, whether it may start no turn.
+	steerOnly []bool
+	woken     chan string
+	budget    time.Duration
 	// refuse makes the agent fail every prompt it is handed, leaving the
 	// session idle.
 	refuse bool
@@ -143,6 +145,7 @@ func (w *fakeWaker) Wake(ctx context.Context, run domain.RunID, prompt string) e
 	}
 	w.idle[run] = w.refuse
 	w.prompts = append(w.prompts, prompt)
+	w.steerOnly = append(w.steerOnly, domain.SteerOnly(ctx))
 	w.woken <- prompt
 	if w.refuse {
 		return fmt.Errorf("acphost: %w: Session not found", domain.ErrPromptRefused)

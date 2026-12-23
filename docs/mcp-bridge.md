@@ -112,7 +112,7 @@ surface.
 | MCP tool | v3 method | Parameters | Result |
 | --- | --- | --- | --- |
 | `aether_status` | `coord.status` | optional `file`, `search`, `peer` or `full` | v3 identity, assignment, messageable peers, unread count, capabilities |
-| `aether_send` | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
+| `aether_send` | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status`, optional `hint` |
 | `aether_inbox` | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` (acknowledge without reading the next batch) | `messages`, `ack_token` |
 | `aether_ask` | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"` with `options`, `default` and optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person` | `question_id`; `recipient_status` for a peer |
 | `aether_reply` | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |

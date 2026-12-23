@@ -362,6 +362,11 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 			if answerErr := d.s.answerReached(run.ID, sent); answerErr != nil {
 				slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", answerErr)
 			}
+			// A message sent before a success and queued behind the turn that
+			// reported it is work for the next turn.
+			if reopenErr := d.s.Reopen(run.ID, time.Now().UTC()); reopenErr != nil {
+				slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", reopenErr)
+			}
 		}
 		if untitled && taken == nil {
 			d.s.setProvisionalRunTitle(run.ID, prompt.Text)
@@ -1079,7 +1084,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if err != nil {
 		return fmt.Errorf("read the session's charged cost: %w", err)
 	}
-	run, profile, adapter, command, managed, protect := a.run, a.profile, a.adapter, a.command, a.managed, a.protect
+	run, profile, adapter, command, managed := a.run, a.profile, a.adapter, a.command, a.managed
 	sessionID := cmp.Or(run.HarnessSessionID, cachedSession)
 	unwound := d.s.owedUnwind(entry.runID)
 	if unwound != nil {
@@ -1224,7 +1229,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			reach, stop = context.WithTimeout(parent, d.s.reattachTimeout())
 			defer stop()
 		}
-		exec, keeper, bridge, err = d.reattach(reach, entry, managed, cid, protect, how == openHeld)
+		exec, keeper, bridge, err = d.reattach(reach, entry, managed, cid, how == openHeld)
 		unreached := reach.Err() != nil
 		if how == openWake {
 			var stop context.CancelFunc
@@ -1329,7 +1334,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			if err = d.stopStaleExec(ctx, entry); err != nil {
 				return err
 			}
-			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, protect)
+			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command)
 		}
 		if err == nil {
 			break

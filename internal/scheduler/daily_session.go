@@ -21,7 +21,7 @@ func (s *Scheduler) CurrentTurn(run domain.RunID) (time.Time, bool) {
 	if e == nil || !e.status.Live() || e.asleep() || e.turnStartedAt.IsZero() || e.acp && e.betweenTurns {
 		return time.Time{}, false
 	}
-	if e.activity == domain.ActivityWorking || e.activity == domain.ActivityNeedsYou && len(e.pendingInputs) > 0 {
+	if e.activity == domain.ActivityWorking || e.activity == domain.ActivityNeedsYou && len(e.pendingInputs) > 0 || s.turnUnderSuccessLocked(e) {
 		return e.turnStartedAt, true
 	}
 	return time.Time{}, false
