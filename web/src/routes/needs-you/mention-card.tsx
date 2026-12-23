@@ -45,8 +45,8 @@ export function MentionCard({ mention }: { mention: AttentionMention }) {
           <RequestFooter className={listedFooter}>
             {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
             <RequestActions>
-              <RequestAction label="Mark as read" onClick={read} />
-              <RequestAction label="Open" variant="primary" onClick={open} />
+              <RequestAction label="Mark as read" variant="quiet" className="max-md:flex-none!" onClick={read} />
+              <RequestAction label="Open" onClick={open} />
             </RequestActions>
           </RequestFooter>
         )}

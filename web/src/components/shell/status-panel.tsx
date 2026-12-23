@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { CircleCheck } from '@/components/icons'
+import { AtSign, CircleCheck, Users } from '@/components/icons'
 import { statusCounts, waitingRows } from '@/components/shell/status-counts'
 import { decisionGroupOf, decisionGroups } from '@/components/focus/decisions'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import { markOf, runLabel, stateDetail, stateTone } from '@/lib/status'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { AnswerRefusals, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useMentions, useWaitingCards } from '@/routes/needs-you/attention'
+import { HeadedList } from '@/routes/needs-you/headed-list'
 import { MentionCard } from '@/routes/needs-you/mention-card'
 import { keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
 import { useStore } from '@/store'
@@ -126,14 +127,14 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
         </ul>
       )}
       {mentions.length > 0 && (
-        <ul aria-label="Mentions" className="flex flex-col gap-2">
+        <HeadedList as="h4" title="Mentions" icon={<AtSign aria-hidden />} count={mentions.length}>
           {mentions.map((mention) => <MentionCard key={mention.message_id} mention={mention} />)}
-        </ul>
+        </HeadedList>
       )}
       {merges.length > 0 && (
-        <ul className="flex flex-col gap-2">
+        <HeadedList as="h4" title="Approvals" icon={<Users aria-hidden />} count={merges.length}>
           {merges.map((proposal) => <li key={proposal.id}><MergeProposalCard proposal={proposal} /></li>)}
-        </ul>
+        </HeadedList>
       )}
       {rows.length > 0 && (
         <ul>

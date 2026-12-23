@@ -26,6 +26,8 @@ describe('MentionTint', () => {
     expect(tinted()).toEqual(['@Alice', '@Bob'])
     expect(mirror()!.textContent).toBe('ask @Alice\nand @Bob\n\u200b')
     expect(mirror()!.getAttribute('aria-hidden')).toBe('true')
+    const [known, gone] = [...document.querySelectorAll<HTMLElement>('[data-slot="mention-range"]')].map((range) => range.style.color)
+    expect([known.includes(alice.color), gone]).toEqual([true, 'var(--text)'])
     rerender(<Box body="ask" mentions={[]} />)
     expect(mirror()).toBeNull()
   })

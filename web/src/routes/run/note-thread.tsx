@@ -122,9 +122,9 @@ function GoneNote({ onDismiss }: { onDismiss: () => void }) {
   const line = useRef<HTMLDivElement>(null)
   useEffect(() => bringIntoView(line.current!), [])
   return (
-    <div ref={line} tabIndex={-1} className="flex items-center gap-2 text-ui-sm text-muted outline-none">
+    <div ref={line} tabIndex={-1} className="flex items-center gap-2 text-ui-sm text-text outline-none">
       <span className="min-w-0 flex-1">This note is no longer here.</span>
-      <Button size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button>
+      <Button size="sm" variant="ghost" className="-mr-2.25 coarse:-mr-3" onClick={onDismiss}>Dismiss</Button>
     </div>
   )
 }

@@ -31,6 +31,7 @@ import { pinnedActions } from '@/components/focus/decision'
 import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
 import { OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
+import { HeadedList } from '@/routes/needs-you/headed-list'
 import { History } from '@/routes/needs-you/history'
 import { MentionCard } from '@/routes/needs-you/mention-card'
 import { Queue } from '@/routes/needs-you/queue'
@@ -47,16 +48,6 @@ import { useHeldRuns } from '@/store/run-history'
 
 /** The page's column: one list up to 800px, centred, with even gutters so a scrollbar never shifts it. */
 const column = 'mx-auto w-full max-w-200 px-4 sm:px-6'
-
-function SectionHead({ id, icon, children, count }: { id?: string; icon?: React.ReactNode; children: React.ReactNode; count?: number }) {
-  return (
-    <h2 id={id} className="flex h-10 min-w-0 items-center gap-2 px-0.5 text-ui font-medium text-text [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-icon-faint">
-      {icon}
-      <span className="min-w-0 truncate">{children}</span>
-      {count !== undefined && <CountBadge>{count}</CountBadge>}
-    </h2>
-  )
-}
 
 function FinishedRow({ item, action }: { item: AttentionItem; action?: React.ReactNode }) {
   const navigate = useStore((s) => s.navigate)
@@ -301,20 +292,14 @@ function NeedsYou() {
           </Queue.Provider>
         )}
         {mentions.length > 0 && (
-          <section aria-labelledby="needs-you-mentions" className="mt-3">
-            <SectionHead id="needs-you-mentions" icon={<AtSign aria-hidden />} count={mentions.length}>Mentions</SectionHead>
-            <ul aria-label="Mentions" className="flex flex-col gap-2">
-              {mentions.map((mention) => <MentionCard key={mention.message_id} mention={mention} />)}
-            </ul>
-          </section>
+          <HeadedList title="Mentions" icon={<AtSign aria-hidden />} count={mentions.length} className="mt-3">
+            {mentions.map((mention) => <MentionCard key={mention.message_id} mention={mention} />)}
+          </HeadedList>
         )}
         {merges.length > 0 && (
-          <section aria-labelledby="needs-you-approvals" className="mt-3">
-            <SectionHead id="needs-you-approvals" icon={<Users aria-hidden />} count={merges.length}>Approvals</SectionHead>
-            <ul aria-label="Approvals" className="flex flex-col gap-2">
-              {merges.map((proposal) => <li key={proposal.id}><MergeProposalCard proposal={proposal} /></li>)}
-            </ul>
-          </section>
+          <HeadedList title="Approvals" icon={<Users aria-hidden />} count={merges.length} className="mt-3">
+            {merges.map((proposal) => <li key={proposal.id}><MergeProposalCard proposal={proposal} /></li>)}
+          </HeadedList>
         )}
         {(went.length > 0 || done.length > 0) && (
           <section aria-labelledby="needs-you-away" className="mt-3 flex flex-col gap-2">
