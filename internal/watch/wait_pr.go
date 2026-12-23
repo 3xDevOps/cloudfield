@@ -211,7 +211,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			case err != nil:
 				// The pull request read decides merged and closed; a queue
 				// GitHub will not show only goes unread.
-				r.summary += "; can't read its merge queue (" + err.Error() + ")"
+				r.summary += "; can't read its merge queue"
+				r.detail = "merge queue: " + err.Error()
 			case removal == nil || !after(removal.At, w.CreatedAt):
 				// A removal before the wait began is the state it waits from.
 			case now.Sub(removal.At) < queueSettle:
@@ -230,7 +231,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 				case runErr != nil && ctx.Err() != nil:
 					return r, runErr
 				case runErr != nil:
-					r.summary += "; can't read the checks of its queue run (" + runErr.Error() + ")"
+					r.summary += "; can't read the checks of its queue run"
+					r.detail += "; queue run: " + runErr.Error()
 				default:
 					if failed := run.Checks().FailedNames; len(failed) > 0 {
 						r.detail += "; failed in the queue's run on commit " + short(tested) + ": " + names(failed)
@@ -297,7 +299,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 				r.detail = "required checks not reported: " + names(checks.Missing)
 			}
 		case len(checks.Missing) > 0:
-			r.summary = counts + on + "; required checks not reported: " + names(checks.Missing) + conflicting
+			r.summary = counts + on + "; required checks not reported" + conflicting
+			r.detail = "required checks not reported: " + names(checks.Missing)
 		case checks.Passed+checks.Failed+checks.Cancelled+checks.Pending == 0:
 			r.summary = "no checks on head commit " + short(snap.HeadSHA) + " yet" + conflicting
 		default:
@@ -449,8 +452,8 @@ func waitBody(w *store.RunWait, link string, held []*store.RunWait) string {
 	return b.String()
 }
 
-// heldState is what a pending wait was last seen as. An error's text can
-// quote GitHub, so it is only said to have happened.
+// heldState is what a pending wait was last seen as, in the server's own
+// words: that there is a detail or an error is all it says of either.
 func heldState(w *store.RunWait) string {
 	state := "not read yet"
 	if w.Summary != "" {

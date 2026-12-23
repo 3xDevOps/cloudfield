@@ -1114,9 +1114,9 @@ func TestAnUnreadableMergeQueueStillSeesTheMerge(t *testing.T) {
 	gh.set(func(f *fakeGitHub) { f.queueErr = "Resource not accessible by integration" })
 	owner := h.run(h.ada, "Ship")
 	h.mustReport(owner, "pr:acme/app#7:merged")
-	if w := h.only(owner.ID); w.State != protocol.WaitPending || w.LastError != "" || !strings.Contains(w.Summary, "can't read its merge queue (") ||
-		!strings.Contains(w.Summary, "Resource not accessible by integration") {
-		t.Fatalf("wait = %+v, want pending with the queue's error in the summary", w)
+	if w := h.only(owner.ID); w.State != protocol.WaitPending || w.LastError != "" || !strings.Contains(w.Summary, "can't read its merge queue") || !strings.HasPrefix(w.Detail, "merge queue: ") ||
+		strings.Contains(w.Summary, "Resource") || !strings.Contains(w.Detail, "Resource not accessible by integration") {
+		t.Fatalf("wait = %+v, want pending with the queue's error in the detail", w)
 	}
 	gh.set(func(f *fakeGitHub) { f.state, f.mergedAt = "closed", "2026-10-27T00:00:00Z" })
 	h.clock.advance(2 * PRPollIdle)
@@ -1190,7 +1190,7 @@ func TestRequiredChecksDecideAChecksWait(t *testing.T) {
 	owner := h.run(h.ada, "Ship")
 	h.mustReport(owner, "pr:acme/app#7:checks")
 	h.eventually("the first read", func() bool { return h.only(owner.ID).SourceCheckedAt != "" })
-	if w := h.only(owner.ID); w.State != protocol.WaitPending || !w.Observed.Checks.RequiredOnly || !strings.Contains(w.Summary, "required checks not reported: build") {
+	if w := h.only(owner.ID); w.State != protocol.WaitPending || !w.Observed.Checks.RequiredOnly || !strings.HasSuffix(w.Summary, "required checks not reported") || w.Detail != "required checks not reported: build" {
 		t.Fatalf("wait = %+v, want pending on the missing required build", w)
 	}
 	gh.set(func(f *fakeGitHub) {
@@ -1540,10 +1540,10 @@ func TestAConflictingHeadWithNoChecksResolvesAsConflicting(t *testing.T) {
 		{"a required check missing beside a skipped app check", func(f *fakeGitHub) {
 			f.required = []string{"CI gate"}
 			f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "Proof", Status: "completed", Conclusion: "skipped", Completed: "2026-10-27T00:00:00Z"}}
-		}, counted + ": CI gate", counted, `"required checks not reported: CI gate"`},
+		}, counted, counted, `"required checks not reported: CI gate"`},
 		{"a missing required check named with a forged Next line", func(f *fakeGitHub) {
 			f.required = []string{forged}
-		}, counted + ": " + forged, counted, strconv.Quote("required checks not reported: " + forged)},
+		}, counted, counted, strconv.Quote("required checks not reported: " + forged)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, gh := newWaitPRHarness(t)
