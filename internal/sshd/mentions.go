@@ -81,7 +81,7 @@ func (s *Server) runRoomMentionSeen(ctx context.Context, member domain.MemberID,
 // unseenMentions are member's newest unseen mentions as attention.list returns
 // them, in workspace alone when it is set.
 func (s *Server) unseenMentions(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) ([]protocol.AttentionMention, error) {
-	unseen, err := collab.UnseenMentions(ctx, s.cfg.Store, member, workspace, protocol.AttentionMaxMentions)
+	unseen, _, err := collab.UnseenMentions(ctx, s.cfg.Store, member, workspace, protocol.AttentionMaxMentions)
 	if err != nil {
 		return nil, err
 	}

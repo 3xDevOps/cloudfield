@@ -748,3 +748,23 @@ test('a message sent again after it failed alerts once, and the same words in a 
   await mentionsChanged()
   assert.equal(shown.length, 3)
 })
+
+test('a mention older than a full list stays, and does not alert again when it is back in it', async () => {
+  const at = (i) => new Date(Date.UTC(2026, 11, 23, 0, 0, i)).toISOString()
+  const oldest = mention('m0', { since: at(0) })
+  mentions = [oldest]
+  await mentionsChanged()
+  const newer = Array.from({ length: 100 }, (_, i) => mention(`m${i + 1}`, { since: at(i + 1) }))
+  mentions = newer
+  await mentionsChanged()
+  assert.equal(shown.length, 101)
+  assert.ok(!shown[0].closed)
+  assert.equal(badge, 101)
+  mentions = [oldest, ...newer.slice(1)]
+  await mentionsChanged()
+  assert.equal(shown.length, 101)
+  mentions = newer.slice(1)
+  await mentionsChanged()
+  assert.ok(shown[0].closed)
+  assert.equal(badge, 99)
+})

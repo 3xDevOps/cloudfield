@@ -1,6 +1,7 @@
 package push
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -199,6 +200,53 @@ func TestAMentionWaitsWhileItsMemberUsesADashboard(t *testing.T) {
 	}
 	h.leave(h.ada)
 	phone.expectNone(t, testQuiet)
+}
+
+// A member with more unseen mentions than one read holds keeps the
+// notification of an older one, and hears of it no second time when it is
+// among the newest again.
+func TestAMentionPastTheNewestIsStillWaiting(t *testing.T) {
+	t.Parallel()
+	h := newMentionHarness(t)
+	phone := h.subscribe(h.ada)
+	oldest := h.note("the oldest", h.ada)
+	phone.expect(t, mentioned("Ada the oldest"))
+	h.recorded(h.ada.ID, map[string]bool{mentionPrefix + oldest.ID: true})
+
+	// Quiet hours send what is told of from here to the digest.
+	now := h.clock.now().UTC()
+	if err := h.db.PutNotifyPrefs(h.ctx, h.ada.ID, store.NotifyPrefs{
+		Push: true, Level: protocol.NotifyAll, DigestAt: "09:00",
+		QuietStart: now.Add(-time.Hour).Format("15:04"), QuietEnd: now.Add(time.Hour).Format("15:04"), QuietTZ: "UTC",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var newer []string
+	for i := range protocol.AttentionMaxMentions {
+		m := &store.RoomMessage{WorkspaceID: h.ws.ID, RunID: h.task.ID, ActorID: h.bob.ID, Kind: store.RoomMessageComment, Body: "Ada",
+			Mentions: []store.RoomMention{{MemberID: h.ada.ID, Length: 3}}, IdempotencyKey: fmt.Sprint("newer ", i)}
+		if err := h.db.CreateRoomMessage(h.ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		newer = append(newer, m.ID)
+	}
+	h.toldAgain(h.ada)
+	h.eventuallyQueued(h.ada, len(newer))
+	phone.expectNone(t, testQuiet)
+
+	if err := h.rooms.SeeMentions(h.ctx, h.ada.ID, newer[:1]); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.waitingChanged(h.ctx, h.ada.ID)
+	phone.expectNone(t, testQuiet)
+	if n := len(h.digestItems(h.ada)); n != len(newer) {
+		t.Fatalf("digest holds %d items, want the %d newer mentions alone", n, len(newer))
+	}
+
+	if err := h.rooms.SeeMentions(h.ctx, h.ada.ID, append(newer, oldest.ID)); err != nil {
+		t.Fatal(err)
+	}
+	phone.expect(t, seenMention)
 }
 
 // What takes a session from the member, or away, withdraws its mentions.

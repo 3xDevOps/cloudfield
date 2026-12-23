@@ -60,7 +60,7 @@ type Store interface {
 	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
 	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
 	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*store.RoomMessage, error)
-	MentionOrigins(ctx context.Context, member domain.MemberID) (map[string]string, error)
+	MentionOrigins(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[string]string, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
 	GetCarryRequest(ctx context.Context, id string) (*store.CarryRequest, error)

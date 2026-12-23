@@ -24,7 +24,7 @@ func TestAMentionKeepsItsOriginInTheMessageThatTakesItOver(t *testing.T) {
 	}
 	origins := func(want map[string]string) {
 		t.Helper()
-		if got, err := db.MentionOrigins(ctx, member.ID); err != nil || !maps.Equal(got, want) {
+		if got, err := db.MentionOrigins(ctx, member.ID, []domain.RunID{run.ID}); err != nil || !maps.Equal(got, want) {
 			t.Fatalf("MentionOrigins = %v, %v; want %v", got, err, want)
 		}
 	}

@@ -992,7 +992,9 @@ text with its chips from the stored ranges.
   (`internal/push/cards.go`), and links to the address `openMention` goes to.
   The tag is `mention:` and the id of the message the mention was made in
   (`first_message_id`), so a message that takes over a mention does not notify
-  again. The desktop shell shows its own; see
+  again. Push reads the newest 100, as `attention.list` does, and the ids of
+  all: one that newer ones crowd out keeps its notification and does not notify
+  again when it is back. The desktop shell shows its own; see
   [Push notifications](#push-notifications).
 
 ### Phone session
@@ -11241,8 +11243,10 @@ On `room.mention` and `member.access`, when it connects, and, while it shows
 one, on `run.archived` and `run.deleted`, it reads the member's
 [mentions](#mentions) from `attention.list` and shows each unseen one once, by
 its `first_message_id` or else `message_id`, in push's words. They count
-toward the badge, close when seen anywhere, and stay through a lost connection, so a reconnect alerts only for new ones. As for
-Assistant cards, a focused window does not hold them back.
+toward the badge, close when seen anywhere, and stay through a lost
+connection, so a reconnect alerts only for new ones. One older than a full list
+stays too, since it may still wait. As for Assistant cards, a focused window
+does not hold them back.
 `cd desktop && node --test` runs `desktop/notify.test.js`; `make
 test-scripts` includes it.
 Clicking it pushes `?run=<id>` onto the page's history and dispatches

@@ -30,10 +30,10 @@ type RoomMentionStore interface {
 	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*RoomMessage, error)
 	// UnseenMentionRuns returns the runs that hold those messages.
 	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
-	// MentionOrigins maps each message with an unseen mention of member to
-	// the message that mention was made in: another one once a message sent
-	// again took the mention over.
-	MentionOrigins(ctx context.Context, member domain.MemberID) (map[string]string, error)
+	// MentionOrigins maps the id of each message in runs that
+	// ListUnseenMentions lists with no limit to the message the mention was
+	// made in: another one once a message sent again took the mention over.
+	MentionOrigins(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[string]string, error)
 	// SeeMentions marks member's mentions in messages seen, and reports
 	// whether any was not.
 	SeeMentions(ctx context.Context, member domain.MemberID, messages []string, at time.Time) (bool, error)
@@ -106,8 +106,14 @@ func (d *DB) UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]d
 	return ids, nil
 }
 
-func (d *DB) MentionOrigins(ctx context.Context, member domain.MemberID) (map[string]string, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT message_id, first_message_id FROM room_mentions WHERE member_id = ? AND seen_at IS NULL`, member)
+func (d *DB) MentionOrigins(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[string]string, error) {
+	within, err := json.Marshal(runs)
+	if err != nil {
+		return nil, fmt.Errorf("store: list the origins of mentions: %w", err)
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT message_id, first_message_id FROM room_mentions WHERE member_id = ? AND message_id IN (
+		SELECT id FROM room_messages WHERE `+unseenMention+` AND run_id IN (SELECT value FROM json_each(?)))`,
+		member, member, RoomMessageCancelled, AgentQueued, string(within))
 	if err != nil {
 		return nil, fmt.Errorf("store: list the origins of mentions of %s: %w", member, err)
 	}

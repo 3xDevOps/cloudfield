@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -121,15 +120,17 @@ func waitingTopic(id string) string {
 }
 
 // waitingFor is what member's devices are to be told of now: their cards to
-// decide, and the mentions they have not seen.
-func (s *Service) waitingFor(ctx context.Context, member domain.MemberID) ([]waitingItem, error) {
-	out, err := s.mentions(ctx, member)
+// decide, and the newest mentions they have not seen. ids has the id of all
+// that waits: an older mention still does, and was told of already or will be
+// once it is among the newest.
+func (s *Service) waitingFor(ctx context.Context, member domain.MemberID) (out []waitingItem, ids map[string]bool, err error) {
+	out, ids, err = s.mentions(ctx, member)
 	if err != nil || s.cards == nil {
-		return out, err
+		return out, ids, err
 	}
 	cards, err := s.cards.PendingCards(ctx, member)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, c := range cards {
 		// The push offers Review and Decline only when it shows the whole
@@ -140,8 +141,9 @@ func (s *Service) waitingFor(ctx context.Context, member domain.MemberID) ([]wai
 			m.Card = c.ID
 		}
 		out = append(out, waitingItem{id: c.ID, since: c.CreatedAt, push: m, source: cardSource, kind: KindCard, line: c.Summary})
+		ids[c.ID] = true
 	}
-	return out, nil
+	return out, ids, nil
 }
 
 // checkEveryone reads what waits for each member: something may wait that no
@@ -178,9 +180,12 @@ func (s *Service) waitingChanged(ctx context.Context, member domain.MemberID) {
 	lock.Lock()
 	defer lock.Unlock()
 	stored, err := s.store.PushedCards(ctx)
-	var pending []waitingItem
+	var (
+		pending []waitingItem
+		waits   map[string]bool
+	)
 	if err == nil {
-		pending, err = s.waitingFor(ctx, member)
+		pending, waits, err = s.waitingFor(ctx, member)
 	}
 	if err != nil {
 		slog.Warn("push: read a member's cards and mentions; trying again later", "member", member, "in", retry, "error", err)
@@ -196,7 +201,7 @@ func (s *Service) waitingChanged(ctx context.Context, member domain.MemberID) {
 		}
 	}
 	for id, a := range known {
-		if slices.ContainsFunc(pending, func(w waitingItem) bool { return w.id == id }) {
+		if waits[id] {
 			continue
 		}
 		topic := waitingTopic(id)
@@ -317,11 +322,11 @@ func (w waitingDigest) Stale(ctx context.Context, item *store.DigestItem) (strin
 	if item.Source == cardSource && w.s.cards == nil {
 		return "", nil
 	}
-	pending, err := w.s.waitingFor(ctx, item.MemberID)
+	_, waits, err := w.s.waitingFor(ctx, item.MemberID)
 	if err != nil {
 		return "", err
 	}
-	if slices.ContainsFunc(pending, func(p waitingItem) bool { return p.id == item.Key }) {
+	if waits[item.Key] {
 		return "", nil
 	}
 	return "Decided or seen before the digest was sent", nil

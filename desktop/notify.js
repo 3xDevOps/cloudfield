@@ -55,6 +55,9 @@ const preferenceCards = { 'assistant.remember': 'Save a preference', 'assistant.
 // The member's unseen mentions, by the message each was made in, with its
 // notification and its attention.list entry, and the sync of them in flight.
 const mentionsShown = new Map()
+// attention.list holds the newest mentionsMax alone, AttentionMaxMentions in
+// internal/protocol.
+const mentionsMax = 100
 let mentionsSync = Promise.resolve()
 
 // When each run last raised a needs-you notification, by any path, and
@@ -394,8 +397,10 @@ async function syncMentions() {
     return
   }
   if (stopped || gateway !== from) return
-  for (const [key, { notification }] of mentionsShown) {
-    if (mentions.some((m) => mentionKey(m) === key)) continue
+  // One older than a full list may still wait.
+  const past = (m) => mentions.length >= mentionsMax && Date.parse(m.since) <= Date.parse(mentions[0].since)
+  for (const [key, { mention, notification }] of mentionsShown) {
+    if (past(mention) || mentions.some((m) => mentionKey(m) === key)) continue
     notification.close()
     mentionsShown.delete(key)
   }

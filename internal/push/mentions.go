@@ -21,12 +21,17 @@ const (
 
 func isMention(id string) bool { return strings.HasPrefix(id, mentionPrefix) }
 
-// mentions is an item for each message that mentions member and that they
-// have not seen, however often it names them.
-func (s *Service) mentions(ctx context.Context, member domain.MemberID) ([]waitingItem, error) {
-	unseen, err := collab.UnseenMentions(ctx, s.store, member, "", protocol.AttentionMaxMentions)
+// mentions is an item for each of the newest messages that mention member and
+// that they have not seen, however often one names them, and the ids of all
+// such mentions.
+func (s *Service) mentions(ctx context.Context, member domain.MemberID) ([]waitingItem, map[string]bool, error) {
+	unseen, origins, err := collab.UnseenMentions(ctx, s.store, member, "", protocol.AttentionMaxMentions)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	ids := map[string]bool{}
+	for _, first := range origins {
+		ids[mentionPrefix+first] = true
 	}
 	out := make([]waitingItem, len(unseen))
 	for i, m := range unseen {
@@ -37,7 +42,7 @@ func (s *Service) mentions(ctx context.Context, member domain.MemberID) ([]waiti
 			push: Message{Title: plain(m.Message.ActorDisplayName) + " mentioned you", Body: body, URL: mentionLink(m.Message), Topic: topic, Urgent: true},
 		}
 	}
-	return out, nil
+	return out, ids, nil
 }
 
 // mentionLink opens the session at message, as openMention does in
