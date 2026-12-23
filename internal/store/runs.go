@@ -177,7 +177,10 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	launched := *r
 	launched.ID = domain.RunID(id)
 	adds := d.scope.begin()
-	if err = d.markCarriedAtLaunch(ctx, tx, adds, &launched); err != nil {
+	if err = d.markCarriedAtLaunch(ctx, tx, adds, &launched); err == nil && r.ChosenMachine != "" {
+		err = giveRunMachine(ctx, tx, launched.ID, r.ChosenMachine, createdAt)
+	}
+	if err != nil {
 		adds.end(false)
 		return fmt.Errorf("store: create session: %w", err)
 	}
@@ -215,7 +218,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
 		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
-		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.HeldReason, &r.UnansweredQuestions,
+		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.HeldReason, &r.ChosenMachine, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached, &r.OpenSubsessions, &subsessionsEndedAt); err != nil {
 		return nil, err
@@ -254,7 +257,8 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
 	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
 	runs.children, runs.children_set_by,
-	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at, runs.last_used_at, runs.held_for_owner_at, runs.held_reason`
+	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at, runs.last_used_at, runs.held_for_owner_at, runs.held_reason,
+	COALESCE((SELECT machine FROM run_machines WHERE run_id = runs.id), '')`
 
 // runSnapshotQuery returns one grouped query for a snapshot of the runs in
 // table, visible_runs or runs. Questions with a denied/cancelled state are

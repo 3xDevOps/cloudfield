@@ -237,13 +237,7 @@ func (s *server) resolve(p string) (*entry, syscall.Errno) {
 	}
 	e := &entry{share: sh, root: sh.fd, dir: -1}
 	if sh.Subpath != "" {
-		resolve := uint64(unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS)
-		if sh.NoSymlinks {
-			resolve |= unix.RESOLVE_NO_SYMLINKS
-		}
-		fd, err := unix.Openat2(sh.fd, sh.Subpath, &unix.OpenHow{
-			Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: resolve,
-		})
+		fd, err := openBeneath(sh.fd, sh.Subpath, 0, sh.NoSymlinks)
 		if err != nil {
 			return nil, errnoOf(err)
 		}
@@ -256,10 +250,7 @@ func (s *server) resolve(p string) (*entry, syscall.Errno) {
 	dir, name := path.Split(rel)
 	e.dir, e.name = e.root, name
 	if dir != "" {
-		fd, err := unix.Openat2(e.root, path.Clean(dir), &unix.OpenHow{
-			Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
-			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
-		})
+		fd, err := openBeneath(e.root, path.Clean(dir), unix.O_DIRECTORY, true)
 		if err != nil {
 			e.close()
 			return nil, errnoOf(err)

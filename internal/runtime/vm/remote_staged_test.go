@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -643,5 +644,102 @@ func TestAReplacementIsPreparedOnlyWithTheLayoutItReplaces(t *testing.T) {
 	}
 	if now, ok := r.remote.on("run-a"); !ok || now.host != host || now.generation != generation || len(hosts.sent()) != calls {
 		t.Errorf("preparing changed the route of the VM it would replace, or called its machine: %v", hosts.sent())
+	}
+}
+
+type listedHosts struct{ *builtHosts }
+
+func (listedHosts) StateDirs() bool { return true }
+
+// Where machines take a list, an agent with no state directory and one
+// with several and files of the home both run there. The state disk is
+// there for each, and what other machines are sent does not change.
+func TestAStagedSessionListsItsAgentsStateDirectories(t *testing.T) {
+	home := t.TempDir()
+	base := func() runtime.Spec {
+		spec := stagedSessionSpec(t)
+		spec.Mounts = append(spec.Mounts[:2:2], spec.Mounts[3:]...)
+		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: home, ContainerPath: "/home/agent"})
+		return spec
+	}
+	several := base()
+	several.Mounts = append(several.Mounts,
+		runtime.Mount{HostPath: "/srv/state/run-a", Subpath: "1", ContainerPath: "/home/agent/.a", Kind: runtime.MountState},
+		runtime.Mount{HostPath: "/srv/state/run-a", ContainerPath: "/home/agent/.a/login.json", Kind: runtime.MountSeed},
+		runtime.Mount{HostPath: "/srv/state/run-a", Subpath: "0", ContainerPath: "/home/agent/.b", Kind: runtime.MountState},
+	)
+	for name, c := range map[string]struct {
+		spec runtime.Spec
+		want []*hostpb.StateDir
+	}{
+		"none": {base(), nil},
+		"several": {several, []*hostpb.StateDir{
+			{Name: "1", Target: "/home/agent/.a", Seed: []string{"login.json"}, After: 1}, {Name: "0", Target: "/home/agent/.b", After: 1},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hosts := newStagerHosts()
+			hosts.target = "/var/lib/state"
+			if _, err := stagedRuntime(t, listedHosts{hosts}).Create(t.Context(), c.spec); err != nil {
+				t.Fatal(err)
+			}
+			got := hosts.specs[0]
+			if want := (&hostpb.HostSpec{StateDisk: true, StateDirs: c.want}); !proto.Equal(&hostpb.HostSpec{StateDisk: got.GetStateDisk(), StateDirs: got.GetStateDirs()}, want) {
+				t.Fatalf("state = %v; want %v", got.GetStateDirs(), want)
+			}
+			hosted := newStagerHosts()
+			if _, err := stagedRuntime(t, hosted).Create(t.Context(), c.spec); err == nil || len(hosted.sent()) != 0 {
+				t.Fatalf("create on machines that take no list = %v; want a refusal", err)
+			}
+		})
+	}
+}
+
+// The memory events of a VM on another machine are its machine's. Here
+// they read as a counter that is not there, which a watcher passes over.
+func TestAVMElsewhereHasNoMemoryEventsHere(t *testing.T) {
+	r := stagedRuntime(t, newStagerHosts())
+	if _, err := r.Create(t.Context(), stagedSessionSpec(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, own, err := r.MemoryEvents(t.Context(), idPrefix+"run-a"); !own || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("MemoryEvents = %v, %v; want the runtime's own answer that there is none", own, err)
+	}
+}
+
+// A session that sleeps on its machine, and one whose agent has finished,
+// is ready to have its work committed while its VM is up. One whose VM is
+// off, or that its machine holds, is not.
+func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
+	hosts := newStagerHosts()
+	r := stagedRuntime(t, hosts)
+	id, err := r.Create(t.Context(), stagedSessionSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		state *hostpb.VMState
+		ready bool
+	}{
+		"asleep":  {&hostpb.VMState{UnitActive: true, Booted: true, Paused: true}, true},
+		"exited":  {&hostpb.VMState{UnitActive: true, Booted: true, Exited: true}, true},
+		"off":     {&hostpb.VMState{Booted: true}, false},
+		"on hold": {&hostpb.VMState{UnitActive: true, Booted: true, Paused: true, Holds: []string{"memory"}}, false},
+	} {
+		c.state.RunId, c.state.Generation = "run-a", 3
+		hosts.mu.Lock()
+		hosts.vms["run-a"] = c.state
+		hosts.mu.Unlock()
+		if err = r.BootForCapture(t.Context(), id); (err == nil) != c.ready {
+			t.Errorf("%s: BootForCapture = %v; want ready %v", name, err, c.ready)
+		}
+		// The git service, which commits the work, answers wherever the VM
+		// is up, and the agent's own calls only while its Main runs.
+		if _, gitErr := r.Git(t.Context(), "run-a"); (gitErr == nil) != c.state.GetUnitActive() {
+			t.Errorf("%s: Git = %v; want it to answer: %v", name, gitErr, c.state.GetUnitActive())
+		}
+		if _, runErr := r.remote.running(t.Context(), r.remote.vms["run-a"], "attach to"); (runErr == nil) != (c.state.GetUnitActive() && !c.state.GetExited()) {
+			t.Errorf("%s: running = %v", name, runErr)
+		}
 	}
 }

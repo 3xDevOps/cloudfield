@@ -73,6 +73,13 @@ type SessionStager interface {
 	Serve(ctx context.Context, run string, generation int64, spec *hostpb.HostSpec, files *home.Config, ports map[uint32]string) error
 }
 
+// StateDirStager is a SessionStager whose machines also take a list of
+// directories of the state disk, each seen at a path of the session's home.
+// The disk itself is then always there, at StateTarget.
+type StateDirStager interface {
+	StateDirs() bool
+}
+
 // SessionSleeper pauses a worker session and keeps its state disk before
 // acknowledging the pause. The sequence identifies that exact saved pause.
 // After a restart, or if sleep failed, WakeSession gets zero and checks
@@ -129,6 +136,7 @@ type remoteVM struct {
 	// groupFrozen is the host's last answer that its VM group is frozen, so a
 	// routed exec would stall on a frozen monitor; set from each List.
 	groupFrozen bool
+	browser     *remoteBrowser
 	helper      helper
 	git         *guest.Git
 }
@@ -249,7 +257,11 @@ func closeGuest(v *remoteVM) {
 	if v.git != nil {
 		_ = v.git.Close()
 	}
-	v.helper, v.git = nil, nil
+	if v.browser != nil && v.browser.relay != nil {
+		// A relay that still dials takes the lock this is called with.
+		go v.browser.relay.close()
+	}
+	v.helper, v.git, v.browser = nil, nil, nil
 }
 
 // dialer opens streams to port of v alone: once the session's VM is made
@@ -268,6 +280,21 @@ func (m *remote) dialer(v *remoteVM, port uint32) guest.Dialer {
 // List failure surfaces as itself, so a caller does not read it as not
 // running and serve a stale recorded tree.
 func (m *remote) running(ctx context.Context, v *remoteVM, action string) (*hostpb.VMState, error) {
+	st, err := m.up(ctx, v, action)
+	if err == nil && st.GetExited() {
+		return nil, v.notRunning(action)
+	}
+	return st, err
+}
+
+func (v *remoteVM) notRunning(action string) error {
+	return fmt.Errorf("vm runtime: %s VM %s on machine %s: %w", action, v.run, v.host, guest.ErrVMNotRunning)
+}
+
+// up is running for what the VM's guest serves after Main has exited too:
+// its machine keeps the VM up for a while then, for the work on its
+// checkout.
+func (m *remote) up(ctx context.Context, v *remoteVM, action string) (*hostpb.VMState, error) {
 	st, err := m.listed(ctx, v)
 	if err != nil {
 		return nil, err
@@ -275,8 +302,8 @@ func (m *remote) running(ctx context.Context, v *remoteVM, action string) (*host
 	if st == nil {
 		return nil, fmt.Errorf("%w: %w", guest.ErrVMNotRunning, v.gone())
 	}
-	if !st.GetUnitActive() || st.GetExited() || st.GetSaved() {
-		return nil, fmt.Errorf("vm runtime: %s VM %s on machine %s: %w", action, v.run, v.host, guest.ErrVMNotRunning)
+	if !st.GetUnitActive() || st.GetSaved() {
+		return nil, v.notRunning(action)
 	}
 	return st, nil
 }
@@ -375,11 +402,11 @@ func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, e
 	return h.Process(guest.MainID).Attach(fromStart), nil
 }
 
-// gitClient is the git service of v's running VM. A VM not running answers
-// guest.ErrVMNotRunning, from running; a transient List failure surfaces as
+// gitClient is the git service of v's VM while it is up, also after Main has
+// exited. A VM that is not up answers guest.ErrVMNotRunning; a transient List failure surfaces as
 // itself, so Files does not serve the old recorded tree of a live VM.
 func (m *remote) gitClient(ctx context.Context, v *remoteVM) (*guest.Git, error) {
-	if _, err := m.running(ctx, v, "reach the git service of"); err != nil {
+	if _, err := m.up(ctx, v, "reach the git service of"); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -713,6 +740,8 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	if _, err = fmt.Sscanf(spec.User, "%d:%d", &uid, &gid); err != nil || spec.User != fmt.Sprintf("%d:%d", uid, gid) {
 		return refuse("a user that is not a numeric uid:gid")
 	}
+	lister, listed := stager.(StateDirStager)
+	listed = listed && lister.StateDirs()
 	if spec.WorktreeHostPath != "" {
 		// Its machine makes a checkout only with a state disk, and puts
 		// that disk where its own settings say, not where a spec would.
@@ -724,10 +753,12 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		}
 		target := stager.StateTarget()
 		switch {
-		case len(state) != 1 || state[0].Subpath != "0":
+		case !listed && (len(state) != 1 || state[0].Subpath != "0"):
 			return refuse("a checkout and not exactly one state directory")
 		case target == "":
 			return refuse("a state directory, which its machine is not known to keep anywhere")
+		case listed:
+			hs.StateDisk = true
 		case state[0].ContainerPath != target:
 			return refuse("a state directory at " + state[0].ContainerPath + ", where its machine keeps none")
 		}
@@ -754,6 +785,10 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	for _, mount := range spec.Mounts {
 		switch mount.Kind {
 		case runtime.MountState:
+			if listed {
+				hs.StateDirs = append(hs.StateDirs, &hostpb.StateDir{Name: mount.Subpath, Target: mount.ContainerPath, After: uint32(len(hs.Home))})
+				continue
+			}
 			// The one directory a host's state disk holds is its first.
 			if hs.StateDisk || mount.Subpath != "0" {
 				return refuse("more than one state directory")
@@ -778,7 +813,13 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			scratch = true
 			continue
 		case runtime.MountSeed:
-			return refuse("a file copied onto its state disk at each boot")
+			i := slices.IndexFunc(hs.StateDirs, func(d *hostpb.StateDir) bool { return strings.HasPrefix(mount.ContainerPath, d.GetTarget()+"/") })
+			if i < 0 {
+				return refuse("a file copied onto its state disk at each boot")
+			}
+			dir := hs.StateDirs[i]
+			dir.Seed = append(dir.Seed, strings.TrimPrefix(mount.ContainerPath, dir.GetTarget()+"/"))
+			continue
 		case runtime.MountRootFile:
 			data, readErr := os.ReadFile(mount.HostPath)
 			if readErr != nil {

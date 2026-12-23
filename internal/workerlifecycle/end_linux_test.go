@@ -1,0 +1,160 @@
+package workerlifecycle
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fleetsession"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+)
+
+type onePoint artifact.Point
+
+func (p onePoint) StatePoints(context.Context, domain.RunID) ([]artifact.Point, error) {
+	return []artifact.Point{artifact.Point(p)}, nil
+}
+
+// An end whose answer was lost, also to a restart of this server, is asked
+// again as the same release until the machine confirms it.
+func TestAnEndGoesOnWithTheSameRelease(t *testing.T) {
+	t.Parallel()
+	f, op, _ := keptReleaseAs(t, "end-"+string(testRun)+"-1-7", false, false)
+	f.life.cfg.Points = onePoint{Capture: artifact.Capture{Run: testRun, Generation: 1, Wake: 7, At: testNow.Add(-time.Minute)}}
+	h := Hosts{Life: f.life, Ends: true}
+	destroy := &hostpb.CallRequest{OpId: "op-1", RunId: string(testRun), Generation: 1, Op: "destroy"}
+	w := f.workers["worker-a"]
+	w.release = loseRelease
+	if _, err := h.Call(t.Context(), "worker-a", destroy); !errors.Is(err, workerrelease.ErrUnconfirmed) {
+		t.Fatalf("an end with no answer: %v; want ErrUnconfirmed", err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1})
+	w.release = confirmRelease
+	for range 2 {
+		if reply, err := h.Call(t.Context(), "worker-a", destroy); err != nil || reply.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("the end again = %v, %v; want done", reply, err)
+		}
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+	if len(w.released) != 2 || w.released[0].ID != op.ID || w.released[1].ID != op.ID {
+		t.Fatalf("the machine was sent %+v; want the kept release twice", w.released)
+	}
+}
+
+// A sandbox that was made and never started is discarded, and leaves the
+// session free to have its next one made. One the machine does not discard
+// stays placed.
+func TestAnEndDiscardsASandboxThatNeverStarted(t *testing.T) {
+	t.Parallel()
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f := newFixture(t)
+	f.records.placements[testRun], f.records.made = placed, 1
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State = hostcall.StatusDone
+	f.unstageErr = errors.New("it may have started")
+	if err := f.life.End(t.Context(), testRun); !errors.Is(err, f.unstageErr) {
+		t.Fatalf("End = %v; want the machine's refusal", err)
+	}
+	f.want(t, placed)
+	f.unstageErr = nil
+	if err := f.life.End(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+	if f.records.made != 0 {
+		t.Fatalf("generation %d is still recorded as made", f.records.made)
+	}
+}
+
+// The release waits for the stopped sandbox to be stored at the wake its
+// machine lists after the stop. Until then the session stays placed.
+func TestAnEndStoresTheSandboxAtTheWakeItStoppedAt(t *testing.T) {
+	t.Parallel()
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f := newFixture(t)
+	f.records.placements[testRun], f.records.made = placed, 1
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State, f.placer.reservation.Boot.State = hostcall.StatusDone, hostcall.StatusDone
+	f.life.cfg.Points = onePoint{Capture: artifact.Capture{Run: testRun, Generation: 1, Wake: 7, At: testNow.Add(-time.Minute), Live: true}}
+	w := f.workers["worker-a"]
+	w.vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true, Exited: true, Wake: 8}}
+	if err := f.life.End(t.Context(), testRun); err == nil {
+		t.Fatal("an end whose sandbox could not be stored succeeded")
+	}
+	if len(w.exports) != 1 || w.exports[0].Kind != fleetsession.ExportStopped || w.exports[0].Finish != 8 {
+		t.Fatalf("the machine was asked for %+v; want the stopped disk at wake 8", w.exports)
+	}
+	f.want(t, placed)
+	if len(w.released) != 0 {
+		t.Fatalf("a release was sent: %+v", w.released)
+	}
+}
+
+// A generation that was reserved with no create prepared is given up. One
+// with a create that may have left stays as it is.
+func TestAnEndGivesUpAGenerationNoCreateWasPreparedFor(t *testing.T) {
+	t.Parallel()
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	f := newFixture(t)
+	f.records.placements[testRun] = placing
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State = hostcall.StatusInterrupted
+	if err := f.life.End(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("End with a create that may have left: %v; want ErrUnsettled", err)
+	}
+	f.want(t, placing)
+	f.placer.reservation, f.placer.reserved = workerplacement.Reservation{}, false
+	if err := f.life.End(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+}
+
+// A session is given back only while its create has not left. What was
+// staged for it is discarded first.
+func TestASessionIsGivenBackOnlyBeforeItsCreateLeft(t *testing.T) {
+	t.Parallel()
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	f := newFixture(t)
+	f.records.placements[testRun] = placing
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State = hostcall.StatusInterrupted
+	if err := f.life.GiveBack(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("GiveBack once the create left: %v; want ErrUnsettled", err)
+	}
+	f.want(t, placing)
+	f.placer.reservation.Create.State = ""
+	if err := f.life.GiveBack(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, still := f.records.placements[testRun]; still || len(f.unstaged) != 1 {
+		t.Fatalf("placements %+v, discards %d; want none left and one discard", f.records.placements, len(f.unstaged))
+	}
+}
+
+// A pause or a resume whose answer was lost is asked again before the stop,
+// which the session's record takes only after it.
+func TestAnEndFirstSettlesACallWithNoAnswer(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"pause", "resume", "boot"} {
+		f := newFixture(t)
+		f.records.placements[testRun], f.records.made = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}, 1
+		f.placer.reservation, f.placer.reserved = selected(1), true
+		f.placer.reservation.Create.State, f.placer.reservation.Boot.State = hostcall.StatusDone, hostcall.StatusDone
+		f.records.calls, f.records.open = []store.WorkerCall{{ID: "call-lost", Seq: 4, Op: op}}, true
+		w := f.workers["worker-a"]
+		w.vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true, Exited: true, Wake: 3}}
+		// The fixture's machine sends no disk: the end gets as far as asking.
+		_ = f.life.End(t.Context(), testRun)
+		if len(w.calls) != 2 || w.calls[0].GetOpId() != "call-lost" || w.calls[0].GetOp() != op || w.calls[1].GetOp() != "stop" || len(w.exports) != 1 {
+			t.Fatalf("%s: calls %v, exports %+v; want the same call again, then the stop, then the disk", op, w.calls, w.exports)
+		}
+	}
+}

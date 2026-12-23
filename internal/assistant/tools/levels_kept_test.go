@@ -455,7 +455,7 @@ var outsidePaths = func() map[string][]string {
 			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
 			conversation_error effort fallback_account_member_ids[] harness last_commit last_interruption.at
 			last_interruption.console_until last_interruption.evidence last_interruption.reason linear_issue linear_issue_url liveness.connected_at
-			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for
+			liveness.last_progress_at liveness.phase liveness.transport machine.name mode model model_error pending_inputs[].for
 			pending_inputs[].id pending_inputs[].kind pending_inputs[].session_id pending_inputs[].title permission
 			publish_refusals[].branch publish_refusals[].command publish_refusals[].error publish_refusals[].head
 			publish_refusals[].note publish_refusals[].outcome publish_refusals[].retry_reason reason refused_model

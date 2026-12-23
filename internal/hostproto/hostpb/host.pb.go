@@ -905,8 +905,11 @@ type VMState struct {
 	Booting bool   `protobuf:"varint,19,opt,name=booting,proto3" json:"booting,omitempty"`
 	Image   string `protobuf:"bytes,20,opt,name=image,proto3" json:"image,omitempty"`
 	// HostSpec.fingerprint the VM was created with.
-	Fingerprint   string   `protobuf:"bytes,21,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
-	MountTargets  []string `protobuf:"bytes,22,rep,name=mount_targets,json=mountTargets,proto3" json:"mount_targets,omitempty"`
+	Fingerprint  string   `protobuf:"bytes,21,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	MountTargets []string `protobuf:"bytes,22,rep,name=mount_targets,json=mountTargets,proto3" json:"mount_targets,omitempty"`
+	// How often the VM was woken: the number its next export and release name.
+	// Set only by a machine joined to one team's own server.
+	Wake          uint64 `protobuf:"varint,23,opt,name=wake,proto3" json:"wake,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1093,6 +1096,13 @@ func (x *VMState) GetMountTargets() []string {
 		return x.MountTargets
 	}
 	return nil
+}
+
+func (x *VMState) GetWake() uint64 {
+	if x != nil {
+		return x.Wake
+	}
+	return 0
 }
 
 type ListRequest struct {
@@ -1478,7 +1488,10 @@ type HostSpec struct {
 	StateDisk bool            `protobuf:"varint,22,opt,name=state_disk,json=stateDisk,proto3" json:"state_disk,omitempty"`
 	Programs  []*ProgramStage `protobuf:"bytes,23,rep,name=programs,proto3" json:"programs,omitempty"`
 	// runtime.Spec.Fingerprint, kept in the VM's record.
-	Fingerprint   string `protobuf:"bytes,24,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	Fingerprint string `protobuf:"bytes,24,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	// The directories of the state disk the VM also sees at paths of its
+	// home. Empty for a VM whose state disk is seen at one path alone.
+	StateDirs     []*StateDir `protobuf:"bytes,25,rep,name=state_dirs,json=stateDirs,proto3" json:"state_dirs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1674,6 +1687,88 @@ func (x *HostSpec) GetFingerprint() string {
 	return ""
 }
 
+func (x *HostSpec) GetStateDirs() []*StateDir {
+	if x != nil {
+		return x.StateDirs
+	}
+	return nil
+}
+
+// A directory of the session's state disk, bound over a path of the home.
+type StateDir struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Its name on the disk, a plain number.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// A guest path only, inside a part of the home.
+	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// Files under target copied from the home onto the disk at each boot,
+	// relative paths.
+	Seed []string `protobuf:"bytes,3,rep,name=seed,proto3" json:"seed,omitempty"`
+	// How many parts of the home are mounted before it. A later part may
+	// cover some of it.
+	After         uint32 `protobuf:"varint,4,opt,name=after,proto3" json:"after,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StateDir) Reset() {
+	*x = StateDir{}
+	mi := &file_host_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StateDir) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StateDir) ProtoMessage() {}
+
+func (x *StateDir) ProtoReflect() protoreflect.Message {
+	mi := &file_host_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StateDir.ProtoReflect.Descriptor instead.
+func (*StateDir) Descriptor() ([]byte, []int) {
+	return file_host_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *StateDir) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *StateDir) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *StateDir) GetSeed() []string {
+	if x != nil {
+		return x.Seed
+	}
+	return nil
+}
+
+func (x *StateDir) GetAfter() uint32 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
 // A socket the VM reaches the primary by, through a tunnel stream.
 type GuestSocket struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1688,7 +1783,7 @@ type GuestSocket struct {
 
 func (x *GuestSocket) Reset() {
 	*x = GuestSocket{}
-	mi := &file_host_proto_msgTypes[18]
+	mi := &file_host_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1700,7 +1795,7 @@ func (x *GuestSocket) String() string {
 func (*GuestSocket) ProtoMessage() {}
 
 func (x *GuestSocket) ProtoReflect() protoreflect.Message {
-	mi := &file_host_proto_msgTypes[18]
+	mi := &file_host_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1713,7 +1808,7 @@ func (x *GuestSocket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GuestSocket.ProtoReflect.Descriptor instead.
 func (*GuestSocket) Descriptor() ([]byte, []int) {
-	return file_host_proto_rawDescGZIP(), []int{18}
+	return file_host_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GuestSocket) GetPort() uint32 {
@@ -1755,7 +1850,7 @@ type HomeShare struct {
 
 func (x *HomeShare) Reset() {
 	*x = HomeShare{}
-	mi := &file_host_proto_msgTypes[19]
+	mi := &file_host_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1767,7 +1862,7 @@ func (x *HomeShare) String() string {
 func (*HomeShare) ProtoMessage() {}
 
 func (x *HomeShare) ProtoReflect() protoreflect.Message {
-	mi := &file_host_proto_msgTypes[19]
+	mi := &file_host_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1780,7 +1875,7 @@ func (x *HomeShare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HomeShare.ProtoReflect.Descriptor instead.
 func (*HomeShare) Descriptor() ([]byte, []int) {
-	return file_host_proto_rawDescGZIP(), []int{19}
+	return file_host_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *HomeShare) GetTarget() string {
@@ -1832,7 +1927,7 @@ type CheckoutStage struct {
 
 func (x *CheckoutStage) Reset() {
 	*x = CheckoutStage{}
-	mi := &file_host_proto_msgTypes[20]
+	mi := &file_host_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1844,7 +1939,7 @@ func (x *CheckoutStage) String() string {
 func (*CheckoutStage) ProtoMessage() {}
 
 func (x *CheckoutStage) ProtoReflect() protoreflect.Message {
-	mi := &file_host_proto_msgTypes[20]
+	mi := &file_host_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1857,7 +1952,7 @@ func (x *CheckoutStage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckoutStage.ProtoReflect.Descriptor instead.
 func (*CheckoutStage) Descriptor() ([]byte, []int) {
-	return file_host_proto_rawDescGZIP(), []int{20}
+	return file_host_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *CheckoutStage) GetPackDigest() string {
@@ -1923,7 +2018,7 @@ type ProgramStage struct {
 
 func (x *ProgramStage) Reset() {
 	*x = ProgramStage{}
-	mi := &file_host_proto_msgTypes[21]
+	mi := &file_host_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1935,7 +2030,7 @@ func (x *ProgramStage) String() string {
 func (*ProgramStage) ProtoMessage() {}
 
 func (x *ProgramStage) ProtoReflect() protoreflect.Message {
-	mi := &file_host_proto_msgTypes[21]
+	mi := &file_host_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1948,7 +2043,7 @@ func (x *ProgramStage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProgramStage.ProtoReflect.Descriptor instead.
 func (*ProgramStage) Descriptor() ([]byte, []int) {
-	return file_host_proto_rawDescGZIP(), []int{21}
+	return file_host_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ProgramStage) GetDigest() string {
@@ -2055,7 +2150,7 @@ const file_host_proto_rawDesc = "" +
 	"\x05state\x18\x05 \x01(\v2\x1b.cloudfield.host.v1.VMStateR\x05state\x12 \n" +
 	"\vreservation\x18\x06 \x01(\fR\vreservation\x128\n" +
 	"\x18reservation_expires_unix\x18\a \x01(\x03R\x16reservationExpiresUnix\x12#\n" +
-	"\rrefused_class\x18\b \x01(\tR\frefusedClass\"\xba\x04\n" +
+	"\rrefused_class\x18\b \x01(\tR\frefusedClass\"\xce\x04\n" +
 	"\aVMState\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1e\n" +
 	"\n" +
@@ -2083,7 +2178,8 @@ const file_host_proto_rawDesc = "" +
 	"\abooting\x18\x13 \x01(\bR\abooting\x12\x14\n" +
 	"\x05image\x18\x14 \x01(\tR\x05image\x12 \n" +
 	"\vfingerprint\x18\x15 \x01(\tR\vfingerprint\x12#\n" +
-	"\rmount_targets\x18\x16 \x03(\tR\fmountTargets\"\r\n" +
+	"\rmount_targets\x18\x16 \x03(\tR\fmountTargets\x12\x12\n" +
+	"\x04wake\x18\x17 \x01(\x04R\x04wake\"\r\n" +
 	"\vListRequest\"u\n" +
 	"\tListReply\x12-\n" +
 	"\x03vms\x18\x01 \x03(\v2\x1b.cloudfield.host.v1.VMStateR\x03vms\x12!\n" +
@@ -2107,7 +2203,7 @@ const file_host_proto_rawDesc = "" +
 	"GroupReply\x12\x16\n" +
 	"\x06frozen\x18\x01 \x01(\bR\x06frozen\x12\x16\n" +
 	"\x06fenced\x18\x02 \x01(\bR\x06fenced\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\xc1\x06\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xfe\x06\n" +
 	"\bHostSpec\x12\x14\n" +
 	"\x05image\x18\x01 \x01(\tR\x05image\x12!\n" +
 	"\fimage_digest\x18\x02 \x01(\tR\vimageDigest\x12\x12\n" +
@@ -2137,7 +2233,14 @@ const file_host_proto_rawDesc = "" +
 	"\n" +
 	"state_disk\x18\x16 \x01(\bR\tstateDisk\x12<\n" +
 	"\bprograms\x18\x17 \x03(\v2 .cloudfield.host.v1.ProgramStageR\bprograms\x12 \n" +
-	"\vfingerprint\x18\x18 \x01(\tR\vfingerprintJ\x04\b\x11\x10\x12\"Q\n" +
+	"\vfingerprint\x18\x18 \x01(\tR\vfingerprint\x12;\n" +
+	"\n" +
+	"state_dirs\x18\x19 \x03(\v2\x1c.cloudfield.host.v1.StateDirR\tstateDirsJ\x04\b\x11\x10\x12\"`\n" +
+	"\bStateDir\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\x12\x12\n" +
+	"\x04seed\x18\x03 \x03(\tR\x04seed\x12\x14\n" +
+	"\x05after\x18\x04 \x01(\rR\x05after\"Q\n" +
 	"\vGuestSocket\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1a\n" +
@@ -2186,7 +2289,7 @@ func file_host_proto_rawDescGZIP() []byte {
 	return file_host_proto_rawDescData
 }
 
-var file_host_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_host_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_host_proto_goTypes = []any{
 	(*HelloRequest)(nil),     // 0: cloudfield.host.v1.HelloRequest
 	(*HelloReply)(nil),       // 1: cloudfield.host.v1.HelloReply
@@ -2206,41 +2309,43 @@ var file_host_proto_goTypes = []any{
 	(*GroupRequest)(nil),     // 15: cloudfield.host.v1.GroupRequest
 	(*GroupReply)(nil),       // 16: cloudfield.host.v1.GroupReply
 	(*HostSpec)(nil),         // 17: cloudfield.host.v1.HostSpec
-	(*GuestSocket)(nil),      // 18: cloudfield.host.v1.GuestSocket
-	(*HomeShare)(nil),        // 19: cloudfield.host.v1.HomeShare
-	(*CheckoutStage)(nil),    // 20: cloudfield.host.v1.CheckoutStage
-	(*ProgramStage)(nil),     // 21: cloudfield.host.v1.ProgramStage
+	(*StateDir)(nil),         // 18: cloudfield.host.v1.StateDir
+	(*GuestSocket)(nil),      // 19: cloudfield.host.v1.GuestSocket
+	(*HomeShare)(nil),        // 20: cloudfield.host.v1.HomeShare
+	(*CheckoutStage)(nil),    // 21: cloudfield.host.v1.CheckoutStage
+	(*ProgramStage)(nil),     // 22: cloudfield.host.v1.ProgramStage
 }
 var file_host_proto_depIdxs = []int32{
 	17, // 0: cloudfield.host.v1.CallRequest.spec:type_name -> cloudfield.host.v1.HostSpec
 	10, // 1: cloudfield.host.v1.CallReply.state:type_name -> cloudfield.host.v1.VMState
 	10, // 2: cloudfield.host.v1.ListReply.vms:type_name -> cloudfield.host.v1.VMState
 	13, // 3: cloudfield.host.v1.HostSpec.egress_list:type_name -> cloudfield.host.v1.EgressRequest
-	18, // 4: cloudfield.host.v1.HostSpec.sockets:type_name -> cloudfield.host.v1.GuestSocket
-	19, // 5: cloudfield.host.v1.HostSpec.home:type_name -> cloudfield.host.v1.HomeShare
-	20, // 6: cloudfield.host.v1.HostSpec.checkouts:type_name -> cloudfield.host.v1.CheckoutStage
-	21, // 7: cloudfield.host.v1.HostSpec.programs:type_name -> cloudfield.host.v1.ProgramStage
-	0,  // 8: cloudfield.host.v1.Primary.Hello:input_type -> cloudfield.host.v1.HelloRequest
-	2,  // 9: cloudfield.host.v1.Primary.Heartbeat:input_type -> cloudfield.host.v1.HeartbeatRequest
-	4,  // 10: cloudfield.host.v1.Primary.Report:input_type -> cloudfield.host.v1.MachineReport
-	6,  // 11: cloudfield.host.v1.Primary.Denied:input_type -> cloudfield.host.v1.DeniedRequest
-	8,  // 12: cloudfield.host.v1.Host.Call:input_type -> cloudfield.host.v1.CallRequest
-	11, // 13: cloudfield.host.v1.Host.List:input_type -> cloudfield.host.v1.ListRequest
-	13, // 14: cloudfield.host.v1.Host.Egress:input_type -> cloudfield.host.v1.EgressRequest
-	15, // 15: cloudfield.host.v1.Host.Group:input_type -> cloudfield.host.v1.GroupRequest
-	1,  // 16: cloudfield.host.v1.Primary.Hello:output_type -> cloudfield.host.v1.HelloReply
-	3,  // 17: cloudfield.host.v1.Primary.Heartbeat:output_type -> cloudfield.host.v1.HeartbeatReply
-	5,  // 18: cloudfield.host.v1.Primary.Report:output_type -> cloudfield.host.v1.ReportReply
-	7,  // 19: cloudfield.host.v1.Primary.Denied:output_type -> cloudfield.host.v1.DeniedReply
-	9,  // 20: cloudfield.host.v1.Host.Call:output_type -> cloudfield.host.v1.CallReply
-	12, // 21: cloudfield.host.v1.Host.List:output_type -> cloudfield.host.v1.ListReply
-	14, // 22: cloudfield.host.v1.Host.Egress:output_type -> cloudfield.host.v1.EgressReply
-	16, // 23: cloudfield.host.v1.Host.Group:output_type -> cloudfield.host.v1.GroupReply
-	16, // [16:24] is the sub-list for method output_type
-	8,  // [8:16] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	19, // 4: cloudfield.host.v1.HostSpec.sockets:type_name -> cloudfield.host.v1.GuestSocket
+	20, // 5: cloudfield.host.v1.HostSpec.home:type_name -> cloudfield.host.v1.HomeShare
+	21, // 6: cloudfield.host.v1.HostSpec.checkouts:type_name -> cloudfield.host.v1.CheckoutStage
+	22, // 7: cloudfield.host.v1.HostSpec.programs:type_name -> cloudfield.host.v1.ProgramStage
+	18, // 8: cloudfield.host.v1.HostSpec.state_dirs:type_name -> cloudfield.host.v1.StateDir
+	0,  // 9: cloudfield.host.v1.Primary.Hello:input_type -> cloudfield.host.v1.HelloRequest
+	2,  // 10: cloudfield.host.v1.Primary.Heartbeat:input_type -> cloudfield.host.v1.HeartbeatRequest
+	4,  // 11: cloudfield.host.v1.Primary.Report:input_type -> cloudfield.host.v1.MachineReport
+	6,  // 12: cloudfield.host.v1.Primary.Denied:input_type -> cloudfield.host.v1.DeniedRequest
+	8,  // 13: cloudfield.host.v1.Host.Call:input_type -> cloudfield.host.v1.CallRequest
+	11, // 14: cloudfield.host.v1.Host.List:input_type -> cloudfield.host.v1.ListRequest
+	13, // 15: cloudfield.host.v1.Host.Egress:input_type -> cloudfield.host.v1.EgressRequest
+	15, // 16: cloudfield.host.v1.Host.Group:input_type -> cloudfield.host.v1.GroupRequest
+	1,  // 17: cloudfield.host.v1.Primary.Hello:output_type -> cloudfield.host.v1.HelloReply
+	3,  // 18: cloudfield.host.v1.Primary.Heartbeat:output_type -> cloudfield.host.v1.HeartbeatReply
+	5,  // 19: cloudfield.host.v1.Primary.Report:output_type -> cloudfield.host.v1.ReportReply
+	7,  // 20: cloudfield.host.v1.Primary.Denied:output_type -> cloudfield.host.v1.DeniedReply
+	9,  // 21: cloudfield.host.v1.Host.Call:output_type -> cloudfield.host.v1.CallReply
+	12, // 22: cloudfield.host.v1.Host.List:output_type -> cloudfield.host.v1.ListReply
+	14, // 23: cloudfield.host.v1.Host.Egress:output_type -> cloudfield.host.v1.EgressReply
+	16, // 24: cloudfield.host.v1.Host.Group:output_type -> cloudfield.host.v1.GroupReply
+	17, // [17:25] is the sub-list for method output_type
+	9,  // [9:17] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_host_proto_init() }
@@ -2254,7 +2359,7 @@ func file_host_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_host_proto_rawDesc), len(file_host_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

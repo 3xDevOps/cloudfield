@@ -58,6 +58,10 @@ type WorkerSessions struct {
 	// Build is what shows that the workers run this server's own binary.
 	// Nil, no session that has the server's binary is made on a worker.
 	Build *WorkerBuild
+	// Joined says the workers are the machines joined to this server. A
+	// session is then on workers only where its launch gave it to one
+	// (domain.Run.ChosenMachine), and every other stays on this server.
+	Joined bool
 	// Replace is what a session whose worker is lost is replaced on. Nil,
 	// no session is replaced.
 	Replace *WorkerReplace

@@ -4,6 +4,8 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -83,6 +85,63 @@ func (r *sessionRows) row(id domain.RunID) *domain.Run {
 		r.t.Fatal(err)
 	}
 	return row
+}
+
+// Once a machine joined, a session from before stays on this server for
+// ever: after its sandbox was released, when it is resumed after its end
+// and when it moves to another account. Only the session a launch gave to
+// the machine goes there.
+func TestAnEarlierSessionNeverMovesToAJoinedMachine(t *testing.T) {
+	t.Parallel()
+	rows := newSessionRows(t)
+	rows.s.joined = true
+	ctx := t.Context()
+	earlier := rows.run(nil)
+	if err := rows.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1); err != nil {
+		t.Fatal(err)
+	}
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &domain.Host{Name: "rack", PublicKey: string(ssh.MarshalAuthorizedKey(key))}
+	if err := rows.db.JoinHost(ctx, "hash", host, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	on := domain.HostOn
+	if _, err := rows.db.UpdateHost(ctx, host.ID, domain.HostChange{Mode: &on}, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	other := &domain.Member{DisplayName: "Bo", TailnetLogin: "bo@example.test", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := rows.db.CreateMember(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	stays := func(when string, row *domain.Run) {
+		t.Helper()
+		if machine, err := rows.s.Session(ctx, row); err != nil || machine != "" || rows.row(earlier.ID).Machine != "" {
+			t.Fatalf("%s, Session = %q, %v and its row is on %q; want this server", when, machine, err, rows.row(earlier.ID).Machine)
+		}
+	}
+	stays("after the machine joined", rows.row(earlier.ID))
+	released := rows.row(earlier.ID)
+	at := time.Now()
+	released.SandboxReleasedAt = &at
+	stays("after its sandbox was released", released)
+	ended := rows.row(earlier.ID)
+	ended.Status, ended.FinishedAt = domain.RunCompleted, &at
+	stays("resumed after its end", ended)
+	moved := rows.row(earlier.ID)
+	moved.AccountMemberID = other.ID
+	stays("moved to another account", moved)
+
+	given := rows.run(func(r *domain.Run) { r.ChosenMachine = host.ID })
+	if machine, err := rows.s.Session(ctx, given); err != nil || machine != store.WorkersNone {
+		t.Fatalf("Session of a session given to the machine = %q, %v; want %q", machine, err, store.WorkersNone)
+	}
 }
 
 // A new session with no machine becomes a session on workers once, and

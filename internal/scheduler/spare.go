@@ -247,8 +247,8 @@ func (s *Scheduler) goSpares(member domain.MemberID) {
 	_, hides := s.cfg.Bus.(runHider)
 	_, caches := s.cfg.Runtime.(runtime.CacheRuntime)
 	// A spare is a sandbox of this server, made before anyone knows whose
-	// session it becomes: none is kept where workers may take a session.
-	if !hides || !caches || s.recovering.Load() || s.cfg.WorkerSessions != nil {
+	// session it becomes: none is kept where workers make every sandbox.
+	if !hides || !caches || s.recovering.Load() || !s.ownSandboxes() {
 		return
 	}
 	s.mu.Lock()

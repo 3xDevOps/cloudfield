@@ -92,6 +92,8 @@ type Service struct {
 	// disks finds the disks bound to a create of a VM on disks; nil where
 	// the machine binds none, and every such VM is refused.
 	disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)
+	// stateDirs is what BindStateDirs set as the service was made.
+	stateDirs bool
 	// unlisten ends the streams of a VM that is removed; nil where the
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.
@@ -631,6 +633,9 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 		UnitActive: v.UnitActive, Frozen: v.Frozen, Boots: int32(v.Boots), ExitCode: int32(v.ExitCode), Paused: v.Paused,
 		Booting: v.Booting, Image: v.Image, Fingerprint: v.Fingerprint, MountTargets: v.MountTargets,
 	}
+	if s.stateDirs {
+		st.Wake = v.WakeCount
+	}
 	st.Holds = s.held(v.Key)
 	return st
 }
@@ -681,6 +686,7 @@ func sessionSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 		{"checkouts", len(h.GetCheckouts()) > 0},
 		{"a cache", h.GetCache()},
 		{"a state disk", h.GetStateDisk()},
+		{"directories of a state disk", len(h.GetStateDirs()) > 0},
 		{"program disks", len(h.GetPrograms()) > 0},
 	} {
 		if k.set {

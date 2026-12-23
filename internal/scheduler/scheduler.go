@@ -168,6 +168,9 @@ type Config struct {
 	// WorkerSessions has workers make the sandboxes of the sessions it
 	// takes; nil has this server make every sandbox.
 	WorkerSessions WorkerSessions
+	// Machines picks the joined machine a new session goes to; nil keeps
+	// every session where WorkerSessions says.
+	Machines Machines
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
 	// CarryStarts asks the owner of a session held to a carried start that
@@ -1326,7 +1329,7 @@ func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool
 	if err != nil {
 		return false
 	}
-	if elsewhere(r) {
+	if heldElsewhere(r) {
 		return true
 	}
 	if !r.Status.Terminal() {

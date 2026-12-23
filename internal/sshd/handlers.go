@@ -47,7 +47,7 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	s.mu.Lock()
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
-	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor}
+	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor, protocol.FeatureMachines}
 	if s.parkControls() != nil {
 		features = append(features, protocol.FeatureParkedCheckouts)
 	}
@@ -571,7 +571,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		Limits:     limits,
 		CachedBase: p.CachedBase, Model: p.Model, Effort: p.Effort, Permission: permission, PermissionPrompts: domain.PermissionPrompts(p.PermissionPrompts), PermissionPromptsClient: p.Client, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: policy,
 		Admitted: unlockAuthorization, Created: created, Queue: queue, Base: selected,
-		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL, Branch: p.Branch,
+		ExtraWorkspaces: workspaceIDs(p.ExtraWorkspaceIDs), LinearIssueURL: p.LinearIssueURL, Branch: p.Branch, Machine: p.MachineID,
 	}
 	if attempt != nil {
 		in := attempt.intent
@@ -621,6 +621,20 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 	return out, nil
 }
 
+// runMachine is the joined machine a session runs on, as every member who
+// sees the session sees it.
+func (s *Server) runMachine(ctx context.Context, id domain.HostID) *protocol.RunMachine {
+	link := s.links().State(id)
+	out := &protocol.RunMachine{ID: string(id), State: protocol.RunMachineUnreachable, Since: timePtr(link.Since)}
+	if link.Link == protocol.HostLinkConnected {
+		out.State = protocol.RunMachineConnected
+	}
+	if h, err := s.cfg.Store.GetHost(ctx, id); err == nil {
+		out.Name = h.Name
+	}
+	return out
+}
+
 // runSnapshot decorates every run response, including mutation results, as
 // member reads it. A protection or launch response must not erase input
 // learned from the stream.
@@ -653,6 +667,9 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 				out.AccountLoginName = l.Name
 			}
 		}
+	}
+	if run.ChosenMachine != "" {
+		out.Machine = s.runMachine(ctx, run.ChosenMachine)
 	}
 	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {

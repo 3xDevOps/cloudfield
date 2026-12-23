@@ -165,7 +165,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodSlackStatus:              keepPaths("configured connected"),
 	protocol.MethodAgentLoginList: keepPaths("share_new sign_in.console sign_in.ends_at",
 		under("logins[].", "per_use automatic shared usage_credits usage_limit position credits_refused_until using_credits_at")),
-	protocol.MethodHostList: keepPaths(under("hosts[].", `id session_cap protocol round_trip_ms needs_update home_allowed
+	protocol.MethodHostList: keepPaths(under("hosts[].", `id sessions session_cap protocol round_trip_ms needs_update home_allowed
 		link_since refusal_at second_connection_at report_at joined_at
 		report.mem_total_bytes report.mem_available_bytes report.mem_floor_bytes report.stall_avg60 report.stall_measured
 		report.disk_total_bytes report.disk_free_bytes report.disk_floor_bytes report.cpu_count report.load1
@@ -332,6 +332,7 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	account_login_per_use task_bytes subsessions.finished subsessions.failed open_subsessions acp status_seq no_fallback paused resume_waiting
 	asleep_saved asleep_in_memory waking conversation_resumable protected outcome_unseen finish_unopened
 	unanswered_questions unacked_messages detached repos[].primary
+	machine.id machine.state machine.since machine.saved_at
 	sandbox.disk.bytes sandbox.disk.limit_bytes sandbox.disk.allowance_bytes sandbox.disk.bound_bytes sandbox.disk.parts.root
 	sandbox.disk.parts.data sandbox.disk.parts.cache sandbox.disk.parts.state sandbox.disk.parts.checkouts
 	sandbox.disk.parts.memory sandbox.disk.parts.base

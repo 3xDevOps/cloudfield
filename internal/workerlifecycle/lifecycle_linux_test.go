@@ -122,6 +122,32 @@ func (r *records) AnswerWorkerCall(context.Context, string, string, string, time
 	return nil
 }
 
+func (r *records) WorkerCallStatus(context.Context, domain.RunID, int64) (store.WorkerCall, string, error) {
+	switch {
+	case len(r.calls) == 0:
+		return store.WorkerCall{}, "", nil
+	case r.open:
+		return r.calls[len(r.calls)-1], store.HostOpSent, nil
+	}
+	return r.calls[len(r.calls)-1], store.HostOpDone, nil
+}
+
+func (r *records) ReturnRunToServer(_ context.Context, run domain.RunID, _ time.Time) error {
+	if r.placements[run].State != store.WorkerUnplaced || r.made != 0 {
+		return store.ErrConflict
+	}
+	delete(r.placements, run)
+	return nil
+}
+
+func (r *records) UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error {
+	r.made = 0
+	if r.source != nil {
+		r.made = r.source.Generation
+	}
+	return r.UnplaceRun(ctx, run, generation, cause, now)
+}
+
 func (r *records) WorkerGenerationMade(context.Context, domain.RunID) (int64, error) {
 	return r.made, nil
 }
@@ -251,6 +277,7 @@ type worker struct {
 	// asked for.
 	release  func(workerrelease.Operation) (workerrelease.Confirmation, error)
 	released []workerrelease.Operation
+	exports  []fleetsession.ExportRequest
 }
 
 var errHeld = errors.New("the team is held")
@@ -279,7 +306,8 @@ func (w *worker) List(context.Context) (*hostpb.ListReply, error) {
 	return &hostpb.ListReply{Vms: w.vms}, nil
 }
 
-func (w *worker) Export(context.Context, fleetsession.ExportRequest, func(fleetsession.Export) error) error {
+func (w *worker) Export(_ context.Context, req fleetsession.ExportRequest, _ func(fleetsession.Export) error) error {
+	w.exports = append(w.exports, req)
 	return errors.New("no export in this test")
 }
 

@@ -205,6 +205,10 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 // server's own configuration.
 func (h workerHosts) StateTarget() string { return h.s.state.Target }
 
+// StateDirs has every agent run on a joined machine: each directory an
+// agent keeps on its state disk is one of the disk's.
+func (h workerHosts) StateDirs() bool { return h.s.joined }
+
 // Serve serves the home and the sockets files and ports name to the
 // sandbox of generation of run. The streams are given the sum of spec,
 // the spec that create sent and files and ports were read with, and never
@@ -238,8 +242,9 @@ func takes(r *domain.Run) error {
 // answers the worker that holds its sandbox, or store.WorkersNone while
 // none does. One that never had a sandbox and is on no machine becomes a
 // session on workers here, or is refused: with sessions on workers
-// configured this server makes no new sandbox itself. Every other
-// session's row is left as it is.
+// configured this server makes no new sandbox itself, unless they are its
+// joined machines: a session whose launch gave it to none stays here.
+// Every other session's row is left as it is.
 func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, error) {
 	p, err := s.db.WorkerPlacement(ctx, run.ID)
 	switch {
@@ -252,6 +257,14 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 	case run.Spare || run.Machine != "" || run.VMGeneration != 0:
 		return "", nil
 	}
+	if s.joined {
+		// A session of this server keeps generation 0 for ever, so only the
+		// choice stored at its launch tells a new one from an old one.
+		machine, readErr := s.db.PlacedMachine(ctx, run.ID)
+		if readErr != nil || machine == "" {
+			return "", readErr
+		}
+	}
 	if err = takes(run); err != nil {
 		return "", err
 	}
@@ -259,6 +272,19 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 		return "", fmt.Errorf("server: give session %s to the workers: %w", run.ID, err)
 	}
 	return store.WorkersNone, nil
+}
+
+// BackToServer is scheduler.MachineReturns: run, which a launch gave to a
+// joined machine that made nothing for it, is this server's own from here.
+func (s *workerSessions) BackToServer(ctx context.Context, run domain.RunID) error {
+	p, err := s.db.WorkerPlacement(ctx, run)
+	if err != nil {
+		return err
+	}
+	if err = s.lifecycle.GiveBack(ctx, run); err != nil {
+		return err
+	}
+	return s.packs.forget(string(run), p.Generation)
 }
 
 // Placed is the worker that holds run's sandbox now and that sandbox's
@@ -369,6 +395,7 @@ func (s *workerSessions) hosts() vm.Hosts {
 			Life: s.lifecycle, Class: s.class,
 			EndBy: func(now time.Time) time.Time { return now.Add(s.lifetime) },
 			Dial:  s.dial,
+			Ends:  s.joined,
 		},
 		s: s,
 	}

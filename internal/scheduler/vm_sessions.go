@@ -166,6 +166,10 @@ func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunI
 // sweeps leave its row, sidecar and checkout as they are.
 func elsewhere(r *domain.Run) bool { return r.Machine != "" }
 
+// heldElsewhere reports whether another machine holds a VM of r. One that
+// was released from its machine is elsewhere and held nowhere.
+func heldElsewhere(r *domain.Run) bool { return elsewhere(r) && r.Machine != store.WorkersNone }
+
 // WorkerSessions is the sessions whose sandboxes workers make, and never
 // this server.
 type WorkerSessions interface {

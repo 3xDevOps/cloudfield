@@ -950,6 +950,11 @@ func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, fro
 		if off.Covers(run.Harness, account.Member) {
 			return false, nil
 		}
+		if machineErr := s.machineAccount(ctx, run, account.Member); errors.Is(machineErr, permissions.ErrDenied) {
+			return false, nil
+		} else if machineErr != nil {
+			return false, machineErr
+		}
 		if account.Login.Added() {
 			// As at launch: a variable would pay instead of the login.
 			if paidBy, payerErr := payer(); payerErr != nil || paidBy != "" {

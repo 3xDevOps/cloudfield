@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -169,6 +170,8 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 			}
 			return runtime.ID(idPrefix + name), nil
 		}
+		// What a create that made nothing left known of another machine.
+		r.remote.forget(name)
 	}
 	if err := r.vms.cfg.HostCheck(); err != nil {
 		return "", err
@@ -262,6 +265,9 @@ func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
 		return r.remote.boot(ctx, v)
 	}
+	if v, ok := r.onHostBrowser(id); ok {
+		return r.remote.startBrowser(ctx, v)
+	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.startBrowser(ctx, key)
 	}
@@ -274,6 +280,9 @@ func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {
 func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
 		return r.remote.call(ctx, v, "pause")
+	}
+	if v, ok := r.onHostBrowser(id); ok {
+		return r.remote.pauseBrowser(ctx, v, true)
 	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.pauseBrowser(ctx, key, true)
@@ -290,6 +299,9 @@ func (r *Runtime) Pause(ctx context.Context, id runtime.ID) error {
 func (r *Runtime) Resume(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
 		return r.remote.call(ctx, v, "resume")
+	}
+	if v, ok := r.onHostBrowser(id); ok {
+		return r.remote.pauseBrowser(ctx, v, false)
 	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.pauseBrowser(ctx, key, false)
@@ -334,6 +346,9 @@ func (r *Runtime) Destroy(ctx context.Context, id runtime.ID) error {
 	}
 	if _, ok := r.stopped.Load(id); ok {
 		return nil
+	}
+	if v, ok := r.onHostBrowser(id); ok {
+		return r.remote.stopBrowser(ctx, v)
 	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.destroyBrowser(ctx, key)
@@ -459,6 +474,9 @@ func (r *Runtime) FindByCreationKey(ctx context.Context, key string) (runtime.ID
 	if name, _, ok := kindVM(key); ok {
 		return r.vms.find(name)
 	}
+	if id, ok := r.remote.findBrowser(key); ok {
+		return id, nil
+	}
 	if id, err := r.vms.findBrowser(key); !errors.Is(err, runtime.ErrNotFound) {
 		return id, err
 	}
@@ -518,7 +536,8 @@ func (r *Runtime) InitPID(ctx context.Context, id runtime.ID) (int, error) {
 
 func (r *Runtime) MemoryEvents(ctx context.Context, id runtime.ID) (runtime.MemoryEvents, bool, error) {
 	if v, ok := r.onHost(id); ok {
-		return runtime.MemoryEvents{}, true, v.notHere("read the memory events of")
+		// Its machine counts them: there is no counter here to read.
+		return runtime.MemoryEvents{}, true, fmt.Errorf("%w: %w", v.notHere("read the memory events of"), fs.ErrNotExist)
 	}
 	key, ok := vmKey(id)
 	if !ok {
@@ -587,7 +606,14 @@ func (r *Runtime) ExecAttached(ctx context.Context, id runtime.ID, spec runtime.
 
 func (r *Runtime) CreateBrowser(ctx context.Context, spec runtime.BrowserSpec) (runtime.ID, error) {
 	if v, ok := r.onHost(spec.RunContainer); ok {
-		return "", v.notHere("start a browser beside")
+		base, err := r.vms.cfg.Images.LookupBase(r.vms.cfg.BrowserImage)
+		if errors.Is(err, runtime.ErrNotFound) {
+			r.vms.warmBrowser()
+		}
+		if err != nil {
+			return "", fmt.Errorf("vm runtime: the browser's image, which this server builds first: %w", err)
+		}
+		return r.remote.createBrowser(ctx, v, spec, base.Config.Env)
 	}
 	if key, ok := vmKey(spec.RunContainer); ok {
 		return r.vms.createBrowser(ctx, key, spec)
@@ -596,6 +622,9 @@ func (r *Runtime) CreateBrowser(ctx context.Context, spec runtime.BrowserSpec) (
 }
 
 func (r *Runtime) InspectBrowser(ctx context.Context, id runtime.ID) (runtime.BrowserInfo, error) {
+	if v, ok := r.onHostBrowser(id); ok {
+		return r.remote.inspectBrowser(ctx, v)
+	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.inspectBrowser(ctx, key)
 	}

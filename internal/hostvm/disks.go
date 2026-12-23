@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -88,13 +89,23 @@ func (t *Teams) BindDisks(d Disks) {
 	t.disks = d
 }
 
+// BindStateDirs has the machine take a VM that sees directories of its state
+// disk at paths of its home (HostSpec.state_dirs). A machine joined to one
+// team's own server calls it, before the machine takes a call; every other
+// refuses such a VM.
+func (t *Teams) BindStateDirs() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stateDirs = true
+}
+
 // Takes is Takes for this machine: where disks are bound it also takes a
 // VM with one checkout and a state disk, of which it checks the shape and
 // leaves the binding to the create. Such a VM may have a home and sockets
 // where streams are bound too.
 func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	t.mu.Lock()
-	bound, streams := t.disks != nil, t.streams != nil
+	bound, streams, dirs := t.disks != nil, t.streams != nil, t.stateDirs
 	t.mu.Unlock()
 	if !bound || !onDisks(h) {
 		return Takes(run, generation, h)
@@ -105,7 +116,7 @@ func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	if _, _, err := streamMounts("/", h); err != nil {
 		return err
 	}
-	return Takes(run, generation, withoutDisks(h, streams))
+	return Takes(run, generation, withoutDisks(h, streams, dirs))
 }
 
 // Streams carries, on this machine, the connections a session VM makes to
@@ -303,15 +314,77 @@ func diskShape(h *hostpb.HostSpec) error {
 	case h.GetUser() != fmt.Sprintf("%d:%d", c.GetUid(), c.GetGid()):
 		return errors.New("the checkout is not owned by the VM's user")
 	}
+	return stateDirShape(h)
+}
+
+// The most directories of a state disk a VM sees at paths of its home, and
+// the most files copied into one.
+const (
+	maxStateDirs  = 16
+	maxStateSeeds = 64
+)
+
+// stateDirShape refuses directories of the state disk that are not each a
+// plain number, once, at a path of its own inside a part of the home.
+func stateDirShape(h *hostpb.HostSpec) error {
+	dirs, parts := h.GetStateDirs(), h.GetHome()
+	if len(dirs) > maxStateDirs {
+		return fmt.Errorf("a state disk with more than %d directories", maxStateDirs)
+	}
+	names, after := map[string]bool{}, 0
+	for i, d := range dirs {
+		n, err := strconv.ParseUint(d.GetName(), 10, 16)
+		inHome := slices.ContainsFunc(parts, func(p *hostpb.HomeShare) bool {
+			return d.GetTarget() != p.GetTarget() && under(d.GetTarget(), p.GetTarget())
+		})
+		switch {
+		case err != nil || strconv.FormatUint(n, 10) != d.GetName() || names[d.GetName()]:
+			return errors.New("a directory of the state disk is not named by a number of its own")
+		case !guestPath(d.GetTarget()) || !inHome:
+			return errors.New("a directory of the state disk is not at a path inside the home")
+		case int(d.GetAfter()) < after || int(d.GetAfter()) > len(parts):
+			return errors.New("the directories of the state disk are not in the order of the home's parts")
+		case len(d.GetSeed()) > maxStateSeeds:
+			return fmt.Errorf("a directory of the state disk with more than %d files of the home", maxStateSeeds)
+		}
+		for _, other := range dirs[:i] {
+			if under(d.GetTarget(), other.GetTarget()) || under(other.GetTarget(), d.GetTarget()) {
+				return errors.New("two directories of the state disk are not at paths apart")
+			}
+		}
+		for _, f := range d.GetSeed() {
+			if !filepath.IsLocal(f) || path.Clean(f) != f || f == "." {
+				return errors.New("a file copied onto the state disk is not a relative path")
+			}
+		}
+		names[d.GetName()], after = true, int(d.GetAfter())
+	}
 	return nil
+}
+
+// withStateDirs is streams, the sockets and then the parts of h's home,
+// with each directory of the state disk after the parts it follows.
+func (b Bound) withStateDirs(h *hostpb.HostSpec) []runtime.Mount {
+	mounts, sockets := slices.Clone(b.streams), len(h.GetSockets())
+	for _, d := range slices.Backward(h.GetStateDirs()) {
+		dir := []runtime.Mount{{HostPath: b.State, Subpath: path.Join(stateSubpath, d.GetName()), ContainerPath: d.GetTarget(), Kind: runtime.MountState}}
+		for _, f := range d.GetSeed() {
+			dir = append(dir, runtime.Mount{HostPath: b.State, ContainerPath: path.Join(d.GetTarget(), f), Kind: runtime.MountSeed})
+		}
+		mounts = slices.Insert(mounts, sockets+int(d.GetAfter()), dir...)
+	}
+	return mounts
 }
 
 // withoutDisks is h with no checkout, no state disk and no cache, as the
 // checks of every other VM read it, and with no home and no sockets where streams
 // carry them: a machine that binds none still refuses both.
-func withoutDisks(h *hostpb.HostSpec, streams bool) *hostpb.HostSpec {
+func withoutDisks(h *hostpb.HostSpec, streams, dirs bool) *hostpb.HostSpec {
 	h = proto.CloneOf(h)
 	h.Checkouts, h.StateDisk, h.Cache = nil, false, false
+	if dirs {
+		h.StateDirs = nil
+	}
 	if streams {
 		h.Home, h.Sockets = nil, nil
 	}
@@ -328,7 +401,7 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 	if err := diskShape(h); err != nil {
 		return runtime.Spec{}, err
 	}
-	spec, err := asked(run, generation, withoutDisks(h, s.unlisten != nil))
+	spec, err := asked(run, generation, withoutDisks(h, s.unlisten != nil, s.stateDirs))
 	if err != nil {
 		return runtime.Spec{}, err
 	}
@@ -348,7 +421,7 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: b.cache, ContainerPath: runtime.SessionCache, Kind: runtime.MountCache})
 		spec.CacheUnpublished = true
 	}
-	spec.Mounts = append(spec.Mounts, b.streams...)
+	spec.Mounts = append(spec.Mounts, b.withStateDirs(h)...)
 	return spec, spec.Validate()
 }
 
