@@ -42,7 +42,8 @@ type Card struct {
 }
 
 // Cards is what the assistant knows about a member's approval cards.
-// CardState is a card's state and its summary as a push may show it.
+// CardState is a card's state and its summary as a push may show it, both
+// empty for a card the member does not have.
 type Cards interface {
 	PendingCards(ctx context.Context, member domain.MemberID) ([]Card, error)
 	CardState(ctx context.Context, member domain.MemberID, id string) (state, summary string, err error)
@@ -267,7 +268,11 @@ func (s *Service) withdrawWaiting(ctx context.Context, member domain.MemberID, i
 		if err != nil {
 			return err
 		}
-		m = Message{Title: cardDecidedTitle, Body: cmp.Or(outcomes[state], "Withdrawn") + ": " + cmp.Or(shown.Body, summary), URL: cardLink(id), Topic: cardTopic(id), Clear: true}
+		body := cmp.Or(outcomes[state], "Withdrawn")
+		if summary = cmp.Or(shown.Body, summary); summary != "" {
+			body += ": " + summary
+		}
+		m = Message{Title: cardDecidedTitle, Body: body, URL: cardLink(id), Topic: cardTopic(id), Clear: true}
 	}
 	results, err := s.Deliver(ctx, member, m)
 	if failed(results, err) {

@@ -67,7 +67,7 @@ globalThis.fetch = async (url, init) => {
   if (url.endsWith('/server.info')) return { ok: true, json: async () => ({ member: { id: 'me' } }) }
   if (url.endsWith('/assistant.status')) return { ok: true, json: async () => ({ confirmations: cards, use_assistant: useAssistant }) }
   if (url.endsWith('/attention.list')) return { ok: true, json: async () => ({ items: [], mentions }) }
-  if (url.endsWith('/member.list')) return { ok: true, json: async () => ({ members: [{ id: 'me', display_name: 'Me' }, { id: 'ada', display_name: 'Ada' }] }) }
+  if (url.endsWith('/member.list')) return { ok: true, json: async () => ({ members: [{ id: 'me', display_name: 'Me' }, { id: 'ada', display_name: '\u202eAda' }] }) }
   if (url.endsWith('/assistant.confirm')) {
     const params = JSON.parse(init.body)
     decided.push(params)

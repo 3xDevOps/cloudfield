@@ -17,6 +17,8 @@ import (
 type fakeCards struct {
 	mu      sync.Mutex
 	pending map[domain.MemberID][]Card
+	// owners is whose each card is, which a merge does not change.
+	owners map[string]domain.MemberID
 }
 
 func (f *fakeCards) PendingCards(_ context.Context, member domain.MemberID) ([]Card, error) {
@@ -25,7 +27,12 @@ func (f *fakeCards) PendingCards(_ context.Context, member domain.MemberID) ([]C
 	return f.pending[member], nil
 }
 
-func (f *fakeCards) CardState(_ context.Context, _ domain.MemberID, id string) (string, string, error) {
+func (f *fakeCards) CardState(_ context.Context, member domain.MemberID, id string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if owner, ok := f.owners[id]; ok && owner != member {
+		return "", "", nil
+	}
 	return protocol.AssistantCardDeclined, "card " + id, nil
 }
 
@@ -33,6 +40,9 @@ func (f *fakeCards) set(member domain.MemberID, cards ...Card) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pending[member] = cards
+	for _, c := range cards {
+		f.owners[c.ID] = member
+	}
 }
 
 func (h *harness) cardsChanged(member *domain.Member) {
@@ -44,7 +54,7 @@ func (h *harness) cardsChanged(member *domain.Member) {
 
 func newCardHarness(t *testing.T) (*harness, *fakeCards) {
 	t.Helper()
-	cards := &fakeCards{pending: map[domain.MemberID][]Card{}}
+	cards := &fakeCards{pending: map[domain.MemberID][]Card{}, owners: map[string]domain.MemberID{}}
 	h := newHarness(t)
 	_ = h.svc.Close()
 	h.cards = cards
@@ -142,6 +152,29 @@ func TestARestartWithdrawsTheCardsDecidedWhileItWasDown(t *testing.T) {
 			t.Fatalf("pushed cards = %v, want none left", pushed)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A merge leaves the absorbed member's waiting card behind, so its push, now
+// on the survivor's devices, is withdrawn once and forgotten.
+func TestAMergeWithdrawsTheCardOfTheAbsorbedMember(t *testing.T) {
+	t.Parallel()
+	h, cards := newCardHarness(t)
+	dee := h.keyMember("Dee")
+	phone := h.subscribe(dee)
+	cards.set(dee.ID, Card{ID: "c1", Summary: "Stop run-8x2", CreatedAt: h.clock.now()})
+	h.cardsChanged(dee)
+	phone.expect(t, notification{Title: cardTitle, Body: "Stop run-8x2", Card: "c1"})
+	h.recorded(dee.ID, map[string]bool{"c1": true})
+
+	h.mergeInto(h.ada, dee)
+	h.svc.waitingChanged(h.ctx, h.ada.ID)
+	phone.expect(t, notification{Title: cardDecidedTitle, Body: "Withdrawn", Clear: true})
+	h.recorded(h.ada.ID, nil)
+	h.svc.waitingPushes.mu.Lock()
+	defer h.svc.waitingPushes.mu.Unlock()
+	if h.svc.waitingPushes.held[h.ada.ID] {
+		t.Error("the survivor's cards are read again on a timer, want nothing left to try")
 	}
 }
 

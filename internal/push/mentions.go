@@ -34,7 +34,7 @@ func (s *Service) mentions(ctx context.Context, member domain.MemberID) ([]waiti
 		body := clip(clip(plain(RunTitle(m.Run)), digestTitleRunes)+": "+plain(m.Message.Body), maxBodyRunes)
 		out[i] = waitingItem{
 			id: topic, since: m.Message.CreatedAt, source: mentionSource, kind: KindNeed, line: body,
-			push: Message{Title: m.Message.ActorDisplayName + " mentioned you", Body: body, URL: mentionLink(m.Message), Topic: topic, Urgent: true},
+			push: Message{Title: plain(m.Message.ActorDisplayName) + " mentioned you", Body: body, URL: mentionLink(m.Message), Topic: topic, Urgent: true},
 		}
 	}
 	return out, nil

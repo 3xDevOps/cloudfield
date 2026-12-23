@@ -90,6 +90,10 @@ func TestAMentionIsPushedAtOnceAndWithdrawnOnceSeen(t *testing.T) {
 	t.Parallel()
 	h := newMentionHarness(t)
 	h.level(h.ada, protocol.NotifyBlockers)
+	h.bob.DisplayName = "\u202eBob"
+	if err := h.db.UpdateMember(h.ctx, h.bob); err != nil {
+		t.Fatal(err)
+	}
 	phone, bobs, cys := h.subscribe(h.ada), h.subscribe(h.bob), h.subscribe(h.cy)
 
 	note := h.note("is this\nthe right table?", h.ada, h.ada)

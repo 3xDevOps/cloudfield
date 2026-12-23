@@ -407,7 +407,7 @@ async function syncMentions() {
     }
     const sender = members.find((m) => m.id === mention.from)?.display_name || 'A teammate'
     const notification = new Notification({
-      title: clip(`${sender} mentioned you`, 120),
+      title: clip(`${plain(sender)} mentioned you`, 120),
       body: clip(`${clip(plain(mention.title), 40)}: ${plain(mention.body)}`, 240),
     })
     const entry = { mention, notification }
