@@ -384,11 +384,19 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 	return r.Docker.Exec(ctx, id, argv, workDir)
 }
 
-func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
-	if v, ok := r.onHost(id); ok {
-		// A Background turn tells its supervisor whether it succeeded.
+// WorkerSignal binds a Background turn's completion to its current VM.
+// A retry must never signal a replacement with the same runtime ID.
+func (r *Runtime) WorkerSignal(id runtime.ID, sig syscall.Signal) func(context.Context) error {
+	v, ok := r.onHost(id)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context) error {
 		if sig != syscall.SIGUSR1 && sig != syscall.SIGUSR2 {
 			return v.notHere("signal")
+		}
+		if current, _ := r.remote.on(v.run); current != v {
+			return v.gone()
 		}
 		if _, err := r.remote.running(ctx, v, "signal"); err != nil {
 			return err
@@ -401,6 +409,12 @@ func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal)
 			return fmt.Errorf("vm runtime: signal the main process of VM %s on machine %s: %w", v.run, v.host, err)
 		}
 		return nil
+	}
+}
+
+func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
+	if send := r.WorkerSignal(id, sig); send != nil {
+		return send(ctx)
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.signal(ctx, key, sig)

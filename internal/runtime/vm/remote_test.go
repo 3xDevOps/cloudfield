@@ -402,6 +402,17 @@ func TestBackgroundCompletionSignalsTheMainProcessOnItsWorker(t *testing.T) {
 	}
 }
 
+func TestBackgroundSignalCannotFollowAReplacement(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	send := r.WorkerSignal(id, syscall.SIGUSR1)
+	hosts.move("machine-2", 4)
+	if err := send(t.Context()); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("signal after replacement = %v, want the original VM gone", err)
+	}
+}
+
 func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
