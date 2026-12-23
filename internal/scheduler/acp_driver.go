@@ -871,7 +871,8 @@ const (
 	// openContinue restores the session in a container that replaced the
 	// run's, on another account; the move sends it the continuation it owes.
 	openContinue
-	// openWake takes up the session in a container a sleep stopped or saved.
+	// openWake takes up the session in a container a sleep stopped or saved,
+	// or opens the first one of a run that records none.
 	openWake
 	// openSent is openWake after a restart that found a move's continuation
 	// being sent, which the agent may be working on: a Background run's task
@@ -1107,11 +1108,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		// with the messages an unwind removed.
 		task = ""
 	}
-	// A restart during a launch's open, or a move after one that failed,
-	// leaves no session to restore: the run's first one is still owed, with
-	// its mode, model, effort and task, whatever a keeper of the unfinished
-	// open holds.
-	fresh := how == openNew || (how == openRestore || how == openContinue) && sessionID == "" && !replaced
+	// A restart or the death of the VM during a launch's open, or a move
+	// after one that failed, leaves no session to restore: the run's first
+	// one is still owed, with its mode, model, effort and task, whatever a
+	// keeper of the unfinished open holds.
+	fresh := how == openNew || (how == openRestore || how == openContinue || how == openWake) && sessionID == "" && !replaced
 	mode := profile.ACPMode
 	if fresh {
 		sessionID = ""
