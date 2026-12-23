@@ -272,7 +272,7 @@ func TestBranchOthersHoldKeepsItsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = e.sched.NameBranch(ctx, reviewed.ID, "other", domain.BranchByAgent)
-	refusedName(t, err, reviewed.Branch, "a pull request was opened from it", keepNameAndTiming)
+	refusedName(t, err, reviewed.Branch, "a pull request was recorded for this session", keepNameAndTiming)
 
 	parent := e.launchNamed(t, "start a subsession", domain.LaunchOptions{})
 	if err = e.sched.FinalizeBranch(ctx, parent.ID); err != nil {

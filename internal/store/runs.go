@@ -763,7 +763,7 @@ func (d *DB) BranchFinal(ctx context.Context, id domain.RunID) (string, error) {
 	case source == string(domain.BranchLaunch):
 		return "it was named at launch", nil
 	case pulls:
-		return "a pull request was opened from it", nil
+		return "a pull request was recorded for this session", nil
 	case children:
 		return "a subsession was started from it", nil
 	case source != "":
