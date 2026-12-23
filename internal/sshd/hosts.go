@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -224,6 +226,9 @@ func (s *Server) hostSet(ctx context.Context, member domain.MemberID, raw json.R
 		change.Mode = &mode
 	}
 	if _, err := s.cfg.Store.UpdateHost(ctx, domain.HostID(p.HostID), change, member, time.Now()); err != nil {
+		if errors.Is(err, store.ErrHostName) || errors.Is(err, store.ErrHostNameTaken) {
+			return nil, invalidParams("host.set: " + err.Error())
+		}
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)

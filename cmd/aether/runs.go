@@ -116,6 +116,7 @@ type runView struct {
 	// PublishRefusals are the branches of the ended session Cloudfield has
 	// not published, as run.get gives them.
 	PublishRefusals  []protocol.PublishRefusal `json:"publish_refusals,omitempty"`
+	Machine          *protocol.RunMachine      `json:"machine,omitempty"`
 	Sandbox          *protocol.RunSandbox      `json:"sandbox,omitempty"`
 	LastInterruption *protocol.Interruption    `json:"last_interruption,omitempty"`
 	ConsoleCommand   string                    `json:"console_command,omitempty"`
@@ -147,7 +148,7 @@ func viewOf(r protocol.Run, workspace string, items []protocol.AttentionItem, re
 		UnackedMessages: r.UnackedMessages, OldestUnackedAt: r.OldestUnackedAt,
 		WaitConditions: r.WaitConditions, ControllerMemberID: r.ControllerMemberID,
 		AccountLogin: r.AccountLogin, AccountLoginName: r.AccountLoginName, AccountLoginPerUse: r.AccountLoginPerUse,
-		PublishRefusals: r.PublishRefusals, Sandbox: r.Sandbox, LastInterruption: r.LastInterruption,
+		PublishRefusals: r.PublishRefusals, Machine: r.Machine, Sandbox: r.Sandbox, LastInterruption: r.LastInterruption,
 	}
 	if r.LastInterruption != nil && r.LastInterruption.ConsoleUntil != "" {
 		v.ConsoleCommand = fmt.Sprintf(named("cloudfield logs %s --console"), shellquote.Quote(printable(r.ID)))
@@ -361,6 +362,15 @@ func printRunView(w io.Writer, v runView, controller string) error {
 	default:
 		_, _ = fmt.Fprintf(tw, "conversation\tnot restored: %s\n", printable(v.ConversationError))
 	}
+	if m := v.Machine; m != nil {
+		_, _ = fmt.Fprintf(tw, "machine\t%s\n", machineWords(*m))
+		if m.SavedAt != nil {
+			_, _ = fmt.Fprintf(tw, "last saved\t%s\n", m.SavedAt.Local().Format("2006-01-02 15:04"))
+		}
+		if m.SaveError != "" {
+			_, _ = fmt.Fprintf(tw, "save failed\t%s\n", printable(m.SaveError))
+		}
+	}
 	_, _ = fmt.Fprintf(tw, "workspace\t%s (%s)\n", v.Workspace, v.WorkspaceID)
 	_, _ = fmt.Fprintf(tw, "branch\t%s\n", printable(cmp.Or(v.WorkingBranch, v.Branch)))
 	if v.WorkingBranch != "" && v.WorkingBranch != v.Branch {
@@ -453,6 +463,24 @@ func diskWords(s *protocol.RunSandbox) string {
 // sandboxCell is r's sandbox state, with its size once measured. An older
 // server sends no sandbox, only whether the session sleeps.
 func sandboxCell(r protocol.Run) string {
+	if r.Machine == nil {
+		return sandboxState(r)
+	}
+	return strings.TrimSpace(sandboxState(r) + " on " + machineWords(*r.Machine))
+}
+
+// machineWords names a session's machine, and says when it does not answer.
+func machineWords(m protocol.RunMachine) string {
+	switch m.State {
+	case protocol.RunMachineUnreachable:
+		return printable(m.Name) + " (unreachable)"
+	case protocol.RunMachineLost:
+		return printable(m.Name) + " (gone)"
+	}
+	return printable(m.Name)
+}
+
+func sandboxState(r protocol.Run) string {
 	switch {
 	case r.Sandbox != nil && r.Sandbox.Disk != nil:
 		return r.Sandbox.State + " " + protocol.DiskSize(r.Sandbox.Disk.Bytes)

@@ -43,6 +43,7 @@ func init() {
 			"cloudfield session \"fix the login redirect\" --agent claude --branch fix/login-redirect\n" +
 			"cloudfield session \"backport the fix\" --agent claude --from release --branch fix/backport\n" +
 			"cloudfield session \"finish the migration\" --agent codex --continue-branch migration\n" +
+			"cloudfield session \"build the kernel\" --agent claude --machine big-1\n" +
 			"cloudfield session \"address review comments\" --agent codex --pr 42\n" +
 			"cloudfield session conversation run-d6ay38tj8j retry\n" +
 			"cloudfield session lift run-d6ay38tj8j",
@@ -88,6 +89,7 @@ func runRun(args []string) error {
 	cont := fs.String("continue-branch", "", "work on this existing branch instead of creating a new one; does not push")
 	fromWorkspace := fs.Bool("from-workspace", false, "read --from or --continue-branch from the workspace instead of its mirror source")
 	pr := fs.String("pr", "", "work on the head branch of this GitHub pull request `number`; does not push")
+	machine := fs.String("machine", "", "run on this machine, by its name in cloudfield machine list, or on the main server with server (default: the one with the most room)")
 	var repos stringList
 	fs.Var(&repos, "repo", "also check out this workspace ID or name at /repos/<name> with its own session branch (repeatable)")
 	params := kvFlag{}
@@ -125,7 +127,7 @@ func runRun(args []string) error {
 	if i := slices.IndexFunc(rest, func(arg string) bool {
 		name, _, _ := strings.Cut(arg, "=")
 		switch name {
-		case "--login", "-login", "--from", "-from", "--branch", "-branch", "--continue-branch", "-continue-branch", "--from-workspace", "-from-workspace", "--pr", "-pr":
+		case "--login", "-login", "--from", "-from", "--branch", "-branch", "--continue-branch", "-continue-branch", "--from-workspace", "-from-workspace", "--pr", "-pr", "--machine", "-machine":
 			return true
 		}
 		return false
@@ -146,8 +148,8 @@ func runRun(args []string) error {
 		if branchStart {
 			return errors.New("--template launches a saved definition: drop --from, --continue-branch, --from-workspace and --pr")
 		}
-		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" || *branch != "" {
-			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, --branch, and --idempotency-key")
+		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" || *branch != "" || *machine != "" {
+			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, --branch, --machine, and --idempotency-key")
 		}
 		return launchTemplate(*workspace, *template, params)
 	}
@@ -187,7 +189,7 @@ func runRun(args []string) error {
 		return fmt.Errorf("invalid --children %q: want on or off", *children)
 	}
 	if *agent == "" || fs.NArg() > 1 || (task == "" && *mode == "headless") {
-		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [[--from <branch>] [--branch <name>] | --continue-branch <branch> | --pr <number>] [--from-workspace] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
+		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [[--from <branch>] [--branch <name>] | --continue-branch <branch> | --pr <number>] [--from-workspace] [--machine <name>|server] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
 	}
 	fromStdin := task == "-"
 	task, err = stdinText(task, "task", stdin)
@@ -206,7 +208,7 @@ func runRun(args []string) error {
 		// Only an option that needs a feature needs the answer: a plain
 		// launch goes ahead, without waiting, when it cannot be read.
 		var info protocol.ServerInfoResult
-		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil && (branchStart || len(repos) > 0 || *permission != "" || *prompts != "" || *login != "") {
+		if err := c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil && (branchStart || len(repos) > 0 || *permission != "" || *prompts != "" || *login != "" || *machine != "") {
 			return err
 		}
 		if branchStart && !slices.Contains(info.Features, protocol.FeatureBranchStart) {
@@ -243,6 +245,11 @@ func runRun(args []string) error {
 				return err
 			}
 			params.Login = id
+		}
+		if *machine != "" {
+			if params.MachineID, err = launchMachine(c, info, *machine); err != nil {
+				return err
+			}
 		}
 		params.Children = *children
 		params.Permission = *permission
@@ -529,6 +536,9 @@ func launchCommand(params protocol.RunLaunchParams, fromStdin bool) string {
 	}
 	if params.Children != "" {
 		args = append(args, "--children", params.Children)
+	}
+	if params.MachineID != "" {
+		args = append(args, "--machine", shellquote.Quote(params.MachineID))
 	}
 	if params.LinearIssueURL != "" {
 		args = append(args, "--linear-issue", shellquote.Quote(params.LinearIssueURL))
