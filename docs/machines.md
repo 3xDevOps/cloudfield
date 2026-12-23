@@ -136,9 +136,14 @@ cfd machine remove big-1
 
 Or press **Remove…** in **Settings > Machines**. The main server saves each
 session on the machine, then stops trusting the machine. Its sessions stop, and
-each offers [Start again on the main server](#start-a-session-again-on-the-main-server). If a session cannot
-be saved, the removal stops and names it. You can then remove the machine
-anyway, which gives that work up.
+each goes to its owner's Needs you, to
+[start again on the main server](#start-a-session-again-on-the-main-server). If
+a session cannot be saved, the removal stops and names it. You can then remove
+the machine anyway, which gives that work up.
+
+If a joined machine is a virtual machine that its host has paused and you
+remove it meanwhile, its sessions can run there for up to about a minute after
+the host resumes it. A machine that suspends itself is not affected.
 
 Nothing on the machine is erased. Its old sessions stay stopped there. To use
 the machine again, run `sudo cfd-server host status` on it: it prints the
