@@ -119,16 +119,14 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 			return findErr
 		}
 		copying, cancel := context.WithTimeout(ctx, acpConnectTimeout)
-		next.Conversation, err = s.copyConversation(copying, run, profile, sess.SessionID(), at)
+		made, copyErr := s.copyConversation(copying, r, profile, sess.SessionID(), at)
 		cancel()
-		if err != nil {
-			return fmt.Errorf("copy the conversation: %w", err)
+		if copyErr != nil {
+			return fmt.Errorf("copy the conversation: %w", copyErr)
 		}
-		next.From, next.Messages = at.From, at.Messages
-		if next.Conversation != "" {
-			// These agents copy what the kept messages cost, too.
-			charged = &at.Cost
-		}
+		next.From, next.Messages, next.Conversation = at.From, at.Messages, made.ID
+		// Some of these agents count on from what the kept messages cost.
+		charged = &made.Cost
 	} else {
 		points, pointsErr := acphost.UnwindPoints(sess.Log(), seq)
 		if pointsErr != nil {

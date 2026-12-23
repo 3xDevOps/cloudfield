@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/textproto"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -39,67 +41,128 @@ func sentTexts(messages []sentMessage) []string {
 	return texts
 }
 
+// conversationCopy is what the agent's CLI made of a conversation up to a
+// message.
+type conversationCopy struct {
+	ID       string
+	Messages []sentMessage
+	// Cost is the running cost the agent counts on from in the copy.
+	Cost float64
+	// File is where the agent keeps the copy, set when Cost is to be read
+	// from it.
+	File string `json:"-"`
+	// Stray is a conversation the agent's CLI left beside the copy.
+	Stray string `json:"-"`
+	// Empty is a copy the agent could not open, as nothing before the
+	// message is left in its conversation.
+	Empty bool
+}
+
 // copier speaks to the program an agent's CopyArgs start for a conversation.
 type copier interface {
 	// messages are those people sent in it, oldest first.
 	messages() ([]sentMessage, error)
-	// copyBefore copies it up to message id, and returns the copy's id and
-	// what the agent lists as sent in that.
-	copyBefore(id string) (string, []sentMessage, error)
+	// copyBefore copies it up to message id.
+	copyBefore(id string) (conversationCopy, error)
 }
 
 // copyConversation copies the agent's conversation up to the message at with
-// its CLI in run's sandbox, and checks that the copy ends there. The copy of
-// what is before the first message is no conversation: "".
-func (s *Scheduler) copyConversation(ctx context.Context, run domain.RunID, profile harness.Profile, conversation string, at acphost.Sent) (string, error) {
+// its CLI in r's sandbox, and checks that the copy ends there. The copy of
+// what is before the first message has no ID: a new conversation.
+func (s *Scheduler) copyConversation(ctx context.Context, r *domain.Run, profile harness.Profile, conversation string, at acphost.Sent) (made conversationCopy, err error) {
 	managed, ok := s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
-		return "", fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
+		return made, fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
 	}
-	live, err := s.ResolveLiveRun(ctx, run, true)
+	live, err := s.ResolveLiveRun(ctx, r.ID, true)
 	if err != nil {
-		return "", err
+		return made, err
 	}
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
 		Argv: profile.CopyCommand(conversation), WorkingDir: s.cfg.WorktreeMount,
 		Env: slices.Clone(enhancedExecEnv), CreationKey: "copy-" + rand.Text(),
 	})
 	if err != nil {
-		return "", fmt.Errorf("start the agent's CLI: %w", err)
+		return made, fmt.Errorf("start the agent's CLI: %w", err)
 	}
-	return talk(ctx, s, exec, errCopierExited, func(in io.Writer, out io.Reader) (string, error) {
-		return copyBefore(newCopier(profile.Name, conversation, in, out), at)
+	made, err = talk(ctx, s, exec, errCopierExited, func(in io.WriteCloser, out io.Reader) (conversationCopy, error) {
+		c := newCopier(profile.Name, conversation, in, out)
+		copied, copyErr := copyBefore(c, at)
+		if rpc, ok := c.(*rpcCopier); ok {
+			copied.Stray = rpc.stray
+		}
+		if copied.ID != "" {
+			// omp still copies the files that go with the conversation, and
+			// exits after them once its input ends.
+			_ = in.Close()
+			_, _ = io.Copy(io.Discard, out)
+		}
+		return copied, copyErr
 	})
+	if made.Stray != "" {
+		if strayErr := s.removeConversation(context.WithoutCancel(ctx), r, r.Harness, made.Stray); strayErr != nil {
+			slog.Warn("scheduler: remove the conversation the agent's CLI left", "run", r.ID, "conversation", made.Stray, "error", strayErr)
+		}
+	}
+	if err != nil || made.File == "" {
+		return made, err
+	}
+	code, head, stderr, err := s.cfg.Runtime.Exec(ctx, live.ContainerID, []string{"head", "-n", "2", made.File}, s.cfg.WorktreeMount)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("exit %d: %s", code, stderr)
+	}
+	if err == nil {
+		made.Cost, err = forkCost(head)
+	}
+	if err != nil {
+		return made, fmt.Errorf("read the cost of the copy: %w", err)
+	}
+	return made, nil
 }
 
-func copyBefore(c copier, at acphost.Sent) (string, error) {
+// forkCost is the cost omp counts on from in a copy, whose header records it:
+// with that of every subagent of the conversation, removed ones too.
+func forkCost(head string) (float64, error) {
+	for line := range strings.Lines(head) {
+		var header struct {
+			Type         string
+			ForkBaseline struct{ Own, Subagents float64 }
+		}
+		if json.Unmarshal([]byte(line), &header) == nil && header.Type == "session" {
+			return header.ForkBaseline.Own + header.ForkBaseline.Subagents, nil
+		}
+	}
+	return 0, errors.New("it has no header")
+}
+
+func copyBefore(c copier, at acphost.Sent) (conversationCopy, error) {
 	messages, err := c.messages()
 	if err != nil {
-		return "", err
+		return conversationCopy{}, err
 	}
 	texts := sentTexts(messages)
 	n, err := at.Find(texts)
 	if err != nil || n == 0 {
-		return "", err
+		return conversationCopy{}, err
 	}
-	id, kept, err := c.copyBefore(messages[n].ID)
-	if err != nil {
-		return "", err
+	made, err := c.copyBefore(messages[n].ID)
+	if err != nil || made.Empty {
+		return conversationCopy{}, err
 	}
-	if !domain.ValidAgentSessionID(id) || !slices.Equal(sentTexts(kept), texts[:n]) {
-		return "", errors.New("the agent's copy does not end at the message")
+	if !domain.ValidAgentSessionID(made.ID) || !slices.Equal(sentTexts(made.Messages), texts[:n]) {
+		return conversationCopy{}, errors.New("the agent's copy does not end at the message")
 	}
-	return id, nil
+	return made, nil
 }
 
-func newCopier(name, conversation string, in io.Writer, out io.Reader) copier {
+func newCopier(name, conversation string, in io.WriteCloser, out io.Reader) copier {
 	switch name {
 	case "copilot":
 		return &copilotCopier{in: in, out: bufio.NewReader(out), conversation: conversation}
 	case "omp", "pi":
-		c := &rpcCopier{lines: newLines(in, out), list: "get_fork_messages", fork: "fork"}
+		c := &rpcCopier{lines: newLines(in, out), conversation: conversation, list: "get_fork_messages", fork: "fork"}
 		if name == "omp" {
-			c.list, c.fork = "get_branch_messages", "branch"
+			c.list, c.fork, c.omp = "get_branch_messages", "branch", true
 		}
 		return c
 	}
@@ -107,11 +170,11 @@ func newCopier(name, conversation string, in io.Writer, out io.Reader) copier {
 }
 
 type jsonLines struct {
-	in  io.Writer
+	in  io.WriteCloser
 	out *bufio.Scanner
 }
 
-func newLines(in io.Writer, out io.Reader) jsonLines {
+func newLines(in io.WriteCloser, out io.Reader) jsonLines {
 	lines := bufio.NewScanner(out)
 	lines.Buffer(nil, copyFrameMax)
 	return jsonLines{in, lines}
@@ -128,27 +191,22 @@ func (l jsonLines) next() ([]byte, error) {
 // messages, reads the id of one and prints the copy.
 type scriptCopier struct{ jsonLines }
 
-func (c *scriptCopier) read() (id string, messages []sentMessage, err error) {
+func (c *scriptCopier) read() (frame conversationCopy, err error) {
 	line, err := c.next()
-	if err != nil {
-		return "", nil, err
+	if err == nil {
+		err = json.Unmarshal(line, &frame)
 	}
-	var frame struct {
-		ID       string
-		Messages []sentMessage
-	}
-	err = json.Unmarshal(line, &frame)
-	return frame.ID, frame.Messages, err
+	return frame, err
 }
 
 func (c *scriptCopier) messages() ([]sentMessage, error) {
-	_, messages, err := c.read()
-	return messages, err
+	frame, err := c.read()
+	return frame.Messages, err
 }
 
-func (c *scriptCopier) copyBefore(id string) (string, []sentMessage, error) {
+func (c *scriptCopier) copyBefore(id string) (conversationCopy, error) {
 	if _, err := io.WriteString(c.in, id+"\n"); err != nil {
-		return "", nil, fmt.Errorf("%w: %w", errCopierExited, err)
+		return conversationCopy{}, fmt.Errorf("%w: %w", errCopierExited, err)
 	}
 	return c.read()
 }
@@ -156,9 +214,16 @@ func (c *scriptCopier) copyBefore(id string) (string, []sentMessage, error) {
 // rpcCopier speaks pi's RPC mode, which omp shares but for the names of two
 // commands. A fork moves the CLI to the copy.
 type rpcCopier struct {
-	lines      jsonLines
-	list, fork string
+	lines        jsonLines
+	conversation string
+	list, fork   string
+	omp          bool
+	// stray is what the CLI opened in place of a conversation the agent
+	// holds: omp then goes on in a copy of the whole.
+	stray string
 }
+
+type rpcState struct{ SessionID, SessionFile string }
 
 func (c *rpcCopier) call(command, entry string, data any) error {
 	request := map[string]string{"id": command, "type": command}
@@ -189,6 +254,26 @@ func (c *rpcCopier) call(command, entry string, data any) error {
 }
 
 func (c *rpcCopier) messages() ([]sentMessage, error) {
+	// An omp that is started again must find the first command unread.
+	for ready := !c.omp; !ready; {
+		line, err := c.lines.next()
+		if err != nil {
+			return nil, err
+		}
+		var frame struct{ Type string }
+		ready = json.Unmarshal(line, &frame) == nil && frame.Type == "ready"
+	}
+	var opened rpcState
+	if err := c.call("get_state", "", &opened); err != nil {
+		return nil, err
+	}
+	if opened.SessionID != c.conversation {
+		c.stray = opened.SessionID
+	}
+	return c.sent()
+}
+
+func (c *rpcCopier) sent() ([]sentMessage, error) {
 	var data struct {
 		Messages []struct{ EntryID, Text string }
 	}
@@ -202,23 +287,30 @@ func (c *rpcCopier) messages() ([]sentMessage, error) {
 	return messages, nil
 }
 
-func (c *rpcCopier) copyBefore(id string) (string, []sentMessage, error) {
+func (c *rpcCopier) copyBefore(id string) (made conversationCopy, err error) {
 	var forked struct{ Cancelled bool }
-	var before, after struct{ SessionID string }
-	if err := c.call("get_state", "", &before); err != nil {
-		return "", nil, err
+	var after rpcState
+	if c.omp {
+		// omp counts subagents of before it started once asked for these.
+		if err = c.call("get_session_stats", "", new(any)); err != nil {
+			return made, err
+		}
 	}
-	if err := c.call(c.fork, id, &forked); err != nil {
-		return "", nil, err
+	if err = c.call(c.fork, id, &forked); err != nil {
+		return made, err
 	}
-	if err := c.call("get_state", "", &after); err != nil {
-		return "", nil, err
+	if err = c.call("get_state", "", &after); err != nil {
+		return made, err
 	}
-	if forked.Cancelled || after.SessionID == before.SessionID {
-		return "", nil, errors.New("the agent's CLI made no copy")
+	if forked.Cancelled || after.SessionID == c.conversation || after.SessionID == c.stray {
+		return made, errors.New("the agent's CLI made no copy")
 	}
-	messages, err := c.messages()
-	return after.SessionID, messages, err
+	made.ID = after.SessionID
+	if c.omp {
+		made.File = after.SessionFile
+	}
+	made.Messages, err = c.sent()
+	return made, err
 }
 
 // copilotCopier speaks the JSON-RPC of copilot --headless, whose messages
@@ -277,8 +369,8 @@ func (c *copilotCopier) sent(conversation string) ([]sentMessage, error) {
 	for {
 		var page struct {
 			Events []struct {
-				ID, Type string
-				Data     json.RawMessage
+				ID, Type, AgentID string
+				Data              json.RawMessage
 			}
 			Cursor  string
 			HasMore bool
@@ -287,7 +379,8 @@ func (c *copilotCopier) sent(conversation string) ([]sentMessage, error) {
 			return nil, err
 		}
 		for _, e := range page.Events {
-			if e.Type != "user.message" {
+			// A subagent's prompt is one too.
+			if e.Type != "user.message" || e.AgentID != "" {
 				continue
 			}
 			var data struct{ Content string }
@@ -310,11 +403,12 @@ func (c *copilotCopier) messages() ([]sentMessage, error) {
 	return c.sent(c.conversation)
 }
 
-func (c *copilotCopier) copyBefore(id string) (string, []sentMessage, error) {
+func (c *copilotCopier) copyBefore(id string) (made conversationCopy, err error) {
 	var forked struct{ SessionID string }
-	if err := c.call("sessions.fork", map[string]string{"sessionId": c.conversation, "toEventId": id}, &forked); err != nil {
-		return "", nil, err
+	if err = c.call("sessions.fork", map[string]string{"sessionId": c.conversation, "toEventId": id}, &forked); err != nil {
+		return made, err
 	}
-	messages, err := c.sent(forked.SessionID)
-	return forked.SessionID, messages, err
+	made.ID = forked.SessionID
+	made.Messages, err = c.sent(made.ID)
+	return made, err
 }

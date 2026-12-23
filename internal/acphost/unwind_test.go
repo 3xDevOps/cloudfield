@@ -274,15 +274,8 @@ func TestFindSent(t *testing.T) {
 
 // The copy goes on from what the conversation had cost at the message, and a
 // message the log cut short is found by the part it holds.
-func TestFindSentCostAndLongMessage(t *testing.T) {
+func TestFindSentLongMessage(t *testing.T) {
 	log, _ := unwindLog(t, "u:one end")
-	cost := func(usd float64) {
-		if err := log.Append(&Item{Kind: KindUsage, Usage: &Usage{Cost: &usd, Currency: "USD"}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cost(1)
-	cost(2)
 	if err := log.Append(&Item{Kind: KindTurnStart}); err != nil {
 		t.Fatal(err)
 	}
@@ -290,10 +283,9 @@ func TestFindSentCostAndLongMessage(t *testing.T) {
 	if err := log.Append(&it); err != nil {
 		t.Fatal(err)
 	}
-	cost(3)
 	sent, err := FindSent(log, it.Seq)
-	if err != nil || sent.Cost != 2 {
-		t.Fatalf("cost %v, %v, want 2", sent.Cost, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if n, err := sent.Find([]string{"one", "long text"}); err != nil || n != 1 {
 		t.Fatalf("found %d, %v, want 1", n, err)

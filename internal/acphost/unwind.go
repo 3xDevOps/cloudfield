@@ -139,8 +139,6 @@ type Sent struct {
 	// From and Messages are UnwindPoint's.
 	From     int64
 	Messages int
-	// Cost is the conversation's running cost up to From.
-	Cost float64
 
 	text    string
 	partial bool
@@ -190,7 +188,7 @@ func FindSent(log *Log, seq int64) (Sent, error) {
 	if s.text == "" {
 		return Sent{}, refuseUnwind("the message has no text to find it by; pick another one")
 	}
-	found, costed := false, false
+	found := false
 	done := func() (Sent, error) {
 		switch {
 		case !found:
@@ -228,8 +226,6 @@ func FindSent(log *Log, seq int64) (Sent, error) {
 				found = found || it.Seq == seq
 			case it.Kind == KindTurnStart && found && s.From == 0:
 				s.From = it.Seq
-			case s.From != 0 && !costed && it.Kind == KindUsage && it.Usage.Cost != nil && it.Usage.Currency == "USD":
-				s.Cost, costed = *it.Usage.Cost, true
 			}
 		}
 		before = items[0].Seq

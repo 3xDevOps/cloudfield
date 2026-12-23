@@ -179,7 +179,7 @@ func (s *Scheduler) AnswerAssistantSideQuestion(ctx context.Context, identity ru
 }
 
 func (s *Scheduler) readSideAnswer(ctx context.Context, exec runtime.ManagedExec, name string, prompt []byte, question string, history []SideExchange) (string, error) {
-	return talk(ctx, s, exec, errSideQuestionExited, func(in io.Writer, out io.Reader) (string, error) {
+	return talk(ctx, s, exec, errSideQuestionExited, func(in io.WriteCloser, out io.Reader) (string, error) {
 		switch name {
 		case "pi":
 			return askPiSideQuestion(in, out, prompt)
@@ -194,7 +194,7 @@ func (s *Scheduler) readSideAnswer(ctx context.Context, exec runtime.ManagedExec
 // talk returns what speak makes of the input and output of exec, which it
 // then stops. What exec wrote to its stderr is added to exited, speak's error
 // for an output that ended early, and to ctx's.
-func talk[T any](ctx context.Context, s *Scheduler, exec runtime.ManagedExec, exited error, speak func(in io.Writer, out io.Reader) (T, error)) (T, error) {
+func talk[T any](ctx context.Context, s *Scheduler, exec runtime.ManagedExec, exited error, speak func(in io.WriteCloser, out io.Reader) (T, error)) (T, error) {
 	defer func() {
 		if stopErr := s.acp.stopExec(exec); stopErr != nil {
 			slog.Warn("scheduler: stop the agent's second CLI", "error", stopErr)

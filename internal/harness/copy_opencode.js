@@ -34,16 +34,18 @@ const call = async (path, body) => {
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${text}`)
   return JSON.parse(text)
 }
-const messages = async (id) => {
+const read = async (id) => {
   const all = []
   if (!v2) {
+    let cost = 0
     for (const { info, parts } of await call(id + '/message')) {
+      cost += info.cost ?? 0
       const own = parts.filter((part) => !part.synthetic)
       if (info.role !== 'user' || !own.length || own.some((part) => part.type === 'compaction' && part.auto)) continue
       const text = own.some((part) => part.type === 'compaction') ? '/compact' : own.filter((part) => part.type === 'text').map((part) => part.text).join('\n')
       all.push({ id: info.id, text })
     }
-    return all
+    return { messages: all, cost }
   }
   // OpenCode 2 keeps a prompt's blocks for the agent alone as a message of
   // their own, just before the prompt's.
@@ -57,16 +59,16 @@ const messages = async (id) => {
     }
     query = cursor.next && 'cursor=' + encodeURIComponent(cursor.next)
   }
-  return all
+  return { messages: all } // a copy counts its cost from zero
 }
 
-console.log(JSON.stringify({ messages: await messages(session) }))
+console.log(JSON.stringify(await read(session)))
 let chosen
 for await (const line of console) { chosen = line.trim(); break }
 if (chosen) {
   const made = await call(session + '/fork', v2 ? { before: chosen } : { messageID: chosen })
   const { id } = made.data ?? made
-  console.log(JSON.stringify({ id, messages: await messages(id) }))
+  console.log(JSON.stringify({ id, ...await read(id) }))
 }
 server.stdin.end()
 await server.exited

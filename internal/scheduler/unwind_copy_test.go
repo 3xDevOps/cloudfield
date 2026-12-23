@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,9 +23,15 @@ import (
 type agentStore struct {
 	sent  []string
 	extra int
+	// opens is the conversation omp opens in place of one the agent holds.
+	opens string
+	empty bool
 }
 
-const copiedConversation = "0190b7a0-0000-7000-8000-000000000001"
+const (
+	copiedConversation = "0190b7a0-0000-7000-8000-000000000001"
+	strayConversation  = "0190b7a0-0000-7000-8000-000000000002"
+)
 
 func (a agentStore) list(from string) []map[string]any {
 	list := []map[string]any{}
@@ -42,20 +50,23 @@ func (a agentStore) serveScript(in io.Reader, out, _ io.Writer) {
 	_ = enc.Encode(map[string]any{"messages": a.list("")})
 	lines := bufio.NewScanner(in)
 	if lines.Scan() {
-		_ = enc.Encode(map[string]any{"id": copiedConversation, "messages": a.list(lines.Text())})
+		_ = enc.Encode(map[string]any{"id": copiedConversation, "messages": a.list(lines.Text()), "cost": 1.5, "empty": a.empty})
 	}
 }
 
 func (a agentStore) serveRPC(in io.Reader, out, _ io.Writer) {
-	id, from := "original", ""
+	id, from := a.opens, ""
 	enc, lines := json.NewEncoder(out), bufio.NewScanner(in)
+	if a.opens == strayConversation {
+		_ = enc.Encode(map[string]any{"type": "ready"})
+	}
 	for lines.Scan() {
 		var req struct{ ID, Type, EntryID string }
 		_ = json.Unmarshal(lines.Bytes(), &req)
 		var data any
 		switch req.Type {
 		case "get_state":
-			data = map[string]any{"sessionId": id}
+			data = map[string]any{"sessionId": id, "sessionFile": "/copy.jsonl"}
 		case "get_branch_messages", "get_fork_messages":
 			data = map[string]any{"messages": a.list(from)}
 		case "branch", "fork":
@@ -89,7 +100,7 @@ func (a agentStore) serveCopilot(in io.Reader, out, _ io.Writer) {
 		result := map[string]any{}
 		switch req.Method {
 		case "sessions.readPersistedEvents":
-			events := a.list(map[bool]string{true: from}[req.Params.SessionID == copiedConversation])
+			events := append([]map[string]any{{"type": "user.message", "agentId": "helper", "data": map[string]any{"content": "again"}}}, a.list(map[bool]string{true: from}[req.Params.SessionID == copiedConversation])...)
 			at, _ := strconv.Atoi(req.Params.Cursor)
 			result = map[string]any{"events": events[min(at, len(events)):min(at+1, len(events))], "cursor": strconv.Itoa(at + 1), "hasMore": at+1 < len(events)}
 		case "sessions.fork":
@@ -115,25 +126,47 @@ func copyEnv(t *testing.T, agent string, messages ...string) (*testEnv, *sideRun
 }
 
 // An agent whose ACP server copies no part of a conversation goes on in the
-// copy its CLI makes, and the undo puts the original back.
+// copy its CLI makes, at the cost the agent counts on from there, and the undo
+// puts the original back.
 func TestUnwindCopiesWithTheAgentsCLI(t *testing.T) {
 	t.Parallel()
 	store := agentStore{sent: []string{"say pong\n\nYour instructions", "again", "third", "again"}}
-	for agent, serve := range map[string]func(io.Reader, io.Writer, io.Writer){
-		"omp": store.serveRPC, "pi": store.serveRPC, "copilot": store.serveCopilot, "gemini": store.serveScript, "opencode": store.serveScript,
+	for agent, tc := range map[string]struct {
+		serve func(agentStore, io.Reader, io.Writer, io.Writer)
+		cost  float64
+	}{
+		"omp": {agentStore.serveRPC, 4}, "pi": {agentStore.serveRPC, 0}, "copilot": {agentStore.serveCopilot, 0},
+		"gemini": {agentStore.serveScript, 1.5}, "opencode": {agentStore.serveScript, 1.5},
 	} {
 		t.Run(agent, func(t *testing.T) {
 			t.Parallel()
 			e, side, run := copyEnv(t, agent, "say pong", "again", "third", "again")
-			side.mu.Lock()
-			side.serve = serve
-			side.mu.Unlock()
 			original := e.sched.acp.session(run).SessionID()
+			store := store
+			store.opens = original
+			home, err := e.cfg.Homes.Path(e.member.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stray := filepath.Join(home, ".omp/agent/sessions/w/1_"+strayConversation+".jsonl")
+			if agent == "omp" {
+				store.opens = strayConversation
+				writeHomeFile(t, home, ".omp/agent/sessions/w/1_"+strayConversation+".jsonl", "{}")
+			}
+			side.mu.Lock()
+			side.serve = func(in io.Reader, out, stderr io.Writer) { tc.serve(store, in, out, stderr) }
+			side.mu.Unlock()
 			if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("again")), false, admitNow); err != nil {
 				t.Fatal(err)
 			}
 			if got := e.sched.acp.session(run).SessionID(); got != copiedConversation {
 				t.Fatalf("the session is on %q, want the copy", got)
+			}
+			if cost, _, err := e.db.RunAgentCost(t.Context(), run); err != nil || cost != tc.cost {
+				t.Fatalf("the copy counts on from %v, %v, want %v", cost, err, tc.cost)
+			}
+			if _, err := os.Stat(stray); !os.IsNotExist(err) {
+				t.Fatalf("the conversation omp left: %v", err)
 			}
 			page, err := e.sched.ACPHistory(run, 0, 0)
 			if err != nil {
@@ -171,6 +204,7 @@ func TestUnwindCopyOutcomes(t *testing.T) {
 		refused  bool
 	}{
 		{name: "the first message", at: "say pong", store: agentStore{sent: []string{"say pong", "second"}}},
+		{name: "a message with nothing left before it", at: "second", store: agentStore{sent: []string{"say pong", "second"}, empty: true}},
 		{name: "a message the agent does not list", at: "second", store: agentStore{sent: []string{"say pong"}}, err: "holds this message 0 times", refused: true},
 		{name: "a copy that keeps the message", at: "second", store: agentStore{sent: []string{"say pong", "second"}, extra: 1}, err: "does not end at the message"},
 		{name: "a CLI that exits", at: "second", exits: true, err: "exited before it copied the conversation: no such conversation"},
