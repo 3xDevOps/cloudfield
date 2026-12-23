@@ -2,14 +2,16 @@ package collab
 
 import (
 	"context"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// ApproveNow releases a queued steer request for immediate delivery. The
-// injection stays attributed to the request author, not the approver.
+// ApproveNow releases a queued steer request for immediate delivery, into
+// the running turn as joinsTurn says. The injection stays attributed to the
+// request author, not the approver.
 func (s *Service) ApproveNow(ctx context.Context, id string, by domain.MemberID, session string, generation uint64) (Result, error) {
 	msg, run, err := s.messageActorRun(ctx, id, by)
 	if err != nil {
@@ -29,7 +31,38 @@ func (s *Service) ApproveNow(ctx context.Context, id string, by domain.MemberID,
 	claimAdmission := func(fn func() error) error {
 		return s.cfg.Control.AdmitMember(string(run.ID), by, session, generation, fn)
 	}
-	return s.deliverResult(ctx, msg, actor, run, true, by, claimAdmission, false)
+	return s.deliverResult(ctx, msg, actor, run, true, by, claimAdmission, joinsTurn(msg))
+}
+
+// joinsTurn reports whether msg, held for the member in control, goes into
+// the agent's running turn once it is approved or its wait ends. A slash
+// command waits for the turn to end: steered, /clear would drop the context
+// of the work under way, and some agents read a command as text.
+func joinsTurn(msg *store.RoomMessage) bool {
+	return !strings.HasPrefix(strings.TrimSpace(msg.Body), "/")
+}
+
+// DeliverNow sends a steer request queued behind the agent's running turn
+// into that turn for by, who controls the session and need not be its author.
+func (s *Service) DeliverNow(ctx context.Context, id string, by domain.MemberID, session string, generation uint64) (Result, error) {
+	msg, run, err := s.messageActorRun(ctx, id, by)
+	if err != nil {
+		return Result{}, err
+	}
+	if !behindTurn(msg) {
+		return Result{Message: msg, Receipt: receiptForState(msg.State)}, nil
+	}
+	return s.deliverNow(ctx, MessageInput{
+		WorkspaceID: run.WorkspaceID, RunID: run.ID, ActorID: by,
+		ControllerSessionID: session, ControllerGeneration: generation,
+	}, msg)
+}
+
+// behindTurn reports a steer request the session holds for its agent, or
+// that another Deliver now is handing over.
+func behindTurn(msg *store.RoomMessage) bool {
+	return msg.Kind == store.RoomMessageSteerRequest && msg.State == store.RoomMessageSent &&
+		(msg.AgentDelivery == store.AgentQueued || msg.AgentDelivery == store.AgentTaken)
 }
 
 // Deny atomically settles a queued steer request as denied. The caller must

@@ -530,7 +530,7 @@ func (s *Service) DeliverDue(ctx context.Context, limit int) (int, error) {
 					sweepErrs = append(sweepErrs, fmt.Errorf("load overdue session %q for message %q: %w", msg.RunID, msg.ID, err))
 					continue
 				}
-				if _, err := s.deliverResult(ctx, msg, nil, run, false, "", nil, false); err != nil {
+				if _, err := s.deliverResult(ctx, msg, nil, run, false, "", nil, joinsTurn(msg)); err != nil {
 					sweepErrs = append(sweepErrs, fmt.Errorf("deliver overdue message %q: %w", msg.ID, err))
 					continue
 				}

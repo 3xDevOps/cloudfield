@@ -62,6 +62,11 @@ func (e *RestoreError) Unwrap() error { return e.Err }
 // prompt stays queued.
 var ErrNoSteering = errors.New("acphost: the agent does not support adding a message to its running turn; the message stays queued until the turn ends")
 
+// ErrRequestOpen means the agent waits for an answer to its request: Claude's
+// adapter would hold a steer past the answer, and oh-my-pi cancel the request
+// for it. The prompt joins the turn once the request is answered.
+var ErrRequestOpen = errors.New("acphost: the agent is waiting for an answer to its request; the message joins the turn once that is answered")
+
 var ErrReplyImageWrite = errors.New("store reply image")
 
 const subscriberBuffer = 1024
@@ -1106,7 +1111,9 @@ func (s *Session) updateLocked(parent string, raw json.RawMessage) {
 	if !s.conn.replaying.Load() {
 		if head.progress() {
 			s.progressLocked()
-			if !main {
+			if main {
+				s.steerWaitingLocked()
+			} else {
 				s.subagentAt = s.progressAt
 			}
 		}
