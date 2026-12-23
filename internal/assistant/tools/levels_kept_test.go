@@ -541,7 +541,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodWatchUpdate: under("watch.", watch) + " receipt",
 		protocol.MethodAttentionList: under("items[].", attention) + " " + under("optional[].", attention) + " " + under("defaulted[].", attention) +
 			// A person's own read alone carries mentions.
-			" " + under("mentions[].", `message_id kind run_id workspace_id title harness from body since ended
+			" " + under("mentions[].", `message_id first_message_id kind run_id workspace_id title harness from body since ended
 				mentions[].member_id mentions[].start mentions[].length`),
 		protocol.MethodAttentionRequest: "answer_id kind title",
 		protocol.MethodRunCloseCheck: `runs[].error.code runs[].error.data runs[].error.message runs[].idle_since runs[].warnings[].detail
