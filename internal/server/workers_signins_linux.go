@@ -64,7 +64,7 @@ var _ interface {
 
 func newSignInWorkers(s *workerSessions, team, dir string) signInWorkers {
 	return signInWorkers{workerSessions: s, signIns: &signIns{
-		records: signInRecords(filepath.Join(dir, "signins")), team: team, class: s.class,
+		records: signInRecords(filepath.Join(dir, "sign-ins")), team: team, class: s.class,
 		placer: s.placer, eligible: s.eligible, streams: s.streams, destroy: s.destroySignIn,
 		routes: s.signInRoutes.Load, now: time.Now, wait: signInAgain, starting: map[string]*signInStart{},
 	}}

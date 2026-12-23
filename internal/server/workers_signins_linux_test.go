@@ -5,8 +5,10 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +21,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
@@ -174,7 +178,7 @@ func (b *signInBed) restart() {
 		b.t.Fatal(err)
 	}
 	b.signs = &signIns{
-		records: signInRecords(filepath.Join(b.dir, "signins")), team: "team", class: "std", placer: b.placer,
+		records: signInRecords(filepath.Join(b.dir, "sign-ins")), team: "team", class: "std", placer: b.placer,
 		eligible: func(context.Context, string) error { return b.step("eligible") }, streams: b, destroy: b.destroy,
 		routes: func() *signInRoutes {
 			return &signInRoutes{
@@ -337,5 +341,113 @@ func TestASignInThatNeverLeftIsForgotten(t *testing.T) {
 	}
 	if len(b.recorded()) != 0 || slices.Contains(b.took(), "destroy w1") {
 		t.Errorf("after the removal %+v is written down and the steps were %v", b.recorded(), b.took())
+	}
+}
+
+// dialedStreams is the streams of a controller whose workers' connections
+// are made up, as workerSessions dials through them.
+type dialedStreams struct {
+	sessionStreams
+	real *workerStreams[*streamTestConn]
+}
+
+func (d dialedStreams) DialGuest(ctx context.Context, run string, generation int64, port uint32) (net.Conn, error) {
+	return d.real.DialGuest(ctx, run, generation, port)
+}
+
+// The runtime's streams into a sign-in's VM go over the controller's own
+// routes to the worker and the generation its create was made on, and to
+// no other. The route stands until the worker answered that the VM is
+// gone, and nothing is left of it then, also for a restarted controller.
+func TestASignInsStreamsGoToItsOwnWorkerUntilItIsRemoved(t *testing.T) {
+	b := newSignInBed(t)
+	ctx := t.Context()
+	links := map[string]*streamTestConn{"w1": {name: "w1"}, "w2": {name: "w2"}}
+	homes := &streamTestHomes{}
+	s := &workerSessions{workers: &workers[*sshd.HostConn]{placer: b.placer}}
+	routes := filepath.Join(b.dir, "streams")
+	open := func() *workerStreams[*streamTestConn] {
+		t.Helper()
+		streams, err := newWorkerStreams(b.dir, routes, homes,
+			func(_ context.Context, worker string) (*streamTestConn, bool, error) {
+				return links[worker], false, nil
+			},
+			func(session string, generation int64) (string, error) {
+				r, err := s.made(session, generation)
+				return r.Worker, err
+			}, s.servedSpec, s.handed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return streams
+	}
+	streams := open()
+	s.streams = dialedStreams{real: streams}
+	hosts := workerHosts{s: s}
+	var reached, forgotten []string
+	hosts.OnSignIns(func(name string, host domain.HostID, generation int64) runtime.ID {
+		reached = append(reached, madeKey(name+" on "+string(host), generation))
+		return runtime.ID("vm:" + name)
+	}, func(name string) { forgotten = append(forgotten, name) })
+	b.signs.streams, b.signs.routes = streams, s.signInRoutes.Load
+
+	if _, err := b.signs.StartSignIn(ctx, signInMember, "lgn-1", b.spec(), time.Now().Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	name := b.recorded()[0].Name
+	if want := []string{madeKey(name+" on w1", 1)}; !slices.Equal(reached, want) {
+		t.Errorf("the runtime was told of %v, want %v", reached, want)
+	}
+	if got, want := homes.took(), []string{"stop " + name, "start " + name + " uid 1000 shares 1"}; !slices.Equal(got, want) {
+		t.Errorf("the home's unit was asked %v, want %v", got, want)
+	}
+	dialed := func(when string) {
+		t.Helper()
+		before := len(links["w1"].opened)
+		if _, err := hosts.DialGuest(ctx, name, 1024); !errors.Is(err, errStreamTestOpen) {
+			t.Fatalf("%s a stream into the VM = %v", when, err)
+		}
+		if len(links["w1"].opened) != before+1 || len(links["w2"].opened) != 0 {
+			t.Fatalf("%s w1 was asked for %d streams and w2 for %d", when, len(links["w1"].opened)-before, len(links["w2"].opened))
+		}
+		var target hosttunnel.Target
+		if err := json.Unmarshal(links["w1"].opened[before], &target); err != nil || target != (hosttunnel.Target{RunID: name, Generation: 1, Port: 1024}) {
+			t.Fatalf("%s w1 was asked for %+v, %v", when, target, err)
+		}
+	}
+	dialed("once it started")
+
+	// What the VM opens is carried from its own worker, at its generation.
+	if _, err := streams.routed(ctx, links["w1"], name, 1); err != nil {
+		t.Errorf("a stream of the VM from its worker = %v", err)
+	}
+	if _, err := streams.routed(ctx, links["w2"], name, 1); err == nil {
+		t.Error("a stream of the VM from another worker is carried")
+	}
+	if _, err := streams.routed(ctx, links["w1"], name, 2); err == nil {
+		t.Error("a stream of another generation is carried")
+	}
+
+	b.down = errors.New("the worker is out of reach")
+	if err := b.signs.RemoveSignIn(ctx, signInMember, "lgn-1", signInKeyOf1); err == nil || len(forgotten) != 0 || len(homes.took()) != 0 {
+		t.Fatalf("a removal its worker did not answer = %v, with %v forgotten", err, forgotten)
+	}
+	dialed("after a removal that failed")
+	b.down = nil
+	if err := b.signs.RemoveSignIn(ctx, signInMember, "lgn-1", signInKeyOf1); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(forgotten, []string{name}) || !slices.Equal(homes.took(), []string{"stop " + name}) {
+		t.Errorf("after the removal the runtime forgot %v", forgotten)
+	}
+	asked := len(links["w1"].opened)
+	if _, err := hosts.DialGuest(ctx, name, 1024); !errors.Is(err, hosttunnel.ErrNoRoute) || len(links["w1"].opened) != asked {
+		t.Errorf("a stream into the VM after its removal = %v", err)
+	}
+	if _, err := streams.routed(ctx, links["w1"], name, 1); err == nil {
+		t.Error("a stream of the VM is carried after its removal")
+	}
+	if left := open().routes; len(left) != 0 {
+		t.Errorf("a restarted controller finds the routes %v", left)
 	}
 }

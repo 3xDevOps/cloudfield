@@ -537,24 +537,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			r, madeErr := w.made(session, generation)
 			return r.Worker, madeErr
 		},
-		func(ctx context.Context, session string, generation int64) (string, error) {
-			r, madeErr := w.made(session, generation)
-			if madeErr != nil {
-				return "", madeErr
-			}
-			// A sign-in has no row and never moves: its one create is all
-			// there is of it.
-			if vmkind.IsSignIn(session) {
-				return r.Spec, nil
-			}
-			switch p, rowErr := db.WorkerPlacement(ctx, domain.RunID(session)); {
-			case rowErr != nil:
-				return "", rowErr
-			case p.State != store.WorkerPlaced || p.Worker != r.Worker || p.Generation != generation:
-				return "", fmt.Errorf("session %s is not placed at generation %d on the worker that made it", session, generation)
-			}
-			return r.Spec, nil
-		}, s.handed); err != nil {
+		s.servedSpec, s.handed); err != nil {
 		return nil, err
 	}
 	s.streams = s.routes
@@ -622,6 +605,28 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		return newSignInWorkers(s, cfg.Team, dir), nil
 	}
 	return s, nil
+}
+
+// servedSpec is the sum of the spec that the stored, made create of
+// generation of session was reserved for, while the session's record
+// names that generation on that create's worker now.
+func (s *workerSessions) servedSpec(ctx context.Context, session string, generation int64) (string, error) {
+	r, err := s.made(session, generation)
+	if err != nil {
+		return "", err
+	}
+	// A sign-in has no row and never moves: its one create is all there is
+	// of it.
+	if vmkind.IsSignIn(session) {
+		return r.Spec, nil
+	}
+	switch p, rowErr := s.db.WorkerPlacement(ctx, domain.RunID(session)); {
+	case rowErr != nil:
+		return "", rowErr
+	case p.State != store.WorkerPlaced || p.Worker != r.Worker || p.Generation != generation:
+		return "", fmt.Errorf("session %s is not placed at generation %d on the worker that made it", session, generation)
+	}
+	return r.Spec, nil
 }
 
 func (s *workerSessions) admit(_ context.Context, conn *sshd.HostConn, p workeradmission.Presented) (string, func(), error) {
