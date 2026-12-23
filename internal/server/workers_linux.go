@@ -127,7 +127,8 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 		return nil, err
 	}
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
-		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
+		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Path: cfg.Path,
+		Certificate: cfg.Certificate, GetClientCertificate: cfg.GetClientCertificate,
 		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
 		Limits: placementLimits(policy), Unused: unused, Called: called, Now: time.Now,
@@ -139,9 +140,14 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 
 // readerConnection is workeradmission.ClientConfig's Connect and Host for
 // cfg.Reader: a connection of its own for each request, accepted only
-// from the pinned key, that shows cfg.Certificate.
+// from the pinned key, that shows the controller's certificate.
 func readerConnection(cfg WorkerSessions) (connect func(context.Context) (*tls.Conn, error), host string, err error) {
-	client, err := cfg.Reader.ClientAs(cfg.Certificate)
+	var client *http.Client
+	if cfg.GetClientCertificate != nil {
+		client, err = cfg.Reader.ClientWithCertificate(cfg.GetClientCertificate)
+	} else {
+		client, err = cfg.Reader.ClientAs(cfg.Certificate)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -153,9 +159,13 @@ func readerConnection(cfg WorkerSessions) (connect func(context.Context) (*tls.C
 	if u.Port() == "" {
 		address = net.JoinHostPort(u.Hostname(), "443")
 	}
-	dialer := &tls.Dialer{Config: client.Transport.(*http.Transport).TLSClientConfig}
+	transport := client.Transport.(*http.Transport)
+	dial := transport.DialTLSContext
+	if dial == nil {
+		dial = (&tls.Dialer{Config: transport.TLSClientConfig}).DialContext
+	}
 	return func(ctx context.Context) (*tls.Conn, error) {
-		conn, dialErr := dialer.DialContext(ctx, "tcp", address)
+		conn, dialErr := dial(ctx, "tcp", address)
 		if dialErr != nil {
 			return nil, dialErr
 		}

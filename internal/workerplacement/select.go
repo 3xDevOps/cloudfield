@@ -91,7 +91,17 @@ type Service struct {
 // shows certificate, by which the service knows the controller that asks.
 // No redirect is followed.
 func At(e fleetlink.Endpoint, certificate tls.Certificate, path string) (Service, error) {
-	client, err := e.ClientAs(certificate)
+	return at(e, certificate, path, nil)
+}
+
+func at(e fleetlink.Endpoint, certificate tls.Certificate, path string, get func(*tls.CertificateRequestInfo) (*tls.Certificate, error)) (Service, error) {
+	var client *http.Client
+	var err error
+	if get != nil {
+		client, err = e.ClientWithCertificate(get)
+	} else {
+		client, err = e.ClientAs(certificate)
+	}
 	if err != nil {
 		return Service{}, err
 	}
