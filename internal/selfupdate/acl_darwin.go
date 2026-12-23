@@ -12,3 +12,5 @@ func carriesACL(p string) bool {
 	out, err := cmd.Output()
 	return err != nil || !deniesOnly(string(out), p)
 }
+
+func aclReason(string) string { return "" }

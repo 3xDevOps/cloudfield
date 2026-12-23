@@ -521,13 +521,19 @@ func CheckSoleOwner(self string) error {
 		return fmt.Errorf("%s belongs to another user", self)
 	}
 	dir := filepath.Dir(self)
-	if !dirOwnedOnlyBy(dir, carriesACL, currentUID()) {
+	shared := dir
+	if dirOwnedOnlyBy(dir, carriesACL, currentUID()) {
+		if shared = firstShared(dir, soleOwnerTop, carriesACL, currentUID(), 0); shared == "" {
+			return nil
+		}
+	}
+	if why := aclReason(shared); why != "" {
+		return fmt.Errorf("%s; that folder holds %s", why, self)
+	}
+	if shared == dir {
 		return fmt.Errorf("%s is not yours alone to write; `ls -ld` shows its owner and who else can write it", dir)
 	}
-	if shared := firstShared(dir, soleOwnerTop, carriesACL, currentUID(), 0); shared != "" {
-		return fmt.Errorf("users other than you and root may write %s, which holds %s; a sticky bit, as on /tmp, does not change that", shared, self)
-	}
-	return nil
+	return fmt.Errorf("users other than you and root may write %s, which holds %s; a sticky bit, as on /tmp, does not change that", shared, self)
 }
 
 // executable is os.Executable, behind a variable so a test can stand in
