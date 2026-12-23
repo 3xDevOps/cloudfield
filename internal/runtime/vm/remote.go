@@ -216,6 +216,11 @@ func (r *Runtime) onHost(id runtime.ID) (*remoteVM, bool) {
 // errNotHere is a call that does not reach a VM on another machine yet.
 var errNotHere = errors.New("this server does not reach a VM on another machine for that yet")
 
+// ErrGivenUp is the create of a generation that Hosts gave up before it
+// left, since it was reserved for another VM than the one now asked for. The
+// session's record names the generation to make in its place.
+var ErrGivenUp = errors.New("the generation was reserved for another VM, and is given up")
+
 // errRefused is a host's definitive refusal of a call (a clean StatusRefused,
 // not the never-received variant). A create it refuses made no VM.
 var errRefused = errors.New("the host refused the call")

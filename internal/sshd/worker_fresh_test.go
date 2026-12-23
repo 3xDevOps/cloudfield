@@ -278,7 +278,7 @@ func TestAMachineOutOfDiskIsNamedToTheReturningSession(t *testing.T) {
 	sum := sha256.Sum256(state)
 	returning := sshd.FirstCheckout{
 		Links: b.links, Scope: b.scope, Order: b.row, Run: "run-1", Generation: 3, Create: "create-3",
-		Checkout: &hostpb.CheckoutStage{PackDigest: "sha256:" + hex.EncodeToString(sum[:]), Commit: strings.Repeat("c", 40)}, PackSize: 1,
+		Checkout: &hostpb.CheckoutStage{PackDigest: "sha256:" + hex.EncodeToString(sum[:]), Commit: strings.Repeat("c", 40), Branch: "cloudfield/run-1", BaseBranch: "main", Target: "/workspace/app"}, PackSize: 1,
 		Pack:   func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("p")), nil },
 		Check:  func(context.Context) error { return nil },
 		Blocks: true,
