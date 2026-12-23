@@ -139,14 +139,23 @@ describe('a message taken back', () => {
     expect(draft.idempotency).toBeUndefined()
   })
 
-  it('leaves the box alone while the send of that message still holds it', () => {
-    saveComposerDraft('run_1', { ...sentDraft, body: 'ask @Bob', mentions: [{ member_id: 'mem_bob', start: 4, length: 4 }], idempotency: { identity: 'x', key: 'k1' }, busy: 1 })
+  it.each([['while its send waits', 1], ['once that send was cancelled', undefined]])('keeps one copy of a message taken back %s, and frees the box', (_, busy) => {
+    const held = { ...sentDraft, body: 'ask @Bob', mentions: [{ member_id: 'mem_bob', start: 4, length: 4 }], idempotency: { identity: 'x', key: 'k1' }, busy }
     const taken = { body: 'ask Bob', mentions: [{ member_id: 'mem_bob', start: 4, length: 3 }] }
+    saveComposerDraft('run_1', held)
     restoreDraft('run_1', { ...taken, idempotency_key: 'k1' })
-    expect(composerDraft('run_1').body).toBe('ask @Bob')
+    expect(composerDraft('run_1')).toMatchObject({ body: 'ask @Bob', mentions: held.mentions })
+    expect(composerDraft('run_1').busy).toBeUndefined()
+    expect(composerDraft('run_1').idempotency).toBeUndefined()
+    // Another message, or this one with the box changed since, comes back ahead of the text.
+    saveComposerDraft('run_1', held)
     restoreDraft('run_1', { ...taken, idempotency_key: 'k0' })
     expect(composerDraft('run_1').body).toBe('ask @Bob\n\nask @Bob')
     saveComposerDraft('run_1', { ...sentDraft, busy: undefined })
+    saveComposerDraft('run_1', { body: 'something else', idempotency: held.idempotency })
+    restoreDraft('run_1', { ...taken, idempotency_key: 'k1' })
+    expect(composerDraft('run_1').body).toBe('ask @Bob\n\nsomething else')
+    saveComposerDraft('run_1', sentDraft)
   })
 
   it('brings back whom it mentions, ahead of the people in the draft', () => {

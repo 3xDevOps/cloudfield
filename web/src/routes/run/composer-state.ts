@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { draftOf, moveMentions, type DraftMention } from '@/lib/mentions'
+import { draftOf, moveMentions, sentMessage, type DraftMention } from '@/lib/mentions'
 import { resumeBackgroundFeature, type RoomMention, type RoomMessage, type RunParks } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
@@ -97,8 +97,8 @@ let restored = 0
 /** Puts a message taken back from the agent ahead of what the box holds; its files keep the paths they were uploaded to. */
 export function restoreDraft(runID: string, message: Pick<RoomMessage, 'body' | 'mentions' | 'attachments' | 'idempotency_key'>): void {
   const draft = composerDraft(runID)
-  // Its send still waits for the session to wake, and the box holds it until that ends.
-  if (draft.busy && draft.idempotency?.key === message.idempotency_key) return
+  // The box still holds the message while its send waits for the session to wake: it only lets go of that send.
+  if (draft.idempotency?.key === message.idempotency_key && sentMessage(draft.body, draft.mentions).body === message.body) return saveComposerDraft(runID, { busy: undefined, idempotency: undefined })
   const files = (message.attachments ?? []).map((path) => ({ id: --restored, file: new File([], path.slice(path.lastIndexOf('/') + 1)), path }))
   const taken = draftOf(message)
   const body = [taken.body, draft.body].filter(Boolean).join('\n\n')

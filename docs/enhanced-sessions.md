@@ -579,7 +579,7 @@ To ask a teammate something in a message, type `@` and pick them. The list
 starts with up to three people, then the files; type letters of a name to find
 anyone else who can open the session. A path (`/` or `.`) lists files alone.
 Or type the name and go on, or send: `@bob can you check` mentions Bob Tran
-when no other teammate's name starts with "bob" and no file or folder is
+when no other teammate is called Bob and no file or folder is
 called that. Among those who can open the session, a whole name goes first.
 Close the list with **Escape** to leave the name as text. The message goes to
 both: the agent gets it as text with the name in it, and the teammate finds it
