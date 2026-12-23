@@ -38,6 +38,9 @@ type WorkerSessions struct {
 	Service     fleetlink.Endpoint
 	Path        string
 	Certificate tls.Certificate
+	// GetClientCertificate overrides Certificate for both services.
+	// Each connection must request a certificate. Calls may overlap.
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string

@@ -3,6 +3,8 @@
 package server
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -166,6 +168,7 @@ type workerSite struct {
 	// what the record of calls answers.
 	selected atomic.Int32
 	used     error
+	peer     atomic.Pointer[x509.Certificate]
 	// cfg is what the site's workers were made from.
 	cfg WorkerSessions
 	// selects is the worker the selection service gives: w1 unless set.
@@ -242,16 +245,14 @@ func newWorkerSite(t *testing.T) *workerSite {
 	}
 	mux.HandleFunc("/test/select", selectWorker)
 	mux.HandleFunc("/test/finalize", selectWorker)
-	srv := httptest.NewUnstartedServer(mux)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.peer.Store(r.TLS.PeerCertificates[0])
+		mux.ServeHTTP(w, r)
+	}))
 	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	pin := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: s.now.Add(-time.Hour), NotAfter: s.now.Add(time.Hour)}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, s.host.Public(), s.host)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	s.cfg = WorkerSessions{
 		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3,
@@ -261,7 +262,7 @@ func newWorkerSite(t *testing.T) *workerSite {
 			return s.source, nil
 		},
 		Service:     fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:])},
-		Certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: s.host}, Path: "/test/select",
+		Certificate: s.clientCertificate(s.host), Path: "/test/select",
 	}
 	dir := t.TempDir()
 	s.records = workerplacement.Dir(filepath.Join(dir, "workers", "reservations"))
@@ -270,6 +271,23 @@ func newWorkerSite(t *testing.T) *workerSite {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func (s *workerSite) clientCertificate(key ed25519.PrivateKey) tls.Certificate {
+	s.t.Helper()
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: s.now.Add(-time.Hour), NotAfter: s.now.Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func (s *workerSite) checkPeer(want tls.Certificate) {
+	s.t.Helper()
+	if got := s.peer.Swap(nil); got == nil || !bytes.Equal(got.Raw, want.Certificate[0]) {
+		s.t.Fatal("the service did not receive the current client certificate")
+	}
 }
 
 // allow applies signed limits number seq to the team: at most 4 vCPUs and
@@ -340,6 +358,124 @@ func (s *workerSite) link(end *workerEnd) (ended func()) {
 func session(run string, cpus float64) (workerplacement.Want, *hostpb.HostSpec) {
 	return workerplacement.Want{Session: run, Generation: 1, Class: "standard", EndBy: time.Now().Add(time.Hour)},
 		&hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: cpus, MemoryLimitBytes: 2 << 30}
+}
+
+func TestWorkerReaderClientCertificate(t *testing.T) {
+	s := newWorkerSite(t)
+	cfg := s.cfg
+	cfg.Reader = cfg.Service
+	failed := errors.New("certificate unavailable")
+	var current *tls.Certificate
+	cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		if current == nil {
+			return nil, failed
+		}
+		return current, nil
+	}
+	connect, host, err := readerConnection(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), workerReadTimeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/test/hold", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Close = true
+	for _, cert := range []tls.Certificate{cfg.Certificate, s.clientCertificate(s.identity)} {
+		current = &cert
+		conn, dialErr := connect(ctx)
+		if dialErr != nil {
+			t.Fatal(dialErr)
+		}
+		if err = conn.SetDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+		if err = req.Write(conn); err != nil {
+			t.Fatal(err)
+		}
+		resp, readErr := http.ReadResponse(bufio.NewReader(conn), req)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		_ = resp.Body.Close()
+		_ = conn.Close()
+		s.checkPeer(cert)
+	}
+	current = nil
+	if conn, dialErr := connect(ctx); conn != nil || !errors.Is(dialErr, failed) {
+		t.Fatalf("reader with failed source = %v, %v", conn, dialErr)
+	}
+
+	silent := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(silent.Close)
+	sum := sha256.Sum256(silent.Certificate().RawSubjectPublicKeyInfo)
+	cfg.Reader = fleetlink.Endpoint{URL: silent.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(sum[:])}
+	current = &cfg.Certificate
+	connect, _, err = readerConnection(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn, dialErr := connect(ctx); conn != nil || dialErr == nil {
+		t.Fatal("reader accepted a service that never requested a certificate")
+	}
+	cfg.GetClientCertificate = nil
+	connect, _, err = readerConnection(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := connect(ctx)
+	if err != nil {
+		t.Fatalf("static reader refused a service with optional client authentication: %v", err)
+	}
+	_ = conn.Close()
+}
+
+func TestWorkerPlacementClientCertificate(t *testing.T) {
+	s := newWorkerSite(t)
+	s.allow(1, 8<<30, false)
+	s.cfg.HoldPath, s.cfg.FinalizePath = "/test/hold", "/test/finalize"
+	var current atomic.Pointer[tls.Certificate]
+	failed := errors.New("certificate unavailable")
+	s.cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		if cert := current.Load(); cert != nil {
+			return cert, nil
+		}
+		return nil, failed
+	}
+	unused := func(context.Context, workerplacement.Scope, string, int64) error { return nil }
+	var err error
+	s.workers, err = newWorkers[*workerEnd](s.cfg, t.TempDir(), s.host, s.policy, unused, noneCalled, func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	go s.control.Run(ctx)
+	end := &workerEnd{}
+	defer s.link(end)()
+	first := s.clientCertificate(s.identity)
+	current.Store(&first)
+	want, spec := session("run-1", 1.5)
+	if _, err = s.placer.Create(ctx, want, spec); err != nil {
+		t.Fatal(err)
+	}
+	s.checkPeer(first)
+	want, spec = session("run-2", 1.5)
+	if _, err = s.placer.Select(ctx, want, spec); err != nil {
+		t.Fatal(err)
+	}
+	s.checkPeer(first)
+	current.Store(nil)
+	if _, err = s.placer.Create(ctx, want, spec); !errors.Is(err, failed) || s.peer.Load() != nil {
+		t.Fatalf("finalize with failed source = %v", err)
+	}
+	current.Store(&s.cfg.Certificate)
+	if _, err = s.placer.Create(ctx, want, spec); err != nil {
+		t.Fatal(err)
+	}
+	s.checkPeer(s.cfg.Certificate)
 }
 
 func TestWorkersHoldUntilCreate(t *testing.T) {
