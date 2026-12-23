@@ -596,7 +596,10 @@ it. Clicking the box or starting to type takes control if it's free. If
 another person controls the session, **Send** makes a suggestion without
 requesting control. If they release control while your suggestion waits,
 click **Take control to decide** under your message, then **Approve** to
-skip the rest of the 45-second wait. From a shell,
+skip the rest of the 45-second wait. Approved, or left undecided until the wait
+ends, a message joins the running turn as **Steer** does. One that starts with
+`/`, or that reaches a paused session, is **Queued** instead, and so is what
+its sender wrote after a queued `/` command. From a shell,
 `cfd interrupt <session-id>` stops the turn and
 `cfd session set <session-id>` changes the model or effort
 ([Launch an Enhanced session](#launch-an-enhanced-session)): they work while
@@ -741,23 +744,30 @@ A message sent during a turn waits for it to end (**Queued**), or joins it with
 error. If the connection closes first, the transcript shows `Message not
 delivered: agent connection closed` and the message is not resent.
 
-Its sender can deliver a queued message into the running turn instead:
-**Deliver now** beside it in the dashboard, or the same `aether_message_session`
-call on a connector with the same `idempotency_key` and `steer: true`. Both
-repeat `run.inject` with the message's `idempotency_key` and `steer: true`.
+While the agent waits for an answer to its permission request or question, a
+steered message reads **Queued**. It joins the turn once the request is
+answered and the agent works on. If the turn is interrupted instead, it starts
+the next one.
+
+Whoever controls the session can deliver a queued message, their own or a
+teammate's, into the running turn instead with **Deliver now** beside it in the
+dashboard. For a teammate's message it calls `run.room.decide` with the
+message's id and `decision: "deliver"`. For your own, it repeats `run.inject`
+with the message's `idempotency_key` and `steer: true`, as the same
+`aether_message_session` call on a connector does.
 Nothing is sent unless the agent's session still holds the message queued, so
 the agent gets it once, in the turn or at its end. A room row the agent can
-take this way carries `behind_turn_steerable`. The repeat needs what a new
+take this way carries `behind_turn_steerable`. Either call needs what a new
 steer needs now: **Steer** on the session, which on a protected session only an
 admin or its owner with the collaborator role has, and control of it, or no
-controller and being its owner. Like every `run.inject`, it first
+controller and being its owner. Like every `run.inject`, the repeat first
 wakes a sleeping or saved session; a message kept while the VM was saved is
 then delivered into the turn of the agent that picks it up. A member without
 **Steer** is refused like any message to the session. Otherwise, when the
 member does not control the session, the session is paused
-or has not come back from the wake yet, or the agent does not support
-steering, the call sends nothing: it returns the message as stored, still
-queued, with the reason in `not_delivered`. A message that protecting the
+or has not come back from the wake yet, the agent waits for an answer to its
+request, or the agent does not support steering, the call sends nothing: it
+returns the message as stored, still queued, with the reason in `not_delivered`. A message that protecting the
 session cancelled comes back as stored, cancelled, with no `not_delivered`.
 If the steer itself fails,
 the agent may have the message: it reads `uncertain` with the error and is not

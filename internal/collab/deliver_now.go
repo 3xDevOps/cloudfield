@@ -30,13 +30,13 @@ func inControl(in MessageInput, current control.Snapshot, hasController bool, ac
 		!hasController && actor.ID == run.MemberID
 }
 
-// deliverNow sends msg, which its author repeated with steer while it waits
-// behind the agent's running turn, into that turn. It checks what a new
-// steer from the author would need now; a member whose steer would be held
-// for moderation is not let through. Nothing is sent unless the agent's
-// session still holds msg queued, so it reaches the agent once. When nothing
-// was sent the repeat stays the observation it was before: the stored row,
-// with why it was not delivered now in Result.NotDelivered.
+// deliverNow sends msg, which waits behind the agent's running turn, into
+// that turn for in.ActorID: its author, who repeated it with steer, or the
+// member in control. It checks what a new steer from that member would need
+// now; a member whose steer would be held for moderation is not let through.
+// Nothing is sent unless the agent's session still holds msg queued, so it
+// reaches the agent once. When nothing was sent the result is the stored
+// row, with why it was not delivered now in Result.NotDelivered.
 func (s *Service) deliverNow(ctx context.Context, in MessageInput, msg *store.RoomMessage) (Result, error) {
 	var (
 		outcome  string
