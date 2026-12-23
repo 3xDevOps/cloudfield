@@ -980,6 +980,10 @@ is **Finished: review**: it blocks nothing, so check its work before
 you close it. Everyone else sees that session as **Working** with
 "Waiting for Alice" ([failure-handling.md](failure-handling.md#needs-you)).
 
+To point a teammate at something in a session, mention them in one of its
+notes: it waits in their **Needs you** until they have seen it
+([Notes for people](terminal.md#notes-for-people)).
+
 Answer an agent's plan or permission prompt in the session's Chat view
 (Enhanced) or its terminal (Standard).
 

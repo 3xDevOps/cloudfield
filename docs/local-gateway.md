@@ -1828,7 +1828,52 @@ for that session under that key, or an empty list: the key is looked up
 under the caller alone, so a key another member used answers like one nobody
 did. The answer has `by_key: true`. `before` and `limit` are checked as always
 and then not used. A comment
-that was deleted answers without its text and attachments.
+that was deleted answers without its text, mentions and attachments.
+
+#### Mention a teammate
+
+A message posted with `run.room.post` can mention teammates. Each one is told
+at once, whether or not the message has reached the agent, and finds it in
+`attention.list`. `mentions` says which part of `body` names which member:
+
+```json
+{"workspace_id":"ws_...","run_id":"run_...","kind":"comment",
+ "body":"Ada Lovelace, is this the right table?",
+ "mentions":[{"member_id":"mem_...","start":0,"length":12}],
+ "idempotency_key":"..."}
+```
+
+`start` and `length` count UTF-16 code units, as JavaScript string indexes do.
+`body` holds the name without an `@`, which the dashboard draws in front of
+it. Every result that returns the message returns its `mentions`, in the order
+of `body`.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `run.room.mentionable` | `{"workspace_id":"...","run_id":"..."}`; View | `{"member_ids":["mem_..."]}`: everyone but the caller who can open the session. That needs access to every workspace the session has a repository of |
+| `run.room.mention_seen` | `{"message_ids":["..."]}`, 1 to 100 of them; a person only | `{}`. Marks the caller's own mentions in these messages as seen. An id with no unseen mention of the caller's is ignored |
+
+A new message is refused with `-32602`, and not stored, when it has more than
+20 mentions, or when one of them is empty, lies outside `body`, overlaps
+another, splits a character, or names the sender or a member who cannot open
+the session (`invalid mentions: one of the people mentioned can no longer open
+this session`). The text a mention covers must be the member's `display_name`
+as it is now, else `invalid mentions: one of the people mentioned was renamed;
+pick them again`. Repeating a stored post under its `idempotency_key` returns the
+stored message without these checks. Only a person's own client may mention:
+`mentions` from the Assistant or a connector is `-32001`.
+
+`attention.list` returns the caller's unseen mentions in `mentions`, oldest
+first and apart from `items`. It holds the newest 100, and older ones as those
+are seen. Each is `{message_id, kind, run_id, workspace_id, title,
+harness, from, body, mentions, since, ended}`. `title` and `harness` are the
+session's, `from` is the author's member id, and `ended` says that the session
+has ended. The Assistant and connectors get no `mentions`. A mention is listed
+until the member marks it seen, the note is completed or deleted, or the author
+takes the message back. A message that was denied, was not delivered, or was
+cancelled by protecting the session keeps its mentions. While the session is
+archived, or the member cannot open it, its mentions are left out. Deleting the
+session deletes them.
 
 #### Side questions
 
@@ -1901,7 +1946,7 @@ These serve a client with no dashboard and no stream, such as the
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review |
+| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate) |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
@@ -4027,6 +4072,17 @@ member as `actor_id`. It is private: the server sends it, on the stream and in
 session, such as the one of a sign-ins export or import, has no `run_id` and
 `kind` `needs_attention`.
 The event is published once per announced state.
+
+### Mention events
+
+`room.mention` tells a member that their unseen
+[mentions](#mention-a-teammate) changed: one was made or seen, or its message
+was completed, deleted or taken back. It is private to the member in
+`member_id` and names no session or message, so read `attention.list` again.
+
+```json
+{"type":"room.mention","payload":{"member_id":"mem_..."}}
+```
 
 ### Branch and pull request events
 

@@ -263,7 +263,7 @@ func followServer(ctx context.Context, dir string, notes *ownNotes, started flee
 
 // byHand is what a person does about a machine that cannot follow its
 // server by itself.
-const byHand = "update this machine by hand to the build the server runs"
+const byHand = "update this machine by hand to the build the main server runs"
 
 // installServerRelease puts the release the server names over this
 // machine's binaries: only the one whose signed manifest lists the very
@@ -285,20 +285,20 @@ func installServerRelease(baseURL string, joined selfupdate.Release) func(contex
 func installRelease(ctx context.Context, baseURL, self string, want fleet.Settings, joined selfupdate.Release) error {
 	switch {
 	case want.Release == "":
-		return errors.New("the server runs a build that is no release: " + byHand)
+		return errors.New("the main server runs a build that is no release: " + byHand)
 	case envname.Getenv(selfupdate.OptOutEnv) != "":
 		return fmt.Errorf("%s is set on this machine, so it does not update itself to %s: %s", selfupdate.OptOutEnv, want.Release, byHand)
 	}
 	m, err := selfupdate.FetchManifestFrom(ctx, baseURL, want.Release)
 	if err != nil {
-		return fmt.Errorf("update to %s, which the server runs: %w", want.Release, err)
+		return fmt.Errorf("update to %s, which the main server runs: %w", want.Release, err)
 	}
 	asset := "aether-server-" + goruntime.GOOS + "-" + goruntime.GOARCH
 	switch published, ok := m.Assets[asset]; {
 	case !ok || !strings.EqualFold(published.SHA256, want.BuildSHA256):
-		return fmt.Errorf("the server runs a binary that is not the one of %s: %s", want.Release, byHand)
+		return fmt.Errorf("the main server runs a binary that is not the one of %s: %s", want.Release, byHand)
 	case selfupdate.Newer(joined, m.Release()):
-		return fmt.Errorf("the server runs %s, older than %s, which this machine joined with: update the server, or %s", want.Release, joined.Version, byHand)
+		return fmt.Errorf("the main server runs %s, older than %s, which this machine joined with: update the main server, or %s", want.Release, joined.Version, byHand)
 	}
 	unlock, err := selfupdate.Lock(self, selfupdate.LockWait)
 	if err != nil {
@@ -306,7 +306,7 @@ func installRelease(ctx context.Context, baseURL, self string, want fleet.Settin
 	}
 	defer unlock()
 	if _, err = selfupdate.UpdateBinaries(ctx, baseURL, want.Release, self, "aether-server", "aether"); err != nil {
-		return fmt.Errorf("update to %s, which the server runs: %w", want.Release, err)
+		return fmt.Errorf("update to %s, which the main server runs: %w", want.Release, err)
 	}
 	_ = selfupdate.Link(filepath.Dir(self))
 	slog.Info("host serve: installed the server's release", "release", want.Release)
@@ -315,7 +315,8 @@ func installRelease(ctx context.Context, baseURL, self string, want fleet.Settin
 
 // ownStatus prints, on a machine that joined a server, whether it can run
 // that server's sessions and what holds it back. linked says the link to
-// the server is up: without it no session here runs.
+// the server is up: without it the machine is not ready, whatever it last
+// reported.
 func ownStatus(w io.Writer, dataDir string, linked bool) error {
 	state, err := readOwnState(dataDir)
 	if err != nil {
@@ -341,17 +342,25 @@ func ownStatus(w io.Writer, dataDir string, linked bool) error {
 	case err != nil:
 		return err
 	case !linked:
-		_, _ = fmt.Fprintf(w, "sessions: %d here, stopped where they are until the server is reached again; they go on by themselves then\n", st.VMs)
+		stopped, stopErr := stoppedVMs(sessionCgroup)
+		if stopErr != nil {
+			return stopErr
+		}
+		if stopped == 0 {
+			_, _ = fmt.Fprintf(w, "sessions: %d here\n", st.VMs)
+			break
+		}
+		_, _ = fmt.Fprintf(w, "sessions: %d here, %d of them stopped where they are until the main server is reached again; they go on by themselves then\n", st.VMs, stopped)
 	default:
 		_, _ = fmt.Fprintln(w, "sessions: "+readiness(st))
 		for _, f := range st.Failures {
 			_, _ = fmt.Fprintf(w, "  %s: %s\n", f.Code, f.Detail)
 		}
 		if st.Error != "" {
-			_, _ = fmt.Fprintf(w, "the server did not take this machine's last report: %s\n", st.Error)
+			_, _ = fmt.Fprintf(w, "the main server did not take this machine's last report: %s\n", st.Error)
 		}
 		if st.Unapplied != "" {
-			_, _ = fmt.Fprintf(w, "this machine did not apply the server's last answer: %s\n", st.Unapplied)
+			_, _ = fmt.Fprintf(w, "this machine did not apply the main server's last answer: %s\n", st.Unapplied)
 		}
 	}
 	if state.Update != "" {

@@ -251,6 +251,8 @@ var sweepParams = map[string]any{
 	protocol.MethodRunReviewFinished:       protocol.RunReviewFinishedParams{},
 	protocol.MethodRunRoomDecide:           protocol.RunRoomDecideParams{Decision: "deny"},
 	protocol.MethodRunRoomList:             protocol.RunRoomListParams{},
+	protocol.MethodRunRoomMentionable:      protocol.RunRoomMentionableParams{},
+	protocol.MethodRunRoomMentionSeen:      protocol.RunRoomMentionSeenParams{MessageIDs: []string{"zebu-message"}},
 	protocol.MethodRunRoomPost:             protocol.RunRoomPostParams{Kind: protocol.RoomMessageComment, Body: "zebu comment"},
 	protocol.MethodRunRoomResolve:          protocol.RunRoomResolveParams{Outcome: protocol.RoomResolutionDone},
 	protocol.MethodRunRoomStatus:           protocol.RunRoomStatusParams{},

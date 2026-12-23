@@ -61,6 +61,8 @@ type Freezer struct {
 	confirm time.Duration
 	// feedEvery is feedInterval; tests shorten it.
 	feedEvery time.Duration
+	// heldLimit is heldRestart; tests shorten it.
+	heldLimit time.Duration
 
 	mu sync.Mutex
 	// link counts the links; linked says the current one is up.
@@ -69,6 +71,8 @@ type Freezer struct {
 	// thawed is set once the primary thawed the group on the current link.
 	thawed bool
 	holds  map[string]Hold
+	// heldSince is when FeedLifted first read the group held.
+	heldSince time.Time
 	// holdsRead is set once LoadHolds read holds.json.
 	holdsRead bool
 	// faulting is set while a fault's freeze runs.
@@ -105,7 +109,8 @@ func newFreezer(dataDir, serverUnit, proc, group string) (*Freezer, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	return &Freezer{dataDir: dataDir, group: group, command: runCommand, notify: sdNotify, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit, feedEvery: feedInterval}, nil
+	notifySocket()
+	return &Freezer{dataDir: dataDir, group: group, command: runCommand, notify: sdNotify, fenceTable: fenceTable, taps: tapPattern, confirm: confirmLimit, feedEvery: feedInterval, heldLimit: heldRestart}, nil
 }
 
 // serverProcess finds a running `aether-server serve`: a server started

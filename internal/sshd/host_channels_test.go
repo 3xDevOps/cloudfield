@@ -398,7 +398,7 @@ func TestAStreamToACutMachineSaysItDoesNotAnswer(t *testing.T) {
 		<-asked
 		_ = client.Close()
 	}()
-	if _, err = e.srv.OpenHostGuest(t.Context(), h.ID, nil); !errors.Is(err, ErrHostNotLinked) || !strings.Contains(err.Error(), "the machine does not answer") {
+	if _, err = e.srv.OpenHostGuest(t.Context(), h.ID, nil); !errors.Is(err, ErrHostNotLinked) || !strings.Contains(err.Error(), "the machine is not connected to the main server: it does not answer") {
 		t.Fatalf("a stream on a link that was cut = %v", err)
 	}
 }

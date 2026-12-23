@@ -628,7 +628,12 @@ func (s *Server) runMachine(ctx context.Context, run *domain.Run) *protocol.RunM
 	id := run.ChosenMachine
 	link := s.links().State(id)
 	out := &protocol.RunMachine{ID: string(id), State: protocol.RunMachineUnreachable, Since: timePtr(link.Since)}
-	if link.Link == protocol.HostLinkConnected {
+	switch {
+	case link.Link != protocol.HostLinkConnected:
+	case s.cfg.MachineReached != nil && !s.cfg.MachineReached(ctx, id):
+		// It is online, and the link its sessions are served on is not.
+		out.Since = nil
+	default:
 		out.State = protocol.RunMachineConnected
 	}
 	if h, err := s.cfg.Store.GetHost(ctx, id); err == nil {

@@ -119,6 +119,13 @@ checked, in a place no create looks. The controller then writes the line
 create of exactly that session, generation and create finds them. A stream
 that ends before `commit` leaves nothing behind.
 
+From a server to a machine joined to it the header also has `blocks`, and
+the state disk and the parked checkout come in blocks of that size, as
+[an export's](#export) do. The controller names no block the machine has,
+so byte 1 does not occur. The digest of each whole disk is checked as
+before. A shared worker refuses a header with `blocks`, and its controller
+sends none.
+
 A discard removes only what was staged. The worker refuses it for
 anything bound to a VM, made into one, or in a state it cannot read.
 
@@ -183,7 +190,7 @@ VM helper. Each stream belongs to one session, worker and VM generation.
 A client of a replaced VM cannot open a stream to its replacement.
 
 The worker lists a secret by name. The server keeps its value in memory.
-After a restart or move, a new command that needs a missing value fails
+After a restart or move, a new managed command that needs a missing value fails
 and names the variable. The server can still recover or stop a running
 command.
 

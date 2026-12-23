@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -20,7 +21,7 @@ type boundedWaker interface {
 // line each: the sessions with unread mail that the server still means to
 // start a turn for, as sweepEnhancedWakes would try again. Mail a turn was
 // started for, that an agent took, or that is kept for a protected
-// session holds nothing. Mail or a session it cannot read within ctx is a
+// session holds nothing, nor does mail that starts no turn (quietMail). Mail or a session it cannot read within ctx is a
 // hold.
 func (s *Service) SleepHolds(ctx context.Context) []string {
 	mail, ok := s.cfg.Mail.(store.UnackedRunMessageIDsStore)
@@ -47,6 +48,17 @@ func (s *Service) SleepHolds(ctx context.Context) []string {
 		if len(ids) < protocol.CoordMaxUnread {
 			read = s.readInTurn(run)
 		}
+		if !s.owedMail(run, ids, read) {
+			continue
+		}
+		quiet, err := s.quietMail(ctx, run, ids)
+		if err != nil {
+			return []string{"state unknown: unread mail could not be read: " + err.Error()}
+		}
+		ids = slices.DeleteFunc(ids, func(id string) bool {
+			_, ok := quiet[id]
+			return ok
+		})
 		if !s.owedMail(run, ids, read) {
 			continue
 		}

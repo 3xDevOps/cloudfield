@@ -38,12 +38,14 @@ var errWrongPrimary = errors.New("wrong primary key")
 // before it authenticates that the primary's key is the one serverID
 // names.
 func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (*ssh.Client, error) {
-	client, _, err := dialKey(ctx, addr, serverID, user, signer)
+	client, _, err := dialKey(ctx, addr, serverID, user, signer, nil)
 	return client, err
 }
 
-// dialKey is dial, and returns that key too.
-func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (client *ssh.Client, primary ssh.PublicKey, err error) {
+// dialKey is dial, and returns that key too. proved, when not nil, runs
+// once the primary proved its key and before this machine shows its own; its
+// error ends the dial.
+func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer, proved func() error) (client *ssh.Client, primary ssh.PublicKey, err error) {
 	d := net.Dialer{Timeout: dialTimeout}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
@@ -58,6 +60,9 @@ func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer
 				return errWrongPrimary
 			}
 			primary = key
+			if proved != nil {
+				return proved()
+			}
 			return nil
 		},
 		BannerCallback: func(m string) error {
@@ -72,7 +77,7 @@ func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer
 	if err != nil {
 		_ = conn.Close()
 		if errors.Is(err, errWrongPrimary) {
-			return nil, nil, refused("the machine at %s is not the Cloudfield server the join code named (server id %s)", addr, serverID)
+			return nil, nil, refused("the machine at %s is not the main server the join code named (server id %s)", addr, serverID)
 		}
 		if text := strings.TrimSpace(banner.String()); text != "" {
 			return nil, nil, &Refused{Reason: text}
@@ -89,7 +94,7 @@ func openChannel(client *ssh.Client, kind string) (ssh.Channel, error) {
 	stalled := time.AfterFunc(dialTimeout, func() { _ = client.Close() })
 	ch, reqs, err := client.OpenChannel(kind, nil)
 	if !stalled.Stop() {
-		return nil, fmt.Errorf("the primary did not answer opening %s within %s", kind, dialTimeout)
+		return nil, fmt.Errorf("the main server did not answer opening %s within %s", kind, dialTimeout)
 	}
 	var open *ssh.OpenChannelError
 	if errors.As(err, &open) && open.Reason == ssh.Prohibited {
@@ -136,10 +141,10 @@ func hello(ctx context.Context, pc hostpb.PrimaryClient, release, hostname, boot
 		return nil, callError(err)
 	}
 	if reply.GetMinProtocol() > hostproto.Version {
-		return nil, refused("the primary needs host protocol %d and this machine speaks %d: update this machine", reply.GetMinProtocol(), hostproto.Version)
+		return nil, refused("the main server needs host protocol %d and this machine speaks %d: update this machine", reply.GetMinProtocol(), hostproto.Version)
 	}
 	if err := hostproto.CheckVersion(int(reply.GetProtocol())); err != nil {
-		return nil, refused("the primary speaks host protocol %d and this machine needs at least %d: update the primary", reply.GetProtocol(), hostproto.MinVersion)
+		return nil, refused("the main server speaks host protocol %d and this machine needs at least %d: update the main server", reply.GetProtocol(), hostproto.MinVersion)
 	}
 	return reply, nil
 }

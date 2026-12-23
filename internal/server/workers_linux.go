@@ -577,7 +577,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			if engine == nil {
 				return nil, errors.New("the git engine is not started")
 			}
-			return engine.SaveRunning(ctx, run, c, gitengine.SavedState{Point: state, Keep: func(points ...artifact.Digest) error {
+			return engine.SaveRunning(ctx, run, c, gitengine.SavedState{Point: state, Conversation: run.HarnessSessionID, Keep: func(points ...artifact.Digest) error {
 				return db.KeepStatePoints(ctx, run.ID, points...)
 			}})
 		},

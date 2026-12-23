@@ -249,6 +249,24 @@ export interface AttentionItem {
   kept?: { run_id: string; title: string; branch: string; reason: string; repository?: string }[]
 }
 
+/** A message that mentions the viewer and that they have not seen, in `attention.list`'s `mentions`. */
+export interface AttentionMention {
+  message_id: string
+  kind: Exclude<RoomMessageKind, 'system'>
+  run_id: string
+  workspace_id: string
+  title: string
+  harness: string
+  /** The member who wrote it. */
+  from: string
+  body: string
+  /** Every mention of the message, the viewer's among them. */
+  mentions: RoomMention[]
+  since: string
+  /** The session has ended. */
+  ended: boolean
+}
+
 export interface RunInputRespondResult {
   status: 'answered' | 'already_answered'
 }
@@ -1363,6 +1381,13 @@ export interface RoomMessageAnchor {
   transcript_offset?: number
 }
 
+/** The member a range of a message's body names: `length` UTF-16 code units from `start`, holding the name without an "@". */
+export interface RoomMention {
+  member_id: string
+  start: number
+  length: number
+}
+
 export interface RoomMessageFailure {
   code?: string
   message?: string
@@ -1383,6 +1408,8 @@ export interface RoomMessage {
   via?: string
   kind: RoomMessageKind
   body: string
+  /** The members `body` names, in its order. */
+  mentions?: RoomMention[]
   attachments?: string[]
   anchor?: RoomMessageAnchor
   correlation_id?: string

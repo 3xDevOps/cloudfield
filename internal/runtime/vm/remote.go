@@ -386,9 +386,16 @@ func (m *remote) helperOf(v *remoteVM) (helper, error) {
 }
 
 // attach is Main's output of v's VM, from its start for the first attach
-// after a boot this server asked for.
+// after a boot this server asked for. Main may have exited by that one: its
+// machine records that by itself, and the output is still there.
 func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, error) {
-	if _, err := m.running(ctx, v, "attach to"); err != nil {
+	m.mu.Lock()
+	reachable := m.running
+	if v.fresh {
+		reachable = m.up
+	}
+	m.mu.Unlock()
+	if _, err := reachable(ctx, v, "attach to"); err != nil {
 		return nil, err
 	}
 	h, err := m.helperOf(v)

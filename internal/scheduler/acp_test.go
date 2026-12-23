@@ -314,6 +314,7 @@ type acpExec struct {
 	agentOut   *io.PipeWriter
 	done       chan struct{}
 	stopErr    error
+	onStop     func()
 	wire       acpWire
 	exitCode   atomic.Int32
 	exitSignal atomic.Int32
@@ -353,6 +354,9 @@ func (e *acpExec) Wait(ctx context.Context) (runtime.ExitStatus, error) {
 }
 
 func (e *acpExec) Stop(ctx context.Context, _ time.Duration) (runtime.ExitStatus, error) {
+	if e.onStop != nil {
+		e.onStop()
+	}
 	if e.stopErr != nil {
 		return runtime.ExitStatus{}, e.stopErr
 	}
@@ -683,7 +687,7 @@ func TestEnhancedRunFormAnswerCarriesValues(t *testing.T) {
 }
 
 // A failed turn is not a turn end: an armed outcome report waits for one
-// that succeeds.
+// that succeeds, unless a person's message reopens the session first.
 func TestEnhancedRunFailedTurnDoesNotSettleReportedOutcome(t *testing.T) {
 	t.Parallel()
 	e, _ := newACPEnv(t)
@@ -694,15 +698,15 @@ func TestEnhancedRunFailedTurnDoesNotSettleReportedOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptRefuse}, false, nil); err == nil {
-		t.Fatal("Inject of a refused prompt succeeded")
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, acpmock.PromptRefuse); err == nil {
+		t.Fatal("a wake with a refused prompt succeeded")
 	}
 	got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
 	if !strings.HasPrefix(got.Reason, acpTurnFailedReason) || !strings.Contains(got.Reason, "Authentication required") {
 		t.Fatalf("reason %q", got.Reason)
 	}
 
-	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
+	if err := e.sched.WakeEnhanced(t.Context(), run.ID, "say pong"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "reported outcome after successful turn", func() bool {

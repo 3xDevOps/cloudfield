@@ -111,6 +111,14 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 		}
 	}
+	if s.moves != nil {
+		leaving, leavingErr := s.moves.RunTransfersLeaving(ctx)
+		if leavingErr != nil {
+			return fmt.Errorf("scheduler: recovery: %w", leavingErr)
+		}
+		active = slices.DeleteFunc(active, func(r *domain.Run) bool { return leaving[r.ID] })
+		defer s.finishLeaving(leaving)
+	}
 	all := active
 	active = slices.DeleteFunc(slices.Clone(active), elsewhere)
 	if len(active) > 0 {
@@ -1392,7 +1400,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			reportedAt = reportedAt.Add(-reportFinishDeadline)
 		}
 	}
-	var relaunched, idleAt, answeredAt, turnStarted time.Time
+	var relaunched, idleAt, answeredAt, noticeAt, turnStarted time.Time
 	if sc.RelaunchedAt != nil {
 		relaunched = *sc.RelaunchedAt
 	}
@@ -1401,6 +1409,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	if sc.IdleAnsweredAt != nil {
 		answeredAt = *sc.IdleAnsweredAt
+	}
+	if sc.IdleNoticeAt != nil {
+		noticeAt = *sc.IdleNoticeAt
 	}
 	if sc.TurnStartedAt != nil {
 		turnStarted = *sc.TurnStartedAt
@@ -1522,6 +1533,10 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		idleReportID:        sc.IdleReportID,
 		idleReportAt:        idleAt,
 		answeredAt:          answeredAt,
+		noticeAt:            noticeAt,
+		noticeSeen:          noticeAt,
+		promptsLost:         true,
+		laterReport:         sc.IdleLaterReport,
 		launchMode:          mode,
 		acp:                 acp,
 		appServer:           sc.AppServer || mode == domain.LaunchTUI && startedOnAppServer,
@@ -1605,6 +1620,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		diskNoticed:   sc.DiskNoticed,
 		diskFull:      sc.DiskFull,
 		diskAllowance: sc.DiskAllowance,
+		revivedAt:     sc.RevivedAt,
 		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
 }

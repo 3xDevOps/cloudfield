@@ -48,7 +48,7 @@ Finished: review and the rest) are in [status-identity.md](status-identity.md#se
 | subagent | A helper an agent runs inside its own session, such as a Claude Code subagent. | subsession |
 | workspace | A repository and the base branch sessions start from. Onboarding and its hover card use this one definition. | any other definition |
 | Home | The page. Board, List, Map and Lanes are its views. | "board" for the page: "Back to Home", not "Back to board" |
-| Needs you | Everything waiting on a person: questions, permission requests, approvals. | Blockers, Waiting on you |
+| Needs you | Everything waiting on a person: questions, permission requests, approvals, mentions. | Blockers, Waiting on you |
 | Enhanced, Standard, Background | The three session modes. | headless, Native messages |
 | sandbox | The container or virtual machine one session runs in. | container, as the general word |
 | machine | A computer that runs sessions: the main server, or one joined to it. Everywhere it shows by the name people gave it. | host, worker, node |

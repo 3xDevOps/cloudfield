@@ -661,6 +661,77 @@ func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
 	stands("saved whole again", 6, "five", artifact.Digest{6})
 }
 
+// A session whose machine is gone gets its last save on its branch, with
+// the git work that was saved with it, also where that save left work out,
+// where a later listing of its git work is current, and where the record of
+// its checkout is gone. A branch that went on meanwhile stays, and the
+// answer says where the save is.
+func TestTheLastSaveIsPublishedWithItsOwnGitWork(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprint("branch moved ", moved), func(t *testing.T) {
+			ctx := t.Context()
+			s := newCarriedSession(t)
+			run := capturedRun(s)
+			writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), "saved")
+			g := &recoveryCheckout{t: t, dir: s.checkout}
+			id := g.git("", strings.NewReader("theirs"), "hash-object", "-w", "--stdin")
+			g.git("", strings.NewReader("100644 "+id+" 2\tconflicted.txt\n100644 "+id+" 3\tconflicted.txt\n"), "update-index", "--index-info")
+			state := noState
+			state.Conversation = "conversation-a"
+			c := artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000, 0), Live: true}
+			if left, err := s.e.SaveRunning(ctx, run, c, state); err != nil || len(left) == 0 {
+				t.Fatalf("the save left out %v, %v; want what is staged", left, err)
+			}
+			saved, err := s.e.LastSaved(run)
+			if err != nil || saved.Digest == "" || saved.Conversation != "conversation-a" || len(saved.LeftOut) == 0 {
+				t.Fatalf("the last save is %+v, %v", saved, err)
+			}
+			archive := savedRepo(s.repo, run.ID)
+			m, err := readCapture(archive, run.ID, saved.Digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = writeDurable(filepath.Join(carryDir(archive, run.ID), carryLatest), []byte(strings.Repeat("ab", 32))); err != nil {
+				t.Fatal(err)
+			}
+			meta, err := s.e.runMetaPath(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Remove(meta); err != nil {
+				t.Fatal(err)
+			}
+			branch, tip := "refs/heads/"+run.Branch, ""
+			if moved {
+				head := runCheckoutGit(t, s.repo, "rev-parse", branch)
+				tip = runCheckoutGit(t, s.repo, append(strings.Fields(testAuthor), "commit-tree", head+"^{tree}", "-p", head, "-m", "pushed since")...)
+				runCheckoutGit(t, s.repo, "update-ref", branch, tip)
+			}
+			for range 2 {
+				got, publishErr := s.e.PublishSaved(ctx, run, saved.Digest, "saved work", domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, nil)
+				if publishErr != nil {
+					t.Fatal(publishErr)
+				}
+				want := PublishedSave{Commit: got.Commit}
+				if moved {
+					want.Beside = carriedRoot + m.Carry[:12] + "/HEAD"
+				} else {
+					tip = got.Commit
+				}
+				if now := runCheckoutGit(t, s.repo, "rev-parse", branch); got != want || now != tip {
+					t.Fatalf("published %+v with the branch at %s; want %+v and %s", got, now, want, tip)
+				}
+				if text := runCheckoutGit(t, archive, "show", got.Commit+":work.txt"); text != "saved" {
+					t.Fatalf("the commit has %q; want what was saved", text)
+				}
+			}
+			if carry, _, digest, carryErr := s.e.latestCarry(ctx, run.ID, s.repo); carryErr != nil || digest != m.Carry || len(carry.Stashes) == 0 {
+				t.Fatalf("the next checkout gets %s, %v with %d stashes; want what was saved with the files", digest, carryErr, len(carry.Stashes))
+			}
+		})
+	}
+}
+
 // A save that made its git work current and nothing after it leaves the
 // save before it whole, also after another save fails.
 func TestTheNewestFinishedSaveStaysWhole(t *testing.T) {

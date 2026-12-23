@@ -114,7 +114,7 @@ func main() {
 		exitOn(mcp(args))
 	case "report":
 		report(args)
-	case "codex-app-server":
+	case codexapp.Command:
 		os.Exit(codexapp.Launch(args, os.Stderr))
 	case "carry-hook":
 		os.Exit(carryHook())

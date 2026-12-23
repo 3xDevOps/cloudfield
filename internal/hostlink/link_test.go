@@ -49,7 +49,9 @@ type fakePrimary struct {
 	ln     net.Listener
 	hellos atomic.Int32
 	mu     sync.Mutex
-	refuse error
+	// hostname is what the last Hello called its machine.
+	hostname string
+	refuse   error
 	// mode is what Hello and heartbeats answer.
 	mode string
 	// controls, downs and streams get each control connection, each down
@@ -61,6 +63,9 @@ type fakePrimary struct {
 	// noFleet has the primary know no fleet channel, as an older server.
 	// Where it does, it echoes what comes on one.
 	noFleet bool
+	// verified, when set, is what the primary does with a connection whose
+	// key it has just proved.
+	verified func(net.Conn) error
 	// bulks gets each bulk connection the same way.
 	bulks chan *ssh.ServerConn
 }
@@ -106,6 +111,16 @@ func startPrimary(t *testing.T) *fakePrimary {
 }
 
 func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
+	p.mu.Lock()
+	verified := p.verified
+	p.mu.Unlock()
+	if verified != nil {
+		own := *cfg
+		own.VerifiedPublicKeyCallback = func(_ ssh.ConnMetadata, _ ssh.PublicKey, perms *ssh.Permissions, _ string) (*ssh.Permissions, error) {
+			return perms, verified(c)
+		}
+		cfg = &own
+	}
 	sconn, chans, reqs, err := ssh.NewServerConn(c, cfg)
 	if err != nil {
 		return
@@ -150,13 +165,14 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	}
 }
 
-func (p *fakePrimary) Hello(context.Context, *hostpb.HelloRequest) (*hostpb.HelloReply, error) {
+func (p *fakePrimary) Hello(_ context.Context, req *hostpb.HelloRequest) (*hostpb.HelloReply, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.refuse != nil {
 		return nil, p.refuse
 	}
 	p.hellos.Add(1)
+	p.hostname = req.GetHostname()
 	return &hostpb.HelloReply{HostId: "host-hello", ServerId: edgeproto.ServerID(p.key.PublicKey()),
 		Protocol: hostproto.Version, MinProtocol: hostproto.MinVersion, Mode: p.mode, Release: "v1.0.0 (test)"}, nil
 }
@@ -261,7 +277,7 @@ func TestRefusalsKeepTheirReason(t *testing.T) {
 
 	other := startLink(t, p.ln.Addr().String(), edgeproto.ServerID(newKey(t).PublicKey()))
 	st := waitStatus(t, other, "refused", func(s Status) bool { return s.State == StateRefused })
-	if !strings.Contains(st.Error, "is not the Cloudfield server the join code named") {
+	if !strings.Contains(st.Error, "is not the main server the join code named") {
 		t.Fatalf("pin refusal = %q", st.Error)
 	}
 	if n := p.hellos.Load(); n != 1 {
@@ -418,11 +434,77 @@ func TestRefusedJoinLeavesNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "is not the Cloudfield server the join code named") {
+	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "is not the main server the join code named") {
 		t.Fatalf("join with another server's code = %v", err)
 	}
 	if _, err = os.Stat(KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("key after a refused join: %v; want none", err)
+	}
+}
+
+// A join whose answer is lost keeps its key and its link, so that Resume
+// finishes it with no other code where the primary took it.
+func TestAJoinWhoseAnswerIsLostIsResumed(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	p.mu.Lock()
+	p.verified = func(c net.Conn) error { return c.Close() }
+	p.mu.Unlock()
+	code, err := hostproto.NewJoinCode(edgeproto.ServerID(p.key.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err = Join(t.Context(), dir, p.ln.Addr().String(), code, "build-box", false); err == nil || !strings.Contains(err.Error(), "run the same command again") {
+		t.Fatalf("join whose answer was lost = %v", err)
+	}
+	key, err := os.ReadFile(KeyPath(dir))
+	if err != nil {
+		t.Fatalf("the key the primary may hold is gone: %v", err)
+	}
+	p.mu.Lock()
+	p.verified = nil
+	p.mu.Unlock()
+	j, err := Resume(t.Context(), dir, "")
+	if err != nil || j.HelloErr != nil || j.HostID != "host-hello" {
+		t.Fatalf("resume = %+v, %v", j, err)
+	}
+	p.mu.Lock()
+	name := p.hostname
+	p.mu.Unlock()
+	if name != "build-box" {
+		t.Errorf("the primary was told the name %q, want the one the join was given", name)
+	}
+	if link, linkErr := ReadLink(dir); linkErr != nil || link.HostID != "host-hello" {
+		t.Errorf("link.json = %+v, %v", link, linkErr)
+	}
+	if after, readErr := os.ReadFile(KeyPath(dir)); readErr != nil || string(after) != string(key) {
+		t.Errorf("the key changed, %v", readErr)
+	}
+}
+
+// A join the primary refuses once it knows the key leaves the machine as it
+// was.
+func TestAJoinWithARefusedCodeLeavesNothing(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	p.mu.Lock()
+	p.verified = func(net.Conn) error {
+		return &ssh.BannerError{Err: errors.New("refused"), Message: "this join code expired\n"}
+	}
+	p.mu.Unlock()
+	code, err := hostproto.NewJoinCode(edgeproto.ServerID(p.key.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err = Join(t.Context(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "this join code expired") {
+		t.Fatalf("join with an expired code = %v", err)
+	}
+	for _, path := range []string{KeyPath(dir), linkPath(dir)} {
+		if _, err = os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s after a refused join: %v; want none", path, err)
+		}
 	}
 }
 

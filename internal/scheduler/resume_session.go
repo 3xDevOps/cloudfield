@@ -27,6 +27,9 @@ type ResumeOptions struct {
 	// Detach detaches a subsession whose parent has ended from that parent
 	// in the write that reopens it, so a refusal leaves it attached.
 	Detach bool
+	// Elsewhere starts a session whose joined machine a person removed on
+	// this server, from its last save. It is resumed as an ended session is.
+	Elsewhere bool
 }
 
 // Relaunch is ResumeSession with nothing more to check.
@@ -63,7 +66,11 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if old.Harness == "codex" && opts.Account != nil && (old.AccountLogin.Added() || opts.Account.Login.Added()) {
 		return nil, errors.New("select a named Codex login only on a new session")
 	}
-	if !old.Status.Terminal() {
+	comes, err := s.comesHere(ctx, old, opts.Elsewhere)
+	if err != nil {
+		return nil, err
+	}
+	if !old.Status.Terminal() && !comes {
 		s.mu.Lock()
 		entry := s.runs[run]
 		live := entry != nil && !entry.status.Terminal()
@@ -99,8 +106,10 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	var login *resumeLogin
 	if opts.Account != nil && *opts.Account != old.Account() {
 		login = &resumeLogin{account: *opts.Account}
-		if err = s.machineAccount(ctx, old, login.account.Member); err != nil {
-			return nil, err
+		if !comes {
+			if err = s.machineAccount(ctx, old, login.account.Member); err != nil {
+				return nil, err
+			}
 		}
 		if login.perUse, err = s.LoginPerUse(ctx, old.HomeMember(), login.account, old.Harness); err != nil {
 			return nil, err
@@ -111,7 +120,18 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 			return nil, err
 		}
 	}
-	return s.resumeFresh(ctx, run, actor, login, opts.Detach)
+	// Taken before a move changes anything, and kept for the build.
+	admitted, err := s.admitResume(ctx, run, actor)
+	if err != nil {
+		return nil, err
+	}
+	if comes {
+		if err = s.moveHere(ctx, run, actor); err != nil {
+			admitted()
+			return nil, err
+		}
+	}
+	return s.resumeFresh(ctx, run, actor, login, opts.Detach, admitted)
 }
 
 // legacyHome refuses a sandbox for session run on account when run is a row
@@ -147,15 +167,8 @@ func reopenedRow(r *domain.Run, now time.Time) *domain.Run {
 	return &open
 }
 
-// resumeFresh reopens ended session run and starts the build of a new
-// sandbox, which goes on after it answers. A sandbox the session kept from
-// an earlier server, whose end waits, is the build's first step: its work
-// is saved and it is removed. The record with its intent is on disk before
-// the row is claimed, so a crash between the two finds an intent on an
-// ended session and never an open row with nothing. The call takes the
-// launch's admission and hands it to the build. login, when set, is
-// written to the reopened row for the build to mount.
-func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID, login *resumeLogin, detach bool) (*domain.Run, error) {
+// admitResume takes the admission of a launch for the resume of run.
+func (s *Scheduler) admitResume(ctx context.Context, run domain.RunID, actor domain.MemberID) (release func(), err error) {
 	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: actor})
 	if err != nil {
 		return nil, err
@@ -171,10 +184,21 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		awake.release()
 		return nil, err
 	}
-	release := func() {
+	return func() {
 		reserved()
 		awake.release()
-	}
+	}, nil
+}
+
+// resumeFresh reopens ended session run and starts the build of a new
+// sandbox, which goes on after it answers. A sandbox the session kept from
+// an earlier server, whose end waits, is the build's first step: its work
+// is saved and it is removed. The record with its intent is on disk before
+// the row is claimed, so a crash between the two finds an intent on an
+// ended session and never an open row with nothing. release gives back the
+// launch's admission, which the call hands to the build. login, when set,
+// is written to the reopened row for the build to mount.
+func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID, login *resumeLogin, detach bool, release func()) (*domain.Run, error) {
 	now := time.Now().UTC()
 	s.archiveMu.Lock()
 	s.mu.Lock()

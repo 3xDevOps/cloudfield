@@ -43,6 +43,7 @@ import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
 import { useResumeAction } from '@/routes/run/resume-action'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
+import type { NoteLanding } from '@/routes/run/note-landing'
 import { NoteMessage, Notes } from '@/routes/run/note-thread'
 import type { RunPullRequest } from '@/routes/run/pull-request'
 import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
@@ -231,7 +232,7 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
 const recentDone = 5
 
 /** Completed comments: still viewable, per decision 3, however the Chat view shows open ones. */
-export function DoneNotes({ run, inset }: { run: RunRecord; inset: boolean }) {
+export function DoneNotes({ run, inset, landing }: { run: RunRecord; inset: boolean; landing?: NoteLanding }) {
   const messages = useStore((s) => s.roomMessages[run.id] ?? emptyMessages)
   const [all, setAll] = useState(false)
   // Newest completed first, by the same time the card shows.
@@ -241,13 +242,14 @@ export function DoneNotes({ run, inset }: { run: RunRecord; inset: boolean }) {
     [messages],
   )
   if (done.length === 0) return null
+  if (!all && done.slice(recentDone).some((m) => m.id === landing?.id)) setAll(true)
   const shown = all ? done : done.slice(0, recentDone)
   return (
     <Section title="Done" count={done.length} inset={inset}>
       <ol className="flex flex-col gap-4">
         {shown.map((m) => (
           <li key={m.id}>
-            <NoteMessage authorID={m.actor_id} authorName={m.actor_display_name} via={m.via} at={m.resolved_at ?? m.created_at} body={m.body} done />
+            <NoteMessage id={m.id} authorID={m.actor_id} authorName={m.actor_display_name} via={m.via} at={m.resolved_at ?? m.created_at} body={m.body} mentions={m.mentions} done land={m.id === landing?.id ? landing.land : undefined} />
           </li>
         ))}
       </ol>
@@ -810,7 +812,7 @@ export function RunDetails({ run, covered, shown, agent, agentName, room, nav, i
       )}
       {interrupted && <LastInterruption run={run} inset={inset} />}
       <Facts run={run} agent={agent} agentName={agentName} inset={inset} covered={covered} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
-      <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
+      <Notes run={run} room={room} nav={nav} inset={inset} covered={covered} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
       <WaitConditions run={run} inset={inset} />
       <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />

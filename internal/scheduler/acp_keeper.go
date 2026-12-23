@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -56,11 +57,8 @@ func (s *Scheduler) keeperCLI(info runtime.ContainerInfo) string {
 // startKeeper starts command, which serves the ACP server name, under a keeper
 // and returns the keeper's exec once it listens. The keeper starts command as
 // the container's user, as an exec without a user would run. The run records
-// the exec and how to reattach before the adapter can do anything. protect is
-// the environment that has the keeper, and its bridge, rank the agent behind
-// its commands when memory runs out; empty for an agent with no way to tell
-// its commands apart.
-func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, protect []string) (runtime.ManagedExec, error) {
+// the exec and how to reattach before the adapter can do anything.
+func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string) (runtime.ManagedExec, error) {
 	info, err := d.s.cfg.Runtime.Inspect(ctx, cid)
 	if err != nil {
 		return nil, fmt.Errorf("inspect the container's user: %w", err)
@@ -72,7 +70,7 @@ func (d *acpDriver) startKeeper(ctx context.Context, entry *supervised, managed 
 		WorkingDir:  d.s.cfg.WorktreeMount,
 		CreationKey: "acp-" + rand.Text(),
 		// A container started for a Standard run lacks both.
-		Env: append(slices.Clone(enhancedExecEnv), protect...),
+		Env: slices.Clone(enhancedExecEnv),
 	})
 	runtime.Part(ctx, "keeper_exec")
 	if err != nil {
@@ -151,12 +149,12 @@ type keeperOutputError struct{ line string }
 func (e *keeperOutputError) Error() string { return fmt.Sprintf("unexpected keeper output %q", e.line) }
 
 // startKept starts command under a new keeper and attaches to it.
-func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, protect []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
-	exec, err := d.startKeeper(ctx, entry, managed, cid, name, command, protect)
+func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
+	exec, err := d.startKeeper(ctx, entry, managed, cid, name, command)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	keeper, bridge, err := d.attachKeeper(ctx, entry, managed, cid, protect)
+	keeper, bridge, err := d.attachKeeper(ctx, entry, managed, cid)
 	runtime.Part(ctx, "bridge")
 	if err != nil {
 		err = fmt.Errorf("attach to %s's keeper: %w", name, err)
@@ -215,9 +213,9 @@ func (r *acpRun) exit() *acpkeeper.Exit {
 // dialKeeper connects to the keeper that listens on socket in container cid.
 // A runtime that reaches a container's sockets carries the connection itself.
 // Any other, and a session VM booted by a server from before that, runs a
-// bridge exec named by key with env, and dialKeeper returns it with the tail
-// of its stderr; the bridge ends with the connection.
-func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecRuntime, cid runtime.ID, socket, key string, env []string) (io.ReadWriteCloser, runtime.ManagedExec, *tailBuffer, error) {
+// bridge exec named by key, and dialKeeper returns it with the tail of its
+// stderr; the bridge ends with the connection.
+func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecRuntime, cid runtime.ID, socket, key string) (io.ReadWriteCloser, runtime.ManagedExec, *tailBuffer, error) {
 	if sockets, ok := s.cfg.Runtime.(runtime.SocketRuntime); ok {
 		conn, err := sockets.DialSocket(ctx, cid, socket)
 		if !errors.Is(err, errors.ErrUnsupported) {
@@ -232,7 +230,6 @@ func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecR
 		Argv:        acpkeeper.AttachArgv(s.keeperCLI(info), socket),
 		User:        keeperUser,
 		CreationKey: key,
-		Env:         env,
 	})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("start the keeper bridge: %w", err)
@@ -245,7 +242,7 @@ func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecR
 
 // attachKeeper connects to the run's keeper as the next generation. bridge
 // is the exec that carries the attachment, nil when the runtime does.
-func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, protect []string) (*acpkeeper.Client, runtime.ManagedExec, error) {
+func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID) (*acpkeeper.Client, runtime.ManagedExec, error) {
 	d.s.mu.Lock()
 	record := entry.agentKeeper
 	d.s.mu.Unlock()
@@ -258,7 +255,7 @@ func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed
 	if err := d.persist(entry, func() { entry.agentKeeper = &next }); err != nil {
 		return nil, nil, fmt.Errorf("record the keeper generation: %w", err)
 	}
-	conn, bridge, stderr, err := d.s.dialKeeper(ctx, managed, cid, next.Socket, "acp-attach-"+rand.Text(), protect)
+	conn, bridge, stderr, err := d.s.dialKeeper(ctx, managed, cid, next.Socket, "acp-attach-"+rand.Text())
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect to the keeper: %w", err)
 	}
@@ -278,7 +275,7 @@ func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed
 
 // reattach takes over the keeper an earlier server process left running,
 // whose agent has a session open, or with held is initialized and has none.
-func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, protect []string, held bool) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
+func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, held bool) (runtime.ManagedExec, *acpkeeper.Client, runtime.ManagedExec, error) {
 	d.s.mu.Lock()
 	identity := entry.agentExec
 	d.s.mu.Unlock()
@@ -293,7 +290,7 @@ func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed run
 		}
 		return nil, nil, nil, fmt.Errorf("recover the keeper exec: %w", err)
 	}
-	client, bridge, err := d.attachKeeper(ctx, entry, managed, cid, protect)
+	client, bridge, err := d.attachKeeper(ctx, entry, managed, cid)
 	runtime.Part(ctx, "bridge")
 	if err != nil {
 		if d.s.onWorker(ctx, entry.runID) && !keeperAnswered(ctx, exec, err) {
@@ -328,6 +325,9 @@ func (s *Scheduler) Reattached(run domain.RunID) (delivered []string, state coll
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch entry := s.runs[run]; {
+	// The keeper answers before the session can accept redelivery.
+	case s.workerRecovering[run] || entry != nil && entry.workerReopening:
+		return nil, collab.Undecided
 	case entry == nil:
 		return nil, collab.Restored
 	case entry.keeperAdopted:
@@ -403,7 +403,7 @@ func (s *Scheduler) lostWorker(run domain.RunID, r *acpRun) bool {
 // unproved reports whether err, from RecoverExec, leaves open that the
 // command still runs, as a worker out of reach does.
 func unproved(err error) bool {
-	return errors.Is(err, runtime.ErrExecUnavailable) && !errors.Is(err, runtime.ErrNotFound)
+	return errors.Is(err, runtime.ErrExecUnavailable) && !errors.Is(err, runtime.ErrNotFound) && !errors.Is(err, devexec.ErrNoSupervisor)
 }
 
 // onWorker reports whether run's sandbox is a worker's, whose silence says

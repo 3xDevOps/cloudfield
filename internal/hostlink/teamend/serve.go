@@ -23,7 +23,8 @@ import (
 )
 
 // dialTimeout bounds the TCP connection and the SSH handshake of one
-// dial, and the wait for the controller's answer to the claim.
+// dial, and then everything up to the first heartbeat, which has no other
+// way to find that the controller went silent.
 const dialTimeout = 30 * time.Second
 
 // Conn is one connection this machine makes to the controller of Target.
@@ -77,7 +78,7 @@ func Serve(ctx context.Context, c Conn) error {
 		_ = raw.Close()
 		return ended(ctx, err)
 	}
-	_ = raw.SetDeadline(time.Time{})
+	_ = raw.SetDeadline(time.Now().Add(dialTimeout))
 	client := ssh.NewClient(sconn, chans, reqs)
 	defer func() { _ = client.Close() }()
 	// Taken from before the claim: a channel left waiting stalls the
@@ -155,6 +156,7 @@ func Serve(ctx context.Context, c Conn) error {
 		<-down.Done()
 		lost <- errors.New("the down channel closed")
 	}()
+	_ = raw.SetDeadline(time.Time{})
 	return ended(ctx, beat(ctx, hostpb.NewPrimaryClient(beats), guard, lost))
 }
 
@@ -191,8 +193,6 @@ func claim(ctx context.Context, client *ssh.Client, c Conn) (string, error) {
 	defer func() { _ = ch.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
 	defer stop()
-	late := time.AfterFunc(dialTimeout, func() { _ = ch.Close() })
-	defer late.Stop()
 	var admitted linkwire.Admitted
 	if err = linkwire.ReadFrame(ch, &admitted); err != nil {
 		return "", fmt.Errorf("the controller's answer to this machine's claim was lost: %w", err)

@@ -324,7 +324,8 @@ func (s *workerSessions) forgetRemoval(host string) {
 // The machine takes no session from here on. Each of its sessions is
 // paused, saved whole while it stands still, and held so until the end.
 // Unless force is set, one that is not kept whole refuses the removal: the
-// machine and its sessions are then put back as they were. The machine's
+// machine and its sessions are then put back as they were. With force it
+// stays paused all the same, where the machine confirmed that. The machine's
 // assignment is withdrawn, durably, before its row says it is gone.
 func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) (err error) {
 	if s.fleet == nil {
@@ -406,12 +407,13 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 			let, holdErr := s.holdSaved(saving, run, pausing(run))
 			mu.Lock()
 			defer mu.Unlock()
+			if let != nil {
+				held[run] = let
+			}
 			if holdErr != nil {
 				slog.Info("server: a session is not kept whole before its machine is removed", "session", run, "error", holdErr)
 				unsaved = append(unsaved, run)
-				return
 			}
-			held[run] = let
 		})
 	}
 	wg.Wait()
@@ -464,7 +466,7 @@ func (s *workerSessions) holdSaved(ctx context.Context, run domain.RunID, pausin
 			}
 			return nil
 		})
-		if holdErr == nil || !s.lifecycle.Busy(run) {
+		if let != nil || !s.lifecycle.Busy(run) {
 			return let, holdErr
 		}
 		select {

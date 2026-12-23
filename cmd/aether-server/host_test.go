@@ -118,7 +118,7 @@ func TestHostJoinRefusals(t *testing.T) {
 		yes                    bool
 		want                   string
 	}{
-		{"no port", t.TempDir(), "server.example", code, true, "want the server's host:port"},
+		{"no port", t.TempDir(), "server.example", code, true, "want the main server's host:port"},
 		{"code as the address", t.TempDir(), code, code, true, "that is the join code"},
 		{"server data dir", server, "server.example:2222", code, true, "a Cloudfield server's data directory"},
 		{"stdin without --yes", t.TempDir(), "server.example:2222", code, false, "add --yes"},
@@ -142,7 +142,7 @@ func TestHostJoinBareVMs(t *testing.T) {
 		bare bool
 		want string
 	}{
-		{"asked", true, "this machine also runs bare VMs for the server, for team tlocal"},
+		{"asked", true, "this machine also runs bare VMs for the main server, for team tlocal"},
 		{"not asked", false, ""},
 	} {
 		p := testprimary.Start(t, "127.0.0.1:0")
@@ -192,6 +192,7 @@ func TestHostStatus(t *testing.T) {
 	}{
 		{"no status yet", nil, false, "link: host serve has not run yet"},
 		{"connected", &hostlink.Status{State: hostlink.StateConnected, Since: now, UpdatedAt: now, RoundTripMillis: 1.5, Mode: "joined", PrimaryRelease: "v1.0.0"}, true, "round trip 1.5 ms"},
+		{"turned off", &hostlink.Status{State: hostlink.StateConnected, Since: now, UpdatedAt: now, Mode: "off"}, true, "host-1, off: no new session starts here"},
 		{"refused", &hostlink.Status{State: hostlink.StateRefused, Since: now, UpdatedAt: now, Error: "this machine is not a host of this server"}, false, "link: refused since"},
 		{"stale", &hostlink.Status{State: hostlink.StateConnected, Since: now, UpdatedAt: now.Add(-time.Minute)}, false, "host serve is not running"},
 	} {
@@ -201,7 +202,7 @@ func TestHostStatus(t *testing.T) {
 		var out bytes.Buffer
 		err := hostStatus(&out, dir, now)
 		if c.linked != (err == nil) || (err != nil && !errors.Is(err, errHostNotLinked)) || !strings.Contains(out.String(), c.want) ||
-			!strings.Contains(out.String(), "this machine: host host-1") && c.status != nil {
+			!strings.Contains(out.String(), "this machine: host-1") && c.status != nil {
 			t.Errorf("%s: %v\n%s", c.name, err, out.String())
 		}
 	}

@@ -220,6 +220,31 @@ func TestAWorkerLeavesAConnectionThatWentQuiet(t *testing.T) {
 	}
 }
 
+// A connection that goes quiet while the link is still being set up is
+// given up too: no heartbeat watches it yet.
+func TestAWorkerGivesUpALinkThatWentQuietWhileItOpened(t *testing.T) {
+	t.Parallel()
+	b := newServeBed(t)
+	proxy := linktest.New(t, b.addr)
+	conn := b.conn()
+	conn.Target.Address = proxy.Addr()
+	guard := conn.Guard
+	conn.Guard = func(l *workercheck.Link) (hostlink.Guard, error) {
+		proxy.SetDrop(true)
+		return guard(l)
+	}
+	served := make(chan error, 1)
+	go func() { served <- teamend.Serve(context.Background(), conn) }()
+	select {
+	case err := <-served:
+		if err == nil {
+			t.Fatal("serve returned nil for a link that never came up")
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the worker still waits for a controller that went quiet a minute ago")
+	}
+}
+
 // A worker the controller refuses opens no link. One that does not take
 // the controller's certificate ends the connection it was admitted on and
 // raises no fence. One with no fence for its link serves nothing and

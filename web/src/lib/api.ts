@@ -16,6 +16,7 @@ import type {
   LinearStatus,
   LinearTeam,
   AttentionItem,
+  AttentionMention,
   QuestionAnswerResult,
   QuestionHistoryItem,
   BudgetReport,
@@ -88,6 +89,7 @@ import type {
   RoomResolveResult,
   RunChildrenResult,
   RunChildrenSetting,
+  RoomMention,
   RoomMessage,
   RoomMessageListResult,
   RoomPostResult,
@@ -918,7 +920,7 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
   /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
   questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
@@ -1023,6 +1025,7 @@ export const api = {
     run_id: string
     kind: RoomMessageKind
     body: string
+    mentions?: RoomMention[]
     attachments?: string[]
     anchor?: RoomMessageAnchor
     correlation_id?: string
@@ -1042,6 +1045,11 @@ export const api = {
   /** Withdraws the caller's own message while it waits for the agent with a cause, so it can be changed and sent again. */
   runRoomTakeBack: (messageID: string) =>
     call<{ message: RoomMessage }>('run.room.take_back', { message_id: messageID }).then((r) => r.message),
+  /** The members a message of the caller's in this session may mention. */
+  runRoomMentionable: (params: { workspace_id: string; run_id: string }) =>
+    call<{ member_ids: string[] }>('run.room.mentionable', params),
+  /** Marks the caller's own mentions in these messages seen, at most 100 messages a call. */
+  runRoomMentionSeen: (params: { message_ids: string[] }) => call<unknown>('run.room.mention_seen', params),
   runEvidenceList: (params: {
     workspace_id: string
     run_id: string
