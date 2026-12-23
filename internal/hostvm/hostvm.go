@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // Engine is the part of *vm.Host the service drives.
@@ -96,6 +97,9 @@ type Service struct {
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.
 	unlisten func(ctx context.Context, run string, generation int64) error
+	// home is the mounts of a sign-in's VM, which has a home and no disks;
+	// nil where the machine carries no streams.
+	home func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) ([]runtime.Mount, error)
 
 	// mu orders an egress list's check of its generation and its keeping
 	// with a destroy's dropping of the list and with every change of a
@@ -161,7 +165,8 @@ func (s *Service) Reserve(memoryBytes int64) (release func(), err error) {
 func (s *Service) Close() error { return s.runner.Close() }
 
 func (s *Service) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	if !runPattern.MatchString(req.GetRunId()) {
+	// Only a team's service, whose calls are exact, has sign-ins.
+	if run := req.GetRunId(); !runPattern.MatchString(run) && (!s.exact || !vmkind.IsSignIn(run)) {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: fmt.Sprintf("no session %q", req.GetRunId())}, nil
 	}
 	return s.runner.Call(ctx, req), nil
@@ -668,6 +673,19 @@ func asked(run string, generation int64, h *hostpb.HostSpec) (runtime.Spec, erro
 // sessionSpec is the engine's spec for run's VM. Every path in it is the
 // host's own: the primary sends kinds, never a path on this machine.
 func sessionSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
+	spec, err := plainSpec(run, h)
+	if err != nil {
+		return runtime.Spec{}, err
+	}
+	if got := spec.Env[coordtransport.RunIDEnv]; got != run {
+		return runtime.Spec{}, fmt.Errorf("%s is %q, not the session's %q", coordtransport.RunIDEnv, got, run)
+	}
+	return spec, spec.Validate()
+}
+
+// plainSpec is the engine's spec for a VM that needs nothing this machine
+// holds or carries for it.
+func plainSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 	if h == nil {
 		return runtime.Spec{}, errors.New("a create carries the VM's spec")
 	}
@@ -696,14 +714,10 @@ func sessionSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 		}
 		env[k] = v
 	}
-	if env[coordtransport.RunIDEnv] != run {
-		return runtime.Spec{}, fmt.Errorf("%s is %q, not the session's %q", coordtransport.RunIDEnv, env[coordtransport.RunIDEnv], run)
-	}
-	spec := runtime.Spec{
+	return runtime.Spec{
 		Image: h.GetImage(), Env: env, WorkingDir: h.GetWorkingDir(), Command: h.GetCommand(), TTY: h.GetTty(),
 		SetupScript: h.GetSetupScript(), NestedDocker: h.GetNestedDocker(), Egress: h.GetEgress(), Sudo: h.GetSudo(),
 		SecretEnv: h.GetSecretEnv(), CPULimit: h.GetCpuLimit(), MemoryLimitBytes: h.GetMemoryLimitBytes(),
 		PidsLimit: h.GetPidsLimit(), User: h.GetUser(), CreationKey: run, Fingerprint: h.GetFingerprint(),
-	}
-	return spec, spec.Validate()
+	}, nil
 }

@@ -41,6 +41,10 @@ type WorkerSessions struct {
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string
+	// SignIns has the workers also run the sign-ins of members' default
+	// Claude Code logins, each in a VM of its own. It needs HoldPath and
+	// FinalizePath. Off, they run where they did.
+	SignIns bool
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one
