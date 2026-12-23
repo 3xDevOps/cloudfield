@@ -91,11 +91,12 @@ func (s *Server) resumeRun(ctx context.Context, member domain.MemberID, run *dom
 	id := run.ID
 	var err error
 	var perr *protocol.Error
-	if run.Status.Terminal() {
+	elsewhere := method == protocol.MethodRunStartElsewhere
+	if run.Status.Terminal() || elsewhere {
 		s.authorizationMu.Lock()
 		// Another resume may have reopened the session while this one waited
 		// for the lock: it is then resumed open, never waiting on that build.
-		if run, err = s.cfg.Store.GetRun(ctx, id); err == nil && run.Status.Terminal() {
+		if run, err = s.cfg.Store.GetRun(ctx, id); err == nil && (run.Status.Terminal() || elsewhere) {
 			defer s.authorizationMu.Unlock()
 			if perr = s.staleResume(ctx, run); perr != nil {
 				return nil, false, perr
@@ -165,7 +166,7 @@ func (s *Server) resumeRun(ctx context.Context, member domain.MemberID, run *dom
 // the row the scheduler reopens, so a revocation cannot commit between the
 // checks and the reopening.
 func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain.Run, p protocol.RunResumeParams, method string) (any, *protocol.Error) {
-	opts := scheduler.ResumeOptions{Detach: p.Detach}
+	opts := scheduler.ResumeOptions{Detach: p.Detach, Elsewhere: method == protocol.MethodRunStartElsewhere}
 	if p.AccountMemberID != "" || p.Login != "" {
 		if run.Harness == "codex" && (run.AccountLogin.Added() || domain.LoginID(p.Login).Added()) {
 			return nil, invalidParams("select a named Codex login only on a new session")
@@ -182,7 +183,8 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 	reopened, err := s.cfg.Runs.ResumeSession(ctx, run.ID, member, opts)
 	if err != nil {
 		perr := rpcError(err)
-		if s.keepResume(ctx, run, member, method, p, err) {
+		// What waits is tried again as a resume, which moves no session.
+		if !opts.Elsewhere && s.keepResume(ctx, run, member, method, p, err) {
 			perr = waitingRefusal(perr)
 		}
 		return nil, perr

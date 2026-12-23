@@ -216,6 +216,9 @@ type Config struct {
 	// MachineGone removes a joined machine that may have sessions, in place
 	// of the store's RemoveHost. Nil, no joined machine has any.
 	MachineGone func(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) error
+	// MachineReached is whether the link a joined machine's sessions are
+	// served on is open. Without it such a link is as the machine's own.
+	MachineReached func(ctx context.Context, host domain.HostID) bool
 	// LastSave is when the work of a session on a joined machine was last
 	// kept on this server, nil before the first time, and why the newest
 	// save failed, if it did. Nil is a server that has no such session.

@@ -150,13 +150,15 @@ func (s *workerSessions) eligible(ctx context.Context, worker string) error {
 // session's record names.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	if req.GetOp() == "destroy" && h.s.joined {
-		// The VM of a session whose machine was removed is that machine's
-		// to discard: nothing is asked of it, and the session is here.
-		run := domain.RunID(req.GetRunId())
-		if h.s.LeaveMachine(ctx, run) == nil {
-			if machine, err := h.s.db.PlacedMachine(ctx, run); err == nil && machine == "" {
-				return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
-			}
+		// The VM of a session that left a removed machine is that machine's
+		// to discard, and nothing is asked of it. Only the recorded move of
+		// that very sandbox says so.
+		t, err := h.s.db.RunTransfer(ctx, domain.RunID(req.GetRunId()))
+		if err == nil && t.Generation == req.GetGeneration() {
+			return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
 		}
 	}
 	if req.GetOp() != "create" {

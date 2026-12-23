@@ -908,6 +908,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		sshCfg.WorkerStreams = s.workers.streamsOf
 		if cfg.Workers.Joined {
 			sshCfg.MachineGone, sshCfg.LastSave = s.workers.machineGone, s.workers.lastSave
+			sshCfg.MachineReached = s.workers.reached
 		}
 	}
 	if s.issuer != nil {

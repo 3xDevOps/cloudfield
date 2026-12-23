@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,114 +11,269 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// savedPublisher is the git engine as a session whose machine is gone needs
-// it (gitengine.Engine.PublishSaved).
+// A session whose joined machine a person removed goes on as a session of
+// this server in one recorded move (store.RunTransfer). What it goes on
+// from is chosen once, and recorded with the change of its placement. It
+// then leaves the machine, as an ended session, and what was saved is put in
+// place as the first step of its next sandbox's build. Each step is made
+// again from the record after a failure or a restart.
+
+// savedPublisher is the git engine as such a session needs it.
 type savedPublisher interface {
-	PublishSaved(ctx context.Context, run *domain.Run, message string, author domain.GitIdentity, signingKey []byte) (gitengine.LastWork, error)
+	LastSaved(run *domain.Run) (gitengine.SavedWork, error)
+	PublishSaved(ctx context.Context, run *domain.Run, digest, message string, author domain.GitIdentity, signingKey []byte) (gitengine.PublishedSave, error)
+}
+
+// transferStore records the moves. *store.DB is one on a server that can
+// have joined machines.
+type transferStore interface {
+	BeginRunTransfer(ctx context.Context, t store.RunTransfer, keepPark bool, now time.Time) error
+	RunTransfer(ctx context.Context, run domain.RunID) (store.RunTransfer, error)
+	RunTransfersLeaving(ctx context.Context) (map[domain.RunID]bool, error)
+	SetRunTransferStage(ctx context.Context, run domain.RunID, from, to string, now time.Time) error
+	KeepOnlyStatePoint(ctx context.Context, run domain.RunID, manifest artifact.Digest) error
 }
 
 // machineLeaver is a WorkerSessions whose sessions can leave a machine a
 // person removed.
 type machineLeaver interface {
-	// LeaveMachine makes run a session of this server. It is an error
-	// unless the session's machine was removed, and asks that machine
-	// nothing. Asked again it changes nothing.
-	LeaveMachine(ctx context.Context, run domain.RunID) error
+	// StoppedOnMachine is nil once machine was removed and the sandbox run
+	// had there at generation cannot run any more. It asks the machine
+	// nothing.
+	StoppedOnMachine(ctx context.Context, run domain.RunID, generation int64, machine domain.HostID) error
+	// LeftMachine takes down what this server kept for that sandbox. Asked
+	// again it changes nothing.
+	LeftMachine(ctx context.Context, run domain.RunID, generation int64, machine domain.HostID) error
 }
 
-// BringFromLostMachine makes id, a session whose machine a person removed,
-// an ended session of this server with what was last saved of it: its files
-// and git work, and its agent's conversation. A resume then starts it here.
-// With no save it has the commits this server has. What it has, and what is
-// lost, is told in the session's timeline.
-//
-// It changes nothing while this server has no room for the session. Every
-// step may be made again. The session leaves its machine before
-// anything of it can start here, and one that was cut short after that is
-// found as a session of this server with no sandbox.
-func (s *Scheduler) BringFromLostMachine(ctx context.Context, id domain.RunID, actor domain.MemberID) error {
-	leaver, leaves := s.cfg.WorkerSessions.(machineLeaver)
-	if !leaves || s.saves == nil {
-		return fmt.Errorf("%w: this server has no joined machines", ErrInvalidTransition)
+// movedWork is what a session goes on from. Save is empty for none, and
+// Park says that it goes on from its parked checkout. Database is whether
+// its agent keeps its conversation on a state disk, State the point of the
+// one that goes with the files, and Conversation the conversation in it.
+type movedWork struct {
+	Machine      string          `json:"machine"`
+	Save         string          `json:"save,omitempty"`
+	Park         bool            `json:"park,omitempty"`
+	At           time.Time       `json:"at,omitzero"`
+	LeftOut      []string        `json:"left_out,omitempty"`
+	Database     bool            `json:"database,omitempty"`
+	State        artifact.Digest `json:"state,omitzero"`
+	Conversation string          `json:"conversation,omitempty"`
+}
+
+// comesHere reports whether r is still to leave a machine that was removed
+// before it can start. asked is a person who asks for that: a session that
+// is neither on such a machine nor came from one is then refused.
+func (s *Scheduler) comesHere(ctx context.Context, r *domain.Run, asked bool) (bool, error) {
+	if s.moves == nil {
+		if asked {
+			return false, fmt.Errorf("%w: this server has no joined machines", ErrInvalidTransition)
+		}
+		return false, nil
 	}
+	t, err := s.moves.RunTransfer(ctx, r.ID)
+	switch {
+	case err == nil:
+		return t.Stage == store.TransferLeaving, nil
+	case !errors.Is(err, store.ErrNotFound):
+		return false, err
+	case asked && r.ChosenMachine == "":
+		return false, fmt.Errorf("%w: session %s is on the main server already", ErrInvalidTransition, r.ID)
+	}
+	return asked, nil
+}
+
+// moveHere makes id, a session whose machine a person removed, an ended
+// session of this server, and ends a move that was cut short. It changes
+// nothing for one that has left its machine.
+func (s *Scheduler) moveHere(ctx context.Context, id domain.RunID, actor domain.MemberID) error {
+	release, err := s.takeFromMachine(ctx, id)
+	if err != nil || release == nil {
+		return err
+	}
+	defer release()
+	ctx, letGo, err := s.holdRun(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer letGo()
 	r, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return err
 	}
-	if r.ChosenMachine == "" {
-		return fmt.Errorf("%w: session %s is on the main server already", ErrInvalidTransition, id)
+	t, err := s.moves.RunTransfer(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		if t, err = s.beginMove(ctx, r, actor); err == nil {
+			r, err = s.cfg.Store.GetRun(ctx, id)
+		}
 	}
+	if err != nil || t.Stage != store.TransferLeaving {
+		return err
+	}
+	return s.leaveMachine(ctx, r, t)
+}
+
+// leavable is the machine r is to leave, and an error unless a person
+// removed it and its sandbox of r cannot run any more.
+func (s *Scheduler) leavable(ctx context.Context, r *domain.Run) (*domain.Host, error) {
 	host, err := s.cfg.Store.GetHost(ctx, r.ChosenMachine)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if host.RemovedAt == nil && host.LostAt == nil {
-		return fmt.Errorf("%w: machine %s was not removed, so session %s may still run there; remove the machine first", ErrInvalidTransition, host.Name, id)
+		return nil, fmt.Errorf("%w: machine %s was not removed, so session %s may still run there; remove the machine first", ErrInvalidTransition, host.Name, r.ID)
 	}
-	// With no room for it here it stays where it is, to be asked again.
-	room, err := s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: opLaunch, run: id})
-	if err != nil {
-		return err
-	}
-	room()
-	release, err := s.takeFromMachine(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer release()
+	return host, s.cfg.WorkerSessions.(machineLeaver).StoppedOnMachine(ctx, r.ID, r.VMGeneration, host.ID)
+}
 
-	message, author, key := s.commitIdentity(ctx, r, commitPrefix(domain.RunInterrupted)+taskLine(r.Task))
-	publishCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout+finalPublishTimeout)
-	last, err := s.saves.PublishSaved(publishCtx, r, message, author, key)
-	cancel()
+// beginMove chooses what r goes on from and records it with the change of
+// its placement, once nothing on its machine can run r any more.
+func (s *Scheduler) beginMove(ctx context.Context, r *domain.Run, actor domain.MemberID) (store.RunTransfer, error) {
+	none := store.RunTransfer{}
+	host, err := s.leavable(ctx, r)
 	if err != nil {
-		return err
+		return none, err
 	}
-	if !last.At.IsZero() {
-		s.recordFinal(ctx, id, finalResult{committed: last.Commit, published: last.Commit})
-	}
-	conversation, err := s.bringState(ctx, r, last.State)
+	work := movedWork{Machine: host.Name}
+	saved, err := s.saves.LastSaved(r)
 	if err != nil {
-		return err
+		return none, err
 	}
-	if err = leaver.LeaveMachine(ctx, id); err != nil {
+	parks, err := s.selectedParks(ctx, r.ID)
+	if err != nil {
+		return none, err
+	}
+	if _, err = readStateDirs(s.vmStateDir(r.ID, false)); err == nil {
+		work.Database = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return none, err
+	}
+	// The checkout image of a sandbox that was stopped whole, where no later
+	// sandbox was saved: its state disk is that of the same stop.
+	if park, ok := parks[r.ID]; ok && park.Readable && (saved.Digest == "" || park.Generation >= saved.Generation) {
+		work.Park, work.At, work.Conversation = true, park.At, r.HarnessSessionID
+		points, pointsErr := s.cfg.StatePoints.StatePoints(ctx, r.ID)
+		if pointsErr != nil {
+			return none, pointsErr
+		}
+		for _, p := range points {
+			if p.Capture == park.Capture {
+				work.State = p.Manifest
+			}
+		}
+	} else if saved.Digest != "" {
+		work.Save, work.At, work.LeftOut, work.State, work.Conversation = saved.Digest, saved.At, saved.LeftOut, saved.State, saved.Conversation
+	}
+	raw, err := json.Marshal(work)
+	if err != nil {
+		return none, err
+	}
+	t := store.RunTransfer{Run: r.ID, Machine: host.ID, Generation: r.VMGeneration, Work: raw, Actor: actor, Stage: store.TransferLeaving}
+	return t, s.moves.BeginRunTransfer(ctx, t, work.Park, time.Now())
+}
+
+// leaveMachine ends what r, by its rows this server's already, had on the
+// machine t names.
+func (s *Scheduler) leaveMachine(ctx context.Context, r *domain.Run, t store.RunTransfer) error {
+	var work movedWork
+	if err := json.Unmarshal(t.Work, &work); err != nil {
+		return fmt.Errorf("scheduler: read the move of session %s: %w", r.ID, err)
+	}
+	if err := s.cfg.WorkerSessions.(machineLeaver).LeftMachine(ctx, r.ID, t.Generation, t.Machine); err != nil {
 		return err
 	}
 	// The runtime has the session's VM as its machine's until it is told to
 	// destroy it, which asks nothing of a machine that was removed.
-	if sc, readErr := s.readSidecar(id); readErr == nil && sc.ContainerID != "" {
+	if sc, err := s.readSidecar(r.ID); err == nil && sc.ContainerID != "" {
 		if err = s.cfg.Runtime.Destroy(ctx, runtime.ID(sc.ContainerID)); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
 	}
-	if err = s.endOnMachine(ctx, id, "machine "+host.Name+" was removed"); err != nil {
+	if err := s.endOnMachine(ctx, r.ID, "machine "+work.Machine+" was removed"); err != nil {
 		return err
 	}
-	s.publishTimeline(ctx, r.WorkspaceID, id, actor, events.TimelineNote, movedHere(host.Name, last, conversation))
-	return nil
+	return s.moves.SetRunTransferStage(ctx, r.ID, store.TransferLeaving, store.TransferRestoring, time.Now())
+}
+
+// restoreMoved puts the saved work of run, which left a machine, where its
+// next sandbox takes it from: its files as a commit on its branch, its git
+// work and its agent's state disk. It changes run's conversation to the one
+// on that disk, and tells in the timeline what the session has. The caller
+// keeps every start of the session out.
+func (s *Scheduler) restoreMoved(ctx context.Context, run *domain.Run) error {
+	if s.moves == nil {
+		return nil
+	}
+	t, err := s.moves.RunTransfer(ctx, run.ID)
+	if errors.Is(err, store.ErrNotFound) || err == nil && t.Stage == store.TransferDone {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var work movedWork
+	if err = json.Unmarshal(t.Work, &work); err != nil {
+		return fmt.Errorf("scheduler: read the move of session %s: %w", run.ID, err)
+	}
+	message, author, key := s.commitIdentity(ctx, run, commitPrefix(domain.RunInterrupted)+taskLine(run.Task))
+	published, err := s.saves.PublishSaved(ctx, run, work.Save, message, author, key)
+	if err != nil {
+		return err
+	}
+	if work.Save != "" {
+		final := finalResult{committed: published.Commit}
+		if published.Beside == "" {
+			final.published = published.Commit
+		}
+		s.recordFinal(ctx, run.ID, final)
+	}
+	kept := true
+	if work.Database {
+		if kept, err = s.bringState(ctx, run, work.State); err != nil {
+			return err
+		}
+		conversation := work.Conversation
+		if !kept {
+			conversation = ""
+		}
+		if conversation != run.HarnessSessionID {
+			if err = s.cfg.Store.SetRunAgentSession(ctx, run.ID, conversation); err != nil {
+				return err
+			}
+			run.HarnessSessionID = conversation
+		}
+		kept = conversation != ""
+	}
+	s.publishTimeline(ctx, run.WorkspaceID, run.ID, t.Actor, events.TimelineNote, movedHere(work, published, kept))
+	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferRestoring, store.TransferDone, time.Now())
 }
 
 // movedHere says what a session has left once it is the main server's.
-func movedHere(machine string, last gitengine.LastWork, conversation bool) string {
+func movedHere(work movedWork, published gitengine.PublishedSave, conversation bool) string {
 	var text string
-	if last.At.IsZero() {
-		text = fmt.Sprintf("This session is now on the main server. No files were saved from %s, so it has the last commit the main server has (%s).", machine, last.Commit[:min(len(last.Commit), 10)])
+	if work.At.IsZero() {
+		text = fmt.Sprintf("This session is now on the main server. No files were saved from %s, so it has the last commit the main server has (%s).", work.Machine, published.Commit[:min(len(published.Commit), 10)])
 	} else {
 		text = fmt.Sprintf("This session is now on the main server, with its last save on %s, made %s. Later changes to its files are lost, and so is what was running.",
-			machine, last.At.UTC().Format("2006-01-02 15:04 UTC"))
-		if n := len(last.LeftOut); n > 0 {
+			work.Machine, work.At.UTC().Format("2006-01-02 15:04 UTC"))
+		if published.Beside != "" {
+			text += fmt.Sprintf(" Its branch has other commits by now, so its checkout is at those, and the saved files are the commit %s there.", published.Beside)
+		}
+		if n := len(work.LeftOut); n > 0 {
 			told := make([]string, 0, maxLeftOutTold)
-			for _, work := range last.LeftOut[:min(n, maxLeftOutTold)] {
+			for _, left := range work.LeftOut[:min(n, maxLeftOutTold)] {
 				// What follows is how to keep it in a session that has it.
-				what, _, _ := strings.Cut(work, ": ")
+				what, _, _ := strings.Cut(left, ": ")
 				told = append(told, what)
 			}
 			text += " That save left out: " + strings.Join(told, "; ")
@@ -133,40 +289,129 @@ func movedHere(machine string, last gitengine.LastWork, conversation bool) strin
 	return text
 }
 
-// takeFromMachine lets go of the owner of a session whose machine is gone,
-// without a call to that machine, and keeps every other start of it out
-// until release.
+// takeFromMachine lets go of the owner of a session that is still to leave
+// its machine, without a call to that machine, and keeps every start, stop
+// and end of it out until release. release is nil for a session that has
+// left: whatever owns that is not touched. Neither is the owner of one that
+// may not leave.
 func (s *Scheduler) takeFromMachine(ctx context.Context, id domain.RunID) (release func(), err error) {
-	s.mu.Lock()
-	entry := s.runs[id]
-	if s.pending[id] != nil {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("%w: session %s is still starting; try again", ErrInvalidTransition, id)
-	}
-	if s.leaving[id] {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("%w: session %s is already being started elsewhere", ErrInvalidTransition, id)
-	}
-	if s.leaving == nil {
-		s.leaving = map[domain.RunID]bool{}
-	}
-	s.leaving[id] = true
-	s.mu.Unlock()
-	release = func() {
+	for {
+		r, readErr := s.cfg.Store.GetRun(ctx, id)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if r.ChosenMachine != "" {
+			if _, err = s.leavable(ctx, r); err != nil {
+				return nil, err
+			}
+		}
 		s.mu.Lock()
-		delete(s.leaving, id)
+		entry := s.runs[id]
+		switch {
+		case s.pending[id] != nil:
+			err = fmt.Errorf("%w: session %s is still starting; try again", ErrInvalidTransition, id)
+		case entry != nil && entry.moving:
+			err = fmt.Errorf("%w: session %s is being moved to another login; try again", ErrInvalidTransition, id)
+		}
 		s.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		unlock := func() {}
+		if entry != nil {
+			if err = entry.lockLifecycle(ctx); err != nil {
+				return nil, err
+			}
+			unlock = entry.lifecycleMu.Unlock
+		}
+		// Another move may have ended while this one waited.
+		if r, err = s.cfg.Store.GetRun(ctx, id); err != nil {
+			unlock()
+			return nil, err
+		}
+		if r.ChosenMachine == "" {
+			t, transferErr := s.moves.RunTransfer(ctx, id)
+			if transferErr != nil || t.Stage != store.TransferLeaving {
+				unlock()
+				return nil, transferErr
+			}
+		}
+		// Its record lasts as long as the move, and anything else that asks
+		// for the session finds one that is ending.
+		mine := &supervised{runID: id, workspaceID: r.WorkspaceID, status: domain.RunInterrupted, gone: true, done: make(chan struct{})}
+		mine.lifecycleMu.Lock()
+		s.mu.Lock()
+		if s.runs[id] != entry || s.pending[id] != nil || entry != nil && entry.moving {
+			s.mu.Unlock()
+			unlock()
+			continue
+		}
+		if entry != nil {
+			s.closeDone(entry)
+		}
+		s.runs[id] = mine
+		s.syncRunUserReservationsLocked()
+		s.mu.Unlock()
+		unlock()
+		return func() {
+			s.mu.Lock()
+			if s.runs[id] == mine {
+				delete(s.runs, id)
+			}
+			s.mu.Unlock()
+			s.closeDone(mine)
+			mine.lifecycleMu.Unlock()
+		}, nil
 	}
-	if entry == nil {
-		return release, nil
+}
+
+// endOnRemovedMachine ends an open session whose machine a person removed:
+// it leaves the machine, and its saved files are put on its branch after
+// that. It reports false for any other session.
+func (s *Scheduler) endOnRemovedMachine(ctx context.Context, id domain.RunID, actor domain.MemberID, allowed func() error) (bool, error) {
+	if s.moves == nil {
+		return false, nil
 	}
-	if err = entry.lockLifecycle(ctx); err != nil {
-		release()
-		return nil, err
+	r, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil || r.ChosenMachine == "" || r.Status.Terminal() {
+		return false, err
 	}
-	s.letGoOfRecovery(entry)
-	entry.lifecycleMu.Unlock()
-	return release, nil
+	if host, hostErr := s.cfg.Store.GetHost(ctx, r.ChosenMachine); hostErr != nil || host.RemovedAt == nil && host.LostAt == nil {
+		return false, hostErr
+	}
+	if allowed != nil {
+		if err = allowed(); err != nil {
+			return true, err
+		}
+	}
+	if err = s.moveHere(ctx, id, actor); err != nil {
+		return true, err
+	}
+	s.goMove(func() {
+		held, release, holdErr := s.holdKept(s.superCtx, id)
+		if holdErr != nil {
+			// It is being resumed, which restores it.
+			return
+		}
+		defer release()
+		restoreCtx, cancel := context.WithTimeout(s.superCtx, finalCommitTimeout+finalPublishTimeout)
+		defer cancel()
+		if restoreErr := s.restoreMoved(restoreCtx, held); restoreErr != nil {
+			slog.Warn("scheduler: the saved work of a session that left a removed machine is not on its branch yet; its resume tries again", "run", id, "error", restoreErr)
+		}
+	})
+	return true, nil
+}
+
+// finishLeaving ends the moves in leaving that an earlier server began.
+func (s *Scheduler) finishLeaving(leaving map[domain.RunID]bool) {
+	for id := range leaving {
+		s.goMove(func() {
+			if err := s.moveHere(s.superCtx, id, ""); err != nil {
+				slog.Warn("scheduler: a session has not left its removed machine yet; its resume tries again", "run", id, "error", err)
+			}
+		})
+	}
 }
 
 // endOnMachine records that the session ended with its machine, unless it
@@ -204,26 +449,32 @@ const (
 	machineStatePrefix = "0:"
 )
 
-// bringState puts the saved state disk of r, whose machine is gone, where a
-// sandbox of this server takes it from, and reports whether there was one:
-// the disk of the point saved, no other where that is lost, and the newest
-// one where the checkout names none. The list of its directories is this server's own already: it
+// bringState puts the state disk of the point saved, that of r on a machine
+// that is gone, where a sandbox of this server takes it from, and reports
+// whether there is one. With none, and with one that is lost for good, r
+// starts with an empty state, and no other disk of it is taken in its
+// place. The list of its directories is this server's own already: it
 // numbered them for the machine.
 func (s *Scheduler) bringState(ctx context.Context, r *domain.Run, saved artifact.Digest) (bool, error) {
-	if s.cfg.StateObjects == nil {
-		return false, nil
-	}
 	dir := s.vmStateDir(r.ID, false)
+	fresh := func() (bool, error) {
+		if err := os.RemoveAll(dir); err != nil {
+			return false, fmt.Errorf("scheduler: start the session with an empty state disk: %w", err)
+		}
+		return false, s.moves.KeepOnlyStatePoint(ctx, r.ID, artifact.Digest{})
+	}
+	if s.cfg.StateObjects == nil || saved == (artifact.Digest{}) {
+		return fresh()
+	}
 	disk := filepath.Join(dir, "disk.img")
 	if _, err := os.Lstat(disk); err == nil {
-		return true, nil
+		return true, s.moves.KeepOnlyStatePoint(ctx, r.ID, saved)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	// An agent with no data of its own has no list, and needs no disk.
 	dirs, err := readStateDirs(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
+		return fresh()
 	}
 	if err != nil {
 		return false, err
@@ -238,28 +489,30 @@ func (s *Scheduler) bringState(ctx context.Context, r *domain.Run, saved artifac
 	if err != nil {
 		return false, err
 	}
-	if saved != (artifact.Digest{}) {
-		points = slices.DeleteFunc(points, func(p artifact.Point) bool { return p.Manifest != saved })
+	at := slices.IndexFunc(points, func(p artifact.Point) bool { return p.Manifest == saved })
+	if at < 0 {
+		return fresh()
 	}
 	scratch, err := os.MkdirTemp(s.vmDatabasesRoot(), ".bring-")
 	if err != nil {
 		return false, fmt.Errorf("scheduler: bring the session's state disk here: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	for _, p := range points {
-		from := filepath.Join(scratch, "state")
-		if err = s.cfg.StateObjects.RestoreState(ctx, p, from); err != nil {
-			slog.Warn("scheduler: a saved state disk does not read back", "run", r.ID, "saved", p.At, "error", err)
-			continue
-		}
-		// The list goes first: a disk is there only once it can be read.
-		if err = writeStateDirs(dir, dirs); err == nil {
-			err = os.Rename(filepath.Join(from, "disk.img"), disk)
-		}
-		if err != nil {
-			return false, fmt.Errorf("scheduler: bring the session's state disk here: %w", err)
-		}
-		return true, nil
+	from := filepath.Join(scratch, "state")
+	err = s.cfg.StateObjects.RestoreState(ctx, points[at], from)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, artifact.ErrCorrupt) {
+		slog.Warn("scheduler: a saved state disk is lost", "run", r.ID, "saved", points[at].At, "error", err)
+		return fresh()
 	}
-	return false, nil
+	// The list goes first: a disk is there only once it can be read.
+	if err == nil {
+		err = writeStateDirs(dir, dirs)
+	}
+	if err == nil {
+		err = os.Rename(filepath.Join(from, "disk.img"), disk)
+	}
+	if err != nil {
+		return false, fmt.Errorf("scheduler: bring the session's state disk here: %w", err)
+	}
+	return true, s.moves.KeepOnlyStatePoint(ctx, r.ID, saved)
 }

@@ -53,6 +53,9 @@ func (e *supervised) lockLifecycle(ctx context.Context) error {
 
 func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
 	ctx = s.answering(ctx)
+	if left, err := s.endOnRemovedMachine(ctx, run, actor, allowed); left || err != nil {
+		return err
+	}
 	s.mu.Lock()
 	entry := s.runs[run]
 	if entry == nil {

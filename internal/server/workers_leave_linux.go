@@ -9,52 +9,67 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// machineRemoved is nil only once a person removed the joined machine: its
-// assignment is withdrawn and its row says it is gone. Neither follows from
-// a link that does not answer, however long.
-func (s *workerSessions) machineRemoved(ctx context.Context, machine string) error {
-	_, withdrawn, err := s.fleet.Withdrawn(machine)
+// fencedAfter is how long after its withdrawal a machine has frozen every VM
+// of this server: it does so workercheck.DefaultFenceTimes.PlannedGap after its last heartbeat at the
+// latest, once an operation that was under way on one of them has ended,
+// which its closed link ends, and the freeze is confirmed.
+const fencedAfter = 5 * time.Minute
+
+// StoppedOnMachine is scheduler's machineLeaver. Only a person's removal
+// says that a machine is gone: its assignment is withdrawn, which no
+// machine that merely does not answer has. From then on nothing thaws a VM
+// it froze. One that is not known to stand still is taken for running until
+// the machine must have frozen it.
+func (s *workerSessions) StoppedOnMachine(ctx context.Context, run domain.RunID, generation int64, machine domain.HostID) error {
+	if !s.joined {
+		return errors.New("server: its workers are not machines joined to this server")
+	}
+	at, withdrawn, err := s.fleet.Withdrawn(string(machine))
 	if err != nil {
 		return err
 	}
-	h, err := s.db.GetHost(ctx, domain.HostID(machine))
-	if err != nil {
-		return fmt.Errorf("server: read machine %s: %w", machine, err)
-	}
-	if !withdrawn || h.RemovedAt == nil && h.LostAt == nil {
+	if !withdrawn {
 		return fmt.Errorf("server: machine %s was not removed, and one that does not answer is not gone", machine)
+	}
+	p, err := s.db.WorkerPlacement(ctx, run)
+	if errors.Is(err, store.ErrNotFound) || err == nil && p.State == store.WorkerUnplaced {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	last, state, err := s.db.WorkerCallStatus(ctx, run, generation)
+	if err != nil {
+		return err
+	}
+	if p.State != store.WorkerPlacing && state == store.HostOpDone && (last.Op == "pause" || last.Op == "stop") {
+		return nil
+	}
+	if until := at.Add(fencedAfter); time.Now().Before(until) {
+		return fmt.Errorf("%w: the machine did not confirm that session %s stands still, so it may run there until %s; try again then",
+			scheduler.ErrInvalidTransition, run, until.UTC().Format("15:04:05 UTC"))
 	}
 	return nil
 }
 
-// LeaveMachine is scheduler's machineLeaver: run becomes a session of this
-// server, once its machine was removed. That machine is
-// asked nothing. Its VM of the session stays frozen, since only this
-// server's thaw lifts that and the machine's assignment is withdrawn.
-func (s *workerSessions) LeaveMachine(ctx context.Context, run domain.RunID) error {
-	machine, err := s.db.PlacedMachine(ctx, run)
-	if err != nil || machine == "" {
-		return err
-	}
-	if !s.joined {
-		return errors.New("server: its workers are not machines joined to this server")
-	}
-	if err = s.machineRemoved(ctx, machine); err != nil {
-		return err
-	}
-	p, err := s.db.WorkerPlacement(ctx, run)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	if err = s.db.LeaveMachine(ctx, run, domain.HostID(machine), time.Now()); err != nil {
-		return err
-	}
+// LeftMachine is scheduler's machineLeaver.
+func (s *workerSessions) LeftMachine(ctx context.Context, run domain.RunID, generation int64, machine domain.HostID) error {
 	s.saved.set(run, "")
-	if err = s.streams.Released(ctx, run, p.Generation); err != nil {
+	if generation == 0 {
+		// It never had a sandbox.
+		return nil
+	}
+	if err := s.streams.Released(ctx, run, generation); err != nil {
 		return fmt.Errorf("server: stop serving session %s to machine %s: %w", run, machine, err)
 	}
-	return s.packs.forget(string(run), p.Generation)
+	return s.packs.forget(string(run), generation)
+}
+
+func (s *workerSessions) reached(ctx context.Context, host domain.HostID) bool {
+	_, _, err := s.reach(ctx, string(host))
+	return err == nil
 }

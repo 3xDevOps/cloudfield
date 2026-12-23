@@ -500,8 +500,9 @@ type Scheduler struct {
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
-	// leaving is the sessions being taken from a machine that was removed.
-	leaving map[domain.RunID]bool
+	// moves records the moves of sessions here from joined machines, nil on a
+	// server that has none.
+	moves transferStore
 	// guestsNeeded counts, by VM, the recoveries that need its guest to
 	// answer, which keeps the memory brake off it.
 	guestsNeeded map[runtime.ID]int
@@ -1440,6 +1441,9 @@ func New(cfg Config) (*Scheduler, error) {
 		s.parks, _ = cfg.StatePoints.(checkoutParks)
 		s.capture, _ = cfg.Git.(workCapturer)
 		s.saves, _ = cfg.Git.(savedPublisher)
+		if _, leaves := cfg.WorkerSessions.(machineLeaver); leaves && s.saves != nil {
+			s.moves, _ = cfg.Store.(transferStore)
+		}
 		s.captures, _ = cfg.StatePoints.(captureStore)
 	}
 	s.parkIndex, _ = cfg.Store.(parkIndex)
