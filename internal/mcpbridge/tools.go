@@ -321,7 +321,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 			needsInput + "the summary is that question, shown as the Needs you reason at turn end; end your turn after it. It takes no evidence_refs and is refused for Background sessions. " +
 			reportQuestions +
 			"waiting means " + coordhooks.WaitingUse + " The next turn clears it. It takes no evidence_refs. " +
-			"With waiting, until lists up to 4 conditions (" + protocol.WaitGrammar + "); one already resolved comes back in resolved, so act on it in this turn; otherwise Cloudfield writes to your inbox and wakes you once when the first resolves, fails or expires, and a new waiting report with until replaces them. " +
+			"With waiting, until lists up to 4 conditions (" + protocol.WaitGrammar + "); one already resolved comes back in resolved, so act on it in this turn; otherwise each wakes you once through your inbox when it resolves, fails or reaches its deadline (7 days; 24 hours for checks:) while the others stay held, and a new waiting report with until replaces them. " +
 			"success and failure end the work you own: a Background session has one per launch, and an interactive session stays open for follow-up. " +
 			"blocked means a human must intervene and shows the summary as the Needs you reason at turn end. " +
 			coordhooks.Named("The shell command `aether-internal skill` lists your role's rules. ", cli) +

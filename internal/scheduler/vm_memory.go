@@ -48,7 +48,7 @@ const (
 )
 
 func (s *Scheduler) watchVMMemory(ctx context.Context) {
-	if _, ok := s.cfg.Runtime.(runtime.SaveRuntime); !ok {
+	if _, ok := s.cfg.Runtime.(runtime.SaveRuntime); !ok || s.cfg.ControllerOnly {
 		return
 	}
 	tick := time.NewTicker(vmMemoryCheck)

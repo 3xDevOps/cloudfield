@@ -2849,19 +2849,34 @@ What a report does depends on the session:
   server wakes by typing); elsewhere nothing wakes the
   agent when a reply arrives, so it waits inside its turn with
   `inbox --wait 30`, and a Background session's turn end finishes the session.
-  Nothing re-prompts the agent when a process finishes. For a pull request,
-  its checks or another session, add `--until <condition>` (repeatable, at
-  most 4; `until` in `aether_report`): `pr:<owner>/<repo>#<n>:merged`,
-  `pr:<owner>/<repo>#<n>:checks[@<head-sha>]` or `run:<run-id>:finished`.
+  Nothing re-prompts the agent when a process finishes, unless it runs in a
+  Cloudfield terminal the report names. Add `--until <condition>`
+  (repeatable, at most 4; `until` in `aether_report`) to be woken by:
+
+  | Condition | Wakes the agent when |
+  | --- | --- |
+  | `pr:<owner>/<repo>#<n>:merged` | the pull request merged, closed or left the merge queue |
+  | `pr:<owner>/<repo>#<n>:checks[@<head-sha>]` | its checks finished |
+  | `checks:<owner>/<repo>@<branch or sha>` | the checks finished on a commit with no pull request |
+  | `run:<run-id>:finished` | that session ended or reported success or failure |
+  | `run:<run-id>:reported` | that session filed its next report, or ended |
+  | `terminal:<name>:exited` | the command in this session's terminal exited |
+  | `time:<when>` | the time came: `20m`, `02:00Z` or an RFC 3339 time, at most 24 hours ahead |
+
   The server parses each strictly, never the summary, and refuses a bad one
   with `CodeInvalidParams` naming it and the grammar. It also refuses
   `--until` with another outcome, a session that is not in this workspace or
-  is the reporting session itself, a server that does not read pull
+  is the reporting session itself, a terminal this session does not have, a
+  time more than 24 hours ahead, a deadline more than 7 days ahead or already
+  past, a server that does not read pull
   requests, and a session past 30 such reports an hour. A condition already
   resolved comes back in the result's `resolved` list, and `next_action`
-  says to act on it now. Otherwise, when the first condition resolves, fails
-  or expires (7 days), the server writes what it saw and what to do next to
-  the session's inbox once, which wakes it. A new waiting report with
+  says to act on it now. Otherwise each condition, when it resolves, fails or
+  reaches its deadline, wakes the session once: the server writes to its inbox
+  what it saw, what to do next and which conditions it still holds. The others
+  stay held. A deadline is 7 days, or 24 hours for `checks:`; to set another,
+  end the condition in `,deadline=<when>`, a duration or a UTC time at most 7
+  days ahead, as in `terminal:build:exited,deadline=2h`. A new waiting report with
   `--until` replaces the conditions; waiting without it keeps them; any
   other report, a person's prompt or a resume of the ended session cancels them
   ([session waits](watches.md#session-waits)). Session details shows them

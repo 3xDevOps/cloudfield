@@ -29,14 +29,16 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-// yard is a machine's VMs as its engine makes and starts them. It writes
-// down each create and start.
+// yard is a machine's VMs as its engine makes, starts and destroys them.
+// It writes down each create, start and destroy.
 type yard struct {
 	mu    sync.Mutex
 	vms   map[string]*vm.VM
 	calls []string
 	// making, when set, runs inside each create while its VM is half made.
 	making func()
+	// destroyErr fails every destroy, which then removes nothing.
+	destroyErr error
 }
 
 func (y *yard) Create(ctx context.Context, spec runtime.Spec) error {
@@ -92,12 +94,21 @@ func (y *yard) Save(context.Context, string) error                { return nil }
 func (y *yard) Restore(context.Context, string) error             { return nil }
 func (y *yard) Pause(_ context.Context, key string) error         { return y.pause(key, true) }
 func (y *yard) Resume(_ context.Context, key string) error        { return y.pause(key, false) }
-func (y *yard) Destroy(context.Context, string) error             { return nil }
 func (y *yard) Freeze(string) (bool, error)                       { return true, nil }
 func (y *yard) Thaw(string) error                                 { return nil }
 func (y *yard) MemoryMiB(string) (int64, error)                   { return 0, nil }
 
-// did is every create and start the engine was asked for.
+func (y *yard) Destroy(_ context.Context, key string) error {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	y.calls = append(y.calls, "destroy "+key)
+	if y.destroyErr != nil {
+		return y.destroyErr
+	}
+	delete(y.vms, key)
+	return nil
+}
+
 func (y *yard) pause(key string, paused bool) error {
 	y.mu.Lock()
 	defer y.mu.Unlock()
@@ -109,6 +120,7 @@ func (y *yard) pause(key string, paused bool) error {
 	return nil
 }
 
+// did is every create, start and destroy the engine was asked for.
 func (y *yard) did() []string {
 	y.mu.Lock()
 	defer y.mu.Unlock()

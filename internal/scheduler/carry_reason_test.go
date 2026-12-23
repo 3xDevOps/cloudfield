@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -90,14 +91,14 @@ func TestAnEnhancedAgentsOutputReadsAsItsSessionsText(t *testing.T) {
 	}
 }
 
-// TestABrokenWaitsConditionReadsAsItsSessionsText: the reason of a broken
-// wait or a stall is the session's text when it names a condition its agent
-// chose, and the server's when it names none.
-func TestABrokenWaitsConditionReadsAsItsSessionsText(t *testing.T) {
+// TestABrokenWaitsReasonIsTheServersText: the reason of a broken wait or a
+// stall names its conditions by their kind, whichever that is, in words the
+// server wrote. One of an earlier release named what the agent chose.
+func TestABrokenWaitsReasonIsTheServersText(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
 	ago := now.Add(-2 * time.Hour)
-	unread := WaitCondition{Spec: checksSpec, State: waitPending, CreatedAt: ago}
+	unread := WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: waitPending, CreatedAt: ago}
 	ready := checking(now.Add(-30 * time.Second))
 	ready.ReadySince = ago
 	stranded := func(conditions ...WaitCondition) string {
@@ -106,31 +107,44 @@ func TestABrokenWaitsConditionReadsAsItsSessionsText(t *testing.T) {
 		return text
 	}
 	left := func(state string) WaitCondition {
-		return WaitCondition{Spec: checksSpec, State: state, Summary: "merged", ResolvedAt: ago}
+		return WaitCondition{Spec: checksSpec, Kind: protocol.WaitKindPRChecks, State: state, ResolvedAt: ago}
 	}
 	owed := func(mail store.OwedMail) string {
 		mail.CreatedAt = ago
 		return owedText("run-self", &mail, ago, now)
 	}
+	for kind := range waitName {
+		c := left(waitResolved)
+		c.Kind = kind
+		pending := unread
+		pending.Kind = kind
+		for _, text := range []string{stranded(c), stranded(pending), stranded(c, unread)} {
+			if reason := waitBrokenReasonPrefix + text; text == "" || carry.SessionReason(reason, domain.ActivityNeedsYou) {
+				t.Errorf("%s: %q reads as the session's text", kind, reason)
+			}
+		}
+	}
+	if !carry.SessionReason(waitBrokenReasonPrefix+checksSpec+" resolved, but the agent was not woken", domain.ActivityNeedsYou) {
+		t.Error("a reason that names a condition reads as the server's")
+	}
 	for _, tc := range []struct {
 		name, text string
-		wrote      bool
 	}{
-		{"a resolved condition", stranded(left(waitResolved)), true},
-		{"an expired condition", stranded(left("expired")), true},
-		{"a failed condition", stranded(left("error")), true},
-		{"an unread condition", stranded(unread), true},
-		{"a ready pull request and an unread condition", stranded(ready, unread), true},
-		{"a notice of a condition", owed(store.OwedMail{From: "run-self", Key: "wait:1", Body: domain.WaitNoticeLead + checksSpec + " resolved: merged."}), true},
-		{"a ready pull request", stranded(ready), false},
-		{"unread conditions", conditionsUnread, false},
-		{"mail from another session", owed(store.OwedMail{From: "run-peer"}), false},
-		{"mail from a subsession", owed(store.OwedMail{From: "run-child", FromChild: true}), false},
-		{"a notice", owed(store.OwedMail{From: "run-self"}), false},
+		{"a resolved condition", stranded(left(waitResolved))},
+		{"an expired condition", stranded(left("expired"))},
+		{"a failed condition", stranded(left("error"))},
+		{"an unread condition", stranded(unread)},
+		{"a ready pull request and an unread condition", stranded(ready, unread)},
+		{"a notice of a condition", owed(store.OwedMail{From: "run-self", Key: "wait:1", Body: domain.WaitNoticeLead + checksSpec + " resolved: merged."})},
+		{"a ready pull request", stranded(ready)},
+		{"unread conditions", conditionsUnread},
+		{"mail from another session", owed(store.OwedMail{From: "run-peer"})},
+		{"mail from a subsession", owed(store.OwedMail{From: "run-child", FromChild: true})},
+		{"a notice", owed(store.OwedMail{From: "run-self"})},
 	} {
 		reason := publicRunStatusReason(waitBrokenReasonPrefix + tc.text)
-		if got := carry.SessionReason(reason, domain.ActivityNeedsYou); tc.text == "" || got != tc.wrote {
-			t.Errorf("%s: %q reads as the session's text %v, want %v", tc.name, reason, got, tc.wrote)
+		if got := carry.SessionReason(reason, domain.ActivityNeedsYou); tc.text == "" || got {
+			t.Errorf("%s: %q reads as the session's text", tc.name, reason)
 		}
 	}
 	for _, enhanced := range []bool{true, false} {

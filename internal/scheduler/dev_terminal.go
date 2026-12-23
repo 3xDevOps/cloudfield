@@ -13,7 +13,9 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -65,15 +67,18 @@ type runTerminal struct {
 	StartedByAgent bool `json:"started_by_agent,omitempty"`
 	// StartedByAssistant marks a person's terminal that their Assistant
 	// started from a card; it counts among the people's shells.
-	StartedByAssistant bool                 `json:"started_by_assistant,omitempty"`
-	StartedAt          time.Time            `json:"started_at,omitzero"`
-	Identity           runtime.ExecIdentity `json:"identity"`
-	Cols               uint                 `json:"cols"`
-	Rows               uint                 `json:"rows"`
-	State              runtime.ExecState    `json:"state"`
-	Stopped            bool                 `json:"stopped"`
-	ContainerEnded     bool                 `json:"container_ended,omitempty"`
-	Unavailable        string               `json:"unavailable,omitempty"`
+	StartedByAssistant bool `json:"started_by_assistant,omitempty"`
+	// Command is the base name of argv[0], empty when that is no plain name
+	// and in records written before it was kept.
+	Command        string               `json:"command,omitempty"`
+	StartedAt      time.Time            `json:"started_at,omitzero"`
+	Identity       runtime.ExecIdentity `json:"identity"`
+	Cols           uint                 `json:"cols"`
+	Rows           uint                 `json:"rows"`
+	State          runtime.ExecState    `json:"state"`
+	Stopped        bool                 `json:"stopped"`
+	ContainerEnded bool                 `json:"container_ended,omitempty"`
+	Unavailable    string               `json:"unavailable,omitempty"`
 	// Keeper is set for a terminal whose command runs under a keeper, which
 	// Identity names the exec of.
 	Keeper *terminalKeeper `json:"keeper,omitempty"`
@@ -293,8 +298,16 @@ func (s *Scheduler) refreshRunTerminalLocked(ctx context.Context, run domain.Run
 		default:
 		}
 	}
+	// Without its exec a terminal's exit is never read. A deferred set waits
+	// for the next load to take its terminals up.
+	if terminal.Exec == nil && terminal.State.Running && !set.deferred && !terminal.Gone && !terminal.ContainerEnded {
+		s.recoverTerminalExecLocked(ctx, terminal)
+		if terminal.Gone {
+			return s.persistRunTerminalsLocked(run, set)
+		}
+	}
 	// Each refresh tries again until a running keeper takes the bridge.
-	if terminal.Keeper != nil && terminal.Client == nil && terminal.State.Running && !terminal.Gone && !terminal.ContainerEnded {
+	if terminal.Keeper != nil && terminal.Exec != nil && terminal.Client == nil && terminal.State.Running && !terminal.Gone && !terminal.ContainerEnded {
 		if err := s.attachTerminalLocked(ctx, run, set, terminal); err != nil {
 			slog.Warn("scheduler: reattach to a terminal's keeper", "run", run, "terminal", terminal.ID, "error", err)
 			terminal.Generation, attached = 0, false
@@ -306,7 +319,7 @@ func (s *Scheduler) refreshRunTerminalLocked(ctx context.Context, run domain.Run
 	}
 	if terminal.Exec != nil && !terminal.ContainerEnded && !terminal.Gone {
 		state, err := terminal.Exec.Status(ctx)
-		if errors.Is(err, runtime.ErrNotFound) {
+		if errors.Is(err, runtime.ErrNotFound) && ctx.Err() == nil {
 			terminalGone(terminal, err)
 			return s.persistRunTerminalsLocked(run, set)
 		}
@@ -490,7 +503,7 @@ func (s *Scheduler) startRunTerminalLocked(ctx context.Context, run domain.RunID
 	if err != nil {
 		return nil, fmt.Errorf("start owned terminal: %w", err)
 	}
-	terminal := &runTerminal{ID: params.Name, Incarnation: incarnation, StartedByAgent: byAgent, StartedByAssistant: starter == control.PrincipalAssistant, StartedAt: s.cfg.Now().UTC(),
+	terminal := &runTerminal{ID: params.Name, Incarnation: incarnation, StartedByAgent: byAgent, StartedByAssistant: starter == control.PrincipalAssistant, StartedAt: s.cfg.Now().UTC(), Command: terminalCommand(spec.Argv[0]),
 		Identity: execution.Identity(), Exec: execution, Keeper: keeper,
 		Cols: params.Cols, Rows: params.Rows, State: runtime.ExecState{Running: true, Attached: true}}
 	if terminal.Identity.ContainerID == "" || terminal.Identity.ExecID == "" || terminal.Identity.CreationKey == "" || terminal.Identity.ClaimToken == "" {
@@ -538,6 +551,16 @@ func (s *Scheduler) startRunTerminalLocked(ctx context.Context, run domain.RunID
 		return nil, errors.Join(err, cleanupErr, s.persistRunTerminalsLocked(run, set))
 	}
 	return terminal, nil
+}
+
+// plainCommand is a program's name that holds no text of its own.
+var plainCommand = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
+
+func terminalCommand(program string) string {
+	if name := path.Base(program); plainCommand.MatchString(name) {
+		return name
+	}
+	return ""
 }
 
 func cleanupUnpublishedTerminal(execution runtime.ManagedExec) error {
@@ -591,7 +614,8 @@ func (s *Scheduler) stopRunTerminalsLocked(ctx context.Context, run domain.RunID
 }
 
 // recoverTerminalExecLocked retries recovering the exec of a terminal the
-// scheduler could not recover when it loaded the run's terminals.
+// scheduler could not recover when it loaded the run's terminals. An exec
+// not found once ctx has ended proves nothing (recoverRunTerminalLocked).
 func (s *Scheduler) recoverTerminalExecLocked(ctx context.Context, terminal *runTerminal) {
 	managed, ok := s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
@@ -599,7 +623,7 @@ func (s *Scheduler) recoverTerminalExecLocked(ctx context.Context, terminal *run
 	}
 	execution, err := managed.RecoverExec(ctx, terminal.Identity)
 	switch {
-	case errors.Is(err, runtime.ErrNotFound):
+	case errors.Is(err, runtime.ErrNotFound) && ctx.Err() == nil:
 		terminalGone(terminal, err)
 	case err != nil:
 		terminal.Unavailable = err.Error()

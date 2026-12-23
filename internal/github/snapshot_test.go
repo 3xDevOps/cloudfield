@@ -632,3 +632,37 @@ func TestPullRequestSnapshotKeepsMergeability(t *testing.T) {
 		t.Fatalf("read after an older snapshot = %+v, %v after %d not-modified; want the pull request read whole", third, err, f.notMod)
 	}
 }
+
+// A commit is read with no pull request and conditionally against its last
+// read, and its checks are left alone once the branch names another commit.
+func TestCommitSnapshotReadsABranchsCommit(t *testing.T) {
+	f := newFakeGitHub(t)
+	standardPR(f)
+	const other = "3333333333333333333333333333333333333333"
+	f.bodies[branchPath] = `{"name":"main","commit":{"sha":"` + headSHA + `"}}`
+	s := snapshotService(t, f)
+	first, err := s.CommitSnapshot(t.Context(), testToken, "acme/app", "main", "", nil)
+	if err != nil || first.HeadSHA != headSHA || first.HeadRef != "main" || first.Checks().Passed != 1 {
+		t.Fatalf("snapshot = %+v, %v; want main's commit and its check", first, err)
+	}
+	f.requests, f.notMod = nil, 0
+	second, err := s.CommitSnapshot(t.Context(), testToken, "acme/app", "main", headSHA, &first)
+	if err != nil || f.notMod != len(f.requests) || second.Checks().Key != first.Checks().Key {
+		t.Fatalf("second = %+v, %v with %d of %d requests unchanged; want the first again", second, err, f.notMod, len(f.requests))
+	}
+	f.requests = nil
+	f.bodies[branchPath] = `{"name":"main","commit":{"sha":"` + other + `"}}`
+	moved, err := s.CommitSnapshot(t.Context(), testToken, "acme/app", "main", headSHA, &second)
+	if err != nil || moved.HeadSHA != other || len(f.requests) != 1 {
+		t.Fatalf("moved = %+v, %v after %v; want only the new commit named", moved, err, f.requests)
+	}
+	f.bodies["/repos/acme/app/commits/"+headSHA[:8]+"?per_page=1"] = `{"sha":"` + headSHA + `"}`
+	named, err := s.CommitSnapshot(t.Context(), testToken, "acme/app", headSHA[:8], "", nil)
+	if err != nil || named.HeadSHA != headSHA || named.HeadRef != "" || named.Checks().Passed != 1 {
+		t.Fatalf("named = %+v, %v; want the commit and its check", named, err)
+	}
+	var refused *PullRequestError
+	if _, err = s.CommitSnapshot(t.Context(), testToken, "acme/app", "gone", "", nil); !errors.As(err, &refused) {
+		t.Fatalf("a missing branch = %v, want a *PullRequestError", err)
+	}
+}

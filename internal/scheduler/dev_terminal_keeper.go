@@ -132,6 +132,7 @@ func (s *Scheduler) attachTerminalLocked(ctx context.Context, run domain.RunID, 
 			terminal.Cols, terminal.Rows = uint(state.Cols), uint(state.Rows)
 			terminal.Client, terminal.Bridge = client, bridge
 			terminal.Unavailable = ""
+			go s.announceTerminalExit(run, client, terminal.Exec)
 			return nil
 		}
 		_ = client.Close()

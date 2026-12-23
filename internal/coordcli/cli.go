@@ -345,12 +345,22 @@ sessions are resumed by mail while idle; elsewhere,
 in Background sessions and while status shows protected, never report
 waiting: wait inside your turn with inbox --wait 30 instead.
 --until, only with waiting and at most 4 times, names a condition Cloudfield
-watches for you: pr:<owner>/<repo>#<n>:merged,
-pr:<owner>/<repo>#<n>:checks[@<head-sha>] (name the commit you pushed) or
-run:<run-id>:finished. One already resolved comes back in the result's
-resolved list: act on it in this turn. Otherwise, when the first one
-resolves, fails or expires (7 days), Cloudfield writes what it saw and what to
-do next to your inbox, which wakes you once. A new waiting report with --until replaces the conditions;
+watches for you:
+  pr:<owner>/<repo>#<n>:merged            merged, closed or left the merge queue
+  pr:<owner>/<repo>#<n>:checks[@<sha>]    its checks finished; name the commit you pushed
+  checks:<owner>/<repo>@<branch or sha>   checks finished on a commit with no pull request
+  run:<run-id>:finished                   that session ended or reported success or failure
+  run:<run-id>:reported                   that session's next report of any outcome, or its end
+  terminal:<name>:exited                  the command in this session's Cloudfield terminal exited
+  time:<when>                             20m, 02:00Z (UTC) or 2026-01-31T02:00:00Z, at most 24 hours ahead
+One already resolved comes back in the result's
+resolved list: act on it in this turn. Otherwise each one, when it
+resolves, fails or reaches its deadline, wakes you once: Cloudfield writes to
+your inbox what it saw, what to do next and what it still holds. The others
+stay held. A deadline is 7 days, or 24 hours for checks:<owner>/<repo>@...;
+end any condition but time in ,deadline=<when> to set another, at most 7
+days ahead. A terminal's command is not stopped at its deadline.
+A new waiting report with --until replaces the conditions;
 waiting without --until keeps them; any other report, a person's prompt or
 a relaunch cancels them.
 Answered is nonterminal, takes no --evidence-ref and is allowed for every

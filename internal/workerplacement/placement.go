@@ -13,6 +13,7 @@
 package workerplacement
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -90,10 +91,13 @@ type Scope struct {
 // memory ceilings are those of the create call's spec, as the worker reads
 // them.
 type Want struct {
-	// Session is the whole run ID.
+	// Session is the whole run ID, and for a sign-in the name of its VM
+	// (vmkind.IsSignIn).
 	Session    string
 	Generation int64
-	Class      string
+	// Kind is vmkind.Session where it is empty, or vmkind.SignIn.
+	Kind  vmkind.Kind
+	Class string
 	// EndBy is the latest the VM may still exist on the worker.
 	EndBy time.Time
 }
@@ -447,14 +451,23 @@ func (p *Placer) Settle(session string, generation int64) (Reservation, error) {
 	return r, nil
 }
 
+func (w Want) kind() vmkind.Kind { return cmp.Or(w.Kind, vmkind.Session) }
+
 // vm is the CPU and memory ceilings of the VM spec asks for, as the
 // worker's create reads them, and the SHA-256 of spec, when w is a create
 // to ask for.
 func (w Want) vm(spec *hostpb.HostSpec) (placementv1.Shape, string, error) {
 	shape := placementv1.Shape{CPUMillis: int64(math.Ceil(spec.GetCpuLimit() * 1000)), MemoryBytes: spec.GetMemoryLimitBytes()}
+	named := false
+	switch w.kind() {
+	case vmkind.Session:
+		named = strings.HasPrefix(w.Session, "run-")
+	case vmkind.SignIn:
+		named = vmkind.IsSignIn(w.Session)
+	}
 	switch {
-	case !strings.HasPrefix(w.Session, "run-") || w.Generation < 1:
-		return placementv1.Shape{}, "", errors.New("worker placement: a create is of a generation, from 1, of a session named by its whole run ID")
+	case !named || w.Generation < 1:
+		return placementv1.Shape{}, "", errors.New("worker placement: a create is of a generation, from 1, of a session named by its whole run ID or of a sign-in named by its own")
 	case shape.CPUMillis < 1 || shape.MemoryBytes < 1:
 		return placementv1.Shape{}, "", errors.New("worker placement: a VM made on a worker has a CPU and a memory ceiling")
 	}
@@ -512,7 +525,7 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 		}
 		q := r.Request
 		switch {
-		case q.Kind != string(vmkind.Session) || q.Class != want.Class || q.Shape != shape || !q.EndBy.Equal(signed.At(want.EndBy).Time):
+		case q.Kind != string(want.kind()) || q.Class != want.Class || q.Shape != shape || !q.EndBy.Equal(signed.At(want.EndBy).Time):
 			return Reservation{}, ErrReserved
 		case !r.numbered():
 			return Reservation{}, fmt.Errorf("%w: its reservation holds no calls", ErrLane)
@@ -538,7 +551,7 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 		Admit: admitSeq, Create: Call{ID: ids[1], Seq: createSeq}, Boot: Call{ID: ids[2], Seq: bootSeq},
 		Request: Request{
 			Version: placementv1.Version, Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Epoch: scope.Epoch,
-			Session: want.Session, Generation: want.Generation, Kind: string(vmkind.Session), Class: want.Class, Shape: shape,
+			Session: want.Session, Generation: want.Generation, Kind: string(want.kind()), Class: want.Class, Shape: shape,
 			CreateID: ids[0], IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)), EndBy: signed.At(want.EndBy),
 		},
 	}

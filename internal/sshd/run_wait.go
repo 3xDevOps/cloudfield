@@ -62,7 +62,7 @@ func (s *Server) fillWaitConditions(ctx context.Context, member domain.MemberID,
 	for i, r := range runs {
 		waits := slices.DeleteFunc(byRun[r.ID], func(w protocol.WaitCondition) bool { return !visible(w, r.MemberID) })
 		for j := range waits {
-			if err := s.readWaitDetail(ctx, reads, &waits[j]); err != nil {
+			if err := s.readWaitText(ctx, reads, r.ID, &waits[j]); err != nil {
 				return err
 			}
 		}
@@ -155,14 +155,14 @@ func (s *Server) storedWait(ctx context.Context, id string) (cond protocol.WaitC
 // redactWait leaves out of w what only the run's owner and admins read:
 // what its reads found with the owner's GitHub login and the free text of
 // how it ended and how its wake failed. Its condition, state, outcome and
-// a member's cancel stay.
+// a member's cancel stay, and a commit the condition itself names.
 func redactWait(w *protocol.WaitCondition) {
 	w.Observed, w.Summary, w.Detail, w.LastError, w.LastErrorAt = protocol.WaitObserved{}, "", "", "", ""
 	w.LastDeliveryError = ""
 	if w.EndedCause != protocol.WaitCancelled {
 		w.EndedCause = ""
 	}
-	if !strings.Contains(w.Spec, "@") {
+	if w.Kind == protocol.WaitKindCommitChecks || !strings.Contains(w.Spec, "@") {
 		w.HeadSHA = ""
 	}
 }
@@ -221,10 +221,26 @@ func (s *Server) runWaitCancel(ctx context.Context, member domain.MemberID, para
 	if !s.seesWaitDetails(ctx, member, run) {
 		redactWait(&w)
 	}
-	if err := s.readWaitDetail(ctx, s.cfg.Carry.Reads(carryViewer(ctx, member)), &w); err != nil {
+	if err := s.readWaitText(ctx, s.cfg.Carry.Reads(carryViewer(ctx, member)), run.ID, &w); err != nil {
 		return nil, rpcError(err)
 	}
 	return protocol.RunWaitCancelResult{Wait: w}, nil
+}
+
+// readWaitText reads w, a condition of the session waiter, as reads does:
+// what waiter's agent chose, its target included, or its reads found as
+// waiter's own text, and
+// its detail as that of whoever wrote it.
+func (s *Server) readWaitText(ctx context.Context, reads *carry.Reads, waiter domain.RunID, w *protocol.WaitCondition) error {
+	if line := reads.Line(ctx, waiter); line != "" {
+		w.Spec, w.Summary, w.LastError, w.LastDeliveryError, w.Observed.Command = line, "", "", "", ""
+		w.Repo, w.Number, w.RunID, w.HeadSHA, w.Observed.HeadSHA = "", 0, "", "", ""
+		if w.Detail != "" {
+			w.Detail = line
+		}
+		return nil
+	}
+	return s.readWaitDetail(ctx, reads, w)
 }
 
 // readWaitDetail reads w's detail as reads does: a condition on another

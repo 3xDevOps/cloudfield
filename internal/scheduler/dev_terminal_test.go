@@ -45,6 +45,8 @@ type terminalTestRuntime struct {
 	// caller's context ends, as a frozen guest does. Cut short, it fails as
 	// the VM runtime does when the read of an exit record is cut short.
 	recoverHold chan struct{}
+	// failRecover is how many more RecoverExec calls fail.
+	failRecover int
 }
 
 func (r *terminalTestRuntime) Resume(ctx context.Context, id runtime.ID) error {
@@ -139,6 +141,10 @@ func (r *terminalTestRuntime) RecoverExec(ctx context.Context, identity runtime.
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.failRecover > 0 {
+		r.failRecover--
+		return nil, fmt.Errorf("%w: cannot prove helper ownership", runtime.ErrExecUnavailable)
+	}
 	if r.gone[identity.ExecID] {
 		return nil, fmt.Errorf("%w: inspect execution: %w: No such exec instance: %s", runtime.ErrExecUnavailable, runtime.ErrNotFound, identity.ExecID)
 	}
