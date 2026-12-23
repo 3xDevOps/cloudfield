@@ -33,8 +33,11 @@ type Config struct {
 	// every machine must run too, and Release the tag it was released
 	// under, empty where it was not.
 	Build, Release string
-	Machines       Machines
-	Now            func() time.Time
+	// BrowserImage is the headless browser's image on every machine, empty
+	// for the one the machine's own build names.
+	BrowserImage string
+	Machines     Machines
+	Now          func() time.Time
 }
 
 // Issuer is the fleet service of one server. Its methods are safe for

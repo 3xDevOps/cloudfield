@@ -127,6 +127,9 @@ type Settings struct {
 	// which a worker under the own profile installs it. It is empty when
 	// the binary is of no release.
 	Release string `json:"release,omitempty"`
+	// BrowserImage is the image a worker under the own profile runs its
+	// sessions' headless browsers from, empty for the one its build names.
+	BrowserImage string `json:"browser_image,omitempty"`
 }
 
 // ReportRequest carries a report beside the id that names the key it is

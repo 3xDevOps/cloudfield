@@ -90,8 +90,12 @@ func (s *Server) openJoined(cfg Config) (*WorkerSessions, error) {
 	if selfupdate.ValidTag(version.Version) {
 		release = version.Version
 	}
+	browser := cfg.BrowserImage
+	if browser == DefaultBrowserImage {
+		browser = ""
+	}
 	issuer, err := localfleet.Open(localfleet.Config{
-		Dir: filepath.Join(cfg.DataDir, "workers", "issuer"), HostKey: *key, Build: build, Release: release,
+		Dir: filepath.Join(cfg.DataDir, "workers", "issuer"), HostKey: *key, Build: build, Release: release, BrowserImage: browser,
 		Machines: localfleet.Machines{
 			List: s.joinedMachines,
 			Placed: func(ctx context.Context, session string) (string, error) {

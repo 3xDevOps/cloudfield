@@ -128,7 +128,7 @@ func (c call) open(doc string, kind signed.Kind, v any) error {
 
 func (i *Issuer) settings() fleetv1.Settings {
 	return fleetv1.Settings{
-		Profile: string(hostprobe.ProfileOwn), Targets: []string{}, BuildSHA256: i.cfg.Build, Release: i.cfg.Release, MinMicrocode: map[string]uint32{},
+		Profile: string(hostprobe.ProfileOwn), Targets: []string{}, BuildSHA256: i.cfg.Build, Release: i.cfg.Release, BrowserImage: i.cfg.BrowserImage, MinMicrocode: map[string]uint32{},
 	}
 }
 

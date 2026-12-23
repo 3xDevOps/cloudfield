@@ -192,6 +192,9 @@ type Config struct {
 	// makes no session on a joined machine.
 	HostFleet    func(ctx context.Context, host domain.HostID, key ed25519.PublicKey, conn net.Conn)
 	HostFleetOff string
+	// MachineTakesNone is why host takes no new session though it is turned
+	// on: protocol.Host.TakesNone. Nil says nothing.
+	MachineTakesNone func(ctx context.Context, host domain.HostID) string
 	// MachineSettingsMissing names the settings this server started without
 	// that a session on a joined machine needs: protocol.MachinesOff.
 	MachineSettingsMissing []string

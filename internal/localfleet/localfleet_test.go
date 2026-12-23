@@ -390,6 +390,9 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 		return err
 	})
 	need := Need{CPUMillis: 8000, MemoryBytes: 32 * gib, Among: []string{testMachine}}
+	if why := s.issuer.TakesNone(t.Context(), testMachine); why != "" {
+		t.Fatalf("a machine nobody turned on is said to take nothing: %q", why)
+	}
 	if targets := worker.DialTargets(); len(targets) != 0 {
 		t.Fatalf("a machine nobody turned on is to serve %v", targets)
 	}
@@ -506,7 +509,7 @@ func sealed(t *testing.T, key ed25519.PrivateKey, kind signed.Kind, v any) strin
 	return doc
 }
 
-func (b *byHand) report() (fleetv1.ReportReply, error) {
+func (b *byHand) report() error {
 	b.seq++
 	reply, err := b.s.issuer.report(b.s.t.Context(), b.call(), fleetv1.ReportRequest{WorkerID: testMachine, Report: sealed(b.s.t, b.key, signed.WorkerReport, fleetv1.Report{
 		Version: 1, WorkerID: testMachine, MachineCertificate: b.certificate, Seq: b.seq, IssuedAt: signed.At(b.s.clock()), State: fleetv1.StateReady,
@@ -515,7 +518,7 @@ func (b *byHand) report() (fleetv1.ReportReply, error) {
 	if err == nil {
 		b.certificate = reply.MachineCertificate
 	}
-	return reply, err
+	return err
 }
 
 // A link outlives the machine certificate it opened with: the renewed one
@@ -547,7 +550,7 @@ func TestCertificatesAreRenewedUnderAnOpenLinkAndAfterAnAbsence(t *testing.T) {
 	})
 	for hours := 13; hours <= 26; hours += 13 {
 		s.set(func() { s.now = start.Add(time.Duration(hours) * time.Hour) })
-		if _, err = b.report(); err != nil {
+		if err = b.report(); err != nil {
 			t.Fatalf("report after %d hours: %v", hours, err)
 		}
 		eventually(t, fmt.Sprintf("a create after %d hours", hours), func() error {
@@ -561,12 +564,12 @@ func TestCertificatesAreRenewedUnderAnOpenLinkAndAfterAnAbsence(t *testing.T) {
 
 	s.set(func() { s.now = start.Add(30 * 24 * time.Hour) })
 	away := b.certificate
-	if _, err = b.report(); err != nil || b.certificate == away {
+	if err = b.report(); err != nil || b.certificate == away {
 		t.Fatalf("a machine that was away for a month is answered %v", err)
 	}
 	b.certificate = strings.Replace(brought, ".", "A.", 1)
 	var refused *refusal
-	if _, err = b.report(); !errors.As(err, &refused) || refused.code != "denied" {
+	if err = b.report(); !errors.As(err, &refused) || refused.code != "denied" {
 		t.Fatalf("a report with a certificate nobody issued = %v", err)
 	}
 
@@ -601,7 +604,7 @@ func TestPicksSpreadOverThePlacesWithRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.certificate = st.Machines[testMachine].Certificate.Envelope
-	if _, err = b.report(); err != nil {
+	if err = b.report(); err != nil {
 		t.Fatal(err)
 	}
 	s.issuer.cfg.Machines.Linked = func(string) error { return nil }
@@ -637,7 +640,22 @@ func TestPicksSpreadOverThePlacesWithRoom(t *testing.T) {
 	if at, serverErr := s.issuer.Pick(t.Context(), Need{Pin: "server", Among: []string{testMachine}}); serverErr != nil || at != "" {
 		t.Fatalf("a pin to the server = %q, %v", at, serverErr)
 	}
-	s.set(func() { s.machines[0].SessionCap, s.measured.DiskFree = 0, 0 })
+	// A session that asks for more CPUs than there are gets those there are.
+	s.set(func() { s.machines[0].SessionCap = 0 })
+	big := Need{CPUMillis: 400000, MemoryBytes: gib, Pin: testMachine}
+	if at, bigErr := s.issuer.Pick(t.Context(), big); bigErr != nil || at != testMachine {
+		t.Fatalf("a session of 400 CPUs = %q, %v; want the machine of 192", at, bigErr)
+	}
+	if used := s.room().UsedCPUMillis; used != 12*8000+192000 {
+		t.Fatalf("it counts for %d thousandths of a CPU beside 12 sessions of 8 CPUs", used)
+	}
+	if why := s.issuer.TakesNone(t.Context(), testMachine); why != "" {
+		t.Fatalf("a machine with room is said to take nothing: %q", why)
+	}
+	s.set(func() { s.measured.DiskFree = 0 })
+	if why := s.issuer.TakesNone(t.Context(), testMachine); why != "Takes no new session: its disk is full." {
+		t.Fatalf("a machine with a full disk is said to take nothing because %q", why)
+	}
 	if got := count(1); got[""] != 1 {
 		t.Fatalf("a launch went to a machine with a full disk: %v", got)
 	}
