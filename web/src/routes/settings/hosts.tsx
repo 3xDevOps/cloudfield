@@ -504,7 +504,7 @@ function RemoveRow({ host: h, client, saved, joined, asking, setAsking }: { host
             </DialogDescription>
           </DialogHeader>
           <ul className="list-disc space-y-1.5 pl-5 text-ui text-muted">
-            {sessions > 0 && <li>Each session stays in the list with <b className="font-medium text-text">Start again on the main server</b>, which goes on from its last save.</li>}
+            {sessions > 0 && <li>Each session goes to its owner's Needs you. <b className="font-medium text-text">Start again</b> there goes on from its last save, on the main server.</li>}
             {sessions > 0 && h.link === 'connected' && <li>To lose nothing, turn the machine off instead and remove it once its sessions have ended.</li>}
             <li>Nothing on that machine is erased. To use it again, join it with a new code.</li>
           </ul>

@@ -210,7 +210,7 @@ const rows: {
     run: record({ state: 'disconnected', machine: { id: 'host-1', name: 'old-box', state: 'lost' } }),
     ctx: {},
     reason: 'old-box is gone. Start again to go on from the last save.',
-    state: 'failed',
+    state: 'disconnected',
   },
   {
     id: 'disconnected',

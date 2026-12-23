@@ -261,7 +261,8 @@ export const needsYouConditions: NeedsYouCondition[] = [
   // Mirrors the machine-gone row in internal/sshd/attention.go: nothing else the session asked for can be answered.
   condition({
     id: 'machine-gone',
-    state: 'failed',
+    // Not failed, which the status pill would count beside Needs you.
+    state: 'disconnected',
     target: 'run',
     background: true,
     always: true,
