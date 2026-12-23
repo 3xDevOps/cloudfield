@@ -59,6 +59,10 @@ type Client struct {
 	timed  int
 
 	wmu sync.Mutex
+	// failed is the first write that failed, after which nothing is written:
+	// the keeper may have part of that frame, and a later close must not end
+	// an agent whose connection only came back. Guarded by wmu.
+	failed error
 
 	mu sync.Mutex
 	// handed is the last frame handed acphost, marked the last one a
@@ -215,12 +219,19 @@ func (c *Client) write(p []byte, tag string, turn int64) (int, error) {
 }
 
 func (c *Client) send(f frame) error {
+	b, err := json.Marshal(f)
+	if err != nil {
+		return fmt.Errorf("acpkeeper: encode for the keeper: %w", err)
+	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	if err := encodeFrame(c.conn, f); err != nil {
-		return fmt.Errorf("acpkeeper: write to the keeper: %w", err)
+	if c.failed != nil {
+		return c.failed
 	}
-	return nil
+	if _, err = c.conn.Write(append(b, '\n')); err != nil {
+		c.failed = fmt.Errorf("acpkeeper: write to the keeper: %w", err)
+	}
+	return c.failed
 }
 
 func (c *Client) read() {

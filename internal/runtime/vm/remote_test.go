@@ -161,7 +161,7 @@ func (f *fakeHosts) List(_ context.Context, host domain.HostID) (*hostpb.ListRep
 	return reply, nil
 }
 
-func (f *fakeHosts) DialGuest(context.Context, string, uint32) (net.Conn, error) {
+func (f *fakeHosts) DialGuest(context.Context, HostRun, uint32) (net.Conn, error) {
 	return nil, errors.New("this test has no tunnel")
 }
 
@@ -385,6 +385,34 @@ func TestAVMItsMachineNoLongerListsIsNotFound(t *testing.T) {
 	}
 }
 
+func TestBackgroundCompletionSignalsTheMainProcessOnItsWorker(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGUSR1, syscall.SIGUSR2} {
+		t.Run(sig.String(), func(t *testing.T) {
+			h := newHarness(t)
+			r, id := bootedRemoteRun(t, h, newFakeHosts("run-a"))
+			main := newFakeProc(guest.ProcessSpec{ID: guest.MainID}, "", 0, false)
+			h.guest("run-a").procs[guest.MainID] = main
+			if err := r.Signal(t.Context(), id, sig); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(main.signals, []syscall.Signal{sig}) {
+				t.Errorf("Main received %v, want %v", main.signals, sig)
+			}
+		})
+	}
+}
+
+func TestBackgroundSignalCannotFollowAReplacement(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	send := r.WorkerSignal(id, syscall.SIGUSR1)
+	hosts.move("machine-2", 4)
+	if err := send(t.Context()); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("signal after replacement = %v, want the original VM gone", err)
+	}
+}
+
 func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
@@ -405,7 +433,6 @@ func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 		{"hold disks", func() error { return r.HoldDisks(t.Context(), id) }},
 		{"freeze", func() error { _, err := r.Freeze(id); return err }},
 		{"thaw", func() error { return r.Thaw(id) }},
-		{"dial socket", func() error { _, err := r.DialSocket(t.Context(), id, "/sock"); return err }},
 		{"set cache mount", func() error { return r.SetCacheMount(t.Context(), id, runtime.Mount{Kind: runtime.MountCache}) }},
 	}
 	for _, c := range refused {
