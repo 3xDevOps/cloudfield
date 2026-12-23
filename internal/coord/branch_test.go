@@ -45,13 +45,14 @@ func TestRunBranchNameNamesTheSocketsSession(t *testing.T) {
 		t.Fatalf("branch = %q, want cloudfield/fix-login", got.Branch)
 	}
 
+	const refusal = "Cannot rename cloudfield/fix-login because the agent already named it. Keep the name and describe the change in the pull request title."
 	namer.mu.Lock()
-	namer.refuse = &protocol.Error{Code: protocol.CodeInvalidState, Message: "the branch cloudfield/fix-login keeps its name: the agent named it already"}
+	namer.refuse = &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal}
 	namer.mu.Unlock()
 	err := client.Call(protocol.MethodRunBranchName, protocol.RunBranchNameParams{Name: "other"}, nil)
 	var perr *protocol.Error
 	if !errors.As(err, &perr) || perr.Code != protocol.CodeInvalidState ||
-		perr.Message != "run.branch.name: the branch cloudfield/fix-login keeps its name: the agent named it already" {
+		perr.Message != "run.branch.name: "+refusal {
 		t.Fatalf("refused run.branch.name = %v", err)
 	}
 	namer.mu.Lock()

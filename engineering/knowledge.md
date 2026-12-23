@@ -578,7 +578,7 @@ command and its recordings, until the session is deleted with
 ### The Context section
 
 In a workspace whose switch is on, a session's Details panel in the
-dashboard has a **Context** section, above the Details facts, read from
+dashboard has a **Context** section, read from
 `knowledge.delivery` when Details opens, and again when the session
 starts or changes hands, a note or rule is removed, any session is deleted, your access to any workspace changes,
 or the switch changes. With the switch off it is not there. It shows

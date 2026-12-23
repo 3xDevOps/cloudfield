@@ -511,6 +511,10 @@ type Scheduler struct {
 	// loginImports are the added logins an import is creating, whose
 	// directories have no row yet.
 	loginImports map[domain.LoginID]bool
+	// signInSweeps are the members whose default sign-in a stopped server
+	// left is being swept from the workers: none of theirs is reserved
+	// meanwhile.
+	signInSweeps map[domain.MemberID]bool
 	// archiveMu serializes SetArchived against Relaunch restoring an archived run.
 	archiveMu sync.Mutex
 	// workspaceLocks fence launch and retained relaunch during deletion.

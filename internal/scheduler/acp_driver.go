@@ -354,6 +354,8 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		ctx = acphost.WithRebuild(ctx, d.rebuildInstructions(run.ID, slices.Clip(blocks), instructions, settleInstructions))
 		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
+	// A frozen agent cannot answer a steer.
+	steer = steer && !d.s.standsStill(run.ID)
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
 		settle(taken)
 		if taken == nil {

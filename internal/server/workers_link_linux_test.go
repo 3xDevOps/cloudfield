@@ -58,7 +58,9 @@ type linkEnd struct {
 
 	mu sync.Mutex
 	// calls is each call taken: "create", "boot" or its op.
-	calls []string
+	calls      []string
+	loseAnswer string
+	failPause  bool
 	// stages is the header of each stage stream that was committed, and
 	// refused that of each one refused: as a worker does, it takes no
 	// stage, fresh checkout or discard for a create it already made.
@@ -70,6 +72,7 @@ type linkEnd struct {
 	listed     []*hostpb.VMState
 	admitted   map[string]workercheck.Admission
 	incomplete bool
+	export     func(ssh.NewChannel, linkwire.ExportAsk)
 }
 
 // set changes what the worker's end answers from now on.
@@ -96,6 +99,13 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls = append(l.calls, call)
+	if l.loseAnswer == call {
+		l.loseAnswer = ""
+		return nil, errors.New("lost call answer")
+	}
+	if call == "pause" && l.failPause {
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusFailed, Error: "freeze failed"}, nil
+	}
 	if call == "create" {
 		l.made[linkMade(req.GetRunId(), req.GetGeneration())] = true
 	}
@@ -146,6 +156,16 @@ func (l *linkEnd) Group(context.Context, *hostpb.GroupRequest) (*hostpb.GroupRep
 func (l *linkEnd) stage(nc ssh.NewChannel) {
 	if l.admission(nc) {
 		return
+	}
+	var ask linkwire.ExportAsk
+	if json.Unmarshal(nc.ExtraData(), &ask) == nil && ask.Export == 1 {
+		l.mu.Lock()
+		export := l.export
+		l.mu.Unlock()
+		if export != nil {
+			export(nc, ask)
+			return
+		}
 	}
 	if string(nc.ExtraData()) != linkwire.StageStream {
 		_ = nc.Reject(ssh.Prohibited, "not a stage")
@@ -367,7 +387,7 @@ func (c *parkedCase) keep(t *testing.T, r workerplacement.Reservation, change fu
 	}
 }
 
-func newParkedCase(t *testing.T) *parkedCase {
+func newRunningLinkCase(t *testing.T) *parkedCase {
 	t.Helper()
 	b := newLinkBed(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -448,6 +468,13 @@ func newParkedCase(t *testing.T) *parkedCase {
 		t.Fatal(err)
 	}
 
+	return &parkedCase{e: e, ctx: ctx, lost: lost, taking: taking, run: run, id: id, lostEnd: lostEnd, ports: ports, layout: layout, call: call, specAt: specAt}
+}
+
+func newParkedCase(t *testing.T) *parkedCase {
+	t.Helper()
+	c := newRunningLinkCase(t)
+	ctx, e, s, run := c.ctx, c.e, c.e.s, c.run
 	// What the controller stored of it, stopped: its state disk and its
 	// parked checkout.
 	src := workerrecovery.Session{Team: workersTeam, Worker: "w0", Run: run, Generation: 1}
@@ -472,14 +499,15 @@ func newParkedCase(t *testing.T) *parkedCase {
 
 	// The replacement is prepared for generation 2 and selected on w1.
 	e.site.selects.Store(nil)
-	next := specAt(2, "A=2")
+	next := c.specAt(2, "A=2")
 	nextLayout, err := vm.Layout(next)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := &replacementProof{lostAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), prepared: vm.Prepared{Spec: next, Ports: maps.Clone(ports), Layout: nextLayout}, layout: layout}
-	s.replace = proof.replace(id)
-	return &parkedCase{e: e, ctx: ctx, lost: lost, taking: taking, run: run, id: id, lostEnd: lostEnd, ports: ports, state: state, parked: parked, point: point, proof: proof, layout: layout, call: call, specAt: specAt}
+	proof := &replacementProof{lostAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), prepared: vm.Prepared{Spec: next, Ports: maps.Clone(c.ports), Layout: nextLayout}, layout: c.layout}
+	s.replace = proof.replace(c.id)
+	c.state, c.parked, c.point, c.proof = state, parked, point, proof
+	return c
 }
 
 // A session whose worker is lost is replaced over real links, from what

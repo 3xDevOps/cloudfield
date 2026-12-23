@@ -50,6 +50,10 @@ func (s *Session) resolveLocked(a *turnAck, err error) {
 	s.callback(func() { a.delivered(err) })
 }
 
+// steerWaitingTimeout bounds the agent's answer to one steer of
+// steerWaitingLocked.
+const steerWaitingTimeout = 15 * time.Second
+
 type queuedPrompt struct {
 	blocks    []acp.ContentBlock
 	delivered func(error)
@@ -65,6 +69,9 @@ type queuedPrompt struct {
 	shown int
 	// rebuild is WithRebuild's for the prompt's sender, nil for none.
 	rebuild Rebuild
+	// steer has the prompt join the turn once the agent's open requests are
+	// answered.
+	steer bool
 	// A transient notice must not start a new turn if steering loses the race.
 	inTurnOnly bool
 }
@@ -241,10 +248,11 @@ func tagOf(ctx context.Context) string {
 // Prompt sends input to the agent. With no turn running it starts one and
 // returns once the agent accepted it; a refusal is an error. While a turn
 // runs, steer asks the agent to add the input to that turn if it advertises
-// steering; otherwise the input waits for the turn to end. delivered, if set,
-// is called once for a prompt that started, awaited or joined a turn, in the
-// order the agent took its prompts: with nil when the agent accepted it, or
-// with why it never did. queued says the prompt waited for a turn to end.
+// steering, once its open requests are answered; otherwise the input waits
+// for the turn to end. delivered, if set, is called once for a prompt that
+// started, awaited or joined a turn, in the order the agent took its prompts:
+// with nil when the agent accepted it, or with why it never did. queued says
+// the prompt waited for a turn to end.
 func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer bool, delivered func(queued bool, err error)) (Receipt, error) {
 	if len(blocks) == 0 {
 		return Receipt{}, errors.New("acphost: empty prompt")
@@ -275,7 +283,51 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
 	}
+	if s.conn.requestOpen() || s.steeringWaiting || s.steerWaitingAtLocked() >= 0 {
+		q.steer = tag != ""
+		s.queue = append(s.queue, q)
+		s.mu.Unlock()
+		return Receipt{Outcome: OutcomeQueued}, nil
+	}
 	return s.steerLocked(ctx, q, report(delivered, false), false)
+}
+
+// steerWaitingAtLocked is the index of the first prompt that waits for the
+// agent's requests to be answered, or -1.
+func (s *Session) steerWaitingAtLocked() int {
+	return slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.steer })
+}
+
+// steerWaitingLocked sends the prompts that waited for the agent's requests
+// to be answered into the turn, in queue order. The agent's own progress
+// calls it, because requestClosed runs before the agent has the answer.
+func (s *Session) steerWaitingLocked() {
+	if s.steeringWaiting || s.conn.requestOpen() || s.steerWaitingAtLocked() < 0 {
+		return
+	}
+	s.steeringWaiting = true
+	go func() {
+		for {
+			s.mu.Lock()
+			i := s.steerWaitingAtLocked()
+			if i < 0 || s.closingLocked() || s.conn.requestOpen() {
+				s.steeringWaiting = false
+				s.mu.Unlock()
+				return
+			}
+			q := s.queue[i]
+			s.mu.Unlock()
+			ctx, cancel := context.WithTimeout(s.ctx, steerWaitingTimeout)
+			_, err := s.SteerQueued(ctx, q.tag)
+			cancel()
+			switch {
+			case err == nil, errors.Is(err, ErrNotQueued), errors.Is(err, ErrRequestOpen), errors.Is(err, ErrNoSteering),
+				errors.Is(err, ErrNotTaken), errors.Is(err, ErrPromptUnsent):
+			case q.delivered != nil:
+				q.delivered(fmt.Errorf("%w: %w", ErrPromptUnaccepted, err))
+			}
+		}
+	}()
 }
 
 // SteerQueued asks the agent to add the prompt queued under tag to the
@@ -298,10 +350,17 @@ func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) 
 		return Receipt{}, ErrNotQueued
 	}
 	if !s.conn.Info().Steering {
+		s.queue[i].steer = false
 		s.mu.Unlock()
 		return Receipt{}, ErrNoSteering
 	}
+	if s.conn.requestOpen() {
+		s.queue[i].steer = true
+		s.mu.Unlock()
+		return Receipt{}, ErrRequestOpen
+	}
 	q := s.queue[i]
+	q.steer = false
 	s.queue = slices.Delete(s.queue, i, i+1)
 	r, err := s.steerLocked(ctx, q, q.delivered, true)
 	switch {
@@ -768,6 +827,8 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	case err != nil:
 		reason, failed = "error", err
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Prompt failed", Description: err.Error()}})
+	case stop == "end_turn" && s.conn.Info().Name == codexAdapter && policyRefusal(s.log):
+		reason = "refusal"
 	}
 	if reason == "cancelled" {
 		s.endedInTurn = false

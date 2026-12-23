@@ -73,6 +73,15 @@ type SessionStager interface {
 	Serve(ctx context.Context, run string, generation int64, spec *hostpb.HostSpec, files *home.Config, ports map[uint32]string) error
 }
 
+// SessionSleeper pauses a worker session and keeps its state disk before
+// acknowledging the pause. The sequence identifies that exact saved pause.
+// After a restart, or if sleep failed, WakeSession gets zero and checks
+// what the session still owes before letting the guest run.
+type SessionSleeper interface {
+	SleepSession(ctx context.Context, at HostRun) (int64, error)
+	WakeSession(ctx context.Context, at HostRun, saved int64) error
+}
+
 // HostRun is a run whose VM lives on a host, at a generation.
 type HostRun struct {
 	Run        string
@@ -106,7 +115,8 @@ type remoteVM struct {
 	// listSeen is set once a List sources the state. A call reply carries no
 	// user, so before the first List an empty User would read as root;
 	// inspect reports success only after listSeen.
-	listSeen bool
+	listSeen   bool
+	savedPause int64
 	// fresh is a boot this server asked for whose Main no attach has
 	// seen yet, as the engine's fresh.
 	fresh bool
@@ -615,7 +625,8 @@ func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInf
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := v.state
-	if st == nil && listErr != nil {
+	_, worker := m.hosts.(SessionSleeper)
+	if (worker || st == nil) && listErr != nil {
 		return runtime.ContainerInfo{}, listErr
 	}
 	if st == nil {
@@ -631,6 +642,7 @@ func (m *remote) inspect(ctx context.Context, v *remoteVM) (runtime.ContainerInf
 	}
 	return runtime.ContainerInfo{
 		Image: st.GetImage(), User: st.GetUser(), Env: st.GetEnv(), MountTargets: st.GetMountTargets(),
+		Paused:      worker && st.GetPaused(),
 		Fingerprint: st.GetFingerprint(), Exited: st.GetExited(), ExitCode: int(st.GetExitCode()),
 	}, nil
 }

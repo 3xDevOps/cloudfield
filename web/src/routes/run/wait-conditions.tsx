@@ -16,6 +16,7 @@ import { allowed } from '@/lib/permissions'
 import { runLabel } from '@/lib/status'
 import type { WaitCondition, WaitState } from '@/lib/types'
 import { chevronTurn, cn } from '@/lib/utils'
+import { FoldSection } from '@/routes/run/details'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
@@ -202,17 +203,13 @@ export function WaitConditions({ run, inset, client = api }: { run: RunRecord; i
   const ordered = [...waits].sort((a, b) =>
     Number(b.state === 'pending') - Number(a.state === 'pending') || b.revision - a.revision || b.created_at.localeCompare(a.created_at))
   return (
-    <section id="details-waiting" aria-label="Waiting until" className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
-      <h2 className="flex items-center gap-1.5 text-ui-sm font-medium text-muted">
-        Waiting until
-        {pending > 0 && <span className="text-text tabular-nums">{pending}</span>}
-      </h2>
+    <FoldSection id="details-waiting" title="Waiting until" count={pending} inset={inset}>
       <p className="text-ui-sm text-muted">
         {pending > 0 ? 'The server checks these and wakes the agent when one resolves.' : 'Nothing is pending. The agent last waited on:'}
       </p>
       <ul className="flex flex-col divide-y divide-seam">
         {ordered.map((wait) => <WaitRow key={wait.id} wait={wait} runID={run.id} mayCancel={mayCancel} client={client} />)}
       </ul>
-    </section>
+    </FoldSection>
   )
 }
