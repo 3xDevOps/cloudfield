@@ -250,12 +250,12 @@ func (s *Service) stillDue(ctx context.Context, n *store.WatchNotification, pref
 		return w, protocol.WatchStatusSkipped, finishInConversation, nil
 	}
 	if n.Condition == protocol.WatchFinished && w.TargetKind == protocol.WatchTargetRun && (strings.HasPrefix(n.Key, "reported|") || n.Key == "failed") {
-		run, err := s.store.GetRun(ctx, w.RunID)
-		if errors.Is(err, store.ErrNotFound) {
+		run, readErr := s.store.GetRun(ctx, w.RunID)
+		if errors.Is(readErr, store.ErrNotFound) {
 			return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
 		}
-		if err != nil {
-			return nil, "", "", err
+		if readErr != nil {
+			return nil, "", "", readErr
 		}
 		if n.Key != "failed" && run.OpenSubsessions > 0 {
 			return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
@@ -266,9 +266,9 @@ func (s *Service) stillDue(ctx context.Context, n *store.WatchNotification, pref
 			if !run.OutcomeUnseen || run.Review == domain.ReviewLater || run.Review == domain.ReviewAccepted {
 				return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
 			}
-			key, _, _, err := s.currentFinish(ctx, run, n.Key)
-			if err != nil {
-				return nil, "", "", err
+			key, _, _, finishErr := s.currentFinish(ctx, run, n.Key)
+			if finishErr != nil {
+				return nil, "", "", finishErr
 			}
 			if key != n.Key {
 				return w, protocol.WatchStatusCleared, resolvedBeforePush, nil

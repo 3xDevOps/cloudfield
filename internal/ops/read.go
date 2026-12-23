@@ -82,13 +82,13 @@ var readOps = []Op{
 		"Use this when you need a workspace (repository) id or an agent to launch.", listWorkspaces).
 		offer(TierRead).calling(protocol.MethodWorkspaceList, protocol.MethodAgentList),
 	opOf("aether_list_sessions", "List sessions", ScopeRead, true, nextWorkspaces,
-		"Use this when the user asks what is happening or about their sessions; query finds one by what it works on."+untrustedRule, listRuns).
+		"Use this when listing sessions or finding one by task with query."+untrustedRule, listRuns).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodRunList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
 		protocol.MethodMemberList).
 		defaultOn(Connector, "mine", true, "only sessions you launched; default true").
 		defaultOn(Assistant, "mine", false, "only sessions the member launched; default false, every session they can see"),
 	opOf("aether_get_session", "Get session", ScopeRead, true, nextRuns,
-		"Use this when the user asks about one session, including its optional questions."+untrustedRule, getRun).
+		"Use this when reading one session and its optional questions."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
 		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList, protocol.MethodMemberList),
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
@@ -96,7 +96,7 @@ var readOps = []Op{
 		enum("view", viewReports, viewMessages).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodWorkspaceTimeline, protocol.MethodRunACPHistory, protocol.MethodRunACPItem, protocol.MethodTerminalHistory, protocol.MethodRunReportGet),
 	opOf("aether_needs_attention", "What needs me", ScopeRead, true, nextWorkspaces,
-		"Use this when the user asks what needs them; each item names the tool that answers it."+untrustedRule, needsAttention).
+		"Use this when asked what needs a decision. Follow answer_with."+untrustedRule, needsAttention).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline),
 	opOf("aether_read_request", "Read a long request", ScopeRead, true, nextAttention,
 		"Use this when aether_decide_approval says a permission request is longer than shown: read every part to the user."+untrustedRule, readRequest).

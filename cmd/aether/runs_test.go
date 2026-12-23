@@ -304,7 +304,7 @@ func TestOlderServerSeparatesHistoryAndOptionalQuestions(t *testing.T) {
 	optional.Question.Answers = true
 	required.RunID, required.Question.ID, required.Question.Answers, required.Question.Urgency = "r2", "q-2", true, protocol.QuestionUrgencyBlocking
 	c := fakeControlMethods(t, map[string]*fakeReply{
-		protocol.MethodRunGet:  {result: protocol.RunResult{Run: askRun}},
+		protocol.MethodRunGet: {result: protocol.RunResult{Run: askRun}},
 		protocol.MethodRunList: {result: protocol.RunListResult{Runs: []protocol.Run{
 			askRun, {ID: "r2", Status: "running"}, {ID: "r3", Status: "needs-attention", Activity: "finished", Review: "ready"},
 			{ID: "r4", Status: "failed"}, {ID: "r5", Status: "completed"},

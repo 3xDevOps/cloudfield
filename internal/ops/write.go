@@ -125,7 +125,7 @@ var writeOps = []Op{
 			idempotencyRule+"aether_get_session with it later reads the message's state. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
-		"Use this when an item in aether_needs_attention or aether_get_session names aether_answer in answer_with: option_id (and values) for an agent's question, option_id or answer for a session's question, answer for a teammate's.", answer).hints(true, true).inWake("reason").
+		"Use this when answer_with names aether_answer: give option_id (and form values) or a written answer.", answer).hints(true, true).inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
