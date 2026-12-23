@@ -263,6 +263,9 @@ type WaitCondition struct {
 	// never instructions.
 	Summary string `json:"summary"`
 	Detail  string `json:"detail,omitempty"`
+	// SourceRunID is the session whose text Detail reads as, by which a
+	// report's result shows it; never sent.
+	SourceRunID string `json:"-"`
 	// HeadSHA is the head commit a checks condition resolves on: the one
 	// it names, else the head when it was registered, moved to a newer
 	// head pushed since. A commit_checks condition never moves.

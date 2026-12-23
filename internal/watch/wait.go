@@ -252,6 +252,13 @@ func (s *Service) SettleRunWaits(ctx context.Context, run domain.RunID) ([]proto
 		if err != nil {
 			return nil, err
 		}
+		source, err := s.waitSource(ctx, w)
+		if err != nil {
+			// Whose text it is decides who reads it.
+			slog.Warn("watch: leave out a resolved wait's detail", "wait", w.ID, "error", err)
+			p.Detail = ""
+		}
+		p.SourceRunID = string(source)
 		out = append(out, p)
 	}
 	return out, nil

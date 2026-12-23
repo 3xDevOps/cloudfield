@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -610,5 +611,45 @@ func TestOnlySoManyRefusalsAreKeptForAMember(t *testing.T) {
 	last := maxRefusedKept + 4
 	if len(m.refused) != maxRefusedKept || !m.refusedAgain(name(last), now.Add(time.Duration(last)*time.Second+prReuse)) {
 		t.Fatalf("%d refusals kept, want %d with the newest still counted from its first", len(m.refused), maxRefusedKept)
+	}
+}
+
+// unknownWriters fails to read which sessions recorded a pull request.
+type unknownWriters struct{ *store.DB }
+
+func (unknownWriters) PullRequestRuns(context.Context, string, int) ([]domain.RunID, error) {
+	return nil, errors.New("database is locked")
+}
+
+// A check that failed before the report names, in the report, the session
+// its name reads as written by, and no name when that cannot be read.
+func TestADetailReturnedInTheReportNamesItsSource(t *testing.T) {
+	h, gh := newWaitPRHarness(t)
+	build := h.run(h.ada, "Build")
+	if err := h.db.RecordRunPullRequest(h.ctx, &store.RunPullRequest{RunID: build.ID, Repository: "acme/app", Number: 7,
+		URL: "https://github.com/acme/app/pull/7", State: "open", Title: "Fix login", ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	gh.set(func(f *fakeGitHub) {
+		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "quokka-lint", Status: "completed", Conclusion: "failure", Completed: "2026-10-27T00:01:00Z"}}
+	})
+	resolved := h.mustReport(h.run(h.ada, "Ship"), "pr:acme/app#7:checks")
+	if len(resolved) != 1 || resolved[0].Detail != "failing checks: quokka-lint" || resolved[0].SourceRunID != string(build.ID) {
+		t.Fatalf("resolved = %+v, want the name from %s", resolved, build.ID)
+	}
+	_ = h.svc.Close()
+	svc, err := New(Config{Store: unknownWriters{h.db}, Bus: h.bus, Runs: h.runs, Push: h.push, Head: h.log.LastSeq, Now: h.clock.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.UsePRSource(h.pr)
+	svc.UseRunNotifier(h.inbox)
+	if err = svc.Start(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	h.svc = svc
+	if resolved = h.mustReport(h.run(h.ada, "Ship too"), "pr:acme/app#7:checks"); len(resolved) != 1 || resolved[0].Outcome != "failed" || resolved[0].Detail != "" {
+		t.Fatalf("resolved = %+v, want the failure without a name whose writer is not known", resolved)
 	}
 }
