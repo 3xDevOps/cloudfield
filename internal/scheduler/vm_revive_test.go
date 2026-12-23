@@ -152,13 +152,13 @@ func TestAVMThatDiesWhileItsAgentStartsStillGetsItsTask(t *testing.T) {
 	t.Parallel()
 	r := newReviveEnv(t)
 	r.held.Store(true)
-	r.mr.acpRuntime.startErr = errors.New("the VM is gone")
+	r.mr.startErr = errors.New("the VM is gone")
 	run := r.launchACP(t, "say pong")
 	r.kill(t, run.ID)
 	r.waitAsleep(t, run.ID)
-	r.mr.acpRuntime.mu.Lock()
-	r.mr.acpRuntime.startErr = nil
-	r.mr.acpRuntime.mu.Unlock()
+	r.mr.mu.Lock()
+	r.mr.startErr = nil
+	r.mr.mu.Unlock()
 	if err := r.sched.WakeRun(t.Context(), run.ID, r.member.ID); err != nil {
 		t.Fatal(err)
 	}
