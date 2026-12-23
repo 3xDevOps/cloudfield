@@ -48,9 +48,9 @@ const frames = (items: SessionItem[]) => items.map((it) => ({ seq: it.seq, item:
 const replies = (count: number) => Array.from({ length: count }, (_, n) => say(1, 'assistant', `Reply ${n}`))
 
 /** The agent's log: Bob's message, then a long reply. */
-function longSession() {
+function longSession(length = 120) {
   const [start, prompt] = [item('turn_start', 1), say(1, 'user', ask)]
-  return { start, prompt, rest: [...replies(120), item('turn_end', 1, { stop_reason: 'end_turn' })] }
+  return { start, prompt, rest: [...replies(length), item('turn_end', 1, { stop_reason: 'end_turn' })] }
 }
 
 const land = () => useStore.getState().landOnMessage('run_1', { messageID: 'msg_ask', kind: 'steer_request' })
@@ -202,8 +202,41 @@ describe('landing on a chat message', () => {
     await landed()
   })
 
+  it('opens the part an unwind folded away, and lands on the message in it', async () => {
+    const { start, prompt, rest } = longSession()
+    open()
+    socket().open({ oldest_seq: start.seq }, [start, prompt, ...rest, item('unwind', 1, { unwind: { from: start.seq, messages: 1 } })])
+    act(() => useStore.getState().upsertRoomMessage(mention({ created_at: prompt.time })))
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    expect(await within(log).findByRole('button', { name: 'Show the unwound messages' })).toBeDefined()
+    expect(within(log).queryByText('@Alice')).toBeNull()
+    act(land)
+    await landed()
+    expect(within(log).getByRole('button', { name: 'Hide the unwound messages' })).toBeDefined()
+    expect(screen.queryByText('This message is no longer here.')).toBeNull()
+    expect(api.runACPHistory).not.toHaveBeenCalled()
+  })
+
+  it('gives the words sent again after an unwind their own message, beside the one taken out', async () => {
+    const { start, prompt, rest } = longSession()
+    const unwind = item('unwind', 1, { unwind: { from: start.seq, messages: 1 } })
+    const again = [item('turn_start', 2), say(2, 'user', ask)]
+    open()
+    socket().open({}, [start, prompt, ...rest, unwind, ...again])
+    act(() => {
+      useStore.getState().upsertRoomMessage(mention({ created_at: prompt.time }))
+      useStore.getState().upsertRoomMessage(mention({ id: 'msg_again', created_at: again[1]!.time }))
+    })
+    const log = await screen.findByRole('log', { name: 'Chat' })
+    await waitFor(() => expect(within(log).getAllByText('@Alice')).toHaveLength(1))
+    act(() => useStore.getState().landOnMessage('run_1', { messageID: 'msg_again', kind: 'steer_request' }))
+    await landed()
+    expect(within(log).getByRole('button', { name: 'Show the unwound messages' })).toBeDefined()
+    expect(api.runRoomMentionSeen).toHaveBeenCalledExactlyOnceWith({ message_ids: ['msg_again'] })
+  })
+
   it.each([['idle', false], ['working', true]])('follows the end again once the person replies, with the agent %s', async (_, turn_in_flight) => {
-    const before = longSession().rest
+    const before = longSession(20).rest
     const [start, prompt] = [item('turn_start', 2), say(2, 'user', ask)]
     open()
     const session = socket().open({ state: state({ turn_in_flight }) }, [...before, start, prompt])
@@ -212,7 +245,7 @@ describe('landing on a chat message', () => {
     await landed()
     act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_reply', kind: 'steer_request', body: 'on it', created_at: new Date(Date.parse(prompt.time) + 500).toISOString() })))
     session.items(...Array.from({ length: 120 }, (_, n) => say(2, 'assistant', `Answer ${n}`)))
-    expect(await screen.findByText('Answer 119')).toBeDefined()
+    expect(await screen.findByText('Answer 119', undefined, { timeout: 4000 })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
   })
 

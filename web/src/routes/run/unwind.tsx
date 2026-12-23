@@ -60,7 +60,7 @@ function turnEnd(runID: string): Promise<void> {
 const restored = new Map<string, ReturnType<typeof composerDraft>>()
 
 function putBack(run: RunRecord, row: UserRow): void {
-  const sent: Pick<RoomMessage, 'body' | 'attachments'> = useStore.getState().roomMessages[run.id]?.find((m) => m.id === row.id) ?? { body: row.body, attachments: row.files }
+  const sent: Pick<RoomMessage, 'body' | 'mentions' | 'attachments' | 'idempotency_key'> = useStore.getState().roomMessages[run.id]?.find((m) => m.id === row.id) ?? { body: row.body, attachments: row.files }
   const empty = !composerDraft(run.id).body && composerDraft(run.id).images.length === 0
   restoreDraft(run.id, sent)
   if (empty) restored.set(run.id, composerDraft(run.id))

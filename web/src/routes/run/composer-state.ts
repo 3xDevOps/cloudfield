@@ -98,7 +98,7 @@ let restored = 0
 export function restoreDraft(runID: string, message: Pick<RoomMessage, 'body' | 'mentions' | 'attachments' | 'idempotency_key'>): void {
   const draft = composerDraft(runID)
   // The box still holds the message while its send waits for the session to wake: it only lets go of that send.
-  if (draft.idempotency?.key === message.idempotency_key && sentMessage(draft.body, draft.mentions).body === message.body) return saveComposerDraft(runID, { busy: undefined, idempotency: undefined })
+  if (draft.idempotency && draft.idempotency.key === message.idempotency_key && sentMessage(draft.body, draft.mentions).body === message.body) return saveComposerDraft(runID, { busy: undefined, idempotency: undefined })
   const files = (message.attachments ?? []).map((path) => ({ id: --restored, file: new File([], path.slice(path.lastIndexOf('/') + 1)), path }))
   const taken = draftOf(message)
   const body = [taken.body, draft.body].filter(Boolean).join('\n\n')

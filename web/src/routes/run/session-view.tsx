@@ -52,7 +52,7 @@ import type { RunRecord } from '@/store/runs'
 import { liveActivity, type SessionRow, type Turn } from '@/store/session-rows'
 import { agentQueued, backgroundWait, deliveryOf, readSessionLog, roomFiles, roomImages, rowsForRun, type AcpSession } from '@/store/sessions'
 import { loadOlderItems } from '@/store/session-stream'
-import { foldUnwound, rowsWithUnwinds, unwindsOf } from '@/store/session-unwind'
+import { foldUnwound, rowsWithUnwinds, unwindHiding, unwindsOf } from '@/store/session-unwind'
 import { agentState, extrasSig, noAgents, turnExtras, withAgentRows, type AgentIndex } from '@/store/subagents'
 
 const emptyRoom: RoomMessage[] = []
@@ -168,7 +168,7 @@ export function enhancedRows(turns: Turn[] | undefined, streaming: boolean, extr
   return rows
 }
 
-function useRows(run: RunRecord, enhanced: boolean, showMessages: boolean): { rows: SessionRow[]; session?: AcpSession; missingRoomImages: boolean } {
+function useRows(run: RunRecord, enhanced: boolean, showMessages: boolean): { rows: SessionRow[]; all: SessionRow[]; session?: AcpSession; missingRoomImages: boolean } {
   const session = useStore((s) => (enhanced ? s.acpSessions[run.id] : undefined))
   const turns = session?.turns
   const more = session?.more ?? false
@@ -202,7 +202,7 @@ function useRows(run: RunRecord, enhanced: boolean, showMessages: boolean): { ro
   const rows = useMemo(() => foldUnwound(all, expanded), [all, expanded])
   const roomIDs = new Set(room.map((m) => m.id))
   const missingRoomImages = enhanced && rows.some((row) => row.kind === 'user' && row.images?.some((image) => !roomIDs.has(image.messageID)))
-  return { rows, session, missingRoomImages }
+  return { rows, all, session, missingRoomImages }
 }
 
 function useAnnouncement(run: RunRecord, rows: SessionRow[], session: AcpSession | undefined, agentName: string): string {
@@ -377,7 +377,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   const tileFocused = useContext(FrameFocusContext)
   const enhanced = run.acp === true
   const showMessages = useStore((s) => !s.hiddenAgentMessages[run.id])
-  const { rows, session, missingRoomImages } = useRows(run, enhanced, showMessages)
+  const { rows, all, session, missingRoomImages } = useRows(run, enhanced, showMessages)
   // Until the stream's first replay lands there is nothing to place the people's messages against. A stream opened before
   // its agent started reconnects once the agent is up, which can be after the session's first turn.
   const firstLoad = enhanced && !run.switching && !session?.seq && !session?.state && (!session || session.stream === 'connecting' || session.stream === 'reconnecting')
@@ -513,11 +513,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   const target = landing.id ?? reveal
   const targetIndex = target === undefined ? -1 : flat.findIndex((item) => item.key === target || (item.kind === 'row' && item.row.kind === 'user' && item.row.itemID === target))
   const turnRunning = session?.state?.turn_in_flight === true
-  // A chat that shows whole has no latest to jump to.
-  const unpin = () => pin(!turnRunning && list.current!.viewportSize > 0 && list.current!.scrollSize <= list.current!.viewportSize)
   useLayoutEffect(() => {
     if (targetIndex !== -1) {
-      unpin()
+      pin(false)
       list.current!.scrollToIndex(targetIndex + Number(older), { align: 'center' })
     } else if (reveal) useStore.getState().revealSessionRow(run.id, undefined)
   }, [targetIndex, older, reveal, run.id])
@@ -528,13 +526,19 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
     if (getComputedStyle(row).visibility === 'hidden') return void requestAnimationFrame(() => land.current(row))
     const handle = list.current!
     const box = footer.current!.offsetHeight
-    unpin()
+    const item = flat[targetIndex]!
+    /** The person's own press on Show, which keeps its focus while the removed messages open below it. */
+    const opened = item.kind === 'row' && item.row.kind === 'unwound'
+    // A chat that shows whole has no latest to jump to.
+    pin(!opened && !turnRunning && handle.scrollSize <= handle.viewportSize)
     landed.current = Math.max(...rows.map((each) => Date.parse(each.at)))
     lastInput.current = -Infinity
     handle.scrollToIndex(targetIndex + Number(older), row.offsetHeight < handle.viewportSize - box ? { align: 'center', offset: box / 2 } : { align: 'start' })
-    row.tabIndex = -1
-    row.focus({ preventScroll: true })
-    flash(row.querySelector('[data-slot=message-flash]') ?? row)
+    if (!opened) {
+      row.tabIndex = -1
+      row.focus({ preventScroll: true })
+      flash(row.querySelector('[data-slot=message-flash]') ?? row)
+    }
     useStore.getState().revealSessionRow(run.id, undefined)
     landing.settle()
   }
@@ -598,12 +602,15 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   }
   const loadingOlder = roomLoading || (enhanced && Boolean(session?.olderLoading))
   const olderError = enhanced ? session?.olderError : undefined
-  // The message is here and its place is not: it is in a part of the agent's log not read yet.
+  // The message is here and its row is not: an unwind folded it away, or it is in a part of the agent's log not read yet.
   useEffect(() => {
-    if (!landing.here || targetIndex !== -1 || loadingOlder || olderError || roomError) return
+    if (!landing.here || targetIndex !== -1) return
+    const unwound = unwindHiding(all, landing.id!)
+    if (unwound) return useStore.getState().setSessionRow(run.id, unwound, true)
+    if (loadingOlder || olderError || roomError) return
     if (enhanced && session?.more) seek(() => loadOlderItems(useStore, api, run.id))
     else landing.miss()
-  }, [landing.id, landing.here, targetIndex, loadingOlder, olderError, roomError, session?.more])
+  }, [landing.id, landing.here, targetIndex, all, loadingOlder, olderError, roomError, session?.more])
   const notices = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (landing.id !== undefined && (olderError || roomError)) notices.current!.focus()
