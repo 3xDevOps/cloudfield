@@ -176,6 +176,10 @@ type record struct {
 	ExitedAt time.Time `json:"exited_at,omitzero"`
 	// Lost distinguishes a VM that vanished from a Main that exited 255.
 	Lost bool `json:"lost,omitempty"`
+
+	// remote is the VM this describes when it runs on another machine. No
+	// such record is stored.
+	remote *remoteVM
 }
 
 // session reports whether the VM runs a session: its kind says so. A

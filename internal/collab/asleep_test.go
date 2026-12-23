@@ -554,8 +554,11 @@ func TestAnApprovalWakesTheSessionBeforeTheClaim(t *testing.T) {
 	}
 	f.got(t)
 
+	// The wake ends the stream of the member in control, so their lease waits
+	// to reconnect as the approval goes on.
 	f.sleeps(func() error {
 		during()
+		f.ctl.Disconnect(string(f.run.ID), lease.SessionID, lease.Generation)
 		return nil
 	})
 	f.svc = f.server(t, time.Hour)
@@ -563,6 +566,26 @@ func TestAnApprovalWakesTheSessionBeforeTheClaim(t *testing.T) {
 		t.Fatalf("approve = %+v, %v; want it delivered", result, err)
 	}
 	f.got(t, held.Body)
+}
+
+func TestAnApprovalIsRefusedAfterATakeoverDuringItsWake(t *testing.T) {
+	f := newAsleepFixture(t)
+	lease, _, err := f.ctl.Acquire(string(f.run.ID), string(f.owner.ID), "ada", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := f.post(t, f.ask(f.other, "held", nil))
+	f.sleeps(func() error {
+		_, _, err := f.ctl.Acquire(string(f.run.ID), string(f.other.ID), "lin", true)
+		return err
+	})
+	if _, err := f.svc.ApproveNow(t.Context(), held.ID, f.owner.ID, lease.SessionID, lease.Generation); !errors.Is(err, control.ErrStale) {
+		t.Fatalf("approve after a takeover = %v, want it refused", err)
+	}
+	if got := f.row(t, held.ID); got.State != store.RoomMessageQueued {
+		t.Fatalf("the message is %s, want it held", got.State)
+	}
+	f.got(t)
 }
 
 // After a restart a sleeping session wakes for a message that waited for
