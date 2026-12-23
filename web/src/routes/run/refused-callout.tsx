@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CircleCheck, MessageSquarePlus } from '@/components/icons'
+import { CircleCheck, MessageSquarePlus, Play } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { well } from '@/components/ui/code'
@@ -9,9 +9,13 @@ import { errorSentence } from '@/lib/format'
 import { isPaused, refusedTurns } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { cn } from '@/lib/utils'
+import { noSandbox } from '@/routes/run/agent-callout'
+import { noSandboxHint } from '@/routes/run/composer-state'
+import { useResumeAction } from '@/routes/run/resume-action'
 import { ConfirmNewConversation } from '@/routes/run/sleep-callout'
 import { useStore } from '@/store'
 import { useSelf } from '@/store/hooks'
+import { useParks } from '@/store/parks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { rowsOfTurn } from '@/store/session-rows'
 import type { AcpSession } from '@/store/sessions'
@@ -27,6 +31,8 @@ export function RefusedCallout({ run, session }: { run: RunRecord; session: AcpS
   const paused = useStore((s) => isPaused(run, s))
   const turns = refusedTurns(run)
   if (turns === undefined || paused || run.conversation_error || run.sandbox?.state === 'ending' || isTerminal(run.status)) return null
+  // The sandbox line says how a start goes, or why it failed with Retry; this notice returns once a sandbox is up.
+  if (run.sandbox?.state === 'starting' || (run.sandbox?.state === 'none' && run.sandbox.error)) return null
   return <Refused run={run} turns={turns} words={providerWords(session)} />
 }
 
@@ -36,6 +42,10 @@ function Refused({ run, turns, words }: { run: RunRecord; turns: number; words?:
   const target = { owner: run.member_id, protected: run.protected, steerOthers }
   const maySteer = allowed('steer', self, target)
   const mayClose = allowed('kill', self, target)
+  // The server starts a conversation only in a sandbox, so Resume comes first without one.
+  const sandboxGone = noSandbox(run)
+  const { action: resume } = useResumeAction(run)
+  const parks = useParks(run)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [confirm, setConfirm] = useState(false)
@@ -61,7 +71,12 @@ function Refused({ run, turns, words }: { run: RunRecord; turns: number; words?:
         blockDetail
         actions={(maySteer || mayClose) && (
           <>
-            {maySteer && (
+            {sandboxGone && resume && (
+              <Button size="sm" variant="secondary" disabled={resume.disabled} hint={run.resume_waiting ? undefined : noSandboxHint(run, false, parks)} onClick={resume.act}>
+                <Play aria-hidden />{resume.label}
+              </Button>
+            )}
+            {maySteer && !sandboxGone && (
               <Button size="sm" variant="secondary" busy={busy} onClick={() => setConfirm(true)}>
                 <MessageSquarePlus aria-hidden />Start a new conversation
               </Button>
