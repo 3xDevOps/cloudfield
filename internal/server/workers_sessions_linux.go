@@ -140,7 +140,16 @@ func (s *workerSessions) eligible(ctx context.Context, worker string) error {
 // was stored with. A boot is checked in routed, on the worker the
 // session's record names.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	if req.GetOp() != "create" {
+	switch op := req.GetOp(); {
+	case op == "pause" && h.s.joined:
+		var reply *hostpb.CallReply
+		err := h.s.saveThenPause(ctx, domain.RunID(req.GetRunId()), func() (callErr error) {
+			reply, callErr = h.Hosts.Call(ctx, host, req)
+			return callErr
+		})
+		return reply, err
+	case op != "create":
+		h.s.saved.pause(domain.RunID(req.GetRunId()), false)
 		return h.Hosts.Call(ctx, host, req)
 	}
 	checkouts := req.GetSpec().GetCheckouts()

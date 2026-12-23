@@ -3,7 +3,6 @@ package workerpoint
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -34,9 +33,9 @@ func TestATriggerSavesEachAwakeSessionAndGoesOnPastOneThatFails(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	rounds := 0
-	var saved []time.Time
+	saved := 0
 	trigger := Trigger{
-		Every: 5 * time.Millisecond, AtOnce: 1, Now: func() time.Time { return f.now },
+		Every: 5 * time.Millisecond, AtOnce: 1,
 		Awake: func(context.Context) ([]domain.RunID, error) {
 			rounds++
 			switch rounds {
@@ -57,26 +56,23 @@ func TestATriggerSavesEachAwakeSessionAndGoesOnPastOneThatFails(t *testing.T) {
 				s = gone
 			}
 			_, err := p.Live(ctx, s)
-			return err
-		},
-		Saved: func(run domain.RunID, at time.Time) {
-			if run != f.s.Run {
-				t.Errorf("session %s, which was not saved, is told as saved", run)
+			if err == nil {
+				saved++
 			}
-			saved = append(saved, at)
+			return err
 		},
 	}
 	if err := trigger.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// The disk did not change after the first save: the second sent none of
-	// it, kept the same point, and still moved the time of the last save.
+	// it and kept the same point.
 	points, err := f.db.StatePoints(t.Context(), f.s.Run)
 	if err != nil || len(points) != 1 || !points[0].Live || !points[0].At.Equal(time.Unix(600, 0)) {
 		t.Fatalf("points = %+v, %v", points, err)
 	}
-	if want := []time.Time{time.Unix(600, 0).UTC(), time.Unix(1200, 0).UTC()}; !slices.Equal(saved, want) {
-		t.Fatalf("saved at %v, want %v", saved, want)
+	if saved != 2 {
+		t.Fatalf("saved %d times, want 2", saved)
 	}
 	if f.worker.read != int64(len(f.worker.data)) {
 		t.Fatalf("two saves of one disk of %d bytes read %d", len(f.worker.data), f.worker.read)

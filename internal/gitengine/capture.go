@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -138,6 +140,29 @@ func (e *Engine) SaveRunning(ctx context.Context, run *domain.Run, c artifact.Ca
 		return nil, fmt.Errorf("gitengine: save session %s: %w", run.ID, err)
 	}
 	return leftOut, nil
+}
+
+// LastSave is when run's work was last captured whole, running or stopped,
+// and the zero time where it never was. A capture is named the latest only
+// once all of it is on disk.
+func (e *Engine) LastSave(_ context.Context, run *domain.Run) (time.Time, error) {
+	repo, err := e.repoPath(run.WorkspaceID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	archive := savedRepo(repo, run.ID)
+	latest, err := os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest))
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
+	}
+	m, err := readCapture(archive, run.ID, string(latest))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
+	}
+	return m.At, nil
 }
 
 // stageCapture stages key's checkout as a commit of its files would, over a

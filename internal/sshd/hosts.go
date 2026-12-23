@@ -191,7 +191,13 @@ func (s *Server) hostRemove(ctx context.Context, member domain.MemberID, raw jso
 	if perr := s.hostChange(ctx, member, protocol.MethodHostRemove, p.HostID, true); perr != nil {
 		return nil, perr
 	}
-	if err := s.cfg.Store.RemoveHost(ctx, domain.HostID(p.HostID), member, time.Now()); err != nil {
+	var err error
+	if s.cfg.MachineGone != nil {
+		err = s.cfg.MachineGone(ctx, domain.HostID(p.HostID), member, p.Force)
+	} else {
+		err = s.cfg.Store.RemoveHost(ctx, domain.HostID(p.HostID), member, time.Now())
+	}
+	if err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)

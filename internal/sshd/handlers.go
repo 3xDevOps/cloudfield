@@ -623,7 +623,8 @@ func (s *Server) runGet(ctx context.Context, member domain.MemberID, params json
 
 // runMachine is the joined machine a session runs on, as every member who
 // sees the session sees it.
-func (s *Server) runMachine(ctx context.Context, id domain.HostID) *protocol.RunMachine {
+func (s *Server) runMachine(ctx context.Context, run *domain.Run) *protocol.RunMachine {
+	id := run.ChosenMachine
 	link := s.links().State(id)
 	out := &protocol.RunMachine{ID: string(id), State: protocol.RunMachineUnreachable, Since: timePtr(link.Since)}
 	if link.Link == protocol.HostLinkConnected {
@@ -631,6 +632,15 @@ func (s *Server) runMachine(ctx context.Context, id domain.HostID) *protocol.Run
 	}
 	if h, err := s.cfg.Store.GetHost(ctx, id); err == nil {
 		out.Name = h.Name
+		if gone := cmp.Or(h.RemovedAt, h.LostAt); gone != nil {
+			out.State, out.Since = protocol.RunMachineLost, gone
+		} else if out.Since == nil && out.State == protocol.RunMachineUnreachable {
+			// This server has not heard from it since it started.
+			out.Since = h.LastSeenAt
+		}
+	}
+	if s.cfg.LastSave != nil {
+		out.SavedAt, out.SaveError = s.cfg.LastSave(ctx, run)
 	}
 	return out
 }
@@ -669,7 +679,7 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 		}
 	}
 	if run.ChosenMachine != "" {
-		out.Machine = s.runMachine(ctx, run.ChosenMachine)
+		out.Machine = s.runMachine(ctx, run)
 	}
 	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {

@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -465,6 +466,9 @@ type workerSessions struct {
 	replace *WorkerReplace
 	git     func() *gitengine.Engine
 	routes  *workerStreams[*sshd.HostConn]
+	// fleet is what Config.Workers.Fleet gave.
+	fleet MachineAssignments
+	saved savedSessions
 	// moved is what the VM runtime gave to be told of a session whose
 	// sandbox was handed over to another worker.
 	moved atomic.Pointer[func(run string, host domain.HostID, generation int64)]
@@ -477,6 +481,9 @@ type workerSessions struct {
 // service of each session's home.
 func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Policy, db *store.DB, objects *artifact.Folder,
 	git func() *gitengine.Engine, homes sessionHomes) (workerLinks, error) {
+	if cfg.Joined != (cfg.Fleet != nil) {
+		return nil, errors.New("sessions on joined machines need what assigns those machines, and no other sessions take it")
+	}
 	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
 	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
 		return nil, errors.New("sessions on workers need the directory of a session's state disk, the class and the lifetime of a sandbox, the git engine and the homes")
@@ -531,7 +538,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return engine.BasePack(ctx, ws, base, out)
 		},
-		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined,
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, fleet: cfg.Fleet,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
@@ -621,4 +628,11 @@ func (s *workerSessions) admit(_ context.Context, conn *sshd.HostConn, p workera
 	return s.workers.admit(p, conn)
 }
 
-func (s *workerSessions) run(ctx context.Context) { s.control.Run(ctx) }
+func (s *workerSessions) run(ctx context.Context) {
+	if s.joined {
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		wg.Go(func() { s.saveRunning(ctx) })
+	}
+	s.control.Run(ctx)
+}

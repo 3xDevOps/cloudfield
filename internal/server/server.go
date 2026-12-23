@@ -873,6 +873,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.workers != nil {
 		sshCfg.WorkerAdmit = s.workers.admit
 		sshCfg.WorkerStreams = s.workers.streamsOf
+		if cfg.Workers.Joined {
+			sshCfg.MachineGone, sshCfg.LastSave = s.workers.machineGone, s.workers.lastSave
+		}
 	}
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")

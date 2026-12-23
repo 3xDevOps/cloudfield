@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -62,9 +63,23 @@ type WorkerSessions struct {
 	// session is then on workers only where its launch gave it to one
 	// (domain.Run.ChosenMachine), and every other stays on this server.
 	Joined bool
+	// Fleet assigns the joined machines their sessions, and is set with
+	// Joined: *localfleet.Issuer.
+	Fleet MachineAssignments
 	// Replace is what a session whose worker is lost is replaced on. Nil,
 	// no session is replaced.
 	Replace *WorkerReplace
+}
+
+// MachineAssignments is what gives a joined machine this server's sessions
+// and takes them away.
+type MachineAssignments interface {
+	// Withdraw takes machine's assignment away for good. It is durable once
+	// it returns, may be repeated, and keeps the first at.
+	Withdraw(ctx context.Context, machine string, at time.Time) error
+	// Withdrawn is when machine's assignment was withdrawn, and whether it
+	// was, from what is stored.
+	Withdrawn(machine string) (at time.Time, ok bool, err error)
 }
 
 // WorkerCreate is one create as this controller stored it: the worker it
@@ -134,4 +149,6 @@ type workerLinks interface {
 	streamsOf(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel)
 	hosts() vm.Hosts
 	run(ctx context.Context)
+	lastSave(ctx context.Context, run *domain.Run) (at *time.Time, failed string)
+	machineGone(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) error
 }

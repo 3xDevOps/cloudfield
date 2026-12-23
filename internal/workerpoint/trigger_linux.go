@@ -21,13 +21,9 @@ type Trigger struct {
 	// Awake is the sessions whose sandbox runs on a worker now, from the
 	// controller's own records.
 	Awake func(ctx context.Context) ([]domain.RunID, error)
-	// Save takes the live point of one session (Points.Live) under the
-	// hold that excludes every other operation on it.
+	// Save saves one session under the hold that excludes every other
+	// operation on it.
 	Save func(ctx context.Context, run domain.RunID) error
-	// Saved is told that everything run's state disk held at at is kept,
-	// whether or not the disk had changed since the point before.
-	Saved func(run domain.RunID, at time.Time)
-	Now   func() time.Time
 }
 
 // Run saves every session Awake lists, each Every, until ctx ends, and
@@ -38,7 +34,7 @@ func (t Trigger) Run(ctx context.Context) error {
 	if t.Every <= 0 {
 		return nil
 	}
-	if t.Awake == nil || t.Save == nil || t.Saved == nil || t.Now == nil || t.AtOnce < 1 {
+	if t.Awake == nil || t.Save == nil || t.AtOnce < 1 {
 		return errors.New("workerpoint: incomplete trigger")
 	}
 	tick := time.NewTicker(t.Every)
@@ -70,11 +66,7 @@ func (t Trigger) round(ctx context.Context, runs []domain.RunID) {
 		}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			at := t.Now()
-			switch err := t.Save(ctx, run); {
-			case err == nil:
-				t.Saved(run, at)
-			case !errors.Is(err, workerrecovery.ErrTooSoon) && ctx.Err() == nil:
+			if err := t.Save(ctx, run); err != nil && !errors.Is(err, workerrecovery.ErrTooSoon) && ctx.Err() == nil {
 				slog.Warn("workerpoint: save a session on a worker", "session", run, "error", err)
 			}
 		})
