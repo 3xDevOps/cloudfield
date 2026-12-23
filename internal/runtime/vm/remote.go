@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -386,9 +387,16 @@ func (m *remote) helperOf(v *remoteVM) (helper, error) {
 }
 
 // attach is Main's output of v's VM, from its start for the first attach
-// after a boot this server asked for.
+// after a boot this server asked for. Main may have exited by that one: its
+// machine records that by itself, and the output is still there.
 func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, error) {
-	if _, err := m.running(ctx, v, "attach to"); err != nil {
+	m.mu.Lock()
+	reachable := m.running
+	if v.fresh {
+		reachable = m.up
+	}
+	m.mu.Unlock()
+	if _, err := reachable(ctx, v, "attach to"); err != nil {
 		return nil, err
 	}
 	h, err := m.helperOf(v)
@@ -400,6 +408,21 @@ func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, e
 	v.fresh = false
 	m.mu.Unlock()
 	return h.Process(guest.MainID).Attach(fromStart), nil
+}
+
+// signal is engine.signal for v's VM.
+func (m *remote) signal(ctx context.Context, v *remoteVM, sig syscall.Signal) error {
+	if _, err := m.running(ctx, v, "signal"); err != nil {
+		return err
+	}
+	h, err := m.helperOf(v)
+	if err != nil {
+		return err
+	}
+	if err = h.Process(guest.MainID).Signal(ctx, sig); err != nil {
+		return fmt.Errorf("vm runtime: signal the main process of VM %s on machine %s: %w", v.run, v.host, err)
+	}
+	return nil
 }
 
 // gitClient is the git service of v's VM while it is up, also after Main has

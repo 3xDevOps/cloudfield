@@ -525,6 +525,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		var running sync.WaitGroup
 		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
 		running.Go(func() { sendInventory(background, dir, sender) })
+		if parts.Own {
+			running.Go(func() { engine.WatchExits(background) })
+		}
 		running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
 		defer func() {
 			stop()

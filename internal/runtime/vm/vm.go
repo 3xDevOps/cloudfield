@@ -400,7 +400,7 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 
 func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
 	if v, ok := r.onHost(id); ok {
-		return v.notHere("signal")
+		return r.remote.signal(ctx, v, sig)
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.signal(ctx, key, sig)

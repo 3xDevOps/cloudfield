@@ -399,7 +399,6 @@ func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 	}{
 		{"halt", func() error { return r.Halt(t.Context(), id) }},
 		{"unhalt", func() error { return r.Unhalt(t.Context(), id) }},
-		{"signal", func() error { return r.Signal(t.Context(), id, syscall.SIGTERM) }},
 		{"commit", func() error { return r.Commit(t.Context(), id, "tag", nil) }},
 		{"boot for capture", func() error { return r.BootForCapture(t.Context(), id) }},
 		{"hold disks", func() error { return r.HoldDisks(t.Context(), id) }},
@@ -562,6 +561,40 @@ func TestARoutedExecRefusesAFrozenHostGroup(t *testing.T) {
 	}
 	if n := len(h.guest("run-a").spawned()); n != 0 {
 		t.Errorf("spawned %d processes into a frozen group", n)
+	}
+}
+
+// An agent that finished before anybody attached is attached to once, for
+// what it printed; an end after that has nothing left to attach to.
+func TestTheFirstAttachReachesAnAgentThatFinished(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	hosts.exit(0)
+	if _, err := r.Attach(t.Context(), id); err != nil {
+		t.Errorf("the first attach = %v", err)
+	}
+	if _, err := r.Attach(t.Context(), id); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("a later attach = %v; want ErrVMNotRunning", err)
+	}
+}
+
+// A background session is ended by a signal to its main process.
+func TestASignalReachesTheAgentOnAnotherMachine(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	main := newFakeProc(guest.ProcessSpec{}, "", 0, false)
+	h.guest("run-a").procs[guest.MainID] = main
+	if err := r.Signal(t.Context(), id, syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(main.signals, []syscall.Signal{syscall.SIGUSR1}) {
+		t.Errorf("the main process was sent %v", main.signals)
+	}
+	hosts.exit(0)
+	if err := r.Signal(t.Context(), id, syscall.SIGUSR1); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("a signal after the end = %v; want ErrVMNotRunning", err)
 	}
 }
 

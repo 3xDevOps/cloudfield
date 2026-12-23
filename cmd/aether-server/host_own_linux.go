@@ -158,13 +158,14 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 
 // countSessionsOnce counts each session of a team once: one that starts is
 // in flight at the floors and not yet on the machine, and one that sleeps
-// weighs nothing.
+// weighs nothing. One whose agent finished by itself holds its floor until
+// the main server ends it, and has that room until then.
 func countSessionsOnce(team teamslice.Team, use wakepool.TeamUse) (admission, weight teamslice.Team, err error) {
-	if team.Awake != use.Awake {
-		return admission, weight, errors.New("the machine and the floors count other sessions awake")
+	if team.Awake > use.Awake {
+		return admission, weight, fmt.Errorf("%d sessions are awake and only %d hold a floor", team.Awake, use.Awake)
 	}
 	admission, weight = team, team
-	admission.Awake += use.InFlight
+	admission.Awake = use.Awake + use.InFlight
 	weight.Paused, weight.Stopped = 0, 0
 	return admission, weight, nil
 }
