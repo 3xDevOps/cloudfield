@@ -92,11 +92,11 @@ func (s *Scheduler) conversationBrief(ctx context.Context, run *domain.Run) (bri
 
 // refusedPrompts reports whether a message was sent to run's agent in a turn
 // that ended with the stop reason refusal, byText when only its text says so,
-// and whether its task was. The log
-// names the message of each prompt. The task's it never does, nor any it
-// recorded before it did, and neither it nor the room holds which of several
-// messages of one text such a prompt was: they all count as refused when one
-// was, so that no refused prompt is sent again.
+// and whether its task was. The log names the message of each prompt. The
+// task's it never does, nor any it recorded before it did, and neither it nor
+// the room holds which of several messages of one text such a prompt was:
+// they all count as refused when one was, so that no refused prompt is sent
+// again.
 func (s *Scheduler) refusedPrompts(run *domain.Run) (message func(*store.RoomMessage) (refused, byText bool), task bool, err error) {
 	none := func(*store.RoomMessage) (refused, byText bool) { return false, false }
 	log, err := s.openItemLog(run.ID)

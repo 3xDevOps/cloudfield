@@ -896,3 +896,40 @@ func TestTheLineOfWhatABriefLeavesOut(t *testing.T) {
 		}
 	}
 }
+
+// A refused message an unwind removed is out of the conversation already: the
+// brief carries neither, and counts only the one the refusal leaves out.
+func TestTheBriefDoesNotCountAnUnwoundRefusedMessage(t *testing.T) {
+	t.Parallel()
+	e, rt, run := unwindEnv(t, "say pong")
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	if err := e.sched.acp.stopAdapter(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.acp.connect(t.Context(), e.sched.runs[run], openRestore)
+	rt.fixture.ProviderRefuses.Store(true)
+	for i, text := range []string{"refused and kept", "refused and unwound"} {
+		if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: text, MessageID: e.sending(t, run, text)}, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		waitItems(t, e.sched, run, "the refused turn", turnEnded("refusal", i+1))
+		waitRefusalReason(t, e, e.sched, run, "turn ended: refusal")
+	}
+	brief := func() (string, string) {
+		t.Helper()
+		row, err := e.db.GetRun(t.Context(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.sched.conversationBrief(t.Context(), row)
+	}
+	if text, line := brief(); line != notCarriedLine(2, false) || strings.Contains(text, "refused and") {
+		t.Fatalf("before the unwind the brief says %q, want 2 left out:\n%s", line, text)
+	}
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("refused and unwound")), false, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	if text, line := brief(); line != notCarriedLine(1, false) || strings.Contains(text, "refused and") {
+		t.Fatalf("after the unwind the brief says %q, want 1 left out:\n%s", line, text)
+	}
+}
