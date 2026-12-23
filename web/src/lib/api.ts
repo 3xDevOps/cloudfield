@@ -16,6 +16,7 @@ import type {
   LinearStatus,
   LinearTeam,
   AttentionItem,
+  AttentionMention,
   QuestionAnswerResult,
   QuestionHistoryItem,
   BudgetReport,
@@ -88,6 +89,7 @@ import type {
   RoomResolveResult,
   RunChildrenResult,
   RunChildrenSetting,
+  RoomMention,
   RoomMessage,
   RoomMessageListResult,
   RoomPostResult,
@@ -914,7 +916,7 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
   /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
   questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
@@ -1016,6 +1018,7 @@ export const api = {
     run_id: string
     kind: RoomMessageKind
     body: string
+    mentions?: RoomMention[]
     attachments?: string[]
     anchor?: RoomMessageAnchor
     correlation_id?: string
@@ -1023,6 +1026,12 @@ export const api = {
     control_session_id?: string
     control_generation?: number
   }) => call<RoomPostResult>('run.room.post', params),
+  /** The members a message of the caller's in the session may mention. */
+  runRoomMentionable: (params: { workspace_id: string; run_id: string }) =>
+    call<{ member_ids: string[] }>('run.room.mentionable', params).then((r) => r.member_ids),
+  /** Marks the caller's own mentions in these messages seen; from 1 to 100 of them. */
+  runRoomMentionSeen: (messageIDs: string[]) =>
+    call<unknown>('run.room.mention_seen', { message_ids: messageIDs }),
   runRoomDecide: (params: {
     message_id: string
     /** `deliver` sends a message queued behind the running turn into it. */

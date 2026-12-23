@@ -162,7 +162,7 @@ func (d *DB) ListAgentQueuedRoomMessages(ctx context.Context, before time.Time) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages
+	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageSelect+` FROM room_messages
 		WHERE state = ? AND agent_delivery = ? AND updated_at < ? ORDER BY created_at, rowid`,
 		RoomMessageSent, AgentQueued, beforeN)
 	if err != nil {
@@ -229,7 +229,7 @@ func (d *DB) HoldRoomMessageAgain(ctx context.Context, id, cause string) error {
 }
 
 func (d *DB) ListAwaitingRoomMessages(ctx context.Context, run domain.RunID) ([]*RoomMessage, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages
+	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageSelect+` FROM room_messages
 		WHERE run_id = ? AND state = ? AND agent_delivery = ? AND cause <> '' ORDER BY created_at, rowid`,
 		run, RoomMessageSent, AgentQueued)
 	if err != nil {
