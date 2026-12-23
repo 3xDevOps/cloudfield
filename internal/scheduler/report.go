@@ -186,7 +186,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	if turnStarts && entry.idleReason == reportedSuccessReason && entry.promptWaits(submitted) {
 		held = false
 	}
-	settled := turnEnd(execution) || (entry.betweenTurns && entry.asks() && backgroundWork(execution))
+	settled := entry.outcomeDue(execution)
 	switch {
 	case report.State == agentstatus.Idle && entry.agentReport.State == agentstatus.Working && entry.idleShown &&
 		entry.idleReason == reportedSuccessReason && entry.reopened(submitted):
