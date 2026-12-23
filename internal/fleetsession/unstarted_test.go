@@ -40,8 +40,8 @@ func (r *releasing) has(team string) bool {
 func TestADiscardRemovesAVMThatNeverStarted(t *testing.T) {
 	for name, cut := range map[string]func(*removing, error){
 		"at once":                      func(*removing, error) {},
-		"cut once it was marked":       func(m *removing, err error) { m.cut = err },
-		"cut once the VM was gone":     func(m *removing, err error) { m.unended = err },
+		"cut once it was marked":       func(m *removing, err error) { m.cut, m.finishErr = err, err },
+		"cut once the VM was gone":     func(m *removing, err error) { m.unended, m.finishErr = err, err },
 		"cut before the VM was marked": func(m *removing, err error) { m.stop = err },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -51,7 +51,7 @@ func TestADiscardRemovesAVMThatNeverStarted(t *testing.T) {
 			if err := discard(b); (err != nil) != (name != "at once") {
 				t.Fatalf("the discard = %v", err)
 			}
-			r.machine.cut, r.machine.unended, r.machine.stop = nil, nil, nil
+			r.machine.cut, r.machine.unended, r.machine.stop, r.machine.finishErr = nil, nil, nil, nil
 			for range 2 {
 				if err := discard(b); err != nil {
 					t.Fatalf("the same discard again = %v", err)
