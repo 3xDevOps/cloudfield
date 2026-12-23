@@ -435,7 +435,7 @@ func waitBody(w *store.RunWait, link string, held []*store.RunWait) string {
 		b.WriteString("Cloudfield holds no other condition for you. To wait again, report waiting with --until.")
 		return b.String()
 	}
-	b.WriteString("Still held, and each wakes you by itself:\n")
+	b.WriteString(domain.WaitNoticeHeld + "\n")
 	for _, h := range held {
 		fmt.Fprintf(&b, "- %s: %s", h.Spec, heldState(h))
 		if h.Kind != protocol.WaitKindTime {

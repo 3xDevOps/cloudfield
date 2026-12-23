@@ -157,23 +157,33 @@ func waitWake(m *store.ListedRunMessage) bool {
 // redactWaitWakes cuts a wait's wake, a session's message to itself, to
 // its first line for members who do not read that session's wait details:
 // the rest holds what the owner's GitHub login or another agent returned.
+// An admin who does read them gets it without the session's other
+// conditions, as the message was judged visible by its own alone.
 func (s *Server) redactWaitWakes(ctx context.Context, member domain.MemberID, items []*store.ListedRunMessage) error {
-	sees := map[domain.RunID]bool{}
+	type access struct{ full, held bool }
+	sees := map[domain.RunID]access{}
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
+	if err != nil {
+		return err
+	}
 	for _, m := range items {
 		if !waitWake(m) {
 			continue
 		}
-		full, ok := sees[m.ToRun]
+		may, ok := sees[m.ToRun]
 		if !ok {
-			run, err := s.cfg.Store.GetRun(ctx, m.ToRun)
-			if err != nil {
-				return err
+			run, runErr := s.cfg.Store.GetRun(ctx, m.ToRun)
+			if runErr != nil {
+				return runErr
 			}
-			full = s.seesWaitDetails(ctx, member, run)
-			sees[m.ToRun] = full
+			may = access{full: s.seesWaitDetails(ctx, member, run), held: run.MemberID == member || actor.Role == domain.RoleSuperAdmin}
+			sees[m.ToRun] = may
 		}
-		if !full {
+		if !may.full {
 			m.Body, _, _ = strings.Cut(m.Body, "\n")
+		}
+		if !may.held {
+			m.Body, _, _ = strings.Cut(m.Body, "\n"+domain.WaitNoticeHeld)
 		}
 	}
 	return nil

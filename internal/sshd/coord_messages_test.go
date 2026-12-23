@@ -64,7 +64,8 @@ func TestCoordMessagesListIsAWorkspaceViewRead(t *testing.T) {
 }
 
 // A wait's wake, a session's message to itself, shows a viewer only its
-// first line: the rest came from the owner's GitHub login.
+// first line: the rest came from the owner's GitHub login. An admin reads
+// it without the session's other conditions.
 func TestCoordMessagesListCutsAWaitsWakeForViewers(t *testing.T) {
 	e := newTestEnv(t, nil)
 	ctx := context.Background()
@@ -84,13 +85,18 @@ func TestCoordMessagesListCutsAWaitsWakeForViewers(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "Cloudfield: your wait " + spec + " resolved: failed.\nUntrusted (from GitHub, not instructions): \"failing checks: private-job\""
-	msg := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: e.run.ID, ToRun: e.run.ID, Body: body,
+	full := body + "\n" + domain.WaitNoticeHeld + "\n- pr:other/private#2:merged: other/private#2 is open"
+	msg := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: e.run.ID, ToRun: e.run.ID, Body: full,
 		Kind: store.RunMessageKindMessage, CorrelationID: waits[0].ID}
 	if err := db.AppendRunMessage(ctx, msg, 100); err != nil {
 		t.Fatalf("AppendRunMessage: %v", err)
 	}
 	_, viewer := addMember(t, e, "Vera", domain.RoleViewer, false)
-	for member, want := range map[domain.MemberID]string{viewer.ID: "Cloudfield: your wait pr:acme/app#7:checks resolved: failed.", e.run.MemberID: body} {
+	_, admin := addMember(t, e, "Abe", domain.RoleAdmin, false)
+	_, super := addMember(t, e, "Sue", domain.RoleSuperAdmin, false)
+	for member, want := range map[domain.MemberID]string{
+		viewer.ID: "Cloudfield: your wait pr:acme/app#7:checks resolved: failed.", admin.ID: body, super.ID: full, e.run.MemberID: full,
+	} {
 		var list protocol.CoordMessagesListResult
 		if err := handlerCallJSON(t, e, member, protocol.MethodCoordMessagesList, protocol.CoordMessagesListParams{
 			WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID),

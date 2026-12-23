@@ -157,6 +157,10 @@ const WaitNoticeLead = "Cloudfield: your wait "
 // took the reading it reports.
 const WaitNoticeRead = "Read at "
 
+// WaitNoticeHeld is the line of that mail after which it names the run's
+// other conditions, each of which has readers of its own.
+const WaitNoticeHeld = "Still held, and each wakes you by itself:"
+
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
 const NeedsInputReasonPrefix = "needs input: "
