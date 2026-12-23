@@ -194,6 +194,7 @@ function Row({
             </CardControls>
           </span>
           {words.detail && <CardControls className="block w-fit max-w-full text-ui-sm break-words text-muted" title={title}>{words.detail}</CardControls>}
+          {words.still && <CardControls className="block w-fit max-w-full text-ui-sm break-words text-muted" title={title}>{words.still}</CardControls>}
         </div>
         <CardControls className="empty:hidden">
           <ResumeIfAllowed run={run} />

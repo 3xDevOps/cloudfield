@@ -45,6 +45,9 @@ export function useSessionFacts(card: BoardCard) {
     tone: toneOf({ state, wait }),
     mark: markOf({ state, cause: card.cause }),
     description: detail && detail !== label ? detail : undefined,
+    /** What it still waits on beside the state it shows. */
+    still: words.still,
+    waits: wait?.held !== undefined && words.still === undefined,
     live: state === 'working',
     since,
     sentence: stateTitle({ state, reason, next: card.next, cause: card.cause, wait }, since, now),
@@ -133,8 +136,9 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
             {run.protected && <ProtectedMark className="mt-1" />}
           </div>
           {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
-            <p className={cn('pl-5.25 text-ui-sm break-words', needsYou ? 'line-clamp-2 text-text' : 'truncate text-muted')}>{facts.description}</p>
+            <p className={cn('pl-5.25 text-ui-sm break-words', needsYou ? 'line-clamp-2 text-text' : facts.waits ? 'line-clamp-2 text-muted' : 'truncate text-muted')}>{facts.description}</p>
           ))}
+          {facts.still && <p className="line-clamp-2 pl-5.25 text-ui-sm break-words text-muted">{facts.still}</p>}
           <CardFooter
             title={facts.sentence}
             className="mt-0.5 pl-5.25"

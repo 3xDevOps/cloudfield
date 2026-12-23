@@ -76,6 +76,7 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
           `Created ${clockTime(run.created_at, now)} / ${run.finished_at ? `lasted ${elapsed(run.created_at, lane.end)}` : `${elapsed(run.created_at, lane.end)} old`}`,
           words.label !== stateName(card) && words.label,
           words.detail,
+          words.still,
           card.next,
           branch && `${branch}${totals && !snapshot?.notCurrent ? ` +${totals.additions} −${totals.deletions}` : ''}`,
           snapshot?.notCurrent && notCurrentLine(snapshot.notCurrent, now),

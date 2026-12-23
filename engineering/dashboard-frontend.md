@@ -2719,11 +2719,27 @@ reads "Waiting for ...", which moves to the tooltip as "The agent reported:
 
 | `wait.kind` | Detail | Mark |
 | --- | --- | --- |
-| `condition` | "Waiting on *detail* · checked 2m ago", aging with the half-minute clock | the state's |
-| `source_unknown` | "Waiting on *detail* since 01:10 — *error*": the local time of the last successful read and the source's error verbatim, never the last status as current | Hourglass, muted |
+| `condition` | the held condition's line, below; without one, "Waiting on *detail* / checked 2m ago", aging with the half-minute clock | the state's |
+| `source_unknown` | the held condition's line with "status unknown since 01:10" for its check, then " / last error: *error*"; without a condition whose reads fail, "Waiting on *detail* since 01:10: *error*". The time is the last successful read's and the error is verbatim; the last status never shows as current | Hourglass, muted |
 | `system_fault`, still waiting | "Wait fault: *detail* — *error*" | Hourglass, failed colour |
 | `system_fault`, Needs you | the Needs you reason, then " — *error*" | Question mark |
 | `unverified` | the agent's summary; the tooltip adds "Not verified: the wait names no condition Cloudfield can check." | the state's |
+
+The held condition's line (`web/src/lib/held-wait.ts`) reads what the session waits
+on, since when, when it was last checked and its deadline: "Waiting on checks
+acme/app@release since 14:02 / checked 1m ago / deadline 02:00". It is the pending
+condition due first, with "(+2 more)" for the others. A terminal condition that
+keeps the session awake comes before it: "Awake because a command is running: make
+since 14:02 / ...". A session that shows another state and still holds a
+condition gets the line as `still` ("Still waiting on ..."), beside its own label
+and detail; none while its agent works. A time shows no check: the server compares
+it with its clock.
+
+The server publishes no event for a check that changed nothing. The check time shown
+is the newer of the condition's `last_checked_at` and `wait.verified_at`, which
+`run.status` moves. `useFreshWaits` (`web/src/store/fresh-waits.ts`) rereads the
+sessions no such event reaches, in one `run.list` by id each half minute, once a
+condition's `next_check_at` has passed and its copy is over 2 minutes old.
 
 `toneOf` picks the mark's colour, and the tooltip gives the exact time of the last
 read. Only the server's `needs-you` state lists a broken wait in Needs you;
@@ -7429,8 +7445,8 @@ and applies again once there is room. Sections (`details.tsx`):
   agent last waited on:". Each row has the pull request link (`<repo>#<n>`
   to GitHub, the repository name cut short before the number ever wraps,
   `<owner>/<repo>#<n>` in its tooltip and accessible name) or the session
-  link, cut to two lines; while pending, "merges", "checks finish" or
-  "finishes"; and a badge: how a resolved condition resolved ("Passed",
+  link, cut to two lines; while pending, "merges", "checks finish",
+  "finishes", "reports" or "exits"; for a time, only the time; and a badge: how a resolved condition resolved ("Passed",
   "Merged", "Abandoned", "Reported success"), or the state (Pending,
   Cancelled, Replaced, Expired, Unreadable). Under it: the condition's
   summary and detail unless they repeat the error, and no summary for a
@@ -7441,14 +7457,15 @@ and applies again once there is room. Sections (`details.tsx`):
   when it differs from the outcome, and
   checks the server last read, as **Required checks** when the base branch
   requires them, else **Checks** ("4 passed, 1 running", leaving out
-  zero failed, running and cancelled counts, or "None reported yet"); **Last verified** while pending;
+  zero failed, running and cancelled counts, or "None reported yet"); while pending **Since**, **Last checked** (the last
+  try), **Last verified** (the last that got an answer) and **Deadline**, and for a time only
+  **Since**; a terminal's **Command**, **Running since** and **Exit status**;
   **Next check** while it is still ahead; **Failures** ("3 in a row:
   <error>") with the source's own error; **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
   delivered", or "Not delivered after N attempts: <error>"; while the
   session is still asleep, "Written to the inbox; the session has not
   started yet" with the wake's own error and since when wakes fail); why it ended,
-  "Cancelled by <name>" or "Cancelled by you" when a person cancelled it;
-  and when a pending one gives up. A finished row has a chevron button at
+  "Cancelled by <name>" or "Cancelled by you" when a person cancelled it. A finished row has a chevron button at
   its end ("Details for <repo>#<n>") that folds it to its first line. It
   starts folded when it neither failed nor went unreadable (no red badge),
   it reached the agent (not only the inbox of a session that has not

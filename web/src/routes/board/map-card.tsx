@@ -60,6 +60,7 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
           {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
             <p className={cn('truncate pl-5.25 text-ui-sm', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</p>
           ))}
+          {facts.still && <p className="truncate pl-5.25 text-ui-sm text-muted">{facts.still}</p>}
           <div className="mt-auto flex h-6.5 min-w-0 items-center gap-2 text-ui-sm text-icon-faint">
             <StateBadge tone={facts.tone} mark={facts.mark} title={facts.sentence} className="max-w-2/5">{facts.label}</StateBadge>
             <span className="flex h-4.5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden tabular-nums">

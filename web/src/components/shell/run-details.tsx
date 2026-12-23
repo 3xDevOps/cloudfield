@@ -8,13 +8,12 @@ import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { useRunAccountLine, useRunPayer } from '@/lib/run-account'
-import { clipLabel, markOf, type PresentationState, runLabel, type StateCause, stateTitle, toneOf } from '@/lib/status'
+import { clipLabel, markOf, type PresentationState, runLabel, type ShownWait, type StateCause, stateTitle, toneOf } from '@/lib/status'
 import { cn, surface } from '@/lib/utils'
 import { modeLabel } from '@/routes/run/agent-name'
 import { useStore } from '@/store'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { branchLabel } from '@/lib/repos'
-import type { RunWait } from '@/lib/types'
 
 interface Shown {
   run: RunRecord
@@ -24,7 +23,7 @@ interface Shown {
   reason: string
   next?: string
   cause?: StateCause
-  wait?: RunWait
+  wait?: ShownWait
   since: string
   /** A run's child-run counts. */
   counts: string

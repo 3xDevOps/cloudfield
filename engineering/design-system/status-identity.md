@@ -44,7 +44,7 @@ drawn in [status-marks.md](status-marks.md#the-twelve-marks).
   its soft tint at `--tone-soft` (`bg-state-working-soft`, `bg-accent-soft`), or `bg-chrome` for a state in
   `--text-muted` or `--icon-faint`.
 - A wait Cloudfield cannot read right now (`wait.kind` `source_unknown`) keeps its word and mark in `--text-muted`; its
-  detail line says what it waits on and since when. A wait that broke (`system_fault`) turns the mark `--state-failed`
+  detail line says what it waits on, since when, and since when its status is unknown. A wait that broke (`system_fault`) turns the mark `--state-failed`
   and its detail line starts "Wait fault:".
 - The session toolbar may name a sandbox or conversation fault in place of the word (`headerStateName`: "No
   sandbox", "Conversation not restored").

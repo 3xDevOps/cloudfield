@@ -6,8 +6,8 @@ import { needsYou, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
 import { resolveMember } from '@/lib/member-name'
 import { isSudo } from '@/lib/run-requests'
-import { presentRun, type PresentationState, type RunPresentation, type StateCause, type StateSurface } from '@/lib/status'
-import { sandboxFeature, type Member, type Run, type RunWait, type ServerInfo } from '@/lib/types'
+import { presentRun, type PresentationState, type RunPresentation, type ShownWait, type StateCause, type StateSurface } from '@/lib/status'
+import { sandboxFeature, type Member, type Run, type ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
 import { commandName } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
@@ -75,7 +75,7 @@ export function useRunPresentation(run: RunRecord, surface?: StateSurface): RunP
     return JSON.stringify([shown.state, shown.reason, shown.next, shown.cause, shown.wait])
   })
   return useMemo(() => {
-    const [state, reason, next, cause, wait] = JSON.parse(key) as [PresentationState, string, string | undefined, StateCause | undefined, RunWait | undefined]
+    const [state, reason, next, cause, wait] = JSON.parse(key) as [PresentationState, string, string | undefined, StateCause | undefined, ShownWait | undefined]
     return { state, reason, ...(next !== undefined && { next }), ...(cause !== undefined && { cause }), ...(wait && { wait }) }
   }, [key])
 }

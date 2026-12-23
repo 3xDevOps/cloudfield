@@ -24,6 +24,7 @@ import { useAttentionFeed, useKeptRefresh, useQuestionRefresh } from '@/routes/n
 import { ProfileDialog } from '@/routes/members/personal'
 import { useTeamRefresh } from '@/routes/team'
 import { useStore } from '@/store'
+import { useFreshWaits } from '@/store/fresh-waits'
 
 export function AppShell() {
   useNavShortcuts()
@@ -82,6 +83,7 @@ export function AppShell() {
       <UpdateCenter />
       <ConnectionAnnouncer />
       <StatusWatch />
+      <WaitFeed />
       {badge && <AppBadge />}
     </div>
   )
@@ -90,6 +92,12 @@ export function AppShell() {
 /** Keeps the attention list fresh for the tab bar and the badge without re-rendering the shell on each change. */
 function AttentionFeed() {
   useAttentionFeed()
+  return null
+}
+
+/** Keeps the check times of held waits current without re-rendering the shell on each tick. */
+function WaitFeed() {
+  useFreshWaits()
   return null
 }
 

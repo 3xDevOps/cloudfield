@@ -1291,7 +1291,9 @@ session's result became ready for review, when the server found a session
 change; a request has no time from a server older than v0.11.0-nightly.2, or
 when the server does not know it) and the command that answers
 it, or that it waits on another member. `cloudfield
-sessions <session-id>` prints that for one session on stdout. With `--json` a
+sessions <session-id>` prints that for one session on stdout, and for each
+[wait](watches.md#session-waits) it holds an `until` line with since when, when it was last
+checked and its deadline. With `--json` a
 session carries its `agent`, its `mode`
 (`standard`, `enhanced` or `background`, as `--mode` takes it),
 `unacked_messages` (agent mail it has not acknowledged) and, when set,

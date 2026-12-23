@@ -157,7 +157,7 @@ function WaitLine({ run }: { run: RunRecord }) {
   const now = useClock()
   const line = shown.state === 'needs-you' && shown.wait?.kind === 'system_fault'
     ? stateWords(shown, undefined, now).detail
-    : waitLine(shown.wait, shown.state, now)
+    : waitLine(shown.wait, shown.state, now) ?? stateWords(shown, undefined, now).still
   if (!line) return null
   return (
     <p className="flex gap-1.5 border-b border-seam px-4 py-1 text-ui-sm text-muted">
@@ -210,6 +210,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
     words.label !== stateName(presentation) && words.label !== name && words.label,
     // Completed already says what Marked complete or Finished would.
     state !== 'completed' && (words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail),
+    words.still,
   ]
     .filter(Boolean)
     .join(' / ')
