@@ -412,6 +412,8 @@ type fakeRuns struct {
 	acpReplayed map[domain.RunID][]acphost.Request
 	// onSettle, when set, runs in SettleSleep.
 	onSettle func()
+	// openErr, when set, is what OpenConversation answers.
+	openErr error
 	// onOpen, when set, runs in OpenConversation.
 	onOpen func()
 	// onMove, when set, answers MoveHelperOut.
@@ -1048,6 +1050,9 @@ func (f *fakeRuns) Sleep(run domain.RunID) scheduler.SleepState {
 func (f *fakeRuns) OpenConversation(_ context.Context, run domain.RunID, actor domain.MemberID, anew bool) (bool, error) {
 	if f.onOpen != nil {
 		f.onOpen()
+	}
+	if f.openErr != nil {
+		return false, f.openErr
 	}
 	return !anew, f.record(fmt.Sprintf("conversation:%s:%s:%t", run, actor, anew))
 }

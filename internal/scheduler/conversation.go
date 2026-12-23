@@ -110,7 +110,8 @@ func (s *Scheduler) forgetConversation(ctx context.Context, entry *supervised, a
 // shell its terminal runs: on the conversation it records, or, anew, on a
 // new one. An Enhanced session that sleeps while its conversation waits for
 // this choice, or while its provider keeps refusing the one it has open, is
-// woken first too; anew ends that open one. It reports whether the recorded
+// woken first too; anew ends that open one, unless another member controls
+// the session. It reports whether the recorded
 // one was restored, or why no conversation opened.
 func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, actor domain.MemberID, anew bool) (restored bool, err error) {
 	began := time.Now()
@@ -119,7 +120,8 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	asleep := entry != nil && entry.spare == nil && !entry.asleepSince.IsZero()
 	terminal := entry != nil && entry.launchMode == domain.LaunchTUI
 	waits := entry != nil && entry.acp && entry.launchMode == domain.LaunchACP && entry.conversationErr != ""
-	replaces := entry != nil && anew && !waits && entry.refusedStop()
+	refused := entry != nil && anew && entry.refusedStop()
+	replaces := refused && !waits
 	var refusal error
 	if entry != nil {
 		refusal = entry.noSandboxRefusal()
@@ -131,6 +133,12 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 	// Answered before the wait for the lock a build holds.
 	if refusal != nil {
 		return false, refusal
+	}
+	if refused {
+		// Before the wake, which would be for nothing.
+		if err = s.uncontrolled(run, actor); err != nil {
+			return false, err
+		}
 	}
 	if asleep && (terminal || waits || replaces) {
 		wakeCtx := ctx
