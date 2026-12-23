@@ -221,6 +221,9 @@ type WaitObserved struct {
 	// QueueHeadSHA is the commit the merge queue last tested the pull
 	// request of a merged wait as.
 	QueueHeadSHA string `json:"queue_head_sha,omitempty"`
+	// QueueRemovedAt is the first removal read after QueueHeadSHA was, the
+	// one its failures explain.
+	QueueRemovedAt string `json:"queue_removed_at,omitempty"`
 	// Command is the program a terminal condition's terminal runs, or the
 	// terminal's name when the server did not record it, StartedAt when it
 	// started, and ExitCode its exit status.

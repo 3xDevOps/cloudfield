@@ -472,6 +472,7 @@ var outsidePaths = func() map[string][]string {
 			wait_conditions[].observed.exit_code wait_conditions[].observed.head_sha
 			wait_conditions[].observed.merged_at wait_conditions[].observed.pr_state
 			wait_conditions[].observed.queue_checked_at wait_conditions[].observed.queue_head_sha
+			wait_conditions[].observed.queue_removed_at
 			wait_conditions[].observed.ready_since wait_conditions[].observed.started_at
 			wait_conditions[].observed.run_status wait_conditions[].outcome wait_conditions[].repo
 			wait_conditions[].resolved_at wait_conditions[].run_id wait_conditions[].source_checked_at
