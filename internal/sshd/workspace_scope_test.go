@@ -255,6 +255,11 @@ func TestWorkspaceScopeLists(t *testing.T) {
 		t.Errorf("A run.list of wsA = %v, want only %s, not the run with a repository in wsB", got, w.runUA.ID)
 	}
 
+	for _, r := range []*domain.Run{w.runUA, w.runUB} {
+		if _, err := e.db.UpdateRunStatus(t.Context(), r.ID, domain.RunNeedsAttention, "blocked: choose a branch", domain.ActivityNeedsYou, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	attention := func(who string) []string {
 		t.Helper()
 		var res protocol.AttentionListResult

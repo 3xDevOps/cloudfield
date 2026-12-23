@@ -158,16 +158,6 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			})
 		}
 	}
-	if p.WorkspaceID == "" {
-		cards, err := s.dailyCardItems(ctx, member, slices.Concat(items, defaulted))
-		if err != nil {
-			return nil, rpcError(err)
-		}
-		items = append(items, cards...)
-	}
-	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
-		return cmp.Or(compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
-	})
 	items, defaulted, revErr := s.listCurrentRevisions(ctx, member, items, defaulted)
 	if revErr != nil {
 		return nil, rpcError(revErr)
@@ -189,6 +179,19 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		optional = append(optional, it)
 		return true
 	})
+	// Only a question in Waiting can stand in for its approval card.
+	if p.WorkspaceID == "" {
+		cards, err := s.dailyCardItems(ctx, member, items)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		items = append(items, cards...)
+	}
+	for _, list := range [][]protocol.AttentionItem{items, optional} {
+		slices.SortStableFunc(list, func(a, b protocol.AttentionItem) int {
+			return cmp.Or(compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
+		})
+	}
 	if readErr := s.attentionReads(ctx, member, built, items, optional, defaulted); readErr != nil {
 		return nil, rpcError(readErr)
 	}

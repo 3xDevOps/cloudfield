@@ -68,10 +68,7 @@ func TestMultiRepoRunEventsNeedEveryWorkspace(t *testing.T) {
 	ctx := t.Context()
 	const secret = "/repos/b/internal/secret_b.go"
 	ua := w.runUA
-	if _, err := w.e.db.UpdateRunStatus(ctx, w.runA.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := w.e.db.SetRunReview(ctx, w.runA.ID, domain.ReviewReady, ""); err != nil {
+	if _, err := w.e.db.UpdateRunStatus(ctx, w.runA.ID, domain.RunNeedsAttention, "blocked: conflict in "+secret, domain.ActivityNeedsYou, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, ev := range []events.Event{
