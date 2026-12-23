@@ -40,9 +40,10 @@ const (
 // *coord.Service.
 type RunNotifier interface {
 	NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (written bool, err error)
-	// NotifyWait is NotifyRun from claim's run to itself, or
-	// store.ErrWaitClaimLost once claim changed.
-	NotifyWait(ctx context.Context, claim *store.RunWait, source domain.RunID, body, correlation, key string) (written bool, err error)
+	// NotifyWait is NotifyRun from the run of d's wait to itself, correlated
+	// with that wait. It records d with the message, or fails
+	// store.ErrWaitClaimLost once the wait changed.
+	NotifyWait(ctx context.Context, d *store.WaitDelivery, source domain.RunID, body, key string) (written bool, err error)
 }
 
 // Terminals reads the terminals runs wait on. Satisfied by
@@ -189,9 +190,6 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 	inserted, err := s.store.RecordWaitingReport(ctx, report, waits)
 	if errors.Is(err, store.ErrRunWaitLimit) {
 		return false, invalid("until: %s", strings.TrimPrefix(err.Error(), "store: "))
-	}
-	if errors.Is(err, store.ErrNotOwned) {
-		return false, invalid("until: this session was handed to another member while it reported; report again")
 	}
 	return inserted, err
 }
@@ -920,32 +918,22 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	if len(notes) > 0 {
 		link = notes[0].Link
 	}
-	var (
-		source domain.RunID
-		body   string
-		key    = "wait:" + w.ID + ":" + w.Outcome
-	)
-	if w.WaitState == protocol.WaitCancelled {
-		// The one wait a handover ended that tells of them all.
-		waits, listErr := s.store.RunWaitConditions(ctx, w.OwnerRunID)
-		if listErr != nil {
-			return listErr
-		}
-		if body, err = s.handoverBody(ctx, owner, waits); err != nil {
-			return err
-		}
-		key = "wait:" + w.ID + ":handover"
-	} else {
-		held, heldErr := s.heldWaits(ctx, w.OwnerRunID)
-		if heldErr != nil {
-			return heldErr
-		}
-		if source, err = s.waitSource(ctx, w); err != nil {
-			return err
-		}
-		body = waitBody(w, link, held)
+	held, err := s.heldWaits(ctx, w.OwnerRunID)
+	if err != nil {
+		return err
 	}
-	written, err := s.notifier.NotifyWait(ctx, w, source, body, w.ID, key)
+	source, err := s.waitSource(ctx, w)
+	if err != nil {
+		return err
+	}
+	key := "wait:" + w.ID + ":" + w.Outcome
+	delivered := store.WaitDelivery{Wait: *w, Delivery: s.waitWritten(w.OwnerRunID)}
+	delivered.Wait.DeliveredAt, delivered.Wait.DeliveryNextAt, delivered.Wait.DeliveryError = &delivered.Delivery.At, nil, ""
+	written, err := s.notifier.NotifyWait(ctx, &delivered, source, waitBody(w, link, held), key)
+	if err == nil && written {
+		s.waitChanged(context.WithoutCancel(ctx), &delivered.Wait)
+		return nil
+	}
 	if errors.Is(err, store.ErrWaitClaimLost) {
 		return nil
 	}
@@ -963,17 +951,24 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	return s.settleWait(context.WithoutCancel(ctx), w, store.WatchDelivery{Channel: protocol.WatchChannelRunInbox, At: s.now()}, written, err)
 }
 
-// settleWait records how a claimed wake ended: written to the inbox, not
-// written because the run ended, or failed and due again.
+// waitWritten is the delivery of a wake written to run's inbox now.
+func (s *Service) waitWritten(run domain.RunID) store.WatchDelivery {
+	d := store.WatchDelivery{Channel: protocol.WatchChannelRunInbox, Status: protocol.WatchStatusDelivered, Detail: "Written to the run's inbox", At: s.now()}
+	if s.runs.Paused(run) {
+		d.Detail += "; the run is paused and is woken when it resumes"
+	}
+	return d
+}
+
+// settleWait records how a claimed wake ended without its message recording
+// it: written before, not written because the run ended, or failed and due
+// again.
 func (s *Service) settleWait(ctx context.Context, w *store.RunWait, d store.WatchDelivery, written bool, err error) error {
 	now := d.At
 	switch {
 	case written:
 		w.DeliveredAt, w.DeliveryNextAt, w.DeliveryError = &now, nil, ""
-		d.Status, d.Detail = protocol.WatchStatusDelivered, "Written to the run's inbox"
-		if s.runs.Paused(w.OwnerRunID) {
-			d.Detail += "; the run is paused and is woken when it resumes"
-		}
+		d = s.waitWritten(w.OwnerRunID)
 	case err == nil:
 		w.DeliveryNextAt, w.DeliveryError = nil, "Not delivered: the run ended"
 		d.Status, d.Detail = protocol.WatchStatusCleared, w.DeliveryError

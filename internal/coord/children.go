@@ -88,13 +88,14 @@ func (s *Service) NotifyRun(ctx context.Context, from, to, source domain.RunID, 
 	return s.notifyRun(ctx, from, to, source, body, correlation, key, false, false, nil)
 }
 
-// NotifyWait is NotifyRun from run to itself for the delivery of claim,
-// written only while claim stands as claimed (store.RunMessage.Claim).
-func (s *Service) NotifyWait(ctx context.Context, claim *store.RunWait, source domain.RunID, body, correlation, key string) (bool, error) {
-	return s.notifyRun(ctx, claim.OwnerRunID, claim.OwnerRunID, source, body, correlation, key, false, false, claim)
+// NotifyWait is NotifyRun from the run of d's wait to itself, which records
+// d with the message (store.RunMessage.Claim).
+func (s *Service) NotifyWait(ctx context.Context, d *store.WaitDelivery, source domain.RunID, body, key string) (bool, error) {
+	run := d.Wait.OwnerRunID
+	return s.notifyRun(ctx, run, run, source, body, d.Wait.ID, key, false, false, d)
 }
 
-func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string, stored, quiet bool, claim *store.RunWait) (bool, error) {
+func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string, stored, quiet bool, claim *store.WaitDelivery) (bool, error) {
 	target, err := s.cfg.Store.GetRun(ctx, to)
 	if err != nil {
 		return false, fmt.Errorf("notify session %s: %w", to, err)

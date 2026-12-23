@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -181,6 +182,20 @@ func TestWhatStartsTheTimerCountOver(t *testing.T) {
 	}
 }
 
+// mail is what run's inbox holds, whoever wrote it.
+func (h *waitHarness) mail(run domain.RunID) []*store.ListedRunMessage {
+	h.t.Helper()
+	r, err := h.db.GetRun(h.ctx, run)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	page, err := h.db.ListRunMessages(h.ctx, store.RunMessageFilter{WorkspaceID: r.WorkspaceID, RunID: run, Limit: 10})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return page.Items
+}
+
 // A handover ends the session's waits in the transfer itself, an unapplied
 // report's and an undelivered wake included, and tells the session once.
 func TestAHandoverEndsTheWaitsAndTellsTheSessionOnce(t *testing.T) {
@@ -218,7 +233,7 @@ func TestAHandoverEndsTheWaitsAndTellsTheSessionOnce(t *testing.T) {
 				t.Fatalf("waits = %+v, want all three", waits)
 			}
 			for _, w := range waits {
-				if w.State != protocol.WaitCancelled || w.EndedCause != store.WaitHandedOver {
+				if w.State != protocol.WaitCancelled || w.EndedCause != "the session was handed to another member" {
 					t.Fatalf("wait right after the transfer = %+v, want it ended by the handover", w)
 				}
 			}
@@ -226,16 +241,16 @@ func TestAHandoverEndsTheWaitsAndTellsTheSessionOnce(t *testing.T) {
 			h.status(b, domain.RunCompleted, "", "")
 			h.clock.advance(maxBackoff)
 			h.restart()
-			h.eventually("the mail", func() bool { return len(h.inbox.messages(owner.ID)) > 0 })
+			h.eventually("the mail", func() bool { return len(h.mail(owner.ID)) > 0 })
 			h.clock.advance(maxBackoff)
 			h.settle()
-			mail := h.inbox.messages(owner.ID)
+			mail := h.mail(owner.ID)
 			if len(mail) != 1 {
 				t.Fatalf("mail = %+v, want one message", mail)
 			}
 			for _, want := range []string{"handed to another member", "- " + finished(a.ID), "- " + finished(b.ID), "- " + finished(c.ID), "--until"} {
-				if !strings.Contains(mail[0].body, want) {
-					t.Fatalf("mail =\n%s\nwant it to hold %q", mail[0].body, want)
+				if !strings.Contains(mail[0].Body, want) {
+					t.Fatalf("mail =\n%s\nwant it to hold %q", mail[0].Body, want)
 				}
 			}
 		})
@@ -293,10 +308,10 @@ func TestAHandoverStopsAWakeAlreadyClaimed(t *testing.T) {
 	handed := func() { h.handOver(owner) }
 	h.inbox.claimed.Store(&handed)
 	h.status(a, domain.RunCompleted, "", "a secret")
-	h.eventually("the mail", func() bool { return len(h.inbox.messages(owner.ID)) > 0 })
+	h.eventually("the mail", func() bool { return len(h.mail(owner.ID)) > 0 })
 	h.settle()
-	mail := h.inbox.messages(owner.ID)
-	if len(mail) != 1 || !strings.Contains(mail[0].body, "handed to another member") || strings.Contains(mail[0].body, "secret") {
+	mail := h.mail(owner.ID)
+	if len(mail) != 1 || !strings.Contains(mail[0].Body, "handed to another member") || strings.Contains(mail[0].Body, "secret") {
 		t.Fatalf("mail = %+v, want only the handover's", mail)
 	}
 }
@@ -314,7 +329,7 @@ func TestAHandoverLeavesAWakeAlreadyWritten(t *testing.T) {
 	h.handOver(owner)
 	h.clock.advance(maxBackoff)
 	h.settle()
-	if mail := h.inbox.messages(owner.ID); len(mail) != 1 || strings.Contains(mail[0].body, "handed to another member") {
+	if mail := h.mail(owner.ID); len(mail) != 1 || strings.Contains(mail[0].Body, "handed to another member") {
 		t.Fatalf("mail = %+v, want the wake alone", mail)
 	}
 }
@@ -373,12 +388,12 @@ func TestAHandoverMailNamesOnlyWhatItsReadersMaySee(t *testing.T) {
 				t.Fatalf("%s: wait = %+v, want it ended", name, w)
 			}
 		}
-		h.eventually("the mail", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
-		mail := h.inbox.messages(owner.ID)[0]
-		body := mail.body
+		h.eventually("the mail", func() bool { return len(h.mail(owner.ID)) == 1 })
+		mail := h.mail(owner.ID)[0]
+		body := mail.Body
 		// Members who read the first line alone are told apart by the wait.
-		if first, _, _ := strings.Cut(body, "\n"); !strings.HasPrefix(mail.corr, "wat-") || strings.ContainsAny(first, "#@") || strings.Contains(first, "time:") {
-			t.Fatalf("%s: mail about %q starts %q, want it to name no condition", name, mail.corr, first)
+		if first, _, _ := strings.Cut(body, "\n"); !strings.HasPrefix(mail.CorrelationID, "wat-") || strings.ContainsAny(first, "#@") || strings.Contains(first, "time:") {
+			t.Fatalf("%s: mail about %q starts %q, want it to name no condition", name, mail.CorrelationID, first)
 		}
 		if tc.more == "" {
 			for _, spec := range tc.until {
@@ -394,18 +409,35 @@ func TestAHandoverMailNamesOnlyWhatItsReadersMaySee(t *testing.T) {
 	}
 }
 
-// A report that read its session just before the handover registers nothing
-// for the earlier owner.
-func TestAReportOfTheEarlierOwnerRegistersNothing(t *testing.T) {
+// A waiting report that read its session before a handover is refused,
+// whatever it names; one that rests on held conditions needs one still held.
+func TestAWaitingReceiptIsCheckedAsItIsStored(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
 	owner := h.run(h.ada, "Integrate")
-	h.handOver(owner)
-	if err := h.register(owner, "late", "time:20m"); err == nil || !strings.Contains(err.Error(), "handed to another member while it reported") {
-		t.Fatalf("a report as the earlier owner = %v, want it refused", err)
+	h.mustReport(owner, "time:20m")
+	record := func(key string, member domain.MemberID, needsHeld bool) error {
+		_, err := h.db.RecordCoordStateReport(h.ctx, &store.CoordStateReport{RunID: owner.ID, IdempotencyKey: key,
+			Outcome: protocol.CoordOutcomeWaiting, Summary: "s", Member: member, NeedsHeld: needsHeld})
+		return err
 	}
-	if _, err := h.db.GetCoordStateReport(h.ctx, owner.ID, "late"); err == nil {
-		t.Fatal("the refused report kept its key")
+	if err := record("held", h.ada.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	h.handOver(owner)
+	if err := h.register(owner, "late", "time:20m"); !errors.Is(err, store.ErrNotOwned) {
+		t.Fatalf("a condition for the earlier owner = %v, want it refused", err)
+	}
+	if err := record("late-bare", h.ada.ID, true); !errors.Is(err, store.ErrNotOwned) {
+		t.Fatalf("a bare report for the earlier owner = %v, want it refused", err)
+	}
+	if err := record("bare", h.bob.ID, true); !errors.Is(err, store.ErrNothingHeld) {
+		t.Fatalf("a report resting on conditions that ended = %v, want it refused", err)
+	}
+	for _, key := range []string{"late", "late-bare", "bare"} {
+		if _, err := h.db.GetCoordStateReport(h.ctx, owner.ID, key); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the refused report %s kept its key: %v", key, err)
+		}
 	}
 }
 
@@ -426,13 +458,56 @@ func TestNoWakeFollowsAHandover(t *testing.T) {
 		ActorID: h.ada.ID, FromMemberID: h.ada.ID, ToMemberID: h.bob.ID}); err != nil {
 		t.Fatal(err)
 	}
-	h.eventually("the handover's mail", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
+	h.eventually("the handover's mail", func() bool { return len(h.mail(owner.ID)) == 1 })
 	for _, d := range []time.Duration{21 * time.Minute, protocol.WaitMaxDeadline} {
 		h.clock.advance(d)
 		h.settle()
 	}
-	mail := h.inbox.messages(owner.ID)
-	if len(mail) != 1 || !strings.Contains(mail[0].body, "handed to another member") || strings.Contains(mail[0].body, "acme/secret") {
+	mail := h.mail(owner.ID)
+	if len(mail) != 1 || !strings.Contains(mail[0].Body, "handed to another member") || strings.Contains(mail[0].Body, "acme/secret") {
 		t.Fatalf("mail = %+v, want the handover's alone, without the private condition", mail)
+	}
+}
+
+// The handover's message is in the inbox once the transfer commits, so what
+// the session reports next, or drops, takes nothing from it.
+func TestAHandoverMailOutlivesTheNextReport(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a, b := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B")
+	h.mustReport(owner, finished(a.ID))
+	h.handOver(owner)
+	owner, err := h.db.GetRun(h.ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.mustReport(owner, finished(b.ID))
+	if err = h.svc.EndRunWaits(h.ctx, owner.ID, "the session dropped it", h.clock.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if mail := h.mail(owner.ID); len(mail) != 1 || !strings.Contains(mail[0].Body, "- "+finished(a.ID)+"\n") || strings.Contains(mail[0].Body, finished(b.ID)) {
+		t.Fatalf("mail = %+v, want the handover's, naming what it ended", mail)
+	}
+}
+
+// A wake is written and recorded as delivered at once, so a handover that
+// lands right after it does not name its wait again.
+func TestAHandoverRightAfterAWakeAddsNothing(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
+	h.mustReport(owner, finished(a.ID))
+	handed := make(chan struct{})
+	hand := func() { h.handOver(owner); close(handed) }
+	h.inbox.written.Store(&hand)
+	h.status(a, domain.RunCompleted, "", "")
+	<-handed
+	h.settle()
+	if mail := h.mail(owner.ID); len(mail) != 1 || strings.Contains(mail[0].Body, "handed to another member") {
+		t.Fatalf("mail = %+v, want the wake alone", mail)
+	}
+	if w := h.only(owner.ID); w.State != protocol.WaitResolved || w.DeliveredAt == "" {
+		t.Fatalf("wait = %+v, want it resolved and delivered", w)
 	}
 }

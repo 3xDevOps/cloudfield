@@ -138,35 +138,37 @@ func (s *Service) waitsAfter(ctx context.Context, run domain.RunID, p protocol.C
 
 // backWaiting has something Cloudfield can check stand behind a new waiting
 // report of a session mail wakes. It returns the conditions to register,
-// the server's own check-back when only live subsessions do, and whether
-// the report is one of only timers (store.CoordStateReport.OnlyTimers).
-func (s *Service) backWaiting(ctx context.Context, run domain.RunID, p protocol.CoordReportParams, specs []protocol.WaitSpec) ([]protocol.WaitSpec, bool, *protocol.Error) {
+// the server's own check-back when only live subsessions do, and sets on
+// receipt what it rests on: the conditions held already only when mayHold.
+func (s *Service) backWaiting(ctx context.Context, receipt *store.CoordStateReport, specs []protocol.WaitSpec, mayHold bool) ([]protocol.WaitSpec, *protocol.Error) {
 	const method = protocol.MethodCoordReport
 	children := 0
 	if s.cfg.Children != nil {
 		var err error
-		if children, err = s.cfg.Children.Unfinished(ctx, run); err != nil {
-			return nil, false, internalError(method, err)
+		if children, err = s.cfg.Children.Unfinished(ctx, receipt.RunID); err != nil {
+			return nil, internalError(method, err)
 		}
 	}
 	if len(specs) == 0 {
 		held := ""
-		if !p.DropWaits {
+		if mayHold {
 			var err error
-			if held, err = s.cfg.Until.HeldWaits(ctx, run); err != nil {
-				return nil, false, internalError(method, err)
+			if held, err = s.cfg.Until.HeldWaits(ctx, receipt.RunID); err != nil {
+				return nil, internalError(method, err)
 			}
 		}
+		receipt.NeedsHeld = held != ""
 		switch {
-		case held != "":
+		case receipt.NeedsHeld:
 		case children > 0:
 			specs = []protocol.WaitSpec{protocol.CheckBackSpec()}
 		default:
-			return nil, false, invalidParams(method, waitingNeedsCondition)
+			return nil, invalidParams(method, waitingNeedsCondition)
 		}
 	}
 	other := slices.ContainsFunc(specs, func(spec protocol.WaitSpec) bool { return spec.Kind != protocol.WaitKindTime })
-	return specs, children == 0 && !other, nil
+	receipt.OnlyTimers = children == 0 && !other
+	return specs, nil
 }
 
 // reportState hands a needs-input, waiting or answered report straight to the
@@ -201,24 +203,36 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	}
 	receipt := &store.CoordStateReport{RunID: run, IdempotencyKey: p.IdempotencyKey, Outcome: p.Outcome, WaitingFor: p.WaitingFor,
 		Summary: summary, Until: specTexts(specs)}
+	if p.Outcome == protocol.CoordOutcomeWaiting {
+		receipt.Member = self.MemberID
+	}
 	_, err := s.cfg.Mail.GetCoordStateReport(ctx, run, p.IdempotencyKey)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return protocol.CoordReportResult{}, internalError(method, err)
 	}
-	if err != nil && p.Outcome == protocol.CoordOutcomeWaiting && s.cfg.Until != nil && s.mailWakes(self) {
-		if specs, receipt.OnlyTimers, rpcErr = s.backWaiting(ctx, run, p, specs); rpcErr != nil {
-			return protocol.CoordReportResult{}, rpcErr
+	backed := err != nil && p.Outcome == protocol.CoordOutcomeWaiting && s.cfg.Until != nil && s.mailWakes(self)
+	for mayHold := !p.DropWaits; ; mayHold = false {
+		if backed {
+			if specs, rpcErr = s.backWaiting(ctx, receipt, specs, mayHold); rpcErr != nil {
+				return protocol.CoordReportResult{}, rpcErr
+			}
 		}
-	}
-	if len(specs) > 0 {
-		_, err = s.cfg.Until.RegisterWait(ctx, self, receipt, specs)
-	} else {
-		_, err = s.cfg.Mail.RecordCoordStateReport(ctx, receipt)
+		if len(specs) > 0 {
+			_, err = s.cfg.Until.RegisterWait(ctx, self, receipt, specs)
+		} else {
+			_, err = s.cfg.Mail.RecordCoordStateReport(ctx, receipt)
+		}
+		// The last condition it held ended since backWaiting read it.
+		if !errors.Is(err, store.ErrNothingHeld) {
+			break
+		}
 	}
 	var refused *InvalidWait
 	switch {
 	case errors.Is(err, store.ErrCoordReportIdempotencyConflict):
 		return protocol.CoordReportResult{}, reusedKey(p.IdempotencyKey)
+	case errors.Is(err, store.ErrNotOwned):
+		return protocol.CoordReportResult{}, invalidParams(method, "this session was handed to another member while it reported; report again")
 	case errors.As(err, &refused):
 		return protocol.CoordReportResult{}, invalidParams(method, refused.Reason)
 	case err != nil:

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -33,6 +34,22 @@ type recordingWaits struct {
 	held   string
 	resets int
 	timers []bool
+}
+
+// hold has run wait on spec in the store, and HeldWaits say so.
+func (r *recordingWaits) hold(t *testing.T, run *domain.Run, spec, state string) {
+	t.Helper()
+	now := time.Now().Add(-time.Minute)
+	report := &store.CoordStateReport{RunID: run.ID, IdempotencyKey: "held", Outcome: protocol.CoordOutcomeWaiting, Summary: "s", CreatedAt: now, Until: []string{spec}}
+	if _, err := r.db.RecordWaitingReport(t.Context(), report, []*store.RunWait{{Spec: spec, Kind: protocol.WaitKindPRMerged, Watch: store.Watch{
+		MemberID: run.MemberID, WorkspaceID: run.WorkspaceID, TargetKind: protocol.WatchTargetPR, Repo: "acme/app", Number: 7, TargetTitle: spec,
+		Conditions: []string{protocol.WaitKindPRMerged}, Source: protocol.WatchSourceAgent, CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.db.MarkCoordStateReportApplied(t.Context(), run.ID, "held"); err != nil {
+		t.Fatal(err)
+	}
+	r.held = spec + " (" + state + ")"
 }
 
 func (r *recordingWaits) HeldWaits(context.Context, domain.RunID) (string, error) {
@@ -122,7 +139,7 @@ func TestUntilRegistersWaitsForTheReportingRunOnly(t *testing.T) {
 		t.Fatalf("same key with other conditions: %+v, want a conflict", rpcErr)
 	}
 
-	waits.held = "pr:acme/app#7:checks (open)"
+	waits.hold(t, h.runs[0], "pr:acme/app#7:merged", "open")
 	if rpcErr = stateReport(h, run, protocol.CoordOutcomeWaiting, "", "still on CI", "w2"); rpcErr != nil {
 		t.Fatal(rpcErr)
 	}
@@ -160,8 +177,9 @@ func TestUntilRegistersWaitsForTheReportingRunOnly(t *testing.T) {
 func TestAReportEndsWaitsOnlyWhenItDropsThem(t *testing.T) {
 	outcomes := &recordingOutcomes{}
 	h, _ := newStateReportHarness(t, outcomes)
-	const held = "pr:acme/app#7:merged (open; deadline 14:05Z on 2026-12-30)"
-	waits := &recordingWaits{db: h.db, held: held}
+	waits := &recordingWaits{db: h.db}
+	waits.hold(t, h.runs[0], "pr:acme/app#7:merged", "open; deadline 14:05Z on 2026-12-30")
+	held := waits.held
 	h.svc.cfg.Until = waits
 	run := h.run(0)
 	send := func(outcome, key string, drop bool) (protocol.CoordReportResult, *protocol.Error) {
@@ -226,6 +244,24 @@ func TestABareWaitingReportIsRefused(t *testing.T) {
 	h.svc.cfg.MailWakes = func(domain.RunID) bool { return false }
 	if _, rpcErr := h.svc.CoordReport(t.Context(), run, bare); rpcErr != nil || len(waits.specs) != 0 {
 		t.Fatalf("a session mail does not wake: %v, registered %v; want today's rules", rpcErr, waits.specs)
+	}
+}
+
+// Conditions that ended between the read and the receipt back nothing: the
+// report is refused, or rests on the live subsessions.
+func TestAWaitingReportRestsOnWhatIsHeldAsItIsStored(t *testing.T) {
+	outcomes := &recordingOutcomes{}
+	h, _ := newStateReportHarness(t, outcomes)
+	waits := &recordingWaits{db: h.db, held: "pr:acme/app#7:merged (ended since)"}
+	h.svc.cfg.Until = waits
+	run := h.run(0)
+	bare := protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "s", IdempotencyKey: "w"}
+	if _, rpcErr := h.svc.CoordReport(t.Context(), run, bare); rpcErr == nil || !strings.Contains(rpcErr.Message, waitingNeedsCondition) || len(outcomes.recorded()) != 0 {
+		t.Fatalf("a report on conditions that ended = %v, handed off %v", rpcErr, outcomes.recorded())
+	}
+	h.svc.cfg.Children = parentOf{parent: run, child: "run-child"}
+	if _, rpcErr := h.svc.CoordReport(t.Context(), run, bare); rpcErr != nil || len(waits.specs) != 1 || !slices.Equal(waits.specs[0], []string{"time:24h"}) {
+		t.Fatalf("with a live subsession = %v, registered %v; want the check-back", rpcErr, waits.specs)
 	}
 }
 
@@ -294,5 +330,47 @@ func TestTheTimelineNamesNoConditionOfAWaitingReport(t *testing.T) {
 		if p.NextAction == "" || strings.Contains(p.NextAction, "private") {
 			t.Fatalf("timeline = %+v, want a next action that names no condition", p)
 		}
+	}
+}
+
+// A handoff can write the session mail in its own transaction, so its event
+// wakes a read that waits for some.
+func TestAHandoffWakesAWaitingInboxRead(t *testing.T) {
+	h := newHarness(t, 1)
+	h.start()
+	run := h.runs[0]
+	read := make(chan int, 1)
+	go func() {
+		res, rpcErr := h.svc.Inbox(t.Context(), run.ID, protocol.CoordInboxParams{WaitSeconds: 20})
+		if rpcErr != nil {
+			read <- -1
+			return
+		}
+		read <- len(res.Messages)
+	}()
+	waiting := func() bool {
+		h.svc.mu.Lock()
+		defer h.svc.mu.Unlock()
+		return h.svc.inboxWaiters[run.ID] != nil
+	}
+	for deadline := time.Now().Add(10 * time.Second); !waiting(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the read never waited")
+		}
+	}
+	if _, err := h.db.AppendRunMessageCreated(t.Context(), &store.RunMessage{WorkspaceID: run.WorkspaceID, FromRun: run.ID, ToRun: run.ID, Body: "handed over"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.cfg.Bus.Publish(t.Context(), events.Event{WorkspaceID: run.WorkspaceID, RunID: run.ID,
+		Payload: events.TimelinePayload{Kind: events.TimelineHandoff, Message: "mem-bob"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case n := <-read:
+		if n != 1 {
+			t.Fatalf("the read returned %d messages, want the handoff's", n)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the handoff woke nothing")
 	}
 }
