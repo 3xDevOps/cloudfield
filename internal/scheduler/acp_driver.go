@@ -1604,6 +1604,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 				c.svc.ConversationCleared(runID)
 			}
 		},
+		Files:       d.s.turnFiles(run, profile),
 		OnPart:      func(name string) { runtime.Part(ctx, name) },
 		Adopt:       adopt,
 		Hold:        run.Spare,

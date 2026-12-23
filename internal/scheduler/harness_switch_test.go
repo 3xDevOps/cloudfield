@@ -106,14 +106,14 @@ func TestSwitchHarnessLeavesUnwoundMessagesBehind(t *testing.T) {
 	installInHome(t, e, "codex-acp")
 	e.wrote(t, id, "discard this idea", time.Now())
 	ctx := t.Context()
-	if err := e.sched.Unwind(ctx, id, e.member.ID, e.seqOf(t, id, prompted("discard this idea")), false, admitNow); err != nil {
+	if err := e.sched.Unwind(ctx, id, e.member.ID, e.seqOf(t, id, prompted("discard this idea")), false, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	undo := e.seqOf(t, id, isUnwind)
 	if err := e.sched.SwitchHarness(ctx, id, e.member.ID, "codex", true, admitNow); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.sched.Unwind(ctx, id, e.member.ID, undo, true, admitNow); !errors.Is(err, acphost.ErrUnwind) {
+	if err := e.sched.Unwind(ctx, id, e.member.ID, undo, true, false, admitNow); !errors.Is(err, acphost.ErrUnwind) {
 		t.Fatalf("undo across the agent switch: %v", err)
 	}
 	if sent := strings.Join(carryOn(t, e, rt, id), "\n"); !strings.Contains(sent, "say pong") || strings.Contains(sent, "discard this idea") {

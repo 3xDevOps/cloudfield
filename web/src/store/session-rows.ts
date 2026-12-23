@@ -86,7 +86,7 @@ export type SessionRow = (
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
   | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
-  | { kind: 'unwound'; id: string; at: string; seq: number; messages: number; undoable: boolean }
+  | { kind: 'unwound'; id: string; at: string; seq: number; messages: number; undoable: boolean; files: boolean }
 ) & {
   /** An unwind took it out of the agent's conversation. */
   unwound?: true

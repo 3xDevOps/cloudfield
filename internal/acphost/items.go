@@ -33,6 +33,7 @@ const (
 	KindBackground    Kind = "background"
 	KindReset         Kind = "reset"
 	KindUnwind        Kind = "unwind"
+	KindFiles         Kind = "files"
 	KindScreen        Kind = "screen"
 	KindUnknown       Kind = "unknown"
 )
@@ -98,8 +99,11 @@ type Item struct {
 	Notice        *Notice          `json:"notice,omitempty"`
 	Screen        *protocol.Screen `json:"screen,omitempty"`
 	Unwind        *Unwind          `json:"unwind,omitempty"`
-	StopReason    string           `json:"stop_reason,omitempty"`
-	Raw           json.RawMessage  `json:"raw,omitempty"`
+	// Tree is a files item's git tree of the checkout as the turn's message
+	// found it.
+	Tree       string          `json:"tree,omitempty"`
+	StopReason string          `json:"stop_reason,omitempty"`
+	Raw        json.RawMessage `json:"raw,omitempty"`
 
 	// Autonomous marks the turn_start and turn_end of a turn the agent ran
 	// with no prompt from the host.
