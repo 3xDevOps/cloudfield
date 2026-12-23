@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { statusCounts } from '@/components/shell/status-counts'
+import { api } from '@/lib/api'
 import type { AttentionItem } from '@/lib/types'
-import { askingByWorkspace, byAttention } from '@/routes/needs-you/attention'
+import { askingByWorkspace, byAttention, markMentionsSeen, openMention, refreshAttention, useAskingCount, useAttention, useMentions, useQuestionRefresh } from '@/routes/needs-you/attention'
+import { useStore } from '@/store'
+import { useSidebarGroups } from '@/store/hooks'
 import type { RunTree, SidebarGroup } from '@/store/selectors'
+import { applyEvent } from '@/store/sync'
+import { attentionMention, serverInfo } from '@/test/fixtures'
 
 const tree = (id: string) => ({ run: { id }, children: [] }) as unknown as RunTree
 const item = (run_id: string, kind: AttentionItem['kind']): AttentionItem =>
@@ -58,5 +65,97 @@ describe('byAttention', () => {
   it('leaves the groups alone until the list loads', () => {
     const groups: SidebarGroup[] = [{ key: 'needs-you', label: 'Needs you', runs: [tree('a')], count: 1 }]
     expect(byAttention(groups, null, 0)).toBe(groups)
+  })
+})
+
+describe('mentions', () => {
+  const first = attentionMention({ message_id: 'm1' })
+  const second = attentionMention({ message_id: 'm2' })
+  const list = vi.spyOn(api, 'attentionList')
+  const seen = vi.spyOn(api, 'runRoomMentionSeen')
+  const shown = () => renderHook(() => useMentions()).result.current.map((mention) => mention.message_id)
+
+  beforeEach(async () => {
+    useStore.setState({ identityKey: 'before' })
+    useStore.setState({ identityKey: 'member', info: serverInfo, runs: {}, mergeProposals: [], activeWorkspace: '', ownerFilter: '', capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    list.mockReset().mockResolvedValue({ items: [], mentions: [first, second] })
+    seen.mockReset().mockResolvedValue({})
+    await refreshAttention()
+  })
+
+  it('counts a mention alike on the page, the sidebar, the pill and the phone, and in no workspace of the switcher', () => {
+    const { result } = renderHook(() => ({ page: useAskingCount(), groups: useSidebarGroups(), mentions: useMentions() }))
+    const { page, groups, mentions } = result.current
+    expect(page).toBe(2)
+    expect(groups).toEqual([{ key: 'needs-you', label: 'Needs you', runs: [], count: 2 }])
+    expect(statusCounts(groups, 0)).toEqual({ needs: 2, failed: 0, working: 0 })
+    expect(byAttention(groups, [], mentions.length)).toEqual(groups)
+    expect(askingByWorkspace(useAttention.getState().items)).toEqual({})
+  })
+
+  it('shows none on a server that sends none', async () => {
+    list.mockResolvedValue({ items: [] })
+    await refreshAttention()
+    expect(shown()).toEqual([])
+    expect(renderHook(() => useAskingCount()).result.current).toBe(0)
+  })
+
+  it('leaves at once when marked, and a read that started before the mark brings it back neither during nor after it', async () => {
+    const stale = Promise.withResolvers<Awaited<ReturnType<typeof api.attentionList>>>()
+    const answer = Promise.withResolvers<unknown>()
+    list.mockReturnValueOnce(stale.promise)
+    seen.mockReturnValueOnce(answer.promise)
+    const reading = refreshAttention()
+    const marking = markMentionsSeen(['m1'])
+    expect(seen).toHaveBeenCalledWith({ message_ids: ['m1'] })
+    expect(shown()).toEqual(['m2'])
+    expect(useStore.getState().mentionCount).toBe(1)
+    answer.resolve({})
+    await marking
+    stale.resolve({ items: [], mentions: [first, second] })
+    await reading
+    expect(shown()).toEqual(['m2'])
+    await markMentionsSeen(['m1'])
+    expect(seen).toHaveBeenCalledTimes(1)
+  })
+
+  it('comes back with the error when the server refuses, and leaves again on another try', async () => {
+    seen.mockRejectedValueOnce(new Error('server unreachable'))
+    await markMentionsSeen(['m1'])
+    expect(shown()).toEqual(['m1', 'm2'])
+    expect(useStore.getState().mentionCount).toBe(2)
+    expect(useAttention.getState().mentionErrors).toEqual({ m1: 'server unreachable' })
+    await markMentionsSeen(['m1'])
+    expect(shown()).toEqual(['m2'])
+    expect(useAttention.getState().mentionErrors).toEqual({})
+  })
+
+  it('asks for at most 100 messages at a time', async () => {
+    await markMentionsSeen(Array.from({ length: 130 }, (_, i) => `m${i}`))
+    expect(seen.mock.calls.map(([{ message_ids }]) => message_ids.length)).toEqual([100, 30])
+  })
+
+  it('reaches a desktop window that runs no full feed on the event that says they changed', async () => {
+    const { unmount } = renderHook(() => useQuestionRefresh())
+    onTestFinished(unmount)
+    list.mockClear()
+    await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: '', run_id: '', actor_id: '', type: 'room.mention', payload: { member_id: serverInfo.member.id } })))
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+  })
+
+  it('leaves an ordinary desktop window when the viewer loses access to its session', async () => {
+    const { unmount } = renderHook(() => useQuestionRefresh())
+    onTestFinished(unmount)
+    list.mockClear().mockResolvedValue({ items: [], mentions: [second] })
+    await act(async () => useStore.getState().noteAccessChange())
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(shown()).toEqual(['m2'])
+  })
+
+  it('opens a note in the view the session has, and a chat message in Chat clear of the panels', () => {
+    openMention({ run_id: 'run_1', message_id: 'm1', kind: 'comment' })
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', message: 'm1', kind: 'comment' } })
+    openMention({ run_id: 'run_1', message_id: 'm2', kind: 'steer_request' })
+    expect(useStore.getState().route.params).toMatchObject({ view: 'session', focus: 'view', message: 'm2', kind: 'steer_request' })
   })
 })

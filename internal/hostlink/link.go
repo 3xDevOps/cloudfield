@@ -1,6 +1,7 @@
 package hostlink
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -213,7 +214,7 @@ func (l *linker) wait(ctx context.Context, d time.Duration) bool {
 func (l *linker) session(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	control, key, err := dialKey(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
+	control, key, err := dialKey(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer, nil)
 	if err != nil {
 		return err
 	}
@@ -240,7 +241,7 @@ func (l *linker) session(ctx context.Context) error {
 			}
 		}()
 	}
-	reply, err := hello(ctx, pc, version.String(), MachineName(), bootID())
+	reply, err := hello(ctx, pc, version.String(), cmp.Or(l.link.Name, MachineName()), bootID())
 	if err != nil {
 		return err
 	}
@@ -353,7 +354,7 @@ func (l *linker) session(ctx context.Context) error {
 		case err := <-lost:
 			return err
 		case <-silence.C:
-			return fmt.Errorf("the primary answered no heartbeat for %s", time.Since(heard).Round(time.Second))
+			return fmt.Errorf("the main server answered no heartbeat for %s", time.Since(heard).Round(time.Second))
 		case <-beat.C:
 			if err := current(); err != nil {
 				return err

@@ -30,3 +30,9 @@ const themed = typeof CSS !== 'undefined' && CSS.supports?.('color', 'light-dark
 export function memberColor(member?: Pick<Member, 'color' | 'color_dark'>): string | undefined {
   return themed && member?.color_dark ? `light-dark(${member.color}, ${member.color_dark})` : member?.color || undefined
 }
+
+/** The member's colour for words. The server draws colours to read as a ring, at 3:1; mixed this far into the text's own, each reads at 4.5:1. */
+export function memberInk(member?: Pick<Member, 'color' | 'color_dark'>): string | undefined {
+  const color = memberColor(member)
+  return color && `color-mix(in srgb, ${color} 55%, var(--text))`
+}

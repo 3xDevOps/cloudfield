@@ -158,13 +158,14 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 
 // countSessionsOnce counts each session of a team once: one that starts is
 // in flight at the floors and not yet on the machine, and one that sleeps
-// weighs nothing.
+// weighs nothing. One whose agent finished by itself holds its floor until
+// the main server ends it, and has that room until then.
 func countSessionsOnce(team teamslice.Team, use wakepool.TeamUse) (admission, weight teamslice.Team, err error) {
-	if team.Awake != use.Awake {
-		return admission, weight, errors.New("the machine and the floors count other sessions awake")
+	if team.Awake > use.Awake {
+		return admission, weight, fmt.Errorf("%d sessions are awake and only %d hold a floor", team.Awake, use.Awake)
 	}
 	admission, weight = team, team
-	admission.Awake += use.InFlight
+	admission.Awake = use.Awake + use.InFlight
 	weight.Paused, weight.Stopped = 0, 0
 	return admission, weight, nil
 }
@@ -236,6 +237,26 @@ func heldSessions(dir string) ([]string, error) {
 // else: a joined machine runs no server.
 var sessionCgroup = filepath.Join("/sys/fs/cgroup", runtime.SessionSlice)
 
+// stoppedVMs counts the running session VMs under group that are held where
+// they are.
+func stoppedVMs(group string) (int, error) {
+	units, err := filepath.Glob(filepath.Join(group, "aether-t.slice", "*", "aether-vm-*.service", "cgroup.events"))
+	if err != nil {
+		return 0, err
+	}
+	stopped := 0
+	for _, path := range units {
+		events, readErr := os.ReadFile(path)
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			return 0, readErr
+		}
+		if strings.Contains(string(events), "frozen 1") {
+			stopped++
+		}
+	}
+	return stopped, nil
+}
+
 // endSessionVMs ends every session VM at once, a frozen one too, and
 // returns once none is left.
 func endSessionVMs(ctx context.Context) error {
@@ -276,10 +297,10 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 	}
 	removed, err := hostlink.Removed(ctx, dir)
 	if err != nil {
-		return fmt.Errorf("the server at %s cannot be asked whether it removed this machine, so nothing was deleted: %w", link.Primary, err)
+		return fmt.Errorf("the main server at %s cannot be asked whether it removed this machine, so nothing was deleted: %w", link.Primary, err)
 	}
 	if !removed {
-		return fmt.Errorf("the server at %s still lists this machine, so nothing was deleted: remove the machine there first", link.Primary)
+		return fmt.Errorf("the main server at %s still lists this machine, so nothing was deleted: remove the machine there first", link.Primary)
 	}
 	held, err := heldSessions(dir)
 	if err != nil {
@@ -289,11 +310,11 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 		_, _ = fmt.Fprintln(w, "this machine holds no session")
 		return nil
 	}
-	_, _ = fmt.Fprintf(w, "this machine holds %s of the server at %s, which removed it:\n", countOf(len(held), "session"), link.Primary)
+	_, _ = fmt.Fprintf(w, "this machine holds %s of the main server at %s, which removed it:\n", countOf(len(held), "session"), link.Primary)
 	for _, id := range held {
 		_, _ = fmt.Fprintln(w, "  "+id)
 	}
-	_, _ = fmt.Fprintln(w, "work in them that was not saved to the server is lost for good")
+	_, _ = fmt.Fprintln(w, "work in them that was not saved to the main server is lost for good")
 	if ask != nil {
 		if yes, askErr := ask("delete them? [y/N] "); askErr != nil {
 			return askErr

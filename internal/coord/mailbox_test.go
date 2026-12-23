@@ -1150,7 +1150,7 @@ func TestSubsessionMailWakesALeadOnlyWhileItsSuccessDoesNotStand(t *testing.T) {
 
 // A subsession's end notice that a wake finds loud, because the lead's
 // success is reported and its turn ends while the wake waits for
-// admission, starts no turn. A peer's message under the same race does.
+// admission, starts no turn. A peer's question under the same race does.
 func TestASuccessReportedDuringWakeAdmissionQuietsSubsessionMail(t *testing.T) {
 	ctx := context.Background()
 	waker := newFakeWaker()
@@ -1177,12 +1177,12 @@ func TestASuccessReportedDuringWakeAdmissionQuietsSubsessionMail(t *testing.T) {
 	if n := waker.count(); n != 0 {
 		t.Fatalf("the end notice woke a lead whose success was reported during admission: %d wakes", n)
 	}
-	if _, err := h.svc.Send(ctx, peer, sendParams(parent, "are you there")); err != nil {
+	if _, err := h.svc.Ask(ctx, peer, protocol.CoordAskParams{ToRunID: string(parent), Body: "are you there", IdempotencyKey: "ask-1"}); err != nil {
 		t.Fatal(err)
 	}
 	h.svc.WakeIdle(parent)
 	if got, want := waker.next(t), protocol.CoordInboxContext(2)+protocol.CoordReportReminder; got != want {
-		t.Fatalf("wake for the peer's message = %q, want %q", got, want)
+		t.Fatalf("wake for the peer's question = %q, want %q", got, want)
 	}
 }
 

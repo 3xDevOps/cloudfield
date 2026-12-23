@@ -5061,7 +5061,21 @@ BEGIN
 	SELECT RAISE(ABORT, 'a session on workers holds that machine name');
 END;
 `,
-	// v216: the joined machine each session was given to when it was
+	// v216: the members a room message mentions (store/mentions.go). start
+	// and length count UTF-16 code units of its body. seen_at, in
+	// nanoseconds, is when the member saw it.
+	`
+CREATE TABLE room_mentions (
+	message_id TEXT NOT NULL REFERENCES room_messages(id) ON DELETE CASCADE,
+	member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+	start      INTEGER NOT NULL CHECK (start >= 0),
+	length     INTEGER NOT NULL CHECK (length > 0),
+	seen_at    INTEGER,
+	PRIMARY KEY (message_id, start)
+);
+CREATE INDEX idx_room_mentions_unseen ON room_mentions(member_id) WHERE seen_at IS NULL;
+`,
+	// v217: the joined machine each session was given to when it was
 	// launched (store/run_machines.go). A session with no row is this
 	// server's, for ever: every session made before this is one. Only such
 	// a choice lets runs.machine be a joined machine's ID. A machine takes
@@ -5077,12 +5091,12 @@ CREATE INDEX idx_run_machines_machine ON run_machines(machine);
 ALTER TABLE host_members ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
 ALTER TABLE host_workspaces ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
 `,
-	// v217: the recovery points a kept save of a checkout goes with, which
+	// v218: the recovery points a kept save of a checkout goes with, which
 	// no later point replaces (KeepStatePoints).
 	`
 ALTER TABLE state_points ADD COLUMN kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1));
 `,
-	// v218: the move of a session to this server from a joined machine that
+	// v219: the move of a session to this server from a joined machine that
 	// was removed (store/run_transfers_linux.go). changed_at is nanoseconds.
 	`
 CREATE TABLE run_transfers (

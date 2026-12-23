@@ -190,7 +190,7 @@ VM helper. Each stream belongs to one session, worker and VM generation.
 A client of a replaced VM cannot open a stream to its replacement.
 
 The worker lists a secret by name. The server keeps its value in memory.
-After a restart or move, a new command that needs a missing value fails
+After a restart or move, a new managed command that needs a missing value fails
 and names the variable. The server can still recover or stop a running
 command.
 

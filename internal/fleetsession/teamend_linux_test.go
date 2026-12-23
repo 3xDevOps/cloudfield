@@ -260,8 +260,9 @@ type prepared struct {
 	mu     sync.Mutex
 	fresh  []hostvm.Binding
 	states int
-	// state is the bytes of the last state disk staged.
-	state []byte
+	// state is the bytes of the last state disk staged, unless unread.
+	state  []byte
+	unread bool
 }
 
 func (p *prepared) Prepare(_ context.Context, b hostvm.Binding) error {
@@ -281,6 +282,9 @@ func (p *prepared) StageState(_ context.Context, _ hostvm.Binding, _ []string, i
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.states++
+	if p.unread {
+		return nil
+	}
 	var err error
 	p.state, err = io.ReadAll(image.Data)
 	return err
@@ -453,7 +457,7 @@ func TestADiskThatIsStagedInBlocksIsKeptWhole(t *testing.T) {
 		header.Create = "create0000000003"
 		ch, _ = send(other)
 		received = answered(t, ch)
-		if asked, _ := e.room.booked(); received != linkwire.Refused || len(asked) != 2 || e.disks.staged() != 1 {
+		if asked, _ := e.room.booked(); received != linkwire.Refused || len(asked) != 4 || e.disks.staged() != 1 {
 			t.Fatalf("a disk of another digest was answered %q, with %d booked and %d staged", received, asked, e.disks.staged())
 		}
 	}

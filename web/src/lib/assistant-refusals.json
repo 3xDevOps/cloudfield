@@ -2,6 +2,7 @@
   "{}: question {} is for a person, so the Assistant cannot {} it, even on a card; open it in Needs you: {}",
   "{}: message {} is {}'s; only its author takes it back",
   "{}: use_assistant is not accepted from the Assistant",
+  "{}: mentions are accepted only from a person's own client; send the message without them",
   "{}: login, limits and cached_base are not accepted from the Assistant; launch from the dashboard or `cfd session` to set them",
   "on another member's session the Assistant only turns subsessions off; its owner changes them by hand",
   "only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off",

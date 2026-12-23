@@ -385,6 +385,34 @@ func TestAVMItsMachineNoLongerListsIsNotFound(t *testing.T) {
 	}
 }
 
+func TestBackgroundCompletionSignalsTheMainProcessOnItsWorker(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGUSR1, syscall.SIGUSR2} {
+		t.Run(sig.String(), func(t *testing.T) {
+			h := newHarness(t)
+			r, id := bootedRemoteRun(t, h, newFakeHosts("run-a"))
+			main := newFakeProc(guest.ProcessSpec{ID: guest.MainID}, "", 0, false)
+			h.guest("run-a").procs[guest.MainID] = main
+			if err := r.Signal(t.Context(), id, sig); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(main.signals, []syscall.Signal{sig}) {
+				t.Errorf("Main received %v, want %v", main.signals, sig)
+			}
+		})
+	}
+}
+
+func TestBackgroundSignalCannotFollowAReplacement(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	send := r.WorkerSignal(id, syscall.SIGUSR1)
+	hosts.move("machine-2", 4)
+	if err := send(t.Context()); !errors.Is(err, runtime.ErrNotFound) {
+		t.Fatalf("signal after replacement = %v, want the original VM gone", err)
+	}
+}
+
 func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
@@ -500,8 +528,14 @@ func TestACommandInAVMOnAnotherMachineRunsAsItsSession(t *testing.T) {
 		t.Errorf("exec in a paused VM = %v", err)
 	}
 	hosts.exit(0)
+	if _, err = r.Git(t.Context(), "run-a"); err != nil {
+		t.Errorf("git of an ended session whose VM is up = %v", err)
+	}
+	hosts.mu.Lock()
+	hosts.vms["run-a"].UnitActive = false
+	hosts.mu.Unlock()
 	if _, err = r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
-		t.Errorf("git of an ended VM = %v", err)
+		t.Errorf("git of a VM that is off = %v", err)
 	}
 	if _, err = r.Freeze(id); !errors.Is(err, errNotHere) {
 		t.Errorf("freeze = %v", err)
@@ -562,6 +596,40 @@ func TestARoutedExecRefusesAFrozenHostGroup(t *testing.T) {
 	}
 	if n := len(h.guest("run-a").spawned()); n != 0 {
 		t.Errorf("spawned %d processes into a frozen group", n)
+	}
+}
+
+// An agent that finished before anybody attached is attached to once, for
+// what it printed; an end after that has nothing left to attach to.
+func TestTheFirstAttachReachesAnAgentThatFinished(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	hosts.exit(0)
+	if _, err := r.Attach(t.Context(), id); err != nil {
+		t.Errorf("the first attach = %v", err)
+	}
+	if _, err := r.Attach(t.Context(), id); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("a later attach = %v; want ErrVMNotRunning", err)
+	}
+}
+
+// A background session is ended by a signal to its main process.
+func TestASignalReachesTheAgentOnAnotherMachine(t *testing.T) {
+	h := newHarness(t)
+	hosts := newFakeHosts("run-a")
+	r, id := bootedRemoteRun(t, h, hosts)
+	main := newFakeProc(guest.ProcessSpec{}, "", 0, false)
+	h.guest("run-a").procs[guest.MainID] = main
+	if err := r.Signal(t.Context(), id, syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(main.signals, []syscall.Signal{syscall.SIGUSR1}) {
+		t.Errorf("the main process was sent %v", main.signals)
+	}
+	hosts.exit(0)
+	if err := r.Signal(t.Context(), id, syscall.SIGUSR1); !errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("a signal after the end = %v; want ErrVMNotRunning", err)
 	}
 }
 

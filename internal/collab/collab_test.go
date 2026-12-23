@@ -351,6 +351,16 @@ func (s *collabStore) ResolveRoomMessage(_ context.Context, id string, outcome s
 	m.ResolvedAt = &at
 	return cloneRoomMessage(m), nil
 }
+func (s *collabStore) ListUnseenMentions(context.Context, domain.MemberID, []domain.RunID, int) ([]*store.RoomMessage, error) {
+	return nil, nil
+}
+func (s *collabStore) UnseenMentionRuns(context.Context, domain.MemberID) ([]domain.RunID, error) {
+	return nil, nil
+}
+func (s *collabStore) SeeMentions(context.Context, domain.MemberID, []string, time.Time) (bool, error) {
+	return false, nil
+}
+
 func (s *collabStore) CreateEvidencePacket(context.Context, *store.EvidencePacket) error { return nil }
 func (s *collabStore) GetEvidencePacket(context.Context, string) (*store.EvidencePacket, error) {
 	return nil, store.ErrNotFound

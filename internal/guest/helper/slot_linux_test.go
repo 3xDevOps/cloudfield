@@ -963,7 +963,7 @@ func TestTheProcessLimitLeavesTheAgentRoomBesideFullHelpers(t *testing.T) {
 			}
 		}
 		// As in a cgroup, the files are there to write.
-		for _, name := range []string{"pids.max", "procs/pids.max", "helpers/pids.max"} {
+		for _, name := range []string{"pids.max", "procs/pids.max", "helpers/pids.max", "procs/pids.current"} {
 			if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -975,9 +975,9 @@ func TestTheProcessLimitLeavesTheAgentRoomBesideFullHelpers(t *testing.T) {
 				t.Fatal(err)
 			}
 			work, all, session := read(dir, "procs/pids.max"), read(dir, "helpers/pids.max"), read(dir, "pids.max")
-			want := []string{strconv.FormatInt(limit, 10), "", strconv.FormatInt(limit+agentPids, 10)}
+			want := []string{strconv.FormatInt(limit, 10), "", strconv.FormatInt(limit+commandPids+agentPids, 10)}
 			if helpers {
-				want[1], want[2] = want[0], strconv.FormatInt(2*limit+agentPids, 10)
+				want[1], want[2] = want[0], strconv.FormatInt(2*limit+commandPids+agentPids, 10)
 			}
 			if limit == 0 {
 				want[0], want[2] = "max", "max"
@@ -987,6 +987,24 @@ func TestTheProcessLimitLeavesTheAgentRoomBesideFullHelpers(t *testing.T) {
 			}
 			if got := []string{work, all, session}; !slices.Equal(got, want) {
 				t.Errorf("helpers %v, limit %d: work, helpers and session are capped at %q, want %q", helpers, limit, got, want)
+			}
+			// A command's processes the helper moved to a full procs do not
+			// take the agent's room, and it is no larger once they ended.
+			for _, over := range []int64{1280, -1} {
+				if err := os.WriteFile(filepath.Join(dir, "procs/pids.current"), []byte(strconv.FormatInt(limit+over, 10)+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := cgroup.makeAgentRoom(); err != nil {
+					t.Fatal(err)
+				}
+				room := want[2]
+				if limit > 0 {
+					total, _ := strconv.ParseInt(want[2], 10, 64)
+					room = strconv.FormatInt(total+max(over, 0), 10)
+				}
+				if got := read(dir, "pids.max"); got != room {
+					t.Errorf("helpers %v, limit %d, procs %d above it: the session is capped at %s, want %s", helpers, limit, over, got, room)
+				}
 			}
 		}
 	}

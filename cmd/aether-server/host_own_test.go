@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/hostbare/testprimary"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
@@ -38,7 +40,7 @@ func TestAMachineInstallsOnlyTheReleaseItsServerRuns(t *testing.T) {
 		error string
 	}{
 		{"the server's release", fleet.Settings{Release: "v1.3.0", BuildSHA256: digest}, nil, ""},
-		{"no release", fleet.Settings{BuildSHA256: digest}, nil, "the server runs a build that is no release: update this machine by hand"},
+		{"no release", fleet.Settings{BuildSHA256: digest}, nil, "the main server runs a build that is no release: update this machine by hand"},
 		{"another binary than the release's", fleet.Settings{Release: "v1.3.0", BuildSHA256: strings.Repeat("1", 64)}, nil, "is not the one of v1.3.0"},
 		{"older than it joined with", fleet.Settings{Release: "v1.3.0", BuildSHA256: digest},
 			func(r *releasetest.Release) { r.SetBuild("v1.3.0", "stable", 19, 0) }, "older than v1.2.0, which this machine joined with"},
@@ -128,18 +130,114 @@ func TestARemovedMachineSaysWhatIsLeft(t *testing.T) {
 	}
 }
 
-// Sessions on a machine that does not reach its server are frozen, and it
-// never says that it is ready.
+// A machine that does not reach its server never says that it is ready, and
+// says that sessions are stopped only when they are.
 func TestAMachineWithNoLinkDoesNotSayReady(t *testing.T) {
-	t.Parallel()
+	held := sessionCgroup
+	t.Cleanup(func() { sessionCgroup = held })
+	sessionCgroup = t.TempDir()
+	vmEvents := func(run, events string) {
+		unit := filepath.Join(sessionCgroup, "aether-t.slice", "aether-t-tabcdefghijkl.slice", "aether-vm-tabcdefghijkl-"+run+".service")
+		if err := os.MkdirAll(unit, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(unit, "cgroup.events"), []byte(events), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vmEvents("run-1", "populated 1\nfrozen 0\n")
 	dir, now := hostOf(t), time.Now()
 	writeHostFile(t, dir, "fleet-status.json", fleetlink.Status{State: fleet.StateReady, VMs: 2, Accepted: true, AcceptedAt: now, UpdatedAt: now})
-	for state, want := range map[string]string{hostlink.StateConnected: "sessions: ready, 2 here", hostlink.StateUnreachable: "sessions: 2 here, stopped where they are"} {
+	for state, want := range map[string]string{hostlink.StateConnected: "sessions: ready, 2 here", hostlink.StateUnreachable: "sessions: 2 here\n"} {
 		writeHostFile(t, dir, "status.json", hostlink.Status{State: state, Since: now, UpdatedAt: now})
 		var out bytes.Buffer
 		if _ = hostStatus(&out, dir, now); !strings.Contains(out.String(), want) {
 			t.Errorf("status of a link that is %s does not say %q:\n%s", state, want, out.String())
 		}
+	}
+	vmEvents("run-2", "populated 1\nfrozen 1\n")
+	var out bytes.Buffer
+	if _ = hostStatus(&out, dir, now); !strings.Contains(out.String(), "sessions: 2 here, 1 of them stopped where they are") {
+		t.Errorf("status with one session stopped:\n%s", out.String())
+	}
+}
+
+// A join that was cut short is finished by the same command, with the key
+// the server holds and no other code.
+func TestAnUnfinishedJoinGoesOnWithoutACode(t *testing.T) {
+	t.Parallel()
+	p := testprimary.Start(t, "127.0.0.1:0").Unkeyed(t)
+	dir := t.TempDir()
+	if _, err := hostlink.Join(t.Context(), dir, p.Addr(), p.Code, "", false); err != nil {
+		t.Fatal(err)
+	}
+	link, err := hostlink.ReadLink(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.HostID = ""
+	writeHostFile(t, dir, "link.json", link)
+	var out bytes.Buffer
+	if err = hostJoin(t.Context(), &out, strings.NewReader(""), dir, p.Addr(), "", true, true, false); err != nil {
+		t.Fatalf("the same join again = %v\n%s", err, out.String())
+	}
+	if link, err = hostlink.ReadLink(dir); err != nil || link.HostID != testprimary.HostID {
+		t.Errorf("link after it = %+v, %v", link, err)
+	}
+	if err = hostJoin(t.Context(), &out, strings.NewReader(testJoinCode(t)), dir, noServer, "", true, true, false); err == nil || !strings.Contains(err.Error(), "was not finished. To finish it") {
+		t.Errorf("a join to another server over it = %v", err)
+	}
+}
+
+// A join never replaces another whose server may still list this machine:
+// not one whose server cannot be asked, and not one made while the code was
+// read.
+func TestAJoinReplacesNoOtherJoin(t *testing.T) {
+	t.Parallel()
+	other := hostlink.Link{Primary: noServer, ServerID: "sid"}
+	p := testprimary.Start(t, "127.0.0.1:0").Unkeyed(t)
+	for _, c := range []struct {
+		name  string
+		stdin func(dir string) io.Reader
+		want  string
+	}{
+		{"its server cannot be asked", func(dir string) io.Reader {
+			writeHostFile(t, dir, "link.json", other)
+			if _, err := sshd.LoadOrCreateHostKey(hostlink.KeyPath(dir)); err != nil {
+				t.Fatal(err)
+			}
+			return strings.NewReader(p.Code)
+		}, "cannot be asked"},
+		{"made meanwhile", func(dir string) io.Reader {
+			return &onRead{r: strings.NewReader(p.Code), do: func() { writeHostFile(t, dir, "link.json", other) }}
+		}, "meanwhile"},
+	} {
+		dir := t.TempDir()
+		err := hostJoin(t.Context(), &bytes.Buffer{}, c.stdin(dir), dir, p.Addr(), "", true, true, false)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: join = %v; want %q", c.name, err, c.want)
+		}
+		if link, readErr := hostlink.ReadLink(dir); readErr != nil || link.Primary != noServer {
+			t.Errorf("%s: link after it = %+v, %v", c.name, link, readErr)
+		}
+		if p.Joined() {
+			t.Fatalf("%s: the other server took this machine", c.name)
+		}
+	}
+}
+
+// A forget that was cut short after the key was deleted is done again, and
+// the machine joins with a new key.
+func TestAForgetThatWasCutShortIsDoneAgain(t *testing.T) {
+	t.Parallel()
+	p := testprimary.Start(t, "127.0.0.1:0").Unkeyed(t)
+	dir := t.TempDir()
+	writeHostFile(t, dir, "link.json", hostlink.Link{Primary: noServer, ServerID: "sid", HostID: "host-1"})
+	if err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(p.Code), dir, p.Addr(), "", true, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := hostlink.ReadLink(dir); err != nil || link.ServerID != p.ServerID || !p.Joined() {
+		t.Errorf("link after it = %+v, %v", link, err)
 	}
 }
 
@@ -151,7 +249,7 @@ func TestAMachineWhoseServerCannotBeAskedIsLeftAsItIs(t *testing.T) {
 	if err := discardSessions(t.Context(), &bytes.Buffer{}, dir, yes); err == nil || !strings.Contains(err.Error(), "nothing was deleted") {
 		t.Errorf("discard-sessions with no server to ask = %v", err)
 	}
-	if err := clearRemovedJoin(t.Context(), &bytes.Buffer{}, dir, true); err == nil || !strings.Contains(err.Error(), "already joined the Cloudfield server at "+noServer) {
+	if _, err := settleEarlierJoin(t.Context(), &bytes.Buffer{}, dir, noServer, true); err == nil || !strings.Contains(err.Error(), "already joined the main server at "+noServer) {
 		t.Errorf("a join over a join whose server cannot be asked = %v", err)
 	}
 	held, err := heldSessions(dir)

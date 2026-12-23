@@ -78,7 +78,7 @@ it('puts the Assistant badge beside a teammate whose assistant sent a message, a
 it('marks a reply an assistant posted under a teammate question', () => {
   useStore.setState({ info: serverInfo, members: { [alice.id]: alice, [bob.id]: bob } })
   const ctx: RowContext = { runID: 'run_1', task: 'task', ownerID: alice.id, hasAgentTerminal: true, openTerminal: () => {}, reveal: () => {} }
-  const asked: SessionRow = { kind: 'request', id: 'q1', at: '2026-08-14T10:00:00Z', answer: 'reply', authorID: bob.id, via: 'ChatGPT', title: 'Bob asked', body: 'which port?', reply: { authorID: alice.id, via: 'the Assistant', body: '8080' } }
+  const asked: SessionRow = { kind: 'request', id: 'q1', at: '2026-08-14T10:00:00Z', answer: 'reply', authorID: bob.id, via: 'ChatGPT', title: 'Bob asked', body: 'which port?', reply: { id: 'r1', authorID: alice.id, via: 'the Assistant', body: '8080' } }
   const { container } = render(<TimelineRow item={{ kind: 'row', key: asked.id, row: asked, open: false }} ctx={ctx} />)
   expect(container.textContent?.replace(/\s+/g, ' ')).toContain("Bob (ChatGPT connector) asked: which port? / Alice's Assistant Assistant replied: 8080")
   expect(screen.getByText('Assistant', { selector: '[data-slot=badge]' })).toBeDefined()

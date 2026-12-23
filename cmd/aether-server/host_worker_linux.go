@@ -516,15 +516,18 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Vsock:    engine.VsockPath,
 	})
 
-	refused := fleetsession.RefusedRetry
+	refused, feed := fleetsession.RefusedRetry, freezer.Feed
 	if parts.Own {
-		refused = ownRefusedRetry
+		refused, feed = ownRefusedRetry, freezer.FeedLifted
 	}
-	return serveWithWorkerFence(ctx, sessions.KeepFence, freezer.Feed, func(serving context.Context) error {
+	return serveWithWorkerFence(ctx, sessions.KeepFence, feed, func(serving context.Context) error {
 		background, stop := context.WithCancel(serving)
 		var running sync.WaitGroup
 		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
 		running.Go(func() { sendInventory(background, dir, sender) })
+		if parts.Own {
+			running.Go(func() { engine.WatchExits(background) })
+		}
 		running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
 		defer func() {
 			stop()

@@ -409,9 +409,9 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     const ctx = viewContext(s)
     const tiles = name === 'run' && params.runId ? tilesAfter(s, (layout, context) => routeTiles(layout, params, context, s.runPanelMemory[params.runId], options?.restore)) : undefined
     const route = { name, params: tiles ? withMain(tiles.tiles, params, ctx) : params }
-    // Opening a panel of the session on screen, or naming its main view again, is no step for Back; a subagent opened there still is.
+    // Opening a panel of the session on screen, naming its main view again or landing on one of its messages is no step for Back; a subagent opened there still is.
     // Written first, the address is current for the store's listener, which pushes nothing.
-    if (tiles && !params.agent && (route.params.main || s.route.params.main) && isRunRoute(s.route, params.runId) && samePlace(s.tiles, tiles.tiles, params.runId, ctx)) {
+    if (tiles && !params.agent && (route.params.main || s.route.params.main || route.params.message) && isRunRoute(s.route, params.runId) && samePlace(s.tiles, tiles.tiles, params.runId, ctx)) {
       window.history.replaceState(window.history.state, '', hrefFor(window.location.href, route))
     }
     set({
