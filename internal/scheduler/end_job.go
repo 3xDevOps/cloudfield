@@ -84,6 +84,7 @@ const (
 	leftSavedNote   = "The session's work is on branch %s. Files git ignores went with the sandbox. Resume starts a new sandbox."
 	leftKeptNote    = "It keeps the session's checkout, which holds work branch %s lacks. Resume starts a new sandbox with that checkout."
 	noBootNote      = "Cloudfield could not boot this session's VM before removing it, so it keeps the session's checkout: %s. Resume starts a new sandbox with that checkout, and Discard deletes it."
+	machineOffNote  = "%s had switched this session's VM off, so its uncommitted files were not committed; they are kept, and Resume brings them back."
 	endEvidenceNote = "The record of this session's final state could not be saved: "
 )
 
@@ -870,9 +871,14 @@ func (s *Scheduler) bootOnce(booter runtime.CaptureRuntime, run domain.RunID, ci
 // the timeline what is kept.
 func (s *Scheduler) noBoot(ctx context.Context, entry *supervised, err error) {
 	text := captureErrorText(err)
+	note := fmt.Sprintf(noBootNote, text)
+	if machine, readErr := s.placedMachine(ctx, entry.runID); errors.Is(err, guest.ErrVMNotRunning) && readErr == nil && machine != "" {
+		note = fmt.Sprintf(machineOffNote, s.machineName(ctx, machine))
+		text = note
+	}
 	slog.Warn("scheduler: the VM of an ending session did not boot; keeping its checkout", "run", entry.runID, "error", err)
 	s.updateEnd(entry, func(i *endIntent) { i.BootError = text })
-	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, fmt.Sprintf(noBootNote, text))
+	s.publishTimeline(ctx, entry.workspaceID, entry.runID, "", events.TimelineNote, note)
 }
 
 const endDockerUnreachable = "the server could not reach Docker (the server log has the full error); the server's operator can check Docker with: sudo systemctl status docker."

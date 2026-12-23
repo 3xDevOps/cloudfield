@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -436,6 +438,41 @@ func TestASavedEnvironmentGoesOnlyWhereACopyIs(t *testing.T) {
 	for _, pin := range []string{"", string(h.ID)} {
 		if machine, err := choose(pin); err != nil || machine != h.ID {
 			t.Fatalf("with a copy, pin %q = %q, %v; want %s", pin, machine, err, h.ID)
+		}
+	}
+}
+
+// The note of a session closed after its machine switched its VM off names
+// the machine as people do. Any other failure keeps its own reason.
+func TestACloseOfAVMItsMachineSwitchedOffSaysWhatIsKept(t *testing.T) {
+	t.Parallel()
+	e, _, h := newMachineEnv(t, domain.HostOn)
+	run, err := e.launchLimited(t, domain.LaunchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := e.subscribe(t)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run.ID]
+	e.sched.mu.Unlock()
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("capture on %s: %w", h.ID, guest.ErrVMNotRunning),
+			"rack had switched this session's VM off, so its uncommitted files were not committed; they are kept, and Resume brings them back."},
+		{errors.New("no space left"), "Cloudfield could not boot this session's VM before removing it, so it keeps the session's checkout: no space left. " +
+			"Resume starts a new sandbox with that checkout, and Discard deletes it."},
+	} {
+		e.sched.noBoot(t.Context(), entry, &captureBootFailure{c.err})
+		for {
+			got := waitTimelineEvent(t, sub, run.ID, events.TimelineNote).Payload.(events.TimelinePayload).Message
+			if got == c.want {
+				break
+			}
+			if strings.Contains(got, "switched") || strings.Contains(got, "could not boot") {
+				t.Fatalf("the note = %q, want %q", got, c.want)
+			}
 		}
 	}
 }
