@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -56,6 +57,12 @@ func (s *Scheduler) revive(ctx context.Context, entry *supervised, cid runtime.I
 	entry.sleeping, entry.sleepDone = true, make(chan struct{})
 	entry.revivedAt, entry.waitStarted = since, false
 	s.mu.Unlock()
+
+	// The death cut a prompt's turn off, which ends the turns the provider
+	// refused in a row: the notice below wakes the session again.
+	if sess := s.acp.session(entry.runID); sess != nil && sess.State().TurnInFlight && !acphost.LastItem(sess.Log(), acphost.KindTurnStart).Autonomous {
+		s.endRefusals(entry)
+	}
 
 	// Before the sleep is on disk: a server that stops in between, or a
 	// notice that is not stored, ends the session, and never leaves it

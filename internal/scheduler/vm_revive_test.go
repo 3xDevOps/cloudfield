@@ -374,3 +374,46 @@ func TestTheWatchOfAnAgentWhoseVMDiedRecordsNoCauseOfItsOwn(t *testing.T) {
 		t.Fatalf("the sleeping session reads %q", report.Reason)
 	}
 }
+
+// A VM that dies between turns leaves its session's refused turns as they
+// were: the death's notice wakes nothing, and a person's wake finds the same
+// conversation still refused. One that dies in a prompt's turn ends them.
+func TestAVMThatDiedKeepsTheRefusedTurnsOfItsConversation(t *testing.T) {
+	t.Parallel()
+	for name, midTurn := range map[string]bool{"between turns": false, "in a turn": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newReviveEnv(t)
+			r.mr.fixture.ProviderRefuses = new(atomic.Bool)
+			run := r.runOf(t, r.launchVM(t, r.mr, "say pong", 1<<30))
+			waitItems(t, r.sched, run, "the task's turn", turnEnded("end_turn", 1))
+			conversation := r.sched.acp.session(run).SessionID()
+			refuseTurns(t, r.testEnv, r.mr.acpRuntime, run)
+			if midTurn {
+				say(t, r.testEnv, r.sched, run, acpmock.PromptWait)
+				r.waitAgentWorking(t, run)
+				r.kill(t, run)
+				waitItems(t, r.sched, run, "the notice's turn", turnEnded("end_turn", 2))
+				if turns, _ := r.sched.ProviderRefused(run); turns != 0 {
+					t.Fatalf("%d refused turns after a turn the VM's death cut off, want 0", turns)
+				}
+				return
+			}
+			r.kill(t, run)
+			r.waitAsleep(t, run)
+			r.wantOneNotice(t, run)
+			if r.sched.Wakeable(run) {
+				t.Fatal("the notice of the death wakes the refused session")
+			}
+			if err := r.sched.WakeRun(t.Context(), run, r.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			waitRefusalReason(t, r.testEnv, r.sched, run, "The model provider refused 3 turns in a row")
+			if turns, _ := r.sched.ProviderRefused(run); turns != 3 || r.sched.acp.session(run).SessionID() != conversation {
+				t.Fatalf("%d refused turns on %s after the wake, want 3 on %s", turns, r.sched.acp.session(run).SessionID(), conversation)
+			}
+			say(t, r.testEnv, r.sched, run, "say pong")
+			waitFor(t, "the count to start over", func() bool { turns, _ := r.sched.ProviderRefused(run); return turns == 0 })
+		})
+	}
+}
