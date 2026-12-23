@@ -425,6 +425,7 @@ type fakeRuns struct {
 	// conversationErrs are the runs whose agent did not restore their
 	// conversation, as Sleep reports them.
 	conversationErrs map[domain.RunID]string
+	foregroundRun    domain.RunID
 	// asleep are the runs Sleep reports asleep, and since when.
 	asleep map[domain.RunID]time.Time
 	// woken are the runs WakeRun was asked to wake.

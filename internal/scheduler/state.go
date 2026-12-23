@@ -517,6 +517,7 @@ type sidecar struct {
 	BridgePath       string     `json:"bridge_path,omitempty"`
 	CoordDir         string     `json:"coord_dir,omitempty"`
 	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
+	AdapterHarness   string     `json:"adapter_harness,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports. AgentCost copies that session's charged
 	// cost from the session's row (store.RunAgentCost) for an older server
@@ -703,6 +704,7 @@ func (e *supervised) sidecar() sidecar {
 		BridgePath:          e.bridgePath,
 		CoordDir:            e.coordDir,
 		GitAuthorEmail:      e.gitAuthorEmail,
+		AdapterHarness:      e.adapterHarness,
 		AgentSessionID:      e.agentSessionID,
 		SideBoundary:        e.sideBoundary,
 		ConversationError:   e.conversationErr,

@@ -32,6 +32,10 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if err != nil {
 		return nil, err
 	}
+	return d.commandFor(run, profile, argv)
+}
+
+func (d *acpDriver) commandFor(run *domain.Run, profile harness.Profile, argv map[domain.LaunchMode][]string) (*agentCommand, error) {
 	adapter := argv[domain.LaunchACP]
 	if len(adapter) == 0 {
 		return nil, fmt.Errorf("agent %q has no ACP command", run.Harness)
@@ -46,7 +50,7 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
 		var readErr error
 		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.HomeMember(), cli); readErr != nil {
-			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", id, "error", readErr)
+			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", run.ID, "error", readErr)
 		}
 	}
 	managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime)

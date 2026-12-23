@@ -85,6 +85,8 @@ type Config struct {
 	// An agent that declared neither session/resume nor session/load at
 	// initialize restores none: it is not asked, and a new session starts.
 	SessionID string
+	// AgentChange starts a new epoch even if the previous agent took no turns.
+	AgentChange *AgentChange
 	// ReplaceLost starts a new session where Start would fail with a
 	// RestoreError.
 	ReplaceLost bool
@@ -663,8 +665,11 @@ func (s *Session) openConversation(ctx context.Context) error {
 	}
 	// A session that follows another's turns opens a new epoch: what the
 	// log records before it is not the new conversation's.
-	if restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
-		s.emitLocked(Item{Kind: KindReset})
+	if s.cfg.AgentChange != nil || restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
+		s.emitLocked(Item{Kind: KindReset, AgentChange: s.cfg.AgentChange})
+		if s.cfg.AgentChange != nil && s.unrecorded != nil {
+			return fmt.Errorf("record the agent change: %w", s.unrecorded)
+		}
 	}
 	if restoreErr != nil {
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{

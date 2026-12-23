@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -15,6 +16,7 @@ import (
 
 func init() {
 	registerGuarded(protocol.MethodRunModeSwitch, permissions.Steer, runTarget, (*Server).runModeSwitch)
+	registerGuarded(protocol.MethodRunHarnessSwitch, permissions.Steer, runTarget, (*Server).runHarnessSwitch)
 }
 
 func (s *Server) runModeSwitch(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -33,6 +35,36 @@ func (s *Server) runModeSwitch(ctx context.Context, member domain.MemberID, raw 
 	err := s.cfg.Runs.SwitchMode(ctx, run, member, mode, func(begin func() error) error {
 		return s.admitControl(ctx, member, run, p.ACPLease, begin)
 	})
+	return s.switchResult(ctx, member, run, err)
+}
+
+func (s *Server) runHarnessSwitch(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if fromAssistant(ctx) {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "switch agents from the session menu"}
+	}
+	p, perr := decodeParams[protocol.RunHarnessSwitchParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	target := strings.TrimSpace(p.Harness)
+	if target == "" {
+		return nil, invalidParams("harness is required")
+	}
+	id := domain.RunID(p.RunID)
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if run.MemberID != member {
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "only the session owner can switch agents"}
+	}
+	err = s.cfg.Runs.SwitchHarness(ctx, id, member, target, p.CarryContext, func(begin func() error) error {
+		return s.admitControl(ctx, member, id, p.ACPLease, begin)
+	})
+	return s.switchResult(ctx, member, id, err)
+}
+
+func (s *Server) switchResult(ctx context.Context, member domain.MemberID, run domain.RunID, err error) (any, *protocol.Error) {
 	if err != nil {
 		return nil, modeSwitchError(err)
 	}

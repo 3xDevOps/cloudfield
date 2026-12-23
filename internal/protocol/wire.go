@@ -1264,9 +1264,11 @@ type AttachRequest struct {
 	Screen bool `json:"screen,omitempty"`
 	// Interactive enables NDJSON input/control frames on a framed attach.
 	Interactive bool `json:"interactive,omitempty"`
-	Cols        uint `json:"cols,omitempty"`
-	Rows        uint `json:"rows,omitempty"`
-	Framed      bool `json:"framed,omitempty"`
+	// WatchForeground opts an interactive viewer into foreground frames.
+	WatchForeground bool `json:"watch_foreground,omitempty"`
+	Cols            uint `json:"cols,omitempty"`
+	Rows            uint `json:"rows,omitempty"`
+	Framed          bool `json:"framed,omitempty"`
 	// Shell requires write.
 	Shell       string `json:"shell,omitempty"`
 	Incarnation string `json:"incarnation,omitempty"`

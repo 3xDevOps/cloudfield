@@ -13,8 +13,9 @@ import { agentMailVia } from '@/store/collaboration'
 import { diffSnapshot } from '@/store/diff'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { subscribeSession } from '@/store/session-stream'
+import { applyEvent } from '@/store/sync'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
-import { alice, bob, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { pickOption } from '@/test/select'
 import { StubSocket } from '@/test/stub-socket'
 
@@ -1212,6 +1213,33 @@ describe('the Enhanced session view', () => {
     expect(screen.queryByRole('button', { name: 'Compact' })).toBeNull()
   })
 
+  it('refreshes the model picker on another client’s Enhanced-to-Enhanced switch and retains the chat', async () => {
+    open()
+    const message = say(1, 'user', 'Keep these changes')
+    const reply = say(1, 'assistant', 'Changes saved')
+    const old = acpSocket().open({ state: state({ config_options: [
+      { id: 'old', name: 'Model', category: 'model', type: 'select', currentValue: 'a', options: [{ value: 'a', name: 'Old model' }] },
+    ] }) }, [message, reply])
+    await screen.findByRole('button', { name: 'Model: Old model' })
+    const nextRun = run({ mode: 'acp', acp: true, harness: 'codex' })
+    await act(() => applyEvent(useStore, {
+      id: 'evt_switch', seq: 1, time: '2026-08-14T11:00:00Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: alice.id,
+      type: 'run.mode', payload: { previous: 'acp', mode: 'acp' },
+    }, fakeApi({ runGet: async () => nextRun })))
+    await waitFor(() => expect(acpSocket().socket).not.toBe(old.socket))
+    expect(screen.queryByRole('button', { name: 'Model: Old model' })).toBeNull()
+    const switched = item('reset', 1, { epoch: 1, agent_change: { previous: 'claude', harness: 'codex', carry_context: false } })
+    const next = acpSocket().open({ epoch: 1, state: state({ config_options: [
+      { id: 'model', name: 'Model', type: 'select', currentValue: 'b', options: [{ group: 'g', name: 'Models', options: [{ value: 'b', name: 'New model' }] }] },
+    ] }) }, [switched])
+    expect(next.header().after_seq).toBe(reply.seq)
+    await screen.findByRole('button', { name: 'Model: New model' })
+    expect(screen.getByText('Keep these changes')).toBeDefined()
+    const chat = within(screen.getByRole('log', { name: 'Chat' }))
+    expect(chat.getByText('Changes saved')).toBeDefined()
+    expect(chat.getByText('claude')).toBeDefined()
+    expect(chat.getByText('Switched from claude to codex')).toBeDefined()
+  })
   it('sets the effort from the model picker, which stays open beside the Send arrow', async () => {
     const answer = Promise.withResolvers<unknown>()
     vi.mocked(api.runACPSetOption).mockImplementationOnce(() => answer.promise)

@@ -173,8 +173,9 @@ const failedTitle: Record<AgentStart, string> = {
  * shows where Cloudfield can bring the recorded conversation back, and also stands in for the un-pause while paused, where
  * the server refuses a new conversation until the session resumes.
  */
-export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: RunRecord; maySteer: boolean; paused: boolean; opensUp: boolean; onWake: () => void }) {
+export function AgentCallout({ run, maySteer, paused, opensUp, terminal, onWake }: { run: RunRecord; maySteer: boolean; paused: boolean; opensUp: boolean; terminal: boolean; onWake: () => void }) {
   const now = useClock()
+  const occupied = useStore((s) => terminal && s.terminals[run.id]?.connection === 'live' && s.terminals[run.id]?.foregroundProgram)
   const { action, error, failed } = useStarts((starts) => starts[run.id]) ?? {}
   const [confirm, setConfirm] = useState(false)
   if (action) {
@@ -187,6 +188,8 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
       </Callout>
     )
   }
+  // Keep explicit starts and refusals visible. Chat still explains why messages wait.
+  if (occupied && !paused && !run.asleep_since && !failed && !confirm) return null
   const why = run.conversation_error ?? ''
   const since = run.asleep_since
   const resumable = run.conversation_resumable === true

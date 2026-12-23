@@ -36,6 +36,7 @@ import { modeLabel } from '@/routes/run/agent-name'
 import { AutoAllowBadge } from '@/routes/run/auto-allow-status'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { RunLineage, useChildRunsItems } from '@/routes/run/child-runs'
+import { useHarnessSwitch } from '@/routes/run/harness-switch'
 import { useModeSwitch } from '@/routes/run/mode-switch'
 import { useSubscriptionSwitch } from '@/routes/run/subscription-switch'
 import { PresenceControls, PresenceErrors, usePresenceSummary, useSharedPresence, useTakeoverParty } from '@/routes/run/multiplayer-controls'
@@ -530,6 +531,7 @@ export function RunHeader({
       <ParkedCheckouts run={run} controls={controls} className="border-b border-seam px-4 py-1" />
     </>
   )
+  const harnessSwitch = useHarnessSwitch(run, agent, agentName)
   const modeSwitch = useModeSwitch(run, agent, agentEntry)
   const subscriptionSwitch = useSubscriptionSwitch(run, agent)
   const editor = useOpenInEditor(run)
@@ -580,6 +582,7 @@ export function RunHeader({
   const dialogs = (
     <>
       {controls && <HeaderNewConversation run={run} />}
+      {harnessSwitch.dialog}
       {modeSwitch.dialog}
       {subscriptionSwitch.dialog}
       {pullRequest.panel}
@@ -603,6 +606,7 @@ export function RunHeader({
           onDetails={onDetails}
           onWorkflow={onWorkflow}
           sideQuestions={sideItem}
+          harnessSwitch={harnessSwitch.item}
           extra={extra}
           badges={<AccessBadges run={run} />}
           pullRequest={pullRequest.status}
@@ -681,6 +685,7 @@ export function RunHeader({
             <RunActions
               run={run}
               compact
+              leading={harnessSwitch.item}
               extra={[
                 ...(narrow ? [{ id: 'workflow', label: 'Session tree', Icon: Network, onSelect: onWorkflow }] : []),
                 ...(narrow || pullRequestFolded ? pullRequest.more : []),

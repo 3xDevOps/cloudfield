@@ -1351,6 +1351,32 @@ parks with `enhanced session failed: <error>`. With no account to move to, the s
 parks with a `Usage limit reached on <A>'s account; ...` reason that says why
 ([Usage limit mid-session](failure-handling.md#usage-limit-mid-session)).
 
+## Switch to a different agent
+
+In your running Enhanced session, choose **More → Switch agent…**. Select
+another agent set up for Enhanced mode. If someone holds control, switch
+from that tab or take control first.
+
+Leave **Carry over context** off for a fresh conversation. Turn it on to
+send the new agent a brief with its first prompt: the original task, last
+report, up to 10 recent messages people sent, branch and last published
+commit. Each text is limited to 2,000 characters. The brief marks these as
+background, not requests. It includes no system prompts, tool history,
+attachments or transcript of the old agent's replies. The new agent gets
+its own instructions and the usual workspace context either way.
+
+Choose **Switch agent**. This stops the current turn. The session keeps
+its sandbox, branch, uncommitted edits, shell tabs and Chat history. The
+new agent starts with its default model and effort. Send it your next
+request. Switching back starts another conversation, not the old one.
+If the new agent fails to open, Cloudfield shows the error and tries to
+reopen the previous conversation. An interrupted turn does not restart.
+
+Only the owner can switch, in a session using their own home and default
+login. A switch cannot change login mounts. For a named or shared login,
+a scoped or confined sandbox, or a subsession, start a new session instead.
+In Standard mode you can [run another CLI in the terminal](terminal.md#when-the-agent-exits).
+
 ## Switching a running agent
 
 A running Standard or Enhanced session can move to the other mode in the same

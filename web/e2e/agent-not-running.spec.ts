@@ -120,6 +120,16 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
   await expect(terminal).toContainText('shell-ready')
   await expect(terminal).not.toContainText(message)
 
+  // Any foreground program takes the screen, not the managed conversation.
+  await page.keyboard.type('cat\n')
+  await expect(callout(page, 'Terminal')).toHaveCount(0, { timeout: 10_000 })
+  await page.keyboard.type('manual-program\n')
+  await expect(terminal).toContainText('manual-program')
+  await expect(terminal).not.toContainText(message)
+  expect((await sent())?.agent_delivery).toBe('queued')
+  await page.keyboard.press('Control+d')
+  await expectWaysBack(page, 'Terminal')
+
   const phone = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   try {
     const small = await phone.newPage()

@@ -28,6 +28,12 @@ func (f *fakeRuns) SwitchMode(_ context.Context, run domain.RunID, actor domain.
 	return admit(func() error { return f.record(fmt.Sprintf("mode.begin:%s:%s", run, mode)) })
 }
 
+func (f *fakeRuns) SwitchHarness(_ context.Context, run domain.RunID, actor domain.MemberID, target string, carry bool, admit func(func() error) error) error {
+	return admit(func() error {
+		return f.record(fmt.Sprintf("harness.begin:%s:%s:%s:%t", run, actor, target, carry))
+	})
+}
+
 func (f *fakeRuns) Switching(domain.RunID) domain.LaunchMode { return "" }
 
 func (f *fakeRuns) count(call string) int {
@@ -78,6 +84,71 @@ func TestRunModeSwitchNeedsSteerAndAHeldLease(t *testing.T) {
 	}
 	if got := e.runs.count(begun); got != 2 {
 		t.Fatalf("begun %d times, want 2", got)
+	}
+}
+
+func TestRunHarnessSwitchNeedsOwnerInPersonAndCurrentLease(t *testing.T) {
+	e, run := newACPEnv(t)
+	const method = protocol.MethodRunHarnessSwitch
+	p := protocol.RunHarnessSwitchParams{RunID: string(run.ID), Harness: "claude"}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, admin := addMember(t, e, "Alex", domain.RoleAdmin, false)
+	for who, caller := range map[string]*Local{
+		"another admin": e.srv.Local(admin.ID),
+		"assistant":     e.srv.AssistantLocal(e.member.ID),
+	} {
+		if _, perr := caller.Call(t.Context(), method, raw); perr == nil || perr.Code != protocol.CodeDenied {
+			t.Fatalf("switch by %s: %v", who, perr)
+		}
+	}
+	owner := e.srv.Local(e.member.ID)
+	result, perr := owner.Call(t.Context(), method, raw)
+	var res protocol.RunResult
+	if perr != nil || json.Unmarshal(result, &res) != nil || res.Run.ID != p.RunID {
+		t.Fatalf("switch without a controller: %s, %v", result, perr)
+	}
+	begun := fmt.Sprintf("harness.begin:%s:%s:claude:", run.ID, e.member.ID)
+	if got := e.runs.count(begun + "false"); got != 1 {
+		t.Fatalf("switches without sending prior context = %d, want 1", got)
+	}
+	writer, ack, err := owner.ACP(t.Context(), protocol.ACPStreamRequest{RunID: p.RunID, Write: true, ControlSessionID: "tab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Close() }()
+	p.CarryContext = true
+	for _, lease := range []protocol.ACPLease{{}, {ControlSessionID: "tab", ControlGeneration: ack.ControlGeneration + 1}} {
+		p.ACPLease = lease
+		if _, perr := callJSON(t, e, e.member.ID, method, p); perr == nil || perr.Code != protocol.CodeConflict {
+			t.Fatalf("switch with missing or stale lease %+v: %v", lease, perr)
+		}
+	}
+	p.ACPLease = protocol.ACPLease{ControlSessionID: "tab", ControlGeneration: ack.ControlGeneration}
+	if _, perr := callJSON(t, e, e.member.ID, method, p); perr != nil {
+		t.Fatalf("switch by lease holder: %v", perr)
+	}
+	if got := e.runs.count(begun + "true"); got != 1 {
+		t.Fatalf("switches carrying prior context = %d, want only the lease holder's", got)
+	}
+	refusal := fmt.Errorf("cannot start claude: %w", scheduler.ErrAdapterNotInstalled)
+	e.runs.setErr(refusal)
+	if _, perr := callJSON(t, e, e.member.ID, method, p); perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != refusal.Error() {
+		t.Fatalf("switch lost the adapter refusal: %v", perr)
+	}
+}
+
+func TestScopedSessionsDoNotOfferHarnessSwitch(t *testing.T) {
+	e := newTestEnv(t, func(cfg *Config) { cfg.ScopedSessions = true })
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodServerInfo, struct{}{})
+	var info protocol.ServerInfoResult
+	if perr != nil || json.Unmarshal(raw, &info) != nil {
+		t.Fatalf("server.info: %s, %v", raw, perr)
+	}
+	if slices.Contains(info.Features, protocol.FeatureHarnessSwitch) {
+		t.Fatal("scoped sessions advertised switching agents")
 	}
 }
 

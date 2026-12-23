@@ -115,6 +115,7 @@ func TestConnectorScopesGateEachMethod(t *testing.T) {
 		{"read scope cannot delete a watch", connector(read), protocol.MethodWatchDelete, json.RawMessage(`{}`), "watch.delete needs the write scope"},
 		{"no scope sets notification preferences", connector(all), protocol.MethodNotifyPrefsSet, json.RawMessage(`{}`), "notify.prefs.set: ChatGPT connector con-test cannot call this method"},
 		{"write scope cannot switch mode", connector(write), protocol.MethodRunModeSwitch, run, "run.mode.switch needs the control scope"},
+		{"no scope switches agents", connector(all), protocol.MethodRunHarnessSwitch, run, "run.harness.switch: ChatGPT connector con-test cannot call this method"},
 		{"write scope cannot hand off", connector(write), protocol.MethodRunHandoff, run, "run.handoff needs the control scope"},
 		{"unlisted method", connector(all), protocol.MethodMemberRole, json.RawMessage(`{}`),
 			"member.role: ChatGPT connector con-test cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI"},

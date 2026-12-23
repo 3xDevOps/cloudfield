@@ -10,6 +10,7 @@ import type { ControlMetadata } from '@/routes/terminal/attach'
 import type { TakeoverSnapshot } from '@/routes/terminal/session'
 import type { RootStore } from '@/store'
 import { toolTenses, type AgentPayload } from '@/store/activity'
+import { assistantSessionID } from '@/store/assistant'
 import { agentMailVia, isProvisional } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import {
@@ -50,6 +51,8 @@ export interface AcpSession {
   historyGeneration: number
   turns: Turn[]
   agents: AgentIndex
+  /** The agent whose live state we hold, independent of the shared transcript. */
+  harness?: string
   state: SessionState | null
   /** The ack's seq: its state already covers items up to it, so a replay of them must not roll it back. */
   stateSeq: number
@@ -245,11 +248,12 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   acpAck: (runID, ack) =>
     set((s) => {
       const held = s.acpSessions[runID] ?? emptySession
-      const restart = ack.epoch !== held.epoch || ack.oldest_seq !== undefined
+      // A run's sequence spans agent conversations. Only the Assistant reuses its key for a different log.
+      const restart = ack.oldest_seq !== undefined || (runID === assistantSessionID && ack.epoch !== held.epoch)
       const base = restart
         ? { turns: [], agents: noAgents, seq: 0, oldestSeq: 0, more: (ack.oldest_seq ?? 0) > 1, historyGeneration: held.historyGeneration + 1, olderLoading: false, olderError: undefined }
         : {}
-      return patchStarting(s, runID, { ...base, truncatedBefore: ack.truncated_before ?? (ack.epoch === held.epoch && held.truncatedBefore), epoch: ack.epoch, live: ack.live, starting: !ack.live && (ack.starting ?? false), state: ack.state ?? null, stateSeq: ack.seq, pending: ack.state?.pending ?? [] })
+      return patchStarting(s, runID, { ...base, truncatedBefore: ack.truncated_before ?? (!restart && held.truncatedBefore), epoch: ack.epoch, live: ack.live, starting: !ack.live && (ack.starting ?? false), state: ack.state ?? null, stateSeq: ack.seq, pending: ack.state?.pending ?? [] })
     }),
   acpFrames: (runID, frames) =>
     set((s) => {
@@ -317,7 +321,16 @@ export const createSessionsSlice: SliceCreator<SessionsSlice> = (set, get) => ({
   acpTakeover: (runID, takeover, error) => set((s) => patchSession(s, runID, { takeover, takeoverError: error })),
   touchAcpSession: (runID, open) =>
     set((s) => {
-      const sessions = { ...s.acpSessions, [runID]: { ...(s.acpSessions[runID] ?? emptySession), touched: ++touches } }
+      const held = s.acpSessions[runID] ?? emptySession
+      const harness = s.runs[runID]?.harness
+      const session = { ...held, harness, touched: ++touches }
+      if (held.harness && held.harness !== harness) {
+        session.state = null
+        session.pending = []
+        session.live = false
+        session.starting = false
+      }
+      const sessions = { ...s.acpSessions, [runID]: session }
       const idle = Object.entries(sessions)
         .filter(([id]) => id !== runID && !open(id))
         .sort(([, a], [, b]) => b.touched - a.touched)

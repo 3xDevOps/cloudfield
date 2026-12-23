@@ -30,7 +30,7 @@ var (
 	ErrAdapterNotInstalled = fmt.Errorf("%w: the agent's ACP server is not installed; install it with Enhanced selected on the Agents page", ErrInvalidTransition)
 )
 
-var ErrSwitching = errors.New("scheduler: the session is switching between Standard and Enhanced")
+var ErrSwitching = errors.New("scheduler: the session is switching agents or modes")
 
 // tuiSettle is how long a resumed terminal must keep running for a switch to
 // Standard to count: a CLI that cannot resume the session exits at once.
@@ -122,6 +122,9 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 		defer s.mu.Unlock()
 		if refusal := s.switchableLocked(entry, mode); refusal != nil {
 			return refusal
+		}
+		if entry.harness != r.Harness {
+			return fmt.Errorf("%w: the session changed agents; switch modes again", ErrInvalidTransition)
 		}
 		session = entry.agentSessionID
 		if session == "" {

@@ -930,9 +930,13 @@ type supervised struct {
 	idleWake bool
 	// harness is the run's agent, which names how its idle wake arrives.
 	harness string
-	// switching is the mode a mode switch is moving the run to, empty when
-	// none is in flight. The switch holds lifecycleMu throughout.
+	// adapterHarness names the adapter started by a harness switch. The
+	// sandbox's original environment stays in place across switches.
+	adapterHarness string
+	// switching is the destination mode, also ACP during an agent switch.
+	// The switch holds lifecycleMu throughout.
 	switching    domain.LaunchMode
+	switchTarget string
 	switchIntent *switchIntent
 	// coAuthorMu serializes the co-author list's read-modify-write so
 	// concurrent steers cannot leave the shorter list on disk.

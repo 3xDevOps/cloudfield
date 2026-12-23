@@ -842,6 +842,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		HostKeyPath:     HostKeyPath(cfg.DataDir),
 		Store:           s.db,
 		SessionVMs:      cfg.SessionRuntime == SessionRuntimeVM,
+		ScopedSessions:  cfg.ScopedSessions,
 		RunLimits:       scheduler.ResolveRunLimits(domain.RunLimits{CPUs: cfg.RunCPULimit, MemoryBytes: cfg.RunMemoryBytes, Pids: cfg.RunPidsLimit}),
 		Bus:             s.bus,
 		Git:             lazyGit{s.git},

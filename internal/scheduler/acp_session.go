@@ -345,13 +345,16 @@ func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID
 // across a server restart lacks until its resume.
 func (s *Scheduler) optionsAnswered(run domain.RunID) error {
 	s.mu.Lock()
-	var paused bool
+	var paused, switching bool
 	var cid runtime.ID
 	if entry := s.runs[run]; entry != nil {
 		paused, cid = entry.paused, entry.containerID
+		switching = entry.switching != ""
 	}
 	s.mu.Unlock()
 	switch {
+	case switching:
+		return ErrSwitching
 	case paused:
 		return fmt.Errorf("%w: the session is paused: run cloudfield resume %s first", ErrInvalidTransition, run)
 	case s.vmFrozen(cid):

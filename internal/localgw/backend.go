@@ -273,7 +273,7 @@ const transferTimeout = 15 * time.Minute
 
 func callBound(method string) time.Duration {
 	switch method {
-	case protocol.MethodRunSubscriptionSwitch:
+	case protocol.MethodRunSubscriptionSwitch, protocol.MethodRunHarnessSwitch:
 		return protocol.RunSubscriptionSwitchTimeout + callTimeout
 	case protocol.MethodAgentInstall:
 		return protocol.AgentInstallTimeout + callTimeout
@@ -541,6 +541,7 @@ var noReplay = map[string]bool{
 	protocol.MethodRunRestoreBranch:      true,
 	protocol.MethodRunRoomTakeBack:       true,
 	protocol.MethodRunHandoff:            true,
+	protocol.MethodRunHarnessSwitch:      true,
 	protocol.MethodRunSubscriptionSwitch: true,
 	protocol.MethodRunModeSwitch:         true,
 	protocol.MethodRunInputAnswer:        true,

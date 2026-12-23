@@ -170,10 +170,10 @@ func (d *acpDriver) startKept(ctx context.Context, entry *supervised, managed ru
 
 // startDirect starts command as a managed exec whose stdio is this server
 // process's.
-func (d *acpDriver) startDirect(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command []string, stderr *tailBuffer) (runtime.ManagedExec, error) {
+func (d *acpDriver) startDirect(ctx context.Context, entry *supervised, managed runtime.ManagedExecRuntime, cid runtime.ID, name string, command, env []string, stderr *tailBuffer) (runtime.ManagedExec, error) {
 	exec, err := managed.StartExecPipe(ctx, cid, runtime.ExecSpec{
 		Argv: command, WorkingDir: d.s.cfg.WorktreeMount, CreationKey: "acp-" + rand.Text(),
-		Env: slices.Clone(enhancedExecEnv),
+		Env: append(slices.Clone(enhancedExecEnv), env...),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", name, err)

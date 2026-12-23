@@ -1334,6 +1334,16 @@ func parkedOnStop(r *domain.Run) bool {
 }
 
 func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
+	if sc.AdapterHarness != "" {
+		// The keeper is recorded before session/new. Only a committed
+		// switch may adopt it, even if the server died before saving its ID.
+		if sc.AdapterHarness != r.Harness {
+			sc.AgentKeeper = nil
+			sc.AdapterHarness = r.Harness
+		} else if r.HarnessSessionID != "" && sc.AgentSessionID != r.HarnessSessionID {
+			sc.AgentSessionID, sc.OwnConversation = r.HarnessSessionID, r.HarnessSessionID
+		}
+	}
 	started := time.Now().UTC()
 	if r.StartedAt != nil {
 		started = *r.StartedAt
@@ -1552,6 +1562,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		bridgePath:         sc.BridgePath,
 		coordDir:           sc.CoordDir,
 		gitAuthorEmail:     sc.GitAuthorEmail,
+		adapterHarness:     sc.AdapterHarness,
 		agentSessionID:     sc.AgentSessionID,
 		sideBoundary:       sc.SideBoundary,
 		conversationErr:    sc.ConversationError,
