@@ -311,6 +311,26 @@ func (s *gitService) RemovePath(ctx context.Context, req *guestpb.RemovePathRequ
 	return &guestpb.PathReply{}, nil
 }
 
+// RestoreTree syncs the checkout's filesystem before it answers a write, as
+// ApplyTree does.
+func (s *gitService) RestoreTree(ctx context.Context, req *guestpb.RestoreTreeRequest) (*guestpb.RestoreTreeReply, error) {
+	key := req.GetKey()
+	if _, err := s.workspace(key); err != nil {
+		return nil, err
+	}
+	err := s.engine.RestoreFiles(ctx, domain.RunID(key), req.GetFrom(), req.GetTo(), req.GetCheck())
+	if refused := (*gitengine.RestoreRefused)(nil); errors.As(err, &refused) {
+		return nil, guest.GitStatus(&guest.GitError{Reason: guest.ReasonRestoreRefused, Message: refused.Reason})
+	}
+	if err == nil && !req.GetCheck() {
+		err = s.syncFS(s.target(key))
+	}
+	if err != nil {
+		return nil, gitStatus(err)
+	}
+	return &guestpb.RestoreTreeReply{}, nil
+}
+
 func (s *gitService) Find(ctx context.Context, req *guestpb.FindRequest) (*guestpb.FindReply, error) {
 	ws, err := s.workspace(req.GetKey())
 	if err != nil {

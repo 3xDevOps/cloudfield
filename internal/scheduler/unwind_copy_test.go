@@ -167,7 +167,7 @@ func TestUnwindCopiesWithTheAgentsCLI(t *testing.T) {
 				tc.serve(store, in, out, stderr)
 			}
 			side.mu.Unlock()
-			if err = e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("again")), false, admitNow); err != nil {
+			if err = e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("again")), false, false, admitNow); err != nil {
 				t.Fatal(err)
 			}
 			if got := e.sched.acp.session(run).SessionID(); got != copiedConversation {
@@ -196,7 +196,7 @@ func TestUnwindCopiesWithTheAgentsCLI(t *testing.T) {
 			if spec.WorkingDir != "/workspace" || !exec.exited() {
 				t.Fatalf("the copier ran in %q and exited %v", spec.WorkingDir, exec.exited())
 			}
-			if err = e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err != nil {
+			if err = e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
 				t.Fatal(err)
 			}
 			if got := e.sched.acp.session(run).SessionID(); got != original {
@@ -233,7 +233,7 @@ func TestUnwindCopyOutcomes(t *testing.T) {
 			}
 			side.mu.Unlock()
 			agent := lastExec(side.acpRuntime)
-			err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted(tc.at)), false, admitNow)
+			err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted(tc.at)), false, false, admitNow)
 			if tc.err == "" {
 				if err != nil || !agent.exited() {
 					t.Fatalf("unwind to the first message = %v, old agent exited %v", err, agent.exited())
@@ -265,7 +265,7 @@ func TestUnwindCopyBoundsWhatItReads(t *testing.T) {
 		}
 	}
 	side.mu.Unlock()
-	err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, admitNow)
+	err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, false, admitNow)
 	if err == nil || !strings.Contains(err.Error(), "sent more than 128 MiB") {
 		t.Fatalf("unwind = %v, want the limit", err)
 	}

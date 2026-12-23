@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
 
 // ErrNotUnwindable is an unwind of a session whose agent cannot go back in
@@ -26,10 +27,12 @@ func (s *Scheduler) owedUnwind(run domain.RunID) (u *acphost.Unwind) {
 // Unwind takes run's Enhanced conversation back to before the message of item
 // seq, or with undo takes back the unwind of item seq. The agent's process
 // stops, with everything it runs, and starts again on a copy of the
-// conversation that ends there; the original stays for the undo. admit is
+// conversation that ends there; the original stays for the undo. With files
+// the checkout's files go back to what they were at the message too, and an
+// undo always takes that back. admit is
 // SwitchMode's. A conversation that cannot be copied leaves the agent
 // running, and one that does not open puts the previous one back.
-func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.MemberID, seq int64, undo bool, admit func(begin func() error) error) error {
+func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.MemberID, seq int64, undo, files bool, admit func(begin func() error) error) error {
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return err
@@ -56,6 +59,9 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		return err
 	}
 	defer entry.lifecycleMu.Unlock()
+	if files && len(r.Extras) > 0 {
+		return &gitengine.RestoreRefused{Reason: "the session has more than one repository"}
+	}
 	err = admit(func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -100,6 +106,10 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 	// back takes next back, should its conversation not open.
 	back := acphost.Unwind{Undo: true, Conversation: next.Previous}
 	charged := new(float64)
+	moved := &filesBack{}
+	if files && !undo {
+		moved = &filesBack{s: s, run: run}
+	}
 	if undo {
 		undone, undoErr := acphost.UndoPoint(sess.Log(), seq)
 		if undoErr != nil {
@@ -113,10 +123,19 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		if back.Conversation != "" {
 			back.Conversation = next.Previous
 		}
+		if undone.Files != nil {
+			moved = &filesBack{s: s, run: run, from: undone.Files.After, tree: undone.Files.Before}
+			if err = moved.check(ctx); err != nil {
+				return err
+			}
+		}
 	} else if len(profile.CopyArgs) > 0 {
 		at, findErr := acphost.FindSent(sess.Log(), seq)
 		if findErr != nil {
 			return findErr
+		}
+		if err = moved.to(ctx, sess.Log(), at.From); err != nil {
+			return err
 		}
 		copying, cancel := context.WithTimeout(ctx, acpConnectTimeout)
 		made, copyErr := s.copyConversation(copying, r, profile, sess.SessionID(), at)
@@ -133,12 +152,18 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 			return pointsErr
 		}
 		at := points[0]
+		if err = moved.to(ctx, sess.Log(), at.From); err != nil {
+			return err
+		}
 		if at.MessageID != "" {
 			copying, cancel := context.WithTimeout(ctx, acpConnectTimeout)
 			next.Conversation, at, err = sess.Fork(copying, points)
 			cancel()
 			if err != nil {
 				return fmt.Errorf("copy the conversation: %w", err)
+			}
+			if err = moved.to(ctx, sess.Log(), at.From); err != nil {
+				return err
 			}
 		}
 		next.From, next.Messages = at.From, at.Messages
@@ -152,13 +177,25 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 	if err = s.acp.stopAdapter(ctx, run); err != nil {
 		return errors.Join(err, s.openUnwound(ctx, entry))
 	}
+	if moved.s != nil && !undo {
+		// What the agent ran may have written until it stopped.
+		if moved.from, err = s.cfg.Git.CheckoutTree(ctx, run); err != nil {
+			return errors.Join(fmt.Errorf("record the files: %w", err), s.openUnwound(ctx, entry))
+		}
+		next.Files = &acphost.Files{Before: moved.from, After: moved.tree}
+	}
 	logPath := s.cfg.PTY.ItemLogPath(run)
 	if err = acphost.AppendUnwind(logPath, s.cfg.DurableHistory, next); err != nil {
 		return errors.Join(err, s.openUnwound(ctx, entry))
 	}
 	s.recordUnwound(ctx, entry, next.Conversation)
 	s.setAgentCost(ctx, run, charged)
-	if err = s.openUnwound(ctx, entry); err != nil {
+	if err = moved.restore(ctx); err == nil {
+		if err = s.openUnwound(ctx, entry); err != nil {
+			err = errors.Join(err, moved.undo(ctx))
+		}
+	}
+	if err != nil {
 		if back.Undo {
 			back.From = s.lastUnwind(run)
 		}
@@ -166,7 +203,7 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 			return errors.Join(err, backErr)
 		}
 		s.recordUnwound(ctx, entry, back.Conversation)
-		s.publishAgentNote(ctx, r.WorkspaceID, run, actor, "stopped the agent to unwind the conversation, which did not open: "+err.Error())
+		s.publishAgentNote(ctx, r.WorkspaceID, run, actor, "stopped the agent to unwind the conversation, which failed: "+err.Error())
 		s.setAgentCost(ctx, run, next.PreviousCost)
 		return errors.Join(err, s.openUnwound(ctx, entry))
 	}
@@ -179,6 +216,9 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		note = "undid the unwind of the conversation"
 	case next.Messages == 1:
 		note = "unwound the conversation by 1 message"
+	}
+	if moved.s != nil {
+		note += " and restored the files"
 	}
 	s.publishAgentNote(ctx, r.WorkspaceID, run, actor, note)
 	return nil

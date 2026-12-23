@@ -168,6 +168,11 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// Files, when set, records the checkout's files as a turn starts and
+	// returns their git tree, empty for none. The agent is already at work:
+	// ctx ends with its first tool call, which can change them, or the next
+	// turn.
+	Files func(ctx context.Context) string
 	// Take, when set, records that the prompt sent with WithTag(tag) is
 	// handed to the agent, right before each write of it to the agent; its
 	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the
@@ -329,8 +334,10 @@ type Session struct {
 	proj       *projector
 	turn       int64
 	turnActive bool
-	starting   *turnAck
-	queue      []queuedPrompt
+	// stopFiles ends the latest Config.Files.
+	stopFiles context.CancelFunc
+	starting  *turnAck
+	queue     []queuedPrompt
 	// steeringWaiting says steerWaitingLocked's goroutine runs: a later steer
 	// joins its line rather than pass it.
 	steeringWaiting bool
@@ -965,6 +972,8 @@ func (s *Session) emitLocked(it Item) {
 				s.reportSpendLocked()
 			}
 		}
+	case KindTurnStart:
+		s.stopFilesLocked()
 	case KindTurnEnd:
 		s.reportSpendLocked()
 	case KindSessionInfo:
@@ -972,6 +981,7 @@ func (s *Session) emitLocked(it Item) {
 			s.callback(func() { s.cfg.OnTitle(it.Title) })
 		}
 	case KindToolCall:
+		s.stopFilesLocked()
 		s.trackTaskCallLocked(&it)
 		s.wakeups.note(it.ToolCall, time.Now())
 	}

@@ -635,7 +635,9 @@ every built-in agent but Cursor, except where a definition overrides the
 agent's command.
 
 A confirmation says how many messages go and names the background tasks the
-agent runs. **Unwind** then:
+agent runs. It also asks what to do with the files, when Cloudfield has a
+record of them: **Unwind, keep files** or
+[**Unwind and restore files**](#restore-files-with-an-unwind). Either one then:
 
 1. Interrupts a turn in progress.
 2. Copies the agent's conversation up to that point. The original is kept.
@@ -645,8 +647,8 @@ agent runs. **Unwind** then:
 4. Starts the agent on the copy and puts the message's text back in the
    message box.
 
-Files stay as they are: the agent can find changes in the checkout that it no
-longer remembers making.
+Files that you keep stay as they are: the agent can find changes in the
+checkout that it no longer remembers making.
 
 The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
 it. **Undo** returns the agent to the original conversation, until the next
@@ -675,6 +677,38 @@ while someone holds it. It is refused while a permission request, a question
 or a queued message waits, with the reason. If the agent does not
 open the copy, the error shows and the session returns to the conversation it
 had.
+
+#### Restore files with an unwind
+
+**Unwind and restore files** also puts the files in the checkout back as they
+were when the message was sent. It takes back every change since then, whoever
+made it: the agent, you, a shell tab or another program. **Undo** brings the
+changes back with the conversation.
+
+It never moves a branch or a commit. Commits the agent made since stay, and the
+restored files show as uncommitted changes against them.
+
+Cloudfield records the files while it sends a message to the agent. It has no
+record, and the confirmation offers only **Unwind**, when:
+
+- The agent used its first tool before the record was complete, as can happen
+  in a very large checkout.
+- The message was sent before the server was updated to a release with this.
+- The session has more than one repository.
+- More than 64 MiB of the files are not in the workspace's history yet.
+
+Files that git ignores are not recorded and stay as they are. The restore is
+refused, with the reason and the file, and changes nothing when:
+
+- A merge, rebase, cherry-pick, revert or bisect is unfinished.
+- A file to restore is in a submodule, or goes through a filter such as Git LFS.
+- A file changes while it is restored, or an ignored one is in its place.
+- A folder took the place of a file, or a file that of a folder.
+- A file to delete was ignored when the message was sent, so it may be older.
+
+You can still unwind and keep the files then. While a turn runs, stop it first.
+**Undo** is refused in the same cases, and when a restored file changed since:
+put that file back as the restore left it, then undo again.
 
 ### Side questions
 

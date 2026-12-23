@@ -1,7 +1,10 @@
 // /unwind against a real server: the agent goes on in a copy of its conversation that ends before the message, and Undo
 // puts the original back.
 
+import { execFileSync } from 'node:child_process'
+
 import { expect, launchSideSession, test } from './fixtures'
+import { runContainer } from './harness/docker'
 import { dockerReachable } from './harness/server'
 
 test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
@@ -46,4 +49,37 @@ test('/unwind takes the conversation back to a message, and Undo returns it', as
   await expect(log.getByText('Unwound 1 message')).toBeVisible({ timeout: 30_000 })
   await expect(log.getByRole('button', { name: 'Undo the unwind' })).toHaveCount(0)
   await expect(log.getByText('second message', { exact: true })).toHaveCount(0)
+})
+
+test('Unwind and restore files puts the files back too, and Undo returns them', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const session = await launchSideSession(aether, 'claude', 'acp')
+  const inCheckout = (script: string) =>
+    execFileSync('docker', ['exec', '--workdir', '/workspace', runContainer(session.id), 'sh', '-c', script], { encoding: 'utf8', timeout: 20_000 }).trim()
+  await page.goto(session.url)
+  const log = page.getByRole('log', { name: 'Chat' })
+  const box = page.getByRole('combobox', { name: 'Message the agent' })
+  const confirm = page.getByRole('alertdialog')
+  const restore = confirm.getByRole('button', { name: 'Unwind and restore files' })
+  const ask = async () => {
+    await log.getByText('second message', { exact: true }).hover()
+    await log.getByRole('button', { name: 'Unwind to here' }).last().click()
+  }
+  await expect(log.getByText(/^Finished/).first()).toBeVisible({ timeout: 60_000 })
+  inCheckout('echo kept > notes.md')
+  await box.fill('second message')
+  await box.press('Enter')
+  await expect(log.getByText('second message', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Interrupt the agent' })).toHaveCount(0, { timeout: 30_000 })
+  await ask()
+  // The files are recorded beside the message, so wait for that before they change.
+  await expect(restore).toBeEnabled({ timeout: 30_000 })
+  inCheckout('echo changed > notes.md; echo new > added.md')
+
+  await restore.click()
+  await expect(log.getByText('Unwound 1 message, files restored')).toBeVisible({ timeout: 60_000 })
+  expect(inCheckout('cat notes.md; ls added.md 2>/dev/null || true')).toBe('kept')
+  await log.getByRole('button', { name: 'Undo the unwind' }).click()
+  await expect(log.getByText('second message', { exact: true })).toBeVisible({ timeout: 60_000 })
+  expect(inCheckout('cat notes.md added.md')).toBe('changed\nnew')
 })

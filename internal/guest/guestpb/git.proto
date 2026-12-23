@@ -75,6 +75,12 @@ service Git {
   // tree's already is left alone. It refuses any other checkout, a tree
   // with a submodule and a file in the way that head does not hold.
   rpc ApplyTree(ApplyTreeRequest) returns (ApplyTreeReply);
+  // RestoreTree brings the paths that differ between two recorded trees
+  // from their from state to their to state in the checkout, whatever else
+  // it holds. A path that is at to already is left alone, and one in any
+  // other state refuses the whole call. HEAD, the refs and the index stay
+  // as they are. With check it writes nothing. A refusal changes nothing.
+  rpc RestoreTree(RestoreTreeRequest) returns (RestoreTreeReply);
   // Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
   // Files view's calls on the checkout, as the server's engine answers them
   // for a checkout on its own disk. A file travels in chunks, so neither end
@@ -313,6 +319,16 @@ message ApplyTreeRequest {
 }
 
 message ApplyTreeReply {}
+
+message RestoreTreeRequest {
+  string key = 1;
+  // from and to are full ids of trees a Stage for evidence retained.
+  string from = 2;
+  string to = 3;
+  bool check = 4;
+}
+
+message RestoreTreeReply {}
 
 message HeadRequest {
   string key = 1;

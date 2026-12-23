@@ -1563,6 +1563,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				c.svc.ConversationCleared(runID)
 			}
 		},
+		Files:       d.s.turnFiles(run, profile),
 		OnPart:      func(name string) { runtime.Part(ctx, name) },
 		Adopt:       adopt,
 		Hold:        run.Spare,

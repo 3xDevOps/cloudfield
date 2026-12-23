@@ -30,6 +30,15 @@ type Unwind struct {
 	Conversation string   `json:"conversation,omitempty"`
 	Previous     string   `json:"previous,omitempty"`
 	PreviousCost *float64 `json:"previous_cost,omitempty"`
+	// Files are what the unwind restored too, nil when it kept the files.
+	Files *Files `json:"files,omitempty"`
+}
+
+// Files are git trees of the checkout right before an unwind restored files,
+// and of what it restored them to.
+type Files struct {
+	Before string `json:"before"`
+	After  string `json:"after"`
 }
 
 // cut is the range of Seqs, to excluded, an unwind removed.
@@ -273,6 +282,26 @@ func UndoPoint(log *Log, seq int64) (Unwind, error) {
 		}
 	}
 	return *it.Unwind, nil
+}
+
+// FilesAt is the git tree of the checkout at the start of the turn whose item
+// from is, empty when none was recorded.
+func FilesAt(log *Log, from int64) (string, error) {
+	for {
+		items, err := log.ReadAfter(from, 512)
+		if err != nil || len(items) == 0 {
+			return "", err
+		}
+		for _, it := range items {
+			switch it.Kind {
+			case KindFiles:
+				return it.Tree, nil
+			case KindTurnStart:
+				return "", nil
+			}
+		}
+		from = items[len(items)-1].Seq
+	}
 }
 
 // OwedUnwind is the unwind log ends with, nil for none: the conversation it

@@ -879,6 +879,10 @@ func (a *fakeAttachment) Close() error {
 // fakeGit implements the GitEngine seam with real checkout directories
 // and recorded git operations.
 type fakeGit struct {
+	// tree is the state of every checkout, and restoreErr, when set, may
+	// refuse to restore another.
+	tree       string
+	restoreErr func(from, to string, check bool) error
 	// helperPublished are the subsession branches published from their
 	// session's checkout, and helperPublishErr what that answers instead.
 	helperPublished  []string
@@ -1395,6 +1399,26 @@ func (g *fakeGit) LastFileChange(run domain.RunID) (time.Time, bool) {
 }
 
 func (g *fakeGit) SnapshotNow(context.Context, domain.RunID) {}
+
+func (g *fakeGit) CheckoutTree(context.Context, domain.RunID) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.tree, nil
+}
+
+func (g *fakeGit) RestoreFiles(_ context.Context, _ domain.RunID, from, to string, check bool) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.restoreErr != nil {
+		if err := g.restoreErr(from, to, check); err != nil {
+			return err
+		}
+	}
+	if !check {
+		g.tree = to
+	}
+	return nil
+}
 
 func (g *fakeGit) watchingFor(run domain.RunID) (domain.WorkspaceID, bool) {
 	g.mu.Lock()

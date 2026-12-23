@@ -82,28 +82,31 @@ function UnwindConfirm({ row, later, run, agent, nav, onClose }: { row: UserRow;
   const control = useImplicitControl(run, agent)
   const working = state?.turn_in_flight === true
   const tasks = (state?.tasks ?? []).map((task) => task.description || task.type || task.id)
+  // The files as the message found them, which a turn that has not ended may still be recording.
+  const recorded = useStore((s) => s.acpSessions[run.id]?.turns.some((turn) => turn.items.some((item) => item.kind === 'files') && turn.items.some((item) => item.seq === row.seq)) === true)
   const interrupt = () => new Promise<void>((resolve, reject) => {
     control.withControl(() => {
       const lease = sessionLease(useStore, run.id)
       return (lease ? api.runACPCancel(run.id, lease) : Promise.reject(new Error('This tab did not get control of the session. Nothing was unwound.'))).then(() => resolve(), reject)
     }, () => reject(new Error('This tab did not get control of the session. Nothing was unwound.')))
   })
-  const unwind = async () => {
+  const unwind = async (how: { restore_files?: true }) => {
     if (useStore.getState().acpSessions[run.id]?.state?.turn_in_flight) {
       await interrupt()
       await turnEnd(run.id)
     }
-    useStore.getState().upsertRun(await api.runUnwind(run.id, row.seq!, false, sessionLease(useStore, run.id)))
+    useStore.getState().upsertRun(await api.runUnwind(run.id, row.seq!, how, sessionLease(useStore, run.id)))
     putBack(run, row)
   }
   return (
     <Confirm
       title="Unwind to before this message?"
-      description={`The agent forgets this message and ${later === 0 ? 'its reply' : `everything after it, ${later + 1} messages in all`}. This message’s text returns to the message box. Files stay as they are. You can undo this until the next message is sent.`}
-      action="Unwind"
+      description={`The agent forgets this message and ${later === 0 ? 'its reply' : `everything after it, ${later + 1} messages in all`}. This message’s text returns to the message box. ${recorded ? '' : 'Files stay as they are. '}You can undo this until the next message is sent.`}
+      action={recorded ? 'Unwind, keep files' : 'Unwind'}
+      alternative={recorded ? { action: 'Unwind and restore files', disabled: working, onConfirm: () => unwind({ restore_files: true }) } : undefined}
       pending="Unwinding…"
       tone={working || tasks.length > 0 ? 'danger' : undefined}
-      onConfirm={unwind}
+      onConfirm={() => unwind({})}
       focusAfter={nav.focusComposer}
       onClose={onClose}
     >
@@ -116,6 +119,7 @@ function UnwindConfirm({ row, later, run, agent, nav, onClose }: { row: UserRow;
             {tasks.length > 5 && <li className="text-muted">and {tasks.length - 5} more</li>}
           </ul>
         )}
+        {recorded && <p>{working ? 'Stop the turn to restore files too.' : 'Restoring files takes back every change to them since this message, yours too. Commits and branches stay.'}</p>}
       </div>
     </Confirm>
   )
@@ -170,7 +174,7 @@ export function useUnwind(run: RunRecord, agent: AgentTerminal, nav: RunNavigati
     allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const pick = useCallback(() => setAsking('pick'), [])
   const undo = useCallback(async (seq: number) => {
-    useStore.getState().upsertRun(await api.runUnwind(run.id, seq, true, sessionLease(useStore, run.id)))
+    useStore.getState().upsertRun(await api.runUnwind(run.id, seq, { undo: true }, sessionLease(useStore, run.id)))
     takeOut(run.id)
   }, [run.id])
   const row = useMemo(() => (can ? { after, to: setAsking, undo } : undefined), [can, after, undo])
@@ -213,7 +217,7 @@ export function UnwoundRow({ row, runID, undo }: { row: Extract<SessionRow, { ki
     <div className="flex flex-col gap-1 text-ui-sm text-muted">
       <div className="flex min-h-7 min-w-0 items-center gap-1">
         <Undo2 aria-hidden className="mr-1 size-3.5 shrink-0 text-icon-faint" />
-        <span className="min-w-0 truncate">Unwound {plural(row.messages, 'message')}</span>
+        <span className="min-w-0 truncate">Unwound {plural(row.messages, 'message')}{row.files && ', files restored'}</span>
         <Button variant="ghost" size="sm" aria-expanded={open} aria-label={open ? 'Hide the unwound messages' : 'Show the unwound messages'} onClick={toggle}>{open ? 'Hide' : 'Show'}</Button>
         {undo && row.undoable && <Button variant="ghost" size="sm" disabled={busy} aria-label="Undo the unwind" onClick={press}>{busy ? 'Undoing…' : 'Undo'}</Button>}
         <span aria-hidden className="h-px min-w-4 flex-1 bg-seam" />

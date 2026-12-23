@@ -65,12 +65,14 @@ type RunModeSwitchParams struct {
 }
 
 // RunUnwindParams.Seq is the item of the message to go back to before or,
-// with Undo, of the unwind to take back. The lease may be empty while nobody
+// with Undo, of the unwind to take back. RestoreFiles also puts the files back
+// as they were at that message; an undo always takes that back too. The lease may be empty while nobody
 // holds the run's control. The result is a RunResult.
 type RunUnwindParams struct {
-	RunID string `json:"run_id"`
-	Seq   int64  `json:"seq"`
-	Undo  bool   `json:"undo,omitempty"`
+	RunID        string `json:"run_id"`
+	Seq          int64  `json:"seq"`
+	Undo         bool   `json:"undo,omitempty"`
+	RestoreFiles bool   `json:"restore_files,omitempty"`
 	ACPLease
 }
 

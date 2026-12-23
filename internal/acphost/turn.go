@@ -648,6 +648,11 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 	if s.cfg.TitleLookup > 0 && s.proj.title == "" && s.conn.Info().List {
 		time.AfterFunc(s.cfg.TitleLookup, s.lookupTitle)
 	}
+	if s.cfg.Files != nil {
+		var ctx context.Context
+		ctx, s.stopFiles = context.WithCancel(s.ctx)
+		go s.recordFiles(ctx)
+	}
 	if rebuild == nil {
 		go s.runTurn(blocks, ack, sent)
 		return ack
@@ -661,6 +666,22 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 		s.runTurn(rebuilt, ack, sent)
 	}()
 	return ack
+}
+
+func (s *Session) recordFiles(ctx context.Context) {
+	tree := s.cfg.Files(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tree != "" && ctx.Err() == nil {
+		s.emitLocked(Item{Kind: KindFiles, Tree: tree})
+	}
+}
+
+func (s *Session) stopFilesLocked() {
+	if s.stopFiles != nil {
+		s.stopFiles()
+		s.stopFiles = nil
+	}
 }
 
 // lookupTitle adopts the title session/list reports for this session. An

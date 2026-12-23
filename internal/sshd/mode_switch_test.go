@@ -28,8 +28,8 @@ func (f *fakeRuns) SwitchMode(_ context.Context, run domain.RunID, actor domain.
 	return admit(func() error { return f.record(fmt.Sprintf("mode.begin:%s:%s", run, mode)) })
 }
 
-func (f *fakeRuns) Unwind(_ context.Context, run domain.RunID, actor domain.MemberID, seq int64, undo bool, admit func(begin func() error) error) error {
-	return admit(func() error { return f.record(fmt.Sprintf("unwind:%s:%s:%d:%t", run, actor, seq, undo)) })
+func (f *fakeRuns) Unwind(_ context.Context, run domain.RunID, actor domain.MemberID, seq int64, undo, files bool, admit func(begin func() error) error) error {
+	return admit(func() error { return f.record(fmt.Sprintf("unwind:%s:%s:%d:%t:%t", run, actor, seq, undo, files)) })
 }
 
 func (f *fakeRuns) Switching(domain.RunID) domain.LaunchMode { return "" }

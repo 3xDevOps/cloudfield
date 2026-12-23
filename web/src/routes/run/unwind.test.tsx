@@ -93,7 +93,7 @@ it('goes back to the message picked with /unwind, puts its text in the box and o
   expect(ask.textContent).toContain('Stops everything the agent is running')
   await userEvent.click(within(ask).getByRole('button', { name: 'Unwind' }))
   await waitFor(() => expect(box().value).toBe('round the totals'))
-  expect(api.runUnwind).toHaveBeenCalledWith('run_1', two[1]!.seq, false, expect.objectContaining({ control_generation: 4 }))
+  expect(api.runUnwind).toHaveBeenCalledWith('run_1', two[1]!.seq, {}, expect.objectContaining({ control_generation: 4 }))
   expect(api.runACPCancel).not.toHaveBeenCalled()
 
   const marker = item('unwind', 3, { unwind: { from: two[0]!.seq, messages: 2 } })
@@ -105,7 +105,7 @@ it('goes back to the message picked with /unwind, puts its text in the box and o
   expect(within(log).getAllByRole('button', { name: 'Unwind to here' })).toHaveLength(1)
   await userEvent.click(within(log).getByRole('button', { name: 'Undo the unwind' }))
   await waitFor(() => expect(box().value).toBe(''))
-  expect(api.runUnwind).toHaveBeenLastCalledWith('run_1', marker.seq, true, expect.anything())
+  expect(api.runUnwind).toHaveBeenLastCalledWith('run_1', marker.seq, { undo: true }, expect.anything())
 })
 
 it('interrupts a running turn first, names what it stops and keeps the dialog with the server\'s refusal', async () => {
@@ -123,6 +123,36 @@ it('interrupts a running turn first, names what it stops and keeps the dialog wi
   session.items(item('turn_end', 2, { stop_reason: 'cancelled' }))
   expect((await within(ask).findByRole('alert')).textContent).toMatch(/did not start a turn/)
   expect(box().value).toBe('')
+})
+
+it('offers to restore the files of a message that recorded them, once no turn runs', async () => {
+  const files = (n: number) => item('files', n)
+  const first = turn(1, 'read the module')
+  const [start, prompt, ...rest] = turn(2, 'round the totals')
+  const session = open([...first, start!, prompt!, files(2), ...rest, item('turn_start', 3), say(3, 'user', 'run the suite')], { state: state({ turn_in_flight: true }) })
+  const log = await screen.findByRole('log', { name: 'Chat' })
+  await userEvent.click((await within(log).findAllByRole('button', { name: 'Unwind to here' }))[0]!)
+  let ask = await screen.findByRole('alertdialog')
+  expect(ask.textContent).toContain('Files stay as they are.')
+  expect(within(ask).queryByRole('button', { name: 'Unwind and restore files' })).toBeNull()
+  await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+
+  await userEvent.click(within(log).getAllByRole('button', { name: 'Unwind to here' })[1]!)
+  ask = await screen.findByRole('alertdialog')
+  const restore = within(ask).getByRole<HTMLButtonElement>('button', { name: 'Unwind and restore files' })
+  expect(restore.disabled).toBe(true)
+  expect(ask.textContent).toContain('Stop the turn to restore files too.')
+  session.items(item('turn_end', 3, { stop_reason: 'end_turn' }))
+  session.send({ state: state({ turn_in_flight: false }) })
+  await waitFor(() => expect(restore.disabled).toBe(false))
+  vi.mocked(api.runUnwind).mockRejectedValueOnce(new Error('"notes.md" changed while the files were recorded'))
+  await userEvent.click(restore)
+  expect((await within(ask).findByRole('alert')).textContent).toMatch(/notes.md/)
+  expect(api.runUnwind).toHaveBeenLastCalledWith('run_1', prompt!.seq, { restore_files: true }, expect.anything())
+  await userEvent.click(within(ask).getByRole('button', { name: 'Unwind, keep files' }))
+  await waitFor(() => expect(api.runUnwind).toHaveBeenLastCalledWith('run_1', prompt!.seq, {}, expect.anything()))
+  session.items(item('unwind', 3, { unwind: { from: start!.seq, messages: 2, files: {} } }))
+  expect(await within(log).findByText('Unwound 2 messages, files restored')).toBeDefined()
 })
 
 it('is not offered where the agent cannot', async () => {

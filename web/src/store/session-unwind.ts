@@ -76,7 +76,7 @@ export function rowsWithUnwinds(turn: Turn, { cuts, undoable }: Unwinds): Sessio
     if (cut.undo) continue
     rows.push(...turnRows({ ...turn, items: turn.items.filter((item) => item.seq >= cut.from && item.seq <= cut.to) }).map((row) => ({ ...row, unwound: true as const })))
     const marker = turn.items.find((item) => item.seq === cut.to)
-    if (marker) rows.push({ kind: 'unwound', id: `unwound:${cut.to}`, at: marker.time, seq: cut.to, messages: cut.messages, undoable: cut.to === undoable })
+    if (marker) rows.push({ kind: 'unwound', id: `unwound:${cut.to}`, at: marker.time, seq: cut.to, messages: cut.messages, undoable: cut.to === undoable, files: !!marker.unwind?.files })
   }
   rows.push(...turnRows({ ...turn, items: turn.items.filter((item) => item.seq > after) }))
   if (turn.closed) frozen.set(turn, { key, rows })

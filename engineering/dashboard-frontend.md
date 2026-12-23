@@ -7891,6 +7891,12 @@ deliver. `foldUnwound` then moves everything between the first removed row and
 the **Unwound** row behind it. A range whose start is not loaded yet folds
 from the first loaded row.
 
+The confirmation offers to restore files when the message's turn holds a
+`files` item. The server records it beside the prompt, so that no message waits
+for it, and drops it at the agent's first tool call, which can change files. The
+restore is off while a turn runs: the dashboard interrupts that turn before it
+asks for the unwind, so a refusal would come too late.
+
 ### Side questions
 
 `routes/run/side-questions.tsx` draws
