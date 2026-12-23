@@ -2,6 +2,7 @@ package hostvm
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
@@ -27,6 +28,7 @@ func TestStateDirectoriesAreMountedInTheOrderOfTheHome(t *testing.T) {
 	f := newDisksFixture(t)
 	disks := f.bound(run)
 	f.teams.BindStreams(&fakeStreams{})
+	f.teams.BindStateDirs()
 	spec := stateDirSpec(run)
 	if err := f.teams.Takes(run, 1, spec); err != nil {
 		t.Fatalf("Takes = %v", err)
@@ -66,6 +68,7 @@ func TestAStateDirectoryIsOnlyInsideTheHome(t *testing.T) {
 	f := newDisksFixture(t)
 	f.bound(run)
 	f.teams.BindStreams(&fakeStreams{})
+	f.teams.BindStateDirs()
 	for name, change := range map[string]func(h *hostpb.HostSpec, d *hostpb.StateDir){
 		"outside the home":     func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/etc" },
 		"the home itself":      func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Target = "/home/aether" },
@@ -85,5 +88,28 @@ func TestAStateDirectoryIsOnlyInsideTheHome(t *testing.T) {
 		if err := f.teams.Takes(run, 1, spec); err == nil {
 			t.Errorf("%s: taken", name)
 		}
+	}
+}
+
+// Only a machine that was told to takes the list. Any other refuses the VM
+// before it is made, at the admission and at the create.
+func TestStateDirectoriesAreRefusedWhereNotBound(t *testing.T) {
+	const run = "run-statedirsoff"
+	f := newDisksFixture(t)
+	f.bound(run)
+	f.teams.BindStreams(&fakeStreams{})
+	spec := stateDirSpec(run)
+	if err := f.teams.Takes(run, 1, spec); err == nil || !strings.Contains(err.Error(), "directories of a state disk") {
+		t.Errorf("Takes = %v; want a refusal of the directories", err)
+	}
+	if r := f.create(Stated(t.Context(), "create-1"), run, spec); r.GetStatus() != hostcall.StatusRefused || !strings.Contains(r.GetError(), "directories of a state disk") {
+		t.Errorf("create = %v; want a refusal of the directories", r)
+	}
+	if len(f.engine.specs) != 0 {
+		t.Errorf("made %d VMs", len(f.engine.specs))
+	}
+	spec.StateDirs = nil
+	if err := f.teams.Takes(run, 1, spec); err != nil {
+		t.Errorf("the same VM without the list: %v", err)
 	}
 }

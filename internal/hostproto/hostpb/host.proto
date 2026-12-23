@@ -184,6 +184,8 @@ message VMState {
   // HostSpec.fingerprint the VM was created with.
   string fingerprint = 21;
   repeated string mount_targets = 22;
+  // How often the VM was woken: the number its next export and release name.
+  uint64 wake = 23;
 }
 
 message ListRequest {}
