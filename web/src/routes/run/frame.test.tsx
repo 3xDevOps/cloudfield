@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { preloadChunks } from '@/components/lazy-chunk'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
-import { bindRouteToUrl } from '@/lib/url-state'
+import { bindRouteToUrl, routeFromQuery } from '@/lib/url-state'
 import type { Run } from '@/lib/types'
 import { ShortcutsDialog } from '@/components/shortcuts'
 import type * as xtermHostModule from '@/components/xterm-host'
@@ -1282,6 +1282,67 @@ describe('run details', () => {
     fireEvent.click(chip)
     expect(chip.getAttribute('aria-pressed')).toBe('false')
     expect(useStore.getState().detailsOpen).toBe(true)
+  })
+
+  describe('landing on a message', () => {
+    function follows(search: string) {
+      const View = lookupRoute('run')!
+      const Routed = () => <View params={useStore((s) => s.route.params)} />
+      useStore.getState().upsertRun(run())
+      useStore.setState({ messageLandings: {}, route: { name: 'board', params: {} } })
+      onTestFinished(bindRouteToUrl(useStore))
+      act(() => useStore.getState().navigate('run', { runId: 'run_1' }))
+      const entries = window.history.length
+      const route = routeFromQuery(new URLSearchParams(search))
+      act(() => useStore.getState().navigate(route.name, route.params))
+      render(<Routed />)
+      return () => window.history.length - entries
+    }
+    const details = () => screen.queryByRole('complementary', { name: 'Session details' })
+
+    it('is read once from the address, opens Details for a note and leaves no step for Back', async () => {
+      wide()
+      const steps = follows('run=run_1&message=m1&kind=question')
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'question' } })
+      expect(useStore.getState().route.params).toEqual({ runId: 'run_1' })
+      expect(window.location.search).toBe('?run=run_1')
+      expect(steps()).toBe(0)
+      await waitFor(() => expect(details()).not.toBeNull())
+      act(() => useStore.getState().landOnMessage('run_1', undefined))
+      act(() => useStore.getState().setDetailsOpen(false))
+      expect(useStore.getState().messageLandings.run_1).toBeUndefined()
+      expect(details()).toBeNull()
+    })
+
+    it('keeps the message until the session loads, in a tab that names a view of its own', () => {
+      wide()
+      useStore.setState({ tiles: { root: { id: 't1', tabs: [{ id: 'tab_1', runId: 'run_1', view: 'session' }], active: 'tab_1' }, focused: 't1', maximized: false } })
+      vi.mocked(api.runList).mockReturnValueOnce(new Promise(() => {}))
+      const View = lookupRoute('run')!
+      const Routed = () => <View params={useStore((s) => s.route.params)} />
+      useStore.setState({ messageLandings: {}, route: { name: 'run', params: { runId: 'run_1', message: 'm1', kind: 'reply' } } })
+      render(<Routed />)
+      expect(useStore.getState().messageLandings).toEqual({})
+      act(() => useStore.getState().upsertRun(run()))
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'reply' } })
+      expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'session' })
+    })
+
+    it('lands on a chat message in Chat without Details', () => {
+      wide()
+      follows('run=run_1&view=session&message=m1&kind=steer_request')
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'steer_request' } })
+      expect(window.location.search).toBe('?run=run_1&view=session')
+      expect(current()).toBe('Chat')
+      expect(details()).toBeNull()
+    })
+
+    it('opens the Details sheet on a phone', async () => {
+      atViewport(390, { pointer: 'coarse' })
+      follows('run=run_1&message=m1&kind=comment')
+      expect(window.location.search).toBe('?run=run_1')
+      expect(await screen.findByRole('dialog', { name: /details/i })).toBeDefined()
+    })
   })
 
   describe('agent messages', () => {

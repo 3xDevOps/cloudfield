@@ -147,7 +147,7 @@ New session's options follow it ([screens.md](screens.md#new-session)).
   tile that is not focused, `primary` draws as `secondary`, so the split view still shows one main action.
 - One exception: on Home, each card in the Needs you column draws its one action (Answer, Reply, Review) as
   `primary`, since each card is its own item waiting on you, and so does each Needs you row's labelled Answer in the
-  phone's Sessions list. Every other card action is `secondary`. In a 45px row that Answer is drawn 32px tall over its
+  phone's Sessions list, and a [mention](screens.md#needs-you) card's Open. Every other card action is `secondary`. In a 45px row that Answer is drawn 32px tall over its
   44px touch target, so the buttons of neighbouring rows stay apart.
 - Toasts, banners and callouts float over a view that has its own main action, so their actions (Retry, Update now)
   are `secondary`.

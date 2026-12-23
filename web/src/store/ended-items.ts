@@ -21,6 +21,12 @@ export interface EndedItemsSlice {
   /** Bumped on every `assistant.cards` event: one of the viewer's Assistant cards was raised or stopped waiting. */
   cardEvents: number
   noteCardEvent: () => void
+  /** Bumped on every `room.mention` event: a message mentioned the viewer, or such a mention was seen or went away. */
+  mentionEvents: number
+  noteMentionEvent: () => void
+  /** The mentions Needs you shows the viewer, which its group counts beside the sessions. */
+  mentionCount: number
+  setMentionCount: (count: number) => void
 }
 
 export const createEndedItemsSlice: SliceCreator<EndedItemsSlice> = (set) => ({
@@ -34,4 +40,8 @@ export const createEndedItemsSlice: SliceCreator<EndedItemsSlice> = (set) => ({
   noteQuestionEvent: () => set((s) => ({ questionEvents: s.questionEvents + 1 })),
   cardEvents: 0,
   noteCardEvent: () => set((s) => ({ cardEvents: s.cardEvents + 1 })),
+  mentionEvents: 0,
+  noteMentionEvent: () => set((s) => ({ mentionEvents: s.mentionEvents + 1 })),
+  mentionCount: 0,
+  setMentionCount: (mentionCount) => set({ mentionCount }),
 })
