@@ -651,6 +651,11 @@ function clip(text, limit) {
   return chars.length <= limit ? text : chars.slice(0, limit).join('').trimEnd() + '…'
 }
 
+// plain is text on one line, without control or format characters.
+function plain(text) {
+  return text.replace(/\p{Cf}/gu, '').split(/[\s\p{Cc}]+/u).filter(Boolean).join(' ')
+}
+
 const disconnects = [
   ['enhanced session failed: ', 'Enhanced could not start: '],
   ['enhanced session ended: ', 'Agent disconnected: '],
@@ -691,7 +696,7 @@ function setNeedsYouCount(count) {
 function updateBadge() {
   // No-op where the platform has no badge (Windows, some Linux DEs).
   try {
-    app.setBadgeCount(dashboardCount ?? standing.size)
+    app.setBadgeCount(dashboardCount ?? standing.size + mentionsShown.size)
   } catch {
     // unsupported; ignore
   }

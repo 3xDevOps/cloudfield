@@ -336,9 +336,10 @@ workspace, the title cut at 40 characters, the notice's text on one line, and
 the action. `+N <kind>` counts the items not shown. Agent text is plain text.
 
 Before a digest is sent, each item is checked again. A need that was answered,
-a report you opened, put off or accepted on any device, and a notice whose
-watch you paused or deleted are dropped. Opening your own session's result
-does not cancel another member's watch notice. An empty digest is not sent.
+a report you opened, put off or accepted on any device, a mention you have
+seen, and a notice whose watch you paused or deleted are dropped. Opening
+your own session's result does not cancel another member's watch notice.
+An empty digest is not sent.
 A need of a paused session waits until it resumes. While you use a dashboard the digest waits, as
 other pushes do. When no device takes it, it is tried again every minute, 5
 times in all; each watch notice in it reads `pending` with the push service's

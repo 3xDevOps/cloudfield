@@ -170,6 +170,9 @@ test('the filtered Waiting count supersedes the live tail, including zero and af
   await status(lead('other'), { state: 'disconnected' })
   assert.equal(badge, 0)
   notify.setNeedsYouCount(3)
+  mentions = [mention('already-counted')]
+  await mentionsChanged()
+  assert.equal(badge, 3, 'the dashboard already counted this mention')
   for (const value of [-1, 1.2, '2', Number.MAX_SAFE_INTEGER]) notify.setNeedsYouCount(value)
   await status(run, { state: 'working' })
   assert.equal(badge, 3)
