@@ -116,6 +116,7 @@ signed and are trusted as far as the pinned connection:
 | `min_microcode` | The lowest microcode revision by CPU, as `<vendor>-<family>-<model>-<stepping>`. A CPU that is not listed fails |
 | `release` | Under `own`: the tag of the release `build_sha256` is the binary of, from which the worker installs it. Left out when it is of no release |
 | `browser_image` | Under `own`: the image the sessions' headless browsers run from. Left out where it is the one the worker's build names |
+| `session_image` | Under `own`: the image sessions start from. The worker reports `testing` with the reason `session_image` until it holds it |
 
 Under `own` the machine works for one team that owns it. Such a worker
 holds a round trip to no limit, and `targets` may be empty.

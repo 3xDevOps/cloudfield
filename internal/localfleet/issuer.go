@@ -36,6 +36,9 @@ type Config struct {
 	// BrowserImage is the headless browser's image on every machine, empty
 	// for the one the machine's own build names.
 	BrowserImage string
+	// SessionImage is the image a session starts from, which a machine
+	// holds before it says that it is ready.
+	SessionImage string
 	Machines     Machines
 	Now          func() time.Time
 }

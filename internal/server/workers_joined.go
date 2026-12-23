@@ -95,7 +95,7 @@ func (s *Server) openJoined(cfg Config) (*WorkerSessions, error) {
 		browser = ""
 	}
 	issuer, err := localfleet.Open(localfleet.Config{
-		Dir: filepath.Join(cfg.DataDir, "workers", "issuer"), HostKey: *key, Build: build, Release: release, BrowserImage: browser,
+		Dir: filepath.Join(cfg.DataDir, "workers", "issuer"), HostKey: *key, Build: build, Release: release, BrowserImage: browser, SessionImage: cfg.StandardImage,
 		Machines: localfleet.Machines{
 			List: s.joinedMachines,
 			Placed: func(ctx context.Context, session string) (string, error) {

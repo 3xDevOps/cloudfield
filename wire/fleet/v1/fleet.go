@@ -73,6 +73,9 @@ const (
 	// ReasonReceiptMissing is a drain with no VM left on a worker that
 	// cannot show every VM it held was released by its controller.
 	ReasonReceiptMissing = "receipt_missing"
+	// ReasonSessionImage is a worker under the own profile, in
+	// StateTesting, that does not hold Settings.SessionImage yet.
+	ReasonSessionImage = "session_image"
 )
 
 // JoinRequest presents a worker's key with one proof that the machine was
@@ -130,6 +133,9 @@ type Settings struct {
 	// BrowserImage is the image a worker under the own profile runs its
 	// sessions' headless browsers from, empty for the one its build names.
 	BrowserImage string `json:"browser_image,omitempty"`
+	// SessionImage is the image sessions start from. A worker under the
+	// own profile holds it before it reports that it is ready.
+	SessionImage string `json:"session_image,omitempty"`
 }
 
 // ReportRequest carries a report beside the id that names the key it is

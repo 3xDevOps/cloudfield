@@ -653,6 +653,18 @@ func TestPicksSpreadOverThePlacesWithRoom(t *testing.T) {
 	if why := s.issuer.TakesNone(t.Context(), testMachine); why != "" {
 		t.Fatalf("a machine with room is said to take nothing: %q", why)
 	}
+	report := func(state, reason string) {
+		s.issuer.mu.Lock()
+		defer s.issuer.mu.Unlock()
+		l := s.issuer.live[testMachine]
+		l.report.State, l.report.Reason = state, reason
+		s.issuer.live[testMachine] = l
+	}
+	report(fleetv1.StateTesting, fleetv1.ReasonSessionImage)
+	if _, err = s.issuer.Pick(t.Context(), big); err == nil || err.Error() != "studio cannot take this session: it is still copying the image its sessions start from" {
+		t.Fatalf("a pin to a machine without the session image = %v", err)
+	}
+	report(fleetv1.StateReady, "")
 	s.set(func() { s.measured.DiskFree = 0 })
 	if why := s.issuer.TakesNone(t.Context(), testMachine); why != "Takes no new session: its disk is full." {
 		t.Fatalf("a machine with a full disk is said to take nothing because %q", why)
@@ -821,5 +833,46 @@ func TestAChangingAddressIsOrderedOnceInAWhile(t *testing.T) {
 	moved := at("moved.example:2222")
 	if moved == first || s.issuer.st.Machines[testMachine].Ordered != "moved.example:2222" {
 		t.Fatal("a machine that moved is still ordered to the old address")
+	}
+}
+
+// Every session that was picked for a machine gets its room there when its
+// create is asked for, the last that fits included, whatever the machine
+// measures by then. One more is not picked. A session that was not just
+// picked is held to the room there is.
+func TestAPickedSessionGetsItsRoom(t *testing.T) {
+	s := newSite(t)
+	b := s.enrol()
+	if err := b.report(); err != nil {
+		t.Fatal(err)
+	}
+	s.issuer.cfg.Machines.Linked = func(string) error { return nil }
+	// The machine has 64 GiB, 1 of them kept free: three of 20 fit.
+	need := Need{CPUMillis: 2000, MemoryBytes: 20 * gib, Among: []string{testMachine}}
+	for n := range 4 {
+		at, err := s.issuer.Pick(t.Context(), need)
+		if want := map[bool]string{true: testMachine}[n < 3]; err != nil || at != want {
+			t.Fatalf("pick %d = %q, %v; want %q", n+1, at, err, want)
+		}
+	}
+	// The first VMs are up by the time the last is asked for.
+	s.set(func() { s.measured.MemoryAvailable = uint64(10 * gib) })
+	scope := s.issuer.Scope()
+	hold := func(n int) error {
+		session := fmt.Sprintf("run-%d", n)
+		s.set(func() { s.placed[session] = testMachine })
+		_, err := s.issuer.Hold(t.Context(), workerplacement.HoldRequest{
+			Version: 1, Cell: scope.Cell, Team: scope.Team, Controller: scope.ControllerKey, Epoch: epoch, Session: session, Generation: 1, Kind: "session",
+			Class: Class, Shape: placementv1.Shape{CPUMillis: need.CPUMillis, MemoryBytes: need.MemoryBytes}, CreateID: fmt.Sprintf("%032d", n), EndBy: signed.At(time.Now().Add(time.Hour)),
+		})
+		return err
+	}
+	for n := range 3 {
+		if err := hold(n); err != nil {
+			t.Fatalf("the create of picked session %d is refused: %v", n+1, err)
+		}
+	}
+	if err := hold(3); !errors.Is(err, workerplacement.ErrUnavailable) {
+		t.Fatalf("a create past the machine's room = %v", err)
 	}
 }
