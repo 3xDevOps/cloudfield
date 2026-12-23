@@ -43,6 +43,11 @@ export function useDraftTyped(runID: string): boolean {
   return useDrafts((drafts) => Boolean(drafts[runID]?.body.trim()))
 }
 
+/** Whether any session's box holds text or files, or has an upload or a request in flight. */
+export function anyComposerDraft(): boolean {
+  return Object.values(useDrafts.getState()).some((draft) => draft.body.trim() || draft.images.length || draft.busy || draft.uploading)
+}
+
 export function useDraftError(runID: string): string | undefined {
   return useDrafts((drafts) => drafts[runID]?.error)
 }

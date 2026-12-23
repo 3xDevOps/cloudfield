@@ -19,7 +19,7 @@ var ErrLocked = errors.New("another update of this binary is still running")
 // binary meets at the same one. It waits at most limit and returns its
 // release. The lock ends with the process that holds it.
 func Lock(self string, limit time.Duration) (func(), error) {
-	path := filepath.Join(filepath.Dir(self), "."+filepath.Base(self)+".update.lock")
+	path := lockPath(self)
 	f, err := openLock(path)
 	if err != nil {
 		return nil, fmt.Errorf("lock %s: %w", path, err)
@@ -53,6 +53,28 @@ func Lock(self string, limit time.Duration) (func(), error) {
 		}()
 		return nil, fmt.Errorf("%w after %v; it holds %s", ErrLocked, limit, path)
 	}
+}
+
+func lockPath(self string) string {
+	return filepath.Join(filepath.Dir(self), "."+filepath.Base(self)+".update.lock")
+}
+
+// TryLock is Lock without a wait: ErrLocked says an update is under way.
+func TryLock(self string) (func(), error) {
+	path := lockPath(self)
+	f, err := openLock(path)
+	if err != nil {
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	unlock, err := tryLockFile(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return func() {
+		unlock()
+		_ = f.Close()
+	}, nil
 }
 
 // chown is a variable so a test can see it without being root.

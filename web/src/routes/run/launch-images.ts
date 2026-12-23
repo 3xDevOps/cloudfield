@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { takeLaunchImages } from '@/components/launch/launch-images'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
+import { holdRestart } from '@/lib/unsent'
 import { randomID } from '@/lib/utils'
 import { useStore } from '@/store'
 import { uploadDraftFiles } from '@/routes/run/composer-images'
@@ -16,6 +17,7 @@ import { sessionLease } from '@/store/session-stream'
 export async function sendLaunchImages(runID: string) {
   const files = takeLaunchImages(runID)
   if (!files.length) return
+  const release = holdRestart()
   const steer = useStore.getState().acpSessions[runID]?.state?.turn_in_flight ?? false
   try {
     const attachments: string[] = []
@@ -32,6 +34,8 @@ export async function sendLaunchImages(runID: string) {
   } catch (err) {
     toast.error(`${files.length === 1 ? 'Image' : 'Images'} not sent: ${message(err)}`, { description: 'They are in the message box to send again.' })
     void uploadDraftFiles(runID, files)
+  } finally {
+    release()
   }
 }
 

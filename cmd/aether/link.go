@@ -204,7 +204,7 @@ func runLink(args []string) error {
 			}
 		}
 	}
-	if err = cli.Save(cfg); err != nil {
+	if err = cli.SaveLink(cfg); err != nil {
 		return err
 	}
 	member := result.Info.Member

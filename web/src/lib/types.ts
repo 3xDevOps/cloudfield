@@ -2724,6 +2724,25 @@ export interface UpdateStatus {
   /** update.apply can replace this binary: false on Windows and for a
    * packaged or development build. */
   can_self_update?: boolean
+  /** A dashboard the server refuses may call update.apply without a click. */
+  auto_apply?: boolean
+  /** What on this computer stops such an update: something the person can mend, or an attempt already made. */
+  auto_blocked?: string
+  /** An automatic update is under way on this computer, in this gateway or another. */
+  installing?: boolean
+  /** The release one left on disk for this client's next start. */
+  installed?: string
+  /** An installed update whose restart waits for `tab`; `rebuilding` until only the restart is left. */
+  held_update?: { version: string; tab: string; rebuilding: boolean }
+  /** This client's version, in the first answer after update.apply installed it. */
+  updated_to?: string
+}
+
+/** update.auto: whether a refused client on this computer updates itself. */
+export interface AutoUpdateSetting {
+  enabled: boolean
+  /** The environment variable that turns it off whatever was saved. */
+  forced_off_by?: string
 }
 
 /** update.apply: what the self-update replaced and what happens next. */
@@ -2738,6 +2757,8 @@ export interface UpdateApplyResult {
   restart_command?: string
   /** A desktop-app rebuild started in the background. */
   rebuilding: boolean
+  /** The tab the restart waits for, when it is not this one. */
+  held_by?: string
 }
 
 /** update.status: progress of a desktop-app rebuild in this gateway process. */

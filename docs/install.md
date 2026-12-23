@@ -1464,8 +1464,8 @@ variables. `<config dir>` is the directory that holds `config.json`.
 | `~/.ssh/known_hosts` | Where a link by address, which only links again a server linked that way before, pins the server's host key. A link by server id pins it to the id instead. |
 | `~/.ssh/aether_config`, `~/.ssh/aether_known_hosts`, `~/.ssh/cloudfield_known_hosts` | Written by `cfd ssh-config` and `cfd ssh` ([terminal.md](terminal.md)): the `<session>.aether` and `<session>.cloudfield` host block, and the host key, under the name `aether` in `aether_known_hosts` and under `cloudfield` in `cloudfield_known_hosts`. |
 | `CLOUDFIELD_CONFIG_DIR` | Replaces the platform config directory above. |
-| `CLOUDFIELD_NO_UPDATE_CHECK` | Any non-empty value turns off release checks and the CLI's automatic update. |
-| `CLOUDFIELD_NO_AUTO_UPDATE` | Any non-empty value stops a CLI its server refuses as too old from [updating itself](#update-a-client). |
+| `CLOUDFIELD_NO_UPDATE_CHECK` | Any non-empty value turns off release checks and the CLI's automatic update, the dashboard's included. |
+| `CLOUDFIELD_NO_AUTO_UPDATE` | Any non-empty value stops a CLI its server refuses as too old from [updating itself](#update-a-client), from the dashboard too. |
 | `.aether.update.lock` beside the CLI | Held while the CLI is replaced, by hand or by itself, so two updates never do it at once. |
 | `CLOUDFIELD_BIN` | Path of the `aether` binary the desktop app starts and `cfd gui build` requires. |
 
@@ -2158,6 +2158,14 @@ whose version is not a release tag, and when automatic updates are off. `cfd upd
 that in `config.json`, `cfd update --auto on` turns them on again, and
 `cfd update --check` says which it is. `CLOUDFIELD_NO_AUTO_UPDATE=1` turns them
 off for one shell or script. `cfd forward` never updates the CLI.
+
+When the server refuses the desktop app or `cfd gui` as too old, and the CLI
+may update itself as above, the dashboard updates without a click. The desktop
+app then restarts by itself once nothing you typed or attached is unsent;
+**Restart now** does not wait. For `cfd gui` in a browser, start it again
+yourself. A release that failed this way waits for **Update now**. Turn it off
+with **Settings > This computer > Update automatically** or
+`cfd update --auto off`.
 
 The dashboard's **Update now** runs the same update and relaunches the app.
 For a CLI in a directory you cannot write, macOS asks once for an administrator

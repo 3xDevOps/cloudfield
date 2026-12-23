@@ -794,7 +794,8 @@ From sign-in to a first session.
 - **Sign in** with GitHub; the device code shows one character per slot, inline boxes that select and copy as one
   string, with **Copy code** and **Open sign-in page**. Your servers lists each server with its role and state, tagged Invited or Current; a trust check shows the server ID
   before **Trust and join**. Cannot reach the server names what failed, with **Retry connection**, other saved servers
-  and the raw error; Update required gives the server's words, **Update now** and the terminal command.
+  and the raw error; Update required gives the server's words, **Update now** and the terminal command,
+  or updates by itself.
 - **Wizard:** a step bar (Repository, Agent, First session) with a [result line](surfaces.md#steps) under each step,
   clickable once reached. Each step has its title in `text-page-title`, one lead line, the body, and a sticky footer:
   Go to board at the start of First session, then Back, then the step's main action, whose tooltip says why when it
@@ -803,6 +804,7 @@ From sign-in to a first session.
   sits in the toolbar.
 - **Server too old:** a Needs you [banner](surfaces.md#banners-and-callouts) under the top bar with the update command
   and **Continue anyway**, remembered per pair of versions.
+- **Updating with unsent work:** a banner in the same place, working and then info, with **Restart now**.
 - **Splash:** the [launch splash](motion.md#launch-splash) lands on the sign-in screen; a failed script shows Reload.
 
 ## The Assistant

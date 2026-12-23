@@ -370,6 +370,16 @@ func Save(cfg Config) error {
 	return nil
 }
 
+// SaveLink is Save for a link made from a config read before a call to a
+// server: the automatic-updates setting can have changed since, so the one
+// on disk stays.
+func SaveLink(cfg Config) error {
+	if current, err := Saved(); err == nil {
+		cfg.AutoUpdate = current.AutoUpdate
+	}
+	return Save(cfg)
+}
+
 func defaultPath(elems ...string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -10428,7 +10428,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Assistant (`assistant`) | Approvals (`auto-approve`) |
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
-| This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
+| This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Updates: Update automatically (`client-auto-update`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Awake sessions (`awake-sessions`), Docker inside sessions (`docker`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
@@ -10718,7 +10718,9 @@ Categories:
   mirror the newest live session (or the one already mirroring). **Change** edits
   the target; **Install** and **Start mirroring** are secondary buttons.
   The daemon's enable command stays across category changes until a read
-  finds no daemon.
+  finds no daemon. **Update automatically** is a switch over `update.auto`;
+  when an environment variable turns it off, the switch is off and disabled
+  and its help line names the variable.
   **Danger zone** comes last, with a red **Clear local state** button. Its
   confirmation dialog names what goes - `config.json`, the edge device key
   and tokens, and the dashboard's saved settings - and what stays: the clone
@@ -11859,6 +11861,41 @@ that runs a newer release than a client refuses that client
   reload. It reloads once per client version per tab session
   (`aether.update-gate-reloaded` in `sessionStorage`), so a server that
   keeps refusing leaves the gate up rather than looping.
+
+  **Without a click.** `src/components/auto-update.ts` starts one automatic
+  `applyClientUpdate` for each refusal when `update.check` reports
+  `auto_apply`. Otherwise, and after a failure, the gate and its button are
+  all there is, with `auto_blocked` above the button when the gateway names
+  one. That button sends a plain `update.apply`. The automatic one sends this
+  tab's id as `hold`, so the relaunch waits for `update.restart`. The page
+  sends that once `safeToRestart()` is true, and asks once a second while the
+  restart waits. That one function decides every case: the update is this
+  tab's, its build is known to have worked, and nothing is unsent. A new case
+  is a row in its table test (`src/components/auto-update.test.tsx`). The
+  gateway's half is `mayRestart` in `internal/localgw/autoupdate.go`, because
+  only the gateway knows a build's end while no page is open, and which other
+  pages have unsent work: each says so with `update.unsent` while refused. The gate then says *Update ready. Restart to finish.* with
+  **Restart now**. A page that finds a `held_update` follows it: its own to
+  the end, another tab's with the button only.
+
+  While an automatic update runs, the gate is titled *Updating Cloudfield*
+  and leaves out the terminal command. An update that another gateway on the
+  computer runs shows the same way (`installing`), then as installed
+  (`installed`).
+
+  `unsentWork()` counts the drafts, files and sends the stores keep, any
+  field on the page with text a person typed (`src/lib/unsent.ts`), and an
+  open dialog. A component whose unsent work lives only in itself registers
+  it with `useHoldRestart` or `holdWhile`.
+
+  When there is unsent work at the refusal, `updateBehindShell` keeps the
+  shell mounted, because the gate would unmount the box that holds the text.
+  The update runs under a callout (`src/components/update-callout.tsx`) with
+  the same line and button, or the real error. The gate takes over once
+  nothing is unsent, or at once when the server answers and `auto_apply` is
+  false. A held update is followed even while the server does not answer. After the
+  restart, `updated_to` raises one toast, *Updated to vX*. A rebuild that
+  failed restarts nothing: its error and **Update now** stay.
 
   The way out is always there:
   - **Copy details** copies the versions, the message, the manual command
