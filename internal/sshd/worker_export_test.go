@@ -811,6 +811,8 @@ func TestAnExportCutMidStreamKeepsNothingAndFreesTheWorker(t *testing.T) {
 	var twice sync.Once
 	b.disk.set(func(d *exportDisk) {
 		d.sent = 0
+		// An unchanged disk would not be sent at all.
+		d.data = append([]byte("changed"), data[len("changed"):]...)
 		d.reading = func(before int64) {
 			if before >= int64(len(data))/2 {
 				twice.Do(cancel)
