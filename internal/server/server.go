@@ -112,6 +112,7 @@ type Config struct {
 	// OperatorMembership is operator-membership: operator.sock answers
 	// POST /v1/membership.
 	OperatorMembership bool
+	OperatorFirstOwner bool
 	// DataDir is the server data directory (contract §1 layout); default
 	// /var/lib/aether.
 	DataDir        string
@@ -1324,7 +1325,7 @@ func newEdgeAgent(cfg Config, db *store.DB, sshSrv *sshd.Server) (*edgeagent.Age
 	agentCfg := edgeagent.Config{EdgeURL: cfg.EdgeURL, DataDir: cfg.DataDir, HostKey: hostKey, SSH: sshSrv,
 		HTTP: mcp, Committed: cfg.SelfUpdate.NewHostNames}
 	if cfg.ProvisioningFile != "" {
-		agentCfg.FirstOwner = sshSrv.FirstOwner(cfg.ProvisioningFile)
+		agentCfg.FirstOwner = sshSrv.FirstOwner(cfg.ProvisioningFile, cfg.OperatorFirstOwner)
 	}
 	agent, err := edgeagent.New(agentCfg)
 	return agent, holds, err

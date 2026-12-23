@@ -1020,6 +1020,7 @@ after the key and value of `config set`.
 | `assistant-actions` | off | Let each member's assistant offer, each on a card you approve, the actions [What it does on a card](assistant.md#what-it-does-on-a-card) lists. Needs `assistant-access`: with this on and that off, the server refuses to start with `-assistant-actions needs -assistant-access: turn both on, or neither`. With `assistant-memory` also on, members can [edit their memory as files](assistant-memory.md#edit-your-memory-as-files). |
 | `tailnet-sign-in` | on; setup writes `false` on a server where no member has a tailnet login | When tailscaled runs on the host, a member who joined by tailnet login before GitHub sign-in signs in by it, over SSH and on the dashboard ([networking.md](networking.md#who-is-let-in)). A tailnet login admits nobody new. `false` leaves signed-in devices as the only way in, over the tailnet too, and cannot be combined with `web-port`. The retired `tailnet-require-key = true` reads as `false`; `tailnet-require-key = false` and `tailnet-auto-join` are ignored. |
 | `operator-file` | off | Path to the root-owned JSON file for [operator-managed servers](#operator-managed-servers). |
+| `operator-first-owner` | off | [Record the first owner](#confirm-the-first-owner) and answer local confirmation requests. Requires `operator-file` and `provisioning-file`. |
 | `operator-membership` | off | Answer [membership lookups](#look-up-a-members-role) on `operator.sock`. Needs `operator-file`: without it the server refuses to start. |
 | `run-cpus`, `run-memory`, `run-pids` | 8 CPUs (at most the host's), 8 GiB, 4096 | Ceilings per session and member environment, not reservations. |
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
@@ -1308,6 +1309,47 @@ The server does not log or keep the account it was asked about. The
 revision describes this server's database only. It does not tell you
 that the database was restored from a backup or replaced: a caller that
 must know which copy answers checks that separately.
+
+#### Confirm the first owner
+
+A program that [installed the server](edge.md#a-server-a-program-made)
+can later confirm whether the server accepted its first owner and when.
+
+Set `operator-file` and `provisioning-file`, then enable recording before
+the server first connects to the edge.
+
+```sh
+sudo cfd-server config set operator-first-owner true
+```
+
+The server records the claim with the first member at or after `issued_at`
+and before `not_after`, without the usual 30-second clock tolerance.
+If the claim falls outside this interval, [check the clocks and retry](edge.md#a-server-a-program-made).
+After acceptance, keep the original provisioning file unchanged.
+Turning recording on later cannot reconstruct an earlier claim.
+
+Send `POST /v1/first-owner/acceptance` over `operator.sock` with one JSON
+object of at most 4096 bytes. Include exactly these seven strings.
+
+- Use the [membership lookup](#look-up-a-members-role) values for
+  `team`, `provider` and `subject`.
+- Copy `server_id` and `statement_id` from the owner statement.
+- Set `provisioning_sha256` to the SHA-256 digest of the original file
+  bytes and `nonce` to 32 fresh random bytes, both in lowercase hex.
+
+Only a `200` response confirms the claim. Check all seven echoed values
+and the freshness of `observed_at` before using `claimed_at`, the time
+the server accepted the first member. Both are UTC timestamps to the
+second. A read after expiry can confirm an earlier claim. It cannot
+create or renew one. Check installation and restore continuity separately.
+
+A `400` means the request is malformed. A `404` means the lookup is off.
+For a `409`, check the original file and team, completed enrollment and
+current owner. A change to the original super admin’s role, approval,
+merge state or account binding invalidates confirmation, even if undone.
+Transferring ownership to another account also ends confirmation. An
+explicit refusal from the edge preserves it. If the transfer outcome is
+unknown, the server withholds confirmation.
 
 ### Keep the server reachable under load
 

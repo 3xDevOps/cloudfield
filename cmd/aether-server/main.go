@@ -372,6 +372,7 @@ type serveOptions struct {
 	dataDir              *string
 	operatorFile         *string
 	operatorMembership   *bool
+	operatorFirstOwner   *bool
 	durableCommits       *bool
 	addr                 *string
 	webPort              *int
@@ -435,6 +436,7 @@ type serveOptions struct {
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
 	o.operatorFile = fs.String("operator-file", "", "root-owned JSON file with operator limits and compute policy")
+	o.operatorFirstOwner = fs.Bool("operator-first-owner", false, "record the first owner and answer POST /v1/first-owner/acceptance on operator.sock")
 	o.operatorMembership = fs.Bool("operator-membership", false, "answer POST /v1/membership on operator.sock with one account's role and revision; needs -operator-file")
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
 	o.durableCommits = fs.Bool("durable-commits", false, "sync database commits and session history to disk before acknowledging them")
@@ -604,6 +606,9 @@ func serve(args []string) error {
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
 	}
+	if *o.operatorFirstOwner && (*o.operatorFile == "" || *o.provisioningFile == "") {
+		return errors.New("-operator-first-owner needs -operator-file and -provisioning-file")
+	}
 	if *o.operatorMembership && *o.operatorFile == "" {
 		return errors.New("-operator-membership needs -operator-file: the lookup answers only for the operator file's team")
 	}
@@ -734,6 +739,7 @@ func serve(args []string) error {
 		RunDiskBytes:         *o.runDisk,
 		UsageMetrics:         *o.usageMetrics,
 		OperatorMembership:   *o.operatorMembership,
+		OperatorFirstOwner:   *o.operatorFirstOwner,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,

@@ -5081,7 +5081,22 @@ CREATE INDEX idx_room_mentions_unseen ON room_mentions(member_id) WHERE seen_at 
 ALTER TABLE room_mentions ADD COLUMN first_message_id TEXT NOT NULL DEFAULT '';
 UPDATE room_mentions SET first_message_id = message_id;
 `,
-	// v218: runs.timer_fired is 1 once a time the session waited on came, until
+	// v218: one original claim per server, retained across membership changes.
+	`
+CREATE TABLE first_owner_claim (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	server_id TEXT NOT NULL,
+	team TEXT NOT NULL,
+	statement_id TEXT NOT NULL,
+	provisioning_sha256 TEXT NOT NULL,
+	member_id TEXT NOT NULL,
+	provider TEXT NOT NULL,
+	subject TEXT NOT NULL,
+	revision TEXT NOT NULL,
+	claimed_at INTEGER NOT NULL
+);
+`,
+	// v219: runs.timer_fired is 1 once a time the session waited on came, until
 	// a report or a person's prompt answers it, and runs.timer_resets how
 	// many reports in a row answered one by only setting another. A state
 	// report's timer is 'only' when it waits on nothing but times, 'early'
