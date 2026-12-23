@@ -18,7 +18,7 @@ export function PeopleRows({ id, people, active, onPick }: PeopleProps) {
     const detail = people.some((other) => other !== person && other.display_name === person.display_name) && (person.git_email || roleLabel[person.role])
     return (
       <SuggestionRow key={person.id} id={`${id}-${index}`} active={index === active} onPick={() => onPick(person)}>
-        <span aria-hidden className="flex shrink-0"><Avatar name={person.display_name} member={person} /></span>
+        <span aria-hidden className="flex shrink-0"><Avatar name={person.display_name} member={person} size="header" /></span>
         <span className={cn('min-w-0 truncate text-text', detail && 'max-w-[60%] shrink-0')}>{person.display_name}</span>
         {detail && <span className="min-w-0 flex-1 truncate">{detail}</span>}
       </SuggestionRow>

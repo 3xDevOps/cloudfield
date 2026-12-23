@@ -923,7 +923,8 @@ the Needs you group on screen, as a merge proposal does, and neither the
 owner filter nor the workspace hides it.
 
 The page shows them as **Mentions**, after the requests and before
-**Approvals**, one `MentionCard` each; the status panel shows the same cards.
+**Approvals**, one `MentionCard` each, and the status panel shows both the same way
+(`HeadedList`, `src/routes/needs-you/headed-list.tsx`).
 The `J` and `K` queue holds only requests. The session list ends its Needs
 you group with a **Mentions** sub-group whose rows are part of its arrow keys.
 `MentionText` (`src/components/mentions/mention-text.tsx`) draws a message's
@@ -960,7 +961,7 @@ text with its chips from the stored ranges.
   note it does not hold is looked for in a fresh read of the newest messages,
   then in older pages one at a time; a failed read waits for its **Retry**. The
   row that draws the note then centres itself in Details' own scroller, takes
-  focus and fades from `--selection` once (`flash` in `src/lib/motion.ts`, as on
+  focus and wears `--selection` for 1.6 s (`flash` in `src/lib/motion.ts`, as on
   the Memory page). The person's own wheel, touch, press or key gives a
   pending jump up. Once every page is read without it, or when it was deleted,
   **Notes** says "This note is no longer here." until **Dismiss** or the next
@@ -8439,7 +8440,7 @@ if the composer is open, the draft.
   to **Add note**. On a short screen the composer scrolls. While it holds an
   edit to any field, **Replace** on another note leaves it open and says to
   finish or cancel it first. A duplicate answers with the live note already
-  holding the text; its row scrolls into view and flashes.
+  holding the text; its row scrolls into view and wears `--selection` for 1.6 s.
   The composer counts bytes against 1024 and shows its shortcuts under a fine pointer.
 - The footer line, a live region: **Undo** after a removal, then the last result ("Added
   note-…", "Replaced note-… with note-…", "Already kept as note-…") for four

@@ -55,12 +55,12 @@ export type Entrance = {
   index?: number
 }
 
-/** Fades the selected fill off `el` once, to show where a jump landed; nothing under reduced motion. */
+/** Shows where a jump landed: the selected fill over `el`, held while the eye arrives, then faded off. Under reduced motion it holds still for the whole time, then goes. */
 export function flash(el: Element) {
-  if (prefersReducedMotion()) return
   // Read here, not through readToken's cache: --selection changes with the theme.
   const selection = getComputedStyle(document.documentElement).getPropertyValue('--selection').trim()
-  play(el, [{ backgroundColor: selection }, { backgroundColor: 'transparent' }], { duration: '--duration-1000', easing: '--ease-standard' })
+  const fade = [{ backgroundColor: selection, offset: 0.4, easing: easing('--ease-standard') }, { backgroundColor: 'transparent' }]
+  play(el, [{ backgroundColor: selection }, ...(prefersReducedMotion() ? [{ backgroundColor: selection }] : fade)], { duration: '--duration-1600', easing: '--ease-linear' })
 }
 
 const staggerCap = 8

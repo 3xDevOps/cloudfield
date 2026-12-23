@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
-import { memberColor, resolveMember } from '@/lib/member-name'
+import { memberInk, resolveMember } from '@/lib/member-name'
 import type { RoomMention } from '@/lib/types'
 import { useStore } from '@/store'
 
@@ -9,7 +9,7 @@ function Mention({ memberID, name }: { memberID: string; name: string }) {
     <span
       data-slot="mention"
       title={member && member.display_name !== name ? member.display_name : undefined}
-      style={{ color: memberColor(member) }}
+      style={{ color: memberInk(member) }}
       className="rounded-chip bg-[color-mix(in_srgb,currentColor_var(--tone-soft),var(--mention-ground,transparent))] box-decoration-clone px-0.5 font-medium"
     >
       @{name}

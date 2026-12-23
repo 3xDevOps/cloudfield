@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { RefObject } from 'react'
 import { TextareaMirror } from '@/components/textarea-mirror'
-import { memberColor, resolveMember } from '@/lib/member-name'
+import { memberInk, resolveMember } from '@/lib/member-name'
 import type { DraftMention } from '@/lib/mentions'
 import { useStore } from '@/store'
 
-/** Tints the people picked in a text box, each in their colour. Keep it mounted beside the box, so a pick shows at once. */
+/** Draws the people picked in a text box as `MentionText` draws them once sent. Keep it mounted beside the box, so a pick shows at once. */
 export function MentionTint({ textarea, body, mentions }: {
   textarea: RefObject<HTMLTextAreaElement | null>
   body: string
@@ -17,8 +17,8 @@ export function MentionTint({ textarea, body, mentions }: {
   useEffect(() => setBox(textarea.current))
   if (!box || mentions.length === 0) return null
   const ranges = mentions.map(({ member_id, start, length }) => {
-    const color = memberColor(resolveMember({ members, mergedInto }, member_id).member) ?? 'var(--text)'
-    return { start, end: start + length, fill: `color-mix(in srgb, ${color} var(--tone-ring), transparent)` }
+    const color = memberInk(resolveMember({ members, mergedInto }, member_id).member) ?? 'var(--text)'
+    return { start, end: start + length, color, fill: `color-mix(in srgb, ${color} var(--tone-soft), transparent)` }
   })
-  return <TextareaMirror box={box} body={body} ranges={ranges} slot="mention-tint" rangeSlot="mention-range" rangeClassName="rounded-bar box-decoration-clone" />
+  return <TextareaMirror box={box} body={body} ranges={ranges} slot="mention-tint" rangeSlot="mention-range" rangeClassName="rounded-chip shadow-[0_0_0_1px_color-mix(in_srgb,currentColor_var(--tone-soft),transparent)] box-decoration-clone" />
 }

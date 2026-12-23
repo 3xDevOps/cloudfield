@@ -32,7 +32,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Keycap | `Kbd` (`kbd.tsx`) | | [controls.md](controls.md#keycaps) |
 | Menu | `Menu`, `MenuTrigger`, `MenuContent`, `MenuItem`, `MenuCheckboxItem`, `MenuRadioGroup`, `MenuRadioItem`, `MenuShortcut`, `MenuLabel`, `MenuSeparator`, `MenuSub` (`menu.tsx`) | `MenuItem`: `tone="danger"`, `icon`, `description`; `MenuRadioItem`: `icon`, `description` | [controls.md](controls.md#menus) |
 | Suggestion row | `SuggestionRow` (`suggestion-row.tsx`), an option of the list a text box opens while it keeps focus | `id`, `active`, `onPick` | [chat.md](chat.md#the-composer) |
-| Tinted text in a text area | `TextareaMirror` (`web/src/components/textarea-mirror.tsx`) | `box`, `body`, `ranges`, each with its `fill` | [forms.md](forms.md#mentioning-people) |
+| Tinted text in a text area | `TextareaMirror` (`web/src/components/textarea-mirror.tsx`) | `box`, `body`, `ranges`, each with its `fill` and an optional `color` | [forms.md](forms.md#mentioning-people) |
 | Command palette items | `Command`, `CommandInput`, `CommandList`, `CommandGroup`, `CommandItem` (`command.tsx`) | | [controls.md](controls.md#command-items) |
 | Tooltip | `Tooltip` (`tooltip.tsx`) | | [controls.md](controls.md#tooltips) |
 | Resize handle | `Splitter` (`splitter.tsx`) | | [workbench.md](workbench.md#resizing) |

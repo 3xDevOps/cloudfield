@@ -35,7 +35,7 @@ describe('the note box', () => {
   it('lists people from an @, and Enter picks one before it posts the note with the mention', async () => {
     await open()
     await userEvent.type(box(), 'ask @')
-    expect(listed()).toEqual(['BBob TranEnter', 'VVera'])
+    expect(listed()).toEqual(['BTBob TranEnter', 'VVera'])
     expect(box().getAttribute('aria-expanded')).toBe('true')
     await userEvent.type(box(), 'b{Enter}')
     expect(note).not.toHaveBeenCalled()

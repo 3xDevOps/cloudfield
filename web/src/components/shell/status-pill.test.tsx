@@ -150,6 +150,7 @@ describe('status pill', () => {
     fireEvent.click(pill())
     const panel = within(await screen.findByRole('dialog', { name: 'Status' }))
     expect(panel.getByRole('heading', { name: /^Needs you\s*1$/ })).toBeDefined()
+    expect(panel.getByRole('heading', { level: 4, name: /^Mentions\s*1$/ })).toBeDefined()
     expect(panel.queryByText('All quiet')).toBeNull()
     fireEvent.click(within(panel.getByRole('group', { name: 'Bob mentioned you' })).getByRole('button', { name: 'Open' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
