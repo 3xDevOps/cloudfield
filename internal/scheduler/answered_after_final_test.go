@@ -29,6 +29,9 @@ func TestAnsweredDoesNotReplaceTheTurnsOutcome(t *testing.T) {
 		{name: "in a later turn", outcome: domain.RunCompleted, turn: true, want: answeredReasonPrefix + "said so",
 			between: func(t *testing.T, e *testEnv, run domain.RunID) {
 				for _, state := range []agentstatus.Report{{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}, {State: agentstatus.Working, TurnStart: true}} {
+					if state.State == agentstatus.Working {
+						e.pty.submit(run)
+					}
 					if err := e.sched.ReportAgentState(t.Context(), run, state); err != nil {
 						t.Fatal(err)
 					}

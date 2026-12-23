@@ -1375,7 +1375,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 			reportedAt = reportedAt.Add(-reportFinishDeadline)
 		}
 	}
-	var relaunched, idleAt, answeredAt, turnStarted time.Time
+	var relaunched, idleAt, answeredAt, noticeAt, turnStarted time.Time
 	if sc.RelaunchedAt != nil {
 		relaunched = *sc.RelaunchedAt
 	}
@@ -1384,6 +1384,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	}
 	if sc.IdleAnsweredAt != nil {
 		answeredAt = *sc.IdleAnsweredAt
+	}
+	if sc.IdleNoticeAt != nil {
+		noticeAt = *sc.IdleNoticeAt
 	}
 	if sc.TurnStartedAt != nil {
 		turnStarted = *sc.TurnStartedAt
@@ -1505,6 +1508,10 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		idleReportID:        sc.IdleReportID,
 		idleReportAt:        idleAt,
 		answeredAt:          answeredAt,
+		noticeAt:            noticeAt,
+		noticeSeen:          noticeAt,
+		promptsLost:         true,
+		laterReport:         sc.IdleLaterReport,
 		launchMode:          mode,
 		acp:                 acp,
 		appServer:           sc.AppServer || mode == domain.LaunchTUI && startedOnAppServer,

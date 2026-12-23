@@ -44,7 +44,7 @@ func (s *Scheduler) staysPausedLocked(e *supervised) bool {
 func (s *Scheduler) turnPending(e *supervised) bool {
 	s.mu.Lock()
 	enhanced := e.acp && e.launchMode == domain.LaunchACP
-	working := e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools || e.betweenTurns
+	working := e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools || e.betweenTurns || s.worksUnderSuccessLocked(e)
 	s.mu.Unlock()
 	if working || !enhanced {
 		return working

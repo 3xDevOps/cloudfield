@@ -118,7 +118,7 @@ line. The base coordination method set is:
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `coord.status` | `{}` for compact status or one of `file`, `search`, `peer`, `full` | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
-| `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
+| `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status`, optional `hint` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
 | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
@@ -256,6 +256,11 @@ is read once its owner <id>, or another member who may steer it, resumes the
 session with Resume or `cloudfield resume <to>` ``, with `whose sandbox did
 not start` in place of `with no sandbox` after a failed start. If the message
 has already started the sandbox, the receipt gives the plain lifecycle status.
+For a recipient that [reported success and stays done](#a-reported-success-stands),
+the receipt of a message that does not reopen it carries a `hint`: ``The
+message is in the session's inbox. The session is done, and this message does
+not reopen it. To ask it for work: `cloudfield-internal ask --to <to> --body
+'<question>'` ``. `recipient_status` stays the plain status.
 An idempotent retry reports the current status, which is a
 terminal status if the recipient has since finished. The message waits in the
 inbox whatever the status. A refused send names its reason:
@@ -448,7 +453,7 @@ it types one line that points at the inbox, never a message:
    [harnesses.md](harnesses.md#typed-wake).
 
 A session owes a wake while it has unread mail that no wake has yet started a turn for. Announcing mail inside a turn
-does not settle it. A [limit notice](#limit-notices-and-the-sessions-size) owes no wake. The server retries an owed wake when mail arrives, a turn
+does not settle it. A [limit notice](#limit-notices-and-the-sessions-size) owes no wake, nor does mail that leaves [a reported success](#a-reported-success-stands) standing. The server retries an owed wake when mail arrives, a turn
 ends, a paused session resumes, protection or control changes, and at least every
 30 seconds, until a turn starts or the mail is acknowledged.
 
@@ -2652,6 +2657,40 @@ Refusals name the cause: subsessions off for the owner, a Background parent
 parent that cannot wake on mail, an account outside the
 allowed set, or the workspace budget.
 
+### A reported success stands
+
+An interactive session that reported success stays done, with its summary and
+its owner's review choice, until one of these reaches its agent:
+
+- a person's message, a person's answer to a question the session asked, or a
+  person's decision that leaves it work, such as an allowed force push;
+- a question from another session (`ask`);
+- any message from the parent session it is attached to now.
+
+Everything else leaves it done, also across a server restart: another
+session's message or reply, a subsession's report, and the server's own
+notices. That mail starts no turn and stays in the inbox, where the
+message that reopens the session finds it. Two kinds start a turn that leaves the
+session done: a [wait](#report-an-outcome) of its own that resolves, and an
+inbox full of unread messages, which would refuse a question. A turn the
+agent's own background task starts leaves it done too. An `answered` or
+`waiting` report in such a turn does not replace the success, and a turn that
+ends with no report is not reminded. A `failure`, `blocked` or `needs-input`
+report does replace it.
+
+A Codex terminal that needs an answer in such a turn shows **Needs you** with
+`waiting for your answer in the terminal`, and is done again once answered.
+
+In a Standard session, a person's message is one sent from the dashboard or a
+line submitted with Enter in its terminal, also one queued while the agent
+still worked on the turn that reports the success. An answer to a question or
+an approval that the agent reports is no message. Where Cloudfield cannot tell,
+it reopens the session, so that nothing you ask for is left under a success. A
+turn of the agent's own can then show as work. For an agent without [status
+reporting](harnesses.md#status-reporting), output that goes on or a file change
+after the report reopens the session too, unless a wait that just woke it
+explains them.
+
 ### Report an outcome
 
 ```sh
@@ -2742,7 +2781,8 @@ What a report does depends on the session:
   owner marks it complete, and never counts as **Needs you**
   ([review](failure-handling.md#review)); a failure shows **Failed**. The
   composer, native terminal, container and Enhanced agent remain
-  live. The next working turn clears the shown outcome and the review. A report received after turn end is shown immediately. Without a
+  live. The next working turn clears a shown failure; a shown success
+  [stands until something reopens it](#a-reported-success-stands). A report received after turn end is shown immediately. Without a
   status reporter, the first poll two minutes after the report shows it;
   the stall detector can also reveal it. Neither path interrupts an open
   input request. A report does not start a retention timer or publish a

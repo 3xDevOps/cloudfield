@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -386,13 +387,14 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 		if turnAt.After(started) {
 			started = turnAt
 		}
-		activity, observed := started, false
+		activity, observed, wrote := started, false, false
 		if t := s.driver(acp).LastActivity(e.runID); t.After(activity) {
 			activity, observed = t, true
 		}
 		if t, ok := s.cfg.Git.LastFileChange(e.runID); ok && t.After(activity) {
-			activity, observed = t, true
+			activity, observed, wrote = t, true, true
 		}
+		submitted := s.cfg.PTY.Submitted(ptyhost.RunSession(e.runID))
 
 		s.mu.Lock()
 		if s.runs[e.runID] == e && !e.paused && !e.finalizing {
@@ -401,17 +403,23 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 				activity, observed = e.lastWorking, true
 			}
 			idle := now.Sub(activity)
+			submitted = e.submittedLine(submitted)
 			// A run whose harness reports both ends of a turn and has said
 			// it is waiting is released by the agent's own next report, not
 			// by anything on the terminal.
 			heldForTheMember := (e.agentReport.State == agentstatus.Idle &&
-				e.reporter == harness.ReporterFull) || e.questionHeld(e.agentReport)
+				e.reporter == harness.ReporterFull) || e.outcomeHeld(e.agentReport, submitted) ||
+				e.launchMode == domain.LaunchACP && e.successKept(submitted) || e.noticeExplains(activity, submitted, s.cfg.StallThreshold)
 			limit := s.cfg.stallLimit(liveness.Phase, heldByTasks(e.agentReport), reminder)
 			// Released only by activity newer than what parked it.
 			released := e.status == domain.RunNeedsAttention && observed &&
 				idle <= min(limit, s.cfg.StallThreshold) && !heldForTheMember
 			if released && (e.agentReport.State == agentstatus.Idle || e.idleShown) {
-				released = e.unparks(activity, s.cfg.turnTail)
+				if e.successKept(submitted) {
+					released = e.resumes(activity, wrote, s.cfg.turnTail, 2*s.cfg.PollInterval)
+				} else {
+					released = e.unparks(activity, s.cfg.turnTail)
+				}
 			}
 			var err error
 			switch {
@@ -434,7 +442,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 				// the next quiet threshold parks it as a stall again - and
 				// a restart must not resurrect the report this clears.
 				old := e.sidecar()
-				oldParked, oldActivity, oldTurn := e.parkedAt, e.postParkActivity, e.turnStartedAt
+				oldParked, oldActivity, oldTurn, oldAnswered := e.parkedAt, e.postParkActivity, e.turnStartedAt, e.answeredAt
 				// The resumed activity is the next turn's start: a turn-end
 				// reporter sends none.
 				e.turnStartedAt = activity
@@ -448,6 +456,9 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 				}
 				e.parkedAt, e.postParkActivity = time.Time{}, time.Time{}
 				if e.idleShown {
+					if e.idleReason == reportedSuccessReason {
+						e.answeredAt = time.Now().UTC()
+					}
 					e.idleReason, e.idleShown = "", false
 				}
 				err = s.writeSidecar(e.sidecar())
@@ -457,7 +468,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 				}
 				if err != nil {
 					e.agentReport = old.agentReport()
-					e.parkedAt, e.postParkActivity, e.turnStartedAt = oldParked, oldActivity, oldTurn
+					e.parkedAt, e.postParkActivity, e.turnStartedAt, e.answeredAt = oldParked, oldActivity, oldTurn, oldAnswered
 					e.idleReason, e.idleShown = old.IdleReason, old.IdleShown
 					err = errors.Join(err, s.writeSidecar(old))
 				}
@@ -488,6 +499,21 @@ func (e *supervised) unparks(activity time.Time, tail time.Duration) bool {
 		return false
 	}
 	return activity.After(e.postParkActivity)
+}
+
+// resumes is unparks for a run that rests on a success with no line
+// submitted since: a file change past the tail shows work, and output only
+// when it goes on, moving again within gap. A redraw now and then does not.
+// Caller must hold s.mu.
+func (e *supervised) resumes(activity time.Time, wrote bool, tail, gap time.Duration) bool {
+	if wrote && activity.After(e.parkedAt.Add(tail)) {
+		return true
+	}
+	if !e.postParkActivity.IsZero() && activity.Sub(e.postParkActivity) > gap {
+		e.postParkActivity = activity
+		return false
+	}
+	return e.unparks(activity, tail)
 }
 
 const (

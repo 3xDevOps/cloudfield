@@ -362,6 +362,11 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 			if answerErr := d.s.answerReached(run.ID, sent); answerErr != nil {
 				slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", answerErr)
 			}
+			// A message sent before a success and queued behind the turn that
+			// reported it is work for the next turn.
+			if reopenErr := d.s.Reopen(run.ID, time.Now().UTC()); reopenErr != nil {
+				slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", reopenErr)
+			}
 		}
 		if untitled && taken == nil {
 			d.s.setProvisionalRunTitle(run.ID, prompt.Text)

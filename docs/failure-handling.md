@@ -414,7 +414,10 @@ recorded in your name. After the close the row becomes a strip with
 **Archive**, which hides the session from the sidebar and lists until
 **Restore**, or with the reason the server would refuse to archive it.
 
-Any new turn clears the review, and a later success report asks again.
+What [reopens the session](coordination.md#a-reported-success-stands) clears
+the review, and the next success report asks again. A turn that fails in a
+finished session shows its failure. Once a later turn ends well, the success is
+back, as put off if you had chosen **Review later**.
 
 #### Mark all complete
 
@@ -438,8 +441,8 @@ runs out of time, **Check again** repeats it; your choices clear when the new an
 server first reads the open pull requests of the listed sessions' subsessions
 again from GitHub, and checks each session
 again as it closes it, against what the dialog showed you; one that changed
-since, such as one that gained a warning, reported again, was paused or was
-reopened, is not closed, and the dialog lists it with the server's error
+since, such as one that gained a warning, reported again, was paused, was
+reopened or whose agent works again, is not closed, and the dialog lists it with the server's error
 under `Marked 44 complete. 2 were not closed:`. Each close returns before
 the session's end finishes; the result counts those still ending, as in
 `Marked 44 complete. 2 are still closing.`, and each session's page shows
@@ -547,6 +550,13 @@ the session shows in **Finished: review**, its own group with its own
 count below Needs you, and the label `Finished: review` in the dashboard and
 `cfd sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
+
+A reported success stays until a person's message, another session's question
+or a message from its parent session reopens it. What else reaches the
+session leaves the success and your review choice as they are
+([A reported success stands](coordination.md#a-reported-success-stands)). A
+message that leaves the session finished stays unread, so closing the session
+can still warn about unread mail.
 
 A reported success with an open attached subsession (queued, starting, or
 live in any state, including one that reported) is not Finished: review
