@@ -249,3 +249,24 @@ func TestUnwindCopyOutcomes(t *testing.T) {
 		})
 	}
 }
+
+// The sandbox can replace the CLI with one that never stops answering.
+func TestUnwindCopyBoundsWhatItReads(t *testing.T) {
+	t.Parallel()
+	e, side, run := copyEnv(t, "copilot", "say pong", "second")
+	side.mu.Lock()
+	side.serve = func(in io.Reader, out, _ io.Writer) {
+		go func() { _, _ = io.Copy(io.Discard, in) }()
+		header := []byte("Pad: " + strings.Repeat("a", 4000) + "\n")
+		for {
+			if _, err := out.Write(header); err != nil {
+				return
+			}
+		}
+	}
+	side.mu.Unlock()
+	err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, admitNow)
+	if err == nil || !strings.Contains(err.Error(), "sent more than 128 MiB") {
+		t.Fatalf("unwind = %v, want the limit", err)
+	}
+}

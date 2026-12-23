@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/textproto"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +23,11 @@ import (
 
 // copyFrameMax bounds one answer of a copier, which can hold every message of
 // a conversation.
-const copyFrameMax = 64 << 20
+const copyFrameMax = 10 << 20
+
+// copyReadMax bounds all a copier answers. Copilot's lists what its tools
+// printed too, twice.
+const copyReadMax = 128 << 20
 
 var errCopierExited = errors.New("the agent's CLI exited before it copied the conversation")
 
@@ -89,8 +92,12 @@ func (s *Scheduler) copyConversation(ctx context.Context, r *domain.Run, profile
 		return made, fmt.Errorf("start the agent's CLI: %w", err)
 	}
 	made, err = talk(ctx, s, exec, errCopierExited, func(in io.WriteCloser, out io.Reader) (conversationCopy, error) {
-		c := newCopier(profile.Name, conversation, in, out)
+		limited := &io.LimitedReader{R: out, N: copyReadMax}
+		c := newCopier(profile.Name, conversation, in, limited)
 		copied, copyErr := copyBefore(c, at)
+		if limited.N <= 0 {
+			return conversationCopy{}, fmt.Errorf("the agent's CLI sent more than %d MiB", copyReadMax>>20)
+		}
 		if rpc, ok := c.(*rpcCopier); ok {
 			copied.Stray = rpc.stray
 		}
@@ -327,6 +334,25 @@ type copilotCopier struct {
 	calls        int
 }
 
+// length reads the header of an answer, whose lines the reader's buffer bounds.
+func (c *copilotCopier) length() (int, error) {
+	for n := -1; ; {
+		line, err := c.out.ReadSlice('\n')
+		if err != nil {
+			return 0, err
+		}
+		name, value, _ := strings.Cut(strings.TrimSpace(string(line)), ":")
+		switch {
+		case name == "":
+			return n, nil
+		case strings.EqualFold(name, "Content-Length"):
+			if n, err = strconv.Atoi(strings.TrimSpace(value)); err != nil {
+				return 0, err
+			}
+		}
+	}
+}
+
 func (c *copilotCopier) call(method string, params, result any) error {
 	c.calls++
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": c.calls, "method": method, "params": params})
@@ -337,12 +363,11 @@ func (c *copilotCopier) call(method string, params, result any) error {
 		return fmt.Errorf("%w: %w", errCopierExited, err)
 	}
 	for {
-		header, err := textproto.NewReader(c.out).ReadMIMEHeader()
+		n, err := c.length()
 		if err != nil {
 			return fmt.Errorf("%w: %w", errCopierExited, err)
 		}
-		n, err := strconv.Atoi(header.Get("Content-Length"))
-		if err != nil || n < 0 || n > copyFrameMax {
+		if n < 0 || n > copyFrameMax {
 			return fmt.Errorf("unexpected answer of the agent's CLI: %d bytes", n)
 		}
 		frame := make([]byte, n)
@@ -370,7 +395,7 @@ func (c *copilotCopier) call(method string, params, result any) error {
 
 func (c *copilotCopier) sent(conversation string) ([]sentMessage, error) {
 	var messages []sentMessage
-	params := map[string]any{"sessionId": conversation, "max": 1000}
+	params := map[string]any{"sessionId": conversation, "max": 100}
 	for {
 		var page struct {
 			Events []struct {
