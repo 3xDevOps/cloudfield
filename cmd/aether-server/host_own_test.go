@@ -40,7 +40,7 @@ func TestAMachineInstallsOnlyTheReleaseItsServerRuns(t *testing.T) {
 		error string
 	}{
 		{"the server's release", fleet.Settings{Release: "v1.3.0", BuildSHA256: digest}, nil, ""},
-		{"no release", fleet.Settings{BuildSHA256: digest}, nil, "the server runs a build that is no release: update this machine by hand"},
+		{"no release", fleet.Settings{BuildSHA256: digest}, nil, "the main server runs a build that is no release: update this machine by hand"},
 		{"another binary than the release's", fleet.Settings{Release: "v1.3.0", BuildSHA256: strings.Repeat("1", 64)}, nil, "is not the one of v1.3.0"},
 		{"older than it joined with", fleet.Settings{Release: "v1.3.0", BuildSHA256: digest},
 			func(r *releasetest.Release) { r.SetBuild("v1.3.0", "stable", 19, 0) }, "older than v1.2.0, which this machine joined with"},
@@ -249,7 +249,7 @@ func TestAMachineWhoseServerCannotBeAskedIsLeftAsItIs(t *testing.T) {
 	if err := discardSessions(t.Context(), &bytes.Buffer{}, dir, yes); err == nil || !strings.Contains(err.Error(), "nothing was deleted") {
 		t.Errorf("discard-sessions with no server to ask = %v", err)
 	}
-	if _, err := settleEarlierJoin(t.Context(), &bytes.Buffer{}, dir, noServer, true); err == nil || !strings.Contains(err.Error(), "already joined the Cloudfield server at "+noServer) {
+	if _, err := settleEarlierJoin(t.Context(), &bytes.Buffer{}, dir, noServer, true); err == nil || !strings.Contains(err.Error(), "already joined the main server at "+noServer) {
 		t.Errorf("a join over a join whose server cannot be asked = %v", err)
 	}
 	held, err := heldSessions(dir)

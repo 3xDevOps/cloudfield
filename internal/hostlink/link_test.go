@@ -274,7 +274,7 @@ func TestRefusalsKeepTheirReason(t *testing.T) {
 
 	other := startLink(t, p.ln.Addr().String(), edgeproto.ServerID(newKey(t).PublicKey()))
 	st := waitStatus(t, other, "refused", func(s Status) bool { return s.State == StateRefused })
-	if !strings.Contains(st.Error, "is not the Cloudfield server the join code named") {
+	if !strings.Contains(st.Error, "is not the main server the join code named") {
 		t.Fatalf("pin refusal = %q", st.Error)
 	}
 	if n := p.hellos.Load(); n != 1 {
@@ -431,7 +431,7 @@ func TestRefusedJoinLeavesNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "is not the Cloudfield server the join code named") {
+	if _, err = Join(context.Background(), dir, p.ln.Addr().String(), code, "", false); err == nil || !strings.Contains(err.Error(), "is not the main server the join code named") {
 		t.Fatalf("join with another server's code = %v", err)
 	}
 	if _, err = os.Stat(KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {
@@ -444,7 +444,9 @@ func TestRefusedJoinLeavesNoKey(t *testing.T) {
 func TestAJoinWhoseAnswerIsLostIsResumed(t *testing.T) {
 	t.Parallel()
 	p := startPrimary(t)
+	p.mu.Lock()
 	p.verified = func(c net.Conn) error { return c.Close() }
+	p.mu.Unlock()
 	code, err := hostproto.NewJoinCode(edgeproto.ServerID(p.key.PublicKey()))
 	if err != nil {
 		t.Fatal(err)
@@ -477,9 +479,11 @@ func TestAJoinWhoseAnswerIsLostIsResumed(t *testing.T) {
 func TestAJoinWithARefusedCodeLeavesNothing(t *testing.T) {
 	t.Parallel()
 	p := startPrimary(t)
+	p.mu.Lock()
 	p.verified = func(net.Conn) error {
 		return &ssh.BannerError{Err: errors.New("refused"), Message: "this join code expired\n"}
 	}
+	p.mu.Unlock()
 	code, err := hostproto.NewJoinCode(edgeproto.ServerID(p.key.PublicKey()))
 	if err != nil {
 		t.Fatal(err)

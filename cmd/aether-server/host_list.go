@@ -75,19 +75,19 @@ func listHosts(ctx context.Context, w io.Writer, db *store.DB) error {
 		return err
 	}
 	if len(hosts) == 0 {
-		_, err = fmt.Fprintln(w, "No host has joined this server.")
+		_, err = fmt.Fprintln(w, "No machine has joined this server.")
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tNAME\tMODE\tSESSION CAP\tFINGERPRINT\tRELEASE\tJOINED\tLAST SEEN")
+	_, _ = fmt.Fprintln(tw, "ID\tNAME\tNEW SESSIONS\tSESSION CAP\tFINGERPRINT\tRELEASE\tJOINED\tLAST SEEN")
 	for _, h := range hosts {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", h.ID, printable(h.Name), h.Mode, h.SessionCap,
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", h.ID, printable(h.Name), machineMode(h.Mode), h.SessionCap,
 			hostFingerprint(h.PublicKey), orDash(printable(h.Release)), h.JoinedAt.UTC().Format(time.RFC3339), lastSeen(h.LastSeenAt))
 	}
 	if err = tw.Flush(); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(w, "\nWhether each host is connected now is unknown from the console: the running server holds it in memory.")
+	_, err = fmt.Fprintln(w, "\nWhether each machine is connected now is unknown from the console: the running server holds it in memory.")
 	return err
 }
 
@@ -96,27 +96,38 @@ func listHosts(ctx context.Context, w io.Writer, db *store.DB) error {
 func removeHost(ctx context.Context, w io.Writer, db *store.DB, id domain.HostID, now time.Time) error {
 	h, err := db.GetHost(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("no host %s: %w", id, err)
+		return fmt.Errorf("no machine %s: %w", id, err)
 	}
 	if err != nil {
 		return err
 	}
 	if h.RemovedAt != nil {
-		return fmt.Errorf("host %s (%s) was removed at %s", h.ID, printable(h.Name), h.RemovedAt.UTC().Format(time.RFC3339))
+		return fmt.Errorf("machine %s (%s) was removed at %s", h.ID, printable(h.Name), h.RemovedAt.UTC().Format(time.RFC3339))
 	}
 	sessions, err := db.HostSessions(ctx)
 	if err != nil {
 		return err
 	}
 	if n := sessions[id]; n > 0 {
-		return fmt.Errorf("host %s (%s) still has %d sessions, and their newest work may be on it alone: remove it on the dashboard's Machines page or with `cfd machine remove %s`, which saves them first",
+		return fmt.Errorf("machine %s (%s) still has %d sessions, and their newest work may be on it alone: remove it on the dashboard's Machines page or with `cfd machine remove %s`, which saves them first",
 			h.ID, printable(h.Name), n, h.ID)
 	}
 	if err = db.RemoveHost(ctx, id, "", now); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "Removed host %s (%s). Its key is refused from now on; a connected host is disconnected at its next heartbeat.\n", h.ID, printable(h.Name))
+	_, err = fmt.Fprintf(w, "Removed machine %s (%s). Its key is refused from now on; a connected machine is disconnected at its next heartbeat.\n", h.ID, printable(h.Name))
 	return err
+}
+
+// machineMode is mode in the words of the dashboard and the CLI.
+func machineMode(mode domain.HostMode) string {
+	switch mode {
+	case domain.HostJoined:
+		return "not turned on yet"
+	case domain.HostNamed:
+		return "only when picked"
+	}
+	return string(mode)
 }
 
 func hostFingerprint(key string) string {

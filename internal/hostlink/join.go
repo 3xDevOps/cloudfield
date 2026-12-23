@@ -65,7 +65,7 @@ func Join(ctx context.Context, dataDir, addr, code, name string, bareVMs bool) (
 	case pinned.Pinned() && signed.CheckKey(pinned.PlacementKey) != nil:
 		return nil, fmt.Errorf("join %s: %s: placement key: %w", addr, linkPath(dataDir), signed.CheckKey(pinned.PlacementKey))
 	case pinned.Pinned() && pinned.ServerID != serverID:
-		return nil, fmt.Errorf("join %s: this machine is pinned to the Cloudfield server %s and its placement key, in %s; it joins no other", addr, pinned.ServerID, linkPath(dataDir))
+		return nil, fmt.Errorf("join %s: this machine is pinned to the main server %s and its placement key, in %s; it joins no other", addr, pinned.ServerID, linkPath(dataDir))
 	}
 	_, statErr := os.Stat(KeyPath(dataDir))
 	signer, err := sshd.LoadOrCreateHostKey(KeyPath(dataDir))
@@ -164,7 +164,7 @@ func (j *Joined) finish(ctx context.Context, dataDir string, client *ssh.Client,
 		}
 	}
 	if err = writeJSON(linkPath(dataDir), j.Link); err != nil {
-		return fmt.Errorf("the primary lists this machine as %s, but %w", j.HostID, err)
+		return fmt.Errorf("the main server lists this machine as %s, but %w", j.HostID, err)
 	}
 	return nil
 }
@@ -204,18 +204,18 @@ func Removed(ctx context.Context, dataDir string) (bool, error) {
 func (j *Joined) pin(team string, key []byte) error {
 	if team == "" && len(key) == 0 {
 		if j.Pinned() {
-			return fmt.Errorf("the primary showed no team and placement key, and this machine pinned both when it first joined (team %s); the pinned ones stay", j.Team)
+			return fmt.Errorf("the main server showed no team and placement key, and this machine pinned both when it first joined (team %s); the pinned ones stay", j.Team)
 		}
 		return nil
 	}
 	if err := workerv1.CheckTeam(team); err != nil {
-		return fmt.Errorf("the primary showed a placement key with %w", err)
+		return fmt.Errorf("the main server showed a placement key with %w", err)
 	}
 	if err := signed.CheckKey(key); err != nil {
-		return fmt.Errorf("the primary's placement key: %w", err)
+		return fmt.Errorf("the main server's placement key: %w", err)
 	}
 	if j.Pinned() && (j.Team != team || !bytes.Equal(j.PlacementKey, key)) {
-		return fmt.Errorf("the primary showed team %s and a placement key other than the ones this machine pinned when it first joined (team %s); the pinned ones stay", team, j.Team)
+		return fmt.Errorf("the main server showed team %s and a placement key other than the ones this machine pinned when it first joined (team %s); the pinned ones stay", team, j.Team)
 	}
 	j.Team, j.PlacementKey = team, key
 	return nil

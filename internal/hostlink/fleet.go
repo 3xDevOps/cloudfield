@@ -86,7 +86,7 @@ func (f *Fleet) PrimaryKey() (ed25519.PublicKey, error) {
 			return key, nil
 		}
 	}
-	return nil, errors.New("the server's host key is no Ed25519 key, and only such a server runs sessions on joined machines")
+	return nil, errors.New("the main server's SSH key is no Ed25519 key, and only a server with one runs sessions on joined machines")
 }
 
 // DialContext opens a connection to the fleet service. The network and the

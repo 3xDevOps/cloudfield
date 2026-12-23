@@ -297,10 +297,10 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 	}
 	removed, err := hostlink.Removed(ctx, dir)
 	if err != nil {
-		return fmt.Errorf("the server at %s cannot be asked whether it removed this machine, so nothing was deleted: %w", link.Primary, err)
+		return fmt.Errorf("the main server at %s cannot be asked whether it removed this machine, so nothing was deleted: %w", link.Primary, err)
 	}
 	if !removed {
-		return fmt.Errorf("the server at %s still lists this machine, so nothing was deleted: remove the machine there first", link.Primary)
+		return fmt.Errorf("the main server at %s still lists this machine, so nothing was deleted: remove the machine there first", link.Primary)
 	}
 	held, err := heldSessions(dir)
 	if err != nil {
@@ -310,11 +310,11 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 		_, _ = fmt.Fprintln(w, "this machine holds no session")
 		return nil
 	}
-	_, _ = fmt.Fprintf(w, "this machine holds %s of the server at %s, which removed it:\n", countOf(len(held), "session"), link.Primary)
+	_, _ = fmt.Fprintf(w, "this machine holds %s of the main server at %s, which removed it:\n", countOf(len(held), "session"), link.Primary)
 	for _, id := range held {
 		_, _ = fmt.Fprintln(w, "  "+id)
 	}
-	_, _ = fmt.Fprintln(w, "work in them that was not saved to the server is lost for good")
+	_, _ = fmt.Fprintln(w, "work in them that was not saved to the main server is lost for good")
 	if ask != nil {
 		if yes, askErr := ask("delete them? [y/N] "); askErr != nil {
 			return askErr

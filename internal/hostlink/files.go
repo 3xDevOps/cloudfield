@@ -70,9 +70,9 @@ func sawEpoch(dataDir string, shown int64) error {
 	}
 	switch {
 	case shown < 1:
-		return errors.New("the primary showed no epoch, and this machine pinned its placement key: it takes a link only at an epoch")
+		return errors.New("the main server showed no epoch, and this machine pinned its placement key: it takes a link only at an epoch")
 	case shown < seen:
-		return fmt.Errorf("the primary showed epoch %d and this machine has seen %d: it takes no link of a lower one", shown, seen)
+		return fmt.Errorf("the main server showed epoch %d and this machine has seen %d: it takes no link of a lower one", shown, seen)
 	case shown == seen:
 		return nil
 	}

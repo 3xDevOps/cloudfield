@@ -353,7 +353,7 @@ func (l *linker) session(ctx context.Context) error {
 		case err := <-lost:
 			return err
 		case <-silence.C:
-			return fmt.Errorf("the primary answered no heartbeat for %s", time.Since(heard).Round(time.Second))
+			return fmt.Errorf("the main server answered no heartbeat for %s", time.Since(heard).Round(time.Second))
 		case <-beat.C:
 			if err := current(); err != nil {
 				return err
