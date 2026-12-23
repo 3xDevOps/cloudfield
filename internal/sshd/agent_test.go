@@ -463,7 +463,7 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 		"ownbot": {Name: "ownbot", DisplayName: "ownbot", Glyph: "custom", Source: "member", Installed: true, Executable: "ownbot",
 			Enhanced: "none", AssistantSideQuestions: true, DefaultMode: "tui", OwnAccountOnly: true},
 		"omp": {Name: "omp", DisplayName: "oh-my-pi", Glyph: "omp", Source: "shipped", Installed: false, Executable: "omp",
-			Enhanced: "native", Switchable: true, SideQuestions: true, StandardSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, Unavailable: refusal, EffortLevels: levels("omp")},
+			Enhanced: "native", Switchable: true, Unwindable: true, SideQuestions: true, StandardSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, Unavailable: refusal, EffortLevels: levels("omp")},
 	} {
 		got := agents[name]
 		got.InstallScript, got.EnhancedInstallScript, got.LoginCommand, got.LoginKind, got.ConsoleLoginCommand = "", "", "", "", ""

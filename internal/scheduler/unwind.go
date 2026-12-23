@@ -113,6 +113,22 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 		if back.Conversation != "" {
 			back.Conversation = next.Previous
 		}
+	} else if len(profile.CopyArgs) > 0 {
+		at, findErr := acphost.FindSent(sess.Log(), seq)
+		if findErr != nil {
+			return findErr
+		}
+		copying, cancel := context.WithTimeout(ctx, acpConnectTimeout)
+		next.Conversation, err = s.copyConversation(copying, run, profile, sess.SessionID(), at)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("copy the conversation: %w", err)
+		}
+		next.From, next.Messages = at.From, at.Messages
+		if next.Conversation != "" {
+			// These agents copy what the kept messages cost, too.
+			charged = &at.Cost
+		}
 	} else {
 		points, pointsErr := acphost.UnwindPoints(sess.Log(), seq)
 		if pointsErr != nil {
@@ -228,7 +244,7 @@ func (s *Scheduler) lastUnwind(run domain.RunID) (seq int64) {
 	return seq
 }
 
-// setAgentCost has run charged from cost on: a copied conversation counts its
+// setAgentCost has run charged from cost on: a new conversation counts its
 // cost from zero, and the original from what it was charged. nil leaves a
 // cost the server never knew.
 func (s *Scheduler) setAgentCost(ctx context.Context, run domain.RunID, cost *float64) {

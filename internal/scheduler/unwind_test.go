@@ -19,7 +19,13 @@ func unwindEnv(t *testing.T, messages ...string) (*testEnv, *acpRuntime, domain.
 	t.Helper()
 	e, rt := newACPEnv(t)
 	installInHome(t, e, "claude-agent-acp")
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, messages[0], "claude", domain.LaunchACP)
+	return e, rt, e.converse(t, "claude", messages...)
+}
+
+// converse launches an Enhanced session of agent with a turn for each message.
+func (e *testEnv) converse(t *testing.T, agent string, messages ...string) domain.RunID {
+	t.Helper()
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, messages[0], agent, domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +34,7 @@ func unwindEnv(t *testing.T, messages ...string) (*testEnv, *acpRuntime, domain.
 	for i, m := range messages[1:] {
 		e.say(t, run.ID, m, i+2)
 	}
-	return e, rt, run.ID
+	return run.ID
 }
 
 // say sends text and waits for the log's nth finished turn.

@@ -118,6 +118,11 @@ func (p Profile) SideQuestionCommand(session, model, effort string, enhanced boo
 	return p.ACPCommand(adapter, args[0], "")
 }
 
+// CopyCommand starts the program CopyArgs name for conversation session.
+func (p Profile) CopyCommand(session string) []string {
+	return expand(p.CopyArgs, SessionPlaceholder, session)
+}
+
 // ACPCommand is the argv that starts adapter. An adapter with a bundled CLI
 // runs cli from PATH instead when it is at least the bundled version and the
 // environment names no CLI. version is that of cli in ~/.local/bin, the first

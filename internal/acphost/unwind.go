@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -125,6 +127,109 @@ func UnwindPoints(log *Log, seq int64) ([]UnwindPoint, error) {
 				if len(points) == maxUnwindPoints {
 					return points, nil
 				}
+			}
+		}
+		before = items[0].Seq
+	}
+}
+
+// Sent is a message of the log with what finds it in the agent's own list of
+// what people sent, for an agent that gives its messages no id over ACP.
+type Sent struct {
+	// From and Messages are UnwindPoint's.
+	From     int64
+	Messages int
+	// Cost is the conversation's running cost up to From.
+	Cost float64
+
+	text    string
+	partial bool
+	// after of the of messages that match text came later.
+	after, of int
+}
+
+// matches reports whether sent, as the agent holds it, is s's text. Its
+// instructions and the attachments of a prompt follow the text there.
+func (s Sent) matches(sent string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(sent), s.text)
+	next, _ := utf8.DecodeRuneInString(rest)
+	return ok && (rest == "" || s.partial || unicode.IsSpace(next))
+}
+
+// Find is the index of s among texts, all messages people sent the agent in
+// its conversation, oldest first.
+func (s Sent) Find(texts []string) (int, error) {
+	var at []int
+	for i, text := range texts {
+		if s.matches(text) {
+			at = append(at, i)
+		}
+	}
+	if len(at) != s.of {
+		return 0, refuseUnwind(fmt.Sprintf("the agent holds this message %d times and the chat shows it %d times; pick another one", len(at), s.of))
+	}
+	return at[s.of-1-s.after], nil
+}
+
+// FindSent looks up the message of item seq, which must have started a turn of
+// the agent's conversation.
+func FindSent(log *Log, seq int64) (Sent, error) {
+	if gone, err := cleared(log); err != nil {
+		return Sent{}, err
+	} else if gone {
+		return Sent{}, refuseUnwind("the conversation was cleared with a command")
+	}
+	it, ok, err := log.Item(seq)
+	if err != nil {
+		return Sent{}, err
+	}
+	if !ok || it.Kind != KindMessage || it.Message == nil || it.Message.Role != "user" {
+		return Sent{}, refuseUnwind("there is no such message")
+	}
+	s := Sent{text: strings.TrimSpace(it.Message.Text), partial: it.Truncated}
+	if s.text == "" {
+		return Sent{}, refuseUnwind("the message has no text to find it by; pick another one")
+	}
+	found, costed := false, false
+	done := func() (Sent, error) {
+		switch {
+		case !found:
+			return Sent{}, refuseUnwind("the message is not part of the agent's conversation any more")
+		case s.From == 0:
+			return Sent{}, refuseUnwind("the message did not start a turn; pick the one that did")
+		}
+		return s, nil
+	}
+	for before := int64(math.MaxInt64); ; {
+		items, err := log.ReadBefore(before, 512)
+		if err != nil {
+			return Sent{}, err
+		}
+		if len(items) == 0 {
+			return done()
+		}
+		for _, it := range slices.Backward(items) {
+			switch {
+			case it.Kind == KindReset, it.Kind == KindNotice && it.Notice != nil && it.Notice.Title == SwitchedFromStandard:
+				return done()
+			case it.Kind == KindMessage && it.Message != nil && it.Message.Role == "user":
+				if found && s.From == 0 {
+					return Sent{}, refuseUnwind("the message was added to a running turn; pick the one that started it")
+				}
+				if s.matches(it.Message.Text) {
+					s.of++
+					if !found && it.Seq != seq {
+						s.after++
+					}
+				}
+				if s.From == 0 {
+					s.Messages++
+				}
+				found = found || it.Seq == seq
+			case it.Kind == KindTurnStart && found && s.From == 0:
+				s.From = it.Seq
+			case s.From != 0 && !costed && it.Kind == KindUsage && it.Usage.Cost != nil && it.Usage.Currency == "USD":
+				s.Cost, costed = *it.Usage.Cost, true
 			}
 		}
 		before = items[0].Seq

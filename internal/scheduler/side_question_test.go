@@ -15,7 +15,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// sideRuntime runs serve for side questions and acpRuntime for the main agent.
+// sideRuntime runs serve for side questions and conversation copies, and
+// acpRuntime for the main agent.
 type sideRuntime struct {
 	*acpRuntime
 	mu    sync.Mutex
@@ -34,7 +35,7 @@ func (e *sideExec) Attachment() runtime.Attachment { return e }
 func (e *sideExec) Stderr() io.Reader              { return e.stderr }
 
 func (r *sideRuntime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
-	if !strings.HasPrefix(spec.CreationKey, "side-") {
+	if !strings.HasPrefix(spec.CreationKey, "side-") && !strings.HasPrefix(spec.CreationKey, "copy-") {
 		return r.acpRuntime.StartExecPipe(ctx, id, spec)
 	}
 	cliIn, hostOut := io.Pipe()

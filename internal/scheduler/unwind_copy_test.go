@@ -1,0 +1,203 @@
+package scheduler
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/textproto"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// agentStore is what an agent's CLI holds: the conversation it is asked about
+// and the copy it makes of that, which keeps extra messages too many.
+type agentStore struct {
+	sent  []string
+	extra int
+}
+
+const copiedConversation = "0190b7a0-0000-7000-8000-000000000001"
+
+func (a agentStore) list(from string) []map[string]any {
+	list := []map[string]any{}
+	for i, text := range a.sent {
+		if from != "" && strconv.Itoa(i-a.extra) == from {
+			break
+		}
+		list = append(list, map[string]any{"id": strconv.Itoa(i), "entryId": strconv.Itoa(i), "text": text,
+			"type": "user.message", "data": map[string]any{"content": text}})
+	}
+	return list
+}
+
+func (a agentStore) serveScript(in io.Reader, out, _ io.Writer) {
+	enc := json.NewEncoder(out)
+	_ = enc.Encode(map[string]any{"messages": a.list("")})
+	lines := bufio.NewScanner(in)
+	if lines.Scan() {
+		_ = enc.Encode(map[string]any{"id": copiedConversation, "messages": a.list(lines.Text())})
+	}
+}
+
+func (a agentStore) serveRPC(in io.Reader, out, _ io.Writer) {
+	id, from := "original", ""
+	enc, lines := json.NewEncoder(out), bufio.NewScanner(in)
+	for lines.Scan() {
+		var req struct{ ID, Type, EntryID string }
+		_ = json.Unmarshal(lines.Bytes(), &req)
+		var data any
+		switch req.Type {
+		case "get_state":
+			data = map[string]any{"sessionId": id}
+		case "get_branch_messages", "get_fork_messages":
+			data = map[string]any{"messages": a.list(from)}
+		case "branch", "fork":
+			id, from = copiedConversation, req.EntryID
+			data = map[string]any{"cancelled": false}
+		}
+		_ = enc.Encode(map[string]any{"type": "session_info_changed"})
+		_ = enc.Encode(map[string]any{"type": "response", "id": req.ID, "command": req.Type, "success": true, "data": data})
+	}
+}
+
+// serveCopilot answers one event at a time, as pages.
+func (a agentStore) serveCopilot(in io.Reader, out, _ io.Writer) {
+	from := ""
+	for r := bufio.NewReader(in); ; {
+		header, err := textproto.NewReader(r).ReadMIMEHeader()
+		if err != nil {
+			return
+		}
+		n, _ := strconv.Atoi(header.Get("Content-Length"))
+		body := make([]byte, n)
+		if _, err = io.ReadFull(r, body); err != nil {
+			return
+		}
+		var req struct {
+			ID     int
+			Method string
+			Params struct{ SessionID, ToEventID, Cursor string }
+		}
+		_ = json.Unmarshal(body, &req)
+		result := map[string]any{}
+		switch req.Method {
+		case "sessions.readPersistedEvents":
+			events := a.list(map[bool]string{true: from}[req.Params.SessionID == copiedConversation])
+			at, _ := strconv.Atoi(req.Params.Cursor)
+			result = map[string]any{"events": events[min(at, len(events)):min(at+1, len(events))], "cursor": strconv.Itoa(at + 1), "hasMore": at+1 < len(events)}
+		case "sessions.fork":
+			from = req.Params.ToEventID
+			result["sessionId"] = copiedConversation
+		}
+		for _, frame := range []any{map[string]any{"jsonrpc": "2.0", "method": "session.event"}, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}} {
+			body, _ = json.Marshal(frame)
+			_, _ = fmt.Fprintf(out, "Content-Length: %d\r\n\r\n%s", len(body), body)
+		}
+	}
+}
+
+func copyEnv(t *testing.T, agent string, messages ...string) (*testEnv, *sideRuntime, domain.RunID) {
+	t.Helper()
+	side := &sideRuntime{}
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		side.acpRuntime = cfg.Runtime.(*acpRuntime)
+		cfg.Runtime = side
+	})
+	installInHome(t, e, "pi-acp")
+	return e, side, e.converse(t, agent, messages...)
+}
+
+// An agent whose ACP server copies no part of a conversation goes on in the
+// copy its CLI makes, and the undo puts the original back.
+func TestUnwindCopiesWithTheAgentsCLI(t *testing.T) {
+	t.Parallel()
+	store := agentStore{sent: []string{"say pong\n\nYour instructions", "again", "third", "again"}}
+	for agent, serve := range map[string]func(io.Reader, io.Writer, io.Writer){
+		"omp": store.serveRPC, "pi": store.serveRPC, "copilot": store.serveCopilot, "gemini": store.serveScript, "opencode": store.serveScript,
+	} {
+		t.Run(agent, func(t *testing.T) {
+			t.Parallel()
+			e, side, run := copyEnv(t, agent, "say pong", "again", "third", "again")
+			side.mu.Lock()
+			side.serve = serve
+			side.mu.Unlock()
+			original := e.sched.acp.session(run).SessionID()
+			if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("again")), false, admitNow); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.sched.acp.session(run).SessionID(); got != copiedConversation {
+				t.Fatalf("the session is on %q, want the copy", got)
+			}
+			page, err := e.sched.ACPHistory(run, 0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unwind := page.Items[slices.IndexFunc(page.Items, isUnwind)].Unwind
+			if unwind.Messages != 1 || unwind.Previous != original {
+				t.Fatalf("unwound %+v, want the last message", unwind)
+			}
+			side.mu.Lock()
+			spec, exec := side.specs[0], side.execs[0]
+			side.mu.Unlock()
+			if spec.WorkingDir != "/workspace" || !exec.exited() {
+				t.Fatalf("the copier ran in %q and exited %v", spec.WorkingDir, exec.exited())
+			}
+			if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err != nil {
+				t.Fatal(err)
+			}
+			if got := e.sched.acp.session(run).SessionID(); got != original {
+				t.Fatalf("after the undo the session is on %q, want %s", got, original)
+			}
+		})
+	}
+}
+
+// The first message needs no copy, and one that cannot be found for certain,
+// or a copy that ends elsewhere, leaves the agent as it is.
+func TestUnwindCopyOutcomes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, at string
+		store    agentStore
+		exits    bool
+		err      string
+		refused  bool
+	}{
+		{name: "the first message", at: "say pong", store: agentStore{sent: []string{"say pong", "second"}}},
+		{name: "a message the agent does not list", at: "second", store: agentStore{sent: []string{"say pong"}}, err: "holds this message 0 times", refused: true},
+		{name: "a copy that keeps the message", at: "second", store: agentStore{sent: []string{"say pong", "second"}, extra: 1}, err: "does not end at the message"},
+		{name: "a CLI that exits", at: "second", exits: true, err: "exited before it copied the conversation: no such conversation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, side, run := copyEnv(t, "gemini", "say pong", "second")
+			side.mu.Lock()
+			side.serve = tc.store.serveScript
+			if tc.exits {
+				side.serve = func(_ io.Reader, _, stderr io.Writer) { _, _ = io.WriteString(stderr, "no such conversation\n") }
+			}
+			side.mu.Unlock()
+			agent := lastExec(side.acpRuntime)
+			err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted(tc.at)), false, admitNow)
+			if tc.err == "" {
+				if err != nil || !agent.exited() {
+					t.Fatalf("unwind to the first message = %v, old agent exited %v", err, agent.exited())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.err) || errors.Is(err, acphost.ErrUnwind) != tc.refused {
+				t.Fatalf("unwind = %v, want %q", err, tc.err)
+			}
+			if agent.exited() || e.sched.Switching(run) != "" {
+				t.Fatal("a failed copy replaced the agent or left the session switching")
+			}
+		})
+	}
+}
