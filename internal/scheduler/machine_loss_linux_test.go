@@ -76,6 +76,13 @@ func (s machineStore) SetRunTransferStage(_ context.Context, _ domain.RunID, fro
 	return nil
 }
 
+func (s machineStore) UnpublishedRunTransfers(context.Context) (map[domain.RunID]string, error) {
+	if stage := s.stage(); stage == store.TransferLeaving || stage == store.TransferPublishing {
+		return map[domain.RunID]string{s.run: stage}, nil
+	}
+	return nil, nil
+}
+
 func (s machineStore) stage() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -102,6 +109,8 @@ func (w *leavingWorkers) LeftMachine(context.Context, domain.RunID, int64, domai
 type lastSave struct {
 	at  time.Time
 	did *[]string
+	// fails has each publish fail.
+	fails *atomic.Bool
 }
 
 func (s lastSave) LastSaved(*domain.Run) (gitengine.SavedWork, error) {
@@ -109,6 +118,9 @@ func (s lastSave) LastSaved(*domain.Run) (gitengine.SavedWork, error) {
 }
 
 func (s lastSave) PublishSaved(_ context.Context, _ *domain.Run, digest, _ string, _ domain.GitIdentity, _ []byte) (gitengine.PublishedSave, error) {
+	if s.fails != nil && s.fails.Load() {
+		return gitengine.PublishedSave{}, errors.New("the save does not read back")
+	}
 	*s.did = append(*s.did, "publish "+digest)
 	return gitengine.PublishedSave{Commit: "0123456789abcdef0123456789abcdef01234567"}, nil
 }
@@ -131,6 +143,7 @@ func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 		st = machineStore{Unscoped: cfg.Store.(storetest.Unscoped), run: domain.RunID(sc.RunID), removed: &removed, mu: &sync.Mutex{}, move: &store.RunTransfer{}}
 		cfg.Store, cfg.WorkerSessions = st, workers
 	})
+	<-s.RecoveryReady()
 	s.saves, s.moves = lastSave{at: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), did: &did}, st
 	owner := &supervised{runID: run, status: domain.RunRunning, done: make(chan struct{})}
 	s.mu.Lock()
@@ -175,15 +188,15 @@ func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 
 	// A move that is cut short is on record, and the next one ends it.
 	workers.down = errors.New("the home did not stop")
-	if err := s.moveHere(t.Context(), run, ""); !errors.Is(err, workers.down) || st.stage() != store.TransferLeaving {
+	if err := s.moveHere(t.Context(), run, "", nil); !errors.Is(err, workers.down) || st.stage() != store.TransferLeaving {
 		t.Fatalf("a move cut short = %v at stage %q", err, st.stage())
 	}
 	workers.down = nil
-	if err := s.moveHere(t.Context(), run, ""); err != nil {
+	if err := s.moveHere(t.Context(), run, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	row, err := st.GetRun(t.Context(), run)
-	if err != nil || row.Status != domain.RunInterrupted || row.Reason != "machine big-1 was removed" || st.stage() != store.TransferRestoring {
+	if err != nil || row.Status != domain.RunInterrupted || row.Reason != "machine big-1 was removed" || st.stage() != store.TransferPublishing {
 		t.Fatalf("the session is %+v, %v at stage %q; want it ended with its machine", row, err, st.stage())
 	}
 	if _, err = s.readSidecar(run); !os.IsNotExist(err) {
@@ -197,7 +210,7 @@ func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 	s.mu.Lock()
 	s.runs[run] = owner
 	s.mu.Unlock()
-	if err = s.moveHere(t.Context(), run, ""); err != nil || !owned() {
+	if err = s.moveHere(t.Context(), run, "", nil); err != nil || !owned() {
 		t.Fatalf("a move that is over = %v, its owner here kept %v", err, owned())
 	}
 	for range 2 {
@@ -207,6 +220,123 @@ func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 	}
 	if !slices.Equal(did, []string{"leave", "leave", "publish save-1"}) || st.stage() != store.TransferDone {
 		t.Fatalf("the steps were %v, at stage %q; want its save published once", did, st.stage())
+	}
+}
+
+// lostSession is a session whose machine was removed as its worker held it,
+// with one save.
+func lostSession(t *testing.T) (s *Scheduler, st machineStore, run domain.RunID, did *[]string, fails *atomic.Bool) {
+	t.Helper()
+	removed := &atomic.Bool{}
+	removed.Store(true)
+	did, fails = &[]string{}, &atomic.Bool{}
+	workers := &leavingWorkers{did: did}
+	s, run, _ = restartOnWorkers(t, &linkedRuntime{down: true, inspects: 1 << 30}, &workers.recoveringWorkers, func(cfg *Config, sc *sidecar) {
+		st = machineStore{Unscoped: cfg.Store.(storetest.Unscoped), run: domain.RunID(sc.RunID), removed: removed, mu: &sync.Mutex{}, move: &store.RunTransfer{}}
+		cfg.Store, cfg.WorkerSessions = st, workers
+	})
+	<-s.RecoveryReady()
+	s.saves, s.moves = lastSave{at: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), did: did, fails: fails}, st
+	return s, st, run, did, fails
+}
+
+// Whatever a person does with a session of a removed machine, its last save
+// is on its branch once they are answered, and it ends as they said.
+func TestALostSessionsSaveIsOnItsBranchHoweverItEnds(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		end  func(ctx context.Context, s *Scheduler, run domain.RunID) error
+		want domain.RunStatus
+	}{
+		"stopped": {func(ctx context.Context, s *Scheduler, run domain.RunID) error { return s.Kill(ctx, run, "") }, domain.RunAbandoned},
+		"closed as complete": {func(ctx context.Context, s *Scheduler, run domain.RunID) error {
+			return s.closeRun(ctx, run, humanClose(domain.RunCompleted, ""))
+		}, domain.RunCompleted},
+		// It was ending as its machine was removed, and its end asks again.
+		"an end tried again": {func(_ context.Context, s *Scheduler, run domain.RunID) error {
+			r, err := s.cfg.Store.GetRun(context.Background(), run)
+			if err != nil {
+				return err
+			}
+			sc, err := s.readSidecar(run)
+			if err != nil {
+				return err
+			}
+			sc.Ending = &endIntent{Kind: endKindEnding, Outcome: domain.RunAbandoned, Reason: "killed", Step: "save"}
+			entry := s.entryFromSidecar(r, sc)
+			if err = s.writeSidecar(entry.sidecar()); err != nil {
+				return err
+			}
+			s.mu.Lock()
+			s.runs[run] = entry
+			s.mu.Unlock()
+			s.runEnd(entry)
+			return nil
+		}, domain.RunAbandoned},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, st, run, did, _ := lostSession(t)
+			if err := c.end(t.Context(), s, run); err != nil {
+				t.Fatal(err)
+			}
+			row, err := st.GetRun(t.Context(), run)
+			if err != nil || row.Status != c.want || row.ChosenMachine != "" {
+				t.Fatalf("the session is %+v, %v; want it %s here", row, err, c.want)
+			}
+			if !slices.Equal(*did, []string{"leave", "publish save-1"}) || st.stage() != store.TransferRestoring {
+				t.Fatalf("the steps were %v, at stage %q; want its save published", *did, st.stage())
+			}
+			s.mu.Lock()
+			owner := s.runs[run]
+			s.mu.Unlock()
+			if owner != nil {
+				t.Fatalf("it is still ending: %+v", owner.end)
+			}
+		})
+	}
+}
+
+// A save that cannot be put on its branch is told, and a server that starts
+// tries again. A delete is refused once with the reason, and not for ever.
+func TestASaveThatIsNotPublishedIsToldAndTriedAgain(t *testing.T) {
+	t.Parallel()
+	s, st, run, did, fails := lostSession(t)
+	ctx := t.Context()
+	fails.Store(true)
+	if err := s.Kill(ctx, run, ""); err != nil {
+		t.Fatal(err)
+	}
+	if st.stage() != store.TransferPublishing {
+		t.Fatalf("after a publish that failed the move is at %q", st.stage())
+	}
+	if err := s.DeleteRun(ctx, run, ""); err == nil || !strings.Contains(err.Error(), "does not read back") {
+		t.Fatalf("a delete = %v; want it refused with the reason", err)
+	}
+	if _, err := st.GetRun(ctx, run); err != nil {
+		t.Fatalf("the refused delete removed it: %v", err)
+	}
+	fails.Store(false)
+	unpublished, err := st.UnpublishedRunTransfers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.finishMoves(unpublished)
+	waitFor(t, "the save on its branch", func() bool { return st.stage() == store.TransferRestoring })
+	if !slices.Equal(*did, []string{"leave", "publish save-1"}) {
+		t.Fatalf("the steps were %v", *did)
+	}
+
+	s, st, run, _, fails = lostSession(t)
+	fails.Store(true)
+	if err = s.DeleteRun(ctx, run, ""); err == nil {
+		t.Fatal("a session was deleted with its save on no branch, and nobody was told")
+	}
+	if err = s.DeleteRun(ctx, run, ""); err != nil {
+		t.Fatalf("the second delete: %v", err)
+	}
+	if _, err = st.Unscoped.GetRun(ctx, run); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("it is still there: %v", err)
 	}
 }
 
@@ -278,7 +408,7 @@ func TestASessionGoesOnFromOneCheckoutAndItsOwnStateDisk(t *testing.T) {
 		if err := writeStateDirs(dir, []string{"agent"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.moveHere(ctx, row.ID, ""); err != nil {
+		if err := s.moveHere(ctx, row.ID, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		var got movedWork
@@ -438,15 +568,14 @@ func TestTheRestartSaysWhatIsLost(t *testing.T) {
 		at           time.Time
 		leftOut      []string
 		beside       string
-		conversation bool
 		want         string
 	}{
-		{at, []string{"what is staged, since the index has conflicts", `nested repository "lib" holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout`}, "", true, "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. That save left out: what is staged, since the index has conflicts; nested repository \"lib\" holds uncommitted changes."},
-		{at, nil, "refs/carried/0123456789ab/HEAD", true, "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. Its branch has other commits by now, so its checkout is at those, and the saved files are the commit refs/carried/0123456789ab/HEAD there."},
-		{at, nil, "", true, "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running."},
-		{time.Time{}, nil, "", false, "This session is now on the main server. No files were saved from big-1, so it has the last commit the main server has (0123456789). Its conversation was not saved, so it starts a new one."},
+		{at, []string{"what is staged, since the index has conflicts", `nested repository "lib" holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout`}, "", "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. That save left out: what is staged, since the index has conflicts; nested repository \"lib\" holds uncommitted changes."},
+		{at, nil, "refs/carried/0123456789ab/HEAD", "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. Its branch has other commits by now, so its checkout is at those, and the saved files are the commit refs/carried/0123456789ab/HEAD there."},
+		{at, nil, "", "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running."},
+		{time.Time{}, nil, "", "This session is now on the main server. No files were saved from big-1, so it has the last commit the main server has (0123456789)."},
 	} {
-		if got := movedHere(movedWork{Machine: "big-1", At: c.at, LeftOut: c.leftOut}, gitengine.PublishedSave{Commit: "0123456789abcdef", Beside: c.beside}, c.conversation); got != c.want {
+		if got := movedHere(movedWork{Machine: "big-1", At: c.at, LeftOut: c.leftOut}, gitengine.PublishedSave{Commit: "0123456789abcdef", Beside: c.beside}); got != c.want {
 			t.Errorf("told %q; want %q", got, c.want)
 		}
 	}

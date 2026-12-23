@@ -507,6 +507,9 @@ type Scheduler struct {
 	// moves records the moves of sessions here from joined machines, nil on a
 	// server that has none.
 	moves transferStore
+	// deleteAnyway is the sessions whose delete was refused once because
+	// their saved files are not on their branch.
+	deleteAnyway map[domain.RunID]bool
 	// guestsNeeded counts, by VM, the recoveries that need its guest to
 	// answer, which keeps the memory brake off it.
 	guestsNeeded map[runtime.ID]int

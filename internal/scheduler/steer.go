@@ -53,7 +53,7 @@ func (e *supervised) lockLifecycle(ctx context.Context) error {
 
 func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
 	ctx = s.answering(ctx)
-	if left, err := s.endOnRemovedMachine(ctx, run, actor, allowed); left || err != nil {
+	if ended, err := s.endOnRemovedMachine(ctx, run, actor, by, allowed); ended || err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -536,6 +536,9 @@ func (s *Scheduler) TeardownRun(ctx context.Context, run domain.RunID, actor dom
 
 func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor domain.MemberID, deleteRows func(context.Context) error) (domain.WorkspaceID, error) {
 	ctx = s.answering(ctx)
+	if err := s.saveBeforeDelete(ctx, run, actor); err != nil {
+		return "", err
+	}
 	var workspace domain.WorkspaceID
 	for {
 		s.mu.Lock()
@@ -616,6 +619,10 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 			continue
 		}
 		break
+	}
+	// A build that had it as the delete began has ended since.
+	if err := s.saveBeforeDelete(ctx, run, actor); err != nil {
+		return "", err
 	}
 	if err := s.endHelperOfEnded(ctx, run); err != nil {
 		return "", err
@@ -1471,6 +1478,9 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
 	ctx = s.answering(ctx)
+	if err := s.closeOnRemovedMachine(ctx, run, &spec); err != nil {
+		return err
+	}
 
 	s.mu.Lock()
 	if pending := s.pending[run]; pending != nil {

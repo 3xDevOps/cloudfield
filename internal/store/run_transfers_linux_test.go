@@ -60,16 +60,16 @@ func TestASessionLeavesARemovedMachineWhole(t *testing.T) {
 	if parks, parkErr := db.SelectedParks(ctx, run); parkErr != nil || len(parks) != 0 {
 		t.Fatalf("the parked checkouts to restore are %+v, %v; want none", parks, parkErr)
 	}
-	if leaving, listErr := db.RunTransfersLeaving(ctx); listErr != nil || !leaving[run] {
+	if leaving, listErr := db.UnpublishedRunTransfers(ctx); listErr != nil || leaving[run] != TransferLeaving {
 		t.Fatalf("the moves under way are %v, %v", leaving, listErr)
 	}
 	if err = db.SetRunTransferStage(ctx, run, TransferRestoring, TransferDone, workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a stage was left out: %v", err)
 	}
-	if err = db.SetRunTransferStage(ctx, run, TransferLeaving, TransferRestoring, workerNow); err != nil {
+	if err = db.SetRunTransferStage(ctx, run, TransferLeaving, TransferPublishing, workerNow); err != nil {
 		t.Fatal(err)
 	}
-	if got, readErr := db.RunTransfer(ctx, run); readErr != nil || got.Stage != TransferRestoring || got.Generation != 1 || string(got.Work) != `{"save":"x"}` {
+	if got, readErr := db.RunTransfer(ctx, run); readErr != nil || got.Stage != TransferPublishing || got.Generation != 1 || string(got.Work) != `{"save":"x"}` {
 		t.Fatalf("the move is %+v, %v", got, readErr)
 	}
 }

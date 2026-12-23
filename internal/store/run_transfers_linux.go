@@ -66,22 +66,26 @@ func (d *DB) RunTransfer(ctx context.Context, run domain.RunID) (RunTransfer, er
 	return t, nil
 }
 
-// RunTransfersLeaving is the sessions whose transfer is at TransferLeaving.
-func (d *DB) RunTransfersLeaving(ctx context.Context) (map[domain.RunID]bool, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT run_id FROM run_transfers WHERE stage = ?`, TransferLeaving)
+// UnpublishedRunTransfers is the stage of each transfer whose saved files are
+// not on their branch yet.
+func (d *DB) UnpublishedRunTransfers(ctx context.Context) (map[domain.RunID]string, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT run_id, stage FROM run_transfers WHERE stage IN (?, ?)`, TransferLeaving, TransferPublishing)
 	if err != nil {
 		return nil, fmt.Errorf("store: list the sessions leaving a machine: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only iteration
-	leaving := map[domain.RunID]bool{}
+	stages := map[domain.RunID]string{}
 	for rows.Next() {
-		var run domain.RunID
-		if err = rows.Scan(&run); err != nil {
+		var (
+			run   domain.RunID
+			stage string
+		)
+		if err = rows.Scan(&run, &stage); err != nil {
 			return nil, fmt.Errorf("store: list the sessions leaving a machine: %w", err)
 		}
-		leaving[run] = true
+		stages[run] = stage
 	}
-	return leaving, rows.Err()
+	return stages, rows.Err()
 }
 
 // SetRunTransferStage moves run's transfer on from one stage to the next.

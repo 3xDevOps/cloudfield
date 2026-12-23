@@ -126,7 +126,7 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 		return nil, err
 	}
 	if comes {
-		if err = s.moveHere(ctx, run, actor); err != nil {
+		if err = s.moveHere(ctx, run, actor, nil); err != nil {
 			admitted()
 			return nil, err
 		}
