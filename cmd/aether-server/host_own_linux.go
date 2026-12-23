@@ -28,6 +28,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
+	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
@@ -147,7 +148,7 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 		},
 		Inventory: inventory,
 		StateName: hostproto.StateDir, StateTarget: hostproto.StateTarget,
-		Own: true,
+		Own: true, BrowserImage: server.DefaultBrowserImage,
 	}, nil
 }
 

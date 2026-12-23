@@ -75,6 +75,8 @@ type workerParts struct {
 	// Own is set on a machine that belongs to one team: its fleet service
 	// is that team's server, which is asked again soon after it refused.
 	Own bool
+	// BrowserImage is vm.Config's. Without it no session here has a browser.
+	BrowserImage string
 }
 
 func (p workerParts) check() error {
@@ -285,7 +287,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	engine, err := vm.NewHost(vm.Config{
 		DataDir: dir, Images: images, Monitor: []string{exe, vm.MonitorCommand}, Helper: exe,
 		HostCheck:     func() error { return serversetup.CheckReflink(dir) },
-		CheckoutDisks: disks,
+		CheckoutDisks: disks, BrowserImage: parts.BrowserImage,
 		Teams: &vm.TeamLayout{
 			Root: teamRoot,
 			Slice: func(team teamkey.Key) string {
