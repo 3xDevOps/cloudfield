@@ -45,7 +45,8 @@ var orderRefusals = []error{
 // Nothing in req says who asks. The team and the controller are the
 // link's, the statement is opened with the key of the link's certificate,
 // and it names the session and the generation of req. The checks admit
-// the create with the kind of a session VM, the statement's class, the
+// the create with the kind its name is of, a session's or a sign-in's
+// (vmkind.IsSignIn), the statement's class, the
 // CPU and memory ceilings of req's own spec and the statement's end, so
 // the VM that is made is the one they checked, and it ends then.
 //
@@ -94,6 +95,14 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	case s.Session != run || s.Generation != generation:
 		reply.Error = fmt.Sprintf("the create statement is for session %q generation %d, not this call's", s.Session, s.Generation)
 		return reply, nil
+	}
+	kind := vmkind.Session
+	if vmkind.IsSignIn(run) {
+		kind = vmkind.SignIn
+		if row, _ := vmkind.Of(kind); s.EndBy.After(s.IssuedAt.Add(row.Lifetime)) {
+			reply.Error = fmt.Sprintf("a sign-in's VM ends at most %s after its create was stated", row.Lifetime)
+			return reply, nil
+		}
 	}
 	admit, err := admitOf(spec)
 	if err != nil {
@@ -152,7 +161,7 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	became := OutcomePending
 	defer func() { settle(became) }()
 	created, err := r.sessions.worker.CreateUnderOrder(l, statement, workercheck.Request{
-		Session: run, Kind: string(vmkind.Session), Class: s.Class, Shape: shape, EndsAt: s.EndBy.Time, Call: admit,
+		Session: run, Kind: string(kind), Class: s.Class, Shape: shape, EndsAt: s.EndBy.Time, Call: admit,
 	}, r.now())
 	switch {
 	case errors.Is(err, workercheck.ErrLinkClosed):
@@ -174,6 +183,11 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		return nil, refused(err)
 	}
 	if err != nil || record.Grant != created.ID || record.Generation != generation || record.EndsAt.IsZero() {
+		// A sign-in that was removed starts no more: the turn is held, and
+		// the machine had no VM of it.
+		if err != nil && kind == vmkind.SignIn {
+			became = OutcomeFailed
+		}
 		reply.Error = fmt.Sprintf("the session's record on this machine is no longer of that create of generation %d", generation)
 		return reply, nil
 	}
@@ -265,6 +279,15 @@ func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*ho
 	if req.GetOpId() == "" || req.GetOp() != "boot" {
 		reply.Error = "a first boot names its call, and is a boot"
 		return reply, nil
+	}
+	// A removal of a sign-in may come while it starts: the boot asks for
+	// no floor once the VM is removed.
+	if vmkind.IsSignIn(req.GetRunId()) {
+		leave, turnErr := r.turn(ctx, l.Team.String()+"/"+req.GetRunId())
+		if turnErr != nil {
+			return nil, status.FromContextError(turnErr).Err()
+		}
+		defer leave()
 	}
 	record, refusal, err := r.madeUnderOrder(ctx, l, req.GetRunId(), req.GetGeneration())
 	if err != nil {

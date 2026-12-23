@@ -64,8 +64,17 @@ func OnOwnDisks(ctx context.Context) context.Context {
 // guest of a session carries its run ID, which is the VM's key and, on a
 // host that keeps teams apart, the key of a team's VM without its team.
 // The VM has the end EndingAt gave ctx, which has not passed, or none.
+//
+// A host that keeps teams apart also makes the VM of a team's sign-in
+// (vmkind.IsSignIn), which carries no run ID and always has an end.
 func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
-	if run := h.e.place(spec.CreationKey).name; run == "" || spec.Env[coordtransport.RunIDEnv] != run {
+	at := h.e.place(spec.CreationKey)
+	signIn := at.team != "" && vmkind.IsSignIn(at.name)
+	run := at.name
+	if signIn {
+		run = ""
+	}
+	if at.name == "" || spec.Env[coordtransport.RunIDEnv] != run {
 		return fmt.Errorf("vm runtime: %q is not a session; a host runs session VMs only", spec.CreationKey)
 	}
 	if err := h.e.cfg.HostCheck(); err != nil {
@@ -74,6 +83,13 @@ func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
 	end := End(ctx)
 	if !end.IsZero() && !end.After(time.Now()) {
 		return fmt.Errorf("vm runtime: session %q ended at %s", spec.CreationKey, end.UTC().Format(time.RFC3339))
+	}
+	if signIn {
+		if end.IsZero() {
+			return fmt.Errorf("vm runtime: sign-in %q has no end", spec.CreationKey)
+		}
+		_, err := h.e.create(ctx, spec.CreationKey, spec, options{Kind: vmkind.SignIn, EndsAt: end})
+		return err
 	}
 	opts := options{Kind: vmkind.Session, Browser: true, EndsAt: end}
 	if onOwnDisks, _ := ctx.Value(ownDisksKey{}).(bool); onOwnDisks {

@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // Identity is the team of the link a call came on, as the link's own check
@@ -132,7 +133,7 @@ func (t *Teams) service(key teamkey.Key) (*Service, error) {
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
 	}
-	s.unlisten = t.unbind(key)
+	s.unlisten, s.home = t.unbind(key), t.home(key)
 	t.of[key] = s
 	return s, nil
 }
@@ -272,16 +273,17 @@ type scope struct{ team teamkey.Key }
 
 func (s scope) key(run string) string { return s.team.String() + "-" + run }
 
-// run is the session of the team's VM key, and false for any other key.
+// run is the session or the sign-in of the team's VM key, and false for
+// any other key.
 func (s scope) run(key string) (string, bool) {
 	run, ok := strings.CutPrefix(key, s.team.String()+"-")
-	return run, ok && runPattern.MatchString(run)
+	return run, ok && (runPattern.MatchString(run) || vmkind.IsSignIn(run))
 }
 
-// fits reports whether run is a session ID whose VM the engine can name
+// fits reports whether run is a session or a sign-in whose VM the engine can name
 // for this team.
 func (s scope) fits(run string) bool {
-	return runPattern.MatchString(run) && len(s.key(run)) <= maxKey
+	return (runPattern.MatchString(run) || vmkind.IsSignIn(run)) && len(s.key(run)) <= maxKey
 }
 
 // scopedEngine is the engine as one team's Service drives it: every key it
