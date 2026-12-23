@@ -351,7 +351,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     state: (run) => (agentNotRunning(run) ? 'not-running' : 'disconnected'),
     // A Standard session's page offers Resume and Start a new conversation in its header.
     target: (run) => (run && agentNotRunning(run) ? 'run' : 'chat'),
-    holds: (run) => Boolean(run.conversation_error),
+    holds: (run, ctx) => Boolean(run.conversation_error) && !terminalInUse(run, ctx),
     resolvers: (run) => [run.member_id],
     reason: (run) => `${agentNotRunning(run) ? 'Agent not running' : 'Conversation not restored'}: ${run.conversation_error}`,
     action: (run) => (agentNotRunning(run) ? openAction : { kind: 'open', label: 'Open chat' }),
@@ -476,8 +476,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
 ]
 
 export function needsYou(run: RunRecord, ctx: StateContext): NeedsYouCondition | undefined {
-  const condition = needsYouConditions.find((entry) => entry.applies(run, ctx))
-  return condition?.id === 'conversation' && terminalInUse(run, ctx) ? undefined : condition
+  return needsYouConditions.find((entry) => entry.applies(run, ctx))
 }
 
 export function waitingOn(run: RunRecord, ctx: StateContext): string | undefined {

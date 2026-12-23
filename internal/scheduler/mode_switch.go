@@ -127,15 +127,6 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 		if entry.harness != r.Harness {
 			return fmt.Errorf("%w: the session changed agents; switch modes again", ErrInvalidTransition)
 		}
-		// Never put server credentials in the next-command script. Only
-		// Enhanced can supply another agent's environment at exec time.
-		if mode == domain.LaunchTUI && entry.adapterHarness != "" {
-			for _, name := range profile.EnvPassthrough {
-				if os.Getenv(name) != "" {
-					return fmt.Errorf("%w: the terminal cannot inherit %s after switching agents; launch a Standard session instead", ErrInvalidTransition, name)
-				}
-			}
-		}
 		session = entry.agentSessionID
 		if session == "" {
 			session = r.HarnessSessionID
@@ -162,6 +153,20 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	// switch with the session as it was. The new mode's open writes it again.
 	err = s.findSupervisor(ctx, cid)
 	unchanged := errors.As(err, new(noSupervisorError))
+	// Only Enhanced can add server credentials at exec time. Never copy
+	// a value missing from the sandbox into the next-command script.
+	if err == nil && mode == domain.LaunchTUI && entry.adapterHarness != "" {
+		var info runtime.ContainerInfo
+		info, err = s.cfg.Runtime.Inspect(ctx, cid)
+		if err == nil {
+			for _, name := range profile.EnvPassthrough {
+				if os.Getenv(name) != "" && runtime.EnvValue(info.Env, name) == "" {
+					err = fmt.Errorf("%w: the terminal cannot inherit %s after switching agents; launch a Standard session instead", ErrInvalidTransition, name)
+					break
+				}
+			}
+		}
+	}
 	if err == nil {
 		err = s.removeContext(run)
 	}

@@ -1377,9 +1377,9 @@ Only the owner can switch, in a session using their own home and default
 login. A switch cannot change mounts. For a named or shared login, an
 Isolated, scoped or confined sandbox, or a subsession, start a new session.
 In a [session VM](harnesses.md#agents-in-session-vms), agents that need a
-private database mount also require a new session. If the new agent relies
-on a key passed through from the server, stay in Enhanced mode: the terminal
-cannot inherit that key. [Insights](insights.md#cost) groups the session's
+private database mount also require a new session. If the new agent needs a
+server variable the sandbox started without, stay in Enhanced mode: the
+terminal cannot inherit it. [Insights](insights.md#cost) groups the session's
 usage under the last agent.
 In Standard mode you can [run another CLI in the terminal](terminal.md#when-the-agent-exits).
 

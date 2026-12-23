@@ -104,6 +104,26 @@ func TestSwitchHarnessInterruptsThePreviousTurn(t *testing.T) {
 	waitItems(t, e.sched, run.ID, "the replacement agent answers", assistantSaid("pong"))
 }
 
+func TestSwitchHarnessBackToOriginalKeepsItsTerminalEnvironment(t *testing.T) {
+	t.Setenv("ANTHROPIC_BASE_URL", "https://example.invalid")
+	e := newSwitchEnv(t)
+	installInHome(t, e.testEnv, "fake-agent")
+	installInHome(t, e.testEnv, "acp-mock")
+	run := e.launch(t, "say pong", domain.LaunchACP)
+	e.opened(t, run.ID)
+	for _, agent := range []string{"fake", "omp"} {
+		if err := e.sched.SwitchHarness(t.Context(), run.ID, e.member.ID, agent, false, admitNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	if bodies := e.sup.ran(); len(bodies) != 1 || !strings.Contains(bodies[0], "exec 'omp'") || strings.Contains(bodies[0], "example.invalid") {
+		t.Fatalf("expected the original CLI without copying its environment to disk: %q", bodies)
+	}
+}
+
 func TestSwitchHarnessKeepsTheOldAgentWhenMountsCannotChange(t *testing.T) {
 	for _, vm := range []bool{false, true} {
 		t.Run(map[bool]string{true: "VM database", false: "Isolated login"}[vm], func(t *testing.T) {
