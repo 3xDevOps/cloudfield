@@ -170,6 +170,9 @@ type Store interface {
 	// be marked carried by the launch rule.
 	CarriedAtLaunch(ctx context.Context, r *domain.Run) (bool, error)
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
+	// RunHandedOffSince reports whether run was handed to another member at
+	// or after at.
+	RunHandedOffSince(ctx context.Context, run domain.RunID, at time.Time) (bool, error)
 	ListRunsByWorkspace(ctx context.Context, id domain.WorkspaceID) ([]*domain.Run, error)
 	ListRunsByMember(ctx context.Context, id domain.MemberID) ([]*domain.Run, error)
 	ListActiveRuns(ctx context.Context) ([]*domain.Run, error)

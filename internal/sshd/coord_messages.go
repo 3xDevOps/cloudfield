@@ -160,9 +160,10 @@ func waitWake(m *store.ListedRunMessage) bool {
 // the rest holds what the owner's GitHub login or another agent returned.
 // An admin who does read them gets it without the session's other
 // conditions, as the message was judged visible by its own alone, and so
-// does an agent that does not read the session's text.
+// does an agent that does not read the session's text, and an owner the
+// session was handed to since.
 func (s *Server) redactWaitWakes(ctx context.Context, member domain.MemberID, reads *carry.Reads, items []*store.ListedRunMessage) error {
-	type access struct{ full, held bool }
+	type access struct{ full, owner, held bool }
 	sees := map[domain.RunID]access{}
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
 	if err != nil {
@@ -178,13 +179,22 @@ func (s *Server) redactWaitWakes(ctx context.Context, member domain.MemberID, re
 			if runErr != nil {
 				return runErr
 			}
-			may = access{full: s.seesWaitDetails(ctx, member, run), held: (run.MemberID == member || actor.Role == domain.RoleSuperAdmin) && reads.Line(ctx, m.ToRun) == ""}
+			may = access{full: s.seesWaitDetails(ctx, member, run), owner: run.MemberID == member,
+				held: (run.MemberID == member || actor.Role == domain.RoleSuperAdmin) && reads.Line(ctx, m.ToRun) == ""}
 			sees[m.ToRun] = may
 		}
 		if !may.full {
 			m.Body, _, _ = strings.Cut(m.Body, "\n")
 		}
-		if !may.held {
+		held := may.held
+		if held && may.owner && actor.Role != domain.RoleSuperAdmin {
+			handed, handedErr := s.cfg.Store.RunHandedOffSince(ctx, m.ToRun, m.CreatedAt)
+			if handedErr != nil {
+				return handedErr
+			}
+			held = !handed
+		}
+		if !held {
 			m.Body, _, _ = strings.Cut(m.Body, "\n"+domain.WaitNoticeHeld)
 		}
 	}

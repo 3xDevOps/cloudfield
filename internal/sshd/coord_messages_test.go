@@ -110,6 +110,49 @@ func TestCoordMessagesListCutsAWaitsWakeForViewers(t *testing.T) {
 	}
 }
 
+// The conditions held when a wake was written stay with the member who
+// owned the session then: one it is handed to later reads the rest, and
+// reads whole what is written from then on.
+func TestCoordMessagesListKeepsHeldConditionsWithTheOwnerOfThen(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	_, next := addMember(t, e, "Nia", domain.RoleCollaborator, false)
+	const lead = "Cloudfield: your wait time:20m resolved: reached."
+	held := lead + "\n" + domain.WaitNoticeHeld + "\n- pr:other/private#2:merged: other/private#2 is open"
+	write := func(id string) {
+		t.Helper()
+		if err := e.db.AppendRunMessage(ctx, &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: e.run.ID, ToRun: e.run.ID, Body: held,
+			Kind: store.RunMessageKindMessage, CorrelationID: id, IdempotencyKey: id}, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bodies := func(member domain.MemberID) map[string]string {
+		t.Helper()
+		var list protocol.CoordMessagesListResult
+		if err := handlerCallJSON(t, e, member, protocol.MethodCoordMessagesList, protocol.CoordMessagesListParams{
+			WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID)}, &list); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, m := range list.Messages {
+			out[m.CorrelationID] = m.Body
+		}
+		return out
+	}
+	write("wat-before")
+	if got := bodies(e.run.MemberID)["wat-before"]; got != held {
+		t.Fatalf("the owner reads %q, want %q", got, held)
+	}
+	if err := e.db.TransferRunWithHandoff(ctx, &store.HandoffOutbox{ID: "handoff-1", WorkspaceID: e.ws.ID, RunID: e.run.ID,
+		ActorID: e.run.MemberID, FromMemberID: e.run.MemberID, ToMemberID: next.ID}); err != nil {
+		t.Fatal(err)
+	}
+	write("wat-after")
+	if got := bodies(next.ID); got["wat-before"] != lead || got["wat-after"] != held {
+		t.Fatalf("the next owner reads %q, want the first wake as %q and the second as %q", got, lead, held)
+	}
+}
+
 // An Assistant that reads the line for a session's text reads its wake
 // without the other conditions, though another session's report woke it.
 func TestCoordMessagesListLeavesHeldConditionsOutByTheReadRule(t *testing.T) {

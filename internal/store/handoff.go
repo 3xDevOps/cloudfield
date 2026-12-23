@@ -229,6 +229,18 @@ func (d *DB) RunHandedOff(ctx context.Context, run domain.RunID) (bool, error) {
 	return handed, nil
 }
 
+func (d *DB) RunHandedOffSince(ctx context.Context, run domain.RunID, at time.Time) (bool, error) {
+	since, err := encodeTime(at)
+	if err != nil {
+		return false, fmt.Errorf("store: read the handoffs of session %s: %w", run, err)
+	}
+	var handed bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM handoff_outbox WHERE run_id = ? AND created_at >= ?)`, run, since).Scan(&handed); err != nil {
+		return false, fmt.Errorf("store: read the handoffs of session %s: %w", run, err)
+	}
+	return handed, nil
+}
+
 func (d *DB) ListPendingHandoffOutbox(ctx context.Context, limit int) ([]*HandoffOutbox, error) {
 	items, _, err := d.ListPendingHandoffOutboxPage(ctx, "", limit)
 	return items, err
