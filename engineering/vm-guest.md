@@ -1293,11 +1293,11 @@ answer, which a frozen guest never gives.
 ## Limits, stats and the clock
 
 The session's process limit from `Boot` is the `pids.max` of
-`/sys/fs/cgroup/session/procs`; the session cgroup's own is 256 above it,
-which only the agent's cgroup can use (see below). A guest that runs
+`/sys/fs/cgroup/session/procs`; the session cgroup's own is 1280 above it,
+room for the agent's cgroup (see below). A guest that runs
 [helpers](#helpers) gives `session/helpers` the same limit again, for all
 helpers together with their agents, and the session cgroup the sum of both
-plus the 256: with `procs` and the helpers both full, the session's agent
+plus the 1280: with `procs` and the helpers both full, the session's agent
 still starts. Unlimited stays unlimited for all three.
 Its `memory.max` is the session's memory limit from `aether.memory`, as a
 container's: the server boots the guest with that limit plus a 32nd of it
@@ -1324,67 +1324,62 @@ and dockerd puts nested containers beside it, so they count too. The helper
 itself stays outside.
 
 The helper also creates `/sys/fs/cgroup/session/agent`, a leaf beside
-`procs` with a `memory.min` of 512 MiB: reclaim at the session's memory limit
-leaves that much of the agent's memory alone, so a command that fills the
-session pushes the session's other processes to swap, not the agent.
+`procs` for the agent's own processes, whichever agent it is and in both
+modes. It has a `memory.min` of 512 MiB: reclaim at the session's memory
+limit leaves that much of the agent's memory alone, so a command that fills
+the session pushes the session's other processes to swap, not the agent.
 `memory.min` protects only memory the agent uses, so a small agent takes
-nothing from the session. The 256 processes the session cgroup allows above
-the limit of `procs` are the agent's: commands that fork until `procs`
-refuses leave the agent able to start one. Nested containers and the
-browser sit beside `procs` and count against the session cgroup only, so a
-fork bomb inside a nested container can still use the agent's 256.
+nothing from the session.
 
 At the session's memory limit the kernel kills the process with the highest
 OOM score in the session, which is the largest one unless scores are
-adjusted. An Enhanced Claude Code agent would often be that process. So its
-keeper, which runs as root, before it starts the agent moves itself and the
-exec that started it to the agent's cgroup and writes `-500` to the
-`oom_score_adj` of both; the bridge the server attaches through does the
-same. The agent's adapter and CLI inherit both. The keeper also sets
-`CLAUDE_CODE_SHELL_PREFIX` to `/run/aether-acp-command`, a four-line script
-it writes, through which Claude Code runs every Bash tool call, shell-form
-hook, status line command and stdio MCP server: the script writes `0` to its
-own `oom_score_adj`, moves itself to `procs`, whose `cgroup.procs` and the
-session cgroup's any session process may write, and runs the command with
-`bash -c`. So the kernel kills any process in the session at the default
-score before the agent, unless the agent holds half the session's memory and
-swap more than that process: a command of the agent, a process started from
-a terminal, a nested container. It picks the largest of them, so a database
-started from a terminal can die before a smaller command of the agent, and
-nothing restarts it. Without this the agent, where it was the largest, died
-first and was restarted with its conversation
-([enhanced-sessions.md](../docs/enhanced-sessions.md#restarts-and-failures)). The
-agent's commands run under the limits of `procs`. The script adds about
-0.5 ms to a command. What Claude Code starts without its prefix stays with
-the agent, in its cgroup and at its score: exec-form hooks, the language
-servers of its plugins, and the `rg` and `git` it runs for itself. A
-language server that grows large is then killed after the agent's commands.
-A command can lower its own score back to `-500`, and any session process
-can move another one to `procs`, so this orders accidents, not a hostile
-command. The keeper leaves the agent in `procs` at the score it has and
-sets no prefix when the session's environment already sets
-`CLAUDE_CODE_SHELL_PREFIX`, when `bash` is not on the `PATH` or `zsh` is,
-since Claude Code may then build its commands for zsh, when its own score is
-not the default `0`, or when the kernel refuses a write. A Docker session's
-container runs at `500`, under runc and Sysbox alike, which is what has a
-host out of memory kill its processes first
+adjusted, and that would often be the agent. So the helper keeps the agent's
+processes at an `oom_score_adj` of `-500`: the kernel kills any process in
+the session at the default score before the agent, unless the agent holds
+half the session's memory and swap more than that process. It picks the
+largest of them, so a database started from a terminal can die before a
+smaller command of the agent, and nothing restarts it.
+
+An agent enters its cgroup as it starts: the keeper of an Enhanced agent
+moves itself and the exec that started it, and a Standard session's
+supervisor starts the agent, not the login shell, through `terminal-child`,
+which moves itself. Every child inherits the cgroup and the score, so every
+250 ms the helper reads the cgroup's processes from `/proc`
+(`internal/guest/helper/agent_linux.go`), sets the agent's own to `-500`, and
+sets every other one to `0`, unless its score is higher, and moves it to
+`procs`. A process is the agent's own when it is
+
+- `dev-exec`, `acp-keeper` or `codex-app-server`, the programs of Cloudfield
+  that host an agent;
+- a child of the supervisor, `acp-keeper` or `codex-app-server`;
+- a child of one of the agent's processes that runs the same program file or,
+  where the parent is `node`, is neither a shell nor the leader of a session.
+  Node agents start their commands as session leaders, which a command still
+  is once its shell replaced itself with it.
+
+Anything else is a command, and so is what a command that ended left
+running, which `dev-exec` adopts. What a `node` agent starts directly without
+a session of its own, such as a stdio MCP server, stays with the agent. An
+agent a person starts in a login shell is not protected.
+
+A command that is not moved yet counts against the agent's cgroup, which
+holds at most 1024 processes and threads. The session's limit allows those
+and 256 more above the limit of `procs`. While a command forks without end,
+the agent can be refused a process or thread for about a second, until the
+helper has moved the command's processes to `procs`; from then on `procs`
+refuses the command and the agent has room. Nested containers and the browser
+sit beside `procs` and count against the session cgroup only, so a fork bomb
+inside a nested container can still use that room.
+
+Any session process may enter the agent's cgroup, whose `cgroup.procs` and
+the session cgroup's are writable, and stays until the next pass, so this
+orders accidents, not a hostile command. A Docker session's container runs at
+`500`, under runc and Sysbox alike, which is what has a host out of memory
+kill its processes first
 ([failure-handling.md](../docs/failure-handling.md#recover-from-memory-pressure)),
-and has no agent cgroup, so the agent stays as it is there. The bridge,
-which only relays, protects itself from `0` whatever the keeper did. Except
-for a prefix the session already sets, the keeper logs the reason to
-`keeper.log` beside its socket, in a directory of `/run/aether-acp` that
-only root can read and that goes when the agent stops:
-`sudo sh -c 'grep unprotected /run/aether-acp/*/keeper.log'`. A prefix set
-in Claude Code's own `settings.json` replaces the keeper's inside Claude
-Code: the agent's commands then stay with the agent, in its cgroup and at
-its score, and the kernel kills other session processes, such as a
-terminal's, before them. The same holds when an administrator's
-`--agent-definitions` entry for `claude` runs a program that does not honour
-`CLAUDE_CODE_SHELL_PREFIX`: the keeper protects every agent launched under
-that name. No other agent has a way to tell its commands apart, so every
-other agent stays in `procs` at the default score: its commands would
-inherit the agent's place with it. A Standard session has no keeper and is
-unchanged.
+and has no agent cgroup, so the agent stays as it is there. A VM keeps the
+helper it booted with, so one booted before this has no such pass until its
+next cold start.
 
 `Stats` reports CPU time outside idle and I/O wait from `/proc/stat`, and
 from the session cgroup its OOM kills less the development browser's, its
@@ -2232,10 +2227,9 @@ A command that is cut short did not finish: the server's commit of a
 helper's tree that needs longer than its limit starts from the beginning
 at the next try.
 
-One process is out of the stop's reach: one that moved itself to `procs`,
-whose `cgroup.procs` every process of the helper may write so that a
-keeper's command wrapper can, and with it every process it starts from
-there. They end when the helper is removed. A guest from before the call
+One process is out of the stop's reach: one that moved itself to `agent`,
+whose `cgroup.procs` every process of the helper may write so that an agent
+can enter it, and with it every process it starts from there. They end when the helper is removed. A guest from before the call
 answers `UNIMPLEMENTED`; the server then sends `SIGKILL` to the process
 it started, which ends the command's shell, and on such a guest a process
 under that shell finishes the step it is in.

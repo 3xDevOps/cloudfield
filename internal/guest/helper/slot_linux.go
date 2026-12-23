@@ -929,8 +929,8 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	for i, dir := range s.rec.RootPrivate {
 		view.Binds = append(view.Binds, viewBind{Source: s.rootPrivate(i), Target: dir})
 	}
-	// The keeper and its command wrapper name the session's cgroup by
-	// path: here that path is the slot's own.
+	// An agent enters its cgroup by the session's path: here that path is
+	// the slot's own.
 	view.Binds = append(view.Binds, viewBind{Source: s.cgroup, Target: "/sys/fs/cgroup" + sessionCgroupParent})
 	view.Binds = append(view.Binds, boundAgain(view.Binds, s.rec.Overlay, mounts, func(point string) string {
 		// The copy at a quiesce reads the layer, not a file of the slot's

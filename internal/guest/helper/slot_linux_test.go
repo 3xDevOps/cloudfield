@@ -975,9 +975,9 @@ func TestTheProcessLimitLeavesTheAgentRoomBesideFullHelpers(t *testing.T) {
 				t.Fatal(err)
 			}
 			work, all, session := read(dir, "procs/pids.max"), read(dir, "helpers/pids.max"), read(dir, "pids.max")
-			want := []string{strconv.FormatInt(limit, 10), "", strconv.FormatInt(limit+agentPids, 10)}
+			want := []string{strconv.FormatInt(limit, 10), "", strconv.FormatInt(limit+commandPids+agentPids, 10)}
 			if helpers {
-				want[1], want[2] = want[0], strconv.FormatInt(2*limit+agentPids, 10)
+				want[1], want[2] = want[0], strconv.FormatInt(2*limit+commandPids+agentPids, 10)
 			}
 			if limit == 0 {
 				want[0], want[2] = "max", "max"

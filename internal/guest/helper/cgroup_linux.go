@@ -80,7 +80,7 @@ func newSessionCgroup(root string, git bool, limit uint64, helpers bool) (*sessi
 	if err = os.WriteFile(filepath.Join(dir, "memory.max"), []byte(strconv.FormatUint(memoryMax, 10)), 0); err != nil {
 		return nil, fmt.Errorf("cap the session's memory: %w", err)
 	}
-	if err = newAgentCgroup(dir, procs); err != nil {
+	if err = newAgentCgroup(dir); err != nil {
 		return nil, fmt.Errorf("create the agent's cgroup: %w", err)
 	}
 	if helpers {
@@ -102,15 +102,19 @@ func newSessionCgroup(root string, git bool, limit uint64, helpers bool) (*sessi
 const agentMemoryMin = 512 << 20
 
 // agentPids are the processes and threads the agent's cgroup may hold on top
-// of the session's process limit.
-const agentPids = 256
+// of the session's process limit. commandPids is more room there, for the
+// commands that rankAgent has not moved to procs yet: the leaf's own limit,
+// so a command that forks without end cannot take all of agentPids.
+const (
+	agentPids   = 256
+	commandPids = 1024
+)
 
 // newAgentCgroup creates the agent leaf beside procs in the session cgroup
-// dir, where an agent's keeper puts itself (acpkeeper.AgentCgroup), and lets
-// any session process move itself from there to procs, as the keeper's
-// command wrapper does: the kernel asks for write access to cgroup.procs of
-// the destination and of the common ancestor.
-func newAgentCgroup(dir, procs string) error {
+// dir. The session's user puts a Standard agent there itself
+// (acpkeeper.EnterAgentCgroup): the kernel asks for write access to
+// cgroup.procs of the destination and of the common ancestor.
+func newAgentCgroup(dir string) error {
 	agent := filepath.Join(dir, "agent")
 	if err := os.Mkdir(agent, 0o755); err != nil {
 		return err
@@ -121,7 +125,10 @@ func newAgentCgroup(dir, procs string) error {
 	if err := os.WriteFile(filepath.Join(agent, "memory.min"), []byte(strconv.Itoa(agentMemoryMin)), 0); err != nil {
 		return err
 	}
-	for _, d := range []string{dir, procs} {
+	if err := os.WriteFile(filepath.Join(agent, "pids.max"), []byte(strconv.Itoa(commandPids)), 0); err != nil {
+		return err
+	}
+	for _, d := range []string{dir, agent} {
 		if err := os.Chmod(filepath.Join(d, "cgroup.procs"), 0o666); err != nil {
 			return err
 		}
@@ -148,13 +155,14 @@ func newGitCgroup(root string) (*os.File, error) {
 
 // setLimit sets the session's process limit; 0 is unlimited. The limit is
 // procs's, and all helpers together get the same again, their agents
-// included. The session's is the sum of both and agentPids, so processes
-// that fill procs and the helpers leave the agent room to start one.
+// included. The session's is the sum of both, commandPids and agentPids, so
+// processes that fill procs and the helpers leave the agent room to start
+// one.
 func (c *sessionCgroup) setLimit(limit int64) error {
 	work, session := "max", "max"
 	caps := map[string]string{}
 	if limit > 0 {
-		total := limit + agentPids
+		total := limit + commandPids + agentPids
 		if c.helpers {
 			total += limit
 		}

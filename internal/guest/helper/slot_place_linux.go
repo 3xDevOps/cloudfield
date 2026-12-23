@@ -249,6 +249,7 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 		sampling, stop := context.WithCancel(context.Background())
 		s.stop = stop
 		go s.measureTrees(sampling)
+		go rankAgent(sampling, s.cgroup)
 	}
 	return nil
 }
@@ -264,7 +265,7 @@ func slotCgroup(dir string) (*os.File, error) {
 		if err = os.WriteFile(filepath.Join(slotCgroups, "cgroup.subtree_control"), []byte("+pids +memory"), 0); err != nil {
 			return nil, err
 		}
-		if err = newAgentCgroup(dir, procs); err != nil {
+		if err = newAgentCgroup(dir); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
