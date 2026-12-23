@@ -139,7 +139,7 @@ func (s *Server) forwardTCP(ctx context.Context, member domain.MemberID, nc ssh.
 			rejectDirectTCPIP(nc, ssh.Prohibited, "session forward no longer available")
 			return
 		}
-		use = s.usage(run)
+		use = s.work(run)
 	}
 	ch, reqs, err := nc.Accept()
 	if err != nil {
@@ -288,6 +288,12 @@ type usage struct {
 
 func (s *Server) usage(run domain.RunID) *usage {
 	return &usage{note: func() { s.cfg.Runs.NoteUse(run) }}
+}
+
+// work is usage for a forwarded port, whose bytes are the sandbox's work
+// and nobody's use of the session.
+func (s *Server) work(run domain.RunID) *usage {
+	return &usage{note: func() { s.cfg.Runs.NoteWork(run) }}
 }
 
 func (u *usage) carried() {

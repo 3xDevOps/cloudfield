@@ -25,6 +25,7 @@ type units interface {
 	Stop(ctx context.Context, name string) error
 	State(ctx context.Context, name string) (unitState, error)
 	SetProperty(ctx context.Context, name, property string) error
+	Property(ctx context.Context, name, property string) (string, error)
 	ManagerVersion(ctx context.Context) (int, error)
 }
 
@@ -82,6 +83,15 @@ func (SystemdUnits) State(ctx context.Context, name string) (unitState, error) {
 // settings again it writes this one, not the one the unit started with.
 func (SystemdUnits) SetProperty(ctx context.Context, name, property string) error {
 	return systemctl(ctx, "systemctl", "set-property", "--runtime", name, property)
+}
+
+// Property is the value systemd holds for one setting of a unit.
+func (SystemdUnits) Property(ctx context.Context, name, property string) (string, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property="+property, "--value", name).Output()
+	if err != nil {
+		return "", fmt.Errorf("vm runtime: systemctl show --property=%s %s: %w", property, name, cmp.Or(ctx.Err(), err))
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // ManagerVersion is the release of the running systemd, which may lag the

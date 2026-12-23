@@ -34,6 +34,30 @@ beforeEach(() => {
 })
 
 describe('a launch waiting for room', () => {
+  it('lists the awake sessions under a launch that waits at the limit, with Sleep now where the member may pause', async () => {
+    const full = {
+      awake: 2, limit: 2,
+      holding: [{ run_id: 'run-a', title: 'fix the login page', owner: 'Alice', working: false, may_pause: true }],
+      others: [{ owner: 'Bob', count: 1 }],
+    }
+    useStore.setState({ info: { ...serverInfo, features: ['launch-wait', 'awake-settings'] }, capabilities: { gateway: 'remote', methods: ['server.awake'], ws: [] } })
+    vi.mocked(api.serverAwake).mockResolvedValue(full)
+    vi.mocked(api.runPause).mockClear()
+    holding(waiting({ refusal: 'Waiting for a free session. 2 of 2 awake.' }))
+    render(<MissingRun runId="run-w" />)
+
+    const list = await screen.findByRole('list', { name: 'Awake sessions' })
+    expect(list.textContent).toContain('fix the login page')
+    expect(list.textContent).toContain('Alice · idle')
+    expect(list.textContent).toContain('1 session of Bob')
+    expect(screen.getByText(/^2 of 2 awake\./)).toBeDefined()
+
+    vi.mocked(api.serverAwake).mockResolvedValue({ awake: 1, limit: 2, holding: [], others: full.others })
+    fireEvent.click(screen.getByRole('button', { name: 'Sleep now' }))
+    await waitFor(() => expect(api.runPause).toHaveBeenCalledWith('run-a'))
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Awake sessions' })).toBeNull())
+  })
+
   it('shows the waiting launch on its session ID, with the server\u2019s refusal verbatim and Cancel', async () => {
     holding(waiting())
     vi.mocked(api.launchWaitingCancel).mockResolvedValue(waiting({ state: 'cancelled', refusal: 'cancelled by mem-alice' }))

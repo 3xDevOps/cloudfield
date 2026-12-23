@@ -94,10 +94,94 @@ func TestStatePointRetention(t *testing.T) {
 	if err != nil || len(kept) != 2 || kept[1] != points[1] {
 		t.Fatalf("lost the last good fallback: %v, %v", kept, err)
 	}
+	// The stopped capture read the list before the live point at 4
+	// committed. Recheck its fallback against the new head.
+	stopped, err := objects.SaveState(ctx, artifact.Capture{Run: run.ID, At: time.Unix(5, 0), Clean: true}, []string{"state"}, strings.NewReader("stopped"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.retainStatePoint(ctx, objects, stopped, points); err != nil {
+		t.Fatalf("stopped capture after overlapping live save: %v", err)
+	}
+	latest, err := db.StatePoints(ctx, run.ID)
+	if err != nil || len(latest) != 2 || latest[0] != stopped || latest[1] != kept[0] {
+		t.Fatalf("overlapping saves: %v, %v", latest, err)
+	}
 	if err := db.DeleteRun(ctx, run.ID); err != nil {
 		t.Fatal(err)
 	}
 	if pts, err := db.StatePoints(ctx, run.ID); err != nil || len(pts) != 0 {
 		t.Fatalf("points after deletion: %v, %v", pts, err)
 	}
+}
+
+func TestStatePointSweep(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDurable(filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ws := mustCreateWorkspace(t, db)
+	member := mustCreateMember(t, db)
+	dir := t.TempDir()
+	objects, err := artifact.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func() artifact.Point {
+		t.Helper()
+		r := mustCreateRun(t, db, ws.ID, member.ID, domain.RunRunning)
+		p, captureErr := db.CaptureState(ctx, objects, artifact.Capture{Run: r.ID, At: time.Now()}, []string{"state"}, strings.NewReader("shared"))
+		if captureErr != nil {
+			t.Fatal(captureErr)
+		}
+		return p
+	}
+	first, other := save(), save()
+	if deleteErr := db.DeleteRun(ctx, first.Run); deleteErr != nil {
+		t.Fatal(deleteErr)
+	}
+	sweep := func(at time.Time) {
+		t.Helper()
+		if sweepErr := objects.Sweep(ctx, at, db.RecoveryManifests); sweepErr != nil {
+			t.Fatal(sweepErr)
+		}
+	}
+	check := func(id artifact.Digest, want bool) {
+		t.Helper()
+		_, readErr := objects.Get(ctx, id)
+		if (want && readErr != nil) || (!want && !errors.Is(readErr, os.ErrNotExist)) {
+			t.Fatalf("block %x, want present %v: %v", id, want, readErr)
+		}
+	}
+	const day = 24 * time.Hour
+	now := time.Now()
+	sweep(now)
+	sweep(now.Add(2 * day))
+	check(first.Manifest, true)
+	sweep(now.Add(31 * day))
+	sweep(now.Add(32*day - time.Second))
+	check(first.Manifest, true)
+	// The second pass must remember the first across a controller restart.
+	objects, err = artifact.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := objects.Hold()
+	sweep(now.Add(32 * day))
+	release()
+	check(first.Manifest, true)
+	sweep(now.Add(32 * day))
+	check(first.Manifest, false)
+	check(other.Manifest, true)
+	check(first.Disk, true)
+	if err := db.DeleteRun(ctx, other.Run); err != nil {
+		t.Fatal(err)
+	}
+	sweep(now.Add(33 * day))
+	check(other.Disk, true)
+	sweep(now.Add(34 * day))
+	check(other.Disk, false)
+	check(other.Manifest, false)
 }

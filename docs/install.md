@@ -1019,9 +1019,12 @@ after the key and value of `config set`.
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
 | `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes, and `run-disk` any sandbox. |
+| `finished-release-after` | `0` (off) | How long after its agent reported finished, its last use and its last work a sleeping session's sandbox is released, as `run-release-after` releases one ([Release after an agent finishes](failure-handling.md#release-after-an-agent-finishes)). The server keeps the sandbox until it verifies the saved work and can retry a start that has to wait for capacity. |
+| `helper-release-after` | `0` (off) | The same for a subsession, counted from when its parent's agent read its report. One whose report was not read waits `finished-release-after`. |
 | `run-disk` | `0` (32 GiB) | The disk one session's sandbox is held to, in bytes, saved memory included; Docker run inside a container session is not counted. At it Cloudfield commits the work to the branch and removes the sandbox; the session stays open, and only a person's **Resume** starts a new one, or a Background session ends ([Disk limit per session](failure-handling.md#disk-limit-per-session)). Negative sets no limit; sizes are still measured and shown. |
 | `browser-image` | `ghcr.io/3xdevops/cloudfield-browser:<release>` when the release's `aether-release.json` lists it, else `ghcr.io/3xdevops/aether-browser:<release>` ([the standard image](environments.md#the-standard-image) says how the server decides) | The image a session's **Browser** tab starts from. Set it and updates stop moving it. `CLOUDFIELD_BROWSER_IMAGE` in the env file sets it when neither `server.conf` nor the command line does; `AETHER_BROWSER_IMAGE` still works. |
 | `conflict-coordination` | on | Let overlapping sessions message each other ([coordination.md](coordination.md)). |
+| `awake-settings` | off | Let a super admin bound how many sessions are awake at once and the CPU each is sure of ([Awake sessions](environments.md#awake-sessions)). While off, `server.awake_settings` and `server.awake` are refused and the dashboard shows neither the settings nor a waiting launch's list of awake sessions. Settings saved while it was on stay in force: clear them before turning it off. |
 | `assistant-memory` | off | Let the Assistant keep memory and rules ([assistant-memory.md](assistant-memory.md)). While off, the Assistant's preferences work as before and nothing is written to the memory tables. When on, each start brings every member's preferences into their memory as rules; switching off again shows each member the preferences they last saw. |
 | `assistant-screens` | off | With `assistant-memory` on, let the Assistant also recommend an option on a question, put questions in an order and offer a button that opens a place in the app ([assistant-memory.md](assistant-memory.md#recommendations-orders-and-buttons)). Off, it shows rule chips only. |
 | `durable-commits` | off | Sync database and event writes, terminal output and conversation records to disk before reporting success or sending them to clients. Each write can take longer. If storage fails, terminal output stops or the agent refuses new prompts. Correct the storage error and restart the session. An item that cannot fit in conversation history leaves a warning. Enable with `sudo cfd-server config set durable-commits true` and restart the server. |
@@ -1070,11 +1073,15 @@ Each limit is optional and takes a positive integer. The server caps
 each new session at `vcpus` and `memory_bytes`, even for a super admin.
 A smaller local limit still applies. The file cannot request more virtual
 CPUs than the machine has. These checks do not limit the combined CPU
-or memory of running sessions. The server accepts and reports
-`awake_sessions` and `disk_bytes` but does not yet enforce them.
+or memory of running sessions. A start past `awake_sessions` waits as
+one past `max_awake_sessions` does
+([awake sessions](environments.md#awake-sessions)), on any server, with
+or without the `awake-settings` option. The server accepts and reports
+`disk_bytes` but does not yet enforce it.
 
 With `operator-owns` true, members including super admins cannot change
-session limits, machine assignments, or the server release or channel.
+session limits, the awake settings, machine assignments, or the server
+release or channel.
 A refused change says `set by your operator`.
 
 Optional `settings` entries include `boot_vcpus` and `boot_memory_bytes`
@@ -2330,7 +2337,13 @@ and resumes them only in new sandboxes.
 
 With `carry-git-work` and `durable-commits` enabled together on a VM server,
 back up `artifacts/` and `artifact.key` with the server database. Restore
-all three together. Anyone with the key and files can read the disks.
+all three together to recover both session databases and parked checkout
+images. Anyone with the key and files can read the disks.
+
+Deleting a session drops its recovery records. The server removes an
+encrypted block only after it is over 30 days old and two scans at least
+24 hours apart find it unused. Blocks shared by other sessions stay.
+Existing backup archives keep their own copies.
 
 For a local session with no state directory, the server tries the newest
 recovery point for its agent databases, then the preceding one. If neither

@@ -340,6 +340,7 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 		if d.stalled == "" && (!owedWakeShows(activity) || e.stalled == "" && !owedWakeShows(e.activity)) {
 			e.parkedSince, e.owedWake = now, ""
 		}
+		s.timedActivityLocked(e, activity, now)
 		e.status, e.reason, e.warned, e.activity, e.cause, e.wait = to, public, d.warning, activity, d.cause, d.wait
 		// The raw reason says so whatever the run shows: a parent's reads
 		// "waiting for 1 subsession", and an agent's summary is never raw.
@@ -532,6 +533,7 @@ type sidecar struct {
 	// kept until a sandbox starts.
 	Starting     *startIntent `json:"starting,omitempty"`
 	StartError   string       `json:"start_error,omitempty"`
+	ReturnWaits  *returnWait  `json:"return_waits,omitempty"`
 	PersonPaused bool         `json:"person_paused,omitempty"`
 	EndedBefore  *endedBefore `json:"ended_before,omitempty"`
 	// Ending is the end under way, written before its agent stops.
@@ -546,6 +548,8 @@ type sidecar struct {
 	DiskAllowance int64  `json:"disk_allowance,omitempty"`
 	DiskAtSleep   bool   `json:"disk_at_sleep,omitempty"`
 	ReleasedFor   string `json:"released_for,omitempty"`
+	// Timed is the clock of the session's timed release.
+	Timed timedClock `json:"timed,omitzero"`
 }
 
 // sidecar snapshots the entry's durable state. Caller must hold s.mu.
@@ -572,6 +576,13 @@ func (e *supervised) sidecar() sidecar {
 	if e.accountSwap != nil {
 		copied := *e.accountSwap
 		swap = &copied
+	}
+	timed := e.timed
+	if !timed.Finished.IsZero() {
+		timed.Used = e.lastUsed
+		if e.asleepSince.IsZero() {
+			timed.Seen = time.Now().UTC()
+		}
 	}
 	var relaunchedAt, idleReportAt, answeredAt, turnStartedAt, asleepSince *time.Time
 	if t := e.asleepSince; !t.IsZero() {
@@ -668,6 +679,7 @@ func (e *supervised) sidecar() sidecar {
 		Spare:               e.spare.record(),
 		Starting:            e.starting,
 		StartError:          e.startErr,
+		ReturnWaits:         e.returnWaits,
 		PersonPaused:        e.personPaused,
 		EndedBefore:         e.endedBefore,
 		Ending:              e.end,
@@ -676,6 +688,7 @@ func (e *supervised) sidecar() sidecar {
 		DiskAllowance:       e.diskAllowance,
 		DiskAtSleep:         e.diskAtSleep,
 		ReleasedFor:         e.releasedFor,
+		Timed:               timed,
 	}
 }
 

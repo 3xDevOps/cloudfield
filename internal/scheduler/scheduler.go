@@ -182,6 +182,15 @@ type Config struct {
 	// the end job releases its sandbox and leaves the session open; zero
 	// never releases one.
 	RunReleaseAfter time.Duration
+	// FinishedReleaseAfter and HelperReleaseAfter are how long the sandbox
+	// of a session whose agent reported finished, and of a subsession whose
+	// report its parent's agent read, waits before its timed release
+	// (timed_release.go); zero never releases one on that clock. A release
+	// needs proof of saved work and a return path through admission.
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	WorkProof            WorkProof
+	ReturnProof          ReturnProof
 	// DefaultBrowserImage is this build's browser image; its repository is
 	// swept of unused tags.
 	DefaultBrowserImage string
@@ -297,6 +306,9 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
+	images checkoutImages
+	parks  checkoutParks
+
 	setupStarts sync.Map // member whose cache lock is held to starting container ID
 	// recoveredConfined holds, while recovery installs a run, the stored
 	// confinement of its newest sandbox.
@@ -378,6 +390,15 @@ type Scheduler struct {
 	// sparesKept counts the spares members holds, for the memory brake,
 	// which reads it before it may take a lock.
 	sparesKept atomic.Int32
+	// maxSpares is the setting max_spares or its default, as last applied.
+	maxSpares atomic.Int32
+	// applyMu makes one ApplyAwakeSettings read the settings and put them
+	// into force before the next reads them.
+	applyMu sync.Mutex
+	// operatorApplied is the digest of the operator's policy whose
+	// settings ApplyOperator last put into force, under operatorMu.
+	operatorMu      sync.Mutex
+	operatorApplied string
 
 	// vmDiskMu serializes the disk guard's checks. vmDiskBase is each VM's
 	// disk use when the filesystem first fell below the reserve, held while
@@ -408,6 +429,7 @@ type Scheduler struct {
 	// vmMemoryWaking holds, under mu, while a wake the guard started runs.
 	vmMemoryWaking bool
 	vmCPU          vmCPURings
+	awake          awakeGate
 	vmFreezes      vmFreezes
 
 	mu   sync.Mutex
@@ -1004,6 +1026,16 @@ type supervised struct {
 	// holds.
 	lastUsed      time.Time
 	lastUsedSaved time.Time
+	// timed is the clock of the session's timed release, timedHold what
+	// last held its sandbox past its time and timedCheck when it is judged
+	// next.
+	// timedKept is the clock as last written, and timedBase the latest
+	// time it counted from when last judged.
+	timed      timedClock
+	timedHold  string
+	timedCheck time.Time
+	timedKept  timedClock
+	timedBase  time.Time
 	// releaseDue is why the host sweep marked the sandbox due for release,
 	// empty when it did not, and withdrawn the text of the request the last
 	// release withdrew, until a new sandbox's line says it.
@@ -1038,7 +1070,10 @@ type supervised struct {
 	// person asks, nothing builds again. releasedAt is when the sandbox was
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
-	gone       bool
+	gone bool
+	// yielding marks the next sleep as one a start that waits asked for:
+	// it does not wait out the sleep delay.
+	yielding   bool
 	ending     int
 	starting   *startIntent
 	startStop  context.CancelCauseFunc
@@ -1047,7 +1082,12 @@ type supervised struct {
 	// heldReason is the carry reason of startErr when it holds the start
 	// for the run's owner.
 	heldReason reason.Reason
-	releasedAt time.Time
+	// returnWaits is set while the last build was refused for room: the
+	// scheduler builds again in the session's turn, with no person asking.
+	returnWaits *returnWait
+	// returnRefused is when the build that waits was last refused.
+	returnRefused time.Time
+	releasedAt    time.Time
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool
@@ -1231,6 +1271,7 @@ func New(cfg Config) (*Scheduler, error) {
 		cfg:                  cfg,
 		harnesses:            harnesses,
 		capacityGate:         make(chan struct{}, 1),
+		awake:                awakeGate{admitted: map[*domain.AwakeSession]struct{}{}, waiting: map[domain.RunID]awakeWait{}},
 		capacityCounts:       make(chan capacityCount, capacityCountBacklog),
 		captureBootGate:      newBootGate(),
 		superCtx:             ctx,
@@ -1248,6 +1289,19 @@ func New(cfg Config) (*Scheduler, error) {
 		publishRefused:       make(map[domain.RunID][]domain.PublishRefusal),
 		slowChecks:           make(map[domain.RunID]int),
 		parked:               make(map[domain.RunID]*parked),
+	}
+	s.maxSpares.Store(domain.DefaultMaxSpares)
+	if cfg.ReturnProof == nil {
+		s.cfg.ReturnProof = s
+	}
+	if cfg.StateObjects != nil {
+		s.images, _ = cfg.Git.(checkoutImages)
+		s.parks, _ = cfg.StatePoints.(checkoutParks)
+	}
+	if cfg.WorkProof == nil && cfg.StateObjects != nil {
+		if verifier, ok := cfg.Git.(releaseVerifier); ok {
+			s.cfg.WorkProof = releaseWork{git: verifier, parks: s.parks, db: cfg.Store, budget: cfg.uncarriedCheck}
+		}
 	}
 	s.cfg.Git = refusalRecordingGit{GitEngine: cfg.Git, s: s}
 	if s.cfg.Ledger == nil {
@@ -1330,6 +1384,9 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	if err := s.ReconcileLogins(ctx, ""); err != nil {
 		slog.Warn("scheduler: reconcile member logins after recovery", "error", err)
 	}
+	if err := s.ApplyAwakeSettings(watchCtx); err != nil {
+		slog.Warn("scheduler: apply the awake settings", "error", err)
+	}
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
@@ -1363,6 +1420,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}
 	sweep := time.NewTicker(interval)
 	defer sweep.Stop()
+	s.sweepRecovery()
 	s.goRetryKept(ctx)
 	s.sweepCaches(ctx, false)
 	if s.cfg.cachesSwept != nil {
@@ -1382,6 +1440,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.checkStalls(ctx)
 			s.queueLivePoints(time.Now())
 			s.sleepIdle(ctx)
+			s.noteAwake("observed")
 			s.sweepSpares()
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()
@@ -1398,6 +1457,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 				s.reclaimMu.Unlock()
 			}
 		case <-gc.C:
+			s.sweepRecovery()
 			s.goRetryKept(ctx)
 			s.cleanupTerminalSidecars(ctx)
 			s.sweepScratch(ctx)

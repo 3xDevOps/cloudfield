@@ -21,12 +21,22 @@ func init() {
 		if d.Config.Operator == nil {
 			return nil, nil
 		}
-		return &operatorService{d: d}, nil
+		return &operatorService{d: d, apply: func(ctx context.Context) error {
+			changed, err := d.Runs.ApplyOperator(ctx)
+			if srv := d.SSHServer(); changed && srv != nil {
+				srv.RoomAppeared()
+			}
+			return err
+		}}, nil
 	})
 }
 
 type operatorService struct {
-	d      Deps
+	d Deps
+	// apply puts the accepted file's settings into force where they are
+	// not read at each use. It is called after every read of the file, so
+	// one that failed is tried again.
+	apply  func(context.Context) error
 	http   *http.Server
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -90,6 +100,10 @@ func (s *operatorService) Start(ctx context.Context) error {
 	if last != nil {
 		slog.Warn("operator file refused", "error", last)
 	}
+	lastApply := s.apply(ctx)
+	if lastApply != nil {
+		slog.Warn("operator settings not in force", "error", lastApply)
+	}
 	s.wg.Go(func() {
 		defer func() { _ = os.Remove(path) }()
 		if err := s.http.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -109,6 +123,11 @@ func (s *operatorService) Start(ctx context.Context) error {
 					slog.Warn("operator file refused", "error", err)
 				}
 				last = err
+				err = s.apply(lifetime)
+				if err != nil && fmt.Sprint(err) != fmt.Sprint(lastApply) {
+					slog.Warn("operator settings not in force", "error", err)
+				}
+				lastApply = err
 			}
 		}
 	})

@@ -168,6 +168,24 @@ func (d *DB) ReleaseCoordStateReport(ctx context.Context, run domain.RunID, key 
 	return nil
 }
 
+// ReportHandedAt is when the inbox of parent handed its agent run's latest
+// outcome report, zero when it has not.
+func (d *DB) ReportHandedAt(ctx context.Context, run, parent domain.RunID) (time.Time, error) {
+	var handed sql.NullInt64
+	err := d.db.QueryRowContext(ctx,
+		`SELECT MAX(m.delivered_at) FROM run_messages m
+		 WHERE m.from_run = ?1 AND m.to_run = ?2 AND m.correlation_id = (
+		   SELECT id FROM coord_reports WHERE run_id = ?1 AND state = ?3 AND superseded_at IS NULL
+		   ORDER BY created_at DESC, rowid DESC LIMIT 1)`, run, parent, CoordReportFinalized).Scan(&handed)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("store: when the report of %s was handed on: %w", run, err)
+	}
+	if !handed.Valid {
+		return time.Time{}, nil
+	}
+	return decodeTime(handed.Int64), nil
+}
+
 // LastCoordReportAt is when run last reported an outcome of any kind, zero
 // when it never did. A refused state report released its receipt and does
 // not count.

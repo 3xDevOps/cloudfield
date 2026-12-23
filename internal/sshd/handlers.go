@@ -63,6 +63,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	if s.cfg.AssistantActions {
 		features = append(features, protocol.FeatureAssistantActions)
 	}
+	if s.cfg.AwakeSettings {
+		features = append(features, protocol.FeatureAwakeSettings)
+	}
 	if s.cfg.AssistantMemory {
 		features = append(features, protocol.FeatureAssistantMemory)
 		if s.cfg.AssistantScreens {
@@ -429,7 +432,7 @@ func (s *Server) runLaunch(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	if waiting != nil {
-		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting)}
+		res := protocol.RunLaunchResult{Waiting: wireWaiting(waiting, s.awakeSettings(ctx).Wait())}
 		if waiting.Limits != nil {
 			res.Limits, res.LimitsAsked = limitsReceipt(*waiting.Limits, p.Limits)
 		}
@@ -563,6 +566,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 	if attempt != nil {
 		in := attempt.intent
 		opts.ReservedRunID, opts.Intent, opts.Retry, opts.Reclaim, opts.Queue, opts.CachedBase = in.ID, true, true, attempt.reclaim, false, ""
+		opts.AskedAt = in.CreatedAt
 	}
 	run, err := launchWithOptions(ctx, s.cfg.Runs, domain.WorkspaceID(p.WorkspaceID), member, account, p.Task, p.Harness, mode, opts)
 	if err != nil {

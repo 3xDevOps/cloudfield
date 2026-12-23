@@ -206,6 +206,11 @@ func decodeRecord(key string, data []byte) (*record, error) {
 	if err := json.Unmarshal(data, &rec); err != nil {
 		return nil, fmt.Errorf("vm runtime: decode VM %q: %w", key, err)
 	}
+	// A VM already booted before wake counts were recorded is on
+	// its first known wake. Reserve the next number before it runs again.
+	if rec.Booted && rec.WakeCount == 0 {
+		rec.WakeCount = 1
+	}
 	return &rec, nil
 }
 

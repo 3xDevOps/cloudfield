@@ -550,6 +550,8 @@ a line free, above what is booked by writes under way:
 
 | Write | Leaves free |
 | --- | --- |
+| A recovery block or manifest for a running session VM | The growth line plus 4 GiB |
+| A recovery block or manifest for a stopped session VM | The reserve |
 | A wake (1 GiB); the helper disk a VM starts with | Nothing |
 | A save of a session VM's memory; a VM's own copy of its cache disk | The reserve |
 | A launch, an environment terminal, a browser or another new container or VM (1 GiB); the checkout disk a launch builds | The growth line |
@@ -560,6 +562,12 @@ a line free, above what is booked by writes under way:
 | 629 GB filesystem, 29 GiB RAM, `session-runtime vm` | 20 GiB | 29 GiB | 49 GiB | 53 GiB |
 | 64 GB filesystem, 8 GiB RAM, `session-runtime vm` | 5 GiB | 6 GiB | 11 GiB | 15 GiB |
 | 64 GB filesystem, containers | 5 GiB | none | 5 GiB | 9 GiB |
+
+With `carry-git-work` and `durable-commits` enabled together, a live
+recovery copy that lacks room waits for a later attempt. A stopped VM
+keeps its disks until the required copy succeeds. This can also delay a
+kill or a delete that must first stop the VM. Free space on the data
+filesystem and retry. Keep `artifacts/` and `artifact.key` intact.
 
 Cloudfield frees space on its own, on every poll and before refusing a
 launch. When a filesystem is 85% full it removes, at most every 5 minutes
@@ -1647,7 +1655,8 @@ the assistant's turn, could not be checked again when it started.
   wake, is counted against every waiting one (`passed`).
 - **How it ends.** It becomes its session, in one database transaction with
   the session's row; or its member cancels it; or it finds no room for 24
-  hours and ends `expired` with the last refusal; or a check refuses it; or
+  hours (`start_wait_seconds` in
+  [Awake sessions](environments.md#awake-sessions) changes that) and ends `expired` with the last refusal; or a check refuses it; or
   a super admin cancels it. An ending its member did not choose is pushed
   to their devices and stays in `launch.waiting.list` for a day. A launch
   that ended keeps its agent and the first 200 bytes of its task, not its
@@ -1659,7 +1668,8 @@ the assistant's turn, could not be checked again when it started.
   without a key, and one still waiting starts as any other. A started
   launch merged in by an earlier server, which left the key's record of
   its request behind, answers every request under the key with `-32003`.
-- **Limits.** One member may have 8 launches waiting, and 200 that waited
+- **Limits.** One member may have 8 launches waiting
+  (`max_waiting_starts` changes that), and 200 that waited
   in the last 24 hours. Every launch the dashboard's gateway or a
   connector's edge accepts, a request of up to 1 MiB, can wait. The server
   stores a waiting request in at most 3 MiB, which covers any such body,
@@ -2542,7 +2552,9 @@ survives a restart:
   Browser view, and a browser or captures card of theirs the Assistant
   runs once they approve it, a close, keep or delete included;
 - bytes either way on a port forward, a sync or a `cfd ssh` connection,
-  `scp` and editors included, counted at most once a minute per connection;
+  `scp` and editors included, counted at most once a minute per connection
+  with a [release after an agent finishes](#release-after-an-agent-finishes)
+  set, a port forward's bytes are work and not use;
 - the agent's work as the session knows it: a turn, from its start to its
   end, whoever started it, so mail counts through the turn it starts;
   queued prompts, background work the agent waits for, a working subagent,
@@ -2687,6 +2699,62 @@ one`, or for a paused session `it is paused and has no sandbox; cloudfield
 resume <session-id> un-pauses it and starts a new one`. On an ended session
 it starts or joins the session's end, as `run.release` does
 ([local-gateway.md](local-gateway.md#post-apiv1method)).
+
+## Release after an agent finishes
+
+Off unless `--finished-release-after` or `--helper-release-after` is set.
+With `--finished-release-after 1h`, the sandbox of a session whose agent
+reported finished is released one hour after the latest of that report, the
+session's last use and the last work in its sandbox. `--helper-release-after
+15m` does the same for a [subsession](teams.md#subsessions), counted from
+when its parent's agent read its report; a subsession whose report was not
+read waits `--finished-release-after`. The release is the one
+[Idle release](#idle-release) runs, and the session stays open.
+
+Work is bytes on a forwarded port and a busy session VM. With either option
+set, bytes on a forwarded port hold this release off and no longer count as
+use for `--run-release-after`.
+
+A sandbox is released only when all of these hold at one check:
+
+| # | Condition |
+| -- | -- |
+| F1 | The session is open, not a Background or spare session, not paused by a person, and its activity is `finished`. |
+| F2 | The time has passed. The server stores it in the session's record, so a restart does not move it. |
+| F3 | The sandbox sleeps, and no turn, queued prompt, background work, request waiting on a person or operation is in flight. |
+| F4 | The agent recorded a conversation it can reopen, and the session is not Isolated. |
+| F5 | The server proved, after the commit and publish, that the work in the sandbox is saved. |
+| F6 | A new sandbox can start: the last wake did not fail, the sandbox is not at its disk limit, and a start refused for room waits and is retried. |
+
+If a check fails or cannot run, the server keeps the sandbox. For F5,
+enable both `carry-git-work` and `durable-commits` on a local VM server.
+For F6, set a limit on awake sessions or a CPU floor so a request that
+has to wait for capacity stays in the queue across a restart.
+
+On a local VM server with `carry-git-work` and `durable-commits` enabled,
+the server checks each checkout against the published branch and its
+saved Git work. If verification fails after publication, the server
+parks the checkout by saving its whole disk. A failed save keeps the
+source disks and retries. Resume uses the saved image for a missing disk
+and leaves a checkout still on disk in place. Keep the
+[recovery files](install.md#what-lives-in-the-data-directory) with the server database.
+
+The server log is the record. `scheduler: timed release due` names the
+session, the rule and the time. `scheduler: timed release held` adds the
+condition that failed, once each time it changes.
+`scheduler: timed release done` marks a release, and
+`scheduler: timed release off` a time that no longer applies: the session
+is no longer finished, or something else ended or released it.
+
+`scripts/release-proof.sh` checks that record:
+
+```sh
+journalctl -u aether-server --since -7d | sh scripts/release-proof.sh
+```
+
+It exits 1 and names each sandbox that was released more than 5 minutes
+after its time (`--grace` seconds), released before it, or due with no
+release and no hold logged.
 
 ## Disk limit per session
 
