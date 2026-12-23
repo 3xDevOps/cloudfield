@@ -128,6 +128,8 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 	switch {
 	case entry.starting != nil:
 		state.State, state.Step = protocol.SandboxStarting, entry.starting.Step
+	case entry.launchStep != "":
+		state.State, state.Step = protocol.SandboxStarting, entry.launchStep
 	case entry.end != nil:
 		end := entry.end
 		state.State, state.Step, state.Error = protocol.SandboxEnding, end.Step, ""
@@ -165,6 +167,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 // Standard agent started again gives in the brief's slot. On failure no
 // sandbox of it is left running.
 func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *domain.Run, home *domain.Member, profile harness.Profile, argv []string, open *standardOpen, plan func() (*EnvironmentPlan, error)) (AgentDriver, error) {
+	s.launchAt(entry, protocol.SandboxStepStart)
 	unlock, err := s.lockRunCaches(ctx, home.ID, run.AccountMember())
 	if err != nil {
 		return nil, err
@@ -209,7 +212,7 @@ func (s *Scheduler) sandboxGone(entry *supervised, why error) {
 // current, and publishes the sandbox state once it lets go of s.mu.
 func (s *Scheduler) sandboxGoneLocked(entry *supervised, why error) {
 	entry.gone, entry.containerID = true, ""
-	entry.starting = nil
+	entry.starting, entry.launchStep = nil, ""
 	if entry.userReservation != nil {
 		delete(s.credentialUsers, entry.userReservation)
 		entry.userReservation = nil
@@ -286,6 +289,20 @@ func (s *Scheduler) startStep(entry *supervised, name string) {
 	s.mu.Unlock()
 	if changed {
 		s.publishSleep(entry)
+	}
+}
+
+// launchAt moves the launch of entry's session on to step. A start that is
+// not a launch's is left alone.
+func (s *Scheduler) launchAt(entry *supervised, step string) {
+	s.mu.Lock()
+	changed := entry.launchStep != "" && entry.launchStep != step
+	if changed {
+		entry.launchStep = step
+	}
+	s.mu.Unlock()
+	if changed {
+		s.publishSleepAgent(entry, "", true)
 	}
 }
 

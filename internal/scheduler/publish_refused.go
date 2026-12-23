@@ -165,6 +165,8 @@ func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept
 		}
 		s.dropPublishRefusalLocked(ctx, r.WorkspaceID, h, keptRemovedNote)
 	}
+	var changed []domain.PublishRefusal
+	fresh := map[domain.RunID]bool{}
 	for _, k := range kept {
 		var was domain.PublishOutcome
 		if i := slices.IndexFunc(held, func(h domain.PublishRefusal) bool { return h.Key == k.Key }); i >= 0 {
@@ -174,7 +176,19 @@ func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept
 			was = held[i].Outcome
 		}
 		ofRun(r, &k)
-		s.setPublishRefusalLocked(ctx, r.WorkspaceID, r.ID, was, k)
+		k.UpdatedAt = time.Now().UTC()
+		changed, fresh[k.Key] = append(changed, k), k.Outcome != was
+	}
+	// Together, so that the session's parent and its owner are told of all
+	// of them at once.
+	if err = s.cfg.Store.SetPublishRefusals(ctx, changed); err != nil {
+		slog.Warn("scheduler: record kept checkouts", "run", r.ID, "error", err)
+		return
+	}
+	for _, k := range changed {
+		if fresh[k.Key] {
+			s.publishAgentNote(ctx, r.WorkspaceID, r.ID, "", s.cfg.Git.PublishRefusalNote(k))
+		}
 	}
 }
 

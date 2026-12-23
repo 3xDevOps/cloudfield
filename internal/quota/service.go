@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -51,21 +52,25 @@ var usageHTTPClient = &http.Client{
 
 // Provider is the provider-neutral quota result consumed by the RPC layer.
 type Provider struct {
-	Provider  string
-	Status    string
-	Windows   []Window
-	Plan      string
-	UpdatedAt *time.Time
-	CheckedAt time.Time
-	RetryAt   *time.Time
-	Error     string
+	Provider    string
+	Status      string
+	Windows     []Window
+	CreditNotes []string
+	Plan        string
+	UpdatedAt   *time.Time
+	CheckedAt   time.Time
+	RetryAt     *time.Time
+	Error       string
 }
 
 // Window is one vendor-reported rolling quota window. UsedPercent is retained
 // only when the vendor actually reported a finite value in [0, 100].
 type Window struct {
-	ID          string
-	Label       string
+	ID    string
+	Label string
+	// Model is the model whose own limit this is, empty for a limit every
+	// model draws on.
+	Model       string
 	UsedPercent float64
 	ResetsAt    *time.Time
 }
@@ -74,8 +79,11 @@ type Window struct {
 // this object; only a digest identifies the credential used for a cache entry.
 type Service struct {
 	Disabled func() bool
-	homes    *memberhome.Manager
-	logins   *memberhome.Logins
+	// LoginChanged invalidates launch holds when a read observes a new
+	// sign-in or an increase in available credit.
+	LoginChanged func(domain.Account, string)
+	homes        *memberhome.Manager
+	logins       *memberhome.Logins
 
 	mu     sync.Mutex
 	cache  map[cacheKey]cacheState
@@ -90,6 +98,7 @@ type cacheKey struct {
 
 type cacheState struct {
 	fingerprint   string
+	balance       claudeMoney
 	provider      Provider
 	success       bool
 	fetchedAt     time.Time
@@ -353,7 +362,10 @@ func (c credentials) fingerprints() [2]string {
 func (s *Service) readProvider(ctx context.Context, account domain.Account, cred credential, provider string, flight *readFlight) (Provider, error) {
 	now := s.now().UTC()
 	key := cacheKey{account: account.String(), provider: provider}
-	state := s.prepareState(key, cred.fingerprint)
+	state, changed := s.prepareState(key, cred.fingerprint)
+	if changed && s.LoginChanged != nil {
+		s.LoginChanged(account, provider)
+	}
 	if cred.status != "ok" {
 		s.clearState(key, cred.fingerprint)
 		return credentialProvider(provider, cred, now), nil
@@ -403,31 +415,38 @@ func (s *Service) readProvider(ctx context.Context, account domain.Account, cred
 		plan = cred.plan
 	}
 	measured := Provider{
-		Provider:  provider,
-		Status:    "ok",
-		Windows:   cloneWindows(result.windows),
-		Plan:      plan,
-		UpdatedAt: pointerTime(now),
-		CheckedAt: now,
+		Provider:    provider,
+		Status:      "ok",
+		Windows:     cloneWindows(result.windows),
+		CreditNotes: result.creditNotes,
+		Plan:        plan,
+		UpdatedAt:   pointerTime(now),
+		CheckedAt:   now,
 	}
-	s.markSuccess(key, cred.fingerprint, measured, now)
+	s.markSuccess(key, cred.fingerprint, measured, result.balance, now)
+	if result.balance.increasedFrom(state.balance) && s.LoginChanged != nil {
+		s.LoginChanged(account, provider)
+	}
 	return cloneProvider(measured), nil
 }
 
 type usageResult struct {
-	windows []Window
-	plan    string
+	windows     []Window
+	creditNotes []string
+	balance     claudeMoney
+	plan        string
 }
 
-func (s *Service) prepareState(key cacheKey, fingerprint string) cacheState {
+func (s *Service) prepareState(key cacheKey, fingerprint string) (cacheState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, ok := s.cache[key]
-	if !ok || state.fingerprint != fingerprint {
+	changed := ok && state.fingerprint != fingerprint
+	if !ok || changed {
 		state = cacheState{fingerprint: fingerprint}
 		s.cache[key] = state
 	}
-	return state
+	return state, changed
 }
 
 func (s *Service) clearState(key cacheKey, fingerprint string) {
@@ -468,11 +487,14 @@ func (s *Service) markFailure(key cacheKey, fingerprint, status, reason string, 
 	}
 }
 
-func (s *Service) markSuccess(key cacheKey, fingerprint string, provider Provider, at time.Time) {
+func (s *Service) markSuccess(key cacheKey, fingerprint string, provider Provider, balance claudeMoney, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if state := s.cache[key]; state.fingerprint == fingerprint {
 		state.provider = cloneProvider(provider)
+		if balance.Amount != nil {
+			state.balance = balance
+		}
 		state.success = true
 		state.fetchedAt = at
 		state.lastAttempt = at
@@ -540,9 +562,12 @@ func staleProvider(cached Provider, now time.Time, reason string, retryAt time.T
 	return result
 }
 
+// windowsExpired reports whether windows must be read again before the cache
+// ends. A model_scoped window's reset ends no reading, which every other
+// launch still goes by: ModelWindows leaves it out.
 func windowsExpired(windows []Window, now time.Time) bool {
 	for _, window := range windows {
-		if window.ResetsAt != nil && !now.Before(*window.ResetsAt) {
+		if !strings.HasPrefix(window.ID, modelScopedID) && window.ResetsAt != nil && !now.Before(*window.ResetsAt) {
 			return true
 		}
 	}
@@ -622,6 +647,7 @@ func cloneProviders(in []Provider) []Provider {
 func cloneProvider(in Provider) Provider {
 	out := in
 	out.Windows = cloneWindows(in.Windows)
+	out.CreditNotes = slices.Clone(in.CreditNotes)
 	if in.UpdatedAt != nil {
 		out.UpdatedAt = pointerTime(*in.UpdatedAt)
 	}

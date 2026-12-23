@@ -17,7 +17,7 @@ export type { FieldRows } from '@/lib/stream-draw'
 export type FieldLeave = 'surge' | { ripple: (own: DOMRect) => [x: number, y: number] } | { comb: (own: DOMRect) => FieldRows }
 
 /** The splash's run, mauve at the top left through lavender, blue and sky to teal at the bottom right. */
-const inks = ['--series-7', '--agent-pi', '--series-1', '--accent-mark', '--series-3']
+export const inks = ['--series-7', '--agent-pi', '--series-1', '--accent-mark', '--series-3']
 const lengths: Record<'ripple' | 'surge' | 'comb', DurationToken> = {
   ripple: '--duration-field-run-out',
   surge: '--duration-field-surge',
@@ -27,6 +27,13 @@ const lengths: Record<'ripple' | 'surge' | 'comb', DurationToken> = {
 const carried = '0 140px'
 /** The rest drawing fades in under the enter's last fifth, as its heads run out. */
 const handOver = 0.8
+
+/** How far the scrollers between `el` and `host` have scrolled, which moves `el` and never the field. */
+function scrolled(el: HTMLElement, host: HTMLElement): number {
+  let far = 0
+  for (let at = el.parentElement; at && at !== host; at = at.parentElement) far += at.scrollTop
+  return far
+}
 
 /** Whether this browser draws the field: it needs a worker that can draw on a handed-over canvas. */
 export const fieldDraws = () => typeof Worker !== 'undefined' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype
@@ -151,7 +158,7 @@ export function StreamField({ around, strength, enter = false, leave, onGone }: 
       const level = Number.parseFloat(style.getPropertyValue('--field-level')) * Number.parseFloat(style.getPropertyValue('--field-strength'))
       const dark = document.documentElement.classList.contains('dark')
       const cx = stone.left - own.left + stone.width / 2
-      const cy = stone.top - own.top + stone.height / 2
+      const cy = stone.top - own.top + scrolled(box!, host) + stone.height / 2
       const density = Math.min(2, window.devicePixelRatio || 1)
       const next = [width, height, cx, cy, stone.width, stone.height, density, level, ...colours].join()
       if (next === key) return

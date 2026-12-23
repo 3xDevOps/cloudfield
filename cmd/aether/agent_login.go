@@ -62,7 +62,7 @@ func agentLogin(args []string) error {
 		return errors.New(named("--with-api-key needs Codex without --console or --attach. Run cloudfield agent login codex --with-api-key"))
 	case *apiKey:
 		return withControl(func(c *protocol.Client) error {
-			return loginCodexKey(c, os.Stdin, os.Stdout, *replace, *as)
+			return loginCodexKey(c, stdin, os.Stdout, *replace, *as)
 		})
 	case adding && attaching:
 		return errors.New("--as starts a sign-in and --attach returns to one; give one of them")

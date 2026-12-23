@@ -38,7 +38,7 @@ func memberMerge(args []string) error {
 		return errors.New(named(memberMergeUsage))
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
-	in, out := bufio.NewReader(os.Stdin), os.Stdout
+	in, out := bufio.NewReader(stdin), os.Stdout
 	switch args[0] {
 	case "start":
 		return withControl(func(c *protocol.Client) error {

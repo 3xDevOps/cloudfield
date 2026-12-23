@@ -230,6 +230,11 @@ function relocatePath(s: FilesSlice, from: string, to?: string): Partial<FilesSl
   }
 }
 
+/** Whether any file has an edit that is not saved yet. */
+export function unsavedFiles(s: Pick<FilesSlice, 'drafts'>): boolean {
+  return Object.values(s.drafts).some((draft) => draft.content !== draft.baseContent || draft.saving)
+}
+
 export const createFilesSlice: SliceCreator<FilesSlice> = (set) => ({
   trees: {},
   documents: {},

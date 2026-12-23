@@ -244,6 +244,8 @@ export interface AttentionItem {
   question?: AttentionQuestion
   /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
   card?: { id: string; expires_at: string; not_alone?: string }
+  /** On an ended parent's `checkout-kept` item: each repository kept for its subsessions, oldest first, so one with two has two entries, which alone name their `repository`. */
+  kept?: { run_id: string; title: string; branch: string; reason: string; repository?: string }[]
 }
 
 export interface RunInputRespondResult {
@@ -286,6 +288,10 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On an unmerged_work warning: the check ran out of time, so the commits may be merged. */
+  unconfirmed?: boolean
+  /** On an awaited, messages or subsessions warning: the sessions it is about that the viewer cannot reach, left out of `run_ids`. */
+  other_sessions?: number
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -863,8 +869,11 @@ export interface AgentLogin {
   shared: boolean
   /** Whether sessions keep choosing the login at its plan limit, where Claude Code spends the account's usage credits. */
   usage_credits?: boolean
+  /** The used percent of the 5 hour or 7 day window at which sessions stop choosing the login; 100 where its owner set none. Older servers omit it. */
+  usage_limit?: number
   /** While Claude's refusal at the limit has Cloudfield pass over a login with usage_credits on. */
   credits_refused_until?: string
+  model_refusals?: Record<string, { until: string; known_reset?: boolean }>
   /** When a session on the login last reported spending usage credits, whatever usage_credits says. */
   using_credits_at?: string
   position: number
@@ -893,6 +902,8 @@ export interface AgentLoginListResult {
   share_new?: boolean
   /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
   added_refused?: string
+  /** What signs the agent in, whatever the login, in the workspace the request names; empty when nothing does, absent on older servers. */
+  paid_by?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 
@@ -907,6 +918,8 @@ export type UsageProviderStatus =
 export interface UsageWindow {
   id: string
   label: string
+  /** The model whose own limit this is; absent for a limit every model draws on, and on older servers. */
+  model?: string
   used_percent: number
   resets_at?: string
 }
@@ -915,6 +928,7 @@ export interface UsageProvider {
   provider: UsageProviderName
   status: UsageProviderStatus
   windows: UsageWindow[]
+  credit_notes?: string[]
   plan?: string
   updated_at?: string
   checked_at: string
@@ -1442,6 +1456,8 @@ export interface SideQuestion {
 export interface RoomDecideResult {
   message: RoomMessage
   receipt?: RoomDeliveryReceipt
+  outcome?: RoomPostResult['outcome']
+  not_delivered?: string
 }
 
 export interface RoomResolveResult {
@@ -1590,7 +1606,7 @@ export interface RunSleepPayload {
   /** Set for a Standard session only: its agent stopped, or runs again. */
   agent?: 'stopped' | 'running'
   sandbox?: RunSandbox
-  /** Only the sandbox's measured size is new: nothing woke or fell asleep. */
+  /** Only the sandbox's measured size, or the step a launch is at, is new: nothing woke or fell asleep. */
   reread?: boolean
 }
 export interface RunResumeWaitingPayload {
@@ -2712,6 +2728,25 @@ export interface UpdateStatus {
   /** update.apply can replace this binary: false on Windows and for a
    * packaged or development build. */
   can_self_update?: boolean
+  /** A dashboard the server refuses may call update.apply without a click. */
+  auto_apply?: boolean
+  /** What on this computer stops such an update: something the person can mend, or an attempt already made. */
+  auto_blocked?: string
+  /** An automatic update is under way on this computer, in this gateway or another. */
+  installing?: boolean
+  /** The release one left on disk for this client's next start. */
+  installed?: string
+  /** An installed update whose restart waits for `tab`; `rebuilding` until only the restart is left. */
+  held_update?: { version: string; tab: string; rebuilding: boolean }
+  /** This client's version, in the first answer after update.apply installed it. */
+  updated_to?: string
+}
+
+/** update.auto: whether a refused client on this computer updates itself. */
+export interface AutoUpdateSetting {
+  enabled: boolean
+  /** The environment variable that turns it off whatever was saved. */
+  forced_off_by?: string
 }
 
 /** update.apply: what the self-update replaced and what happens next. */
@@ -2726,6 +2761,8 @@ export interface UpdateApplyResult {
   restart_command?: string
   /** A desktop-app rebuild started in the background. */
   rebuilding: boolean
+  /** The tab the restart waits for, when it is not this one. */
+  held_by?: string
 }
 
 /** update.status: progress of a desktop-app rebuild in this gateway process. */

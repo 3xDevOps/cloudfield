@@ -225,6 +225,20 @@ function BranchWarning({ title, summary, actions, failure, children }: {
   )
 }
 
+/** Why one checkout is kept: the short summary over what names the checkout, and the whole reason in a fold under them. */
+export function KeptReason({ reason, children }: { reason: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const panel = useId()
+  const summary = checkoutSummary([{ branch: '', error: reason, note: '' }])
+  return (
+    <div className="min-w-0">
+      <WorkGroup wrap className="text-text" summary={summary[0]!.toUpperCase() + summary.slice(1)} expanded={open} controls={panel} onToggle={() => setOpen(!open)} />
+      <div className="pl-5.5">{children}</div>
+      <div id={panel} hidden={!open} className="pl-5.5">{open && <GitError error={reason} />}</div>
+    </div>
+  )
+}
+
 export function KeptCheckouts({ checkouts }: { checkouts: Checkout[] }) {
   return (
     <BranchWarning title="Checkout kept" summary={checkoutSummary(checkouts)}>

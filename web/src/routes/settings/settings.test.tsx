@@ -68,6 +68,22 @@ describe('settings view', () => {
     expect(client.localSyncStart).toHaveBeenCalledWith(older.id)
   })
 
+  it('turns automatic updates off, and says which variable already did', async () => {
+    const client = fakeApi({ localUpdateAuto: vi.fn(async (enabled?: boolean) => ({ enabled: enabled ?? true })) })
+    seed({ capabilities: { ...localCaps, local: [...(localCaps.local ?? []), 'update.auto'] } })
+    const { unmount } = render(<SettingsRoute params={{ section: 'this-computer' }} client={client} />)
+    const toggle = await screen.findByRole('switch', { name: 'Update automatically', checked: true })
+    fireEvent.click(toggle)
+    expect(await screen.findByRole('switch', { name: 'Update automatically', checked: false })).toBeDefined()
+    expect(client.localUpdateAuto).toHaveBeenLastCalledWith(false)
+    unmount()
+
+    const forced = fakeApi({ localUpdateAuto: vi.fn(async () => ({ enabled: false, forced_off_by: 'CLOUDFIELD_NO_AUTO_UPDATE' })) })
+    render(<SettingsRoute params={{ section: 'this-computer' }} client={forced} />)
+    expect(await screen.findByText('CLOUDFIELD_NO_AUTO_UPDATE')).toBeDefined()
+    expect(screen.getByRole('switch', { name: 'Update automatically' }).hasAttribute('disabled')).toBe(true)
+  })
+
   it('applies and persists explicit themes on a server without calling local methods', async () => {
     const client = fakeApi()
     const root = document.documentElement
@@ -599,7 +615,7 @@ describe('settings view', () => {
   })
 
   describe('navigation', () => {
-    const everything: GatewayCapabilities = { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset'] }
+    const everything: GatewayCapabilities = { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset', 'update.auto'] }
 
     const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: false }
     function connections(methods = ['*'], features = ['assistant-connections']) {

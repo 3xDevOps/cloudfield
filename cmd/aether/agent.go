@@ -37,6 +37,7 @@ func init() {
 			"cloudfield agent logins auto <login> on|off\n" +
 			"cloudfield agent logins share <login> on|off\n" +
 			"cloudfield agent logins credits <login> on|off\n" +
+			"cloudfield agent logins limit <login> <percent>\n" +
 			"cloudfield agent add <name> [--enhanced] [--standard <argv>] [--background <argv>] [--acp <argv>] [--acp-mode <id>] [--login <path>]\n" +
 			"cloudfield agent remove <name>",
 		example: "cloudfield agent list --json\n" +
@@ -393,7 +394,7 @@ func agentAdd(args []string) error {
 	}
 	var promptInput io.Reader
 	if interactive {
-		promptInput = os.Stdin
+		promptInput = stdin
 	}
 	standardArgs, backgroundArgs, err := resolveAgentArgs(opts.name, opts.standard, opts.background, false, promptInput)
 	if err != nil {

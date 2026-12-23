@@ -38,6 +38,10 @@ type (
 	noRuns struct{ sshd.RunController }
 )
 
+func (noRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
+	return false, nil
+}
+
 func TestTailnetRequestIdentity(t *testing.T) {
 	ctx := context.Background()
 	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))

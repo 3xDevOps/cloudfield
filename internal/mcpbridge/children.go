@@ -32,7 +32,7 @@ func registerChildTools(ctx context.Context, srv *mcp.Server, socket string) {
 	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "aether_subsession_start",
-		Description: "Start a subsession: a separate Cloudfield session with a fresh context and its own sandbox and branch from your last published commit (commit first), on any installed agent and model, on this session's account for this session's agent or your session owner's own account otherwise, or on an account aether_subsession_options lists. " +
+		Description: "Start a subsession: a separate Cloudfield session with a fresh context and its own sandbox and branch from your last published commit (commit first), on any installed agent and model. Cloudfield starts a Claude Code subsession on the owner's first login that can serve its model, then tries shared accounts. A login billed per use comes last. An agent does not choose or name a login. " +
 			coordhooks.OneSessionRule + " " + coordhooks.ReviewerRule + " " + coordhooks.SubsessionRule + " " +
 			"The subsession sees only task: state the goal, the files it owns and must not touch, how to verify and what to report, with repository-relative paths. Its report arrives in aether_inbox and wakes you; follow the receipt's next. A subsession cannot start subsessions. " +
 			"Honor the number of subsessions and the agents the user asks for. A retry with the same idempotency_key returns the first receipt.",
@@ -59,6 +59,16 @@ func registerChildTools(ctx context.Context, srv *mcp.Server, socket string) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.ChildRunParams) (*mcp.CallToolResult, protocol.Child, error) {
 		var out protocol.Child
 		if err := coordtransport.Call(ctx, socket, protocol.MethodChildCancel, in, &out); err != nil {
+			return failed(err), out, nil
+		}
+		return nil, out, nil
+	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "aether_subsession_discard",
+		Description: "Delete the checkout Cloudfield keeps for one of your ended subsessions, with the work in it that no branch holds. This cannot be undone.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.ChildRunParams) (*mcp.CallToolResult, protocol.ChildDiscardResult, error) {
+		out := protocol.ChildDiscardResult{Discarded: []protocol.ChildKept{}}
+		if err := coordtransport.Call(ctx, socket, protocol.MethodChildDiscard, in, &out); err != nil {
 			return failed(err), out, nil
 		}
 		return nil, out, nil

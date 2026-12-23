@@ -1548,6 +1548,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		exitCode:           sc.ExitCode,
 		evidenceIdentity:   sc.EvidenceIdentity,
 		bridgeDigest:       sc.BridgeDigest,
+		workerLayout:       sc.WorkerLayout,
 		bridgePath:         sc.BridgePath,
 		coordDir:           sc.CoordDir,
 		gitAuthorEmail:     sc.GitAuthorEmail,

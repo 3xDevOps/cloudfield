@@ -26,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/3xDevOps/cloudfield/internal/wakepool"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
@@ -1174,5 +1175,48 @@ func TestAReleaseWaitsTheTurnOfTheSessionsCreates(t *testing.T) {
 	leave()
 	if err = <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A release that retired a session's generation has the machine's
+// accounts forget the session: what it held here as one that sleeps is
+// gone with its VM. Another team's session of the same name is kept.
+func TestAReleaseForgetsTheSessionInTheMachinesAccounts(t *testing.T) {
+	r := newReleasing(t)
+	b := newAccountBench(t, 2, 0)
+	b.basis.Settings.SlotFloorMilliCores = 1000
+	ids := map[string]wakepool.ID{}
+	for _, team := range []string{teamA, teamB} {
+		b.shares[teamkey.Key(team)] = Share{PartMilli: 1000, Revision: b.basis.Revision}
+		ids[team] = wakepool.ID{Team: teamkey.Key(team), Session: releaseRun}
+		b.census.Sessions = append(b.census.Sessions, VM{ID: ids[team], Generation: 2, State: VMStopped})
+	}
+	a := b.open()
+	r.service.BindAccounts(a)
+	for _, id := range ids {
+		settle, _, err := a.Admit(Ask{ID: id, Generation: 2, Kind: wakepool.Wake, Key: "the wake it slept after", Now: r.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = errors.Join(settle(OutcomeUp), a.Ended(id, 2, true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	known := func(team string) bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.attempts[ids[team]] != nil
+	}
+	if !known(teamA) || !known(teamB) {
+		t.Fatal("the accounts know nothing of the sessions that sleep")
+	}
+	if _, err := r.service.Release(r.ctx, r.op); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if known(teamA) {
+		t.Error("the accounts still know the released session")
+	}
+	if !known(teamB) {
+		t.Error("the accounts forgot another team's session of the same name")
 	}
 }

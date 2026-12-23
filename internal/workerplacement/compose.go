@@ -29,13 +29,18 @@ type Parts[C workeradmission.Calls] struct {
 	Service     fleetlink.Endpoint
 	Certificate tls.Certificate
 	Path        string
+	// HoldPath and FinalizePath are where the service takes holds and
+	// their finalizations. Both are empty unless the caller sets them,
+	// and every create's window then opens at its selection.
+	HoldPath, FinalizePath string
 	// Reservations is the directory the controller's reservations and
 	// the calls numbered with them are kept in.
 	Reservations Dir
 	Links        *workeradmission.Links[C]
-	// Limits, Unused and Now are those of Config.
+	// Limits, Unused, Called and Now are those of Config.
 	Limits func(ctx context.Context, scope Scope, r Request) error
 	Unused func(ctx context.Context, scope Scope, session string, generation int64) error
+	Called func(ctx context.Context, scope Scope, session string, generation int64) (int64, error)
 	Now    func() time.Time
 }
 
@@ -54,8 +59,15 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return New(Admitted(Config{
+	cfg := Config{
 		Scope: parts.Scope, Key: parts.Key, Selector: service, Reservations: parts.Reservations,
-		Limits: parts.Limits, Unused: parts.Unused, Now: parts.Now,
-	}, parts.Links))
+		Limits: parts.Limits, Unused: parts.Unused, Called: parts.Called, Now: parts.Now,
+	}
+	if parts.HoldPath != "" || parts.FinalizePath != "" {
+		if service, err = service.Holding(parts.HoldPath, parts.FinalizePath); err != nil {
+			return nil, err
+		}
+		cfg.Holder = service
+	}
+	return New(Admitted(cfg, parts.Links))
 }

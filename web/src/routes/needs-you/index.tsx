@@ -208,8 +208,8 @@ function NeedsYou() {
   // Read only while the list shows: Past questions or a decision open in Focus hides what went ahead since the last look.
   useMarkLooked(opened || tab !== 'waiting' ? undefined : member, looked)
   const listed = [...asks, ...went].flatMap((item) => (item.question ? [item.question.id] : []))
-  // A load leaves out finished subsessions, whose questions still list here with their lead named.
-  useHeldRuns([...asks, ...went].flatMap((item) => (item.question ? [item.run_id] : [])))
+  // A load leaves out finished subsessions, whose questions and kept checkouts still list here.
+  useHeldRuns([...asks, ...went].flatMap((item) => (item.question ? [item.run_id] : (item.kept ?? []).map((kept) => kept.run_id))))
   const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
   const answeredGroups = useAnsweredGroups(decisions)
   // Each decision group shows once, as its first question; the rest of its questions are inside it.

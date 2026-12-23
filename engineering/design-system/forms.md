@@ -121,7 +121,9 @@ keys differ by browser.
   `rounded-control`, no fill until hover or open, which take `bg-hover`; its icon or logo, the value in `text-ui`, and a
   12px chevron in `--icon-faint`. It is as wide as its value, at most 256px, and truncates it; its list is as wide as
   its options need, not as wide as the pill, and the pill carries an `aria-label` naming what it picks (Agent, Model,
-  Mode). When the row wraps, its leading and trailing buttons stay on the first line.
+  Mode). When the row wraps, its leading and trailing buttons stay on the first line. Where its line is short, a
+  `fold` container query on `SelectTrigger` and on a span around the value leaves the pill its icon alone, and a
+  tooltip around it says the value.
 
 A combobox is a select with search, for long lists and for picking several. Typing in the trigger filters the list.
 Chosen values show as input chips in the trigger; a single choice is one removable chip. The list's footer counts the

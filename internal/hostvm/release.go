@@ -220,6 +220,11 @@ func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run
 	if !ok || last.Generation != generation || last.Mark != mark || !last.Marked {
 		return fmt.Errorf("session %s generation %d: this machine holds no record that the removal's mark was in place", run, generation)
 	}
+	if s.unlisten != nil {
+		if err = s.unlisten(ctx, run, generation); err != nil {
+			return fmt.Errorf("end the streams of session %s generation %d: %w", run, generation, err)
+		}
+	}
 	if disks != nil {
 		if err = disks.Drop(ctx, team, run, generation, mark); err != nil {
 			return fmt.Errorf("drop the disks of session %s generation %d: %w", run, generation, err)
@@ -230,11 +235,21 @@ func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run
 	// A later create that recorded its own generation keeps its record
 	// and its list.
 	if s.gens.get(run) == generation && !s.making[run] {
-		if err = s.gens.forget(run); err != nil {
+		if err = s.forgetLocked(run, generation); err != nil {
 			return err
 		}
-		s.admit.release(s.start(&hostpb.CallRequest{RunId: run, Generation: generation}))
-		s.egress.Remove(run)
 	}
 	return s.removed.set(run, generation, mark, func(v *removal) { v.Done = true })
+}
+
+// forgetLocked forgets generation as the one recorded of run, with the
+// room its start held and its egress list. The caller holds s.mu and has
+// read that generation is the one recorded.
+func (s *Service) forgetLocked(run string, generation int64) error {
+	if err := s.gens.forget(run); err != nil {
+		return err
+	}
+	s.admit.release(s.start(&hostpb.CallRequest{RunId: run, Generation: generation}))
+	s.egress.Remove(run)
+	return nil
 }

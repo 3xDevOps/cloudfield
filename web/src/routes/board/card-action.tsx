@@ -58,10 +58,12 @@ interface ResumeProps {
   size?: 'sm' | 'card'
   tabIndex?: number
   disabled?: boolean
+  /** The session's title, where rows of several sessions each show a Resume. */
+  title?: string
 }
 
 /** A visible Resume, drawn where useCanResume allows it. No surface it sits on holds a refusal, so that is a toast. */
-export function ResumeButton({ run, fold, variant = 'secondary', size = 'sm', tabIndex, disabled }: ResumeProps) {
+export function ResumeButton({ run, fold, variant = 'secondary', size = 'sm', tabIndex, disabled, title }: ResumeProps) {
   const { label, busy, act } = useRowResume(run)
   const stale = useStale()
   const released = !isTerminal(run.status) && run.sandbox?.released_at
@@ -72,6 +74,7 @@ export function ResumeButton({ run, fold, variant = 'secondary', size = 'sm', ta
       size={size}
       tabIndex={tabIndex}
       disabled={busy || stale || disabled}
+      aria-label={title && `${label} ${title}`}
       hint={released ? `No sandbox since ${clockTime(released)}` : undefined}
       onClick={(event) => {
         // A click on a lane row opens its card.

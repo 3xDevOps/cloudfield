@@ -43,4 +43,6 @@ Keep these references in the user guides. Contributors use the same pages.
 - [Dated plans](plans/) record decisions at the time of writing.
 - [Separating agents from execution](agent-execution-separation.md)
   describes a proposed change.
+- [The certified worker link](certified-worker-link.md) records what
+  crosses the link of a worker with no host record.
 - [Knowledge](knowledge.md) describes an experimental store.

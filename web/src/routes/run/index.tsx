@@ -28,6 +28,7 @@ import { RunDetails } from '@/routes/run/details'
 import { arrive, firstOpen, markOpened, settle } from '@/routes/run/first-open'
 import { ChatHead, RunHeader, type RunNavigation } from '@/routes/run/header'
 import { MultiplayerControls, useSharedPresence } from '@/routes/run/multiplayer-controls'
+import { notesSection } from '@/routes/run/note-thread'
 import { useKeyboardFold } from '@/routes/run/phone-header'
 import { useRunPullRequest } from '@/routes/run/pull-request'
 import { dockedRequestID } from '@/routes/run/request-dock'
@@ -339,12 +340,17 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     setDialog(kind)
   }
   const openCaptures = openDialog('captures')
-  const showDetails = () => (mobile ? setDetails(true) : bench.show('details'))
+  /** Opens Details for what `id` names, unfolding it when it is a section that folds. */
+  const showDetails = (id: string) => {
+    useStore.getState().setDetailsFolded(id, false)
+    if (mobile) setDetails(true)
+    else bench.show('details')
+  }
   const nav: RunNavigation = {
     go,
     reveal: (cardID) => {
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      showDetails()
+      showDetails(cardID)
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const card = document.getElementById(cardID)
         card?.scrollIntoView({ block: 'nearest' })
@@ -541,7 +547,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         onComment={(opener) => {
           returnTo.current = opener
           setNoteFocus(true)
-          showDetails()
+          showDetails(notesSection)
         }}
         onCaptures={openCaptures}
         onEvents={openDialog('events')}
@@ -694,7 +700,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           setDialog(null)
           useStore.getState().setNoteDraft(run.id, fact)
           setNoteFocus(true)
-          showDetails()
+          showDetails(notesSection)
         }}
       />
       <RawEventsDialog

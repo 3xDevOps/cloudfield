@@ -22,8 +22,14 @@
   }
 }
 
-[data-leaving='chat'] [data-slot='launch-box'] {
-  visibility: hidden;
+[data-leaving='chat'] {
+  [data-slot='launch-box'] {
+    visibility: hidden;
+  }
+
+  [data-slot='launch-panel'] {
+    animation: launch-fade var(--duration-220) var(--ease-exit) forwards;
+  }
 }
 
 [data-leaving='terminal'] {

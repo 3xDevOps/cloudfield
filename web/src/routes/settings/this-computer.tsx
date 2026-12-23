@@ -8,12 +8,13 @@ import { Code } from '@/components/ui/code'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import type { Api } from '@/lib/api'
 import { linkTarget, message } from '@/lib/format'
 import { savedServers, switchServer } from '@/lib/saved-servers'
 import { refuseSnapshot } from '@/lib/snapshot-cache'
 import { runLabel } from '@/lib/status'
-import type { DaemonStatusResult } from '@/lib/types'
+import type { AutoUpdateSetting, DaemonStatusResult } from '@/lib/types'
 import { SyncPanel } from '@/routes/run-sync'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
@@ -33,6 +34,11 @@ export function ThisComputerSections({ client }: { client: Api }) {
         <SettingsSection title="Syncing">
           {caps.hasLocal('daemon.status') && <DaemonRow client={client} />}
           {caps.hasLocal('sync.status') && <MirrorRow client={client} />}
+        </SettingsSection>
+      )}
+      {caps.hasLocal('update.auto') && (
+        <SettingsSection title="Updates">
+          <AutoUpdateRow client={client} />
         </SettingsSection>
       )}
       <ResetSection client={client} />
@@ -276,6 +282,58 @@ function MirrorRow({ client }: { client: Api }) {
         )
       )}
       {shown && <SyncPanel key={runID} runID={runID} client={client} />}
+    </SettingRow>
+  )
+}
+
+function AutoUpdateRow({ client }: { client: Api }) {
+  const [setting, setSetting] = useState<AutoUpdateSetting | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let live = true
+    client.localUpdateAuto().then(
+      (read) => live && setSetting(read),
+      (err: unknown) => live && setError(message(err)),
+    )
+    return () => {
+      live = false
+    }
+  }, [client, attempt])
+
+  const save = async (enabled: boolean) => {
+    setBusy(true)
+    setError(null)
+    try {
+      setSetting(await client.localUpdateAuto(enabled))
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SettingRow
+      id="client-auto-update"
+      label="Update automatically"
+      labelFor="settings-client-auto-update"
+      help={setting?.forced_off_by
+        ? <><Code>{setting.forced_off_by}</Code> turns this off on this computer.</>
+        : 'When the server needs a newer version, Cloudfield updates and restarts.'}
+      control={(
+        <Switch
+          id="settings-client-auto-update"
+          checked={setting?.enabled === true}
+          disabled={!setting || busy || Boolean(setting.forced_off_by)}
+          onCheckedChange={(enabled) => void save(enabled)}
+        />
+      )}
+    >
+      {error && <Callout tone="failed" role="alert">{error}</Callout>}
+      {error && !setting && <TryAgain onClick={() => { setError(null); setAttempt((n) => n + 1) }} />}
     </SettingRow>
   )
 }

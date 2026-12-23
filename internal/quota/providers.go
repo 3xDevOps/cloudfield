@@ -10,17 +10,57 @@ import (
 	"time"
 )
 
-type claudeUsageShape struct {
-	FiveHour       *claudeWindowShape `json:"five_hour"`
-	SevenDay       *claudeWindowShape `json:"seven_day"`
-	SevenDaySonnet *claudeWindowShape `json:"seven_day_sonnet"`
-	SevenDayOpus   *claudeWindowShape `json:"seven_day_opus"`
-}
-
 type claudeWindowShape struct {
 	Utilization    json.RawMessage `json:"utilization"`
 	UsedPercentage json.RawMessage `json:"used_percentage"`
 	ResetsAt       json.RawMessage `json:"resets_at"`
+}
+
+// window is s as a Window, or false when s holds no valid percentage.
+func (s claudeWindowShape) window(id, label, model string) (Window, bool) {
+	used, ok := parsePercentage(unquoteClaudeValue(s.Utilization))
+	if other, valid := parsePercentage(unquoteClaudeValue(s.UsedPercentage)); valid && (!ok || other > used) {
+		used, ok = other, true
+	}
+	if !ok {
+		return Window{}, false
+	}
+	return Window{ID: id, Label: label, Model: model, UsedPercent: used, ResetsAt: claudeReset(s.ResetsAt)}, true
+}
+
+func unquoteClaudeValue(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || raw[0] != '"' {
+		return raw
+	}
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return nil
+	}
+	return json.RawMessage(strings.TrimSpace(text))
+}
+
+func claudeReset(raw json.RawMessage) *time.Time {
+	value := unquoteClaudeValue(raw)
+	if len(value) == 0 {
+		return nil
+	}
+	var epoch float64
+	if json.Unmarshal(value, &epoch) != nil {
+		reset, err := time.Parse(time.RFC3339Nano, string(value))
+		if err != nil || reset.UTC().Year() < 1 || reset.UTC().Year() > 9999 {
+			return nil
+		}
+		return pointerTime(reset)
+	}
+	// Ten-digit epochs are seconds. Bound milliseconds before converting
+	// to int64 so the UTC year can always be marshaled back to JSON.
+	if epoch < 1e10 {
+		epoch *= 1000
+	}
+	if epoch < 1 || epoch >= 253_402_300_800_000 {
+		return nil
+	}
+	return pointerTime(time.UnixMilli(int64(epoch)).UTC())
 }
 
 type codexUsageShape struct {
@@ -57,43 +97,20 @@ func fetchClaude(ctx context.Context, token string) (usageResult, error) {
 	if err != nil {
 		return usageResult{}, &responseError{reason: "Claude usage response could not be read"}
 	}
-	var shape claudeUsageShape
-	if err := parseJSON(body, &shape); err != nil {
+	return parseClaudeUsage(body, time.Now())
+}
+
+func parseClaudeUsage(body []byte, now time.Time) (usageResult, error) {
+	var fields map[string]json.RawMessage
+	if err := parseJSON(body, &fields); err != nil {
 		return usageResult{}, &responseError{reason: "Claude usage response is malformed"}
 	}
-	windows := make([]Window, 0, 4)
-	for _, item := range []struct {
-		id     string
-		label  string
-		window *claudeWindowShape
-	}{
-		{"five_hour", "5 hours", shape.FiveHour},
-		{"seven_day", "7 days", shape.SevenDay},
-		{"seven_day_sonnet", "7 days (Sonnet)", shape.SevenDaySonnet},
-		{"seven_day_opus", "7 days (Opus)", shape.SevenDayOpus},
-	} {
-		id, label, window := item.id, item.label, item.window
-		if window == nil {
-			continue
-		}
-		used, ok := parsePercentage(window.Utilization)
-		if !ok {
-			used, ok = parsePercentage(window.UsedPercentage)
-		}
-		if !ok {
-			continue
-		}
-		reset, hasReset := parseTime(window.ResetsAt)
-		var resetPtr *time.Time
-		if hasReset {
-			resetPtr = &reset
-		}
-		windows = append(windows, Window{ID: id, Label: label, UsedPercent: used, ResetsAt: resetPtr})
-	}
-	if len(windows) == 0 {
+	windows := claudeUsageWindows(fields, now)
+	notes, balance := claudeCreditNotes(fields)
+	if len(windows) == 0 && len(notes) == 0 {
 		return usageResult{}, &responseError{reason: "Claude usage response contained no valid windows"}
 	}
-	return usageResult{windows: windows}, nil
+	return usageResult{windows: windows, creditNotes: notes, balance: balance}, nil
 }
 
 func fetchCodex(ctx context.Context, token, accountID string) (usageResult, error) {

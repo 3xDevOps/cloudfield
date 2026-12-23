@@ -11,7 +11,9 @@ import { memberNameOr, resolveMember } from '@/lib/member-name'
 import { playEntrance, type Entrance } from '@/lib/motion'
 import type { RoomMessage } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { DoneNotes, FoldSection } from '@/routes/run/details'
 import type { RunNavigation } from '@/routes/run/header'
+import { NoteComposer } from '@/routes/run/note-composer'
 import { requestCardID } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
 import { useStore } from '@/store'
@@ -100,8 +102,12 @@ const recentNotes = 5
 const emptyMessages: RoomMessage[] = []
 const noFailedNotes: FailedNote[] = []
 
-export function NoteThread({ run, room, nav, wide }: { run: RunRecord; room: RunRoom; nav: RunNavigation; wide: boolean }) {
+/** The section Leave a comment opens Details at. */
+export const notesSection = 'details-notes'
+
+export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunRecord; room: RunRoom; nav: RunNavigation; inset: boolean; focus: boolean; onFocused: () => void; wide: boolean }) {
   const runID = run.id
+  const folded = useStore((s) => s.detailsFolded[notesSection] === true)
   const messages = useStore((s) => s.roomMessages[runID] ?? emptyMessages)
   const failed = useStore((s) => s.failedNotes[runID] ?? noFailedNotes)
   const pagination = useStore((s) => s.roomPagination[runID])
@@ -139,15 +145,32 @@ export function NoteThread({ run, room, nav, wide }: { run: RunRecord; room: Run
     void room.refresh()
   }
 
+  const unsent = failed.map((note) => (
+    <NoteMessage key={note.key} authorID={selfID ?? ''} at="" body={note.text} status="Not sent">
+      <div className="mt-1 w-full">
+        <FailureCallout
+          error={note.error}
+          onRetry={note.unanswered ? () => void room.note(note.text) : undefined}
+          onDismiss={() => useStore.getState().dismissFailedNote(runID, note.key)}
+        />
+      </div>
+    </NoteMessage>
+  ))
+
   return (
-    <>
-      <p role="status" className="sr-only">{announcement}</p>
-      {error && (
-        <div role="alert" className="flex items-start gap-2 text-ui-sm text-state-failed">
-          <span className="min-w-0 flex-1 break-words">{error}</span>
-          <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>
-        </div>
-      )}
+    <FoldSection id={notesSection} title="Notes" count={notes.length} inset={inset}
+      pinned={(
+        <>
+          <p role="status" className="sr-only">{announcement}</p>
+          {error && (
+            <div role="alert" className="flex items-start gap-2 text-ui-sm text-state-failed">
+              <span className="min-w-0 flex-1 break-words">{error}</span>
+              <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>
+            </div>
+          )}
+          {folded && unsent}
+        </>
+      )}>
       {earlier > 0 && (
         <Button size="sm" variant="quiet" className="self-start" onClick={() => setAll(true)}>
           Show {earlier} earlier {earlier === 1 ? 'note' : 'notes'}
@@ -186,17 +209,10 @@ export function NoteThread({ run, room, nav, wide }: { run: RunRecord; room: Run
           ))}
         </ol>
       )}
-      {failed.map((note) => (
-        <NoteMessage key={note.key} authorID={selfID ?? ''} at="" body={note.text} status="Not sent">
-          <div className="mt-1 w-full">
-            <FailureCallout
-              error={note.error}
-              onRetry={note.unanswered ? () => void room.note(note.text) : undefined}
-              onDismiss={() => useStore.getState().dismissFailedNote(runID, note.key)}
-            />
-          </div>
-        </NoteMessage>
-      ))}
-    </>
+      {unsent}
+      <DoneNotes run={run} inset={false} />
+      <p className="text-ui-xs text-muted">Notes are for people. The agent never sees them.</p>
+      <NoteComposer runID={runID} room={room} focus={focus} onFocused={onFocused} />
+    </FoldSection>
   )
 }

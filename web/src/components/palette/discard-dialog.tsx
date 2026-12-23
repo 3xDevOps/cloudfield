@@ -65,7 +65,7 @@ export function DiscardDialog() {
       await api.runDiscard(runID)
       if (!same()) return
       useStore.getState().patchRun(runID, { publish_refusals: undefined })
-      toast.success('Discarded the kept checkout')
+      toast.success('Discarded the kept checkout', { description: run && runLabel(run) })
       close()
     } catch (err) {
       setError(`Discard failed: ${errorSentence(err)}`)

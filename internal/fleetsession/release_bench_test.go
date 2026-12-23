@@ -31,6 +31,16 @@ func (b *ReleaseBench) Residents() *Residents { return b.r.service }
 // epoch.
 func (b *ReleaseBench) Link() (context.Context, int64) { return b.r.ctx, b.r.link.Epoch }
 
+// Handle is the link itself, for what binds a connection to it.
+func (b *ReleaseBench) Handle() *workercheck.Link { return b.r.link }
+
+// Limit puts limits for ReleaseTeam in force on the machine, which holds
+// it to none until then.
+func (b *ReleaseBench) Limit() error { return b.r.limit(b.r.s, teamA, 1) }
+
+// Sessions is the machine's session path, for what its self-test tells it.
+func (b *ReleaseBench) Sessions() *Sessions { return b.r.service.sessions }
+
 func (b *ReleaseBench) Dir() string { return b.r.dir }
 
 func (b *ReleaseBench) Now() time.Time { return b.r.now }

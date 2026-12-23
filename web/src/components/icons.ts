@@ -4,6 +4,7 @@ import {
   ArrowLeft as LucideArrowLeft,
   ArrowUp as LucideArrowUp,
   Bot as LucideBot,
+  Box as LucideBox,
   Check as LucideCheck,
   ChevronDown as LucideChevronDown,
   ChevronRight as LucideChevronRight,
@@ -212,6 +213,7 @@ export const Activity = icon(LucideActivity)
 export const ArrowLeft = icon(LucideArrowLeft)
 export const ArrowUp = icon(LucideArrowUp)
 export const Bot = icon(LucideBot)
+export const Box = icon(LucideBox)
 export const Check = icon(LucideCheck)
 export const ChevronDown = icon(LucideChevronDown)
 export const ChevronRight = icon(LucideChevronRight)

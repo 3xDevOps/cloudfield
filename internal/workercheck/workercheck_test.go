@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
@@ -27,14 +26,6 @@ var t0 = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 // controller is the test controller's public key, all zero bytes, as a
 // team certificate writes it.
 var controller = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
-
-// A worker's readers are the fleet link's hooks.
-var _ = func(w *Worker) fleetlink.Options {
-	return fleetlink.Options{
-		ApplyPolicy: w.ApplyPolicy, ApplyAssignment: w.ApplyAssignment, RemoveTeam: w.RemoveTeam,
-		ApplyDenyList: w.ApplyDenyList, StaleLimits: w.StaleLimits,
-	}
-}
 
 var _ Enforcer = (*SliceEnforcer)(nil)
 

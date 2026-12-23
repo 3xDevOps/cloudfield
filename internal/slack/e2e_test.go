@@ -36,6 +36,10 @@ type e2eRuns struct {
 	answered []string
 }
 
+func (*e2eRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
+	return false, nil
+}
+
 func (r *e2eRuns) set(run domain.RunID, requests ...acphost.Request) {
 	r.mu.Lock()
 	r.pending[run] = requests

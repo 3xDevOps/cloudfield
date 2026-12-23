@@ -27,7 +27,7 @@ for (const { width, height } of [{ width: 1440, height: 900 }, { width: 390, hei
     await open.click()
     await expect(box).toBeFocused()
     await expect(open).toHaveAttribute('aria-current', 'page')
-    await expect(launchPage.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
+    await expect(launchPage.getByRole('radiogroup', { name: 'Agent', exact: true }).getByRole('radio', { name: 'Claude Code' })).toBeChecked()
     await expect(page).toHaveURL(/[?&]page=launch/)
 
     await box.fill('first words')

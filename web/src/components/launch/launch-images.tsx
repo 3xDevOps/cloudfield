@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Plus, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { isTerminalImageType, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES } from '@/lib/api'
+import { useHoldRestart } from '@/lib/unsent'
 import { toolSquare } from '@/routes/run/composer-fold'
 import { maxAttachments, usePreviewURL } from '@/routes/run/composer-images'
 import type { ComposerImage } from '@/routes/run/composer-state'
@@ -15,6 +16,11 @@ export function handLaunchImages(runID: string, files: File[]) {
 
 export function hasLaunchImages(runID: string): boolean {
   return handed.has(runID)
+}
+
+/** Whether a launch's images still wait for its run page to send them. */
+export function anyLaunchImages(): boolean {
+  return handed.size > 0
 }
 
 export function takeLaunchImages(runID: string): File[] {
@@ -36,6 +42,7 @@ let nextID = 0
 export function useLaunchImages(): LaunchImages {
   const [images, setImages] = useState<ComposerImage[]>([])
   const [error, setError] = useState<string | null>(null)
+  useHoldRestart(images.length > 0)
   const add = (files: File[]) => {
     const pictures = files.filter((file) => isTerminalImageType(file.type))
     const fitting = pictures.filter((file) => file.size <= MAX_TERMINAL_IMAGE_BYTES)

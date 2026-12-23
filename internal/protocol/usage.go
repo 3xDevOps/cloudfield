@@ -25,21 +25,25 @@ type AccountUsageResult struct {
 // UsageProvider is one vendor quota row. UpdatedAt and RetryAt are omitted
 // when the provider has no corresponding observation or retry deadline.
 type UsageProvider struct {
-	Provider  string        `json:"provider"`
-	Status    string        `json:"status"`
-	Windows   []UsageWindow `json:"windows"`
-	Plan      string        `json:"plan,omitempty"`
-	UpdatedAt *string       `json:"updated_at,omitempty"`
-	CheckedAt string        `json:"checked_at"`
-	RetryAt   *string       `json:"retry_at,omitempty"`
-	Error     string        `json:"error,omitempty"`
+	Provider    string        `json:"provider"`
+	Status      string        `json:"status"`
+	Windows     []UsageWindow `json:"windows"`
+	CreditNotes []string      `json:"credit_notes,omitempty"`
+	Plan        string        `json:"plan,omitempty"`
+	UpdatedAt   *string       `json:"updated_at,omitempty"`
+	CheckedAt   string        `json:"checked_at"`
+	RetryAt     *string       `json:"retry_at,omitempty"`
+	Error       string        `json:"error,omitempty"`
 }
 
 // UsageWindow is one provider-reported quota window. A missing reset time is
 // represented by an omitted resets_at field; it is never synthesized.
 type UsageWindow struct {
-	ID          string  `json:"id"`
-	Label       string  `json:"label"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Model is the model whose own limit this is, omitted for a limit every
+	// model draws on.
+	Model       string  `json:"model,omitempty"`
 	UsedPercent float64 `json:"used_percent"`
 	ResetsAt    *string `json:"resets_at,omitempty"`
 }

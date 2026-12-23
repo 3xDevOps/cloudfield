@@ -272,9 +272,9 @@ one file each (`server`, `agent-models`, `workspaces`, `runs`, `members`, `env-t
 `sessions`, `tiles`, `ui`). A new feature adds a slice file and one spread in
 `createRootStore`. Slices are typed against the whole root state, so a slice
 may read another's data. Only view preferences and local progress (theme,
-text size, sidebar width and collapse state, dock height, Details open,
-terminal zoom, single-key shortcuts, diff wrap, `activeWorkspace`, the
-owner filter (`ownerFilter`), each member's launch defaults and
+text size, sidebar width and collapse state, dock height, Details open and
+its folded sections, terminal zoom, single-key shortcuts, diff wrap,
+`activeWorkspace`, the owner filter (`ownerFilter`), each member's launch defaults and
 [tile layout](#session-tiles) (how the session page is split into panes),
 dismissed update versions, onboarding
 progress) are persisted under the `aether.ui` key; `persistedUi` in
@@ -739,7 +739,10 @@ list, here and in the desktop sidebar, reads the session of each `ended` item
 that the store does not hold, with the sessions it is listed under
 (`useEndedRuns`), since a session the server ended may be older than the
 first page of finished sessions a load reads, or a subsession. A desktop
-window that has not read `attention.list` reads it once for this. A read
+window that has not read `attention.list` reads it once for this, and again
+when a session ends, reopens or is archived or its kept checkout changes
+(`useKeptRefresh`), since only the list groups subsessions' kept checkouts
+under their ended parent. A read
 that answers after the run list was replaced (a change of access) or the
 identity changed is dropped, and one that answers after a
 `run.finish_opened` for its session leaves the session opened. An archive
@@ -2120,7 +2123,7 @@ where a resend is deduped or refused and the eventual result still shows:
 | Composer **Send** and the Enhanced pill's Send, Steer and Queue | Sending… | Yes: the draft keeps its idempotency key, so a resend delivers once |
 | Enhanced pill's **Interrupt**, **Stop waiting** and **Resume**, and a session option | None: the pill dims | No: these carry no key, so a late interrupt could stop the turn sent after it |
 | **Create workspace** | Creating… | No: `workspace.add` carries no idempotency key |
-| **Launch** (New session) | Launching… | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, and a refusal shows as a toast |
+| **Launch** (New session) | The checkpoints of the start over the box | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, except an Enhanced one, whose toast offers **Open** instead and whose images are still sent, and a refusal shows as a toast |
 | Close dialog **Merged** / **Abandoned**, over another verb's pending prediction | Closing… | The dialog's **Cancel** closes it at any time; the answer shows as a toast |
 | Workspace settings **Save**, budget **Set** / **Clear budget** | Saving… / Clearing… | The dialog's own **Cancel** closes it at any time; the call sets values, so a repeat is harmless |
 | **Save identity** | Saving… | No: a second save could reach the server before the first and be overwritten by it |
@@ -2810,7 +2813,7 @@ Without an item the rule stands in for `endedItem` in
 `internal/sshd/attention.go`: the owner's session, not `failed` with
 `outcome_unseen`, ended within 7 days of `status_changed_at` on the
 server's clock, and an attached subsession only once the store holds its
-parent as ended. Only the item can say the branch holds unmerged work. An attached subsession's
+parent as ended and until the list is read. Only the item can say the branch holds unmerged work. An attached subsession's
 success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](../docs/failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
@@ -2848,6 +2851,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a `disk limit: ` reason, which only an older server wrote when it removed a sandbox at its disk limit | owner | the reason as written, with **Open**, which **Resume** replaces where the session can resume |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
+| An ended, unarchived session the server's `checkout-kept` item names (the store's `keptItems`), or a top-level or detached one with a kept checkout; an attached subsession without an item only until the list is read, once the store holds its parent as ended | owner | the item's reason: Checkout kept for branch …: … / Checkouts kept for 3 subsessions, with **Open** |
 | `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
@@ -2960,7 +2964,7 @@ pressing first, joined with " · "; unmerged commits use muted text:
 | --- | --- |
 | one open pull request | PR #412 open, with the checks summary the header already holds |
 | several | 3 PRs open |
-| `unmerged_work` | commits not merged into main |
+| `unmerged_work` | commits not merged into main, or "merge not confirmed" when the check ran out of time (`unconfirmed`) |
 | `messages` | 3 unread or recent messages from other sessions |
 | `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
 | `subsessions` | 2 open subsessions, or "ended subsessions with open work" when none is open |
@@ -2975,8 +2979,8 @@ the server's error and **Check again** on a red line under the row.
 The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
 warning of the check as `CloseWarningLines` writes it, with the open
 subsessions and the ended ones the warning names in `ended_run_ids` under
-headings of their own ("Open subsessions close with it:" and "Ended
-subsessions with open work:"), the line that
+headings of their own ("2 subsessions are still open. Closing stops them."
+and "Ended subsessions with open work:"), the line that
 describes the lead button ("Mark complete commits any uncommitted files to
 *branch*, closes the session and removes its sandbox with the files git
 ignores. The branch stays; Resume starts a new sandbox on it.", or "The
@@ -3540,6 +3544,8 @@ while the agent starts would reach it ahead of the task. If the send fails, a
 toast shows the error and the images wait in the composer as attachments.
 Leaving the session page before the send holds the images until you return
 to it; reloading the page drops them, since the draft does not keep images.
+A launch left before it opened its session sends them at that same point from
+wherever you are, also when it first had to wait for room.
 Where the Task box takes no images, an image pasted into it shows an info
 toast that says where images can go, naming Enhanced when the gateway
 offers images; the Assistant composer and the Message
@@ -3618,8 +3624,8 @@ A note under the pills says which of the two match that session. A workspace
 chosen here affects only this launch. If the chosen workspace is deleted
 while the page is open, Launch turns off and a callout says so; the task is
 kept. With no workspace at all a note says so and offers **Add a
-workspace**, which opens Manage workspaces. A refusal shows above the box
-and scrolls into view. While the on-screen keyboard is up the phone tab bar
+workspace**, which opens Manage workspaces. A refusal shows first among the
+notes under the options, so the box stays put, and scrolls into view. While the on-screen keyboard is up the phone tab bar
 hides, and the page pads its end by the keyboard's height, so the box and
 **Launch** can be scrolled above it.
 
@@ -3876,11 +3882,40 @@ automatic login with usage left when this one runs out.", or, for a login billed
 use, which has no usage windows, "No usage windows: it moves on only if
 Anthropic reports it out of credit; otherwise it stops with Anthropic's
 error.", or, when the dialog read it at its limit, "At its limit, so the
-session may start on your first other automatic login with usage left.", or,
-with `usage_credits` on and no live `credits_refused_until`, "At its limit,
+session may start on your first other automatic login with usage left." (at
+only its own `usage_limit`, "At its 50% limit, so the session …"; with no
+other login on Automatic, "…, but you have no other automatic login, so the
+session starts here.", or "…, and you have no other automatic login, so the
+session may start on another account with usage left." where one is ticked), or,
+with `usage_credits` on, no `usage_limit` below 100 and no live `credits_refused_until`, "At its limit,
 but set to use usage credits: the session starts here, and moves on or
-stops if Claude refuses." Automatic
-has no line while moves are on. A move goes only
+stops if Claude refuses." Where the chosen model has a window of its own
+(`model` in `account.usage`, matched by `modelWindows` in `usage.tsx` as the
+server's `quota.ModelWindows` does) and only that is reached, "limit" reads
+"Opus limit" in these lines. Three warnings, with their consequence first since
+the closed notes line cuts the end off, take the place of what a login does once
+none can serve the model (`modelOut`): every subscription login the launch could
+start on is read and at its plan limit, one of them on the model's own window
+and none on usage credits, and no other account may serve.
+
+- "Can only start on a login billed per use: no subscription login has Opus usage left."
+  when a login billed per use that the session can run on is on Automatic: an
+  Isolated session cannot run on an added Console login. It names no login,
+  since the page is not told of one that ran out; the **Billed per use** note
+  right under it, a warning too, still names every login the session can bill.
+- "Launch may be refused: no login has Opus usage left." when there is none, and
+  the login the launch starts from is itself out of the model: the picked one,
+  or the first on Automatic that has no problem and can run the session.
+- "Launch may be refused: at its Opus limit, and you have no other automatic
+  login." for a picked login that is the only one on Automatic; "at its limit"
+  where its five-hour or seven-day window is reached too.
+
+With one of them, the page lists the login notes ahead of its other warnings.
+Nothing of a model's own window shows, in these notes or in the menu, until
+`agent.login.list` with `workspace_id` answers an empty `paid_by`: it is asked
+once such a window is reached (`modelLimited`, `usePayer`). Where a variable or
+setting pays instead, the notes and the menu read as with no model chosen.
+Automatic otherwise has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
 login read "Starts on your first automatic login, even at its limit, and
@@ -3892,8 +3927,9 @@ it says what can cost and whom it charges, the login's organisation or else
 one, "Can start on <name>, billed per use to <organisation>." when the first
 automatic login is, and, while moves are on and another login with Automatic
 on that a move could reach is billed per use, "Can move to <name>, billed per
-use to <organisation>.". These lines (`LoginHelp`) sit under the options
-row, in view with **More options** shut. The one control for moves, the
+use to <organisation>.". These lines (`loginNotes`) are notes in
+the drawer under the options (`NotesDrawer`): what the choice does as one note,
+and what it can cost as another, **Billed per use**. The one control for moves, the
 **Move to another login when one runs out** box
 (**Move to another login or account when one runs out** when another account
 is shared with the caller;
@@ -3903,8 +3939,10 @@ Fallback. The menu is 288px wide and its options wrap; each shows as muted detai
 for Automatic, and for a login its kind and plan ("Subscription / pro",
 "Console · billed per use"), an Automatic that is off, and
 "At its limit (<window>), resets in …", by the same rule as the Agents
-page, when the dialog already read its usage (the default login's, read with the account's when there are several
-accounts; the dialog reads no usage per login). A teammate's account never
+page, when the dialog read its usage: with several accounts the default
+login's alone, read with the accounts'; with only the member's own account
+and several logins, each subscription login's (`account.usage`, one request a
+login). A lone default login's is not read. A teammate's account never
 shows it: only a login's owner names one.
 
 The picked login, id and name, is kept in the launch draft, so it survives
@@ -3965,10 +4003,10 @@ skips too, and "No saved login" for "Sign in after launch", whose tooltip
 says a launch may still fall back there, last, but a running session moves
 there only with an API key),
 and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "At
-95% of <owner>'s usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the
+95% of <owner>'s usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session, the
 session moves to the ticked account with the most usage left.", with "the
 first ticked account, top to bottom, with usage left" once the list was
-changed; with several logins, "Moves at 95% usage at launch, unless the login uses usage credits, or at the
+changed; with several logins, "Moves at 95% usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the
 vendor's limit mid-session.", since the caption already gives the order.
 Untouched,
 the form sends neither field and the server
@@ -4381,6 +4419,10 @@ checkouts. Expand it for the affected backup branches, Git errors with
 not boot if the timeline says. Identical checkout errors share a block.
 The details scroll independently of the summary and actions. A kept
 checkout also has an expandable summary in the owner's **Needs you** list.
+An item with `kept` is one card under the ended parent: its own checkout
+under **This session**, then **Subsessions** with their count, each with its
+branches, a summary that folds open to the reason, **Resume** and
+**Discard…**. Past five rows it offers **Show N more**.
 The header and session tree keep the session's review state or outcome.
 
 **Publish again** makes one `run.republish` call for all retryable branches
@@ -7360,7 +7402,20 @@ sets its width from 320px to 560px by drag or arrow keys, 320px until then
 (`runDetailsWidth`, persisted). One width serves the inline panel and the
 sheet. Inline it is drawn no wider than leaves 560px for the view, less the
 320px Session tree rail when that is open beside it; the saved width is kept
-and applies again once there is room. Sections (`details.tsx`):
+and applies again once there is room.
+
+Every section but **Needs you**, **Last interruption** and the facts
+(**Details**) is a `FoldSection` (**Done** folds with **Notes**, which holds
+it): its title folds the body away, which unmounts it, and `detailsFolded`
+(persisted, keyed by the section's element id) keeps the folded ones for every
+session on the device. Every jump into Details (`nav.reveal`, **Leave a
+comment…**, a capture's **Answer**) goes through `showDetails` in
+`routes/run/index.tsx`, which unfolds the section it lands on. A press that
+opens a section scrolls it into view (`nearest`). `pinned` holds what stays in
+sight while a section is folded: a failed read with its **Retry**, a note that
+was not sent, a saved branch that was not restored, and the live region that
+announces a teammate's note. `foldedBadge` shows after the count only while
+folded. Sections (`details.tsx`), in order:
 
 - **Needs you**: `RequestCard`s for pending native inputs, teammate messages
   awaiting the controller with **Deny** / **Approve** through
@@ -7381,204 +7436,6 @@ and applies again once there is room. Sections (`details.tsx`):
   these, one card with the needs-you reason and the header's action as a
   secondary button, or "Nothing is waiting on you." When nothing else is
   waiting, a merged session or one showing **Checkout kept** omits this section.
-- **Waiting until**, when the session carries `wait_conditions`: what its
-  agent reported waiting `--until` ([session waits](../docs/watches.md#session-waits)),
-  pending first, then the last resolved list under "Nothing is pending. The
-  agent last waited on:". Each row has the pull request link (`<repo>#<n>`
-  to GitHub, the repository name cut short before the number ever wraps,
-  `<owner>/<repo>#<n>` in its tooltip and accessible name) or the session
-  link, cut to two lines; while pending, "merges", "checks finish" or
-  "finishes"; and a badge: how a resolved condition resolved ("Passed",
-  "Merged", "Abandoned", "Reported success"), or the state (Pending,
-  Cancelled, Replaced, Expired, Unreadable). Under it: the condition's
-  summary and detail unless they repeat the error, and no summary for a
-  pull request merged or checks passed, or for a session that ended, which
-  the badge already says (a session closed as merged keeps its "by <name>"); the
-  pull request state when it is neither open nor the outcome (a checks wait
-  whose pull request has since merged), head commit, the session status
-  when it differs from the outcome, and
-  checks the server last read, as **Required checks** when the base branch
-  requires them, else **Checks** ("4 passed, 1 running", leaving out
-  zero failed, running and cancelled counts, or "None reported yet"); **Last verified** while pending;
-  **Next check** while it is still ahead; **Failures** ("3 in a row:
-  <error>") with the source's own error; **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
-  delivered", or "Not delivered after N attempts: <error>"; while the
-  session is still asleep, "Written to the inbox; the session has not
-  started yet" with the wake's own error and since when wakes fail); why it ended,
-  "Cancelled by <name>" or "Cancelled by you" when a person cancelled it;
-  and when a pending one gives up. A finished row has a chevron button at
-  its end ("Details for <repo>#<n>") that folds it to its first line. It
-  starts folded when it neither failed nor went unreadable (no red badge),
-  it reached the agent (not only the inbox of a session that has not
-  started yet), and it carries no failed read or error; any other row
-  starts open. A row that finishes while on screen folds then too, unless
-  the person opened or closed it. Only the session's owner and
-  admins get what the server read and the errors. The server publishes
-  `run.wait.changed` only when a result changes, not on every read, so a
-  next check already past is left out rather than called overdue; the
-  state line's `wait` is the server's own judgment of a stale read
-  ([session state](#session-state)). **Cancel** (`run.wait.cancel`, for
-  whoever may steer the session) ends a pending condition and shows the
-  result, unless the linked server or member changed meanwhile or a newer
-  read already replaced that condition. The section rereads the session on
-  every `run.wait.changed` event.
-- **Branch and pull requests** (`branches.tsx`): **Branch** copies the
-  checkout name. The header links here. **Backup** is shown
-  separately if different. **Saved branches** lets the owner restore a
-  private tip to a new workspace branch. Under them, the session's PRs: those
-  `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
-  agent's own `gh` ([coordination.md](../docs/coordination.md#native-git-and-pull-requests)),
-  joined on repository and number with the pull request the
-  [header](#header) tracks for the checkout's branch, whose fields win; a
-  tracked one the server has not recorded is listed too. The tracked one
-  comes first, then the other open ones, then the merged and closed ones,
-  each newest first. An open or draft one has two lines: its checks' mark, its title as
-  a link to GitHub (`#n` alone from a server that records no title) and
-  `#n`; then its head branch, " into `<base>`" when that is not the repo's
-  base branch, and for the tracked one its checks ("1 failing", "Checks
-  running") as a button that opens its checks and review comments (text
-  on a touch screen, where the title's tap area covers that line; the
-  header and Changes open them there), or for another "Open · checked 3
-  hours ago" or "Draft · …", from when the
-  server last read it. A merged or closed one is one muted line behind the
-  Joining streams or the Finish line, with "Merged 3 hours ago · fix/x into main" or
-  "Closed without merging · …" as its tooltip. Every open one shows;
-  finished ones all show up to four, else the newest three and **Show N
-  earlier**. On a [multi-repo session](#multi-repo-sessions)
-  the title reads **Branches and pull requests** and each repo is a group
-  under its name with **Changes**, which opens Changes on that repo; Last
-  commit is the primary repo's only. The list is read with `run.get` when
-  the session's page opens and again on each `run.pr` event for it, and a
-  failed read shows its error in a toast. Only the tracked pull request's
-  checks are live. On an ended session you launched or that runs on your
-  account, a visit asks `run.pr.status` once per repo that has an open pull
-  request last checked over 10 minutes ago; the server reads GitHub again
-  with the GitHub login of the member who launched it and records what it
-  finds. Other sessions, a handed-off one among them, keep their "checked
-  ... ago".
-- **Subsessions**, where the server offers `run.children` and the session has
-  any: every descendant, nearest first and indented by depth, with its
-  purpose, state, agent and model, "On `<name>`'s account" plus ", login
-  `<login>`" while the store's session is on an added login of that account,
-  and "(fallback from `<name>`)" when it carries `requested_account_member_id`,
-  its cost or "Cost not reported", its latest report and error, and
-  a **Detached** badge. A `queued` or `starting` subsession that carries an
-  error is waiting for room on the server: it reads **Waiting to start**
-  with the Hourglass, the server's refusal text verbatim in a neutral
-  box, **Open Machines**, which opens Settings › Machines when the
-  server answers `server.capacity`, and `The server tries it again until it
-  has room, for up to 24 hours from the request.`; any other error is in the
-  failed colour. **Open** opens a started subsession that is not waiting;
-  **Resume** before it shows where the subsession can resume, judged from
-  its own record, which the list reads into the store. On an ended parent
-  the viewer can resume, a line above the list says that Resume reopens this
-  session only and that its N ended subsessions, detached ones left out,
-  stay ended until resumed. Under the list: the cost of this session and all its
-  descendants, "At least $X: N sessions report no cost" when some are unmetered
-  and "Cost not reported" when none are metered, never $0; the split by
-  paying account; tokens; and "1 of 8 busy, 1 queued" against the
-  workspace limit. The list rereads whenever a
-  descendant the store holds changes. A failed read shows the server's
-  error with **Retry**.
-- **Agent messages**: the session-scoped agent mail, which the Chat view also
-  shows inline. Sent and received mail is one list, newest first: the newest
-  five, then **Show all** for every loaded message and **Show older** under
-  them for the next page. Chat keeps its own order, oldest first. Mail that
-  arrives while the top of the list is scrolled out of view above waits
-  behind **N new messages**, a button that stays at the top of the panel
-  while the section is in view, so the rows being read do not move; the
-  button shows the waiting mail and scrolls to it, and so does scrolling
-  back to the top of the list. While the top of the list is on screen, new
-  mail shows at once and the rows under it move down. A newest page that
-  shares no message with the list (over a page of mail missed at once)
-  replaces the list, waiting or not. A failed read shows the
-  server's error with **Retry**, also when no message has been read yet.
-- **Notes**: a thread (`note-thread.tsx`) of teammates' `question` messages,
-  human to human on the session, plus open `comment` messages too, unless
-  Chat is the active view and its pane is 1248px or over (however Details or
-  its tile narrowed it) - there, the rail already shows open
-  comments, so the thread here holds only questions.
-  Each note is a row: the author's `Avatar` ringed in their member colour, the name
-  (then an **Assistant** badge when the member's Assistant posted it, or "(ChatGPT connector)" when a connector did; the name the message
-  carried when the member is gone), a **question** badge, the time, and the
-  body indented under the name, clamped to eight lines with **Show more**.
-  A reply to a question nests under it behind an L connector. A teammate
-  question nobody has answered also has **Reply**, which scrolls to its
-  Needs you card; the owner's own question has none. The thread is
-  chronological and shows the newest five loaded notes with
-  **Show N earlier notes** above them; once every loaded note shows and
-  history remains, **Show older** (also shown when the loaded pages hold no
-  notes) pages `run.room.list` back 100 room messages at a time and expands
-  the thread, and a failed read shows the server's error with **Retry**, as
-  does Chat's "Messages could not be read" callout, which shares the read. The
-  session's first `run.room.list` read that gets no answer at all, as when the
-  browser drops a request because a network interface changed, is retried
-  three times with backoff before its error shows. The count beside the title
-  is the loaded notes, not a total.
-  A note that arrives after the thread settled, yours or a teammate's,
-  fades in and rises 4px once, its body 100ms behind its header;
-  the first page, **Show earlier** and older pages appear at once, and a
-  sent note saved under its server id does not replay it. A teammate's note
-  is also announced politely ("Bob added a note: <text>"). The field **Add a note**
-  and the round **Add note** control (an up arrow) follow
-  [Actions](#actions): the field empties and the note shows muted with
-  "Sending…" in place of its time, under its idempotency key as its id, until `run.room.post` or
-  the `workspace.room_message` refetch brings the server's copy with that
-  key. A refusal, the deadline or a failure with no answer removes it and
-  shows the note's text and the error as a row marked "Not sent" under the
-  thread, one row per failed note; the text goes back into the field when the field is empty.
-  Every failure except a refusal adds **Retry**. Until a saved copy arrives, resending the same text by
-  **Retry**, **Add note**, or after **Dismiss** reuses its key, so a late answer
-  never shows twice. A refusal keeps the key too: `run.room.post` can save
-  the note and then fail, so the key is dropped only when a saved copy with
-  it arrives or the signed-in member changes. The field, pending keys and failures live in the store
-  per session, so they survive closing Details, and are dropped, with any note
-  still reading "Sending…", when the signed-in member changes; an answer or failure that arrives after the
-  change is dropped too. Adding a note never disables **Reply**,
-  **Approve** / **Deny** or the composer.
-- **Done**: completed comments, newest first, five shown with **Show all**
-  for the rest; each row is the same as a thread row with a done badge, timed
-  by when it was completed rather than posted. Deleted comments show nowhere:
-  not in Details, the rail, the strip, or the Chat transcript. A delete tombstones
-  its id client-side, so a `run.room.list` page already in flight when it lands
-  cannot re-add the row, and a retried send that turns out to target an
-  already-deleted note drops its own sticky too, rather than leaving an orphan.
-- **Context**: only where the session's workspace has its knowledge switch
-  on ([knowledge.md](knowledge.md#the-context-section)): the newest context
-  pack the session was given, read from `knowledge.delivery` when Details
-  opens, again when the session starts or changes owner, on a
-  `memory.change` or knowledge switch note for its workspace, on any
-  `run.deleted`, `workspace.access`, `member.access` or
-  `workspace.deleted`, and every 5 seconds while a session started under
-  5 minutes ago has no pack. Each read is numbered and applied whole,
-  delivery and text together; a reply a newer read made stale is
-  dropped. While the text is open each re-read asks for it too, so an
-  unchanged pack keeps it open; while the pack waits for the first
-  message, a change of the session's title, status or mode reads again,
-  and so does a session's `context pack ...` timeline note. Version
-  ("v2 · built at launch, <time>" or "built when the session reopened",
-  the time the pack was built) and Route, each with a muted hint, and
-  between them Given: a `StatusMark` in the state's tone before "given",
-  "waiting for the session's first message", "not yet given: the agent
-  is still starting", "not given: <reason>", "not given: this open sent
-  the running agent nothing", or "not given: <error>"
-  in the failed tone with the real error, wrapping rather than cut off; the **Show the pack text** secondary
-  button, which reads the text from the server into a code block with
-  **Copy** and a bottom fade while more is below, or why the
-  text is not there (deleted by a purge, the session changed hands and
-  the pack was made for another member, not the reader's, or names no
-  member and the reader is no admin, or it names a line the reader
-  cannot read); a muted line
-  naming the over-budget ids the pack named; the lines under
-  **Authority**, **Reference** and **Not given in full**, each heading
-  with a `CountBadge` and a one-line hint, each line a kind badge and
-  title over a muted line of version, why and where it came from, a held
-  line with its id in unbroken code font; and a muted count of lines the reader cannot read. With
-  no pack it says "No context pack is recorded for this session." (or
-  that it is still starting) and which sessions get the team memory
-  brief instead. A method-not-found answer from an older server or
-  gateway hides the section; any other failed read shows the error with
-  **Retry**.
 - **Details**: the task, Owner, Agent account (when it is someone else's),
   Login (an added one, or "default" for a default login billed per use, with the **Billed per use** badge whose tooltip names
   the account and login that pay, since a session does not know the
@@ -7653,6 +7510,206 @@ and applies again once there is room. Sections (`details.tsx`):
   reason**, the server's `run.reason`, so a parked error or stall detail the
   reason line leaves out is never hidden; it is left out when it repeats the
   Needs you card above word for word.
+- **Notes**: a thread (`note-thread.tsx`) of teammates' `question` messages,
+  human to human on the session, plus open `comment` messages too, unless
+  Chat is the active view and its pane is 1248px or over (however Details or
+  its tile narrowed it) - there, the rail already shows open
+  comments, so the thread here holds only questions.
+  Each note is a row: the author's `Avatar` ringed in their member colour, the name
+  (then an **Assistant** badge when the member's Assistant posted it, or "(ChatGPT connector)" when a connector did; the name the message
+  carried when the member is gone), a **question** badge, the time, and the
+  body indented under the name, clamped to eight lines with **Show more**.
+  A reply to a question nests under it behind an L connector. A teammate
+  question nobody has answered also has **Reply**, which scrolls to its
+  Needs you card; the owner's own question has none. The thread is
+  chronological and shows the newest five loaded notes with
+  **Show N earlier notes** above them; once every loaded note shows and
+  history remains, **Show older** (also shown when the loaded pages hold no
+  notes) pages `run.room.list` back 100 room messages at a time and expands
+  the thread, and a failed read shows the server's error with **Retry**, as
+  does Chat's "Messages could not be read" callout, which shares the read. The
+  session's first `run.room.list` read that gets no answer at all, as when the
+  browser drops a request because a network interface changed, is retried
+  three times with backoff before its error shows. The count beside the title
+  is the loaded notes, not a total.
+  A note that arrives after the thread settled, yours or a teammate's,
+  fades in and rises 4px once, its body 100ms behind its header;
+  the first page, **Show earlier** and older pages appear at once, and a
+  sent note saved under its server id does not replay it. A teammate's note
+  is also announced politely ("Bob added a note: <text>"), folded or not. The field **Add a note**
+  and the round **Add note** control (an up arrow) follow
+  [Actions](#actions): the field empties and the note shows muted with
+  "Sending…" in place of its time, under its idempotency key as its id, until `run.room.post` or
+  the `workspace.room_message` refetch brings the server's copy with that
+  key. A refusal, the deadline or a failure with no answer removes it and
+  shows the note's text and the error as a row marked "Not sent" under the
+  thread, or under the title while **Notes** is folded, one row per failed
+  note; the text goes back into the field when the field is empty.
+  Every failure except a refusal adds **Retry**. Until a saved copy arrives, resending the same text by
+  **Retry**, **Add note**, or after **Dismiss** reuses its key, so a late answer
+  never shows twice. A refusal keeps the key too: `run.room.post` can save
+  the note and then fail, so the key is dropped only when a saved copy with
+  it arrives or the signed-in member changes. The field, pending keys and failures live in the store
+  per session, so they survive closing Details, and are dropped, with any note
+  still reading "Sending…", when the signed-in member changes; an answer or failure that arrives after the
+  change is dropped too. Adding a note never disables **Reply**,
+  **Approve** / **Deny** or the composer.
+- **Done**: completed comments, newest first, five shown with **Show all**
+  for the rest; each row is the same as a thread row with a done badge, timed
+  by when it was completed rather than posted. Deleted comments show nowhere:
+  not in Details, the rail, the strip, or the Chat transcript. A delete tombstones
+  its id client-side, so a `run.room.list` page already in flight when it lands
+  cannot re-add the row, and a retried send that turns out to target an
+  already-deleted note drops its own sticky too, rather than leaving an orphan.
+- **Waiting until**, when the session carries `wait_conditions`: what its
+  agent reported waiting `--until` ([session waits](../docs/watches.md#session-waits)),
+  pending first, then the last resolved list under "Nothing is pending. The
+  agent last waited on:". Each row has the pull request link (`<repo>#<n>`
+  to GitHub, the repository name cut short before the number ever wraps,
+  `<owner>/<repo>#<n>` in its tooltip and accessible name) or the session
+  link, cut to two lines; while pending, "merges", "checks finish" or
+  "finishes"; and a badge: how a resolved condition resolved ("Passed",
+  "Merged", "Abandoned", "Reported success"), or the state (Pending,
+  Cancelled, Replaced, Expired, Unreadable). Under it: the condition's
+  summary and detail unless they repeat the error, and no summary for a
+  pull request merged or checks passed, or for a session that ended, which
+  the badge already says (a session closed as merged keeps its "by <name>"); the
+  pull request state when it is neither open nor the outcome (a checks wait
+  whose pull request has since merged), head commit, the session status
+  when it differs from the outcome, and
+  checks the server last read, as **Required checks** when the base branch
+  requires them, else **Checks** ("4 passed, 1 running", leaving out
+  zero failed, running and cancelled counts, or "None reported yet"); **Last verified** while pending;
+  **Next check** while it is still ahead; **Failures** ("3 in a row:
+  <error>") with the source's own error; **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
+  delivered", or "Not delivered after N attempts: <error>"; while the
+  session is still asleep, "Written to the inbox; the session has not
+  started yet" with the wake's own error and since when wakes fail); why it ended,
+  "Cancelled by <name>" or "Cancelled by you" when a person cancelled it;
+  and when a pending one gives up. A finished row has a chevron button at
+  its end ("Details for <repo>#<n>") that folds it to its first line. It
+  starts folded when it neither failed nor went unreadable (no red badge),
+  it reached the agent (not only the inbox of a session that has not
+  started yet), and it carries no failed read or error; any other row
+  starts open. A row that finishes while on screen folds then too, unless
+  the person opened or closed it. Only the session's owner and
+  admins get what the server read and the errors. The server publishes
+  `run.wait.changed` only when a result changes, not on every read, so a
+  next check already past is left out rather than called overdue; the
+  state line's `wait` is the server's own judgment of a stale read
+  ([session state](#session-state)). **Cancel** (`run.wait.cancel`, for
+  whoever may steer the session) ends a pending condition and shows the
+  result, unless the linked server or member changed meanwhile or a newer
+  read already replaced that condition. The section rereads the session on
+  every `run.wait.changed` event.
+- **Branch and pull requests** (`branches.tsx`): **Branch** copies the
+  checkout name. The header links here. **Backup** is shown
+  separately if different. **Saved branches** lets the owner restore a
+  private tip to a new workspace branch; the list is read, and a restore
+  goes on, while the section is folded (`useSavedBranches`). Under them, the
+  session's PRs: those `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
+  agent's own `gh` ([coordination.md](../docs/coordination.md#native-git-and-pull-requests)),
+  joined on repository and number with the pull request the
+  [header](#header) tracks for the checkout's branch, whose fields win; a
+  tracked one the server has not recorded is listed too. The tracked one
+  comes first, then the other open ones, then the merged and closed ones,
+  each newest first. An open or draft one has two lines: its checks' mark, its title as
+  a link to GitHub (`#n` alone from a server that records no title) and
+  `#n`; then its head branch, " into `<base>`" when that is not the repo's
+  base branch, and for the tracked one its checks ("1 failing", "Checks
+  running") as a button that opens its checks and review comments (text
+  on a touch screen, where the title's tap area covers that line; the
+  header and Changes open them there), or for another "Open · checked 3
+  hours ago" or "Draft · …", from when the
+  server last read it. A merged or closed one is one muted line behind the
+  Joining streams or the Finish line, with "Merged 3 hours ago · fix/x into main" or
+  "Closed without merging · …" as its tooltip. Every open one shows;
+  finished ones all show up to four, else the newest three and **Show N
+  earlier**. On a [multi-repo session](#multi-repo-sessions)
+  the title reads **Branches and pull requests** and each repo is a group
+  under its name with **Changes**, which opens Changes on that repo; Last
+  commit is the primary repo's only. The list is read with `run.get` when
+  the session's page opens and again on each `run.pr` event for it, and a
+  failed read shows its error in a toast. Only the tracked pull request's
+  checks are live. On an ended session you launched or that runs on your
+  account, a visit asks `run.pr.status` once per repo that has an open pull
+  request last checked over 10 minutes ago; the server reads GitHub again
+  with the GitHub login of the member who launched it and records what it
+  finds. Other sessions, a handed-off one among them, keep their "checked
+  ... ago".
+- **Subsessions**, where the server offers `run.children` and the session has
+  any: every descendant, nearest first and indented by depth, with its
+  purpose, state, agent and model, "On `<name>`'s account" plus ", login
+  `<login>`" while the store's session is on an added login of that account,
+  and "(fallback from `<name>`)" when it carries `requested_account_member_id`,
+  its cost or "Cost not reported", its latest report and error, and
+  a **Detached** badge. A `queued` or `starting` subsession that carries an
+  error is waiting for room on the server: it reads **Waiting to start**
+  with the Hourglass, the server's refusal text verbatim in a neutral
+  box, **Open Machines**, which opens Settings › Machines when the
+  server answers `server.capacity`, and `The server tries it again until it
+  has room, for up to 24 hours from the request.`; any other error is in the
+  failed colour. **Open** opens a started subsession that is not waiting;
+  **Resume** before it shows where the subsession can resume, judged from
+  its own record, which the list reads into the store. On an ended parent
+  the viewer can resume, a line above the list says that Resume reopens this
+  session only and that its N ended subsessions, detached ones left out,
+  stay ended until resumed. Under the list: the cost of this session and all its
+  descendants, "At least $X: N sessions report no cost" when some are unmetered
+  and "Cost not reported" when none are metered, never $0; the split by
+  paying account; tokens; and "1 of 8 busy, 1 queued" against the
+  workspace limit. The list rereads whenever a
+  descendant the store holds changes. A failed read shows the server's
+  error with **Retry**.
+- **Agent messages**: the session-scoped agent mail, which the Chat view also
+  shows inline. Sent and received mail is one list, newest first: the newest
+  five, then **Show all** for every loaded message and **Show older** under
+  them for the next page. Chat keeps its own order, oldest first. Mail that
+  arrives while the top of the list is scrolled out of view above waits
+  behind **N new messages**, a button that stays at the top of the panel
+  while the section is in view, so the rows being read do not move; the
+  button shows the waiting mail and scrolls to it, and so does scrolling
+  back to the top of the list. While the top of the list is on screen, new
+  mail shows at once and the rows under it move down. A newest page that
+  shares no message with the list (over a page of mail missed at once)
+  replaces the list, waiting or not. A failed read shows the
+  server's error with **Retry**, also when no message has been read yet.
+- **Context**: only where the session's workspace has its knowledge switch
+  on ([knowledge.md](knowledge.md#the-context-section)): the newest context
+  pack the session was given, read from `knowledge.delivery` when Details
+  opens, again when the session starts or changes owner, on a
+  `memory.change` or knowledge switch note for its workspace, on any
+  `run.deleted`, `workspace.access`, `member.access` or
+  `workspace.deleted`, and every 5 seconds while a session started under
+  5 minutes ago has no pack. Each read is numbered and applied whole,
+  delivery and text together; a reply a newer read made stale is
+  dropped. While the text is open each re-read asks for it too, so an
+  unchanged pack keeps it open; while the pack waits for the first
+  message, a change of the session's title, status or mode reads again,
+  and so does a session's `context pack ...` timeline note. Version
+  ("v2 · built at launch, <time>" or "built when the session reopened",
+  the time the pack was built) and Route, each with a muted hint, and
+  between them Given: a `StatusMark` in the state's tone before "given",
+  "waiting for the session's first message", "not yet given: the agent
+  is still starting", "not given: <reason>", "not given: this open sent
+  the running agent nothing", or "not given: <error>"
+  in the failed tone with the real error, wrapping rather than cut off; the **Show the pack text** secondary
+  button, which reads the text from the server into a code block with
+  **Copy** and a bottom fade while more is below, or why the
+  text is not there (deleted by a purge, the session changed hands and
+  the pack was made for another member, not the reader's, or names no
+  member and the reader is no admin, or it names a line the reader
+  cannot read); a muted line
+  naming the over-budget ids the pack named; the lines under
+  **Authority**, **Reference** and **Not given in full**, each heading
+  with a `CountBadge` and a one-line hint, each line a kind badge and
+  title over a muted line of version, why and where it came from, a held
+  line with its id in unbroken code font; and a muted count of lines the reader cannot read. With
+  no pack it says "No context pack is recorded for this session." (or
+  that it is still starting) and which sessions get the team memory
+  brief instead. A method-not-found answer from an older server or
+  gateway hides the section; any other failed read shows the error with
+  **Retry**.
 
 A refused `run.room.decide` shows its error on the message's card and under
 its Chat row (`roomActionError` by message id). Any other failed room action
@@ -8020,9 +8077,11 @@ in **Needs you**.
   "Starting sandbox" with its step, "Sandbox did not start" with the error,
   or, in an older server's event, "Sandbox removed at its disk limit" with
   the size it reached. A `run.sleep`
-  with `reread: true` carries only a new measure of the sandbox's size: it
-  patches the session and is left out of the feed, and with **Show** set to
-  Sleep it reads "Sandbox measured" with the size. `run.retention`, which servers before this release sent, also sets
+  with `reread: true` carries only a new measure of the sandbox's size, or
+  the step a launch is at or its end: it patches the session and is left out
+  of the feed. With **Show** set to Sleep it reads "Sandbox measured" with
+  the size, "Starting sandbox" with the launch's step, or, for a launch's
+  end with no measure yet, "Sandbox up". `run.retention`, which servers before this release sent, also sets
   `container_retained_until` and `cleanup_pending` on the session, which
   Resume reads. Its older rows still read, with no business-state mark: the
   grace deadline, pending cleanup and its diagnostic. **Show** no longer
@@ -9149,9 +9208,9 @@ refusal keeps the dialog open with the server error.
 terminal socket, **Add named login** on the Claude Code row opens
 the sign-in dialog. **Sign in** still signs in the default login.
 The login count opens the list when there are several logins or a lone
-default login has a switch off or usage credits on, or its `using_credits_at`
-is set. A lone login with every switch as it starts has no **Use usage
-credits**, and with `using_credits_at` no switch at all, since the server
+default login has a switch off, usage credits on or a usage limit below 100, or its `using_credits_at`
+is set. A lone login with every setting as it starts has no **Use only up
+to** or **Use usage credits**, and with `using_credits_at` no switch at all, since the server
 refuses to change one. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
 `cfd agent logins auto default on`, since New session's
@@ -9195,11 +9254,15 @@ until **Retry** lands a list. "Logins not read" and **Retry** appear above
 the login list or on the Claude Code row when no list is visible.
 Each login shows its name, kind and plan, "Tried first" on the
 first eligible automatic login, a **Billed per use** badge,
-and, in the needs-you colour with a gauge icon, "At its limit (<window>),
+and, with a warning triangle, "At its limit (<window>),
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
 resets last: those are the windows and the read the server starts and moves
-a session on, so a per-model window or a `stale` read shows as usage only; email and
+every session on, so a `stale` read, or a model's own window, which counts
+only for a launch that asks for that model, shows as usage only. At
+only its own `usage_limit` it reads "At its 60% limit (<window>), …", muted
+with no triangle, and that alone leaves the agent's row **Ready** and out of the "needs
+attention" count (`loginLimit`, `LimitLine`); email and
 organisation; with Use for shares on, a line only where it adds a fact
 beyond the switch: whom the share serves, "Sessions of <teammates> can run
 here too." (the teammates from `account.list` `shared_with`), which for a
@@ -9214,10 +9277,20 @@ nobody, which the lead says. The other two do not wait for it.
 The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
-(`agent.login.share`) switches, and, where
+(`agent.login.share`) switches; where `server.info` lists
+`logins-usage-limit`, on a subscription login or one with `usage_limit` still
+below 100, the **Use only up to** slider (`agent.login.usage_limit`), across
+both switch columns, whose value and line follow a drag and which saves once,
+when the pointer that drags is let go (`Slider`). Its line reads "Sessions
+start on this login until its plan limit." at 100 ("Sessions start on this
+login up to its plan limit, then spend usage credits." with `usage_credits`
+on) and "From 60% used, new sessions start on another login with usage left."
+below; "Saving…" takes its place while it saves, and **How it works** in the
+list's lead says what the limit counts and lets through; and, where
 `server.info` lists `logins-usage-credits`, on a subscription login or one
 with `usage_credits` still on, **Use usage credits**
-(`agent.login.usage_credits`), across both switch columns, whose line adds
+(`agent.login.usage_credits`), across both switch columns, whose line is only "No effect while Use only up to
+is below 100%." while the limit is lower, and otherwise adds
 "Sessions of <teammates> here spend them too." while it, Automatic and Use for
 shares are on and the account is shared; "Claude refused at the limit. Passed over until
 <time>." while `credits_refused_until` is ahead; with `using_credits_at`, a
@@ -10370,7 +10443,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Assistant (`assistant`) | Approvals (`auto-approve`) |
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
-| This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
+| This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Updates: Update automatically (`client-auto-update`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Awake sessions (`awake-sessions`), Docker inside sessions (`docker`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
@@ -10660,7 +10733,9 @@ Categories:
   mirror the newest live session (or the one already mirroring). **Change** edits
   the target; **Install** and **Start mirroring** are secondary buttons.
   The daemon's enable command stays across category changes until a read
-  finds no daemon.
+  finds no daemon. **Update automatically** is a switch over `update.auto`;
+  when an environment variable turns it off, the switch is off and disabled
+  and its help line names the variable.
   **Danger zone** comes last, with a red **Clear local state** button. Its
   confirmation dialog names what goes - `config.json`, the edge device key
   and tokens, and the dashboard's saved settings - and what stays: the clone
@@ -11801,6 +11876,41 @@ that runs a newer release than a client refuses that client
   reload. It reloads once per client version per tab session
   (`aether.update-gate-reloaded` in `sessionStorage`), so a server that
   keeps refusing leaves the gate up rather than looping.
+
+  **Without a click.** `src/components/auto-update.ts` starts one automatic
+  `applyClientUpdate` for each refusal when `update.check` reports
+  `auto_apply`. Otherwise, and after a failure, the gate and its button are
+  all there is, with `auto_blocked` above the button when the gateway names
+  one. That button sends a plain `update.apply`. The automatic one sends this
+  tab's id as `hold`, so the relaunch waits for `update.restart`. The page
+  sends that once `safeToRestart()` is true, and asks once a second while the
+  restart waits. That one function decides every case: the update is this
+  tab's, its build is known to have worked, and nothing is unsent. A new case
+  is a row in its table test (`src/components/auto-update.test.tsx`). The
+  gateway's half is `mayRestart` in `internal/localgw/autoupdate.go`, because
+  only the gateway knows a build's end while no page is open, and which other
+  pages have unsent work: each says so with `update.unsent` while refused. The gate then says *Update ready. Restart to finish.* with
+  **Restart now**. A page that finds a `held_update` follows it: its own to
+  the end, another tab's with the button only.
+
+  While an automatic update runs, the gate is titled *Updating Cloudfield*
+  and leaves out the terminal command. An update that another gateway on the
+  computer runs shows the same way (`installing`), then as installed
+  (`installed`).
+
+  `unsentWork()` counts the drafts, files and sends the stores keep, any
+  field on the page with text a person typed (`src/lib/unsent.ts`), and an
+  open dialog. A component whose unsent work lives only in itself registers
+  it with `useHoldRestart` or `holdWhile`.
+
+  When there is unsent work at the refusal, `updateBehindShell` keeps the
+  shell mounted, because the gate would unmount the box that holds the text.
+  The update runs under a callout (`src/components/update-callout.tsx`) with
+  the same line and button, or the real error. The gate takes over once
+  nothing is unsent, or at once when the server answers and `auto_apply` is
+  false. A held update is followed even while the server does not answer. After the
+  restart, `updated_to` raises one toast, *Updated to vX*. A rebuild that
+  failed restarts nothing: its error and **Update now** stay.
 
   The way out is always there:
   - **Copy details** copies the versions, the message, the manual command

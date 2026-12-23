@@ -400,6 +400,49 @@ func TestCastExistingFrontierPreservesPositionAndRemainingHistory(t *testing.T) 
 	}
 }
 
+func TestRotationWaitsForNewOutput(t *testing.T) {
+	h, dir := newTestHost(t)
+	run := domain.RunID("large-screen")
+	if err := h.StartSession(t.Context(), RunSession(run), newFakeAtt()); err != nil {
+		t.Fatal(err)
+	}
+	s := h.lookup(RunSession(run))
+	segments := func() int {
+		t.Helper()
+		paths, err := filepath.Glob(filepath.Join(dir, string(run)+"*.cast"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(paths)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tr.marker(strings.Repeat("x", castSegmentBytes))
+	// An escape takes six bytes in the transcript.
+	screen := strings.Repeat("\x1b\x1b[m", castSegmentBytes/14+1)
+	if err := s.tr.rotate(ScreenSnapshot{Cols: 80, Rows: 24, Data: []byte(screen), Position: s.currentPositionLocked()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := segments(); got != 2 {
+		t.Fatalf("transcript has %d segments after a rotation, want 2", got)
+	}
+	for range 3 {
+		if err := s.commitOutputLocked([]byte("a few bytes"), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := segments(); got != 2 {
+		t.Fatalf("transcript has %d segments after a few bytes, want 2", got)
+	}
+	s.tr.marker(strings.Repeat("x", castSegmentBytes))
+	if err := s.commitOutputLocked([]byte("more"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := segments(); got != 3 {
+		t.Fatalf("transcript has %d segments after a full one, want 3", got)
+	}
+}
+
 func TestCastRotationCrashRecoversAbsoluteCheckpointSuffix(t *testing.T) {
 	h, dir := newTestHost(t)
 	run := domain.RunID("rotation-crash")

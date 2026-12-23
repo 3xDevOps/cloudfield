@@ -3,6 +3,7 @@
 package disk
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"syscall"
@@ -26,10 +27,30 @@ func (s seen) claim(_ string, info fs.FileInfo) (bool, error) {
 	if !ok {
 		return false, fs.ErrInvalid
 	}
-	key := inodeKey{int64(st.Dev), st.Ino}
+	return s.claimInode(inodeKey{int64(st.Dev), st.Ino}), nil
+}
+
+func (s seen) claimInode(key inodeKey) bool {
 	if _, dup := s[key]; dup {
-		return false, nil
+		return false
 	}
 	s[key] = struct{}{}
-	return true, nil
+	return true
+}
+
+// Claim reports whether this is the first name counted for an inode.
+func (s *FileSet) Claim(dev, ino uint64) bool {
+	if s.counted == nil {
+		s.counted = make(seen)
+	}
+	return s.counted.claimInode(inodeKey{int64(dev), ino})
+}
+
+// MeasureStoredTree is MeasureStoredTreeContext with files claimed by
+// earlier walks left out. The zero FileSet starts a new measurement.
+func (s *FileSet) MeasureStoredTree(ctx context.Context, parent, name, except string) (map[string]int64, bool, error) {
+	if s.counted == nil {
+		s.counted = make(seen)
+	}
+	return measureTree(ctx, parent, name, "vm", except, s)
 }

@@ -112,6 +112,8 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
 	asked := false
+	// built are the runs the items' status reasons were read from.
+	built := map[domain.RunID]*domain.Run{}
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
 		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names, person: person}
@@ -137,6 +139,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if r == nil {
 				continue
 			}
+			built[run.ID] = r.run
 			if item, ok := attentionItem(r, viewer); ok && (item.Kind != protocol.AttentionKindNeedsInput || !asks.replacesNeedsInput(run)) {
 				items = append(items, item)
 			}
@@ -167,6 +170,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if err != nil {
 				return nil, rpcError(err)
 			}
+			built[run.ID] = run
 			items = append(items, item)
 		}
 		items = s.keptItems(ctx, ws.ID, actor, member, kept, items)
@@ -198,7 +202,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if recErr := s.markRecommends(ctx, member, items); recErr != nil {
 		return nil, rpcError(recErr)
 	}
-	if readErr := s.attentionReads(ctx, member, items, defaulted); readErr != nil {
+	if readErr := s.attentionReads(ctx, member, built, items, defaulted); readErr != nil {
 		return nil, rpcError(readErr)
 	}
 	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}
@@ -234,14 +238,25 @@ func (s *Server) attentionRequest(ctx context.Context, member domain.MemberID, r
 // unopened, so a server's older history is not listed on an upgrade.
 const endedShownFor = 7 * 24 * time.Hour
 
+// unmergedWork and continueBranch are around " on <branch>" in the reason
+// of an ended item whose session has unmerged work, after its endedLead.
+const (
+	unmergedWork   = " with unmerged work"
+	continueBranch = " · open it to continue from the branch"
+)
+
+func endedLead(run *domain.Run) string {
+	if run.Status == domain.RunFailed {
+		return "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
+	}
+	return "Ended by a server restart"
+}
+
 // endedItem is the row of a session of the viewer's that the server ended
 // and no member has opened since: it failed with no report from its agent,
 // or a server restart interrupted it. Its owner believes it is working.
 func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, error) {
-	lead := "Ended by a server restart"
-	if run.Status == domain.RunFailed {
-		lead = "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
-	}
+	lead := endedLead(run)
 	// Its words claim only what the server knows: a commit on the branch
 	// that workMerged finds merged nowhere. An open pull request of another
 	// repository says nothing of this branch.
@@ -262,8 +277,8 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	if err != nil {
 		return protocol.AttentionItem{}, err
 	}
-	if !s.workMerged(ctx, run, prs, false) {
-		reason = lead + " with unmerged work on " + run.Branch + " · open it to continue from the branch"
+	if merged, _ := s.workMerged(ctx, run, prs, false); !merged {
+		reason = lead + unmergedWork + " on " + run.Branch + continueBranch
 	}
 	return item()
 }

@@ -155,6 +155,7 @@ import type {
   ServerEdgeClaimCode,
   ServerInfo,
   AutoUpdate,
+  AutoUpdateSetting,
   ReleaseChannel,
   ServerAutoUpdateSet,
   ServerReleaseChannelSet,
@@ -1024,7 +1025,8 @@ export const api = {
   }) => call<RoomPostResult>('run.room.post', params),
   runRoomDecide: (params: {
     message_id: string
-    decision: 'approve' | 'deny'
+    /** `deliver` sends a message queued behind the running turn into it. */
+    decision: 'approve' | 'deny' | 'deliver'
     control_session_id: string
     control_generation: number
   }) => call<RoomDecideResult>('run.room.decide', params),
@@ -1300,8 +1302,8 @@ export const api = {
     }).then((r) => r.agents),
   agentLoginList: (agent: string) =>
     call<AgentLoginListResult>('agent.login.list', { agent }).then((r) => r.logins),
-  /** The logins with the running sign-in and the remembered share choice. */
-  agentLoginState: (agent: string) => call<AgentLoginListResult>('agent.login.list', { agent }),
+  /** The logins with the running sign-in and the remembered share choice, and with `workspaceID` what pays there instead of them. */
+  agentLoginState: (agent: string, workspaceID?: string) => call<AgentLoginListResult>('agent.login.list', { agent, ...(workspaceID && { workspace_id: workspaceID }) }),
   /**
    * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
@@ -1337,6 +1339,8 @@ export const api = {
     call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
   agentLoginUsageCredits: (agent: string, loginID: string, usageCredits: boolean) =>
     call<unknown>('agent.login.usage_credits', { agent, login_id: loginID, usage_credits: usageCredits }),
+  agentLoginUsageLimit: (agent: string, loginID: string, usageLimit: number) =>
+    call<unknown>('agent.login.usage_limit', { agent, login_id: loginID, usage_limit: usageLimit }),
   agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,
@@ -1517,7 +1521,13 @@ export const api = {
   localUpdateCheck: (refresh?: boolean) =>
     local<UpdateStatus>('update.check', { refresh }),
   /** Replaces the aether binary on this machine with the newest release. */
-  localUpdateApply: () => local<UpdateApplyResult>('update.apply'),
+  localUpdateApply: (params: { auto?: boolean; hold?: string } = {}) => local<UpdateApplyResult>('update.apply', params),
+  /** Ends the hold `update.apply` was given, so the gateway restarts. With `tab` no person asked, and it can answer no. */
+  localUpdateRestart: (tab?: string) => local<{ restarting?: boolean }>('update.restart', tab ? { auto: true, tab } : {}),
+  /** Keeps an automatic restart waiting for this tab; it lapses unless said again. */
+  localUpdateUnsent: (tab: string, unsent: boolean, seq: number) => local<{ renew_ms?: number }>('update.unsent', { tab, unsent, seq }, undefined, true),
+  /** Reads the setting, and saves it first when `enabled` is given. */
+  localUpdateAuto: (enabled?: boolean) => local<AutoUpdateSetting>('update.auto', { enabled }),
   /** Progress of a desktop-app rebuild started by update.apply. */
   localUpdateStatus: () => local<UpdateBuildStatus>('update.status'),
   terminalStatus: () => call<TerminalStatusResult>('terminal.status', {}),

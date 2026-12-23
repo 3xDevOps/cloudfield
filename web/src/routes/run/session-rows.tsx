@@ -154,7 +154,7 @@ export interface RowContext {
   reveal: RunNavigation['reveal']
   /** How the viewer settles a message waiting for the controller. */
   steer?: { decide: (messageID: string, approve: boolean) => Promise<void> } | { takeControl: () => void }
-  /** Sends the viewer's message queued behind the agent's turn into that turn, when the viewer may steer it now. */
+  /** Sends a message queued behind the agent's turn into that turn, when the viewer may steer it now. */
   deliverNow?: (message: RoomMessage) => Promise<void>
   /** Withdraws the viewer's message the server holds for the agent and puts it back in the message box. */
   takeBack?: (message: RoomMessage) => Promise<void>
@@ -168,7 +168,11 @@ const leftQueued = 'The server left it queued.'
 async function deliverQueued(runID: string, m: RoomMessage): Promise<void> {
   useStore.getState().setRoomActionError(m.id)
   try {
-    const result = await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease: sessionLease(useStore, runID), attachments: m.attachments })
+    const lease = sessionLease(useStore, runID)
+    const own = m.actor_id === useStore.getState().info?.member.id
+    const result = own
+      ? await api.runInject(runID, m.body, m.idempotency_key!, { steer: true, lease, attachments: m.attachments })
+      : await api.runRoomDecide({ message_id: m.id, decision: 'deliver', control_session_id: lease?.control_session_id ?? '', control_generation: lease?.control_generation ?? 0 })
     const queued = agentQueued(result.message)
     // With an outcome the turn ended as the steer arrived, so the turn the message waits behind may be another one.
     const since = result.message.behind_turn_since ?? (result.outcome ? undefined : m.behind_turn_since)
@@ -294,10 +298,10 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
   const asking = row.deliverAfter !== undefined
   const steer = asking ? ctx.steer : undefined
   const { deliverNow, takeBack } = ctx
-  const held = useStore((s) => (authorID === self ? s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)) : undefined))
-  const queued = deliverNow && held?.behind_turn_steerable && held.idempotency_key ? held : undefined
+  const held = useStore((s) => s.roomMessages[ctx.runID]?.find((m) => m.id === row.id && agentQueued(m)))
+  const queued = deliverNow && held?.behind_turn_steerable && (!own || held.idempotency_key) ? held : undefined
   // The server takes back only a message it holds with a cause.
-  const takable = takeBack && held?.cause ? held : undefined
+  const takable = own && takeBack && held?.cause ? held : undefined
   // An older server holds a message to a Standard session whose agent is not running without a cause to name it.
   const heldForAgent = useStore((s) => {
     const run = s.runs[ctx.runID]

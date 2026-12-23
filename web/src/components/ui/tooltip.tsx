@@ -72,9 +72,12 @@ export function Tooltip({
     }
   }, [shown])
 
+  // Refuses Radix's open on a focus no navigation key brought. Marking the event instead stops every Radix handler above
+  // the trigger too, such as a radio group's move to its chosen item on Tab.
+  const quiet = React.useRef(false)
   const request = (next: boolean) => {
     cancel()
-    if (next && shows && !shows()) return
+    if (next && (quiet.current || (shows && !shows()))) return
     // A focus Radix lets through came from a navigation key; it shows at once.
     if (!next || navigating || performance.now() < warmUntil) setOpen(next)
     else pending.current = setTimeout(() => setOpen(true), openDelay)
@@ -86,8 +89,9 @@ export function Tooltip({
       <TooltipPrimitive.Root open={shown} onOpenChange={request}>
         <TooltipPrimitive.Trigger
           asChild
-          onFocus={(event) => {
-            if (!navigating) event.preventDefault()
+          onFocus={() => {
+            quiet.current = !navigating
+            queueMicrotask(() => (quiet.current = false))
           }}
           onBlur={cancel}
           onPointerLeave={cancel}

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // Config is the local linked-server configuration written by `aether link`.
@@ -44,10 +45,31 @@ type Config struct {
 	// --server; the dashboard's server switch sets it, empty for the
 	// default link.
 	GUIServer string `json:"gui_server,omitempty"`
+	// AutoUpdate is "off" when `cfd update --auto off` turned automatic
+	// updates off; AutoUpdates reads it.
+	AutoUpdate string `json:"auto_update,omitempty"`
 	// Active is the profile name this process runs on, set by Named and
 	// never persisted: the file's top-level fields are always the default
 	// link, whichever profile a given `aether gui --server` serves.
 	Active string `json:"-"`
+}
+
+// NoAutoUpdateEnv turns automatic updates off when set to a non-empty value.
+const NoAutoUpdateEnv = "AETHER_NO_AUTO_UPDATE"
+
+// AutoUpdates reports whether the config lets a client its server refuses
+// as too old update itself. The default is on.
+func (c Config) AutoUpdates() bool { return c.AutoUpdate != "off" }
+
+// AutoUpdateOffEnv is the set variable that turns automatic updates off,
+// empty when there is none.
+func AutoUpdateOffEnv() string {
+	for _, name := range []string{NoAutoUpdateEnv, selfupdate.OptOutEnv} {
+		if envname.Getenv(name) != "" {
+			return envname.SetName(os.Getenv, name)
+		}
+	}
+	return ""
 }
 
 type LinkedRepo struct {
@@ -346,6 +368,16 @@ func Save(cfg Config) error {
 		return fmt.Errorf("cli: write config: %w", err)
 	}
 	return nil
+}
+
+// SaveLink is Save for a link made from a config read before a call to a
+// server: the automatic-updates setting can have changed since, so the one
+// on disk stays.
+func SaveLink(cfg Config) error {
+	if current, err := Saved(); err == nil {
+		cfg.AutoUpdate = current.AutoUpdate
+	}
+	return Save(cfg)
 }
 
 func defaultPath(elems ...string) string {

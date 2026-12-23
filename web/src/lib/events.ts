@@ -60,7 +60,7 @@ export function typeLabel(type: string): string {
   return Object.hasOwn(eventLabel, type) ? eventLabel[type as EventType] : 'Other'
 }
 
-/** A same-status `run.status` whose only news is a newer read of the run's wait, or a `run.sleep` whose only news is the sandbox's size: no change of state. */
+/** A same-status `run.status` whose only news is a newer read of the run's wait, or a `run.sleep` whose only news is the sandbox's size or the step a launch is at: no change of state. */
 export function isReread(event: Event): boolean {
   return (event.type === 'run.status' || event.type === 'run.sleep') && (event.payload as RunStatusPayload | RunSleepPayload | undefined)?.reread === true
 }

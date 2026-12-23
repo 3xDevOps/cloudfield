@@ -1,8 +1,6 @@
 package scheduler
 
 import (
-	"fmt"
-	"path"
 	"path/filepath"
 	"sync"
 
@@ -13,18 +11,11 @@ import (
 // No user or project settings file overrides them.
 const claudeSettingsPath = "/etc/claude-code"
 
-// claudeSettingsFile is the server's file in the directory beside
-// managed-settings.json whose files Claude Code merges over it, in
-// alphabetical order. A mount of the one file leaves an image's own managed
-// settings in place.
+// claudeSettingsFile is the name the server keeps the file of
+// runtime.SessionSettingsTarget under.
 const claudeSettingsFile = "cloudfield.json"
 
-// claudeCleanupPeriodDays keeps Claude Code's own cleanup from deleting a
-// conversation a session may still resume. Claude Code has no maximum and
-// refuses 0; this is the long retention its documentation suggests.
-const claudeCleanupPeriodDays = 3650
-
-var claudeSessionSettings = fmt.Appendf(nil, `{"cleanupPeriodDays":%d}`, claudeCleanupPeriodDays)
+const claudeCleanupPeriodDays = runtime.ConversationKeepDays
 
 // claudeSettingsMu serializes writes: plans are built in parallel, and
 // writeAssistantPolicy replaces a file through one temporary name.
@@ -40,11 +31,11 @@ func (s *Scheduler) claudeSettingsMount() (runtime.Mount, error) {
 	dir := s.claudeSettingsRoot()
 	claudeSettingsMu.Lock()
 	defer claudeSettingsMu.Unlock()
-	if err := writeAssistantPolicy(dir, map[string][]byte{claudeSettingsFile: claudeSessionSettings}); err != nil {
+	if err := writeAssistantPolicy(dir, map[string][]byte{claudeSettingsFile: runtime.SessionSettings()}); err != nil {
 		return runtime.Mount{}, err
 	}
 	return runtime.Mount{
-		HostPath: filepath.Join(dir, claudeSettingsFile), ContainerPath: path.Join(claudeSettingsPath, "managed-settings.d", claudeSettingsFile),
+		HostPath: filepath.Join(dir, claudeSettingsFile), ContainerPath: runtime.SessionSettingsTarget,
 		ReadOnly: true, Kind: runtime.MountRootFile,
 	}, nil
 }

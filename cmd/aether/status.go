@@ -86,6 +86,8 @@ func runStatus(args []string) error {
 		return errors.New(named("usage: cloudfield status [--json]"))
 	}
 	report, err := gatherStatus()
+	// Before the report is printed, so a re-run prints the only one.
+	err = autoUpdate(err)
 	if !*jsonOut {
 		printStatus(os.Stdout, report)
 		return err

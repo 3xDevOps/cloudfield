@@ -94,6 +94,7 @@ beforeEach(() => {
   useStore.setState({
     hydrated: true,
     detailsOpen: false,
+    detailsFolded: {},
     runs: {},
     info: serverInfo,
     members: { [alice.id]: alice, [bob.id]: bob },
@@ -451,6 +452,17 @@ describe('run frame', () => {
     // The closing menu restores focus a task later; let it try.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' }))
+  })
+
+  it('unfolds Notes for Leave a comment and remembers it open', async () => {
+    xterm.enabled = false
+    useStore.setState({ detailsOpen: true, detailsFolded: { 'details-notes': true, 'details-context': true } })
+    open({ mode: 'acp' })
+    expect(screen.queryByRole('textbox', { name: 'Add a note' })).toBeNull()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Leave a comment…' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' })))
+    expect(useStore.getState().detailsFolded).toEqual({ 'details-context': true })
   })
 
   it('copies the session ID from More', async () => {
@@ -1361,7 +1373,8 @@ describe('run details', () => {
     })
   })
 
-  it('shows a failed first read of agent messages with the server message and reads again on Retry', async () => {
+  it.each([['open', {}], ['folded', { 'details-messages': true as const }]])('shows a failed first read of agent messages with the server message and reads again on Retry, %s', async (_, detailsFolded) => {
+    useStore.setState({ detailsFolded })
     let answer!: (page: { messages: [] }) => void
     vi.mocked(api.coordMessagesList)
       .mockRejectedValueOnce(new Error('coord.messages.list: server did not answer coord.messages.list within 1m0s'))
@@ -1385,11 +1398,14 @@ describe('run details', () => {
     xterm.enabled = false
     const writeText = vi.fn(async () => {})
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    useStore.setState({ detailsFolded: { 'details-branches': true, 'details-notes': true } })
     follow({ status: 'completed', sandbox: { state: 'none' }, working_branch: 'feat/share', base_branch: 'release' }, 'session')
     const tray = document.querySelector<HTMLElement>('[data-slot=composer-tray]')!
     fireEvent.click(within(tray).getByRole('button', { name: 'Branch details: feat/share' }))
     expect(document.querySelector('[data-slot=pane-header]')!.querySelector('[aria-label^="Branch details"]')).toBeNull()
     const panel = within(await screen.findByRole(width === 390 ? 'dialog' : 'complementary', { name: 'Session details' }))
+    // The jump unfolds the section it lands on, and only that one.
+    expect(useStore.getState().detailsFolded).toEqual({ 'details-notes': true })
     expect(panel.getByText('Base').nextElementSibling?.textContent).toBe('release')
     fireEvent.click(panel.getByRole('button', { name: 'Copy branch feat/share' }))
     expect(writeText).toHaveBeenCalledWith('feat/share')
@@ -1397,6 +1413,20 @@ describe('run details', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
     if (width === 390) expect(screen.getByRole('tab', { name: /Changes/, selected: true })).toBeDefined()
     else expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
+  })
+
+  it('puts Notes right under the facts, then what the session waits on, its branch, subsessions, mail and context', async () => {
+    const refused = new Error('store is closed')
+    vi.mocked(api.runChildren).mockRejectedValueOnce(refused)
+    vi.mocked(api.coordMessagesList).mockRejectedValueOnce(refused)
+    vi.mocked(api.knowledgeDelivery).mockRejectedValueOnce(refused)
+    open({
+      pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'question' }],
+      wait_conditions: [{ id: 'wait_1', revision: 1, spec: 'run:run_2:finished', kind: 'run_finished', run_id: 'run_2', state: 'pending', observed: {}, summary: '', consecutive_failures: 0, delivery_attempts: 0, expires_at: '2099-08-14T10:00:00Z', created_at: '2026-08-14T10:00:00Z' }],
+    })
+    const panel = await details()
+    await waitFor(() => expect(panel.getAllByRole('region').map((section) => section.getAttribute('aria-label')))
+      .toEqual(['Needs you', 'Details', 'Notes', 'Waiting until', 'Branch and pull requests', 'Subsessions', 'Agent messages', 'Context']))
   })
 
   it('lists what waits on the viewer, the notes and the run record', async () => {

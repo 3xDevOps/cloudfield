@@ -63,7 +63,8 @@ drawer rather than a frame. Without a tray the shell draws nothing of its own.
   ink and carries an Enter keycap, so Queue turns ink while Ctrl or Cmd and Shift are held. An agent that cannot steer
   shows Queue alone, in ink. An empty box during a turn shows the square, disabled, named for what Enter will do. Resume,
   Resume and send, and Ask are ink buttons with words in the same slot; a busy one reads Sending… or Still waiting with
-  Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now.
+  Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now
+  for whoever controls the session, whoever sent it.
 - Interrupt: while a turn runs, Interrupt sits at the trailing end of the shelf, whatever the box holds, away from
   Send: a shelf item in `text-text` 500 with a `--state-failed` stop square, which tints red (`bg-state-failed-soft`)
   under the pointer. While the agent only waits on background work, Stop waiting takes its place. Neither takes a key.
@@ -133,6 +134,31 @@ facts (Workspace, Agent, Branch, Owner, Created), centred in the log's place.
   runs out behind it ([motion.md](motion.md#stream-field)). It never comes back for that session, even when the box
   is emptied.
 - A Standard session shows its terminal, with no field.
+
+### A start
+
+While an Enhanced session with no message yet starts, its overview shows the session's title over four checkpoints
+in place of the mark and the facts: **Branch**, **Sandbox**, **Setup** and the agent (`LaunchTrack`,
+`web/src/components/launch/launch-track.tsx`). New session shows the same ones for a session launched there
+([screens.md](screens.md#new-session)) and opens it once the agent has taken the task, so a person meets them in the
+chat only when they left New session early or opened the session from elsewhere. The times carry over.
+
+- The checkpoints are the steps the server names (`sandbox.step` in
+  [the gateway's reference](../../docs/local-gateway.md)), then the agent's own start. A step the server passes over
+  is passed here too, with no time. A server that names no step leaves the start at Sandbox.
+- They sit on one 2px line in the [stream field](surfaces.md#stream-field)'s colours, each in the run's next one. The
+  way behind is drawn solid; along the way under way a streak runs; the way ahead is dashed in `--icon-faint` at
+  `--opacity-muted`. The line fades in before the first and out past the last.
+- A stop is a 32px ring (28px on a stacked New session) around a 16px icon: `GitBranch`, `Box`, `Wrench`, and the
+  agent's own logo. Ahead it is `--seam` and `--icon-faint`. Reached, it fills with its colour at `--tone-ring`:
+  under way inside a ring of that colour with its icon in `--text`, passed around a check. The agent keeps its logo.
+- Its name sits 8px under it in `text-ui-sm`, `text-text` for the one under way and `text-muted` for the rest. Under
+  that, in `text-ui-xs` `tabular-nums`, the seconds the step has taken, from the first; once passed, its time
+  ("0.8s", "14s"). A step this window did not see begin shows none.
+- A session opened while it starts stays at its agent until the agent's stream is live. When the agent is up all four are passed and stay until the first message lands, at most 2 seconds, so the facts
+  never flash between them. A session with no task goes to its facts at once.
+- The list is named "Starting the session", the step under way carries `aria-current="step"`, and a status reads each
+  one out.
 
 ### Messages
 

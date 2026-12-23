@@ -1,0 +1,237 @@
+package workerplacement
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+)
+
+const holdX = "3333333333333333333333333333333333333333333333333333333333333333"
+
+// holds is a selection service's holds kept in memory: it holds the
+// worker it is told to give, once for each create ID, and opens one
+// window for each hold.
+type holds struct {
+	worker string
+	seq    int64
+	ref    string
+	held   []HoldRequest
+	opened []FinalizeRequest
+	// lose drops the next answer after the service took the request, and
+	// down is the answer to everything when set.
+	lose bool
+	down error
+}
+
+func (h *holds) Hold(_ context.Context, r HoldRequest) (Hold, error) {
+	if h.down != nil {
+		return Hold{}, h.down
+	}
+	h.held = append(h.held, r)
+	if h.lose {
+		h.lose = false
+		return Hold{}, ErrUnanswered
+	}
+	return Hold{Worker: h.worker, Under: placementv1.UnderOrder, Seq: h.seq, OrderRef: h.ref, ID: holdX}, nil
+}
+
+func (h *holds) Finalize(_ context.Context, r FinalizeRequest) (Reply, error) {
+	if h.down != nil {
+		return Reply{}, h.down
+	}
+	h.opened = append(h.opened, r)
+	if h.lose {
+		h.lose = false
+		return Reply{}, ErrUnanswered
+	}
+	q := Request{
+		Version: r.Version, Cell: r.Cell, Team: r.Team, Controller: r.Controller, Epoch: r.Epoch,
+		Session: r.Session, Generation: r.Generation, Kind: r.Kind, Class: r.Class, Shape: r.Shape,
+		CreateID: r.CreateID, IssuedAt: r.IssuedAt, CreateBy: r.CreateBy, EndBy: r.EndBy,
+	}
+	return Reply{Statement: q.statement(h.worker, h.seq), OrderRef: h.ref}, nil
+}
+
+// holding is team A's controller as it starts, taking holds from h.
+func (s *site) holding(h *holds) *Placer {
+	p := s.placer(teamA)
+	p.cfg.Holder = h
+	return p
+}
+
+func newHolds() *holds { return &holds{worker: workerX, seq: 4, ref: refX} }
+
+// A staged create holds its worker with no window, however long its stage
+// takes, and opens the window only when the create is asked for: the
+// statement the worker takes is of that window.
+func TestAStagedCreateOpensItsWindowOnlyAtItsCreate(t *testing.T) {
+	s, h := newSite(t), newHolds()
+	r, err := s.holding(h).Select(t.Context(), wanted(), vmSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := SpecSum(vmSpec())
+	if !r.Held || r.HoldID != holdX || r.Worker != workerX || !r.Request.IssuedAt.IsZero() || !r.Request.CreateBy.IsZero() {
+		t.Fatalf("the held reservation is %+v", r)
+	}
+	if _, stated := r.Statement(); stated || len(h.held) != 1 || h.held[0].Spec != spec || h.held[0].CreateID != r.Request.CreateID || len(s.service.asked) != 0 || len(s.machine.calls) != 0 {
+		t.Fatalf("a statement %v, holds %+v, %d selections and %d calls", stated, h.held, len(s.service.asked), len(s.machine.calls))
+	}
+	s.clock = start.Add(20 * time.Minute)
+	if r.Expired(s.clock) {
+		t.Fatal("a hold with no window expired")
+	}
+	if _, err = s.holding(h).Close("run-1", 1); err == nil || s.kept().Closed {
+		t.Fatalf("Close of a hold with no window: %v", err)
+	}
+	reply, err := s.holding(h).Create(t.Context(), wanted(), vmSpec())
+	if err != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("Create = %v, %v", reply, err)
+	}
+	if len(h.opened) != 1 || len(s.machine.stated) != 1 || len(s.service.asked) != 0 {
+		t.Fatalf("%d windows, %d statements and %d selections", len(h.opened), len(s.machine.stated), len(s.service.asked))
+	}
+	got, opened := s.machine.stated[0], h.opened[0]
+	if !got.IssuedAt.Equal(s.clock) || !got.CreateBy.Equal(s.clock.Add(placementv1.Life)) || got.CreateID != r.Request.CreateID || got.Worker != workerX ||
+		!opened.IssuedAt.Equal(s.clock) || !opened.CreateBy.Equal(s.clock.Add(placementv1.Life)) || opened.ID != holdX || opened.HoldRequest != h.held[0] {
+		t.Fatalf("the statement is %+v and the window %+v", got, opened)
+	}
+}
+
+// The window of a held create is stored before the service is first asked
+// to open it: after a lost answer, a restart and a lost create, the same
+// window is asked for and signed, and past it nothing more is sent.
+func TestAHeldCreateHasOneWindowAtEveryAttempt(t *testing.T) {
+	s, h := newSite(t), newHolds()
+	h.lose = true
+	if _, err := s.holding(h).Select(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrUnanswered) {
+		t.Fatalf("Select with its answer lost: %v", err)
+	}
+	if _, err := s.holding(h).Select(t.Context(), wanted(), vmSpec()); err != nil || len(h.held) != 2 || h.held[0] != h.held[1] {
+		t.Fatalf("Select again: %v, holds %+v", err, h.held)
+	}
+	s.clock = start.Add(5 * time.Minute)
+	h.lose = true
+	if _, err := s.holding(h).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrUnanswered) {
+		t.Fatalf("Create with its window's answer lost: %v", err)
+	}
+	if kept := s.kept(); !kept.Request.IssuedAt.Equal(s.clock) || kept.Create.State != "" || len(s.machine.calls) != 0 {
+		t.Fatalf("after the lost answer the reservation is %+v", kept)
+	}
+	s.clock = s.clock.Add(10 * time.Second)
+	s.machine.lose = true
+	if _, err := s.holding(h).Create(t.Context(), wanted(), vmSpec()); err == nil {
+		t.Fatal("Create over a cut link was answered")
+	}
+	s.clock = s.clock.Add(10 * time.Second)
+	if reply, err := s.holding(h).Create(t.Context(), wanted(), vmSpec()); err != nil || !reply.GetRepeat() {
+		t.Fatalf("Create asked again = %v, %v", reply, err)
+	}
+	if len(h.opened) != 3 || h.opened[0].IssuedAt != h.opened[2].IssuedAt || h.opened[0].CreateBy != h.opened[2].CreateBy || h.opened[0].Hold != h.opened[2].Hold ||
+		len(s.machine.stated) != 2 || s.machine.stated[0] != s.machine.stated[1] || !s.machine.stated[0].IssuedAt.Equal(start.Add(5*time.Minute)) {
+		t.Fatalf("the windows are %+v and the statements %+v", h.opened, s.machine.stated)
+	}
+
+	late := newSite(t)
+	if _, err := late.holding(h).Select(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	h.lose = true
+	if _, err := late.holding(h).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrUnanswered) {
+		t.Fatalf("Create with its window's answer lost: %v", err)
+	}
+	late.clock = start.Add(placementv1.Life + time.Second)
+	opened := len(h.opened)
+	if _, err := late.holding(h).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrExpired) || len(h.opened) != opened || !late.kept().Closed {
+		t.Fatalf("Create past the stored window: %v, %d more windows", err, len(h.opened)-opened)
+	}
+}
+
+// A hold that fails selects nothing and falls back to nothing: no
+// selection with a window is asked for, no window is stored and nothing
+// reaches a worker. A hold that names another worker than the one stored
+// is refused.
+func TestAFailedHoldSelectsNothing(t *testing.T) {
+	s, h := newSite(t), newHolds()
+	h.down = ErrUnavailable
+	if _, err := s.holding(h).Select(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Select with no worker to hold: %v", err)
+	}
+	if _, err := s.holding(h).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrNoSelection) {
+		t.Fatalf("Create of a held create with no worker held: %v", err)
+	}
+	if kept := s.kept(); !kept.Held || kept.Worker != "" || !kept.Request.IssuedAt.IsZero() || len(s.service.asked) != 0 || len(s.machine.calls) != 0 {
+		t.Fatalf("the reservation is %+v after %d selections and %d calls", kept, len(s.service.asked), len(s.machine.calls))
+	}
+	if _, err := s.placer(teamA).Select(t.Context(), wanted(), vmSpec()); err == nil || len(s.service.asked) != 0 {
+		t.Fatalf("Select of a held create by a placer that takes no holds: %v", err)
+	}
+	h.down = nil
+	if _, err := s.holding(h).Select(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	h.worker = workerY
+	if _, err := s.holding(h).Select(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrMoved) {
+		t.Fatalf("Select answered with another worker: %v", err)
+	}
+	if _, err := s.holding(h).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrMoved) || len(s.machine.calls) != 0 {
+		t.Fatalf("Create with its window opened on another worker: %v", err)
+	}
+}
+
+// A create asked for with no Select before it is selected with its window
+// as it is without holds.
+func TestADirectCreateTakesNoHold(t *testing.T) {
+	s, h := newSite(t), newHolds()
+	if reply, err := s.holding(h).Create(t.Context(), wanted(), vmSpec()); err != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("Create = %v, %v", reply, err)
+	}
+	if kept := s.kept(); kept.Held || kept.HoldID != "" || !kept.Request.IssuedAt.Equal(start) || len(h.held) != 0 || len(h.opened) != 0 || len(s.service.asked) != 1 {
+		t.Fatalf("the reservation is %+v after %d holds", kept, len(h.held))
+	}
+}
+
+// A hold and its finalization go to their own paths as flat JSON, and
+// are read back as the service answers them.
+func TestTheServiceTakesHoldsAtTheirOwnPaths(t *testing.T) {
+	var paths []string
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		paths, bodies = append(paths, r.URL.Path), append(bodies, body)
+		if r.URL.Path == "/test/hold" {
+			_ = json.NewEncoder(w).Encode(Hold{Worker: workerX, Under: placementv1.UnderOrder, Seq: 4, OrderRef: refX, ID: holdX})
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+	}))
+	t.Cleanup(srv.Close)
+	service, err := Service{client: srv.Client(), base: srv.URL}.Holding("/test/hold", "/test/finalize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := service.Hold(t.Context(), HoldRequest{Session: "run-1", Generation: 1, CreateID: "create0000000001", Spec: refY})
+	if err != nil || held.ID != holdX || held.Worker != workerX {
+		t.Fatalf("Hold = %+v, %v", held, err)
+	}
+	if _, err = service.Finalize(t.Context(), FinalizeRequest{HoldRequest: HoldRequest{Session: "run-1"}, Hold: held}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("Finalize answered 409: %v", err)
+	}
+	if len(paths) != 2 || paths[0] != "/test/hold" || paths[1] != "/test/finalize" || bodies[0]["spec_sha256"] != refY || bodies[0]["issued_at"] != nil ||
+		bodies[1]["hold_id"] != holdX || bodies[1]["worker"] != workerX || bodies[1]["session"] != "run-1" || bodies[1]["create_by"] == nil {
+		t.Fatalf("the service took %v with %v", paths, bodies)
+	}
+	if _, err = service.Holding("hold", "/test/finalize"); err == nil {
+		t.Fatal("a hold path that is no path was taken")
+	}
+}

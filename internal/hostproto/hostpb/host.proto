@@ -282,6 +282,12 @@ message HomeShare {
   // A guest path only.
   string target = 1;
   bool read_only = 2;
+  // The VM keeps what the session writes over the share, and the primary
+  // serves it read-only.
+  bool overlay = 3;
+  // The share is one file the agent rewrites in place: the VM holds a
+  // truncate of it until the first write.
+  bool pinned = 4;
 }
 
 // A checkout the host makes from a pack the primary staged.

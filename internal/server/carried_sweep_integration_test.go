@@ -360,7 +360,7 @@ func init() {
 			"and answers with logins, models or an agent definition": {
 			protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginCancel,
 			protocol.MethodAgentLoginCheck, protocol.MethodAgentLoginList, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginRemove,
-			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginShare, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentModels,
+			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginShare, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit, protocol.MethodAgentModels,
 			protocol.MethodAgentRegister, protocol.MethodAgentRemove, protocol.MethodAccountShare,
 		},
 		"exports or imports the caller's own sign-ins, preferences, memory and agent files as one file; it names no session": {
@@ -479,6 +479,7 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodAgentLoginResult:              protocol.AgentLogin{},
 	protocol.MethodAgentLoginShare:               struct{}{},
 	protocol.MethodAgentLoginUsageCredits:        struct{}{},
+	protocol.MethodAgentLoginUsageLimit:          struct{}{},
 	protocol.MethodAgentModels:                   protocol.AgentModelsResult{},
 	protocol.MethodAgentRegister:                 protocol.AgentRegisterResult{},
 	protocol.MethodAgentRemove:                   protocol.AgentRemoveResult{},

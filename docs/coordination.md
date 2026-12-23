@@ -378,7 +378,7 @@ What is repeated depends on whether the request can have reached the server:
   do not lengthen the call beyond N plus the time the server was down.
 - Sent, no key, not a read (`memory.add`, `dev.terminal.start`,
   `dev.terminal.input`, `dev.terminal.screenshot`, `dev.browser.screenshot`,
-  `dev.browser.action`, `child.cancel` and the like): not repeated. Screenshots
+  `dev.browser.action`, `child.cancel`, `child.discard` and the like): not repeated. Screenshots
   write a new capture artifact per call, so they count as writes. The error
   is `-32004` and reads `the request was sent before the connection failed, so
   it may already have applied; check its effect before repeating it`. Inspect
@@ -1363,8 +1363,8 @@ remote before pushing. A PR's head repository can be a fork. The session's
 backup branch is not a push instruction.
 
 A session's branch starts as `<prefix><task>`, named after its task under
-the workspace's branch prefix, `cloudfield/` by default. After reading its
-first prompt, the agent names it:
+the workspace's branch prefix, `cloudfield/` by default. The agent can name
+it once during the first turn, before any push, pull, PR or subsession.
 
 ```sh
 cloudfield-internal branch fix-login-redirect
@@ -1381,8 +1381,7 @@ moves the branch at its tip in the workspace's repository, runs
 `git branch -m` and sets `cloudfield.branch` in the checkout, records the
 name, and publishes `git.branch.renamed` with `from` and `to`.
 
-The name is final at the first of these; a later call is refused with
-`-32002` and the reason, and naming the final name again returns it:
+The first of these events makes the name final.
 
 - the agent named it;
 - the session's first turn ended. An agent that named nothing gets the
@@ -1398,8 +1397,13 @@ The name is final at the first of these; a later call is refused with
   **Push only**;
 - the session ended, also when it is resumed or reopened after.
 
+A different name then returns `-32002` with the reason and what to do next.
+Keep the name and describe the change in the pull request title. Next time,
+name the branch at launch or during the first turn. Repeating the same name
+while the session is running returns it.
+
 A person can name the branch at launch instead: `cfd session --branch
-<name>`, **New branch name** in **New session**, or `branch` on
+<name>`, the **auto-named** branch name field in **New session**, or `branch` on
 `run.launch`. The session is created on exactly that name, with the space
 around it trimmed and its case kept; no prefix is added, and the name is
 final at once. A name that is not a valid branch name, is `main`, `master`,
@@ -2456,7 +2460,8 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   owner's own account and on every account shared with the owner whose owner
   reaches the session's workspaces, with its state: `ready`, `exhausted` (no
   login of the account that the subsession may use has usage left, each read at
-  95% of its quota or more; a login set to [spend usage
+  95% of its quota or more, or at the lower [usage
+  limit](agents.md#use-only-part-of-a-plan) its owner set; a login set to [spend usage
   credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having
   usage left unless its owner's session ran out on it in the last 30 minutes;
   in a session launched with `--no-fallback`, an account with added Claude Code
@@ -2472,9 +2477,10 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   the subsession runs Enhanced where the agent's Enhanced mode is installed.
   Where it is not, the subsession runs Standard, or Background for
   Antigravity. `--mode standard` for Antigravity is
-  refused with the same message as a Standard Antigravity parent. Without
-  `--account`, a subsession of the parent's agent starts on the parent's
-  account, and any other agent on the owner's own account. A parent handed over
+  refused with the same message as a Standard Antigravity parent. Cloudfield
+  starts a Claude Code subsession on the owner's first login that can serve
+  its model, then tries shared accounts. A login billed per use comes last.
+  An agent does not choose or name a login. A parent handed over
   from another member is refused: it still runs the previous owner's agent on
   their home. `--account` takes the owner's account or one shared
   with them whose owner reaches every workspace of the parent; any other is
@@ -2535,6 +2541,18 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   For a live checkout it publishes the branch first. For a subsession
   [released from a saved tree](failure-handling.md#a-kept-checkout), it
   fetches the commit recorded at release even if the branch has moved.
+- `subsession discard` deletes the
+  [checkout Cloudfield keeps](failure-handling.md#a-kept-checkout) for an ended
+  subsession, with the work in it that no branch holds. This cannot be undone.
+  It answers the `branch` and `reason` of each checkout it deleted, and both
+  sessions' timelines note it. It is refused with `-32002` for a subsession
+  that is open or still ending, or keeps no checkout, and for one with a final
+  commit that failed or a branch that was not published in any repository:
+  nothing is removed then, and the refusal names the repository. It is refused
+  with `-32001` for a detached one, and with `-32000` for a session that is not
+  this session's subsession. To save the work instead, leave the checkout: once
+  the parent has ended, its owner is asked about it, and can resume the
+  subsession.
 
 Parent and subsession may always message each other with `send`, `ask` and
 `reply`, as may any two sessions; `status` lists them with
@@ -2557,7 +2575,12 @@ subsession of an agent without
 subsession that ends with no final report, none at all or none since a
 person reopened it, sends one message saying so (`Subsession <id>
 (<purpose>) ended <status> with no new final report`), with its latest report of any outcome (summary and
-time) and its branch. A live attached subsession that has been waiting (for
+time) and its branch. When the server [keeps the
+checkout](failure-handling.md#a-kept-checkout) of an ended subsession, its open
+parent gets one message that names each kept branch with the reason and the
+command that deletes them. A parent with no sandbox keeps the message unread; none
+is started for it. A checkout kept again after a resume is told again. A live
+attached subsession that has been waiting (for
 anything), `answered`, or waiting on a `needs-input` answer for over an hour
 while its parent is live sends the parent one message per quiet spell: its
 state and for how long, its status reason, its latest report, and the commands

@@ -59,6 +59,9 @@ func callTimeout(method string, params any) time.Duration {
 	case protocol.MethodRunCopyAdd, protocol.MethodRunCopyList, protocol.MethodRunCopyRemove:
 		// A copy's call walks every file of the checkout or of each copy.
 		timeout = callReportTimeout
+	case protocol.MethodChildDiscard:
+		// It deletes every file of the checkout, or a VM's disk.
+		timeout = callReportTimeout
 	case protocol.MethodCoordHookStatus:
 		if params != nil {
 			timeout = callMargin + time.Duration(pollWaitSeconds(params))*time.Second

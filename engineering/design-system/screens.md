@@ -135,6 +135,11 @@ Everything waiting on you, one card per request, worked through from the top.
   Reply, Start request) or the session's state (Stalled, Failed, Disconnected). Tags beside the age say how urgent it
   is: Blocks the session, No reply needed, Only you can answer. Under them, 44px in: the reason in `text-ui-sm`
   `text-muted`, the question or request in `text-ui` (a command in a code well), then the answers.
+- **Kept checkouts of an ended session's subsessions** are one card under that session. One muted line says what Resume
+  and Discard do. Then **This session**, if it keeps one too, and **Subsessions** with its count, each an
+  [inset list](surfaces.md#inset-list): five rows, then Show N more. A row has the title, per repository a short summary
+  that folds open to the whole reason, and the branch, with its own Resume and Discard…. The footer has only Open and
+  Later: Resume always sits in the row it acts on.
 - **Answers** are numbered [answer rows](chat.md#request-cards) in the agent's words and order. A question's rows put
   the session's pick first, tagged Its pick with its reason as the row's line; the Assistant's pick and the default's
   countdown ("Default in 3:57", peach) are tags. A field "Or answer in words…" follows. A reply is a field that is
@@ -258,11 +263,16 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
   label and value, across the row's whole width, so their labels stay on one line in a narrow panel. Nothing here
   folds: who pays, which login and the current state stay on the surface
   ([wording.md](wording.md#never-fold)).
-- Then sections divided by `--seam` lines, each under a `text-ui` 500 title: **Waiting until**, **Branch and pull
-  requests** (the branch in a code well that copies it, base, starting commit, the pull requests and their checks),
-  **Subsessions**, **Agent messages**, **Notes** for people, and **Context**. A message's head keeps one line: the
-  sender and recipient truncate with their whole names on hover, the delivery word and a compact time ("22m") keep
-  their size.
+- Then sections divided by `--seam` lines: **Notes** for people, right under the facts, **Waiting until**, **Branch and
+  pull requests** (the branch in a code well that copies it, base, starting commit, the pull requests and their checks),
+  **Subsessions**, **Agent messages** and **Context**. A message's head keeps one line: the sender and recipient
+  truncate with their whole names on hover, the delivery word and a compact time ("22m") keep their size.
+- Each of those sections is a [fold](surfaces.md#folds), open until someone shuts it; the device remembers which are
+  shut, for every session. The title, its count and the heading's own action (Changes) stay, and so does an error: a
+  failed read with its Retry, a note that was not sent, a saved branch that was not restored. While shut, Subsessions
+  adds a state badge after its count for what it hides: "1 needs you" or "2 need you", else "1 failed". A jump to a
+  section, such as Leave a comment, opens it; a press that opens one scrolls the panel only as far as showing it takes.
+  The body keeps the panel's whole width instead of a fold's indent, and fades in ([motion.md](motion.md#folds)).
 
 ### Changes
 
@@ -417,63 +427,119 @@ Write the task, pick agent, model, mode and workspace, launch.
   its quiet line on a fine pointer. Its actions are Cancel (Delete draft, `danger`, for a reopened draft) and Close
   (`X`); Close keeps a form with a task as a closed draft, which New session offers next time. A phone shows only
   Delete draft and Close, on their own row.
-- **Panel:** The centred panel keeps the task box above the options. Offers and failures sit above it.
+- **Panel:** one rounded panel up to 1000px wide: the task box, the stations on their route, then the notes. Offers
+  sit above it. The window's size alone places it, `max(20px, 40dvh - 160px)` from the top (20px where the stations
+  stack), so nothing that appears under the box moves it.
 - **Heading:** "What should the agent do?" in `text-page-title`, centred, 24px above the box (16px on a phone). It is
-  the page's second heading: the toolbar's New session is the `h1`.
+  the page's second heading: the toolbar's New session is the `h1`. Once a launch has taken 200ms, the
+  [checkpoints](chat.md#a-start) of its start take the heading's place, growing upward from it, so the box never
+  moves; stacked, without their times. They scroll into view if they are out of it, and Launch and the route line dim to
+  `--opacity-muted` with the rest of the panel. For an Enhanced session they stay until its agent has taken the task,
+  or did not start; then the page hands over. Leaving before that, at any checkpoint, leaves the person where they
+  went, with a toast that offers Open. A refused launch gives the heading back.
 - **Field:** the [stream field](surfaces.md#stream-field) at full strength behind the column, parting around the box,
   under the toolbar and never over the sidebar or the page kept under New session. It is released from upstream each
   time the page opens while the box is already drawn and focused, and bends under a mouse pointer
-  ([motion.md](motion.md#stream-field)).
+  ([motion.md](motion.md#stream-field)). It fills the panel behind the scrolling column and parts around the empty
+  box's place, so neither a longer task nor scrolling moves a line.
 - **Above the box,** so nothing pushes the box from below: the newest closed draft as a neutral
   [callout](surfaces.md#banners-and-callouts) with Restore and Discard, the older ones behind "2 more closed drafts";
-  a Linear issue or a Needs you follow-up offered while a draft is open ("Use ENG-9 instead", "Keep the draft"); a
-  refused launch, text shared from another app ("Shared from another app: review it before launching", with its size
+  a Linear issue or a Needs you follow-up offered while a draft is open ("Use ENG-9 instead", "Keep the draft"); text
+  shared from another app ("Shared from another app: review it before launching", with its size
   and "Nothing runs until you choose Launch."), an image that cannot be attached, and a dictation notice.
 - **Box:** the session chat's [composer](chat.md#the-composer), named Task, with "Describe the task" as its
   placeholder. The linked issue ("ENG-123 will be linked", with Unlink) and attached images sit as 30px chips above
   the text, which grows to 320px (120px on a phone) and then scrolls; shared text shows whole until it is edited. The
   tools row holds Attach (+, off outside Enhanced with the reason as its tooltip, so nothing moves), and at the
-  trailing end the reason Launch is off ("A Background session needs a task.", "Loading agents…") or "Still waiting
-  for the server…" in `text-ui-sm` `--text-muted`, which wraps rather than truncates, as a phone has no tooltip to
-  read the rest, then Dictate and **Launch**: an ink Small button with its Enter keycap, its tooltip naming Enter and
+  trailing end the reason Launch is off ("A Background session needs a task.", "Loading agents…") in `text-ui-sm`
+  `--text-muted`, which wraps rather than truncates, as a phone has no tooltip to read the rest, then Dictate and
+  **Launch**: an ink Small button with its Enter keycap, its tooltip naming Enter and
   `⌘Enter`. Busy, Launch keeps its label and width, with a spinner in its keycap's place, and "Launching…" is only
   read out. Images dragged over the box show the composer's drop overlay.
 - **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
-  line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
-  touch screen Enter adds a line and the Launch button launches. An accepted launch hands the page over to the
-  session ([motion.md](motion.md#launch-hand-off)); a refused one leaves it as it was, with the server's reason above
-  the box. Esc goes back to the page New session was opened
-  from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session; the Resume
-  new session draft row, which hides while the page shows, comes back as a new button that `data-launch-opener` finds.
-- **Pickers** use four columns on wide panels and two on phones.
-  - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after
-    launch", "Signed out" in `--state-warning`). The list shows every installed agent with its state at the right,
-    those that cannot launch off, then custom (Server-defined) and Install more agents….
-  - **Model:** the model, or "Agent default / Opus 4.5". Its popover searches, takes a typed id and refreshes the list.
-  - **Effort:** only when the agent lists levels; "Default effort" until one is picked.
-  - **Mode:** the mode's icon (a chat bubble for Enhanced, a terminal for Standard) and word. Each option has one line
-    on what the session shows, or why this agent cannot run it; "Set up Enhanced…" ends the list when the mode only
-    needs installing.
-  - **Workspace:** the workspace tile and name, and the branch the session starts from in code font.
-  - **Login:** for Claude Code, and for Codex with a private login, `KeyRound` and the login: Automatic or its name
-    for Claude Code, Default login or its name for Codex. Claude Code's list ends with Add a login….
-- **Notes,** under the options row: one line per note, failures first, then warnings (a signed-out agent or login
-  among them) and facts, so the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `TriangleAlert`
-  warning, `Info` in `--icon-faint` for a fact), the sentence in `text-ui-sm` `--text`, the detail under it in
-  `--text-muted` (a login's problem in code font), and its one action as a card-size secondary button at the trailing
-  end: Retry account read, Sign in again, Set up an agent, Add a workspace. The parts are `LaunchNote`
-  (`web/src/components/launch/launch-note.tsx`).
-- **The login's lines,** under the notes, inside the panel: what the picked login does and what it
-  can cost ("Can move to console, billed per use to Acme."), or why it cannot be used and its Retry.
-- **Options:** Four equal columns, two below 700px. Each cell has a centred icon, caption over value and trailing chevron. Workspace, Branch, Agent and Model come first. Branch opens the starting point, New branch or Continue and the optional name. Effort, Mode, Sandbox, Permission prompts, Account, Subsessions and Session limits follow when available.
-  Cells use the overlay entrance when they appear. Changed values fade in once. Reduced motion skips both.
+  line, as in a session's chat; a held Enter launches nothing. Enter in the branch name field launches too, and `⌘Enter`
+  from anywhere on the page. On a touch screen Enter adds a line and the Launch button launches. An accepted launch
+  hands the page over to the session ([motion.md](motion.md#launch-hand-off)); a refused one leaves it as it was, with
+  the server's reason first among the notes. Esc goes back to the page New session was opened from, keeping the draft. Esc,
+  Cancel, Delete draft and Close give focus back to what opened New session; the Resume new session draft row, which
+  hides while the page shows, comes back as a new button that `data-launch-opener` finds.
+- **Stations:** the options stand in three named groups (`LaunchStations`,
+  `web/src/components/launch/launch-stations.tsx`): Where, Agent and Guardrails. Each is a `SectionLabel` over exactly
+  three lines, 30px tall (44px on a coarse pointer) and 4px apart, each led by a 14px icon in `--icon-faint` in a 16px
+  column, which names the line in place of a caption. A control that does not apply to the agent, mode or account leaves
+  its place empty and its line stays, so the block keeps one height and nothing moves the box. Three equal columns
+  16 to 24px apart (2.5% of the `chat` container) down to a 55em container, about 210px a station; under it, and at
+  any width on a touch screen, the stations stack 16px apart beside the route's 16px lane, each line at most 384px wide
+  so what ends it stays near what it belongs to. No line wraps: a short line lets words go first (`stationFold`,
+  `web/src/components/launch/station-fold.ts`): the login's name, then the chosen mode's name, both sooner while Set
+  up shows, the effort's name, the subsession agents' logos for their count, then that summary, the words of Add
+  repos, and the starting point's "from" or "on" before its branch name; Subsessions and Limits keep their words in
+  columns. New | Continue, sandbox access and permission prompts fold to their selects, and the agent rail holds fewer
+  logos. Each choice takes the control for its kind ([controls.md](controls.md#match-the-control-to-the-choice)).
+  - **Where:** the workspace's name as a pill, its picture as the line's icon (plain text with one workspace); New |
+    Continue, then the starting point as a pill ("from main", "on orders", "Continue #42") that opens Branches and
+    pull requests, a sheet on a phone, the whole starting point in its tooltip; in New, the branch name field,
+    "auto-named" until typed in and as wide as its code-font text, with Add repos and its count at the line's end.
+  - **Agent:** the agents as a segmented control of their logos, off where they cannot launch; the chosen one adds its
+    name in a place as wide as the longest, up to 96px, and each tooltip gives the name and its state ("Signed out",
+    "Sign in after launch"). The rail holds as many as fit, the chosen one always, then the More pill (`Ellipsis`),
+    counted by `railFit` (`web/src/components/launch/rail-fit.ts`) from widths that do not change with what the rail
+    draws, so it never flips between two counts. The longest name's place holds only while every logo fits beside it;
+    narrower, the chosen name takes its own width, then the other logos go into More one by one, and only a name that
+    no longer fits alone gives way to its logo, alone beside More, its tooltip still naming it. More holds the agent
+    list with every installed agent, custom (Server-defined, on the rail only while chosen) and Install more agents….
+    A shared account's avatar ends the line where one can be chosen and opens Account. Next, the model as a
+    pill, "Agent default / Opus 4.5" until one is picked, whose popover searches, takes a typed id and refreshes the
+    list, and at that line's end effort as [level bars](controls.md#levels) after the Effort gauge when the agent lists
+    levels, so a longer model name never moves them. The model keeps "Agent default" whole; where the bars do not fit
+    beside it, and always on a touch screen, effort is one pill, the bars drawn small to the chosen level and its name,
+    whose list starts with Default. Last, the mode as a segmented control of its icons, the chosen one with its word; a
+    mode the agent cannot run is off with the reason in its tooltip and in the notes, and Set up follows where setup
+    fixes it. The Login pill (`KeyRound`) ends that line for Claude Code (Automatic or a login; the list ends with Add a
+    login…) and for Codex with a private login (Default login or a login); where the mode switch leaves no room for
+    Automatic, it is its key alone, the login in its tooltip.
+  - **Guardrails:** sandbox access as a [level track](controls.md#levels): Isolated (`ShieldCheck`, safe), Default
+    (plain), Root access (`TriangleAlert`, warning), each stop's meaning in its tooltip, with what the agent can still
+    change; the track fills up to the chosen stop in its tone's soft fill, so it reads as how much access. Permission
+    prompts as a segmented control: Ask me (safe) and Always allow (warning), after the default entry (Default or
+    Auto-allow) unless your own setting chooses. The default entry takes the warning tone where it allows tool requests
+    as Always allow does (Auto-allow, and Default in Background), plain otherwise. Its tooltip says in one line what the
+    choice does, and its description is the whole sentence. The chosen value's tone colours its icon, its name in the
+    dark theme, and the line's own icon (`Shield`, `MessagesSquare`). The Subsessions checkbox, the enabled
+    subsession agents after it while it is on (two logos overlapping slightly, +N for the rest, `TriangleAlert` when one
+    needs attention; their count on a shorter line, and on a shorter one still only Settings > Subsessions reaches
+    them), and Session limits at the line's end:
+    "Limits" or the limits set, in full in its tooltip. A Background session cannot start subsessions, and the notes say so.
+- **Route line:** `RouteLine` (`web/src/components/launch/route-line.tsx`, `web/src/route-line.css`), decoration
+  hidden from assistive technology that takes no pointer events: a 1px line in the stream field's colours at
+  `--tone-strong`, with an 8px ring, a stop, at the start of each station above its name. In columns it crosses a 16px
+  row above the stations, fading in 24px past the panel's leading edge, and turns up a quarter circle 48px short of
+  the trailing end, under the middle of Launch, into the box; its last fifth is drawn twice, so it brightens as it
+  arrives. Stacked, it runs down the lane, fading at both ends. Its motion is on
+  [motion.md](motion.md#route-line).
+- **Notes,** under the stations, as a drawer (`NotesDrawer`, `web/src/components/launch/launch-note.tsx`) that opens
+  downward only, so the box never moves. Closed, it is one line, 30px (44px on a touch screen), only while there is a
+  note: the most urgent note's sign, its first short sentence cut at a whole word, that note's likeliest action as a
+  card-size secondary button (Retry, Sign in, Set up, Clear, its full name in its tooltip), "+2" when more wait, and
+  a chevron. The line is the toggle, named "Notes: 3"; a fact alone reads in `--text-muted` with no count. A press
+  opens every note in full with the collapsible glide (at once under reduced motion); Esc inside closes it and stays
+  on the page. Urgency is one order the line and the list share: failures (the refused launch, read errors), then
+  warnings (a signed-out agent or login, an agent that cannot launch, a mode refusal with no Set up, a fork, saved
+  defaults not used), then facts (Billed per use, the login's lines, the starting point, the last session). A note
+  arriving while it is closed only changes the line; a failure there is still read out as an alert. A note is a 14px
+  sign in its tone (`CircleX` failed, `TriangleAlert` warning, `Info` in `--icon-faint` for a fact), the sentence in
+  `text-ui-sm` `--text`, the detail under it in `--text-muted` (a login's problem in code font), and its action at the
+  trailing end (`LaunchNote`). The starting point's note names a branch another live session uses, a fork's risk or
+  "Separate checkout. No automatic push.", then a pull request's head → target in code font. Billed per use lists
+  whom each reachable login bills, each line with `Coins`.
 - **Leaving:** Esc, an action that goes to another page (Set up an agent, Add a workspace, Open workspace settings) or
   a launch in flight keeps the form as the current draft. Leaving by any other way (a tab, the sidebar, Back) keeps a
   form with a task, images, dictation or a launch in flight, and drops a blank one, remembering the agent, mode and
   model. A kept draft stays mounted, images and a launch in flight included; **Resume new session draft** (`FilePen`)
   then takes its own line under New session in the sidebar, or sits beside it in the top bar.
 - **Launched:** the new session, or the waiting launch, takes the page's place, so Back from it returns to where New
-  session was opened. A refused launch stays on the page with the server's words in a failed callout above the box,
+  session was opened. A refused launch stays on the page and opens the notes drawer at once, with the server's words in
+  a failed callout first among the notes, read out as an alert and scrolled into view,
   the setup script's output, the adopt command, Sign in again for a signed-out login, or the sessions that hold a
   sandbox with Free sandbox; the draft is kept.
 - **Waiting launch page:** a launch the server keeps until it has room opens its own page: a soft-filled block
@@ -495,7 +561,7 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   `secondary` See why where the server signs the agent in nowhere) and `⋯` (Set up again; Remove… in
   `--state-failed`). A signed-out login's real error sits under the row, indented to the name, in code and in full.
 - **Badges:** Ready, Installed and Login found are Done; Sign-in in progress is Working; No login found, Signed out,
-  Sign-in refused and Needs attention (a limit, Automatic off, a read error) are warning tags.
+  Sign-in refused and Needs attention (a plan limit, Automatic off, a read error) are warning tags.
 - **Under a row**, indented to the name: Claude Code's logins line ("Automatic / Tries work first", **N logins**),
   Codex's default and private logins, the default login's [meters](surfaces.md#loading), a limit line, and **Switch
   account**, **Add named login** and **Add private login** as ghost Small buttons; then its notices: a running
@@ -514,9 +580,11 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   open as a full page with **All agents**. The row whose logins are open takes `bg-selection`. A login row: its rank,
   the name, a Tried first badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one line;
   on the default login, that it cannot be renamed or removed; meters; Automatic, Use for shares and, on a subscription
-  login, Use usage credits as compact [switches](forms.md#switches); its sign-in action. Above the list one
+  login, Use usage credits as compact [switches](forms.md#switches), and there the Use only up to
+  [slider](controls.md#sliders); its sign-in action. Above the list one
   line of help with How logins work, the sharing line, and a How it works fold.
-- **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%.
+- **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%. A login has one for
+  every window its plan reports, each model's own included; the agent's row shows the 5 hour and 7 day ones alone.
 - **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes
   the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
   still preview each. Where Set up suggests Enhanced, its card comes first with a Recommended tag, one line above the
@@ -731,7 +799,8 @@ From sign-in to a first session.
 - **Sign in** with GitHub; the device code shows one character per slot, inline boxes that select and copy as one
   string, with **Copy code** and **Open sign-in page**. Your servers lists each server with its role and state, tagged Invited or Current; a trust check shows the server ID
   before **Trust and join**. Cannot reach the server names what failed, with **Retry connection**, other saved servers
-  and the raw error; Update required gives the server's words, **Update now** and the terminal command.
+  and the raw error; Update required gives the server's words, **Update now** and the terminal command,
+  or updates by itself.
 - **Wizard:** a step bar (Repository, Agent, First session) with a [result line](surfaces.md#steps) under each step,
   clickable once reached. Each step has its title in `text-page-title`, one lead line, the body, and a sticky footer:
   Go to board at the start of First session, then Back, then the step's main action, whose tooltip says why when it
@@ -740,6 +809,7 @@ From sign-in to a first session.
   sits in the toolbar.
 - **Server too old:** a Needs you [banner](surfaces.md#banners-and-callouts) under the top bar with the update command
   and **Continue anyway**, remembered per pair of versions.
+- **Updating with unsent work:** a banner in the same place, working and then info, with **Restart now**.
 - **Splash:** the [launch splash](motion.md#launch-splash) lands on the sign-in screen; a failed script shows Reload.
 
 ## The Assistant
@@ -848,5 +918,5 @@ Under 768px of window ([layout.md](layout.md#phone)). Each screen does one job, 
   needs: bars without words, then one mark, then none; Review).
 - **Needs you:** the same list, full width; the answer rows and buttons grow to 44px, keycaps hide, and the reply
   field stays above the keyboard.
-- **New session:** the same page: the box first, two columns of options scrolling below it;
+- **New session:** the same page: the box first, the stations stacked beside the route scrolling under it;
   the tab bar hides while the keyboard is up, so the box and Launch stay in sight.

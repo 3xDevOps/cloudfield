@@ -4,6 +4,7 @@ import { ApiError, readFileBase64 } from '@/lib/api'
 import { decodeBase64 } from '@/lib/base64'
 import { saveFile } from '@/lib/download'
 import { errorSentence } from '@/lib/format'
+import { holdWhile, useHoldRestart } from '@/lib/unsent'
 import type { FileOps } from '@/routes/files/ops'
 import { baseName, childPath, parentPath } from '@/routes/files/sources'
 import { type Item, zipItems, zipName } from '@/routes/files/zip'
@@ -108,6 +109,8 @@ export function useTransfers() {
   const abort = useRef<AbortController | null>(null)
   const busy = state.progress !== null || state.conflicts !== null
 
+  useHoldRestart(state.conflicts !== null)
+
   const begin = (progress: Progress) => {
     abort.current = new AbortController()
     setState((s) => ({ ...s, notice: null, progress }))
@@ -184,13 +187,13 @@ export function useTransfers() {
     busy,
     /** Takes the batch at once, before a dropped folder has been walked. */
     upload: (ops: FileOps, dir: string, batch: Batch) => {
-      if (!busy) void send(ops, dir, batch, 'new')
+      if (!busy) void holdWhile(send(ops, dir, batch, 'new'))
     },
     resolve: (choice: Resolution) => {
       const { conflicts } = state
       if (!conflicts) return
       if (choice === 'skip') setState((s) => ({ ...s, conflicts: null }))
-      else void send(conflicts.ops, conflicts.dir, conflicts.uploads, choice)
+      else void holdWhile(send(conflicts.ops, conflicts.dir, conflicts.uploads, choice))
     },
     download: (ops: FileOps, items: Item[]) => {
       if (!busy) void download(ops, items)

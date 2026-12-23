@@ -78,6 +78,16 @@ const (
 	// does when the account's usage limit is reached
 	// (acphost/testdata/claude_usage_limit.jsonl).
 	PromptUsageLimit = "hit the usage limit"
+	// PromptProviderRefusal ends the turn with an explanation and the stop
+	// reason refusal, as Claude's adapter does when the provider refuses.
+	PromptProviderRefusal = "provider refuses the turn"
+	// PromptProviderRefusalMessage replies CodexRefusal and ends the turn
+	// with end_turn, as codex-acp 2.13.0 does for a provider policy error.
+	// Only the codex fixture's agent name marks it as Codex's.
+	PromptProviderRefusalMessage = "provider refuses as a message"
+	// CodexRefusal is the provider's cyberPolicy message as codex-acp sends
+	// it, a row of acphost's policyRefusals.
+	CodexRefusal = "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\n"
 	// PromptLoseSession makes the agent fail the prompt as Claude's adapter
 	// does for a session it dropped when its Claude Code process died.
 	PromptLoseSession = "lose the session"
@@ -716,6 +726,12 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	case PromptUsageLimit:
 		return nil, &acp.RequestError{Code: -32603, Message: "Internal error: You've hit your weekly limit · resets Oct 14, 9am (UTC)",
 			Data: map[string]any{"errorKind": "rate_limit"}}
+	case PromptProviderRefusal:
+		a.text(ctx, "The model provider refused this request.")
+		return map[string]any{"stopReason": "refusal"}, nil
+	case PromptProviderRefusalMessage:
+		a.text(ctx, CodexRefusal)
+		return map[string]any{"stopReason": "end_turn"}, nil
 	case PromptLoseSession:
 		return nil, acp.NewInternalError(map[string]any{"details": "Session not found"})
 	case PromptAskForm:

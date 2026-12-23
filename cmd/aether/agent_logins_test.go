@@ -26,7 +26,7 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 	var out bytes.Buffer
 	err := printLogins(&out, []loginUsage{
 		{
-			AgentLogin: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", OrganizationID: "org-test1", OrganizationName: "Test Team", Automatic: true, Shared: true, UsageCredits: true, Position: 3},
+			AgentLogin: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", OrganizationID: "org-test1", OrganizationName: "Test Team", Automatic: true, Shared: true, UsageCredits: true, UsageLimit: 60, Position: 3},
 			Usage:      &protocol.UsageProvider{Provider: "claude", Status: "stale", Error: "usage endpoint answered 429; showing the last read", Windows: []protocol.UsageWindow{{Label: "5h", UsedPercent: 12}, {Label: "7d", UsedPercent: 40.4}}},
 			Sessions:   []string{"run-test1", "run-test2"},
 		},
@@ -43,10 +43,10 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE           AUTOMATIC  SHARES  CREDITS  BILLED   YOUR SESSIONS
-1  work     subscription  max   ada@work.example.test  Test Team     5h 12%, 7d 40%  on         on      on       -        2
-2  default  subscription  pro   ada@home.example.test  -             not read        on         off     off      -        0
-3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      off      per use  -
+	want := `#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE           AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED   YOUR SESSIONS
+1  work     subscription  max   ada@work.example.test  Test Team     5h 12%, 7d 40%  on         on      on       60%    -        2
+2  default  subscription  pro   ada@home.example.test  -             not read        on         off     off      -      -        0
+3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      off      -      per use  -
 usage of login work: usage endpoint answered 429; showing the last read
 usage of login default: account.usage: usage service not configured
 usage of login console: no usage for a Console login
@@ -863,9 +863,9 @@ func TestReadLoginsListsLoginsWhoseSessionsCouldNotBeRead(t *testing.T) {
 	if err := printLogins(&out, logins); err != nil {
 		t.Fatal(err)
 	}
-	want := `#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  BILLED  YOUR SESSIONS
-1  default  -     -     -      -             5h 12%  off        off     off      -       -
-2  work     -     -     -      -             5h 12%  off        off     off      -       -
+	want := `#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED  YOUR SESSIONS
+1  default  -     -     -      -             5h 12%  off        off     off      -      -       -
+2  work     -     -     -      -             5h 12%  off        off     off      -      -       -
 `
 	if out.String() != want {
 		t.Errorf("printLogins =\n%s\nwant\n%s", out.String(), want)
@@ -1004,6 +1004,48 @@ func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
 	}
 }
 
+func TestAgentLoginsLimit(t *testing.T) {
+	set := &fakeReply{result: struct{}{}}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodAgentLoginList:       {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-work000000", Name: "work", Kind: "subscription"}}}},
+		protocol.MethodAgentLoginUsageLimit: set,
+	})
+	limit := func(args ...string) (string, error) {
+		return captureStdout(t, func() error { return agentLogins(append([]string{"limit"}, args...)) })
+	}
+	for _, tc := range []struct{ value, sent, out string }{
+		{"60", `{"agent":"claude","login_id":"lgn-work000000","usage_limit":60}`,
+			"login work: once its 5 hour or 7 day usage reads 60% or more, Cloudfield passes it over when another login has usage left; a session already running there keeps going\n"},
+		{"100", `{"agent":"claude","login_id":"lgn-work000000","usage_limit":100}`,
+			"login work: no usage limit; sessions start on it until its plan limit\n"},
+	} {
+		out, err := limit("work", tc.value)
+		if err != nil || out != tc.out || string(set.params()) != tc.sent {
+			t.Errorf("limit work %s = %q, %v, sent %s; want %q, sent %s", tc.value, out, err, set.params(), tc.out, tc.sent)
+		}
+	}
+	usage := named("usage: cloudfield agent logins limit <login> <percent>, from 5 to 100 in steps of 5")
+	for _, args := range [][]string{nil, {"work"}, {"work", "most"}, {"work", "60%"}, {"work", "60", "now"}} {
+		if _, err := limit(args...); err == nil || err.Error() != usage {
+			t.Errorf("limit %q = %v; want %q", args, err, usage)
+		}
+	}
+	for _, tc := range []struct {
+		refusal *protocol.Error
+		want    string
+	}{
+		{&protocol.Error{Code: protocol.CodeInvalidParams, Message: "usage_limit is a percent from 5 to 100, in steps of 5"}, "usage_limit is a percent from 5 to 100, in steps of 5"},
+		{&protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + protocol.MethodAgentLoginUsageLimit}, "the server is older than this CLI"},
+	} {
+		set.mu.Lock()
+		set.err = tc.refusal
+		set.mu.Unlock()
+		if _, err := limit("work", "62"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("a refused limit = %v; want %q", err, tc.want)
+		}
+	}
+}
+
 func TestAgentLoginsCredits(t *testing.T) {
 	set := &fakeReply{result: struct{}{}}
 	fakeLinkedServer(t, map[string]*fakeReply{
@@ -1035,6 +1077,46 @@ func TestAgentLoginsCredits(t *testing.T) {
 	set.mu.Unlock()
 	if _, err := credits("work", "on"); err == nil || !strings.Contains(err.Error(), "the server is older than this CLI") {
 		t.Errorf("credits against an older server = %v; want it to say the server is older", err)
+	}
+}
+
+// Usage credits are spent only at the plan limit, which a lower usage limit
+// keeps a login from being chosen at, so each command says what the other
+// setting makes of its own.
+func TestTheUsageLimitAndCreditsCommandsSayHowTheyMeet(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		work  protocol.AgentLogin
+		args  []string
+		wants string
+	}{
+		{"credits on below 100", protocol.AgentLogin{Kind: "subscription", UsageLimit: 60}, []string{"credits", "work", "on"},
+			named("login work: usage credits are on, but have no effect until they are on for the account at claude.ai, Settings > Usage, and its usage limit is back at 100%: cloudfield agent logins limit work 100\n")},
+		{"credits off below 100", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 60}, []string{"credits", "work", "off"},
+			"login work: at its plan limit Cloudfield passes it over when another login has usage left\n"},
+		{"100 with credits on", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			"login work: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n"},
+		{"100 with credits on, billed per use", protocol.AgentLogin{Kind: "console", PerUse: true, UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			named("login work: its usage limit is cleared; its usage credits switch is still on and does nothing on a login billed per use: cloudfield agent logins credits work off\n")},
+		{"100 with credits on, no sign-in", protocol.AgentLogin{UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			named("login work: its usage limit is cleared; its usage credits switch is still on and does nothing without a Claude subscription sign-in: cloudfield agent logins credits work off\n")},
+		{"100 with credits off, billed per use", protocol.AgentLogin{Kind: "console", PerUse: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			"login work: its usage limit is cleared\n"},
+		{"below 100 with credits on", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 100}, []string{"limit", "work", "60"},
+			"login work: once its 5 hour or 7 day usage reads 60% or more, Cloudfield passes it over when another login has usage left, and does not keep choosing it to spend usage credits; a session already running there keeps going\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.work.ID, tc.work.Name = "lgn-work000000", "work"
+			fakeLinkedServer(t, map[string]*fakeReply{
+				protocol.MethodAgentLoginList:         {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default", UsageLimit: 100}, tc.work}}},
+				protocol.MethodAgentLoginUsageCredits: {result: struct{}{}},
+				protocol.MethodAgentLoginUsageLimit:   {result: struct{}{}},
+			})
+			out, err := captureStdout(t, func() error { return agentLogins(tc.args) })
+			if err != nil || out != tc.wants {
+				t.Errorf("agent logins %v = %q, %v; want %q", tc.args, out, err, tc.wants)
+			}
+		})
 	}
 }
 

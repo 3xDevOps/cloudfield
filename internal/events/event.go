@@ -314,8 +314,9 @@ func init() { registerPayload[RunEffortPayload](TypeRunEffort) }
 // a shell and not the agent. ConversationResumable says run.resume can
 // start a Standard session's agent on the conversation the run records.
 // Sandbox is the run's sandbox, as on the run's wire form. Reread marks an
-// event whose only news is a newer measure of the sandbox's disk; history
-// leaves it out unless asked for by type.
+// event whose only news is a newer measure of the sandbox's disk, or the
+// step a launch is at or its end, which run.status tells; history leaves it
+// out unless asked for by type.
 // Agent is set for a Standard session only, so the event reads the same
 // after the session changes mode: AgentStopped with a ConversationError,
 // and AgentRunning on the event that clears it because the agent runs again.

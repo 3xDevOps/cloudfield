@@ -112,6 +112,18 @@ func (f *Freezer) Down() {
 	f.mu.Unlock()
 }
 
+// Lift lets the group run and lifts the fence on a machine that freezes
+// its VMs team by team: its caller froze every team that has a VM, in the
+// team's own slice below the group, while the group was still frozen. No
+// primary thaws such a machine's group.
+func (f *Freezer) Lift(ctx context.Context) error { return f.lift(ctx, "teams-held") }
+
+// Feed feeds the watchdog on a machine that answers to no one primary.
+// Its caller feeds while what freezes each team is running, and stops when
+// it is not: the freeze service then freezes the group. A failed feed
+// freezes the group, as it does on a host.
+func (f *Freezer) Feed() error { return f.feed() }
+
 // FeedWhileFrozen feeds the watchdog while the group reads frozen or does
 // not exist and no engine operation runs, until ctx ends: with no VM
 // running there is nothing to stop, so a host whose link is down is not
