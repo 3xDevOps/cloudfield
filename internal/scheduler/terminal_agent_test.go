@@ -442,6 +442,9 @@ func TestResumeIsRefusedWhileAProgramHoldsTheTerminal(t *testing.T) {
 	e.sup.mu.Lock()
 	e.sup.job = "vim\n"
 	e.sup.mu.Unlock()
+	if !e.sched.TerminalProgram(t.Context(), run) {
+		t.Fatal("the editor should have the terminal until it returns to the shell")
+	}
 	const want = "vim runs in the agent's terminal, and starting the agent would end it; quit it there first"
 	if err := e.sched.Resume(t.Context(), run, e.member.ID); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Resume beside a person's editor = %v, want it refused with the program's name", err)
@@ -451,6 +454,12 @@ func TestResumeIsRefusedWhileAProgramHoldsTheTerminal(t *testing.T) {
 	}
 	if ran := e.sup.ran(); len(ran) != 0 || e.sched.Sleep(run).ConversationError == "" {
 		t.Fatalf("a refused start ran %q or cleared the record", ran)
+	}
+	e.sup.mu.Lock()
+	e.sup.job = ""
+	e.sup.mu.Unlock()
+	if e.sched.TerminalProgram(t.Context(), run) || e.sched.Sleep(run).ConversationError == "" {
+		t.Fatal("leaving the editor should show the stopped agent again")
 	}
 }
 

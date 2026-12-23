@@ -46,7 +46,7 @@ function leave() {
   else redirectRoute(useStore, { name: 'sessions', params: {} })
 }
 
-export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, badges, pullRequest }: {
+export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, harnessSwitch, extra, badges, pullRequest }: {
   run: RunRecord
   view: RunView
   views: RunView[]
@@ -60,6 +60,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   onDetails: (opener: HTMLElement | null) => void
   onWorkflow: (opener: HTMLElement | null) => void
   sideQuestions?: ExtraItem
+  harnessSwitch?: ExtraItem | null
   extra: ExtraItem[]
   /** The access badges, at the end of the tab row. */
   badges?: React.ReactNode
@@ -98,7 +99,8 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
     { id: 'search', label: 'Search…', Icon: Search, onSelect: () => useStore.getState().togglePalette(true) },
     ...(assistant ? [{ id: 'assistant', label: 'Assistant', Icon: Sparkles, onSelect: () => useStore.getState().setAssistantOpen(true) }] : []),
   ]
-  const state = run.switching ? `Switching to ${modeLabel[run.switching] ?? run.switching}…` : headerStateName(run, shown, parks)
+  const state = !run.switching ? headerStateName(run, shown, parks)
+    : run.switching === run.mode ? 'Switching agents…' : `Switching to ${modeLabel[run.switching] ?? run.switching}…`
   const account = useRunAccountLine(run)
   const payer = useRunPayer(run)
   const viewTabs = (
@@ -137,7 +139,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
         </div>
         {beside && !keyboard && <Button size="sm" variant="secondary" className={barButton} disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
         {primary && !keyboard && <Button size="sm" variant={asking && view === 'session' ? 'secondary' : 'primary'} className={barButton} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
-        <RunActions run={run} compact views={[...elsewhere, ...panels]} extra={extra} />
+        <RunActions run={run} compact leading={harnessSwitch} views={[...elsewhere, ...panels]} extra={extra} />
       </header>
       {account && !keyboard && <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words pr-3 pb-1 pl-9 text-ui-sm text-muted coarse:pl-13">{account}{payer && <PerUseBadge title={payer.title} />}</p>}
       {/* Folded, the tabs stay mounted out of sight: each view's panel is labelled by its tab. */}

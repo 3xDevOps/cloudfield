@@ -64,12 +64,13 @@ type Config struct {
 	Store            store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
-	RunLimits  domain.RunLimits
-	SessionVMs bool
-	Bus        events.Bus
-	Git        GitTransport
-	PTY        PTYAttacher
-	Runs       RunController
+	RunLimits      domain.RunLimits
+	SessionVMs     bool
+	ScopedSessions bool
+	Bus            events.Bus
+	Git            GitTransport
+	PTY            PTYAttacher
+	Runs           RunController
 	// Recovered closes once the scheduler recovered the sessions a restart
 	// left, so no waiting launch starts before that.
 	Recovered       <-chan struct{}

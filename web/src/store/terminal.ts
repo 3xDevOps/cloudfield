@@ -12,6 +12,8 @@ export interface TerminalState {
   connection: ConnectionState
   write: boolean
   steerDenied: boolean
+  /** A manual program, not the managed agent, holds the terminal. */
+  foregroundProgram?: boolean
   /** The server's last refusal, shown above the terminal. */
   message: string | null
   /** The attach was refused outright, so no reconnect is pending. */
@@ -22,6 +24,7 @@ export const initialTerminal: TerminalState = {
   connection: 'connecting',
   write: false,
   steerDenied: false,
+  foregroundProgram: false,
   message: null,
   refused: false,
 }

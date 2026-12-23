@@ -40,8 +40,10 @@ export interface MenuPoint {
   returnTo: HTMLElement | null
 }
 
-export function RunActions({ run, views = [], extra = [], compact = false, at, onAtClose, row = false, returnTo }: {
+export function RunActions({ run, leading, views = [], extra = [], compact = false, at, onAtClose, row = false, returnTo }: {
   run: RunRecord
+  /** A session action kept above even the phone's list of views. */
+  leading?: ExtraItem | null
   /** Places to go, listed above the commands under their own label. */
   views?: ExtraItem[]
   extra?: ExtraItem[]
@@ -151,6 +153,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       {row && <MenuLabel className="max-w-64 truncate text-ui-sm">{runLabel(run)}</MenuLabel>}
       {row && ending.map(item)}
       {row && ending.length > 0 && <MenuSeparator />}
+      {leading && <>{extraItem(leading)}<MenuSeparator /></>}
       {views.length > 0 && (
         <>
           {!row && <MenuLabel>Views</MenuLabel>}

@@ -62,6 +62,8 @@ What each agent can do (side questions require a developer nightly):
   [adapter](#enhanced-adapters), or missing.
 - **Mode switch** moves a running session between Standard and Enhanced
   ([Switching a running agent](enhanced-sessions.md#switching-a-running-agent)).
+  To change agents instead, use [Switch agent](enhanced-sessions.md#switch-to-a-different-agent)
+  in an Enhanced session.
 - **Background tasks**: an Enhanced session stays working while the agent's
   background subagents and commands run
   ([Background work](enhanced-sessions.md#background-work)).

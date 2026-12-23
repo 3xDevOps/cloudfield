@@ -1351,6 +1351,16 @@ func parkedOnStop(r *domain.Run) bool {
 }
 
 func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
+	if intent := sc.HarnessIntent; intent != nil {
+		if intent.Target != r.Harness {
+			sc.AgentKeeper = nil
+		} else {
+			sc.AgentSessionID, sc.OwnConversation = r.HarnessSessionID, r.HarnessSessionID
+			sc.AdapterHarness, sc.ConversationChosen = r.Harness, true
+			sc.SideBoundary = &standardSideBoundary{Since: intent.Since}
+			sc.HarnessIntent = nil
+		}
+	}
 	started := time.Now().UTC()
 	if r.StartedAt != nil {
 		started = *r.StartedAt
@@ -1576,6 +1586,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		bridgePath:         sc.BridgePath,
 		coordDir:           sc.CoordDir,
 		gitAuthorEmail:     sc.GitAuthorEmail,
+		adapterHarness:     sc.AdapterHarness,
+		harnessIntent:      sc.HarnessIntent,
 		agentSessionID:     sc.AgentSessionID,
 		sideBoundary:       sc.SideBoundary,
 		conversationErr:    sc.ConversationError,

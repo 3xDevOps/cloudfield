@@ -827,7 +827,7 @@ func TestTheBriefIsBoundedAndSaysWhatItCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	brief := e.sched.conversationBrief(t.Context(), row)
+	brief := e.sched.conversationBrief(t.Context(), row, time.Time{})
 	for _, want := range []string{
 		briefIndent + strings.Repeat("t", briefTextMax) + "\n[cut here: 7 more characters]\n",
 		"(the newest 10; earlier messages are left out):\n- \"Ada\" (",

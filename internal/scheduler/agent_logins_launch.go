@@ -651,6 +651,9 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 	var moving, held []domain.RunID
 	s.mu.Lock()
 	for id, entry := range s.runs {
+		if entry.switchTarget == agent && entry.account == account {
+			inUse[id] = entry.memberID
+		}
 		if entry.accountSwap != nil && entry.accountSwap.to() == account {
 			moving = append(moving, id)
 		}
