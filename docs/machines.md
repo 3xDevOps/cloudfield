@@ -127,7 +127,7 @@ cfd machine remove big-1
 
 Or press **Remove…** in **Settings > Machines**. The main server saves each
 session on the machine, then stops trusting the machine. Its sessions stop, and
-each offers [Start elsewhere](#start-a-session-elsewhere). If a session cannot
+each offers [Start again on the main server](#start-a-session-again-on-the-main-server). If a session cannot
 be saved, the removal stops and names it. You can then remove the machine
 anyway, which gives that work up.
 
@@ -146,15 +146,15 @@ does.
 The main server saves the work of each session on another machine every 10
 minutes. A session on an unreachable machine shows when it was last saved.
 
-### Start a session elsewhere
+### Start a session again on the main server
 
 If the machine will not come back, remove it. Open each of its sessions and
-press **Start elsewhere**. The session starts on another machine from its last
-save.
+press **Start again on the main server**. The session goes on there from its
+last save. For now it cannot go to another joined machine.
 
 | Comes back | Is lost |
 | --- | --- |
-| The checkout as last saved: commits, stashes, and changed and untracked files | File changes after that save |
+| Its files as last saved: commits, stashes, and changed and untracked files, which come back as a commit on the session's branch | File changes after that save |
 | The agent's conversation, which can be newer than the files | Files Git ignores, such as `.env`, `node_modules` and build output |
 | | Installed packages, `/tmp` and anything else outside the checkout |
 | | Running processes |

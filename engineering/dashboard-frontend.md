@@ -10893,7 +10893,7 @@ Categories:
     A session waiting for its place has no label. While the machine is
     unreachable, or was removed, `routes/run/machine-callout.tsx` replaces
     the sleep row with why, when the session was last saved, and for a
-    removed machine what is lost and **Start elsewhere**.
+    removed machine what is lost and **Start again on the main server**.
   [failure-handling.md](../docs/failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
 - **Live sessions per member**, a row in **Server › Admin**, for super admins

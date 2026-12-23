@@ -15,7 +15,7 @@ import type { RunRecord } from '@/store/runs'
 /** Whether the session's machine does not answer, which its other notices about a sandbox cannot know. */
 export const machineAway = (run: RunRecord) => run.machine?.state === 'unreachable' || run.machine?.state === 'lost'
 
-/** Why a session on a joined machine stands still: the machine is unreachable, or a person removed it, with Start elsewhere. */
+/** Why a session on a joined machine stands still: the machine is unreachable, or a person removed it, with Start again on the main server. */
 export function MachineCallout({ run, opensUp = false }: { run: RunRecord; opensUp?: boolean }) {
   const now = useClock()
   const placement = usePlacement(run)
@@ -60,26 +60,26 @@ export function MachineCallout({ run, opensUp = false }: { run: RunRecord; opens
     <CalloutRow
       mark={<CloudOff />}
       tone="failed"
-      title={error ? 'Start elsewhere failed' : `${placement.name} is gone`}
+      title={error ? 'Start failed' : `${placement.name} is gone`}
       inline={error ?? (saved ? <>Last saved at {at(saved)}</> : 'Nothing was saved')}
       opensUp={opensUp}
       actions={maySteer && (
-        <Button fold={noticeFold} size="sm" variant="secondary" busy={busy} hint="Starts this session on another machine from its last save" onClick={() => void start()}>
-          <Play aria-hidden />Start elsewhere
+        <Button fold={noticeFold} size="sm" variant="secondary" busy={busy} hint="Starts this session from its last save" onClick={() => void start()}>
+          <Play aria-hidden />Start again on the main server
         </Button>
       )}
     >
       {error && <p className="font-code break-words">{error}</p>}
       {saved ? (
         <>
-          <p>Last saved at {at(saved)}. Start elsewhere brings back the checkout as it was then, uncommitted changes included, and the conversation, which may be newer.</p>
+          <p>Last saved at {at(saved)}. The session comes back with its files as they were then, changes included as a commit on its branch, and its conversation, which may be newer.</p>
           <p className="mt-1">Lost: later file changes, files Git ignores such as .env and node_modules, installed packages, /tmp and running processes.</p>
         </>
       ) : (
-        <p>Nothing was saved from {placement.name}. Start elsewhere begins again from the last commit this server has{run.last_commit && <> (<span className="font-code">{run.last_commit.slice(0, 9)}</span>)</>}, with a new conversation.</p>
+        <p>Nothing was saved from {placement.name}. The session starts again from the last commit this server has{run.last_commit && <> (<span className="font-code">{run.last_commit.slice(0, 9)}</span>)</>}, with a new conversation.</p>
       )}
       {run.machine?.save_error && <p className="mt-1 font-code break-words">{run.machine.save_error}</p>}
-      {!maySteer && <p className="mt-1 text-muted">A member who may steer the session can start it elsewhere.</p>}
+      {!maySteer && <p className="mt-1 text-muted">A member who may steer the session can start it again.</p>}
     </CalloutRow>
   )
 }

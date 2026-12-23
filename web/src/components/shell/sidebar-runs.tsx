@@ -9,7 +9,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { Button, coarseTarget } from '@/components/ui/button'
 import { ArrowUpRight, ChevronRight, Columns2, Copy, MessageSquare, Network, Play } from '@/components/icons'
 import { OwnerHiddenLine } from '@/components/owner-filter'
-import { MachineLabel, placementText, usePlacement } from '@/components/machine-label'
+import { MachineLabel, usePlacement } from '@/components/machine-label'
 import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -465,7 +465,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       words.detail,
       run.warning,
       counts,
-      placement && `on ${placementText(placement)}`,
+      placement && `on ${placement.name}${placement.state === 'unreachable' || placement.state === 'lost' ? `, ${placement.state === 'lost' ? 'which is gone' : 'which is unreachable'}` : ''}`,
       unopened && 'Not opened yet',
       timeAgo(since, now),
       run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
@@ -489,7 +489,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       )}
     >
       {run.protected && <ProtectedMark />}
-      {mobile ? <MachineLabel run={run} className="max-w-20" /> : run.machine && <MachineLabel run={run} mark />}
+      {mobile ? <MachineLabel run={run} className="max-w-28" /> : run.machine && <MachineLabel run={run} mark />}
       {childCount !== undefined && (
         <span className="flex items-center gap-0.5" title={counts}>
           <Network aria-hidden className="size-3" />

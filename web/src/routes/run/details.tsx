@@ -271,6 +271,8 @@ export function Row({ label, children, below }: { label: React.ReactNode; childr
 
 /** The Sandbox row. `parks`: what the session's own member read of its parked checkouts, as in `headerStateName`. */
 export function container(run: RunRecord, parks?: RunParks): string {
+  if (run.machine?.state === 'unreachable') return 'Paused with its machine'
+  if (run.machine?.state === 'lost') return 'Gone with its machine'
   if (run.status === 'queued' || run.status === 'provisioning') return 'Starting'
   if (run.sandbox?.state === 'ending') return 'Closing'
   if (run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing'

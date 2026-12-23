@@ -693,7 +693,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
         <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
         <SessionNotices key={run.id}>
-          {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
+          {enhanced && !machineAway(run) && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
           {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
           <MachineCallout run={run} opensUp />
           {checkpoint === null && !machineAway(run) && <SleepCallout run={run} opensUp />}

@@ -353,7 +353,7 @@ func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, y
 	}
 	_, err = fmt.Fprintf(w, "removed %s\n", printable(h.Name))
 	if err == nil && h.Sessions > 0 {
-		_, err = fmt.Fprintln(w, "its sessions show Start elsewhere in the dashboard")
+		_, err = fmt.Fprintln(w, "open each of its sessions in the dashboard and press Start again on the main server to go on from its last save")
 	}
 	return err
 }
