@@ -20,9 +20,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 )
@@ -53,6 +55,7 @@ var (
 	_ vm.SessionStager = workerHosts{}
 	_ vm.BuildChecker  = workerHosts{}
 	_ vm.MovedHosts    = workerHosts{}
+	_ vm.SignInHosts   = workerHosts{}
 )
 
 // OnMoved keeps what the VM runtime gave to be told of a handover: the
@@ -60,6 +63,24 @@ var (
 // learned.
 func (h workerHosts) OnMoved(moved func(run string, host domain.HostID, generation int64)) {
 	h.s.moved.Store(&moved)
+}
+
+// OnSignIns keeps what the VM runtime gave to be told of sign-ins.
+func (h workerHosts) OnSignIns(reach func(name string, host domain.HostID, generation int64) runtime.ID, forget func(name string)) {
+	h.s.signInRoutes.Store(&signInRoutes{reach: reach, forget: forget})
+}
+
+// DialGuest opens a stream to port of the sandbox at names, or of the VM
+// of a sign-in, which has no record but its one create: at must name that
+// create's generation and the worker it is made on.
+func (h workerHosts) DialGuest(ctx context.Context, at vm.HostRun, port uint32) (net.Conn, error) {
+	if !vmkind.IsSignIn(at.Run) {
+		return h.Hosts.DialGuest(ctx, at, port)
+	}
+	if at.Generation != signInGeneration {
+		return nil, fmt.Errorf("server: sign-in %s has no VM of generation %d", at.Run, at.Generation)
+	}
+	return h.s.dial(ctx, string(at.Host), domain.RunID(at.Run), signInGeneration, port)
 }
 
 // SameBuild is nil only while the recorded artifact, the binary this

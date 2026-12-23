@@ -143,6 +143,7 @@ func (w *Worker) update(change func(*State)) error {
 	next.Routes, next.Retiring = maps.Clone(next.Routes), maps.Clone(next.Retiring)
 	next.VMs, next.Ended = slices.Clone(next.VMs), slices.Clone(next.Ended)
 	next.Leases, next.Limits, next.Generations = maps.Clone(next.Leases), maps.Clone(next.Limits), maps.Clone(next.Generations)
+	next.SpentSignIns = maps.Clone(next.SpentSignIns)
 	next.Inventory = next.Inventory.clone()
 	// Before change: a VM that change admits is one the journal watched.
 	if w.cfg.InventoryClock != nil && next.Inventory == nil {

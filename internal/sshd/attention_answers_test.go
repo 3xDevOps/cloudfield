@@ -130,6 +130,26 @@ func (r *deliveringRooms) Post(ctx context.Context, in collab.MessageInput) (col
 	return result, err
 }
 
+// A prompt delivered after its sender's client went away takes the
+// question's place too.
+func TestAPromptWhoseSenderLeftSupersedesTheQuestion(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	run, q := waitingRun(t, e)
+	ctx, leave := context.WithCancel(t.Context())
+	e.srv.cfg.Services.Rooms = &deliveringRooms{during: leave, handlerRoomService: &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptSent, Message: &store.RoomMessage{
+		ID: "rm-1", WorkspaceID: e.ws.ID, RunID: run.ID, Kind: store.RoomMessageSteerRequest, Body: "postgres"}}}}
+	raw, err := json.Marshal(protocol.RunInjectParams{RunID: string(run.ID), Message: "postgres", IdempotencyKey: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunInject, raw); perr != nil {
+		t.Fatalf("run.inject: %v", perr)
+	}
+	if got, err := e.db.QuestionByID(t.Context(), q.ID); err != nil || got.State != protocol.QuestionSuperseded {
+		t.Fatalf("question = %+v, %v; want superseded", got, err)
+	}
+}
+
 // A prompt that reaches a session waiting on its needs-input question
 // takes the question's place: a page that still shows it is refused, and
 // it no longer counts as open. One not sent, or with the questions setting

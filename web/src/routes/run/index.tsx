@@ -349,11 +349,12 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }
   // Read once: the landing waits in the store for what draws the message, and the address drops it, so neither Back nor
   // a reload lands again. Before the row is measured the tile cannot tell whether Details opens for this visit or for good.
+  // A message to the agent is in Chat, clear of the panels, whichever link opened it.
   useEffect(() => {
     const { message, kind } = params
     if (!focused || !message || underLaunch || (!mobile && !measured)) return
     const { message: _, kind: __, ...rest } = useStore.getState().route.params
-    redirectRoute(useStore, { name: 'run', params: rest })
+    redirectRoute(useStore, { name: 'run', params: kind === 'steer_request' ? { ...rest, focus: 'view' } : rest })
     useStore.getState().landOnMessage(run.id, { messageID: message, kind: kind as RoomMessageKind | undefined })
     if (kind !== 'steer_request') showDetails(notesSection)
   }, [focused, params.message, underLaunch, mobile, measured])

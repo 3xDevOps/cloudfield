@@ -79,7 +79,7 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, false, time.Now()); !errors.Is(err, errNotConnected) {
+	if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, false, false, time.Now()); !errors.Is(err, errNotConnected) {
 		t.Fatalf("status of a server that never connected = %v, want %v", err, errNotConnected)
 	}
 	for _, want := range []string{id, edgeproto.EdgeKeyFingerprint(pub), "valid for 30 min, until ", "5 attempts left",
@@ -152,7 +152,7 @@ func TestEdgeStatusReportsAStaleConnection(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, false, now); err != tt.err {
+			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, false, false, now); err != tt.err {
 				t.Fatalf("status = %v, want %v", err, tt.err)
 			}
 			for _, want := range append(tt.want, "measures    the server->edge control connection; it does not prove clients can reach the server") {
@@ -380,7 +380,7 @@ func TestApplyMoveAndThePendingRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := edgeStatus(&out, dir, to, serversetup.DefaultConfigPath, false, time.Now()); err != nil {
+	if err := edgeStatus(&out, dir, to, serversetup.DefaultConfigPath, false, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if want := "running     the running server is at " + from + "; restart to apply edge-url: sudo systemctl restart aether-server\n"; !strings.Contains(out.String(), want) {
@@ -489,7 +489,7 @@ func TestEdgeTrustRemovesTheKeyProofRecordOnlyAfterYes(t *testing.T) {
 			status := func(want string) {
 				t.Helper()
 				var out bytes.Buffer
-				_ = edgeStatus(&out, dir, edge.URL, serversetup.DefaultConfigPath, false, time.Now())
+				_ = edgeStatus(&out, dir, edge.URL, serversetup.DefaultConfigPath, false, false, time.Now())
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("status lacks %q:\n%s", want, out.String())
 				}
@@ -806,7 +806,7 @@ func TestEdgeStatusOfAProvisionedServerOffersNoClaimCode(t *testing.T) {
 				writeJSON(t, filepath.Join(edgeagent.StateDir(dir), "first_owner.json"), tt.use)
 			}
 			var out bytes.Buffer
-			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, true, now); !errors.Is(err, errNotConnected) {
+			if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, true, false, now); !errors.Is(err, errNotConnected) {
 				t.Fatalf("status = %v, want %v", err, errNotConnected)
 			}
 			if !strings.Contains(out.String(), tt.want) || strings.Contains(out.String(), "claim-code") {

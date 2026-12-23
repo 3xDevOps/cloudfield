@@ -358,7 +358,8 @@ The member colour attributes; but for a mention's wash and tint, it never fills.
   (`MentionText`). Hovering it shows their current name when that has changed. On a sticky note the wash lies on
   `--canvas`, since the colour falls under 4.5:1 on the note's own fill.
 - A person picked with `@` in a text box, drawn as the mention it becomes (`MentionTint`): the same colour and wash,
-  painted by a copy of the text laid over the box. The wash reaches 1px past the name as a shadow and the weight stays
+  painted over the box's own letters by a copy of the text. While the caret or a selection touches the name only the
+  wash stays, in `--text`, so both show. The wash reaches 1px past the name as a shadow and the weight stays
   400, since anything that takes room would move the copy off the box's text.
 - The MEMBER column of `cfd sessions` in a terminal with true colour.
 

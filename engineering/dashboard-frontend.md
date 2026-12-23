@@ -936,28 +936,28 @@ text with its chips from the stored ranges.
   or back from the archive takes its mentions along without that event, so
   those bump it too, and both read again when access changes.
 - **Seen.** Landing on the message and **Mark as read** mark it, and so does
-  reading it where it is. `MessageText` (`src/components/mentions/message-text.tsx`)
-  draws the text of a note, a question or a reply everywhere but in a list of
+  reading it where it is. `MessageText`
+  (`src/components/mentions/message-text.tsx`) draws the text of a note, a
+  question, a reply or a message to the agent everywhere but in a list of
   mentions. While it holds a mention the viewer has not seen, it marks it on
   their next pointer move, wheel, touch or key press during which the middle of
   the text is the topmost thing at its place on the page. So a note that is
   scrolled away, folded, in a view or panel behind another or under a dialog
   does not count, and neither does one that was only drawn. One the server
-  refused to mark is left to **Mark as read**.
-  `markMentionsSeen` is the one write. The mention leaves every
-  surface at once, and `run.room.mention_seen` tells the server. A read that
-  started before the mark and answers after it brings nothing back, since
-  nothing makes a mention unseen again. When the call fails the mention
-  returns with the server's error on its card; a sidebar row says it in a
-  toast.
+  refused to mark is left to **Mark as read**. `markMentionsSeen` is the one
+  write. The mention leaves every surface at once, and `run.room.mention_seen`
+  tells the server. A read that started before the mark and answers after it
+  brings nothing back, since nothing makes a mention unseen again. When the call
+  fails the mention returns with the server's error on its card; a sidebar row
+  says it in a toast.
 - **Opening one** (`openMention`) goes to the session with `message` and
   `kind` in the route and the [address](#url-state). The focused frame reads
   them once: it puts them in `messageLandings` (`landOnMessage`) for whatever
   draws the message to serve, replaces the address without them, and opens
-  Details unless the message is in the chat (`steer_request`). So Back and a
-  reload do not land again. A session the store does not hold keeps them in
-  its address until it has loaded.
-- **Landing on a note** (`useNoteLanding` in `src/routes/run/note-landing.ts`)
+  Details, or for a message in the chat (`steer_request`) closes the panels that
+  cover Chat. So Back and a reload do not land again. A session the store does
+  not hold keeps them in its address until it has loaded.
+- **Landing on a note** (`useMessageLanding` in `src/routes/run/note-landing.ts`)
   is served by the **Notes** of the tile the route opened, once its panel shows.
   The thread shows every loaded note, **Done** too when the note is there. A
   note it does not hold is looked for in a fresh read of the newest messages,
@@ -969,6 +969,24 @@ text with its chips from the stored ranges.
   **Notes** says "This note is no longer here." until **Dismiss** or the next
   landing. That marks nothing seen: a link can name another session's message,
   and the server lists no mention of a deleted one.
+- **Landing on a chat message** is served by the Chat of the tile the route
+  opened, once no view or panel hides it, through the same hook. The row needs
+  the message, which `run.room.list` pages, and its place in the agent's log,
+  which `run.acp.history` pages apart. Chat reads the message first, then the
+  log until it reaches back to it. Meanwhile it holds the list at its top, where
+  **Loading earlier…** shows. The row then centres in the room above the message
+  box, or starts at the top when it is taller, takes focus and its bubble wears
+  `--selection` as a note does; a clamp that hides the viewer's name in it opens
+  (`LandedRow`). Chat no longer follows the end. When the landing is near the
+  end of a running turn, the reply does not push the message away, and **Jump to
+  latest** shows once something is below it. The person's own next message pins
+  Chat to its end again, unless they scrolled away first. A message that is
+  nowhere, or that its author took back, leaves Chat at its end under "This
+  message is no longer here.", and marks nothing seen. Trace's **Show in Chat**
+  ends the same way, at a row the store always holds.
+- **The message box** of an Enhanced session offers people beside files
+  ([Chat view](#chat-view)). A message with a mention goes to the agent and the
+  teammate alike.
 
 ### Phone session
 
@@ -1533,7 +1551,8 @@ it, so there the words rise in at once.
 `&view=diff` reads as `changes`; `changes` also takes `&repo=<workspace id>|all` on a
 [multi-repo session](#multi-repo-sessions); on a desktop a view open as a
 [panel](#panels) also takes `&main=<view>`, the main view beside it) and `&message=<id>&kind=<kind>` for a message to
-[land on](#mentions), dropped once read; any other
+[land on](#mentions), dropped once read, which opens Chat for a message to
+the agent (`steer_request`) whatever the view; any other
 view is `?page=<name>`, plus `&id=<id>` for a workspace page, a
 Settings section or the selected template (`?page=templates&id=<name>`);
 the name is the route's, so Activity is `?page=timeline`. The board is the
@@ -5483,8 +5502,11 @@ being sent, the box holds text or files (a draft is never replaced), or you do
 not hold control of the session.
 
 An unsent prompt is a per-session draft held by `composer-state.ts`: the text, the
-attached files with their uploaded paths, and the idempotency key of the last
-attempt to send them, so sending the same prompt again delivers it once. The
+people picked in it, the attached files with their uploaded paths, and the
+idempotency key of the last attempt to send all of it, so sending the same
+prompt again delivers it once. `saveComposerDraft` moves the picked names with
+whatever writes the text, so dictation, a template and typing keep them;
+**Take back** and `ArrowUp` bring a message's back (`draftOf`). The
 Standard and Enhanced composers read the same draft, so it survives opening
 another session or page, an event-log restart that remounts the session, and a switch
 between Standard and Enhanced. A sent prompt empties the draft; deleting the
@@ -5575,15 +5597,25 @@ Picking a model closes the picker; picking an effort leaves it open. An agent th
 option gets the effort as a menu of its own. Selections use
 `run.acp.set_option`; `/` completes the agent's commands, led by the
 dashboard's own `/btw` ([Side questions](#side-questions)) and `/unwind`
-([Unwind](#unwind)), and `@` paths from
-the Files tree cache. It closes with one line of reason while switching, for a
-Background session, while connecting, or while the controller has a pending
-request (keeping **Interrupt**). An authorized non-controller can **Send**
-through the existing 45-second moderated path even while an agent request
-waits for an answer; model and mode menus stay disabled and the hint explains
-controller approval. A press or first edit in the composer asks for free
-control, never a takeover. A send during that request waits for this tab's
-grant, not just a controller event naming the same person. `useImplicitControl`
+([Unwind](#unwind)). `@` lists the people of `run.room.mentionable` first
+(`useMentionable`, as the note box does), at most three until a letter follows,
+then paths from the Files tree cache; only paths once the text holds "/" or
+".". Rows that arrive late never move the highlight (`useMentionMenu`). A name
+typed out counts as picked once the text after it is no longer a name's
+(`completeTyped`) or the message is sent (`completeAtEnd`), unless the root of
+the checkout has a file or folder of that name (`namesFile`), a member who
+cannot open the session shares it, or **Escape** closed the list for that "@".
+A `/btw` draft, a Standard session's box and the launch page offer no people.
+`run.inject` gets the text without the "@" and the ranges in `mentions`
+(`sentMessage`), so what the agent logs pairs with the message by its text. The
+composer closes with one line of reason while switching, for a Background
+session, while connecting, or while the controller has a pending request
+(keeping **Interrupt**). An authorized non-controller can **Send** through the
+existing 45-second moderated path even while an agent request waits for an
+answer; model and mode menus stay disabled and the hint explains controller
+approval. A press or first edit in the composer asks for free control, never a
+takeover. A send during that request waits for this tab's grant, not just a
+controller event naming the same person. `useImplicitControl`
 (`agent-terminal.ts`) lets the owner of a session nobody controls act in one step
 on any screen: Send, the Standard composer's Send and a request's options
 request the lease and run the action once it is held (given up after 10

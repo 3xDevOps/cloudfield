@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
@@ -8,7 +8,7 @@ import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
 import { useStore } from '@/store'
 import { item, resetItems, say, ScriptedSession, state } from '@/test/acp-stream'
-import { agentInfo, alice, run, serverInfo, workspace } from '@/test/fixtures'
+import { agentInfo, alice, bob, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -46,7 +46,7 @@ beforeEach(() => {
   useStore.setState({
     hydrated: true,
     info: serverInfo,
-    members: { [alice.id]: alice },
+    members: { [alice.id]: alice, [bob.id]: bob },
     workspaces: { [workspace.id]: workspace },
     capabilities: { gateway: 'remote', methods: ['*'], ws: ['events', 'attach'] },
   })
@@ -106,6 +106,33 @@ it('goes back to the message picked with /unwind, puts its text in the box and o
   await userEvent.click(within(log).getByRole('button', { name: 'Undo the unwind' }))
   await waitFor(() => expect(box().value).toBe(''))
   expect(api.runUnwind).toHaveBeenLastCalledWith('run_1', marker.seq, true, expect.anything())
+})
+
+it('brings back whom the message mentions, who are told again when it is sent, and keeps the focus on Show', async () => {
+  const [one, two] = [turn(1, 'read the module'), turn(2, 'ask Bob about it')]
+  const mentions = [{ member_id: bob.id, start: 4, length: 3 }]
+  const sent = roomMessage({ id: 'msg_2', kind: 'steer_request', body: 'ask Bob about it', mentions, idempotency_key: 'first', agent_delivery: 'delivered', created_at: two[1]!.time })
+  vi.mocked(api.runInject).mockReset().mockResolvedValue({ message: { ...sent, id: 'msg_3', created_at: '2026-10-06T11:00:00Z' }, receipt: 'sent' })
+  const session = open([...one, ...two])
+  const log = await screen.findByRole('log', { name: 'Chat' })
+  act(() => useStore.getState().upsertRoomMessage(sent))
+  await waitFor(() => expect(within(log).getByText('@Bob')).toBeDefined())
+  await userEvent.click((await within(log).findAllByRole('button', { name: 'Unwind to here' }))[1]!)
+  await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Unwind' }))
+  await waitFor(() => expect(box().value).toBe('ask @Bob about it'))
+  session.items(item('unwind', 2, { unwind: { from: two[0]!.seq, messages: 1 } }))
+
+  const show = await within(log).findByRole('button', { name: 'Show the unwound messages' })
+  await userEvent.click(show)
+  expect(await within(log).findByText('@Bob')).toBeDefined()
+  await waitFor(() => expect(useStore.getState().sessionReveal.run_1).toBeUndefined())
+  expect(document.activeElement).toBe(show)
+
+  await userEvent.type(box(), '{Enter}')
+  await waitFor(() => expect(api.runInject).toHaveBeenCalledOnce())
+  const [, text, key, opts] = vi.mocked(api.runInject).mock.calls[0]!
+  expect([text, opts?.mentions]).toEqual(['ask Bob about it', mentions])
+  expect(key).not.toBe('first')
 })
 
 it('interrupts a running turn first, names what it stops and keeps the dialog with the server\'s refusal', async () => {

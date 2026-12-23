@@ -71,14 +71,14 @@ export function useDrag(): () => AbortController {
  * Not the default: a re-render that resizes an element observed higher up ends the
  * observer loop with an error.
  */
-export function useElementSize<T extends HTMLElement>(beforePaint = false): [(node: T | null) => void, { width: number; height: number }] {
+export function useElementSize<T extends HTMLElement>(beforePaint = false, exact = false): [(node: T | null) => void, { width: number; height: number }] {
   const [node, setNode] = useState<T | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
     if (!node) return
     const measure = (rect: { width: number; height: number }) => {
-      const width = Math.floor(rect.width)
-      const height = Math.floor(rect.height)
+      const width = exact ? rect.width : Math.floor(rect.width)
+      const height = exact ? rect.height : Math.floor(rect.height)
       setSize((previous) => (previous.width === width && previous.height === height ? previous : { width, height }))
     }
     // The observer's first report lands after a paint; a layout chosen from the size must not flash.

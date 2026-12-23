@@ -26,6 +26,7 @@ export type SessionRow = (
       id: string
       at: string
       body: string
+      mentions?: RoomMention[]
       images?: MessageImageRef[]
       /** Container paths of attached files that are not images. */
       files?: string[]

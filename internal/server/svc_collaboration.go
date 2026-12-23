@@ -36,6 +36,8 @@ func init() {
 			Attachments:  attachmentValidator,
 			Ready:        d.Runs.RecoveryReady(),
 			Reattached:   d.Runs.Reattached,
+			Asleep:       d.Runs.MessageWakes,
+			Wake:         d.Runs.WakeRun,
 			Awaiting:     d.Runs.Awaiting,
 			TakeBackHeld: d.Runs.TakeBackHeld,
 			LetGo:        d.Runs.LetGoMessages,

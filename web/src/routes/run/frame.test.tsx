@@ -9,6 +9,7 @@ import { ShortcutsDialog } from '@/components/shortcuts'
 import type * as xtermHostModule from '@/components/xterm-host'
 import { openRunLink } from '@/routes/browser/open'
 import { openInFiles } from '@/routes/files/open'
+import { openMention } from '@/routes/needs-you/attention'
 import { lookupRoute } from '@/routes/registry'
 import { useRunRoom } from '@/routes/run/room'
 import '@/routes/run'
@@ -857,6 +858,24 @@ describe('run frame', () => {
     render(<View params={useStore.getState().route.params} />)
     await waitFor(() => expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true))
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Message the agent' }))
+  })
+
+  it.each([
+    ['a link', () => {
+      const route = routeFromQuery(new URLSearchParams('run=run_1&message=m1&kind=steer_request'))
+      useStore.getState().navigate(route.name, route.params)
+    }],
+    ['Needs you', () => openMention({ run_id: 'run_1', message_id: 'm1', kind: 'steer_request' })],
+  ])('closes the panels covering Chat for a chat message opened from %s', async (_, opens) => {
+    atViewport(900)
+    benchBeside(240)
+    useStore.setState({ messageLandings: {}, assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true }, 'changes')
+    expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(false)
+    act(opens)
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true))
+    expect(screen.getByRole('combobox', { name: 'Message the agent' }).closest('[inert]')).toBeNull()
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'session' })
   })
 
   it('lets the chat be used over a covering panel that is expanded', () => {

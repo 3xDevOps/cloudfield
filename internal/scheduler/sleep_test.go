@@ -955,6 +955,33 @@ func TestCancelDuringAnUndoneSleepCancelsTheTurn(t *testing.T) {
 	}
 }
 
+// A message wakes a session that sleeps, falls asleep or wakes, and none
+// that holds or refuses it: paused, ending, with no sandbox, or a Standard
+// one whose terminal runs a shell.
+func TestMessageWakesASleepingSessionOnly(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	s := &Scheduler{runs: map[domain.RunID]*supervised{
+		"asleep":  {paused: true, asleepSince: now},
+		"falling": {sleeping: true},
+		"waking":  {waking: make(chan struct{})},
+		"awake":   {},
+		"paused":  {paused: true},
+		"ending":  {asleepSince: now, end: &endIntent{}},
+		"gone":    {asleepSince: now, gone: true},
+		"shell":   {asleepSince: now, launchMode: domain.LaunchTUI, conversationErr: "the agent exited with code 0"},
+	}}
+	for run, entry := range s.runs {
+		entry.status = domain.RunRunning
+		if got, want := s.MessageWakes(run), run == "asleep" || run == "falling" || run == "waking"; got != want {
+			t.Errorf("MessageWakes(%s) = %t, want %t", run, got, want)
+		}
+	}
+	if s.MessageWakes("none") {
+		t.Error("MessageWakes of no session = true")
+	}
+}
+
 func TestACPCallsInsideControlAdmissionDoNotWaitForASleep(t *testing.T) {
 	t.Parallel()
 	e, _ := newSleepEnv(t)
@@ -964,6 +991,9 @@ func TestACPCallsInsideControlAdmissionDoNotWaitForASleep(t *testing.T) {
 	entry := e.sched.runs[run.ID]
 	entry.sleeping, entry.sleepDone = true, make(chan struct{})
 	e.sched.mu.Unlock()
+	if got := e.sched.Sleep(run.ID); !got.Changing || got.AsleepSince != nil {
+		t.Fatalf("Sleep while falling asleep = %+v, want it changing", got)
+	}
 	if err := e.sched.ACPCancel(t.Context(), run.ID); !errors.Is(err, errFallingAsleep) {
 		t.Fatalf("Cancel while falling asleep = %v, want errFallingAsleep", err)
 	}

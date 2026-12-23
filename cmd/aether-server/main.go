@@ -209,14 +209,15 @@ report what is installed, or delete it (docs/dictation.md)
 example:
   sudo cloudfield-server dictation install
 `,
-	"edge": `usage: cloudfield-server edge status [--config <file>]
+	"edge": `usage: cloudfield-server edge status [--show-server-public-key] [--config <file>]
        cloudfield-server edge claim-code [--admin <member-id>] [--config <file>]
        cloudfield-server edge trust [--config <file>]
        cloudfield-server edge move <address> [--config <file>]
        cloudfield-server edge leave [--config <file>]
 
 status prints the edge, access policy, server id and connection; it exits 0
-when connected, 3 when not connected yet, and 1 on an error
+when connected, 3 when not connected yet, and 1 on an error;
+--show-server-public-key adds the server's Ed25519 public key
 
 move sets edge-url to another address of the same edge, once that edge
 speaks edge protocol 6 or later and announces both addresses; links and
@@ -894,6 +895,10 @@ func applyConfigFile(fs *flag.FlagSet, path string, optional bool) (map[string]s
 	values, err := serversetup.Load(path)
 	if err != nil {
 		return nil, "", err
+	}
+	// Apply takes a key for every flag in fs; this one is command line only.
+	if _, ok := values[showServerPublicKeyFlag]; ok {
+		return nil, "", fmt.Errorf("serversetup: unknown option %q", showServerPublicKeyFlag)
 	}
 	retired, err := serversetup.Apply(fs, values)
 	if err != nil {
