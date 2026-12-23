@@ -498,7 +498,7 @@ var profiles = map[string]Profile{
 		Name:        "claude",
 		DisplayName: "Claude Code",
 		Capabilities: Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true,
-			EnhancedDefault: true, ModeSwitch: true, BackgroundTasks: true, Sleep: true, Pictures: true},
+			EnhancedDefault: true, ModeSwitch: true, BackgroundTasks: true, Unwind: true, Sleep: true, Pictures: true},
 		TUIArgs: []string{"claude", "--dangerously-skip-permissions", TaskPlaceholder},
 		// Claude Code refuses stream-json in print mode without --verbose.
 		HeadlessArgs:    []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", TaskPlaceholder},
@@ -578,7 +578,7 @@ var profiles = map[string]Profile{
 	"codex": {
 		Name:         "codex",
 		DisplayName:  "Codex",
-		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true, BackgroundACP: true, HiddenSubagents: true},
+		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true, BackgroundACP: true, HiddenSubagents: true, Unwind: true},
 		TUIArgs:      []string{"codex", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		HeadlessArgs: []string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		ACPArgs:      []string{codexACP.Binary},

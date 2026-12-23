@@ -12,6 +12,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
+func (s *Scheduler) warmWakeOnly(cid runtime.ID) bool {
+	vms, ok := s.cfg.Runtime.(runtime.ResidentRuntime)
+	return ok && vms.WarmWakeOnly(cid)
+}
+
 // haltLive halts an idle open session's VM in memory instead of saving it.
 // The agent's session and the diff watch stay attached: a halted guest
 // sends them nothing, and the wake only runs the guest again. The terminals
@@ -39,10 +44,16 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 	detachErr := errors.Join(detachErrs...)
 	err := vms.Halt(ctx, cid)
 	// Nothing would run the VM again for a turn the agent started meanwhile.
-	if err == nil && s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != "" {
-		err = errors.Join(errStayAwake, vms.Unhalt(context.WithoutCancel(ctx), cid))
+	busy := (err == nil || errors.Is(err, runtime.ErrHaltPending)) && s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != ""
+	if err == nil && busy {
+		err = vms.Unhalt(context.WithoutCancel(ctx), cid)
+		if !errors.Is(err, runtime.ErrHaltPending) {
+			err = errors.Join(errStayAwake, err)
+		}
 	}
-	if err != nil {
+	// An unanswered pause or an outstanding disk export must be
+	// settled before the guest can be used again.
+	if err != nil && !errors.Is(err, runtime.ErrHaltPending) {
 		s.mu.Lock()
 		entry.paused = false
 		if !errors.Is(err, errStayAwake) {
@@ -51,9 +62,12 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 		s.mu.Unlock()
 		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), entry), s.unmarkAsleep(entry))
 	}
+	// An unanswered call can have left the guest running. Count its
+	// awake slot until a fresh observation confirms the pause.
+	halted := err == nil || s.runHalted(ctx, entry.runID)
 	card := len(s.ACPPending(entry.runID)) > 0
 	s.mu.Lock()
-	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, true
+	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, halted
 	entry.asleepCard = card || len(entry.pendingInputs) > 0
 	var recordErr error
 	if entry.asleepCard {
@@ -61,9 +75,40 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 			recordErr = fmt.Errorf("record the request the session sleeps with: %w", recordErr)
 		}
 	}
+	since := entry.asleepSince
 	s.mu.Unlock()
 	s.endSleep(entry, true)
-	return errors.Join(detachErr, recordErr)
+	if busy {
+		s.goMove(func() { s.wakeRacingTurn(entry, since) })
+	}
+	return errors.Join(err, detachErr, recordErr)
+}
+
+// A turn that began during an unfinished pause has no incoming prompt
+// to wake it. Retry that sleep alone while the worker settles the call.
+func (s *Scheduler) wakeRacingTurn(entry *supervised, since time.Time) {
+	ctx := context.WithValue(s.superCtx, autoWake{}, true)
+	for attempt := 1; ctx.Err() == nil; attempt++ {
+		s.mu.Lock()
+		same := s.runs[entry.runID] == entry && entry.asleepSince.Equal(since) && entry.asleepHeld
+		s.mu.Unlock()
+		if !same {
+			return
+		}
+		err := s.wake(ctx, entry)
+		if err == nil {
+			return
+		}
+		slog.Warn("scheduler: wake a turn that began during sleep", "run", entry.runID, "error", err)
+		if !errors.Is(err, runtime.ErrHaltPending) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wakeRetryDelay(attempt)):
+		}
+	}
 }
 
 // runHalted reports whether run's VM is halted in memory, so its guest
@@ -122,7 +167,7 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 	s.mu.Unlock()
 	defer s.needGuest(cid)()
 	defer func() {
-		if err == nil {
+		if err == nil || errors.Is(err, runtime.ErrHaltPending) {
 			return
 		}
 		s.mu.Lock()
@@ -177,7 +222,7 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	s.mu.Unlock()
 	saver, saves := s.saver(cid)
 	vms, halts := s.cfg.Runtime.(runtime.HaltRuntime)
-	if !saves || !halts || s.vmFrozen(cid) {
+	if !saves || !halts || s.vmFrozen(cid) || s.warmWakeOnly(cid) {
 		return errStayAwake
 	}
 	if info, inspectErr := s.cfg.Runtime.Inspect(ctx, cid); errors.Is(inspectErr, runtime.ErrNotFound) || inspectErr == nil && info.Exited {

@@ -16,7 +16,7 @@ export function SuggestionRow({ id, active, onPick, children }: { id: string; ac
       }}
       className={cn(
         focusRingInset,
-        'flex h-8 min-w-0 cursor-pointer items-center gap-2.5 rounded-control px-2 text-ui text-muted coarse:h-11',
+        'flex h-8 min-w-0 cursor-pointer items-center gap-2.5 rounded-control px-2 text-ui text-muted coarse:h-auto coarse:min-h-11 coarse:py-1.5',
         active && 'bg-hover',
       )}
     >
