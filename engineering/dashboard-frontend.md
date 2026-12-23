@@ -10839,11 +10839,15 @@ Categories:
     read on the same schedule as `server.capacity`; each read also fills
     `store/machines.ts`, which every session's label reads. With no machine,
     and no failed read of them, a member's page is exactly the one above; so
-    is it when `host.list` answers `method not found`. With one, the first
-    section takes the server's own name (`server_name`, **Main server**) and
-    each machine follows as its own section, titled with its name and what
-    it takes (`Not turned on yet`, `On`, `Only when picked`, `Off`, or
-    `Off, N sessions left` while it drains):
+    is it when `host.list` answers `method not found`. With one, the
+    machines come first, then **More machines**, then the server under its own
+    name (`server_name`, **Main server**). Each machine is a fold. Its header
+    holds its name, what it takes (`Not turned on yet`, `On`, `On, disk full`
+    while `takes_none` is set, `Only when picked`, `Off`, or `Off, N sessions
+    left` while it drains), the count of its sessions, and one state: `Not
+    checked yet`, `Unreachable`, `Not connected`, `No new sessions` or
+    `Connected`. All but the last are problems: those machines come first and
+    start open, and a new problem opens its machine. A fold holds:
     - **Connection**: `Connected` with the round trip, `Unreachable` since
       when, or `Not connected` since the server started; the server's last
       refusal of the machine's key (`refusal`) verbatim; and, when
@@ -10853,8 +10857,8 @@ Categories:
       second on a machine nobody turned on, with `Not checked yet` for a
       super admin, and near the end otherwise.
     - **New sessions**, for a super admin: **On**, **Only when picked** and
-      **Off** (`host.set`). The first pick on a `joined` machine opens **Is
-      this the machine you joined?** with the fingerprint and, unless the
+      **Off** (`host.set`). The first pick on a `joined` machine opens **Is this
+      <name>?** with the fingerprint, **Remove machine…** for one that differs, and, unless the
       pick is Off, that the machine's administrator can read the logins of
       the sessions it runs. Later picks save at once.
     - **Sessions**: a link for each session the store holds on it, then how
@@ -10884,16 +10888,32 @@ Categories:
   - **More machines** (`add-machine.tsx`), for a super admin when the server
     answers `host.join_code`, also with no machine: **Add machine…** opens a
     dialog that asks for this server's address, makes a code and shows the
-    one command to run and the code. Closing it drops the code.
+    one command to run and the code. While a setting is missing
+    (`machines_off`), that comes first, with every command and the restart as
+    one block to copy. Closing it drops the code.
   - **Where a session is** (`components/machine-label.tsx`): on a server
     with a joined machine, a small label with the machine's name on Home's
     cards and rows, the phone's session list and session tables, and a
-    **Machine** row in a session's details and the sidebar's hover card. The
-    desktop sidebar's rows show only its icon, and only for a joined machine.
-    A session waiting for its place has no label. While the machine is
-    unreachable, or was removed, `routes/run/machine-callout.tsx` replaces
-    the sleep row with why, when the session was last saved, and for a
-    removed machine what is lost and **Start again on the main server**.
+    **Machine** row in a session's details and the sidebar's hover card.
+    A session waiting for its place has no label. An unreachable machine's
+    label is in the warning colour, a removed one's in the failed colour with
+    `gone`. The desktop sidebar shows the icon alone on every row, with the
+    name on hover and in the row's accessible name.
+    `routes/run/machine-callout.tsx` replaces the sleep row for both: why the
+    session stands still and when it was last saved, and for a removed machine
+    what is lost. Details then shows no memory, CPU or disk, and the tray no
+    meters.
+  - **Start again.** For a session whose machine was removed, Resume is
+    **Start again** (`run.start_elsewhere`) wherever Resume shows
+    (`lib/resume.ts`). On an Enhanced session's page the message box gives way
+    to a line that says so and holds the button. Its owner has it in Needs
+    you, first among its conditions (`machine-gone`, mirrored in
+    `internal/sshd/attention.go`), one row per session and with no push
+    notification. One on an unreachable machine stays under Working.
+  - **Staying current.** The server sends no event when a machine drops out
+    or is removed, so the shell reads `host.list` every 30 seconds while a
+    machine is joined and the page is on screen (`store/machines.ts`), and
+    each read brings its sessions' state up to date.
   [failure-handling.md](../docs/failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
 - **Live sessions per member**, a row in **Server › Admin**, for super admins

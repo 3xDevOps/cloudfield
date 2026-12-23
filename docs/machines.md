@@ -57,8 +57,9 @@ Over a tailnet it must be a [tagged node](networking.md#joined-machines-on-a-tai
    needs, joins the machine and starts `aether-host.service`. It ends with
    the machine's fingerprint, `SHA256:...`.
 
-3. In **Settings > Machines**, compare that fingerprint with the one shown
-   for the new machine. If they match, set **New sessions** to **On**. Or run:
+3. In **Settings > Machines**, open the new machine and set **New sessions**
+   to **On**. Compare the fingerprint it shows with that one, and confirm if
+   they match. If they differ, remove the machine there. Or run:
 
    ```sh
    cfd machine resume <machine>
@@ -156,9 +157,9 @@ minutes. A session on an unreachable machine shows when it was last saved.
 
 ### Start a session again on the main server
 
-If the machine will not come back, remove it. Open each of its sessions and
-press **Start again on the main server**. The session goes on there from its
-last save. For now it cannot go to another joined machine.
+If the machine will not come back, remove it. Its sessions are then in their
+owners' Needs you. Press **Start again** on one: it goes on on the main server
+from its last save. For now it cannot go to another joined machine.
 
 | Comes back | Is lost |
 | --- | --- |
