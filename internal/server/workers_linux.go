@@ -103,8 +103,8 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	name := placementv1.ControllerName(public)
 	w := &workers[C]{
 		discardsMade: cfg.Joined,
-		scope:   workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
-		placing: workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
+		scope:        workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
+		placing:      workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
 	}
 	dir := filepath.Join(dataDir, "workers")
 	admission := filepath.Join(dir, "admission")

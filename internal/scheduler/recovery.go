@@ -304,7 +304,7 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 			slog.Warn("scheduler: load sidecar run during recovery", "run", run, "error", err)
 			continue
 		}
-		if !r.Status.Terminal() || elsewhere(r) {
+		if !r.Status.Terminal() || s.leftElsewhere(r) {
 			continue
 		}
 		if err = s.adoptTerminalSidecar(ctx, run); err != nil {
@@ -382,7 +382,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) in
 			continue
 		}
 		for _, r := range runs {
-			if !r.Status.Terminal() || elsewhere(r) {
+			if !r.Status.Terminal() || s.leftElsewhere(r) {
 				continue
 			}
 			if _, err := os.Stat(s.sidecarPath(r.ID)); err == nil || !os.IsNotExist(err) {

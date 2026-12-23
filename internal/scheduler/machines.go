@@ -45,6 +45,13 @@ func (s *Scheduler) ownSandboxes() bool {
 	return s.cfg.WorkerSessions == nil || s.cfg.Machines != nil
 }
 
+// leftElsewhere reports whether an ended session's sandbox is not this
+// server's to remove. One on a joined machine is: its end goes on after a
+// restart until the machine confirms that the sandbox is gone.
+func (s *Scheduler) leftElsewhere(r *domain.Run) bool {
+	return elsewhere(r) && s.cfg.Machines == nil
+}
+
 // machineName is what people call machine.
 func (s *Scheduler) machineName(ctx context.Context, machine domain.HostID) string {
 	if h, err := s.cfg.Store.GetHost(ctx, machine); err == nil && h.Name != "" {
