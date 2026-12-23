@@ -598,7 +598,8 @@ requesting control. If they release control while your suggestion waits,
 click **Take control to decide** under your message, then **Approve** to
 skip the rest of the 45-second wait. Approved, or left undecided until the wait
 ends, a message joins the running turn as **Steer** does. One that starts with
-`/`, or that reaches a paused session, is **Queued** instead. From a shell,
+`/`, or that reaches a paused session, is **Queued** instead, and so is what
+its sender wrote after a queued `/` command. From a shell,
 `cfd interrupt <session-id>` stops the turn and
 `cfd session set <session-id>` changes the model or effort
 ([Launch an Enhanced session](#launch-an-enhanced-session)): they work while
@@ -745,7 +746,8 @@ delivered: agent connection closed` and the message is not resent.
 
 While the agent waits for an answer to its permission request or question, a
 steered message reads **Queued**. It joins the turn once the request is
-answered and the agent works on.
+answered and the agent works on. If the turn is interrupted instead, it starts
+the next one.
 
 Whoever controls the session can deliver a queued message, their own or a
 teammate's, into the running turn instead with **Deliver now** beside it in the

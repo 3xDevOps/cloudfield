@@ -283,8 +283,8 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
 	}
-	if len(s.conn.pendingRequests()) > 0 {
-		q.steer = true
+	if s.conn.requestOpen() || s.steeringWaiting || s.steerWaitingAtLocked() >= 0 {
+		q.steer = tag != ""
 		s.queue = append(s.queue, q)
 		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
@@ -292,30 +292,36 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 	return s.steerLocked(ctx, q, report(delivered, false), false)
 }
 
+// steerWaitingAtLocked is the index of the first prompt that waits for the
+// agent's requests to be answered, or -1.
+func (s *Session) steerWaitingAtLocked() int {
+	return slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.steer })
+}
+
 // steerWaitingLocked sends the prompts that waited for the agent's requests
 // to be answered into the turn, in queue order. The agent's own progress
 // calls it, because requestClosed runs before the agent has the answer.
 func (s *Session) steerWaitingLocked() {
-	if len(s.queue) == 0 || len(s.conn.pendingRequests()) > 0 {
+	if s.steeringWaiting || s.conn.requestOpen() || s.steerWaitingAtLocked() < 0 {
 		return
 	}
-	var waiting []queuedPrompt
-	for i := range s.queue {
-		if q := &s.queue[i]; q.steer && q.tag != "" {
-			q.steer = false
-			waiting = append(waiting, *q)
-		}
-	}
-	if len(waiting) == 0 {
-		return
-	}
+	s.steeringWaiting = true
 	go func() {
-		for _, q := range waiting {
+		for {
+			s.mu.Lock()
+			i := s.steerWaitingAtLocked()
+			if i < 0 || s.closingLocked() || s.conn.requestOpen() {
+				s.steeringWaiting = false
+				s.mu.Unlock()
+				return
+			}
+			q := s.queue[i]
+			s.mu.Unlock()
 			ctx, cancel := context.WithTimeout(s.ctx, steerWaitingTimeout)
 			_, err := s.SteerQueued(ctx, q.tag)
 			cancel()
 			switch {
-			case err == nil, errors.Is(err, ErrNotQueued), errors.Is(err, ErrRequestOpen),
+			case err == nil, errors.Is(err, ErrNotQueued), errors.Is(err, ErrRequestOpen), errors.Is(err, ErrNoSteering),
 				errors.Is(err, ErrNotTaken), errors.Is(err, ErrPromptUnsent):
 			case q.delivered != nil:
 				q.delivered(fmt.Errorf("%w: %w", ErrPromptUnaccepted, err))
@@ -344,15 +350,17 @@ func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) 
 		return Receipt{}, ErrNotQueued
 	}
 	if !s.conn.Info().Steering {
+		s.queue[i].steer = false
 		s.mu.Unlock()
 		return Receipt{}, ErrNoSteering
 	}
-	if len(s.conn.pendingRequests()) > 0 {
+	if s.conn.requestOpen() {
 		s.queue[i].steer = true
 		s.mu.Unlock()
 		return Receipt{}, ErrRequestOpen
 	}
 	q := s.queue[i]
+	q.steer = false
 	s.queue = slices.Delete(s.queue, i, i+1)
 	r, err := s.steerLocked(ctx, q, q.delivered, true)
 	switch {

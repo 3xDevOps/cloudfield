@@ -2,6 +2,7 @@ package collab
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -31,15 +32,33 @@ func (s *Service) ApproveNow(ctx context.Context, id string, by domain.MemberID,
 	claimAdmission := func(fn func() error) error {
 		return s.cfg.Control.AdmitMember(string(run.ID), by, session, generation, fn)
 	}
-	return s.deliverResult(ctx, msg, actor, run, true, by, claimAdmission, joinsTurn(msg))
+	steer, err := s.joinsTurn(ctx, msg)
+	if err != nil {
+		return Result{}, err
+	}
+	return s.deliverResult(ctx, msg, actor, run, true, by, claimAdmission, steer)
 }
 
 // joinsTurn reports whether msg, held for the member in control, goes into
 // the agent's running turn once it is approved or its wait ends. A slash
 // command waits for the turn to end: steered, /clear would drop the context
-// of the work under way, and some agents read a command as text.
-func joinsTurn(msg *store.RoomMessage) bool {
-	return !strings.HasPrefix(strings.TrimSpace(msg.Body), "/")
+// of the work under way, and some agents read a command as text. What its
+// sender wrote after a command that still waits stays behind it.
+func (s *Service) joinsTurn(ctx context.Context, msg *store.RoomMessage) (bool, error) {
+	if isCommand(msg) {
+		return false, nil
+	}
+	queued, err := s.cfg.Store.ListAgentQueuedRoomMessages(ctx, s.now())
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(queued, func(m *store.RoomMessage) bool {
+		return m.RunID == msg.RunID && m.ActorID == msg.ActorID && isCommand(m)
+	}), nil
+}
+
+func isCommand(msg *store.RoomMessage) bool {
+	return strings.HasPrefix(strings.TrimSpace(msg.Body), "/")
 }
 
 // DeliverNow sends a steer request queued behind the agent's running turn

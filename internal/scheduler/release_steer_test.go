@@ -129,3 +129,42 @@ func TestTheMemberInControlDeliversATeammatesQueuedMessageNow(t *testing.T) {
 	}
 	endTurnSendsNothing(t, e, run.ID, body)
 }
+
+// What a member wrote after a command that waits for the turn's end is not
+// sent ahead of it, whoever else's message joins the turn meanwhile.
+func TestAReleasedMessageDoesNotPassItsSendersCommand(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchACP(t, acpmock.PromptWait)
+	e.waitAgentWorking(t, run.ID)
+	now, ctl := time.Now().UTC(), control.New(control.Config{})
+	room, _ := roomSender(t, e, run, func(cfg *collab.Config) {
+		cfg.Control, cfg.Now = ctl, func() time.Time { return now }
+	})
+	if _, _, err := ctl.Acquire(string(run.ID), string(e.member.ID), "tab", false); err != nil {
+		t.Fatal(err)
+	}
+	bob, carol := addMember(t, e, "Bob", domain.RoleCollaborator), addMember(t, e, "Carol", domain.RoleCollaborator)
+	var ids []string
+	for _, m := range []struct {
+		by   domain.MemberID
+		body string
+	}{{bob.ID, "/clear"}, {bob.ID, "start on the billing page"}, {carol.ID, "use the new schema"}} {
+		posted, err := room.Post(t.Context(), collab.MessageInput{
+			WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: m.by, Kind: store.RoomMessageSteerRequest, Body: m.body, IdempotencyKey: m.body,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, posted.Message.ID)
+	}
+	now = now.Add(collab.SteeringDelay)
+	if n, err := room.DeliverDue(t.Context(), 0); n != 3 || err != nil {
+		t.Fatalf("DeliverDue = %d, %v; want all three", n, err)
+	}
+	for i, want := range []store.AgentDelivery{store.AgentQueued, store.AgentQueued, store.AgentDelivered} {
+		if m, err := e.db.GetRoomMessage(t.Context(), ids[i]); err != nil || m.AgentDelivery != want {
+			t.Fatalf("message %d = %+v, %v; want %s", i, m, err, want)
+		}
+	}
+}
