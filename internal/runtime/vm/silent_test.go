@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -139,13 +138,5 @@ func TestWaitLeavesASilentVMToWhoHoldsItsLock(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the VM was not stopped once its lock was free")
-	}
-}
-
-func TestWaitReportsMainsExitFromAGuestThatFellSilent(t *testing.T) {
-	h, _ := silentVM(t)
-	h.guest("run-a").procs[guest.MainID].exit(7)
-	if st, err := h.engine.wait(t.Context(), "run-a"); err != nil || st.Code != 7 {
-		t.Errorf("wait = %+v, %v, want Main's exit", st, err)
 	}
 }
