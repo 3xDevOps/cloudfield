@@ -435,7 +435,7 @@ describe('Machines with hosts', () => {
     await showHosts(hostsClient([host()]), bob)
     const joined = within(screen.getByRole('region', { name: 'build-box' }))
     expect(joined.getByText('A super admin compares it with the one the join command printed, then turns the machine on.')).toBeDefined()
-    expect(joined.queryByText('Not checked yet')).toBeNull()
+    expect(joined.getAllByText('Not checked yet')).toHaveLength(1)
   })
 
   test('shows link trouble, a missing report, an old release and why VMs cannot run, as they are', async () => {

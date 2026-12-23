@@ -206,6 +206,13 @@ const rows: {
     state: 'disconnected',
   },
   {
+    id: 'machine-gone',
+    run: record({ state: 'disconnected', machine: { id: 'host-1', name: 'old-box', state: 'lost' } }),
+    ctx: {},
+    reason: 'old-box is gone. Start again to go on from the last save.',
+    state: 'failed',
+  },
+  {
     id: 'disconnected',
     run: record({ status: 'needs-attention', state: 'disconnected', reason: 'enhanced session failed: acphost: initialize: EOF' }),
     ctx: {},
