@@ -33,6 +33,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 
 	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
@@ -630,8 +631,22 @@ func removedStatus(w io.Writer, dataDir string) error {
 	if len(held) > 0 {
 		_, _ = fmt.Fprintf(w, "it still holds %s, kept stopped. To delete what is left, with any work that was not saved: sudo %s host discard-sessions\n", countOf(len(held), "session"), selfupdate.ServerCommand())
 	}
+	copies, err := vmimage.SavedBases(filepath.Join(dataDir, "vm", "images"))
+	if err != nil {
+		return err
+	}
+	if copies > 0 {
+		_, _ = fmt.Fprintf(w, "it still holds %s, which hold no unsaved work; host serve deletes each once no session here uses it, and host discard-sessions deletes them with the sessions\n", countOfCopies(copies))
+	}
 	_, _ = fmt.Fprintf(w, "to join again, make a new code on the main server and run: sudo %s host join <address>\n", selfupdate.ServerCommand())
 	return nil
+}
+
+func countOfCopies(n int) string {
+	if n == 1 {
+		return "1 copy of a saved environment"
+	}
+	return fmt.Sprintf("%d copies of saved environments", n)
 }
 
 // refuseFleetWorker is nil on a machine that joined no fleet but the server

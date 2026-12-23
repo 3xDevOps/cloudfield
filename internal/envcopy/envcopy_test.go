@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -47,6 +48,8 @@ type site struct {
 	dir      string
 	wanted   []string
 	machines []string
+	// lock guards wanted where a test changes it beside a pass.
+	lock sync.Mutex
 	// caller is the machine every connection is from.
 	caller string
 	http   *httptest.Server
@@ -72,7 +75,7 @@ func (c countedImages) PackBase(ctx context.Context, ref, dst string) (vmimage.P
 func (s *site) reports(machine string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.held[machine] = map[string]bool{}
+	s.held[machine] = report{map[string]bool{}, time.Now()}
 }
 
 func newSite(t *testing.T) *site {
@@ -97,6 +100,8 @@ func (s *site) config() Config {
 	return Config{
 		Dir: filepath.Join(s.dir, "packed"), Images: countedImages{s},
 		Wanted: func(context.Context) ([]Wanted, error) {
+			s.lock.Lock()
+			defer s.lock.Unlock()
 			var wanted []Wanted
 			for _, ref := range s.wanted {
 				wanted = append(wanted, Wanted{ref, s.machines})
@@ -489,5 +494,285 @@ func TestAMachineHasOnlyWhatItMayHave(t *testing.T) {
 	}
 	if held, wanted := s.Copied("a"); held != 0 || wanted != 0 {
 		t.Errorf("Copied = %d of %d, want none of none", held, wanted)
+	}
+}
+
+// tags is what machine store names.
+func tags(t *testing.T, store *vmimage.Store) []string {
+	t.Helper()
+	got, err := store.Tags(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// A machine that never reports, as one of an older release, keeps no other
+// from its copy: what is kept for it alone makes room.
+func TestCopiesForASilentMachineMakeRoom(t *testing.T) {
+	s := newSite(t)
+	s.machines = []string{"a", "silent"}
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.pack(t)
+	store, _ := openStore(t, unchecked())
+	p := NewPuller(s.http.Client(), s.http.URL, store)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.pack(t)
+	if n := s.packedFiles(t); n != 1 {
+		t.Fatalf("%d copies wait for the silent machine, want 1", n)
+	}
+	s.save(t, "aether/member-two:1", 100<<10)
+	s.before = func(string) error {
+		if s.packedFiles(t) > 0 {
+			return &disk.Shortage{}
+		}
+		return nil
+	}
+	s.pack(t)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.holding(t, "aether/member-two:1", "a")
+	// A machine that stopped reporting is as silent.
+	s.mu.Lock()
+	s.held["a"] = report{map[string]bool{}, time.Now().Add(-2 * presentFor)}
+	s.mu.Unlock()
+	s.packs = nil
+	s.pack(t)
+	if len(s.packs) != 0 {
+		t.Errorf("packed %v for machines that do not report", s.packs)
+	}
+}
+
+// fullStore has no room for one environment.
+type fullStore struct {
+	*vmimage.Store
+	digest string
+}
+
+func (f fullStore) UnpackBase(ctx context.Context, packed vmimage.PackedBase, ref string, r io.Reader) error {
+	if packed.Digest == f.digest {
+		return &disk.Shortage{}
+	}
+	return f.Store.UnpackBase(ctx, packed, ref, r)
+}
+
+func TestOneThatDoesNotFitDoesNotHoldUpTheNext(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "aether/member-two:1", 100<<10)
+	s.pack(t)
+	store, _ := openStore(t, unchecked())
+	p := NewPuller(s.http.Client(), s.http.URL, fullStore{store, s.Digest("aether/member-one:1")})
+	if err := p.Pull(t.Context()); !errors.As(err, new(*disk.Shortage)) {
+		t.Errorf("Pull = %v, want the refusal of the first", err)
+	}
+	s.holding(t, "aether/member-one:1")
+	s.holding(t, "aether/member-two:1", "a")
+}
+
+// A server that is gone is not asked for the next one.
+func TestAPassEndsWithTheConnection(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "aether/member-two:1", 100<<10)
+	s.pack(t)
+	var asked atomic.Int32
+	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if strings.HasPrefix(r.URL.Path, ListPath+"/") && r.Method == http.MethodGet {
+			asked.Add(1)
+			return nil, errors.New("no route")
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	store, _ := openStore(t, unchecked())
+	p := NewPuller(client, s.http.URL, store)
+	p.retry = time.Millisecond
+	if err := p.Pull(t.Context()); err == nil || !strings.Contains(err.Error(), "no route") {
+		t.Errorf("Pull = %v, want why the server was not reached", err)
+	}
+	if n := asked.Load(); n != pullTries {
+		t.Errorf("asked %d times, want the first environment's %d alone", n, pullTries)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// What a machine may not have any more goes while another is downloaded,
+// and a download of one it may not have ends.
+func TestADeletionDoesNotWaitForADownload(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.pack(t)
+	store, _ := openStore(t, unchecked())
+	p := NewPuller(s.http.Client(), s.http.URL, store)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.save(t, "aether/member-two:1", 4<<20)
+	s.pack(t)
+	// About eight seconds, if nothing ends it.
+	s.send, p.every, p.retry = rate.NewLimiter(512<<10, sendChunk), 10*time.Millisecond, time.Millisecond
+	want := func(refs ...string) {
+		s.lock.Lock()
+		defer s.lock.Unlock()
+		s.wanted = refs
+	}
+	pulled := make(chan error, 1)
+	go func() { pulled <- p.Pull(t.Context()) }()
+	time.Sleep(200 * time.Millisecond)
+	want("aether/member-two:1")
+	for deadline := time.Now().Add(3 * time.Second); len(tags(t, store)) > 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the refused copy is still there after 3 seconds")
+		}
+	}
+	select {
+	case err := <-pulled:
+		t.Fatalf("the download ended before the deletion: %v", err)
+	default:
+	}
+	want()
+	select {
+	case err := <-pulled:
+		if err != nil {
+			t.Errorf("Pull = %v, want nothing wrong", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("a download goes on that the machine may not have")
+	}
+}
+
+// A packed copy that is not whole is packed again, and one the server
+// cannot send does not hold up the next.
+func TestABrokenPackedCopyIsPackedAgain(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "aether/member-two:1", 100<<10)
+	s.pack(t)
+	one := s.Digest("aether/member-one:1")
+	if err := os.Truncate(s.file(one), 100); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := openStore(t, unchecked())
+	p := NewPuller(s.http.Client(), s.http.URL, store)
+	p.retry = time.Millisecond
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.holding(t, "aether/member-one:1")
+	s.holding(t, "aether/member-two:1", "a")
+	// For a machine that holds nothing both are packed.
+	s.reports("a")
+	s.pack(t)
+	serve := s.http.Config.Handler
+	s.http.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, one) {
+			http.Error(w, "a read error", http.StatusInternalServerError)
+			return
+		}
+		serve.ServeHTTP(w, r)
+	})
+	other, _ := openStore(t, unchecked())
+	q := NewPuller(s.http.Client(), s.http.URL, other)
+	q.retry = time.Millisecond
+	if err := q.Pull(t.Context()); err == nil || !strings.Contains(err.Error(), "a read error") {
+		t.Errorf("Pull = %v, want what the server said", err)
+	}
+	if got := tags(t, other); len(got) != 1 {
+		t.Errorf("the machine holds %v, want the second alone", got)
+	}
+	s.http.Config.Handler = serve
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.holding(t, "aether/member-one:1", "a")
+}
+
+// On a machine its server removed every copy goes, but for the disk a VM
+// uses, which goes after the VM. A server that is not reached says nothing.
+func TestARemovedMachineKeepsNoCopy(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "aether/member-two:1", 100<<10)
+	s.pack(t)
+	store, dir := openStore(t, unchecked())
+	p := NewPuller(s.http.Client(), s.http.URL, store)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	base, err := store.LookupBase(Ref(s.Digest("aether/member-one:1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inUse := filepath.Join(dir, "vm.base")
+	if err = os.Link(base.Path, inUse); err != nil {
+		t.Fatal(err)
+	}
+	left := func(want int) {
+		t.Helper()
+		if n, countErr := vmimage.SavedBases(filepath.Join(dir, "images")); countErr != nil || n != want {
+			t.Errorf("%d disks are left (%v), want %d", n, countErr, want)
+		}
+	}
+	gone := errors.New("not a host of this server")
+	run := func(answer error) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		asked := make(chan struct{}, 1)
+		q := NewPuller(&http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, answer })}, s.http.URL, store)
+		q.Removed = func(pullErr error) bool {
+			asked <- struct{}{}
+			return errors.Is(pullErr, gone)
+		}
+		done := make(chan struct{})
+		go func() {
+			q.Run(ctx)
+			close(done)
+		}()
+		<-asked
+		cancel()
+		<-done
+	}
+	run(errors.New("no route"))
+	left(2)
+	run(gone)
+	left(1)
+	if err = os.Remove(inUse); err != nil {
+		t.Fatal(err)
+	}
+	run(gone)
+	left(0)
+}
+
+// A stop between storing a disk and naming it leaves one nothing names.
+func TestAStartDeletesADiskNothingNames(t *testing.T) {
+	store, dir := openStore(t, unchecked())
+	orphan := filepath.Join(dir, "images", "bases", "local-"+strings.Repeat("ab", 32))
+	if err := os.MkdirAll(orphan, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphan, "disk.raw"), []byte("disk"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	NewPuller(&http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		cancel()
+		return nil, errors.New("no route")
+	})}, "http://nowhere.example", store).Run(ctx)
+	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the disk nothing names: %v, want it gone", err)
+	}
+}
+
+func TestAServerWithNothingToCopyWritesNothing(t *testing.T) {
+	s := newSite(t)
+	s.pack(t)
+	if _, err := os.Stat(s.cfg.Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder of packed copies: %v, want none", err)
 	}
 }

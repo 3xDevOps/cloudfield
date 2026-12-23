@@ -155,3 +155,17 @@ func TestACancelledPackLeavesNothing(t *testing.T) {
 		t.Errorf("a cancelled pack left %v", left)
 	}
 }
+
+func TestAnUnpackedDiskThatGetsNoNameIsNotLeft(t *testing.T) {
+	_, packed, body := packedDisk(t, openStore(t, nil))
+	s := openStore(t, nil)
+	if err := os.Mkdir(s.tagsPath()+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnpackBase(t.Context(), packed, packedRef, bytes.NewReader(body)); err == nil {
+		t.Fatal("a disk that got no name was stored")
+	}
+	if n, err := SavedBases(s.dir); err != nil || n != 0 {
+		t.Errorf("%d disks are left (%v), want none", n, err)
+	}
+}

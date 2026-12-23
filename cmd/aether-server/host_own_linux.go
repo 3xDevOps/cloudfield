@@ -31,6 +31,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 	"github.com/3xDevOps/cloudfield/internal/wakepool"
 	"github.com/3xDevOps/cloudfield/internal/workerdisks"
 )
@@ -306,7 +307,21 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 	if err != nil {
 		return err
 	}
+	copies, err := vmimage.SavedBases(imagesDir(dir))
+	if err != nil {
+		return err
+	}
 	if len(held) == 0 {
+		if copies > 0 {
+			if err = stopHostService(ctx); err != nil {
+				return err
+			}
+			if err = discardEnvironments(dir); err != nil {
+				return fmt.Errorf("delete the copies of saved environments: %w", err)
+			}
+			_, _ = fmt.Fprintf(w, "this machine holds no session; deleted %s\n", countOfCopies(copies))
+			return nil
+		}
 		_, _ = fmt.Fprintln(w, "this machine holds no session")
 		return nil
 	}
@@ -335,6 +350,9 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 	}
 	if err = os.RemoveAll(filepath.Join(dir, "teams")); err != nil {
 		return fmt.Errorf("delete the sessions: %w", err)
+	}
+	if err = discardEnvironments(dir); err != nil {
+		return fmt.Errorf("the sessions are deleted, but not the copies of saved environments: %w", err)
 	}
 	_, _ = fmt.Fprintf(w, "deleted %s; this machine can join a server again\n", countOf(len(held), "session"))
 	return nil

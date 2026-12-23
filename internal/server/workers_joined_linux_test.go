@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net"
 	"net/http"
@@ -26,10 +27,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/envcopy"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
@@ -301,8 +304,24 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if _, err = images.SaveBase(ctx, vmimage.Disk{Path: root, Format: vmimage.FormatRaw}, vmimage.Base{}, image, nil); err != nil {
 		t.Fatal(err)
 	}
+	at := t.TempDir()
+	block, err := ssh.MarshalPrivateKey(key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joinedAs, _ := json.Marshal(hostlink.Link{Primary: s.ssh.Addr().String(), ServerID: edgeproto.ServerID(s.ssh.HostKey().PublicKey()), HostID: string(host.ID)})
+	for path, data := range map[string][]byte{hostlink.KeyPath(at): pem.EncodeToMemory(block), hostlink.LinkPath(at): joinedAs} {
+		if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	machine := &hostlink.Copies{DataDir: at}
+	defer func() { _ = machine.Close() }()
 	copies, err := fleetlink.Endpoint{
-		URL: "https://server.example:2222", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:]), Dialer: channelDialer{dial(hostproto.UserLink), hostproto.ChannelCopy},
+		URL: "https://server.example:2222", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:]), Dialer: machine,
 	}.Client()
 	if err != nil {
 		t.Fatal(err)
@@ -352,5 +371,20 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	}
 	if _, err = s.issuer.Pick(ctx, need); !errors.Is(err, localfleet.ErrPinned) {
 		t.Fatalf("Pick of a withdrawn machine = %v", err)
+	}
+
+	// The server's word that it removed the machine reaches the puller, and
+	// a server that is not reached gives none.
+	if err = db.RemoveHost(ctx, host.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_ = machine.Close()
+	if err = puller.Pull(ctx); !hostlink.IsRemoved(err) {
+		t.Errorf("Pull of a removed machine = %v, want the server's refusal of its key", err)
+	}
+	_ = machine.Close()
+	_ = s.ssh.Close()
+	if err = puller.Pull(ctx); err == nil || hostlink.IsRemoved(err) {
+		t.Errorf("Pull with no server = %v, want an error that is no removal", err)
 	}
 }

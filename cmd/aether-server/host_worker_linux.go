@@ -280,7 +280,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	images, err := vmimage.Open(filepath.Join(dir, "vm", "images"), server.DefaultVMKernel, nil, ledger)
+	images, err := vmimage.Open(imagesDir(dir), server.DefaultVMKernel, nil, ledger)
 	if err != nil {
 		return fmt.Errorf("host serve: open the VM image store: %w", err)
 	}
@@ -442,6 +442,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if parts.Own {
 		residents.DiscardUnstarted()
 		teams.BindStateDirs()
+		teams.BindEnvironments()
 	}
 	// What a stop of this service left admitted and not known to be up is
 	// settled from the VMs as they are, before any controller is served.
@@ -527,6 +528,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		running.Go(func() { sendInventory(background, dir, sender) })
 		if parts.Own {
 			running.Go(func() { engine.WatchExits(background) })
+			running.Go(func() { copyEnvironments(background, dir, joined, images) })
 		}
 		running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
 		defer func() {

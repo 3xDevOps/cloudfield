@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -55,6 +57,25 @@ func (p PackedBase) Check() error {
 func ValidDigest(d string) bool {
 	sum, err := hex.DecodeString(d)
 	return err == nil && len(sum) == sha256.Size && hex.EncodeToString(sum) == d
+}
+
+// SavedBases counts the saved environments' disks in the store at dir,
+// which another process may have open.
+func SavedBases(dir string) (int, error) {
+	entries, err := os.ReadDir(filepath.Join(dir, "bases"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("vmimage: %w", err)
+	}
+	n := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), dirName(localPrefix)) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // PackBase writes the base disk tagged ref to dst, compressed. It books the
@@ -168,8 +189,11 @@ func (s *Store) UnpackBase(ctx context.Context, packed PackedBase, ref string, r
 	if err = atLowestPriority(func() error { return unpackDisk(ctx, packed, r, filepath.Join(work, "disk.raw")) }); err != nil {
 		return fail(err)
 	}
-	_, err = s.commit(work, record{ID: id, Config: packed.Config}, ref)
-	return err
+	if _, err = s.commit(work, record{ID: id, Config: packed.Config}, ref); err != nil {
+		// It may be stored with no name.
+		return errors.Join(err, s.Sweep())
+	}
+	return nil
 }
 
 func unpackDisk(ctx context.Context, packed PackedBase, r io.Reader, path string) error {

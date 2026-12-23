@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,7 +80,23 @@ type Server struct {
 	// last reported, and has no
 	// entry for one that did not since this server started.
 	entries map[string]vmimage.PackedBase
-	held    map[string]map[string]bool
+	held    map[string]report
+}
+
+// report is what a machine said it holds, and when.
+type report struct {
+	digests map[string]bool
+	at      time.Time
+}
+
+// presentFor is how long a machine that reports nothing more counts as one
+// that will take a copy.
+const presentFor = 5 * time.Minute
+
+// lacksLocked reports whether machine m, which reports, lacks digest.
+func (s *Server) lacksLocked(m, digest string) bool {
+	r, reported := s.held[m]
+	return reported && time.Since(r.at) < presentFor && !r.digests[digest]
 }
 
 type want struct {
@@ -89,10 +106,7 @@ type want struct {
 
 // NewServer reads what cfg.Dir holds of an earlier run.
 func NewServer(cfg Config) (*Server, error) {
-	s := &Server{cfg: cfg, send: rate.NewLimiter(sendRate, sendChunk), recheck: sendRecheck, entries: map[string]vmimage.PackedBase{}, held: map[string]map[string]bool{}}
-	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
-		return nil, fmt.Errorf("envcopy: %w", err)
-	}
+	s := &Server{cfg: cfg, send: rate.NewLimiter(sendRate, sendChunk), recheck: sendRecheck, entries: map[string]vmimage.PackedBase{}, held: map[string]report{}}
 	data, err := os.ReadFile(filepath.Join(cfg.Dir, indexFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -179,7 +193,7 @@ func (s *Server) Pack(ctx context.Context) error {
 			delete(s.entries, id)
 		}
 	}
-	err = errors.Join(s.storeLocked(), s.dropFilesLocked())
+	err = errors.Join(s.storeLocked(), s.dropFilesLocked(false))
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -196,7 +210,17 @@ func (s *Server) Pack(ctx context.Context) error {
 			return failed
 		}
 		tried[wants[next].id] = true
-		if err = s.packOne(ctx, wants[next]); ctx.Err() != nil {
+		if err = s.packOne(ctx, wants[next]); errors.As(err, new(*disk.Shortage)) {
+			// The copies kept for a machine that does not report make room
+			// for one that waits. They are packed again when it does.
+			s.mu.Lock()
+			dropErr := s.dropFilesLocked(true)
+			s.mu.Unlock()
+			if dropErr == nil {
+				err = s.packOne(ctx, wants[next])
+			}
+		}
+		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
@@ -211,17 +235,22 @@ func (s *Server) lacking(w want) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, known := s.entries[w.id]
-	if !slices.ContainsFunc(w.Machines, func(m string) bool { return s.held[m] != nil && !s.held[m][e.Digest] }) {
+	if !slices.ContainsFunc(w.Machines, func(m string) bool { return s.lacksLocked(m, e.Digest) }) {
 		return false
 	}
-	if !known {
-		return true
-	}
-	_, err := os.Stat(s.file(e.Digest))
-	return err != nil
+	return !known || !s.whole(e)
+}
+
+// whole reports whether the packed copy of e is there at its size.
+func (s *Server) whole(e vmimage.PackedBase) bool {
+	info, err := os.Stat(s.file(e.Digest))
+	return err == nil && info.Size() == e.PackedSize
 }
 
 func (s *Server) packOne(ctx context.Context, w want) error {
+	if err := os.MkdirAll(s.cfg.Dir, 0o700); err != nil {
+		return fmt.Errorf("envcopy: %w", err)
+	}
 	tmp := filepath.Join(s.cfg.Dir, "new")
 	p, err := s.cfg.Images.PackBase(ctx, w.Ref, tmp)
 	if err != nil {
@@ -237,15 +266,22 @@ func (s *Server) packOne(ctx context.Context, w want) error {
 }
 
 // dropFilesLocked deletes every packed copy that no machine lacks or may
+// lack, and with pressed also those only machines that do not report may
 // lack. A download under way keeps its open file.
-func (s *Server) dropFilesLocked() error {
+func (s *Server) dropFilesLocked(pressed bool) error {
 	files, err := os.ReadDir(s.cfg.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("envcopy: %w", err)
 	}
 	keep := map[string]bool{indexFile: true}
 	for _, w := range s.wants {
-		if slices.ContainsFunc(w.Machines, func(m string) bool { return !s.held[m][s.entries[w.id].Digest] }) {
+		digest := s.entries[w.id].Digest
+		if slices.ContainsFunc(w.Machines, func(m string) bool {
+			return s.lacksLocked(m, digest) || !pressed && !s.held[m].digests[digest]
+		}) {
 			keep[s.entries[w.id].Digest+packedExt] = true
 		}
 	}
@@ -263,6 +299,9 @@ func (s *Server) storeLocked() error {
 		return fmt.Errorf("envcopy: %w", err)
 	}
 	path := filepath.Join(s.cfg.Dir, indexFile)
+	if _, statErr := os.Stat(s.cfg.Dir); errors.Is(statErr, fs.ErrNotExist) && len(s.entries) == 0 {
+		return nil
+	}
 	if err = os.WriteFile(path+".tmp", data, 0o600); err == nil {
 		err = os.Rename(path+".tmp", path)
 	}
@@ -294,7 +333,7 @@ func (s *Server) Holding(ref string, machines []string) []string {
 	defer s.mu.Unlock()
 	var holding []string
 	for _, m := range machines {
-		if digest != "" && s.held[m][digest] {
+		if digest != "" && s.held[m].digests[digest] {
 			holding = append(holding, m)
 		}
 	}
@@ -311,7 +350,7 @@ func (s *Server) Copied(machine string) (held, wanted int) {
 			continue
 		}
 		wanted++
-		if s.held[machine][s.entries[w.id].Digest] {
+		if s.held[machine].digests[s.entries[w.id].Digest] {
 			held++
 		}
 	}
@@ -336,7 +375,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+ListPath, s.list)
 	mux.HandleFunc("GET "+ListPath+"/{digest}", s.download)
-	mux.HandleFunc("POST "+HeldPath, s.report)
+	mux.HandleFunc("POST "+HeldPath, s.reported)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.cfg.Caller(r.Context()); !ok {
 			http.Error(w, "this connection is no joined machine's", http.StatusForbidden)
@@ -368,7 +407,7 @@ func (s *Server) allowed(ctx context.Context, machine, digest string) (bool, err
 	return slices.ContainsFunc(s.listed(wants, machine), func(e vmimage.PackedBase) bool { return e.Digest == digest }), nil
 }
 
-func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+func (s *Server) reported(w http.ResponseWriter, r *http.Request) {
 	var held Held
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHeld)).Decode(&held); err != nil {
 		http.Error(w, "read what the machine holds: "+err.Error(), http.StatusBadRequest)
@@ -383,7 +422,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 			holds[e.Digest] = true
 		}
 	}
-	s.held[machine] = holds
+	s.held[machine] = report{holds, time.Now()}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -415,6 +454,14 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = f.Close() }()
+	s.mu.Lock()
+	whole := slices.ContainsFunc(slices.Collect(maps.Values(s.entries)), func(e vmimage.PackedBase) bool { return e.Digest == digest && s.whole(e) })
+	s.mu.Unlock()
+	if !whole {
+		// The next pass packs it again.
+		http.Error(w, "this saved environment is not packed now", http.StatusNotFound)
+		return
+	}
 	// The connection's own limits are for short requests; the read limit
 	// would end r's context while the answer is written.
 	control := http.NewResponseController(w)

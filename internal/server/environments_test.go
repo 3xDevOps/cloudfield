@@ -58,7 +58,7 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 		return h.ID
 	}
 	on, named := host("on", domain.HostOn), host("named", domain.HostNamed)
-	host("off", domain.HostOff)
+	off := host("off", domain.HostOff)
 	host("joined", domain.HostJoined)
 	used := image
 	want := func(machines ...domain.HostID) {
@@ -79,6 +79,20 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	}
 	want(on, named)
 	if err = db.SetHostMember(ctx, on, member.ID, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want(named)
+	// The VM of a session on a machine that is off may be made there again.
+	ws := &domain.Workspace{Name: "proj"}
+	if err = db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "t", Harness: "claude", Branch: "b", Mode: domain.LaunchTUI, Status: domain.RunQueued, ChosenMachine: off}
+	if err = db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	want(named, off)
+	if err = db.SetHostMember(ctx, off, member.ID, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	want(named)
