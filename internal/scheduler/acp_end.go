@@ -244,7 +244,7 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		// An agent started on a host short of memory takes back what its
 		// kill freed, and the next kill may land on another session.
 		available, floor, err := d.s.hostMemory()
-		if err != nil || available >= floor {
+		if err != nil || available >= floor || d.s.cfg.ControllerOnly {
 			d.restartAfterExit(entry, target, exit, failure)
 			return
 		}

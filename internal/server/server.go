@@ -68,6 +68,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/stoplog"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
 	"github.com/3xDevOps/cloudfield/internal/wake"
 	"github.com/3xDevOps/cloudfield/internal/watch"
 )
@@ -311,6 +312,12 @@ type Config struct {
 	// on them. Nil, which nothing but a test changes yet, leaves every
 	// session on this server and takes no worker's connection.
 	Workers *WorkerSessions
+	// ControllerOnly has every session run on Workers and nothing on this
+	// machine: the server uses no Docker daemon, KVM or guest kernel, and
+	// refuses what would need one. checkController names what it needs set.
+	// VMKernel, BrowserImage and ContainerRuntime are not read. False, the
+	// default, changes nothing.
+	ControllerOnly bool
 
 	// Log keeps the newest records of this process's log for
 	// server.log.tail; nil answers that no log is kept.
@@ -442,6 +449,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("server: load signed limits: %w", err)
 	}
+	if cfg.ControllerOnly {
+		if err = checkController(cfg); err != nil {
+			return nil, err
+		}
+	}
 	// Only the server's user reaches the directory the Assistant's sockets
 	// are under, whatever the data directory's own mode.
 	assistantDir := filepath.Join(cfg.DataDir, "assistant")
@@ -499,7 +511,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 
-	ledger, err := DataLedger(cfg.DataDir, cfg.MinFreeDiskBytes, cfg.SessionRuntime)
+	saves := cfg.SessionRuntime
+	if cfg.ControllerOnly {
+		// It keeps no room to save the memory of a VM: it runs none.
+		saves = SessionRuntimeDocker
+	}
+	ledger, err := DataLedger(cfg.DataDir, cfg.MinFreeDiskBytes, saves)
 	if err != nil {
 		return nil, err
 	}
@@ -531,10 +548,12 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	var ompBrokers *ompbroker.Manager
 	var captureBootLimit time.Duration
 	if s.rt == nil {
-		if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
-			return nil, err
+		if !cfg.ControllerOnly {
+			if s.docker, err = runtime.NewDocker(runtime.WithContainerRuntime(cfg.ContainerRuntime), runtime.WithImageAliases(aliases)); err != nil {
+				return nil, err
+			}
+			s.rt = s.docker
 		}
-		s.rt = s.docker
 		switch cfg.SessionRuntime {
 		case "", SessionRuntimeDocker:
 		case SessionRuntimeVM:
@@ -552,9 +571,15 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			if s.workers != nil {
 				onWorkers = s.workers.hosts()
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers, onWorkers)
-			if vmErr != nil {
-				return nil, vmErr
+			var vms *vm.Runtime
+			var images *vmimage.Store
+			if cfg.ControllerOnly {
+				vms, images, err = newControllerRuntime(ctx, cfg.DataDir, ledger, aliases, onWorkers)
+			} else {
+				vms, images, err = newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers, onWorkers)
+			}
+			if err != nil {
+				return nil, err
 			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
 			captureBootLimit = vm.BootTimeout
@@ -744,6 +769,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		WaitConditions: waitConditions,
 		Egress:         egressProxy,
 		WorkerSessions: s.workers,
+		ControllerOnly: cfg.ControllerOnly,
 		EventSeq:       s.log.LastSeq,
 		Git:            lazyGit{s.git},
 		PTY:            s.pty,
@@ -798,7 +824,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		AssistantSandbox:     cfg.AssistantSandbox,
 		AssistantEgress:      assistantEgress,
 
-		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled,
+		// An update runs in a sandbox of this machine.
+		HarnessUpdateDisabled: cfg.HarnessUpdateDisabled || cfg.ControllerOnly,
 		CaptureBootLimit:      captureBootLimit,
 	}); err != nil {
 		return nil, err

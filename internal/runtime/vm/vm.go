@@ -94,6 +94,8 @@ type Config struct {
 	// Teams, when set, keeps each team's VMs on a host apart. Only NewHost
 	// takes one.
 	Teams *TeamLayout
+	// controller, which NewController sets, refuses every VM here.
+	controller bool
 }
 
 // New returns a Runtime that keeps its VMs under DataDir/vm, and starts

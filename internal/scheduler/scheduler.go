@@ -164,6 +164,10 @@ type Config struct {
 	// WorkerSessions has workers make the sandboxes of the sessions it
 	// takes; nil has this server make every sandbox.
 	WorkerSessions WorkerSessions
+	// ControllerOnly is a server that runs every sandbox on workers: its
+	// own memory admits no start, and its memory guard saves and freezes
+	// no session.
+	ControllerOnly bool
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
 	// CarryStarts asks the owner of a session held to a carried start that
