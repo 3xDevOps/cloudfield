@@ -124,12 +124,12 @@ func (h Hosts) WakeSession(ctx context.Context, at vm.HostRun, saved int64) erro
 		return fmt.Errorf("%w: session %s has no pause at generation %d", ErrState, run, at.Generation)
 	}
 	if last.Op == "pause" && (last.Seq != saved || state != store.HostOpDone) {
-		p, err := l.placed(ctx, run)
-		if err != nil {
-			return err
+		p, pointErr := l.placed(ctx, run)
+		if pointErr != nil {
+			return pointErr
 		}
-		if _, err = l.takePoint(ctx, run, p, l.points.Paused); err != nil {
-			return err
+		if _, pointErr = l.takePoint(ctx, run, p, l.points.Paused); pointErr != nil {
+			return pointErr
 		}
 	}
 	_, err = l.call(ctx, run, "resume")

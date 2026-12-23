@@ -110,8 +110,8 @@ func TestAWorkerSessionSleepsWithItsStateAndWakesInPlace(t *testing.T) {
 				if err = h.WakeSession(ctx, at, saved); err == nil {
 					t.Fatal("woke without the owed disk")
 				}
-				if points, err := s.db.StatePoints(ctx, c.run); err != nil || len(points) != 0 {
-					t.Fatalf("after interruption: %v, %v", points, err)
+				if points, pointsErr := s.db.StatePoints(ctx, c.run); pointsErr != nil || len(points) != 0 {
+					t.Fatalf("after interruption: %v, %v", points, pointsErr)
 				}
 				refuse.Store(false)
 			}
@@ -132,8 +132,8 @@ func TestAWorkerSessionSleepsWithItsStateAndWakesInPlace(t *testing.T) {
 			if err = h.WakeSession(ctx, at, saved); err != nil {
 				t.Fatal(err)
 			}
-			if count, err := s.db.WorkerCallCount(ctx, c.run, 1); err != nil || count != 2 {
-				t.Fatalf("worker call records: %d, %v", count, err)
+			if count, countErr := s.db.WorkerCallCount(ctx, c.run, 1); countErr != nil || count != 2 {
+				t.Fatalf("worker call records: %d, %v", count, countErr)
 			}
 			points, err := s.db.StatePoints(ctx, c.run)
 			if err != nil || len(points) != 1 {
