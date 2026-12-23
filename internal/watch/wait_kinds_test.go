@@ -552,24 +552,32 @@ func TestOnlySoManyCommitsAreKeptForAMember(t *testing.T) {
 }
 
 // A report sent again with its key is not counted against the reports an
-// hour, so it asks GitHub nothing its last read just answered.
+// hour, so it asks GitHub nothing its last read, answered or not, just asked.
 func TestARetriedReportAsksGitHubNothingItJustRead(t *testing.T) {
-	h, gh := newWaitPRHarness(t)
-	gh.set(func(f *fakeGitHub) { f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "build", Status: "in_progress"}} })
-	owner := h.run(h.ada, "Ship")
-	if _, err := h.report(owner, "same", "pr:acme/app#7:merged", "pr:acme/app#7:checks"); err != nil {
-		t.Fatal(err)
-	}
-	gh.set(func(f *fakeGitHub) { f.requests = nil })
-	for range 3 {
-		if _, err := h.report(owner, "same", "pr:acme/app#7:merged", "pr:acme/app#7:checks"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	gh.mu.Lock()
-	defer gh.mu.Unlock()
-	if len(gh.requests) != 0 {
-		t.Fatalf("three retries sent %v, want no request", gh.requests)
+	for name, refuse := range map[string]map[string]int{"answered": nil, "failed": {"/repos/acme/app/commits/": http.StatusBadGateway}} {
+		t.Run(name, func(t *testing.T) {
+			h, gh := newWaitPRHarness(t)
+			gh.set(func(f *fakeGitHub) {
+				f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "build", Status: "in_progress"}}
+				f.refuse = refuse
+			})
+			owner := h.run(h.ada, "Ship")
+			until := []string{"pr:acme/app#7:merged", "pr:acme/app#7:checks"}
+			if _, err := h.report(owner, "same", until...); err != nil {
+				t.Fatal(err)
+			}
+			gh.set(func(f *fakeGitHub) { f.requests = nil })
+			for range 3 {
+				if _, err := h.report(owner, "same", until...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gh.mu.Lock()
+			defer gh.mu.Unlock()
+			if len(gh.requests) != 0 {
+				t.Fatalf("three retries sent %v, want no request", gh.requests)
+			}
+		})
 	}
 }
 

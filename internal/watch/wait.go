@@ -206,8 +206,9 @@ func (s *Service) SettleRunWaits(ctx context.Context, run domain.RunID) ([]proto
 		return nil, err
 	}
 	for _, w := range waits {
-		// A retried report does not read again what was read moments ago.
-		if w.WaitState != protocol.WaitPending || w.SourceCheckedAt != nil && s.now().Sub(*w.SourceCheckedAt) < prReuse {
+		// A retried report does not read again what was read, or failed to
+		// be, moments ago; the background reads it when it is due.
+		if w.WaitState != protocol.WaitPending || w.LastCheckAt != nil && s.now().Sub(*w.LastCheckAt) < prReuse {
 			continue
 		}
 		if err = s.evaluateWait(ctx, w.ID, readInReport); err != nil {
