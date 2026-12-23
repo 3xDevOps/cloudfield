@@ -936,24 +936,29 @@ func TestLaunchesAtOnceTakeOnePlaceEach(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.issuer.cfg.Machines.Linked = func(string) error { return nil }
-	// Each reads the server's load only once the other is there too, or a
-	// while has passed.
+	// Each has read the machine's load by the time it looks at the second
+	// one, and goes on only once the other has too, or a while has passed.
 	both := make(chan struct{}, 2)
-	s.issuer.cfg.Machines.Here = func(context.Context) (Load, error) {
-		both <- struct{}{}
-		for deadline := time.Now().Add(300 * time.Millisecond); len(both) < 2 && time.Now().Before(deadline); {
-			time.Sleep(time.Millisecond)
+	s.set(func() {
+		s.machines[0].SessionCap = 1
+		s.machines = append(s.machines, Machine{ID: "host-later", Name: "attic", Mode: modeAny})
+	})
+	s.issuer.cfg.Machines.Measured = func(machine string) (Measure, bool) {
+		if machine == "host-later" {
+			both <- struct{}{}
+			for deadline := time.Now().Add(300 * time.Millisecond); len(both) < 2 && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+			}
 		}
-		return Load{Full: "it is full"}, nil
+		return s.measured, true
 	}
-	s.set(func() { s.machines[0].SessionCap = 1 })
 	var (
 		picking sync.WaitGroup
 		given   [2]string
 	)
 	for n := range given {
 		picking.Go(func() {
-			at, err := s.issuer.Pick(t.Context(), Need{Session: fmt.Sprintf("run-%d", n), CPUMillis: 1000, MemoryBytes: gib, Among: []string{testMachine}})
+			at, err := s.issuer.Pick(t.Context(), Need{Session: fmt.Sprintf("run-%d", n), CPUMillis: 1000, MemoryBytes: gib, Among: []string{testMachine, "host-later"}})
 			if err != nil {
 				t.Error(err)
 			}

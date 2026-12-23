@@ -380,3 +380,25 @@ func TestOnlyAJoinedHostSignsInAsAWorker(t *testing.T) {
 		t.Fatal("a removed host's key signed in as a worker")
 	}
 }
+
+// A stream asked of a machine whose link is cut before it answers fails as
+// one of a machine that does not answer.
+func TestAStreamToACutMachineSaysItDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	signer, h := e.joinHost(t)
+	client := e.linkHost(t, signer)
+	asked := client.HandleChannelOpen(hostproto.ChannelGuest)
+	pc, err := openControl(t, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(t, pc)
+	go func() {
+		<-asked
+		_ = client.Close()
+	}()
+	if _, err = e.srv.OpenHostGuest(t.Context(), h.ID, nil); !errors.Is(err, ErrHostNotLinked) || !strings.Contains(err.Error(), "the machine does not answer") {
+		t.Fatalf("a stream on a link that was cut = %v", err)
+	}
+}
