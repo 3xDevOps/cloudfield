@@ -215,6 +215,38 @@ func TestWhatStartsTheTimerCountOver(t *testing.T) {
 	}
 }
 
+// A report that replaces a timer before it fires answers none, also when the
+// old one fires before the report is applied.
+func TestATimerThatFiresWhileItIsReplacedIsNotCounted(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner := h.run(h.ada, "Look again")
+	for range 2 {
+		h.timer(owner, true, "time:20m")
+		h.fires(owner)
+	}
+	h.timer(owner, true, "time:20m")
+	spec, err := protocol.ParseWaitSpec("time:20m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := &store.CoordStateReport{RunID: owner.ID, IdempotencyKey: "early", Outcome: protocol.CoordOutcomeWaiting, Summary: "look again",
+		Until: []string{"time:20m"}, OnlyTimers: true}
+	if _, err = h.svc.RegisterWait(h.ctx, owner, report, []protocol.WaitSpec{spec}); err != nil {
+		t.Fatal(err)
+	}
+	h.fires(owner)
+	if err = h.db.MarkCoordStateReportApplied(h.ctx, owner.ID, "early"); err != nil {
+		t.Fatal(err)
+	}
+	if h.timer(owner, true, "time:20m") {
+		t.Fatal("a second early replacement was stopped")
+	}
+	if got := h.stopsAfter(owner); got != 1 {
+		t.Fatalf("stopped after %d more timers fired, want the third answered one", got)
+	}
+}
+
 // A receipt keeps its own decision: a retry after a person's prompt started
 // the count over is answered as the report was.
 func TestAStoppedTimerStaysStoppedOnARetry(t *testing.T) {
