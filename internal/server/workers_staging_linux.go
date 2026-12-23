@@ -14,12 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -298,7 +300,7 @@ func (s *workerSessions) first(ctx context.Context, run domain.RunID, r workerpl
 	}
 	f := sshd.FirstCheckout{
 		Links: s.control.Links, Scope: s.scope, Order: order, Run: run, Generation: generation, Create: r.Request.CreateID,
-		Checkout: checkout, Check: check,
+		Checkout: checkout, Check: check, Blocks: s.joined,
 	}
 	if !discard {
 		f.Pack, f.PackSize, err = s.packs.open(string(run), generation, checkout.GetPackDigest())
@@ -350,11 +352,22 @@ func madeCreate(made workerplacement.Reservation, ok bool, scope workerplacement
 	return statement.CreateID, nil
 }
 
+// joinedStageTimeout bounds the way of a session's saved disks to a joined
+// machine. A link that ends stops it sooner.
+const joinedStageTimeout = time.Hour
+
 // stageSaved is workerlifecycle.Config.StageSaved: the recovery reads
 // what the confirmed release src stored, under the create statement of
 // the generation that was released, and the worker r selected takes
 // exactly that for the create r is of.
 func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r workerplacement.Reservation, src store.WorkerReturn) error {
+	if s.joined {
+		// A team's own machine may be behind a slow line.
+		defer runtime.Untimed(ctx)()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, joinedStageTimeout)
+		defer cancel()
+	}
 	f, err := s.first(ctx, run, r, false)
 	if err != nil {
 		return err
@@ -377,7 +390,7 @@ func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r wor
 		Source:     workerrecovery.Session{Team: s.placing.Team, Worker: src.Worker, Run: run, Generation: src.Generation},
 		Controller: s.placing.Controller, Create: create,
 		Operation: src.Operation, Wake: src.Wake,
-		Worker: r.Worker, Generation: r.Request.Generation, Kept: s.kept,
+		Worker: r.Worker, Generation: r.Request.Generation, Kept: s.kept, Blocks: s.joined,
 	}, func(ctx context.Context, to workerrecovery.Target, disks workerrecovery.Restore) error {
 		if to.Worker != r.Worker || to.Generation != r.Request.Generation || to.Source.Run != run {
 			return fmt.Errorf("the saved disks are for generation %d of session %s on %s, not the create that is reserved", to.Generation, to.Source.Run, to.Worker)

@@ -541,9 +541,11 @@ func TestACreateAskedAgainKeepsItsEnd(t *testing.T) {
 	if err != nil || !ok || first.Worker != "w1" {
 		t.Fatalf("the reservation after the first create is %+v, %v, %v", first, ok, err)
 	}
-	// The end is kept to the second.
-	time.Sleep(1100 * time.Millisecond)
-	if _, err = hosts.Hosts.Call(ctx, "", req); !errors.Is(err, workerplacement.ErrReserved) {
+	// Check the mismatch at the placer. The lifecycle would give up the
+	// reservation we need for the retry.
+	hosts.EndBy = func(time.Time) time.Time { return first.Request.EndBy.Add(time.Second) }
+	want := workerplacement.Want{Session: id, Generation: 1, Class: hosts.Class, EndBy: hosts.EndBy(time.Now())}
+	if _, err = s.placer.Select(ctx, want, req.Spec); !errors.Is(err, workerplacement.ErrReserved) {
 		t.Fatalf("the create asked again with an end counted anew = %v; want the placer's refusal", err)
 	}
 	if _, err = hosts.Call(ctx, "", req); !staged(err) || errors.Is(err, workerplacement.ErrReserved) {

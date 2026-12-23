@@ -58,6 +58,10 @@ var (
 // is kept again. A create the machine failed, stopped during or never
 // answered is not such a create.
 //
+// On a machine that also discards VMs that never started
+// (DiscardUnstarted), a discard for the create of such a VM removes the VM
+// with its disks, and keep does not run.
+//
 // A stage or a fresh checkout that this machine kept and is asked again,
 // with the request it was asked then (StageRequest), is answered as kept
 // without running keep, once the disks of exactly b's create read as
@@ -89,6 +93,9 @@ func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Bi
 	retire, err := r.unmade(ctx, l, b, step == DiscardStep)
 	if err != nil {
 		if step == DiscardStep {
+			if done, discardErr := r.discardUnstarted(ctx, l, b); done {
+				return discardErr
+			}
 			return fmt.Errorf("%w: %w", ErrStageHeld, err)
 		}
 		return fmt.Errorf("%w: %w", ErrStageRefused, err)

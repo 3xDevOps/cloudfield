@@ -119,6 +119,13 @@ checked, in a place no create looks. The controller then writes the line
 create of exactly that session, generation and create finds them. A stream
 that ends before `commit` leaves nothing behind.
 
+From a server to a machine joined to it the header also has `blocks`, and
+the state disk and the parked checkout come in blocks of that size, as
+[an export's](#export) do. The controller names no block the machine has,
+so byte 1 does not occur. The digest of each whole disk is checked as
+before. A shared worker refuses a header with `blocks`, and its controller
+sends none.
+
 A discard removes only what was staged. The worker refuses it for
 anything bound to a VM, made into one, or in a state it cannot read.
 

@@ -17,6 +17,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
@@ -37,7 +39,7 @@ type Disks interface {
 }
 
 // Stage is this machine's end of the stage streams of its teams'
-// controllers. Every field is set.
+// controllers. Every field but Blocks is set.
 type Stage struct {
 	Sessions *fleetsession.Sessions
 	Disks    Disks
@@ -61,11 +63,15 @@ type Stage struct {
 	// refusal, on the ledger of the machine's disks, until release: its
 	// (*disk.Ledger).Book for a new session's growth.
 	Room func(n uint64, what string) (release func(), err error)
+	// Blocks takes disks that come in blocks. It is set on a machine that
+	// runs its own team's sessions alone.
+	Blocks bool
 }
 
 // serve takes one stage stream of link's connection. The team is the
 // link's: a stream names none. What it refuses it answers only as
-// refused, since the reason may name this machine's paths. A stream that
+// refused, since the reason may name this machine's paths, or, to a server
+// that sends blocks, as no room where that is the reason. A stream that
 // admit refuses is answered so before any of its images' bytes are read.
 func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewChannel) {
 	ch, reqs, err := nc.Accept()
@@ -77,28 +83,33 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
 	defer stop()
 	ctx = fleetsession.WithLink(ctx, link)
+	var h linkwire.Header
 	// answer says whether the step went on, and writes so.
 	answer := func(step string, refusal error) bool {
 		line := linkwire.Taken
 		if refusal != nil {
 			line = linkwire.Refused
+			if short := (*disk.Shortage)(nil); h.Blocks != 0 && errors.As(refusal, &short) {
+				line = linkwire.NoRoom
+			}
 			slog.Warn("teamend: a stage stream is refused", "team", link.Team, "step", step, "error", refusal)
 		}
 		return linkwire.WriteLine(ch, line) == nil && refusal == nil
 	}
-	h, b, err := s.header(ctx, ch)
+	named, b, err := s.header(ctx, ch)
 	if err != nil {
 		answer("header", err)
 		return
 	}
-	release, err := s.admit(ctx, link, h, b)
+	h = named
+	booked, err := s.admit(ctx, link, h, b)
 	if err != nil {
 		answer(h.Op, err)
 		return
 	}
 	// Last, once nothing received is held under Scratch.
-	defer release()
-	held, err := s.receive(ctx, ch, h, b)
+	defer booked.release()
+	held, err := s.receive(ctx, ch, h, b, booked)
 	defer func() {
 		for _, path := range held {
 			_ = os.Remove(path)
@@ -134,17 +145,67 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 // and the turn keeps nothing.
 var errChecked = errors.New("the step is checked and not kept")
 
+// bookStep is how much of an image that comes in blocks is booked at a time.
+const bookStep = 256 << 20
+
+const bookedFor = "the disks a stage stream brings"
+
+// room is what one stage stream has booked. What an image in blocks holds
+// is known only as it comes, so it is booked a step at a time: once for
+// what is held under Scratch, given back when the next step is booked since
+// it is on the disk by then, and once, until release, for the copy Disks
+// writes of it.
+type room struct {
+	book     func(n uint64, what string) (release func(), err error)
+	left     uint64
+	coming   func()
+	releases []func()
+}
+
+// take books the n bytes about to be written under Scratch.
+func (r *room) take(n uint64) error {
+	if n > r.left {
+		if r.coming != nil {
+			r.coming()
+			r.coming, r.left = nil, 0
+		}
+		step := max(n, bookStep)
+		held, err := r.book(step, bookedFor)
+		if err != nil {
+			return err
+		}
+		r.releases = append(r.releases, held)
+		if r.coming, err = r.book(step, bookedFor); err != nil {
+			return err
+		}
+		r.left = step
+	}
+	r.left -= n
+	return nil
+}
+
+func (r *room) release() {
+	if r.coming != nil {
+		r.coming()
+	}
+	for _, release := range r.releases {
+		release()
+	}
+}
+
 // admit is what a stream passes on its header alone, before a byte of an
 // image is read: each image is no longer than the disk it is of may be,
 // the checks of the step's turn hold for b now, and the machine's ledger
 // books room for all the bytes the stream writes, until release: a pack
 // once, and a disk image twice, since Disks writes its own copy of what
-// is held under Scratch before that is removed. The turn
+// is held under Scratch before that is removed. An image that comes in
+// blocks may be nearly all zero, so its room is booked as it comes. The turn
 // is asked without the request, so a step kept before is checked as any
 // other and nothing is written down. A step that brings no bytes passes
 // with nothing checked or booked: its turn at the commit checks it.
-func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.Header, b hostvm.Binding) (release func(), err error) {
+func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.Header, b hostvm.Binding) (*room, error) {
 	var need uint64
+	brings := false
 	for _, image := range []struct {
 		name   string
 		of     *linkwire.Image
@@ -161,21 +222,32 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 		if image.of.Size <= 0 || image.of.Size > image.most {
 			return nil, fmt.Errorf("a %s image of %d bytes is out of bounds", image.name, image.of.Size)
 		}
-		need += image.copies * uint64(image.of.Size)
+		brings = true
+		if h.Blocks == 0 || image.of == h.Pack {
+			need += image.copies * uint64(image.of.Size)
+		}
 	}
-	if need == 0 {
-		return func() {}, nil
+	if !brings {
+		return &room{}, nil
 	}
 	if s.Room == nil {
 		return nil, errors.New("this machine books no room for a stage stream's bytes")
 	}
-	switch err = s.Turn(ctx, link, b, h.Op, func() error { return errChecked }); {
+	switch err := s.Turn(ctx, link, b, h.Op, func() error { return errChecked }); {
 	case err == nil:
 		return nil, errors.New("the step's turn checked nothing")
 	case !errors.Is(err, errChecked):
 		return nil, err
 	}
-	return s.Room(need, "the disks a stage stream brings")
+	booked := &room{book: s.Room}
+	if need != 0 {
+		release, err := s.Room(need, bookedFor)
+		if err != nil {
+			return nil, err
+		}
+		booked.releases = append(booked.releases, release)
+	}
+	return booked, nil
 }
 
 // requestDigest names all a step asks for: its step, session, generation
@@ -201,6 +273,9 @@ func (s *Stage) header(ctx context.Context, ch io.Reader) (linkwire.Header, host
 	if err != nil {
 		return linkwire.Header{}, hostvm.Binding{}, err
 	}
+	if h.Blocks != 0 && (!s.Blocks || h.Blocks != artifact.BlockSize) {
+		return linkwire.Header{}, hostvm.Binding{}, fmt.Errorf("the disks come in blocks of %d bytes, which this machine does not take", h.Blocks)
+	}
 	checkout := &hostpb.CheckoutStage{}
 	if err = proto.Unmarshal(h.Checkout, checkout); err != nil {
 		return linkwire.Header{}, hostvm.Binding{}, err
@@ -209,11 +284,20 @@ func (s *Stage) header(ctx context.Context, ch io.Reader) (linkwire.Header, host
 }
 
 // holes writes to a file and leaves a hole for each write that is all
-// zeros: a checkout's image is as long as its disk may grow.
-type holes struct{ f *os.File }
+// zeros: a checkout's image is as long as its disk may grow. Where take is
+// set, it is asked for the room of every other write.
+type holes struct {
+	f    *os.File
+	take func(n uint64) error
+}
 
 func (w holes) Write(p []byte) (int, error) {
 	if len(bytes.Trim(p, "\x00")) != 0 {
+		if w.take != nil {
+			if err := w.take(uint64(len(p))); err != nil {
+				return 0, err
+			}
+		}
 		return w.f.Write(p)
 	}
 	_, err := w.f.Seek(int64(len(p)), io.SeekCurrent)
@@ -224,7 +308,7 @@ func (w holes) Write(p []byte) (int, error) {
 // team's staged packs, which a checkout names by commit and digest, and
 // each disk image into a file under Scratch, returned by its name in the
 // header, where no create finds it.
-func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b hostvm.Binding) (map[string]string, error) {
+func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b hostvm.Binding, booked *room) (map[string]string, error) {
 	held := map[string]string{}
 	// The images come in this order.
 	for _, name := range []string{"state", "park"} {
@@ -241,10 +325,29 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 			return held, err
 		}
 		held[name] = tmp.Name()
+		if h.Blocks != 0 && name == "park" {
+			err = linkwire.NewBlocks(ch, image.Size, nil, nil).WriteFile(tmp, booked.take)
+			var got artifact.Digest
+			if err == nil {
+				got, err = artifact.FileBlocks(ctx, tmp)
+			}
+			if err = errors.Join(err, tmp.Sync(), tmp.Close()); err == nil && got != digest {
+				err = errors.New("the park image is not of the blocks it was sent with")
+			}
+			if err != nil {
+				return held, err
+			}
+			continue
+		}
+		body, file := ch, holes{f: tmp}
+		if h.Blocks != 0 {
+			file.take = booked.take
+			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
+		}
 		sum := sha256.New()
-		_, copyErr := io.CopyN(io.MultiWriter(holes{tmp}, sum), ch, image.Size)
+		_, copyErr := io.CopyN(io.MultiWriter(file, sum), body, image.Size)
 		// A hole at the end is no byte of the file until this.
-		if err = errors.Join(copyErr, tmp.Truncate(image.Size), tmp.Close()); err != nil {
+		if err = errors.Join(copyErr, tmp.Truncate(image.Size), tmp.Sync(), tmp.Close()); err != nil {
 			return held, err
 		}
 		if [sha256.Size]byte(sum.Sum(nil)) != digest {
@@ -286,7 +389,11 @@ func (s *Stage) keep(ctx context.Context, h linkwire.Header, b hostvm.Binding, h
 		if err != nil {
 			return workerdisks.Image{}, nil, err
 		}
-		return workerdisks.Image{Data: f, Size: of.Size, Digest: digest}, func() { _ = f.Close() }, nil
+		given := workerdisks.Image{Data: f, Size: of.Size, Digest: digest}
+		if h.Blocks != 0 {
+			given.File, given.Blocks = held[name], name == "park"
+		}
+		return given, func() { _ = f.Close() }, nil
 	}
 	switch h.Op {
 	case linkwire.OpFresh:

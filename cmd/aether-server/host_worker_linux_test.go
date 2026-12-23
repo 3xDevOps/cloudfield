@@ -413,3 +413,15 @@ func TestWorkerAttemptsHeldRecoveryOnceBeforeLinksOpen(t *testing.T) {
 		t.Errorf("worker startup and deny list changes: got %v, want %v", calls, want)
 	}
 }
+
+// An agent that finished by itself keeps its session's floor until the main
+// server ends it, and nothing else is refused until then.
+func TestASessionWhoseAgentFinishedKeepsItsRoom(t *testing.T) {
+	admission, weight, err := countSessionsOnce(teamslice.Team{Awake: 2, Stopped: 1}, wakepool.TeamUse{Awake: 3, InFlight: 1})
+	if err != nil || admission.Awake != 4 || weight.Awake != 2 || weight.Stopped != 0 {
+		t.Errorf("counted %+v for a placement and %+v for the weight, %v", admission, weight, err)
+	}
+	if _, _, err = countSessionsOnce(teamslice.Team{Awake: 2}, wakepool.TeamUse{Awake: 1}); err == nil {
+		t.Error("a session awake that holds no floor was counted")
+	}
+}

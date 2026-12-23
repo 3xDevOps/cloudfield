@@ -165,7 +165,13 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 			return "", fmt.Errorf("vm runtime: find the machine of session %s: %w", name, err)
 		}
 		if host != "" {
-			if err = r.remote.create(ctx, name, host, generation, spec); err != nil {
+			err = r.remote.create(ctx, name, host, generation, spec)
+			if errors.Is(err, ErrGivenUp) {
+				if host, generation, err = r.remote.hosts.Machine(ctx, name); err == nil {
+					err = r.remote.create(ctx, name, host, generation, spec)
+				}
+			}
+			if err != nil {
 				return "", err
 			}
 			return runtime.ID(idPrefix + name), nil

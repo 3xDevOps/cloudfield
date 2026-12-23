@@ -105,7 +105,7 @@ func TestHostDrain(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if err := hostDrain(&out, dir, now); err != nil || !strings.Contains(out.String(), "2 session VMs are still on it") {
+	if err := hostDrain(&out, dir, now); err != nil || !strings.Contains(out.String(), "2 session VMs still on it") {
 		t.Fatalf("drain = %v\n%s", err, out.String())
 	}
 	if err := admits(dir); err == nil || !strings.Contains(err.Error(), "takes no new session VM") {
@@ -150,7 +150,7 @@ func TestAnOrderedDrainIsNotCancelledOnTheMachine(t *testing.T) {
 func TestOneMachineJoinsOneThing(t *testing.T) {
 	t.Parallel()
 	worker := fleetWorker(t)
-	err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), worker, "server.example:2222", true, true, false)
+	err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), worker, "server.example:2222", "", true, true, false)
 	if err == nil || !strings.Contains(err.Error(), "is worker worker-1 of the fleet at https://fleet.example:8443") {
 		t.Fatalf("host join on a fleet worker = %v", err)
 	}
@@ -179,7 +179,7 @@ func TestOneMachineJoinsOneThing(t *testing.T) {
 	}
 	damagedFleet := t.TempDir()
 	writeHostFile(t, damagedFleet, "fleet.json", "not a join")
-	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), damagedFleet, "server.example:2222", true, true, false)
+	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), damagedFleet, "server.example:2222", "", true, true, false)
 	if err == nil || !strings.Contains(err.Error(), "cannot tell whether this machine is a worker of a fleet") || !strings.Contains(err.Error(), "fleet.json") {
 		t.Fatalf("host join beside a fleet join that cannot be read = %v", err)
 	}
@@ -196,11 +196,11 @@ func TestADrainCountsAVMThatIsStillBeingMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err = hostDrain(&out, dir, time.Now()); err != nil || !strings.Contains(out.String(), "1 session VMs are still on it") {
+	if err = hostDrain(&out, dir, time.Now()); err != nil || !strings.Contains(out.String(), "1 session VM still on it") {
 		t.Fatalf("drain while a VM is being made = %v\n%s", err, out.String())
 	}
 	out.Reset()
-	if err = hostStatus(&out, dir, time.Now()); !strings.Contains(out.String(), "1 session VMs left") {
+	if err = hostStatus(&out, dir, time.Now()); !strings.Contains(out.String(), "1 session VM left") {
 		t.Fatalf("status while a VM is being made = %v\n%s", err, out.String())
 	}
 	// Its directory appears before the start ends: it is one VM, not two.
@@ -319,19 +319,16 @@ func TestSelfTestProfile(t *testing.T) {
 
 func TestTheWorkerCommandsAreOffUnlessTurnedOn(t *testing.T) {
 	t.Setenv(workerPreviewEnv, "")
-	for _, sub := range []string{"selftest", "drain"} {
-		err := hostCmd([]string{sub})
-		if err == nil || err.Error() != `unknown host command "`+sub+`" (want join-code, join, serve, status or freeze-group)` {
-			t.Errorf("host %s with the switch off = %v", sub, err)
-		}
+	if err := hostCmd([]string{"selftest"}); err == nil || !strings.HasPrefix(err.Error(), `unknown host command "selftest"`) {
+		t.Errorf("host selftest with the switch off = %v", err)
 	}
-	for _, word := range []string{"--fleet", "selftest", "drain"} {
+	for _, word := range []string{"--fleet", "selftest"} {
 		if strings.Contains(hostUsageText(), word) {
 			t.Errorf("the usage names %s with the switch off:\n%s", word, hostUsageText())
 		}
 	}
 	t.Setenv(workerPreviewEnv, "1")
-	for _, word := range []string{"host join --fleet <file>", "host selftest", "host drain"} {
+	for _, word := range []string{"host join --fleet <file>", "host selftest"} {
 		if !strings.Contains(hostUsageText(), word) {
 			t.Errorf("the usage does not name %q with the switch on:\n%s", word, hostUsageText())
 		}

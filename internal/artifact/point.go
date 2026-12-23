@@ -166,7 +166,7 @@ func (s *Folder) RestoreState(ctx context.Context, p Point, dir string) error {
 	if err != nil {
 		return err
 	}
-	err = s.restoreBlocks(ctx, m, f)
+	err = s.restoreBlocks(ctx, m, f, true)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -210,8 +210,8 @@ func (s *Folder) diskManifest(ctx context.Context, p Point, kind string, key dom
 	return m, nil
 }
 
-func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File) error {
-	err := s.walkDisk(ctx, m, func(block []byte, offset int64, hole bool) error {
+func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File, whole bool) error {
+	err := s.walkDisk(ctx, m, whole, func(block []byte, offset int64, hole bool) error {
 		if hole {
 			return nil
 		}
@@ -224,7 +224,10 @@ func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File
 	return dst.Truncate(m.Size)
 }
 
-func (s *Folder) walkDisk(ctx context.Context, m diskManifest, visit func([]byte, int64, bool) error) error {
+// walkDisk visits the blocks of m, each checked against its digest. With
+// whole set the SHA-256 of all of the disk is checked at the end too, which
+// takes a pass over its zeros.
+func (s *Folder) walkDisk(ctx context.Context, m diskManifest, whole bool, visit func([]byte, int64, bool) error) error {
 	h := sha256.New()
 	left := m.Size
 	var zero []byte
@@ -254,10 +257,12 @@ func (s *Folder) walkDisk(ctx context.Context, m diskManifest, visit func([]byte
 				return err
 			}
 		}
-		_, _ = h.Write(block)
+		if whole {
+			_, _ = h.Write(block)
+		}
 		left -= int64(len(block))
 	}
-	if Digest(h.Sum(nil)) != m.Disk {
+	if whole && Digest(h.Sum(nil)) != m.Disk {
 		return errors.New("artifact: disk digest mismatch")
 	}
 	return nil

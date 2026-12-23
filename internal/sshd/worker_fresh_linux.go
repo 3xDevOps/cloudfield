@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
@@ -30,7 +31,7 @@ const packDigestPrefix = "sha256:"
 // the session's base commit, where only the create of exactly Run,
 // Generation and Create finds it. A session that returns after its
 // release is staged from its saved disks under the same binding. Every
-// field is set except that a repeated discard needs no pack.
+// field but Blocks is set, except that a repeated discard needs no pack.
 type FirstCheckout struct {
 	Links *workeradmission.Links[*HostConn]
 	Scope workeradmission.Scope
@@ -50,6 +51,9 @@ type FirstCheckout struct {
 	// Check answers an error unless the worker, the generation and the
 	// create are still the session's reserved placement.
 	Check func(context.Context) error
+	// Blocks sends saved disks in blocks. It is set for a machine joined to
+	// this server.
+	Blocks bool
 }
 
 // step is the header of one step of f and what sends it: a
@@ -83,7 +87,7 @@ func (f FirstCheckout) Send(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = pack.Close() }()
-	return w.exchange(ctx, h, stageBody{pack, f.PackSize})
+	return w.exchange(ctx, h, stageBody{data: pack, size: f.PackSize})
 }
 
 // pack names the pack in h by the checkout's digest and opens it.
@@ -125,7 +129,13 @@ func (f FirstCheckout) StageSaved(ctx context.Context, dirs []string, disks work
 		return err
 	}
 	defer func() { _ = pack.Close() }()
-	return w.exchange(ctx, h, stageBody{disks.State, disks.Point.Size}, stageBody{disks.Checkout, disks.Park.Size}, stageBody{pack, f.PackSize})
+	if f.Blocks {
+		if disks.CheckoutBlocks == (artifact.Digest{}) {
+			return errors.New("sshd: a checkout that goes out in blocks names their digest")
+		}
+		h.Blocks, h.Park.Digest = artifact.BlockSize, hex.EncodeToString(disks.CheckoutBlocks[:])
+	}
+	return w.exchange(ctx, h, stageBody{disks.State, disks.Point.Size, f.Blocks}, stageBody{disks.Checkout, disks.Park.Size, f.Blocks}, stageBody{data: pack, size: f.PackSize})
 }
 
 // Discard has the worker remove what Send staged, for a create that was

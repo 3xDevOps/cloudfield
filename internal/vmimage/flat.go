@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 )
 
@@ -212,9 +213,22 @@ func (s *Store) FlattenCheckoutDisk(ctx context.Context, path, base, dst string)
 	return digest, after.Size(), nil
 }
 
+func checkBlocks(ctx context.Context, path string, want artifact.Digest) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	got, err := artifact.FileBlocks(ctx, f)
+	if err == nil && got != want {
+		err = errors.New("the image is not of the blocks it was sent with")
+	}
+	return err
+}
+
 // RestoreCheckoutDisk makes a qcow2 checkout disk at path, which must not
 // exist, over a copy of the raw image raw, whose SHA-256 must be digest in
-// lower-case hex, and returns the ID of that base for the caller to
+// lower-case hex, or whose blocks must be what artifact.BlocksName names, and returns the ID of that base for the caller to
 // record. The copy, the bytes the disk will read, is what is hashed; it
 // stays beside path as path.parked-<digest>.base, read-only, the only base
 // link there. A refused image leaves nothing at or beside path, and raw is
@@ -226,7 +240,8 @@ func (s *Store) RestoreCheckoutDisk(ctx context.Context, raw, digest, path strin
 	if path, err = filepath.Abs(path); err != nil {
 		return fail(err)
 	}
-	if sum, hexErr := hex.DecodeString(digest); hexErr != nil || len(sum) != sha256.Size {
+	blocks, inBlocks := artifact.ParseBlocksName(digest)
+	if sum, hexErr := hex.DecodeString(digest); !inBlocks && (hexErr != nil || len(sum) != sha256.Size) {
 		return fail(fmt.Errorf("%q is not a SHA-256", digest))
 	}
 	if _, err = os.Lstat(path); err == nil {
@@ -258,12 +273,15 @@ func (s *Store) RestoreCheckoutDisk(ctx context.Context, raw, digest, path strin
 	if err = copyDisk(ctx, raw, copied); err != nil {
 		return undo(err)
 	}
-	got, err := fileDigest(ctx, copied)
+	if inBlocks {
+		err = checkBlocks(ctx, copied, blocks)
+	} else if got, sumErr := fileDigest(ctx, copied); sumErr != nil {
+		err = sumErr
+	} else if got != digest {
+		err = fmt.Errorf("the image's SHA-256 is %s, not %s", got, digest)
+	}
 	if err != nil {
 		return undo(err)
-	}
-	if got != digest {
-		return undo(fmt.Errorf("the image's SHA-256 is %s, not %s", got, digest))
 	}
 	if err = os.Chmod(copied, 0o444); err != nil {
 		return undo(err)

@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workercapture"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
@@ -547,6 +548,15 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 		chosen, stageErr := l.cfg.Placer.Select(ctx, want, spec)
 		if errors.Is(stageErr, workerplacement.ErrExpired) {
 			return l.expired(ctx, run, p, stageErr)
+		}
+		if reserved && errors.Is(stageErr, workerplacement.ErrReserved) {
+			// Reserved by a start that failed, for what a server of an
+			// earlier release asked for. No clock ends a held reservation,
+			// so nothing could ever be made of this generation.
+			if err = l.unasked(ctx, run, p, "its create never left"); err != nil {
+				return p, fmt.Errorf("%w: give up generation %d of session %s: %w", ErrUnsettled, p.Generation, run, err)
+			}
+			return none, fmt.Errorf("%w: %w", vm.ErrGivenUp, stageErr)
 		}
 		if stageErr == nil && chosen.Worker == "" {
 			stageErr = errors.New("the placer selected no worker")

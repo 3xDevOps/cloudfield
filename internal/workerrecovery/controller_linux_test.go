@@ -1,6 +1,7 @@
 package workerrecovery
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
@@ -336,6 +338,47 @@ func TestASavedCheckoutGoesWithItsOwnStateDisk(t *testing.T) {
 	if got, err := restore(); err == nil || got != "" {
 		t.Fatalf("with its own damaged: restored %q, %v; want nothing", got, err)
 	}
+}
+
+// A restored disk is passed over where it has holes, and is still read to
+// its end.
+func TestARestoredDiskIsSentWithoutItsHoles(t *testing.T) {
+	f := newTrial(t)
+	data := strings.Repeat("\x00", 3*artifact.BlockSize) + "end" + strings.Repeat("\x00", 2*artifact.BlockSize)
+	f.save(t, f.state(1, data))
+	var skipped int
+	if _, err := f.controller(t).Restore(t.Context(), f.dst, saveOf{}, func(_ context.Context, _ Target, r Restore) error {
+		var wire bytes.Buffer
+		counted := &skips{Reader: r.State, n: &skipped}
+		if err := linkwire.SendBlocks(&wire, counted, int64(len(data)), nil); err != nil {
+			return err
+		}
+		got, err := io.ReadAll(linkwire.NewBlocks(&wire, int64(len(data)), nil, nil))
+		if err == nil && string(got) != data {
+			err = errors.New("it arrived as another disk")
+		}
+		_, drainErr := io.Copy(io.Discard, r.State)
+		return errors.Join(err, drainErr)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if skipped == 0 {
+		t.Fatal("no hole was passed over")
+	}
+}
+
+// skips counts the holes a disk passes over.
+type skips struct {
+	io.Reader
+	n *int
+}
+
+func (s *skips) SkipHole(n int64) bool {
+	ok := s.Reader.(linkwire.HoleSkipper).SkipHole(n)
+	if ok {
+		*s.n++
+	}
+	return ok
 }
 
 func TestInterruptedInstall(t *testing.T) {
