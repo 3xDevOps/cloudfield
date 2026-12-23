@@ -184,7 +184,7 @@ func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, 
 	}
 	for _, w := range waits {
 		var member domain.MemberID
-		if err := tx.QueryRowContext(ctx, `SELECT member_id FROM runs WHERE id = ?`, report.RunID).Scan(&member); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT member_id FROM visible_runs WHERE id = ?`, report.RunID).Scan(&member); err != nil {
 			return false, fmt.Errorf("store: record waiting report: %w", mapNoRows(err))
 		} else if member != w.MemberID {
 			return false, fmt.Errorf("store: record waiting report: %w", ErrNotOwned)
