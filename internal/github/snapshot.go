@@ -231,7 +231,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 	}
 	snap.Pages = append(snap.Pages, Page{Path: pullPath, ETag: etagOf(header, etag, notModified)})
 
-	if err := readCommitChecks(ctx, fetch, prev, &snap); err != nil {
+	if err = readCommitChecks(ctx, fetch, prev, &snap); err != nil {
 		return Snapshot{}, err
 	}
 	snap.LinkForms(repo, number)
@@ -436,7 +436,7 @@ func (s *Service) CommitSnapshot(ctx context.Context, token, repo, ref, pinned s
 		return snap, nil
 	}
 	snap.Pages = append(snap.Pages, Page{Path: path, ETag: etagOf(header, old.ETag, notModified)})
-	if err := readCommitChecks(ctx, fetch, prev, &snap); err != nil {
+	if err = readCommitChecks(ctx, fetch, prev, &snap); err != nil {
 		return Snapshot{}, err
 	}
 	return snap, nil
