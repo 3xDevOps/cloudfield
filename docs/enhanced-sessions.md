@@ -648,8 +648,9 @@ notes](terminal.md#messages-and-notes)).
 
 `/unwind` takes the conversation back to before a message you pick, so the
 agent no longer knows that message or anything after it. **Unwind to here**
-under a message does the same for that one. It works in Claude Code and Codex
-sessions, except where a definition overrides the agent's command.
+under a message does the same for that one. It works in Enhanced sessions of
+every built-in agent but Cursor, except where a definition overrides the
+agent's command.
 
 A confirmation says how many messages go and names the background tasks the
 agent runs. **Unwind** then:
@@ -680,6 +681,12 @@ after it cannot be picked. Nor can any once `/clear`, `/reset` or `/new` was
 sent, because the agent cannot copy its conversation after that. If Codex was
 interrupted in the reply just before the message, that
 reply and its message go too, because Codex does not keep an unfinished reply.
+
+Copilot, Gemini, oh-my-pi, OpenCode and pi give their messages no id that
+Cloudfield can use, so it finds the message by its text in the agent's own
+list. It refuses, and changes nothing, when it cannot tell which one it is: a
+message with only pictures, a command the agent replaced with other text, or a
+text sent more often than the agent recorded.
 
 Unwinding needs permission to steer the session, and the session's control
 while someone holds it. It is refused while a permission request, a question

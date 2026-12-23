@@ -1247,6 +1247,8 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				adopt.PromptTurn = state.Prompt.Turn
 			}
 			d.record(entry, func() { entry.keeperDelivered, entry.keeperAdopted = state.Delivered, true })
+		case errors.Is(err, errKeeperUnreached):
+			return err
 		case unreached:
 			return fmt.Errorf("%w: %w", errKeeperUnreached, err)
 		case how == openHeld || how == openTakeUp:
@@ -1475,6 +1477,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			}
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
+		Lost:            func() bool { return !d.stopping(r) && d.s.lostWorker(runID, r) },
 		SystemPrompt:    systemPrompt,
 		ClaudeCode:      profile.Capabilities.BackgroundTasks,
 		ChildUpdates:    profile.Capabilities.ChildUpdates,
@@ -1621,9 +1624,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				err = fmt.Errorf("%s %w", failureText(failure), err)
 			}
 		}
+		lost := adopt != nil && d.s.lostWorker(runID, r)
 		r.release()
 		if how == openTakeUp {
 			return fmt.Errorf("adopt the agent's session: %w", err)
+		}
+		if lost {
+			return fmt.Errorf("%w: adopt the agent's session: %w", errKeeperUnreached, err)
 		}
 		if stopErr := d.stopExec(exec); stopErr != nil {
 			slog.Warn("scheduler: stop the failed ACP server", "run", runID, "error", stopErr)
@@ -1789,6 +1796,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	case oneShot && marked:
 		// The move a persisted usage limit owes after a restart decides
 		// how the failed turn ends.
+	case oneShot && sess.WaitLost(ctx):
+		// The worker went out of reach again. The agent may still work on
+		// the turn, and watch has the conversation opened again.
 	case oneShot && modelErr != nil:
 		// Unattended, the task would otherwise run on the agent's default model.
 		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "model not set: " + modelErr.Error()})
@@ -1980,6 +1990,9 @@ func (d *acpDriver) disconnected(entry *supervised, err error) *acpRun {
 	}
 	d.notice(entry.runID, "error", title, err.Error())
 	d.unsentBehind(entry.runID)
+	if errors.Is(err, errKeeperUnreached) {
+		d.s.reopenOnWorker(entry)
+	}
 	return r
 }
 

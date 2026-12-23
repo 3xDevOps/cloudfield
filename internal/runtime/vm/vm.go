@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
@@ -383,9 +384,37 @@ func (r *Runtime) Exec(ctx context.Context, id runtime.ID, argv []string, workDi
 	return r.Docker.Exec(ctx, id, argv, workDir)
 }
 
+// WorkerSignal binds a Background turn's completion to its current VM.
+// A retry must never signal a replacement with the same runtime ID.
+func (r *Runtime) WorkerSignal(id runtime.ID, sig syscall.Signal) func(context.Context) error {
+	v, ok := r.onHost(id)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		if sig != syscall.SIGUSR1 && sig != syscall.SIGUSR2 {
+			return v.notHere("signal")
+		}
+		if current, _ := r.remote.on(v.run); current != v {
+			return v.gone()
+		}
+		if _, err := r.remote.running(ctx, v, "signal"); err != nil {
+			return err
+		}
+		h, err := r.remote.helperOf(v)
+		if err != nil {
+			return err
+		}
+		if err := h.Process(guest.MainID).Signal(ctx, sig); err != nil {
+			return fmt.Errorf("vm runtime: signal the main process of VM %s on machine %s: %w", v.run, v.host, err)
+		}
+		return nil
+	}
+}
+
 func (r *Runtime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
-	if v, ok := r.onHost(id); ok {
-		return v.notHere("signal")
+	if send := r.WorkerSignal(id, sig); send != nil {
+		return send(ctx)
 	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.signal(ctx, key, sig)
@@ -500,9 +529,6 @@ func (r *Runtime) MemoryEvents(ctx context.Context, id runtime.ID) (runtime.Memo
 }
 
 func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
-	if v, ok := r.onHost(id); ok {
-		return nil, v.notHere("run a command in")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, true)
 	}
@@ -513,9 +539,6 @@ func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.
 }
 
 func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
-	if v, ok := r.onHost(id); ok {
-		return nil, v.notHere("run a command in")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, false)
 	}
@@ -526,9 +549,6 @@ func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime
 }
 
 func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
-	if v, ok := r.onHost(identity.ContainerID); ok {
-		return nil, v.notHere("recover a command in")
-	}
 	if key, ok := vmKey(identity.ContainerID); ok {
 		return r.vms.recoverExec(ctx, key, identity)
 	}
@@ -539,9 +559,6 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 }
 
 func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (io.ReadWriteCloser, error) {
-	if v, ok := r.onHost(id); ok {
-		return nil, v.notHere("dial the socket of")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.dialSocket(ctx, execPlace{key: key}, path)
 	}

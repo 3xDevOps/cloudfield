@@ -302,12 +302,13 @@ type Config struct {
 	// called when Wake's wait for a wake under way ends,
 	// reattachTimeout of acpReattachTimeout, spareDepth of how many
 	// spares of a kind a member keeps, uncarriedCheck of
-	// uncarriedCheckTimeout, and cachesSwept, called when Start's first
-	// cache sweep ends.
+	// uncarriedCheckTimeout, workerRetry of workerRetryInitial, and
+	// cachesSwept, called when Start's first cache sweep ends.
 	sleepAnyAgent        bool
 	agentSettle          time.Duration
 	spareDepth           int
 	reattachTimeout      time.Duration
+	workerRetry          time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
 	conversationCopy     time.Duration
@@ -524,6 +525,9 @@ type Scheduler struct {
 	// pending holds runs whose row exists but whose provisioning has not reached
 	// runs yet; Delete waits on it and Kill records its request for the handoff.
 	pending map[domain.RunID]*pendingRun
+	// A worker may answer after RecoveryReady. Until then the previous
+	// agent might still own messages queued before the restart.
+	workerRecovering map[domain.RunID]bool
 	// launchRows is held for reading from a launch's row write until the
 	// run is in pending, and for writing while recovery lists active runs,
 	// so recovery never lists a launch's row that pending does not name.
@@ -1132,6 +1136,14 @@ type supervised struct {
 	asleepHeld    bool
 	asleepHalted  bool
 	asleepCard    bool
+	// asleepOnWorker is a session on a worker that recovery took up asleep.
+	asleepOnWorker bool
+	// workerReopening is set while reopenOnWorker tries to open the
+	// conversation again, workerReopened is when it last did, and
+	// workerReopenWait what it waits first after a loss soon after that.
+	workerReopening  bool
+	workerReopened   time.Time
+	workerReopenWait time.Duration
 	// asleepUnstopped is set while a sleeping container's stop failed and
 	// it is not yet seen exited: its processes may run on, so it still
 	// holds its awake session.

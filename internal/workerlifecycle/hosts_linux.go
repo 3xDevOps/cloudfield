@@ -151,15 +151,17 @@ func (h Hosts) List(ctx context.Context, host domain.HostID) (*hostpb.ListReply,
 	return w.List(ctx)
 }
 
-// DialGuest opens a stream to port of run's sandbox on the worker that
-// holds it.
-func (h Hosts) DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error) {
-	p, err := h.Life.cfg.Records.WorkerPlacement(ctx, domain.RunID(run))
+// DialGuest opens a stream to port of the sandbox at names, while the
+// session's record still names it. Dial is given that sandbox, not the
+// record's, so a record that changes meanwhile leads to no other.
+func (h Hosts) DialGuest(ctx context.Context, at vm.HostRun, port uint32) (net.Conn, error) {
+	run := domain.RunID(at.Run)
+	p, err := h.Life.cfg.Records.WorkerPlacement(ctx, run)
 	if err != nil {
 		return nil, err
 	}
-	if p.Worker == "" {
-		return nil, fmt.Errorf("%w: no worker holds the sandbox of session %s", ErrState, run)
+	if p.Worker == "" || p.Worker != string(at.Host) || p.Generation != at.Generation {
+		return nil, fmt.Errorf("%w: worker %q does not hold the sandbox of session %s at generation %d", ErrState, at.Host, run, at.Generation)
 	}
-	return h.Dial(ctx, p.Worker, domain.RunID(run), p.Generation, port)
+	return h.Dial(ctx, string(at.Host), run, at.Generation, port)
 }
