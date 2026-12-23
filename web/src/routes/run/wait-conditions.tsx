@@ -177,8 +177,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
           {wait.summary && wait.summary !== wait.last_error && !summaryRepeats && <p className="text-ui-sm break-words">{wait.summary}</p>}
           {wait.detail && wait.detail !== wait.last_error && <p className="text-ui-sm text-muted break-words">{wait.detail}</p>}
           <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-ui-sm">
-            {wait.observed.command && <Fact term="Command"><Code>{wait.observed.command}</Code></Fact>}
-            {wait.observed.started_at && <Fact term={pending ? 'Running since' : 'Started'}><ClockTime at={wait.observed.started_at} /></Fact>}
+            {wait.observed.command && <Fact term="Command"><Code>{wait.observed.command}</Code>{wait.observed.started_at && <>, {pending ? 'running since' : 'started'} <ClockTime at={wait.observed.started_at} /></>}</Fact>}
             {wait.observed.exit_code !== undefined && <Fact term="Exit status">{wait.observed.exit_code}</Fact>}
             {wait.observed.pr_state && wait.observed.pr_state !== 'open' && wait.observed.pr_state !== wait.outcome && <Fact term="Pull request">{wait.observed.pr_state}</Fact>}
             {wait.observed.run_status && wait.observed.run_status !== wait.outcome && <Fact term="Session status">{wait.observed.run_status}</Fact>}
@@ -208,7 +207,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
             {wait.ended_by_member_id
               ? <Fact term="Ended">Cancelled by {wait.ended_by_member_id === self.id ? 'you' : cancelledBy}</Fact>
               : wait.ended_cause && <Fact term="Ended">{wait.ended_cause}</Fact>}
-            {pending && !timed && <Fact term="Deadline"><ClockTime at={wait.expires_at} /></Fact>}
+            {pending && <Fact term="Deadline"><ClockTime at={wait.expires_at} /></Fact>}
           </dl>
           {mayCancel && pending && (
             <Button size="sm" variant="ghost" className="self-start" disabled={cancelling} onClick={cancel}>{cancelling ? 'Cancelling…' : 'Cancel'}</Button>
@@ -229,7 +228,7 @@ export function WaitConditions({ run, inset, client = api }: { run: RunRecord; i
   const mayCancel = cap.hasMethod('run.wait.cancel') && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
   const pending = waits.filter((w) => w.state === 'pending').length
   const ordered = [...waits].sort((a, b) =>
-    Number(b.state === 'pending') - Number(a.state === 'pending') || b.revision - a.revision || b.created_at.localeCompare(a.created_at))
+    Number(b.state === 'pending') - Number(a.state === 'pending') || (a.state === 'pending' ? Date.parse(a.expires_at) - Date.parse(b.expires_at) : 0) || b.revision - a.revision || b.created_at.localeCompare(a.created_at))
   return (
     <section id="details-waiting" aria-label="Waiting until" className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
       <h2 className="flex items-center gap-1.5 text-ui-sm font-medium text-muted">

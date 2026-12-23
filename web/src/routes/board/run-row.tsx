@@ -41,7 +41,7 @@ export function ListHeader() {
 }
 
 /** What a session waits on: one line in the table, whole on lines of its own in a narrow list, where no tooltip shows the rest. */
-const waitText = 'min-w-0 break-words text-muted @lg:max-w-max @lg:grow @lg:basis-0 @lg:truncate @max-lg:order-last @max-lg:line-clamp-3 @max-lg:basis-full'
+const waitText = 'min-w-0 break-words text-muted @lg:max-w-max @lg:grow @lg:basis-0 @lg:truncate @max-lg:order-last @max-lg:line-clamp-4 @max-lg:basis-full'
 
 /** A session as a two-line row of the list: what the board card says, in columns. */
 export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCard; agentName?: string }) {
@@ -76,8 +76,9 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
               {addsToGroup(card, facts.label) && <StateBadge tone={facts.tone} mark={facts.mark} className={givesWay}>{facts.label}</StateBadge>}
               <RelativeTime compact at={facts.since} className="shrink-0 text-muted tabular-nums @lg:hidden" />
               {facts.description && (facts.live ? <Shimmer text={facts.description} className="block min-w-0 max-w-max grow basis-0 truncate" /> : (
-                <span className={facts.waits ? waitText : cn('min-w-0 max-w-max grow basis-0 truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
+                <span className={facts.waits ? waitText : cn('min-w-0 max-w-max grow basis-0 truncate', facts.still && '@lg:max-w-1/3 @lg:grow-0 @lg:basis-auto', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
               ))}
+              {facts.still && facts.description && <span aria-hidden className="text-icon-faint @max-lg:hidden">/</span>}
               {facts.still && <span className={waitText}>{facts.still}</span>}
               {card.workspaceName && <span className="max-w-1/3 shrink-0 truncate text-muted">{card.workspaceName}</span>}
               {card.childRuns && <span className="shrink-0 text-muted"><ChildRunCounts summary={card.childRuns} /></span>}

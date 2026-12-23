@@ -40,6 +40,8 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
   const facts = useSessionFacts(card)
   const needsYou = card.group === 'needs-you'
   const owner = card.owner?.display_name ?? run.member_id
+  // The card's height is fixed: two lines under the title leave it one.
+  const twoLines = facts.waits || facts.still !== undefined
   // Grows from nothing, so it truncates instead of pushing the change size or a control onto the clipped line.
   const where = [run.model, card.workspaceName].filter(Boolean).join(' / ')
 
@@ -49,7 +51,7 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
         <Card ref={cardRef} data-run-id={run.id} selected={replying} className="h-full">
           <div className="flex min-w-0 items-start gap-2">
             <SessionAgent card={card} agentName={agentName} colored className="h-5" />
-            <CardTitle onOpen={() => navigate('run', { runId: run.id })}>{facts.title}</CardTitle>
+            <CardTitle onOpen={() => navigate('run', { runId: run.id })} className={twoLines ? 'line-clamp-1' : undefined}>{facts.title}</CardTitle>
             {fold && (
               // In the head, where the sidebar puts a parent's fold, so the footer's facts keep their room.
               <CardControls className="-my-0.75 ml-auto shrink-0">
@@ -58,9 +60,9 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
             )}
           </div>
           {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
-            <p className={cn('truncate pl-5.25 text-ui-sm', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</p>
+            <p className={cn('pl-5.25 text-ui-sm', facts.waits ? 'line-clamp-2 break-words' : 'truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</p>
           ))}
-          {facts.still && <p className="truncate pl-5.25 text-ui-sm text-muted">{facts.still}</p>}
+          {facts.still && <p className={cn('pl-5.25 text-ui-sm text-muted', facts.description ? 'truncate' : 'line-clamp-2 break-words')}>{facts.still}</p>}
           <div className="mt-auto flex h-6.5 min-w-0 items-center gap-2 text-ui-sm text-icon-faint">
             <StateBadge tone={facts.tone} mark={facts.mark} title={facts.sentence} className="max-w-2/5">{facts.label}</StateBadge>
             <span className="flex h-4.5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden tabular-nums">

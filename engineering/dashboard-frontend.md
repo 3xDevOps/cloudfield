@@ -2729,7 +2729,7 @@ The held condition's line (`web/src/lib/held-wait.ts`) reads what the session wa
 on, since when, when it was last checked and its deadline: "Waiting on checks
 acme/app@release since 14:02 / checked 1m ago / deadline 02:00". It is the pending
 condition due first, with "(+2 more)" for the others. A terminal condition that
-keeps the session awake comes before it: "Awake because a command is running: make
+keeps the session awake comes before it: "Awake because a command is running: make,
 since 14:02 / ...". A session that shows another state and still holds a
 condition gets the line as `still` ("Still waiting on ..."), beside its own label
 and detail; none while its agent works. A time shows no check: the server compares
@@ -7442,7 +7442,7 @@ and applies again once there is room. Sections (`details.tsx`):
   waiting, a merged session or one showing **Checkout kept** omits this section.
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](../docs/watches.md#session-waits)),
-  pending first, then the last resolved list under "Nothing is pending. The
+  pending first by deadline, then the last resolved list under "Nothing is pending. The
   agent last waited on:". Each row has the pull request link (`<repo>#<n>`
   to GitHub, the repository name cut short before the number ever wraps,
   `<owner>/<repo>#<n>` in its tooltip and accessible name) or the session
@@ -7460,7 +7460,7 @@ and applies again once there is room. Sections (`details.tsx`):
   requires them, else **Checks** ("4 passed, 1 running", leaving out
   zero failed, running and cancelled counts, or "None reported yet"); while pending **Since**, **Last checked** (the last
   try), **Last verified** (the last that got an answer) and **Deadline**, and for a time only
-  **Since**; a terminal's **Command**, **Running since** and **Exit status**;
+  **Since** and **Deadline**; a terminal's **Command** with since when it runs, and **Exit status**;
   **Next check** while it is still ahead; **Failures** ("3 in a row:
   <error>") with the source's own error; **Resolved**; **Delivery** ("Delivered to the agent", "Waiting to be
   delivered", or "Not delivered after N attempts: <error>"; while the

@@ -6,7 +6,7 @@ import { run, runRecords, stateContext } from '@/test/fixtures'
 
 const now = Date.parse('2026-08-14T11:00:00Z')
 const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString()
-const clock = (minutes: number) => clockTime(at(minutes), now).replaceAll(' ', '\u00a0')
+const clock = (minutes: number) => clockTime(at(minutes), now)
 
 const wait = (over: Partial<WaitCondition>): WaitCondition => ({
   id: 'wat-1', revision: 1, spec: 'checks:acme/app@release', kind: 'commit_checks', repo: 'acme/app', state: 'pending', observed: {}, summary: '',
@@ -20,7 +20,11 @@ const show = (conditions: WaitCondition[], over: Partial<Run> = {}, others: Run[
   const ctx = stateContext({ now, runs: runRecords(...others) })
   return presentRun(toRecord(run({ status: 'needs-attention', state: 'waiting-ci', reason: 'CI', cause: 'report', wait: verified, wait_conditions: conditions, ...over })), ctx)
 }
-const words = (...args: Parameters<typeof show>) => stateWords(show(...args), undefined, now)
+const plain = (text?: string) => text?.replaceAll('\u00a0', ' ')
+const words = (...args: Parameters<typeof show>) => {
+  const { label, detail, still } = stateWords(show(...args), undefined, now)
+  return { label, detail: plain(detail), ...(still && { still: plain(still) }) }
+}
 
 describe('the line of a held wait', () => {
   const facts = `since ${clock(-20)} / checked 1m ago / deadline ${clock(600)}`
@@ -33,8 +37,8 @@ describe('the line of a held wait', () => {
     [wait({ spec: 'run:run_x:finished', kind: 'run_finished', repo: undefined, run_id: 'run_x' }), `Waiting on "Migrate the store" to finish ${facts}`],
     [wait({ spec: 'run:run_y:reported', kind: 'run_reported', repo: undefined, run_id: 'run_y' }), `Waiting on session run_y to report ${facts}`],
     [time, `Waiting until ${clock(120)} / since ${clock(-20)}`],
-    [{ ...time, summary: 'check-back Cloudfield set while you wait on subsessions, due at 13:00:00Z on 2026-08-14' }, `Waiting on subsessions since ${clock(-20)} / Cloudfield wakes it to check at ${clock(120)}`],
-    [terminal, `Awake because a command is running: make since ${clock(-45)} / checked 1m ago / deadline ${clock(900)}`],
+    [{ ...time, summary: 'check-back Cloudfield set while you wait on subsessions, due at 13:00:00Z on 2026-08-14' }, `Cloudfield wakes the agent to check at ${clock(120)} / waiting since ${clock(-20)}`],
+    [terminal, `Awake because a command is running: make, since ${clock(-45)} / checked 1m ago / deadline ${clock(900)}`],
   ])('says what %o waits on, since when, when it was checked and its deadline', (condition, line) => {
     expect(words([condition], {}, [run({ id: 'run_x', title: 'Migrate the store' })]).detail).toBe(line)
   })
@@ -43,7 +47,7 @@ describe('the line of a held wait', () => {
     const later = wait({ id: 'wat-2', spec: 'pr:acme/app#7:merged', kind: 'pr_merged', number: 7, expires_at: at(700) })
     const ended = wait({ id: 'wat-3', state: 'cancelled', expires_at: at(1) })
     expect(words([later, wait({}), ended]).detail).toBe(`Waiting on checks acme/app@release (+1 more) ${facts}`)
-    expect(words([wait({}), terminal]).detail).toBe(`Awake because a command is running: make since ${clock(-45)} / +1 more wait / checked 1m ago / deadline ${clock(900)}`)
+    expect(words([wait({}), terminal]).detail).toBe(`Awake because a command is running: make, since ${clock(-45)} / +1 more wait / checked 1m ago / deadline ${clock(900)}`)
   })
 
   it.each([{ asleep_since: at(-5) }, { paused: true }, { sandbox: { state: 'none' as const } }])('never calls a session awake that is %o', (over) => {
@@ -65,12 +69,12 @@ describe('the line of a held wait', () => {
     const unknown = { kind: 'source_unknown', detail: 'the condition: status unknown', verified_at: at(-50) } as const
     const failing = wait({ consecutive_failures: 2, source_checked_at: at(-50), expires_at: at(800) })
     const shown = show([time, failing], { wait: { ...unknown, error: 'conditions unreadable' } })
-    expect(stateWords(shown, undefined, now).detail).toBe(
+    expect(plain(stateWords(shown, undefined, now).detail)).toBe(
       `Waiting on checks acme/app@release (+1 more) since ${clock(-20)} / status unknown since ${clock(-50)} / deadline ${clock(800)} / last error: conditions unreadable`)
     expect(toneOf(shown)).toBe('wait-unknown')
     expect(words([wait({ consecutive_failures: 1, source_checked_at: undefined })], { wait: unknown }).detail).toContain(' / status never read / ')
     // Late, not failing: the server's words say what is not known.
-    expect(words([wait({})], { wait: unknown }).detail).toBe(`Waiting on the condition: status unknown since ${clockTime(at(-50), now)}`)
+    expect(words([wait({})], { wait: unknown }).detail).toBe(`Waiting on the condition: status unknown since ${clock(-50)}`)
   })
 
   it('keeps the server\'s words while a wake is on its way or the wait broke', () => {
@@ -86,10 +90,10 @@ describe('waits held beside another state', () => {
   it('keeps the reported state and reason, and says what it still waits on', () => {
     const answered = { state: 'answered', reason: 'Explained the retry', wait: undefined } as const
     const shown = show([wait({})], answered)
-    expect(stateWords(shown, undefined, now)).toEqual({ label: 'Answered', detail: 'Explained the retry', still })
+    expect(words([wait({})], answered)).toEqual({ label: 'Answered', detail: 'Explained the retry', still })
     expect(toneOf(shown)).toBe('ended')
-    expect(stateTitle(shown, at(-3), now)).toContain(`Answered since 3 minutes ago: Explained the retry. ${still}. Waiting since ${new Date(at(-20)).toLocaleString()}. Last checked ${new Date(at(-1)).toLocaleString()}. Deadline ${new Date(at(600)).toLocaleString()}.`)
-    expect(words([terminal], answered).still).toBe(`Still waiting, awake because a command is running: make since ${clock(-45)} / checked 1m ago / deadline ${clock(900)}`)
+    expect(plain(stateTitle(shown, at(-3), now))).toContain(`Answered since 3 minutes ago: Explained the retry. ${still}. Waiting since ${new Date(at(-20)).toLocaleString()}. Last checked ${new Date(at(-1)).toLocaleString()}. Deadline ${new Date(at(600)).toLocaleString()}.`)
+    expect(words([terminal], answered).still).toBe(`Still waiting, awake because a command is running: make, since ${clock(-45)} / checked 1m ago / deadline ${clock(900)}`)
     expect(words([wait({})], { state: 'needs-you', reason: 'needs input: Which port?', wait: undefined })).toEqual({ label: 'Needs you', detail: 'Agent asks: Which port?', still })
     expect(words([wait({})], { state: 'finished', review: 'ready', reason: 'agent reported success', wait: undefined })).toEqual({ label: 'Finished: review', detail: undefined, still })
   })
@@ -97,7 +101,7 @@ describe('waits held beside another state', () => {
   it('leaves out "Still" where the state is itself a wait', () => {
     const back = { ...time, summary: 'check-back Cloudfield set while you wait on subsessions, due at 13:00:00Z on 2026-08-14' }
     expect(words([back], { state: 'waiting-agents', cause: 'workers', reason: 'waiting for 1 subsession', wait: undefined })).toEqual({
-      label: 'Waiting for 1 subsession', still: `Waiting on subsessions since ${clock(-20)} / Cloudfield wakes it to check at ${clock(120)}` })
+      label: 'Waiting for 1 subsession', still: `Cloudfield wakes the agent to check at ${clock(120)} / waiting since ${clock(-20)}` })
   })
 
   it('says nothing while the agent works or once the session ended', () => {

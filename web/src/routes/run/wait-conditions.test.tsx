@@ -221,9 +221,9 @@ describe('waiting until', () => {
     const row = (spec: string) => screen.getByRole('listitem', { name: spec }).textContent
     expect(row('checks:acme/api@release/1.2')).toMatch(/^api@release\/1\.2checks finishPending/)
     expect(row('run:run_2:reported')).toMatch(/^Migrate the storereportsPending/)
-    expect(row('terminal:build:exited')).toMatch(/^Terminal buildexitsPending.*CommandmakeRunning since/)
+    expect(row('terminal:build:exited')).toMatch(/^Terminal buildexitsPending.*Commandmake, running since/)
     expect(row('time:24h')).toContain(`${clockTime(at)}PendingSet by Cloudfield, so the agent looks at its subsessions again.Since`)
-    expect(row('time:24h')).not.toMatch(/while you wait|Last checked|Deadline/)
+    expect(row('time:24h')).not.toMatch(/while you wait|Last checked/)
     expect(row('terminal:test:exited')).toMatch(/Exited.*Exit status2/)
   })
 

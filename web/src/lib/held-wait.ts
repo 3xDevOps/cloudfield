@@ -85,8 +85,10 @@ export function heldWait(run: Run, session: (id: string) => string, paused: bool
   }
 }
 
-/** A clock time that never breaks across lines. */
-const clock = (at: string, now: number) => clockTime(at, now).replaceAll(' ', '\u00a0')
+/** Never breaks across lines, and a slash stays with the fact before it. */
+const whole = (fact: string) => fact.replaceAll(' ', '\u00a0')
+const facts = (...parts: (string | false)[]) => parts.filter(Boolean).join('\u00a0/ ')
+const clock = (at: string, now: number) => whole(clockTime(at, now))
 
 function checkedText(held: HeldWait, now: number): string {
   if (held.unreadSince === null) return 'status never read'
@@ -102,18 +104,22 @@ export function heldLine(held: HeldWait, now: number, still = false): string {
   const more = held.more > 0 ? ` (+${held.more} more)` : ''
   const since = `since ${clock(held.since, now)}`
   const due = clock(held.deadline, now)
-  if (held.time === 'check-back') return `${waiting} on subsessions${more} ${since} / Cloudfield wakes it to check at ${due}`
-  if (held.time) return `${waiting} until ${due}${more} / ${since}`
-  const read = [checkedText(held, now), `deadline ${due}`]
-  if (!held.awake) return [`${waiting} ${held.on}${more} ${since}`, ...read].join(' / ')
+  if (held.time === 'check-back') {
+    return still
+      ? facts(`Still waiting on subsessions${more} ${since}`, `Cloudfield wakes the agent to check at ${due}`)
+      : facts(`Cloudfield wakes the agent to check at ${due}${more}`, `waiting ${since}`)
+  }
+  if (held.time) return facts(`${waiting} until ${due}${more}`, since)
+  const read = [checkedText(held, now), `deadline ${due}`].map(whole)
+  if (!held.awake) return facts(`${waiting} ${held.on}${more} ${since}`, ...read)
   const { terminal, command, startedAt } = held.awake
   const why = `${still ? 'Still waiting, awake' : 'Awake'} because a command is running`
-  return [
-    command && startedAt ? `${why}: ${command} since ${clock(startedAt, now)}` : `${why} in terminal ${terminal}`,
+  return facts(
+    command && startedAt ? `${why}: ${command}, since ${clock(startedAt, now)}` : `${why} in terminal ${terminal}`,
     !(command && startedAt) && `waiting ${since}`,
     held.more > 0 && `+${held.more} more ${held.more === 1 ? 'wait' : 'waits'}`,
     ...read,
-  ].filter(Boolean).join(' / ')
+  )
 }
 
 /** The exact times behind the line, for its tooltip. */
