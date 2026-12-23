@@ -2716,7 +2716,7 @@ reports and their evidence remain in history.
 
 **Every report takes a fresh idempotency key.** A key belongs to the first
 report that used it, whatever the outcome. Reusing it retries that report:
-the same outcome, `--for`, `--until` and summary return the same receipt, and anything
+the same outcome, `--for`, `--until`, `--drop-waits` and summary return the same receipt, and anything
 else fails with `CodeConflict` (`-32003`) (`idempotency_key "<key>" was used
 with different report inputs; use a new key for a new report`). A `waiting`,
 `answered` or `needs-input` report that cannot take effect is refused with an

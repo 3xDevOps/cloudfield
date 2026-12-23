@@ -320,11 +320,11 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 			needsInput + "the summary is that question, shown as the Needs you reason at turn end; end your turn after it. It takes no evidence_refs and is refused for Background sessions. " +
 			reportQuestions +
 			"waiting means " + coordhooks.WaitingUse + " The next turn clears it. It takes no evidence_refs. " +
-			"With waiting, until lists up to 4 conditions (" + protocol.WaitGrammar + "); one already resolved comes back in resolved, so act on it in this turn; otherwise each wakes you once through your inbox when it resolves, fails or reaches its deadline (7 days; 24 hours for checks:) while the others stay held. A message or another report leaves them held, and held_waits in the result lists them; a new waiting report with until replaces them, and drop_waits, with any outcome, ends them. Waiting with no condition held and no live subsession is refused. " +
+			"With waiting, until lists up to 4 conditions (" + protocol.WaitGrammar + "); one already resolved comes back in resolved, so act on it in this turn; otherwise each wakes you once through your inbox when it resolves, fails or reaches its deadline (7 days; 24 hours for checks:) while the others stay held. A message or another report leaves them held, and held_waits in the result lists them; a new waiting report with until replaces them, and drop_waits, with any outcome, ends them. " + coordhooks.WaitRules + " " +
 			"success and failure end the work you own: a Background session has one per launch, and an interactive session stays open for follow-up. " +
 			"blocked means a human must intervene and shows the summary as the Needs you reason at turn end. " +
 			coordhooks.Named("The shell command `aether-internal skill` lists your role's rules. ", cli) +
-			"An explicit idempotency_key is required: choose a fresh one for each new report, answered, waiting and needs-input included, and reuse it only to retry the same report; the same key with another outcome or summary is refused. The server captures evidence for success, failure and blocked before accepting them.",
+			"An explicit idempotency_key is required: choose a fresh one for each new report, answered, waiting and needs-input included, and reuse it only to retry the same report; the same key with another outcome, until, drop_waits or summary is refused. The server captures evidence for success, failure and blocked before accepting them.",
 		InputSchema: report,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordReportParams) (*mcp.CallToolResult, protocol.CoordReportResult, error) {
 		var out protocol.CoordReportResult

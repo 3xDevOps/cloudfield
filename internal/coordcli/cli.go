@@ -363,18 +363,14 @@ person's message, mail and reports of any outcome leave it, and the result's
 held_waits lists what is held. A new waiting report with --until replaces the
 conditions; --drop-waits, with any outcome, ends them. A relaunch ends them, and
 so does a handover to another member, which mails you the list.
-Waiting with no condition held and no live subsession is refused. With only
-live subsessions Cloudfield adds time:24h, a check-back, itself.
-A time that fires and is only set again, three times in a row, is not set the
-third time: the session needs a person. Any other condition, a live
-subsession, a person's message or another report starts that count over.
+` + coordhooks.WaitRules + `
 Answered is nonterminal, takes no --evidence-ref and is allowed for every
 role: ` + coordhooks.AnsweredUse + ` The session shows Answered, which never
 needs you and sends no notification. A Background session ends with success or
 failure instead.
 Use a fresh idempotency key for each new report, including each new waiting,
 answered or needs-input report. Only a retry of the same report reuses its
-key: the same key with another outcome, --for, --until or summary is refused with a
+key: the same key with another outcome, --for, --until, --drop-waits or summary is refused with a
 conflict, and so is a superseded report's key. Every accepted report appears in cloudfield timeline.
 A success or failure report is refused while you have mail you have not read.
 A summary file of "-" reads standard input.
