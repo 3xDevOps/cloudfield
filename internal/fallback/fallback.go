@@ -410,7 +410,7 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 			perUse = &requested
 		} else if m.held(requested, harness, used) {
 			held = &requested
-			if used == OnCredits {
+			if used == OnCredits && ranOutRecently(requested, harness, time.Now()) {
 				measured[requested] = 100
 			}
 		} else {
@@ -455,10 +455,10 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 			}
 		}
 		if m.held(c.account, harness, used) {
-			if used == OnCredits {
+			if used == OnCredits && ranOutRecently(c.account, harness, time.Now()) {
 				measured[c.account] = 100
 			}
-			if held == nil || measured[*held] == 100 && used != OnCredits {
+			if held == nil || measured[*held] == 100 && measured[c.account] != 100 {
 				held = &c.account
 			}
 			continue
@@ -489,8 +489,8 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 	case unknown != nil:
 		return *unknown, errors.Join(failures...), nil
 	case held != nil && measured[*held] < ExhaustedPercent:
-		// A refusal can reorder subscriptions, never authorize a charge.
-		// Only a current exhausted reading rules one out before per-use.
+		// A held subscription comes before per-use unless its plan is
+		// at its limit now and Claude recently refused its credits.
 		return *held, errors.Join(failures...), nil
 	case perUse != nil && (held == nil || measured[*held] >= ExhaustedPercent):
 		return *perUse, errors.Join(failures...), nil

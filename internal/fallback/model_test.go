@@ -407,6 +407,59 @@ func TestClaudePerUseAfterCreditsRefused(t *testing.T) {
 	}
 }
 
+func TestClaudeModelHoldKeepsCreditsBeforePerUse(t *testing.T) {
+	const console, work = "Lena/default", "Lena/work"
+	for _, tc := range []struct {
+		name         string
+		requested    string
+		windows      map[string]float64
+		firstRefused bool
+	}{
+		{"Console first", console, map[string]float64{"": 100}, false},
+		{"subscription requested", work, map[string]float64{"": 100}, false},
+		{"subscription requested at the model limit", work, map[string]float64{"": 10, "Opus": 100}, false},
+		{"first subscription out of credits", console, map[string]float64{"": 100}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			added := []string{work}
+			if tc.firstRefused {
+				added = []string{"Lena/first", work}
+			}
+			w := newLoginWorld(t, added...)
+			w.spendCredits(t, added...)
+			login := w.logins[work]
+			t.Cleanup(func() { ForgetRunOuts(login.Member, "claude") })
+			at := time.Now().Add(-time.Minute)
+			NoteRunOut(login, "claude", at)
+			NoteModelRunOut(login, "opus", nil, at)
+			NoteUsage(login, []quota.Provider{{
+				Provider: "claude", Status: "ok", CheckedAt: time.Now(),
+				Windows: []quota.Window{{ID: "five_hour", UsedPercent: 20}},
+			}})
+			if _, held := ModelRefusals(login)["opus"]; !held || ranOutRecently(login, "claude", time.Now()) {
+				t.Fatal("want only the Opus hold after a general reading with room")
+			}
+			usage := figures{work: tc.windows}
+			if tc.firstRefused {
+				NoteRunOut(w.logins["Lena/first"], "claude", at)
+				usage["Lena/first"] = map[string]float64{"": 100}
+			}
+			got, refusal := w.launch(t, modelLaunch{
+				model: "opus", requested: tc.requested, usage: usage, perUse: []string{console},
+				policy: domain.AccountFallback{Order: []domain.MemberID{login.Member}},
+				settled: func(measured Measured) {
+					if used := measured[login]; used != OnCredits {
+						t.Errorf("work settled at %v; want OnCredits", used)
+					}
+				},
+			})
+			if got != work || refusal != nil {
+				t.Fatalf("chose %s, refusal %v; want %s on credits", got, refusal, work)
+			}
+		})
+	}
+}
+
 func TestClaudeHoldAloneNeverChoosesPerUse(t *testing.T) {
 	w := newLoginWorld(t, "Lena/console", "Lena/work")
 	first, work := w.logins["Lena/default"], w.logins["Lena/work"]
