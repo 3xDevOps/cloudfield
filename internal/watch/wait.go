@@ -924,7 +924,6 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 		source domain.RunID
 		body   string
 		key    = "wait:" + w.ID + ":" + w.Outcome
-		about  = w.ID
 	)
 	if w.WaitState == protocol.WaitCancelled {
 		// The one wait a handover ended that tells of them all.
@@ -935,9 +934,7 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 		if body, err = s.handoverBody(ctx, owner, waits); err != nil {
 			return err
 		}
-		// Every reader of the session may read all of it, whichever wait
-		// carries it.
-		about, key = "", "wait:"+w.ID+":handover"
+		key = "wait:" + w.ID + ":handover"
 	} else {
 		held, heldErr := s.heldWaits(ctx, w.OwnerRunID)
 		if heldErr != nil {
@@ -948,7 +945,7 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 		}
 		body = waitBody(w, link, held)
 	}
-	written, err := s.notifier.NotifyWait(ctx, w, source, body, about, key)
+	written, err := s.notifier.NotifyWait(ctx, w, source, body, w.ID, key)
 	if errors.Is(err, store.ErrWaitClaimLost) {
 		return nil
 	}
@@ -959,7 +956,7 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	// by an older server or while other conditions were held. The key is unique per sender, not per recipient,
 	// so a message the run sent a peer under it does not count.
 	if errors.Is(err, store.ErrIdempotencyConflict) {
-		if prior, gerr := s.store.GetRunMessageByIdempotency(ctx, w.OwnerRunID, key); gerr == nil && prior.ToRun == w.OwnerRunID && prior.CorrelationID == about {
+		if prior, gerr := s.store.GetRunMessageByIdempotency(ctx, w.OwnerRunID, key); gerr == nil && prior.ToRun == w.OwnerRunID && prior.CorrelationID == w.ID {
 			written, err = true, nil
 		}
 	}
