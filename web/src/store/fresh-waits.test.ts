@@ -81,6 +81,13 @@ describe('useFreshWaits', () => {
     expect(runList.mock.calls.map(([params]) => params?.ids?.length)).toEqual([100, 1])
   })
 
+  it('reaches every session when the first is due again before the last was asked', async () => {
+    const runGet = vi.fn<Api['runGet']>(async (id) => held(id, { wait_conditions: [wait({ last_checked_at: ago(0.25), next_check_at: ago(-0.75) })] }))
+    watch(['one', 'two', 'three', 'four', 'five'].map((id) => held(id)), { runGet }, false)
+    await pass(6)
+    expect(runGet.mock.calls.flat()).toEqual(['one', 'two', 'three', 'four', 'five', 'one'])
+  })
+
   it('sends nothing once the page is hidden, to a server without pages too', async () => {
     let answer = () => {}
     const runGet = vi.fn<Api['runGet']>((id) => new Promise((resolve) => { answer = () => resolve(held(id)) }))

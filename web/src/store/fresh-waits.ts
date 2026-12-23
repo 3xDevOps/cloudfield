@@ -36,8 +36,11 @@ export function useFreshWaits(client: Api = api) {
     const now = Date.now()
     const { runs, runsPaged } = useStore.getState()
     const { asked, signal } = reads.current
+    const askedAt = (run: RunRecord) => asked.get(run.id) ?? 0
     const old = Object.values(runs)
-      .filter((run) => now - (asked.get(run.id) ?? 0) >= cooldown && outdated(run, now + serverOffset(useStore)))
+      .filter((run) => now - askedAt(run) >= cooldown && outdated(run, now + serverOffset(useStore)))
+      // The longest unasked first, so that none waits behind sessions that are due again.
+      .sort((a, b) => askedAt(a) - askedAt(b))
       // One request takes this many; a server without pages is asked for one session at a time.
       .slice(0, runsPaged ? runListPage : 1)
       .map((run) => run.id)
