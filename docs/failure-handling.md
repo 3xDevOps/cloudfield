@@ -105,8 +105,8 @@ Quoted server errors on v0.10.0 may use the older executable name
 | A launch cannot refresh the workspace mirror | The launch fails with `gitengine: mirror <kind> for branch "<branch>": <diagnostic>`. No session is created. | Never falls back to an older base on its own. | [Launch and mirror failures](#launch-and-mirror-failures). |
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
-| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. With `limit-notices` on, the session's agent gets one notice per limit in its inbox ([Limit notices and the session's size](coordination.md#limit-notices-and-the-sessions-size)). |
-| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
+| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks the agent behind the commands it runs and everything else in the session, a terminal's processes and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. A command counts as the agent for up to a quarter of a second after it starts. An agent you start by hand in the terminal is not ranked. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool or the shell, and in a container also a Standard agent. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. With `limit-notices` on, the session's agent gets one notice per limit in its inbox ([Limit notices and the session's size](coordination.md#limit-notices-and-the-sessions-size)). |
+| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. In a VM the agent has room above the limit, so it can still start a process; while a command forks without end that can fail for about a second. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size. Writes fail sooner when the sandbox reaches its [disk limit](#disk-limit-per-session). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
@@ -419,7 +419,10 @@ recorded in your name. After the close the row becomes a strip with
 **Archive**, which hides the session from the sidebar and lists until
 **Restore**, or with the reason the server would refuse to archive it.
 
-Any new turn clears the review, and a later success report asks again.
+What [reopens the session](coordination.md#a-reported-success-stands) clears
+the review, and the next success report asks again. A turn that fails in a
+finished session shows its failure. Once a later turn ends well, the success is
+back, as put off if you had chosen **Review later**.
 
 #### Mark all complete
 
@@ -443,8 +446,8 @@ runs out of time, **Check again** repeats it; your choices clear when the new an
 server first reads the open pull requests of the listed sessions' subsessions
 again from GitHub, and checks each session
 again as it closes it, against what the dialog showed you; one that changed
-since, such as one that gained a warning, reported again, was paused or was
-reopened, is not closed, and the dialog lists it with the server's error
+since, such as one that gained a warning, reported again, was paused, was
+reopened or whose agent works again, is not closed, and the dialog lists it with the server's error
 under `Marked 44 complete. 2 were not closed:`. Each close returns before
 the session's end finishes; the result counts those still ending, as in
 `Marked 44 complete. 2 are still closing.`, and each session's page shows
@@ -552,6 +555,13 @@ the session shows in **Finished: review**, its own group with its own
 count below Needs you, and the label `Finished: review` in the dashboard and
 `cfd sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
+
+A reported success stays until a person's message, another session's question
+or a message from its parent session reopens it. What else reaches the
+session leaves the success and your review choice as they are
+([A reported success stands](coordination.md#a-reported-success-stands)). A
+message that leaves the session finished stays unread, so closing the session
+can still warn about unread mail.
 
 A reported success with an open attached subsession (queued, starting, or
 live in any state, including one that reported) is not Finished: review

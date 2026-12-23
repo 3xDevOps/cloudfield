@@ -218,6 +218,9 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	parked := to == domain.RunNeedsAttention
 	stalled := strings.HasPrefix(written, stalledReasonPrefix)
 	waitedOut := strings.HasPrefix(written, waitedReasonPrefix)
+	// asking is a turn that runs under a success and waits for an answer:
+	// the row keeps the success and its review, and shows the wait beside it.
+	asking := false
 	f := activityFacts{
 		status:        to,
 		disconnected:  disconnectedReason(written),
@@ -230,6 +233,8 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 		answered:      waiting == domain.ActivityAnswered,
 	}
 	if entry != nil {
+		asking = parked && written == reportedSuccessReason && entry.asksInTerminal()
+		f.human = f.human || asking
 		held := !stalled && heldByTasks(entry.agentReport) && (!entry.acp || entry.betweenTurns)
 		f.disconnected = f.disconnected || (entry.agentReport.State == agentstatus.Idle && disconnectedReason(entry.agentReport.Reason))
 		f.human = f.human || entry.asksMember() || (entry.idleShown && !entry.waits() && humanReason(entry.idleReason)) ||
@@ -362,6 +367,9 @@ func (s *Scheduler) activityLocked(ctx context.Context, run domain.RunID, entry 
 	}
 	if entry != nil {
 		d.warning = entry.warning
+		if asking {
+			d.warning = appServerAskingReason
+		}
 	}
 	if note := s.operatorNoteLocked(run, entry); note != "" {
 		d.warning = note

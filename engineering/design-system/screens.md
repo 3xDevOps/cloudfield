@@ -263,11 +263,16 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
   label and value, across the row's whole width, so their labels stay on one line in a narrow panel. Nothing here
   folds: who pays, which login and the current state stay on the surface
   ([wording.md](wording.md#never-fold)).
-- Then sections divided by `--seam` lines, each under a `text-ui` 500 title: **Waiting until**, **Branch and pull
-  requests** (the branch in a code well that copies it, base, starting commit, the pull requests and their checks),
-  **Subsessions**, **Agent messages**, **Notes** for people, and **Context**. A message's head keeps one line: the
-  sender and recipient truncate with their whole names on hover, the delivery word and a compact time ("22m") keep
-  their size.
+- Then sections divided by `--seam` lines: **Notes** for people, right under the facts, **Waiting until**, **Branch and
+  pull requests** (the branch in a code well that copies it, base, starting commit, the pull requests and their checks),
+  **Subsessions**, **Agent messages** and **Context**. A message's head keeps one line: the sender and recipient
+  truncate with their whole names on hover, the delivery word and a compact time ("22m") keep their size.
+- Each of those sections is a [fold](surfaces.md#folds), open until someone shuts it; the device remembers which are
+  shut, for every session. The title, its count and the heading's own action (Changes) stay, and so does an error: a
+  failed read with its Retry, a note that was not sent, a saved branch that was not restored. While shut, Subsessions
+  adds a state badge after its count for what it hides: "1 needs you" or "2 need you", else "1 failed". A jump to a
+  section, such as Leave a comment, opens it; a press that opens one scrolls the panel only as far as showing it takes.
+  The body keeps the panel's whole width instead of a fold's indent, and fades in ([motion.md](motion.md#folds)).
 
 ### Changes
 

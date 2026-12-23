@@ -103,7 +103,7 @@ func TestTheSweepReadsABusyTerminalsTimes(t *testing.T) {
 	}
 	s := h.lookup(key)
 	s.deliver([]byte("output"))
-	s.noteTyped([]byte("draft"))
+	s.noteTyped([]byte("draft"), false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	requireReturn(t, "a read of the terminal's times", func() {

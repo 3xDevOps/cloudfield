@@ -63,7 +63,8 @@ drawer rather than a frame. Without a tray the shell draws nothing of its own.
   ink and carries an Enter keycap, so Queue turns ink while Ctrl or Cmd and Shift are held. An agent that cannot steer
   shows Queue alone, in ink. An empty box during a turn shows the square, disabled, named for what Enter will do. Resume,
   Resume and send, and Ask are ink buttons with words in the same slot; a busy one reads Sending… or Still waiting with
-  Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now.
+  Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now
+  for whoever controls the session, whoever sent it.
 - Interrupt: while a turn runs, Interrupt sits at the trailing end of the shelf, whatever the box holds, away from
   Send: a shelf item in `text-text` 500 with a `--state-failed` stop square, which tints red (`bg-state-failed-soft`)
   under the pointer. While the agent only waits on background work, Stop waiting takes its place. Neither takes a key.

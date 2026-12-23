@@ -341,7 +341,18 @@ func (s *Service) Send(ctx context.Context, from domain.RunID, p protocol.CoordS
 	if rpcErr != nil {
 		return protocol.CoordSendResult{}, rpcErr
 	}
-	return protocol.CoordSendResult{MessageID: msg.ID, RecipientStatus: status}, nil
+	result := protocol.CoordSendResult{MessageID: msg.ID, RecipientStatus: status}
+	if !recipient.Terminal() && msg.DeliveredAt == nil && s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, to) {
+		reopens, err := s.reopens(ctx, to, []string{msg.ID})
+		if err != nil {
+			return protocol.CoordSendResult{}, internalError(method, err)
+		}
+		if !reopens {
+			result.Hint = fmt.Sprintf("The message is in the session's inbox. The session is done, and this message does not reopen it. To ask it for work: `%s ask --to %s --body '<question>'`",
+				s.cli(ctx, from), to)
+		}
+	}
+	return result, nil
 }
 
 // Ask answers coord.ask, creating a durable question whose ID is also its
@@ -587,6 +598,18 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
 	s.noteRead(ctx, run, begun, out)
+	if len(msgs) > 0 {
+		ids := make([]string, len(msgs))
+		for i, m := range msgs {
+			ids[i] = m.ID
+		}
+		reopens, err := s.reopens(ctx, run, ids)
+		if err != nil {
+			slog.Warn("coord: read whether mail reopens a session", "run", run, "error", err)
+		} else if reopens {
+			s.reopen(run, s.now())
+		}
+	}
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 

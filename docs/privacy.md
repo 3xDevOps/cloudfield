@@ -49,10 +49,10 @@ your own account without a request ([What an edge stores](#what-an-edge-stores))
   mode, which turns it off), and the
   dashboard's own local record of how you use it. That record holds how the
   dashboard looks (theme, text size, sidebar width and whether it is
-  collapsed, whether a session's Details panel is open, where a session's
-  panels sit and their sizes, the panel layouts you saved, the embedded
-  Environment terminal's height, terminal font size, line wrapping in
-  Changes, whether single-key shortcuts are on); where you were (the
+  collapsed, whether a session's Details panel is open and which of its
+  sections are folded, where a session's panels sit and their sizes, the
+  panel layouts you saved, the embedded Environment terminal's height,
+  terminal font size, line wrapping in Changes, whether single-key shortcuts are on); where you were (the
   workspace you last opened, whether the sidebar lists only your own sessions,
   and the view you last chose for each of your last 200 sessions, by session id);
   the mode you last launched each agent in; which update notices you
@@ -563,8 +563,9 @@ account owner's home, whose `~/.omp/agent` the session mounts:
 | oh-my-pi | `~/.omp/agent/sessions`, `~/.omp/agent/blobs` |
 
 Deleting a session (`cloudfield delete <session-id>`) deletes the files of
-the conversation it recorded, for these four agents, unless another session
-records the same conversation: a person can open any of their conversations
+the conversation it recorded, and of those its
+[unwinds](enhanced-sessions.md#unwind-to-an-earlier-message) left, for these
+four agents, unless another session records the same conversation: a person can open any of their conversations
 from the agent's own resume list. It deletes only files and folders named by
 an id of the form the agent gives conversations, a UUID, and made after the
 session was created, by their birth time. A conversation begun before the

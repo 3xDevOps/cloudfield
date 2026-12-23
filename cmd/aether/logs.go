@@ -207,6 +207,11 @@ type acpItem struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
 	} `json:"notice"`
+	Unwind *struct {
+		From     int64 `json:"from"`
+		Messages int   `json:"messages"`
+		Undo     bool  `json:"undo"`
+	} `json:"unwind"`
 }
 
 type acpMessage struct {
@@ -284,6 +289,11 @@ func (l *acpLog) add(f protocol.ACPFrame) *acpEntry {
 		id, text = strconv.FormatInt(f.Seq, 10), "notice "+it.Notice.Severity+": "+it.Notice.Title
 		if it.Notice.Description != "" {
 			text += ": " + it.Notice.Description
+		}
+	case it.Kind == "unwind" && it.Unwind != nil:
+		id, text = strconv.FormatInt(f.Seq, 10), fmt.Sprintf("[unwound, messages removed from the agent's memory: %d]", it.Unwind.Messages)
+		if it.Unwind.Undo {
+			text = "[unwind undone]"
 		}
 	default:
 		return nil
@@ -387,6 +397,19 @@ func hasReset(frames []protocol.ACPFrame) bool {
 	})
 }
 
+// withoutUndone leaves out what happened between an unwind and its undo: an
+// unwind to the first message starts a conversation, whose reset would drop
+// the one the undo brought back.
+func withoutUndone(frames []protocol.ACPFrame) []protocol.ACPFrame {
+	for _, f := range slices.Clone(frames) {
+		var it acpItem
+		if json.Unmarshal(f.Item, &it) == nil && it.Unwind != nil && it.Unwind.Undo {
+			frames = slices.DeleteFunc(frames, func(g protocol.ACPFrame) bool { return g.Seq >= it.Unwind.From && g.Seq < f.Seq })
+		}
+	}
+	return frames
+}
+
 // One agent resumes a message or thought under its MessageID only after
 // entries of other kinds, so the one whose first segment is off the page is
 // the page's first message or its first thought.
@@ -414,8 +437,8 @@ func printACPLogs(c *protocol.Client, w io.Writer, runID string, limit int, open
 		for i, f := range res.Frames {
 			res.Frames[i] = fullACPFrame(c, runID, f)
 		}
-		frames, truncated = append(res.Frames, frames...), res.TruncatedBefore
-		if len(res.Frames) == 0 || res.Frames[0].Seq <= res.OldestSeq || hasReset(res.Frames) || enough(acpLogOf(frames).entries, limit) {
+		frames, truncated = withoutUndone(slices.Concat(res.Frames, frames)), res.TruncatedBefore
+		if len(res.Frames) == 0 || res.Frames[0].Seq <= res.OldestSeq || hasReset(frames) || enough(acpLogOf(frames).entries, limit) {
 			break
 		}
 		before = res.Frames[0].Seq

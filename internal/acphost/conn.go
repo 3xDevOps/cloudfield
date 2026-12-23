@@ -70,6 +70,7 @@ type AgentInfo struct {
 	LoadSession     bool
 	Resume          bool
 	List            bool
+	Fork            bool
 	Steering        bool
 	PromptImages    bool
 	PromptEmbedded  bool
@@ -87,6 +88,7 @@ type initializeResult struct {
 		SessionCapabilities struct {
 			Resume json.RawMessage `json:"resume"`
 			List   json.RawMessage `json:"list"`
+			Fork   json.RawMessage `json:"fork"`
 		} `json:"sessionCapabilities"`
 	} `json:"agentCapabilities"`
 	AgentInfo *struct {
@@ -169,9 +171,12 @@ type Conn struct {
 	lastActivity atomic.Int64
 	// answers counts session/prompt answers read from the agent, in wire
 	// order with requests.
-	answers    atomic.Int64
-	autoAllow  bool
-	autoAnswer func(Request, <-chan struct{}) (AutoAnswer, bool)
+	answers atomic.Int64
+	// permissions counts the permission requests in hand: one is not in
+	// pending yet when its own tool call update arrives.
+	permissions atomic.Int64
+	autoAllow   bool
+	autoAnswer  func(Request, <-chan struct{}) (AutoAnswer, bool)
 	// childSessions declares the ACP subagents client capability.
 	childSessions bool
 	// childUpdates asks opencode acp for childUpdateMethod.
@@ -339,6 +344,7 @@ func (c *Conn) setInfo(res initializeResult) error {
 		LoadSession:     caps.LoadSession,
 		Resume:          present(caps.SessionCapabilities.Resume),
 		List:            present(caps.SessionCapabilities.List),
+		Fork:            present(caps.SessionCapabilities.Fork),
 		Steering:        res.Meta.Steering.Supported,
 		PromptImages:    caps.PromptCapabilities.Image,
 		PromptEmbedded:  caps.PromptCapabilities.EmbeddedContext,
@@ -779,6 +785,8 @@ func (c *Conn) permission(ctx context.Context, params json.RawMessage, rpcID str
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, acp.NewInvalidParams(map[string]any{"error": err.Error()})
 	}
+	c.permissions.Add(1)
+	defer c.permissions.Add(-1)
 	cancelled := c.nextCancel()
 	parent, err := c.awaitSession(ctx, p.SessionID, cancelled)
 	switch {
@@ -1169,6 +1177,11 @@ func (c *Conn) drain() {
 	for c.waiting > 0 {
 		c.idle.Wait()
 	}
+}
+
+// requestOpen reports whether the agent waits for an answer to a request.
+func (c *Conn) requestOpen() bool {
+	return c.permissions.Load() > 0 || len(c.pendingRequests()) > 0
 }
 
 func (c *Conn) pendingRequests() []Request {

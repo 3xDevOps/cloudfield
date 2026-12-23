@@ -34,7 +34,7 @@ var errScopedReboot = fmt.Errorf("%w save no memory to disk, and a stop of this 
 // Caller holds s.mu.
 func (s *Scheduler) staysPausedLocked(e *supervised) bool {
 	conversation := e.agentSessionID != "" && (e.launchMode != domain.LaunchTUI || domain.ValidAgentSessionID(e.agentSessionID))
-	return !s.resumes(e.harness) || !conversation || len(e.pendingInputs) > 0 || len(e.sudo) > 0
+	return s.warmWakeOnly(e.containerID) || !s.resumes(e.harness) || !conversation || len(e.pendingInputs) > 0 || len(e.sudo) > 0
 }
 
 // turnPending reports whether e's agent is in a turn or has work of one
@@ -44,7 +44,7 @@ func (s *Scheduler) staysPausedLocked(e *supervised) bool {
 func (s *Scheduler) turnPending(e *supervised) bool {
 	s.mu.Lock()
 	enhanced := e.acp && e.launchMode == domain.LaunchACP
-	working := e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools || e.betweenTurns
+	working := e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools || e.betweenTurns || s.worksUnderSuccessLocked(e)
 	s.mu.Unlock()
 	if working || !enhanced {
 		return working
@@ -166,7 +166,7 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 	}
 	keep := working || s.staysPausedLocked(e)
 	if keep && (asleep || s.rebooting.Load()) {
-		running := asleep && e.asleepRunning && !e.asleepHalted
+		running := asleep && !e.asleepHalted && (e.asleepRunning || s.warmWakeOnly(cid))
 		s.mu.Unlock()
 		if s.rebooting.Load() {
 			return errScopedReboot
@@ -174,21 +174,7 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 		if !running {
 			return nil
 		}
-		// A failed wake or a restart whose halt failed left it running: it
-		// holds an awake session until it is halted as it stands.
-		vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
-		if !ok {
-			return errors.New("runtime cannot pause a session VM in memory")
-		}
-		if !vms.Halted(ctx, cid) {
-			if err := vms.Halt(ctx, cid); err != nil {
-				return fmt.Errorf("pause the VM of a sleeping session, which still runs: %w", err)
-			}
-		}
-		s.mu.Lock()
-		e.asleepHalted = true
-		s.mu.Unlock()
-		return nil
+		return s.haltSleepingVM(ctx, e, cid)
 	}
 	if !asleep {
 		e.sleeping = true
@@ -208,6 +194,24 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 		return s.stopVMKeepingDisks(ctx, e, "which the operator paused", stoppedForOperatorNote)
 	}
 	return s.haltForOperator(ctx, e, cid)
+}
+
+// A lost reply or recovery before a worker reconnects can leave an
+// asleep session running. Caller holds e.lifecycleMu.
+func (s *Scheduler) haltSleepingVM(ctx context.Context, e *supervised, cid runtime.ID) error {
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	if !ok {
+		return errors.New("runtime cannot pause a session VM in memory")
+	}
+	if !vms.Halted(ctx, cid) {
+		if err := vms.Halt(ctx, cid); err != nil {
+			return fmt.Errorf("pause the VM of a sleeping session, which still runs: %w", err)
+		}
+	}
+	s.mu.Lock()
+	e.asleepRunning, e.asleepHalted = true, true
+	s.mu.Unlock()
+	return nil
 }
 
 // leaveHeld is stopForOperator for a session the operator holds, whose VM
@@ -245,16 +249,18 @@ func (s *Scheduler) haltForOperator(ctx context.Context, e *supervised, cid runt
 		}
 	}
 	detachErr := errors.Join(detachErrs...)
-	if err := vms.Halt(ctx, cid); err != nil {
+	err := vms.Halt(ctx, cid)
+	if err != nil && !errors.Is(err, runtime.ErrHaltPending) {
 		s.mu.Lock()
 		e.paused = false
 		e.saveFailedAt = time.Now().UTC()
 		s.mu.Unlock()
 		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), e), s.unmarkAsleep(e))
 	}
+	halted := err == nil || s.runHalted(ctx, e.runID)
 	s.mu.Lock()
-	e.asleepRunning, e.asleepHeld, e.asleepHalted = true, true, true
+	e.asleepRunning, e.asleepHeld, e.asleepHalted = true, true, halted
 	s.mu.Unlock()
 	s.endSleep(e, true)
-	return detachErr
+	return errors.Join(err, detachErr)
 }
