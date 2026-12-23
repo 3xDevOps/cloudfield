@@ -36,6 +36,7 @@ func TestWhatBelongsToTheAgent(t *testing.T) {
 		{32, 31, 30, "/usr/bin/node", "node codex app-server", true},
 		{33, 32, 30, "/home/codex", "codex app-server", true},
 		{34, 33, 34, "/usr/bin/bash", "bash -lc ls", false},
+		{37, 33, 30, "/home/codex-code-mode-host", "codex-code-mode-host --listen", true},
 		{35, 30, 30, "/usr/bin/node", "node codex", true},
 		{36, 35, 30, "/usr/bin/node", "node codex app-server", true},
 		// An agent in node: a command leads its own session, also once its
@@ -49,7 +50,10 @@ func TestWhatBelongsToTheAgent(t *testing.T) {
 		// An agent that is one program of its own.
 		{50, 30, 30, "/home/omp", "omp", true},
 		{51, 50, 30, "/usr/bin/sleep", "sleep 1", false},
-		{52, 50, 52, "/home/omp", "omp serve", true},
+		{52, 50, 52, "/home/omp", "omp worker", true},
+		// Its daemon, which dev-exec adopts, and an MCP server it runs.
+		{53, 10, 53, "/home/omp", "omp __omp_worker_daemon", true},
+		{54, 53, 53, "/usr/bin/python3", "python3 mcp.py", false},
 	} {
 		dir := filepath.Join(proc, fmt.Sprint(p.pid))
 		if err := os.Mkdir(dir, 0o755); err != nil {

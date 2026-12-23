@@ -87,7 +87,7 @@ func isAgents(proc, pid string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if p.host() != "" {
+	if p.host() != "" || p.helps() {
 		return true, nil
 	}
 	parent, err := readAgentProcess(proc, p.parent)
@@ -150,4 +150,11 @@ func (p agentProcess) host() string {
 		return p.args[1]
 	}
 	return ""
+}
+
+// helps reports whether p is a program of an agent's own that its parent
+// does not tell from a command: Codex hands each of its commands to the
+// first, and omp's daemon outlives the process that started it.
+func (p agentProcess) helps() bool {
+	return filepath.Base(p.exe) == "codex-code-mode-host" || len(p.args) > 1 && p.args[1] == "__omp_worker_daemon"
 }

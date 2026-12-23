@@ -1356,7 +1356,9 @@ sets every other one to `0`, unless its score is higher, and moves it to
 - a child of one of the agent's processes that runs the same program file or,
   where the parent is `node`, is neither a shell nor the leader of a session.
   Node agents start their commands as session leaders, which a command still
-  is once its shell replaced itself with it.
+  is once its shell replaced itself with it;
+- Codex's `codex-code-mode-host`, through which it runs its commands, or omp's
+  `__omp_worker_daemon`, which leaves the process that started it.
 
 Anything else is a command, and so is what a command that ended left
 running, which `dev-exec` adopts. What a `node` agent starts directly without
