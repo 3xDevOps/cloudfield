@@ -31,9 +31,11 @@ const (
 	sendChunk = 256 << 10
 	// sendStall ends a download whose machine takes nothing for so long.
 	sendStall = 30 * time.Second
-	maxHeld   = 1 << 20
-	indexFile = "index.json"
-	packedExt = ".zst"
+	// sendRecheck is Server.recheck.
+	sendRecheck = 5 * time.Second
+	maxHeld     = 1 << 20
+	indexFile   = "index.json"
+	packedExt   = ".zst"
 )
 
 // Images is the main server's image store.
@@ -65,12 +67,17 @@ type Wanted struct {
 type Server struct {
 	cfg  Config
 	send *rate.Limiter
+	// recheck is how often a download under way is checked to be allowed.
+	recheck time.Duration
 
-	mu sync.Mutex
-	// wants is by base ID too, and nil until the first pass read it.
+	// reading keeps an older read from replacing a newer one.
+	reading sync.Mutex
+	mu      sync.Mutex
+	// wants is what was wanted when it was last read.
 	wants []want
 	// entries is what was packed, by base ID; held is what each machine
-	// last reported.
+	// last reported, and has no
+	// entry for one that did not since this server started.
 	entries map[string]vmimage.PackedBase
 	held    map[string]map[string]bool
 }
@@ -82,7 +89,7 @@ type want struct {
 
 // NewServer reads what cfg.Dir holds of an earlier run.
 func NewServer(cfg Config) (*Server, error) {
-	s := &Server{cfg: cfg, send: rate.NewLimiter(sendRate, sendChunk), entries: map[string]vmimage.PackedBase{}, held: map[string]map[string]bool{}}
+	s := &Server{cfg: cfg, send: rate.NewLimiter(sendRate, sendChunk), recheck: sendRecheck, entries: map[string]vmimage.PackedBase{}, held: map[string]map[string]bool{}}
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("envcopy: %w", err)
 	}
@@ -106,14 +113,8 @@ func (s *Server) Run(ctx context.Context) {
 	tick := time.NewTicker(packEvery)
 	defer tick.Stop()
 	for {
-		var short *disk.Shortage
-		switch err := s.Pack(ctx); {
-		case ctx.Err() != nil:
-			return
-		case errors.As(err, &short):
-			slog.Info("envcopy: no room to pack a saved environment for the joined machines; trying again later", "error", err)
-		case err != nil:
-			slog.Warn("envcopy: pack the saved environments for the joined machines", "error", err)
+		if err := s.Pack(ctx); err != nil && ctx.Err() == nil {
+			logPass("pack the saved environments for the joined machines", err)
 		}
 		select {
 		case <-tick.C:
@@ -123,26 +124,56 @@ func (s *Server) Run(ctx context.Context) {
 	}
 }
 
-// Pack makes one pass: it drops what is not wanted any more and every packed
-// copy no machine lacks, then packs, one after another, what one does.
-func (s *Server) Pack(ctx context.Context) error {
+// logPass logs each error of a pass. Short room is no fault.
+func logPass(what string, err error) {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, one := range joined.Unwrap() {
+			logPass(what, one)
+		}
+		return
+	}
+	level := slog.LevelWarn
+	if errors.As(err, new(*disk.Shortage)) {
+		level = slog.LevelInfo
+	}
+	slog.Log(context.Background(), level, "envcopy: "+what+"; trying again later", "error", err)
+}
+
+// read reads what is wanted now. What a machine is listed and sent goes by
+// it, so a refusal counts from the moment it is stored.
+func (s *Server) read(ctx context.Context) ([]want, error) {
+	s.reading.Lock()
+	defer s.reading.Unlock()
 	wanted, err := s.cfg.Wanted(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	wants := []want{}
+	wants := make([]want, 0, len(wanted))
 	for _, w := range wanted {
 		base, lookErr := s.cfg.Images.LookupBase(w.Ref)
 		if errors.Is(lookErr, runtime.ErrNotFound) {
 			continue
 		}
 		if lookErr != nil {
-			return lookErr
+			return nil, lookErr
 		}
 		wants = append(wants, want{w, base.ID})
 	}
 	s.mu.Lock()
 	s.wants = wants
+	s.mu.Unlock()
+	return wants, nil
+}
+
+// Pack makes one pass: it drops what is not wanted any more and every packed
+// copy no machine lacks, then packs, one after another, what one does. One
+// that cannot be packed does not hold up the next.
+func (s *Server) Pack(ctx context.Context) error {
+	wants, err := s.read(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
 	for id := range s.entries {
 		if !slices.ContainsFunc(wants, func(w want) bool { return w.id == id }) {
 			delete(s.entries, id)
@@ -153,35 +184,41 @@ func (s *Server) Pack(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, w := range wants {
-		if !s.lacking(w) {
-			continue
+	var failed error
+	tried := map[string]bool{}
+	for {
+		// Packing takes minutes: what is wanted may have changed.
+		if wants, err = s.read(ctx); err != nil {
+			return errors.Join(failed, err)
 		}
-		if err = s.packOne(ctx, w); err != nil {
-			return err
+		next := slices.IndexFunc(wants, func(w want) bool { return !tried[w.id] && s.lacking(w) })
+		if next < 0 {
+			return failed
+		}
+		tried[wants[next].id] = true
+		if err = s.packOne(ctx, wants[next]); ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			failed = errors.Join(failed, err)
 		}
 	}
-	return nil
 }
 
-// lacking reports whether a machine needs a packed copy of w and there is
-// none.
+// lacking reports whether a machine lacks w and there is no packed copy. A
+// machine that did not report since this server started may hold it.
 func (s *Server) lacking(w want) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.neededLocked(w) {
+	e, known := s.entries[w.id]
+	if !slices.ContainsFunc(w.Machines, func(m string) bool { return s.held[m] != nil && !s.held[m][e.Digest] }) {
 		return false
 	}
-	e, known := s.entries[w.id]
 	if !known {
 		return true
 	}
 	_, err := os.Stat(s.file(e.Digest))
 	return err != nil
-}
-
-func (s *Server) neededLocked(w want) bool {
-	return slices.ContainsFunc(w.Machines, func(m string) bool { return !s.held[m][s.entries[w.id].Digest] })
 }
 
 func (s *Server) packOne(ctx context.Context, w want) error {
@@ -199,8 +236,8 @@ func (s *Server) packOne(ctx context.Context, w want) error {
 	return s.storeLocked()
 }
 
-// dropFilesLocked deletes every packed copy no machine needs. A download
-// under way keeps its open file.
+// dropFilesLocked deletes every packed copy that no machine lacks or may
+// lack. A download under way keeps its open file.
 func (s *Server) dropFilesLocked() error {
 	files, err := os.ReadDir(s.cfg.Dir)
 	if err != nil {
@@ -208,7 +245,7 @@ func (s *Server) dropFilesLocked() error {
 	}
 	keep := map[string]bool{indexFile: true}
 	for _, w := range s.wants {
-		if s.neededLocked(w) {
+		if slices.ContainsFunc(w.Machines, func(m string) bool { return !s.held[m][s.entries[w.id].Digest] }) {
 			keep[s.entries[w.id].Digest+packedExt] = true
 		}
 	}
@@ -281,10 +318,12 @@ func (s *Server) Copied(machine string) (held, wanted int) {
 	return held, wanted
 }
 
-// listedLocked is what machine is to have and was packed, in order.
-func (s *Server) listedLocked(machine string) []vmimage.PackedBase {
+// listed is what machine is to have of wants and was packed, in order.
+func (s *Server) listed(wants []want, machine string) []vmimage.PackedBase {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	listed := []vmimage.PackedBase{}
-	for _, w := range s.wants {
+	for _, w := range wants {
 		if e, known := s.entries[w.id]; known && slices.Contains(w.Machines, machine) {
 			listed = append(listed, e)
 		}
@@ -309,16 +348,24 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	machine, _ := s.cfg.Caller(r.Context())
-	s.mu.Lock()
-	known, listing := s.wants != nil, Listing{Environments: s.listedLocked(machine)}
-	s.mu.Unlock()
-	if !known {
+	wants, err := s.read(r.Context())
+	if err != nil {
 		// A machine drops what is not listed.
-		http.Error(w, "the saved environments are not read yet", http.StatusServiceUnavailable)
+		slog.Warn("envcopy: read the saved environments a machine may have", "machine", machine, "error", err)
+		http.Error(w, "the saved environments cannot be read now", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(listing)
+	_ = json.NewEncoder(w).Encode(Listing{Environments: s.listed(wants, machine)})
+}
+
+// allowed reports whether machine may have the environment with digest now.
+func (s *Server) allowed(ctx context.Context, machine, digest string) (bool, error) {
+	wants, err := s.read(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(s.listed(wants, machine), func(e vmimage.PackedBase) bool { return e.Digest == digest }), nil
 }
 
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
@@ -331,7 +378,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	holds := map[string]bool{}
-	for _, e := range s.listedLocked(machine) {
+	for _, e := range s.entries {
 		if slices.Contains(held.Digests, e.Digest) {
 			holds[e.Digest] = true
 		}
@@ -347,9 +394,12 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	machine, _ := s.cfg.Caller(r.Context())
-	s.mu.Lock()
-	listed := slices.ContainsFunc(s.listedLocked(machine), func(e vmimage.PackedBase) bool { return e.Digest == digest })
-	s.mu.Unlock()
+	listed, err := s.allowed(r.Context(), machine, digest)
+	if err != nil {
+		slog.Warn("envcopy: read the saved environments a machine may have", "machine", machine, "error", err)
+		http.Error(w, "the saved environments cannot be read now", http.StatusServiceUnavailable)
+		return
+	}
 	if !listed {
 		http.Error(w, "no such saved environment is listed for this machine", http.StatusNotFound)
 		return
@@ -372,20 +422,38 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		slog.Debug("envcopy: a download keeps its connection's read deadline", "error", err)
 	}
 	w.Header().Set("Content-Type", "application/zstd")
-	http.ServeContent(&slowWriter{ResponseWriter: w, control: control, ctx: r.Context(), limit: s.send}, r, "", time.Time{}, struct{ io.ReadSeeker }{f})
+	http.ServeContent(&slowWriter{
+		ResponseWriter: w, control: control, ctx: r.Context(), limit: s.send, recheck: s.recheck, checked: time.Now(),
+		allowed: func() (bool, error) { return s.allowed(r.Context(), machine, digest) },
+	}, r, "", time.Time{}, struct{ io.ReadSeeker }{f})
 }
 
+var errNotAllowed = errors.New("envcopy: the machine may not have this saved environment any more")
+
 // slowWriter writes at most at limit's rate, for as long as the machine
-// keeps taking it.
+// keeps taking it and may have it.
 type slowWriter struct {
 	http.ResponseWriter
 	control *http.ResponseController
 	ctx     context.Context
 	limit   *rate.Limiter
+	allowed func() (bool, error)
+	recheck time.Duration
+	checked time.Time
 }
 
 func (w *slowWriter) Write(p []byte) (n int, err error) {
 	for len(p) > 0 {
+		if time.Since(w.checked) >= w.recheck {
+			may, checkErr := w.allowed()
+			if checkErr != nil {
+				return n, checkErr
+			}
+			if !may {
+				return n, errNotAllowed
+			}
+			w.checked = time.Now()
+		}
 		chunk := p[:min(len(p), sendChunk)]
 		if err = w.limit.WaitN(w.ctx, len(chunk)); err != nil {
 			return n, err

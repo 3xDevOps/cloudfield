@@ -38,6 +38,18 @@ type Environments interface {
 // which no registry has.
 func IsSavedEnvironment(image string) bool { return strings.HasPrefix(image, "aether/member-") }
 
+// EnvironmentInUse is the saved environment new sessions of member start
+// from: the newest one no launch has found unable to start, and "" for the
+// standard image.
+func (s *Scheduler) EnvironmentInUse(ctx context.Context, member domain.MemberID) (string, error) {
+	m, err := s.cfg.Store.GetMember(ctx, member)
+	if err != nil {
+		return "", err
+	}
+	image, _, err := s.sessionImage(ctx, m)
+	return image, err
+}
+
 // MachineNeed is what a new session asks of the machine it goes to:
 // localfleet.Need.
 type MachineNeed struct {
@@ -171,11 +183,15 @@ func (s *Scheduler) chooseMachine(ctx context.Context, ws *domain.Workspace, mem
 		}
 		return "", nil
 	}
-	if member.Image != "" {
+	image, _, err := s.sessionImage(ctx, member)
+	if err != nil {
+		return "", err
+	}
+	if image != "" {
 		if s.cfg.Environments == nil {
 			among = nil
 		} else {
-			among = s.cfg.Environments.Holding(member.Image, among)
+			among = s.cfg.Environments.Holding(image, among)
 		}
 		if len(among) == 0 {
 			if pin != "" {

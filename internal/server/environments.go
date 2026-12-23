@@ -16,10 +16,12 @@ import (
 )
 
 // openEnvironments opens what copies saved environments to the machines
-// joined to this server.
-func (s *Server) openEnvironments(dataDir string, images *vmimage.Store) (*envcopy.Server, error) {
+// joined to this server. inUse is the one sessions of a member start from,
+// and "" for none.
+func (s *Server) openEnvironments(dataDir string, images *vmimage.Store, inUse func(context.Context, domain.MemberID) (string, error)) (*envcopy.Server, error) {
 	return envcopy.NewServer(envcopy.Config{
-		Dir: filepath.Join(dataDir, "vm", "environments"), Images: images, Wanted: s.wantedEnvironments,
+		Dir: filepath.Join(dataDir, "vm", "environments"), Images: images,
+		Wanted: func(ctx context.Context) ([]envcopy.Wanted, error) { return s.wantedEnvironments(ctx, inUse) },
 		Caller: func(ctx context.Context) (string, bool) {
 			caller, ok := localfleet.CallerFrom(ctx)
 			return caller.Machine, ok
@@ -35,7 +37,7 @@ func (s *Server) serveEnvironments(ctx context.Context, host domain.HostID, key 
 // wantedEnvironments is each saved environment with the machines that take
 // its member's sessions now: a member who keeps their sessions off a
 // machine keeps their saved environment off it too.
-func (s *Server) wantedEnvironments(ctx context.Context) ([]envcopy.Wanted, error) {
+func (s *Server) wantedEnvironments(ctx context.Context, inUse func(context.Context, domain.MemberID) (string, error)) ([]envcopy.Wanted, error) {
 	hosts, err := s.db.ListHosts(ctx)
 	if err != nil {
 		return nil, err
@@ -46,7 +48,14 @@ func (s *Server) wantedEnvironments(ctx context.Context) ([]envcopy.Wanted, erro
 	}
 	wanted := make([]envcopy.Wanted, 0, len(saved))
 	for _, e := range saved {
-		w := envcopy.Wanted{Ref: e.Image}
+		image, useErr := inUse(ctx, e.Member)
+		if useErr != nil {
+			return nil, useErr
+		}
+		if image == "" {
+			continue
+		}
+		w := envcopy.Wanted{Ref: image}
 		for _, h := range hosts {
 			if h.RemovedAt != nil || h.LostAt != nil || h.Mode != domain.HostOn && h.Mode != domain.HostNamed {
 				continue

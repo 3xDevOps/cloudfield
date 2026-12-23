@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"path/filepath"
@@ -59,10 +60,11 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	on, named := host("on", domain.HostOn), host("named", domain.HostNamed)
 	host("off", domain.HostOff)
 	host("joined", domain.HostJoined)
+	used := image
 	want := func(machines ...domain.HostID) {
 		t.Helper()
-		got, readErr := s.wantedEnvironments(ctx)
-		if readErr != nil || len(got) != 1 || got[0].Ref != image {
+		got, readErr := s.wantedEnvironments(ctx, func(context.Context, domain.MemberID) (string, error) { return used, nil })
+		if readErr != nil || len(got) != 1 || got[0].Ref != used {
 			t.Fatalf("wanted = %+v, %v; want %s alone", got, readErr, image)
 		}
 		var ids []string
@@ -80,6 +82,14 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(named)
+	// The one sessions start from is copied, not a newer one that does not
+	// start.
+	used = "aether/member-one:0"
+	want(named)
+	used = ""
+	if got, readErr := s.wantedEnvironments(ctx, func(context.Context, domain.MemberID) (string, error) { return used, nil }); readErr != nil || len(got) != 0 {
+		t.Errorf("wanted for a member on the standard image = %+v, %v; want none", got, readErr)
+	}
 }
 
 func TestOnlyASavedEnvironmentIsNamedByDigest(t *testing.T) {

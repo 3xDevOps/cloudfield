@@ -100,7 +100,13 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.environments, err = s.openEnvironments(dir, images); err != nil {
+	if s.environments, err = s.openEnvironments(dir, images, func(ctx context.Context, member domain.MemberID) (string, error) {
+		m, readErr := db.GetMember(ctx, member)
+		if readErr != nil {
+			return "", readErr
+		}
+		return m.Image, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	bus, err := events.NewInProc(ctx, nil)
@@ -295,9 +301,6 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if _, err = images.SaveBase(ctx, vmimage.Disk{Path: root, Format: vmimage.FormatRaw}, vmimage.Base{}, image, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.environments.Pack(ctx); err != nil {
-		t.Fatal(err)
-	}
 	copies, err := fleetlink.Endpoint{
 		URL: "https://server.example:2222", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:]), Dialer: channelDialer{dial(hostproto.UserLink), hostproto.ChannelCopy},
 	}.Client()
@@ -312,8 +315,12 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if held := s.environments.Holding(image, []string{enrolled.WorkerID}); len(held) != 0 {
 		t.Fatalf("%v holds the environment before a copy", held)
 	}
-	if err = envcopy.NewPuller(copies, "https://server.example:2222", own).Pull(ctx); err != nil {
-		t.Fatal(err)
+	// Its first report says that it holds nothing; the copy is packed then.
+	puller := envcopy.NewPuller(copies, "https://server.example:2222", own)
+	for _, step := range []func(context.Context) error{puller.Pull, s.environments.Pack, puller.Pull} {
+		if err = step(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	digest, err := s.environmentDigest(image)
 	if err != nil {

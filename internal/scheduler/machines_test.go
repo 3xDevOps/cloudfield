@@ -440,6 +440,21 @@ func TestASavedEnvironmentGoesOnlyWhereACopyIs(t *testing.T) {
 			t.Fatalf("with a copy, pin %q = %q, %v; want %s", pin, machine, err, h.ID)
 		}
 	}
+	// One that does not start is passed over, as the launch itself does: the
+	// session starts from the standard image, which needs no copy.
+	delete(held, image)
+	e.sched.mu.Lock()
+	e.sched.unstartableImages[image] = "it does not boot"
+	e.sched.mu.Unlock()
+	if machine, err := choose(string(h.ID)); err != nil || machine != h.ID {
+		t.Fatalf("pinned with an environment that does not start = %q, %v; want %s", machine, err, h.ID)
+	}
+	if err := e.db.UpdateMemberImage(t.Context(), e.member.ID, image); err != nil {
+		t.Fatal(err)
+	}
+	if used, err := e.sched.EnvironmentInUse(t.Context(), e.member.ID); err != nil || used != "" {
+		t.Fatalf("the environment in use = %q, %v; want the standard image", used, err)
+	}
 }
 
 // The note of a session closed after its machine switched its VM off names

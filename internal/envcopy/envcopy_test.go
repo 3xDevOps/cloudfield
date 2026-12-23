@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -39,6 +40,9 @@ func unchecked() *disk.Ledger { return disk.NewLedger(nil, -1, 0) }
 // "b", each connection "a"'s.
 type site struct {
 	*Server
+	// packs is each PackBase asked for; before is called as one begins.
+	packs    []string
+	before   func(ref string) error
 	images   *vmimage.Store
 	dir      string
 	wanted   []string
@@ -47,6 +51,28 @@ type site struct {
 	caller string
 	http   *httptest.Server
 	disks  map[string][]byte
+}
+
+// countedImages is a site's store, which notes and may refuse a PackBase.
+type countedImages struct{ *site }
+
+func (c countedImages) LookupBase(ref string) (vmimage.Base, error) { return c.images.LookupBase(ref) }
+
+func (c countedImages) PackBase(ctx context.Context, ref, dst string) (vmimage.PackedBase, error) {
+	c.packs = append(c.packs, ref)
+	if c.before != nil {
+		if err := c.before(ref); err != nil {
+			return vmimage.PackedBase{}, err
+		}
+	}
+	return c.images.PackBase(ctx, ref, dst)
+}
+
+// reports has machine report that it holds nothing.
+func (s *site) reports(machine string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held[machine] = map[string]bool{}
 }
 
 func newSite(t *testing.T) *site {
@@ -58,6 +84,7 @@ func newSite(t *testing.T) *site {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.reports("a")
 	s.http = httptest.NewUnstartedServer(s.Handler())
 	// The service's connections bound a request and its answer.
 	s.http.Config.ReadTimeout, s.http.Config.WriteTimeout = 300*time.Millisecond, 300*time.Millisecond
@@ -68,7 +95,7 @@ func newSite(t *testing.T) *site {
 
 func (s *site) config() Config {
 	return Config{
-		Dir: filepath.Join(s.dir, "packed"), Images: s.images,
+		Dir: filepath.Join(s.dir, "packed"), Images: countedImages{s},
 		Wanted: func(context.Context) ([]Wanted, error) {
 			var wanted []Wanted
 			for _, ref := range s.wanted {
@@ -151,6 +178,7 @@ func TestAMachineCopiesTheListedEnvironmentsAndDropsTheRest(t *testing.T) {
 		t.Errorf("%d packed copies are left that every machine holds", n)
 	}
 	s.machines = []string{"a", "b"}
+	s.reports("b")
 	s.pack(t)
 	if n := s.packedFiles(t); n != 2 {
 		t.Errorf("%d packed copies for a machine that joined, want 2", n)
@@ -168,27 +196,139 @@ func TestAMachineCopiesTheListedEnvironmentsAndDropsTheRest(t *testing.T) {
 	if _, err := store.LookupBase(Ref(old)); !errors.Is(err, runtime.ErrNotFound) {
 		t.Errorf("the replaced environment = %v, want it gone", err)
 	}
-	// A restart of the main server packs nothing again.
-	before, err := os.Stat(s.file(s.holding(t, "aether/member-two:2", "a")))
+}
+
+// After a restart the main server does not know what each machine holds
+// until it reports, and packs nothing for it before.
+func TestARestartPacksNothingBeforeAMachineReported(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "aether/member-two:1", 100<<10)
+	s.pack(t)
+	store, _ := openStore(t, unchecked())
+	p := NewPuller(s.http.Client(), s.http.URL, store)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.pack(t)
+	restart := func() {
+		var err error
+		if s.Server, err = NewServer(s.config()); err != nil {
+			t.Fatal(err)
+		}
+		s.http.Config.Handler, s.packs = s.Handler(), nil
+	}
+	restart()
+	s.pack(t)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.pack(t)
+	if len(s.packs) != 0 {
+		t.Errorf("packed %v that the machine holds", s.packs)
+	}
+	s.holding(t, "aether/member-one:1", "a")
+	// A copy that waits for a machine is kept over a restart.
+	s.machines = []string{"a", "b"}
+	s.reports("b")
+	s.pack(t)
+	restart()
+	s.pack(t)
+	if n := s.packedFiles(t); n != 2 || len(s.packs) != 0 {
+		t.Errorf("a restart left %d packed copies and packed %v, want 2 and none", n, s.packs)
+	}
+}
+
+// A machine that may not have an environment any more is not listed it,
+// whatever the pass under way began with.
+func TestARefusalCountsWhileEnvironmentsArePacked(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "aether/member-two:1", 100<<10)
+	s.before = func(string) error {
+		s.machines = nil
+		return nil
+	}
+	s.pack(t)
+	if !slices.Equal(s.packs, []string{"aether/member-one:1"}) {
+		t.Errorf("packed %v after the refusal, want only the one under way", s.packs)
+	}
+	store, _ := openStore(t, unchecked())
+	p := NewPuller(s.http.Client(), s.http.URL, store)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if tags, err := store.Tags(repo); err != nil || len(tags) != 0 {
+		t.Errorf("the machine holds %v (%v), want nothing", tags, err)
+	}
+	// Allowed again, copied, and refused with no pass after it.
+	s.machines, s.before = []string{"a"}, nil
+	s.pack(t)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	digest := s.holding(t, "aether/member-one:1", "a")
+	s.machines = nil
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if tags, err := store.Tags(repo); err != nil || len(tags) != 0 {
+		t.Errorf("the machine holds %v (%v), want nothing", tags, err)
+	}
+	s.machines = []string{"a"}
+	s.pack(t)
+	s.machines = nil
+	resp, err := s.http.Client().Get(s.http.URL + ListPath + "/" + digest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Server, err = NewServer(s.config()); err != nil {
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a download after the refusal = %s, want 404", resp.Status)
+	}
+}
+
+// A download under way ends when its machine may not have it any more.
+func TestARefusalEndsADownload(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 2<<20)
+	s.pack(t)
+	digest := s.Digest("aether/member-one:1")
+	s.send, s.recheck = rate.NewLimiter(1<<20, sendChunk), time.Millisecond
+	var asked atomic.Int32
+	wanted := s.cfg.Wanted
+	s.cfg.Wanted = func(ctx context.Context) ([]Wanted, error) {
+		if asked.Add(1) > 3 {
+			return nil, nil
+		}
+		return wanted(ctx)
+	}
+	resp, err := s.http.Client().Get(s.http.URL + ListPath + "/" + digest)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// Until it read what is wanted, it lists nothing, and says so: a
-	// machine drops what is not listed.
-	s.http.Config.Handler = s.Handler()
-	if err = p.Pull(t.Context()); err == nil || !strings.Contains(err.Error(), "503") {
-		t.Errorf("Pull before the first pass = %v, want a 503", err)
+	defer func() { _ = resp.Body.Close() }()
+	if n, readErr := io.Copy(io.Discard, resp.Body); readErr == nil || n >= resp.ContentLength {
+		t.Errorf("read %d of %d bytes, %v; want the download cut", n, resp.ContentLength, readErr)
 	}
-	if _, err = store.LookupBase(Ref(before.Name()[:64])); err != nil {
-		t.Errorf("a machine dropped what it held: %v", err)
+}
+
+func TestOneThatCannotBePackedDoesNotHoldUpTheNext(t *testing.T) {
+	s := newSite(t)
+	s.save(t, "aether/member-one:1", 100<<10)
+	s.save(t, "aether/member-two:1", 100<<10)
+	broken := errors.New("a read error")
+	s.before = func(ref string) error {
+		if ref == "aether/member-one:1" {
+			return broken
+		}
+		return nil
 	}
-	s.pack(t)
-	after, err := os.Stat(s.file(s.holding(t, "aether/member-two:2")))
-	if err != nil || !os.SameFile(before, after) {
-		t.Errorf("a restart packed an environment again (%v)", err)
+	if err := s.Pack(t.Context()); !errors.Is(err, broken) {
+		t.Errorf("Pack = %v, want what was wrong with the first", err)
+	}
+	if s.Digest("aether/member-one:1") != "" || s.Digest("aether/member-two:1") == "" || len(s.packs) != 2 {
+		t.Errorf("packed %v; want each tried once and the second packed", s.packs)
 	}
 }
 

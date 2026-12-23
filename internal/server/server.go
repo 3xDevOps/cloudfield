@@ -590,7 +590,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			}
 			s.rt, vmCheckouts = vms, &gitengine.VM{Disks: images, Guest: vms.Git}
 			if s.issuer != nil {
-				if s.environments, err = s.openEnvironments(cfg.DataDir, images); err != nil {
+				if s.environments, err = s.openEnvironments(cfg.DataDir, images, func(ctx context.Context, member domain.MemberID) (string, error) {
+					return s.sched.EnvironmentInUse(ctx, member)
+				}); err != nil {
 					return nil, fmt.Errorf("server: %w", err)
 				}
 			}

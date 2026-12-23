@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -59,14 +58,8 @@ func (p *Puller) Run(ctx context.Context) {
 	tick := time.NewTicker(pullEvery)
 	defer tick.Stop()
 	for {
-		var short *disk.Shortage
-		switch err := p.Pull(ctx); {
-		case ctx.Err() != nil:
-			return
-		case errors.As(err, &short):
-			slog.Info("envcopy: no room for another saved environment; sessions keep theirs", "error", err)
-		case err != nil:
-			slog.Warn("envcopy: copy the saved environments of the main server", "error", err)
+		if err := p.Pull(ctx); err != nil && ctx.Err() == nil {
+			logPass("copy the saved environments of the main server", err)
 		}
 		select {
 		case <-tick.C:
