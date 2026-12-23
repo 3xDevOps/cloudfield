@@ -239,8 +239,11 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 					r.summary += "; can't read the checks of its queue run"
 					r.detail += "; queue run: " + runErr.Error()
 				default:
-					if failed := run.Checks().FailedNames; len(failed) > 0 {
-						r.detail += "; failed in the queue's run on commit " + short(tested) + ": " + names(failed)
+					// Not their names: the commit also holds the pull requests
+					// queued ahead of this one, whose writers are others.
+					if failed := run.Checks().Failed; failed > 0 {
+						r.summary += fmt.Sprintf("; %d failed in the queue's run on commit %s", failed, short(tested))
+						r.link = "https://github.com/" + w.Repo + "/commit/" + tested
 					}
 				}
 			}

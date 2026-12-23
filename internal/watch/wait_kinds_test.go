@@ -326,7 +326,7 @@ func TestAChecksWaitDoesNotTellWhatItMayNotRead(t *testing.T) {
 
 // The queue tests a commit of its own, so what failed there is read from
 // the entry's commit, recorded while the pull request was queued.
-func TestAQueueRemovalNamesTheJobsThatFailed(t *testing.T) {
+func TestAQueueRemovalCountsTheJobsThatFailed(t *testing.T) {
 	h, gh := newWaitPRHarness(t)
 	owner := h.run(h.ada, "Ship")
 	gh.set(func(f *fakeGitHub) {
@@ -346,7 +346,11 @@ func TestAQueueRemovalNamesTheJobsThatFailed(t *testing.T) {
 		f.queued = map[string]any{"__typename": "RemovedFromMergeQueueEvent", "createdAt": h.clock.now().UTC().Format(time.RFC3339), "reason": "failed_checks"}
 	})
 	h.clock.advance(2 * PRPollIdle)
-	h.wakeHas(owner.ID, "removed-from-queue", `"reason: failed_checks; failed in the queue's run on commit 2222222: e2e"`)
+	h.wakeHas(owner.ID, "removed-from-queue", `"reason: failed_checks"`, "; 1 failed in the queue's run on commit 2222222.",
+		"Link: https://github.com/acme/app/commit/"+shaTwo)
+	if body := h.inbox.messages(owner.ID)[0].body; strings.Contains(body, "e2e") {
+		t.Fatalf("wake =\n%s\nwant the jobs counted, not named", body)
+	}
 }
 
 // One condition's wake leaves the others held, and says so; each wakes the
@@ -485,7 +489,7 @@ func TestAQueueRemovalNamesNoJobsOfAnotherAttempt(t *testing.T) {
 		})
 		h.clock.advance(2 * PRPollIdle)
 		h.awaitWake(owner.ID)
-		if w := h.only(owner.ID); w.Outcome != "removed-from-queue" || w.Detail != "reason: failed_checks" {
+		if w := h.only(owner.ID); w.Outcome != "removed-from-queue" || strings.Contains(w.Summary, "queue's run") {
 			t.Fatalf("%s: wait = %+v, want the removal with no job of the first attempt", name, w)
 		}
 	}
