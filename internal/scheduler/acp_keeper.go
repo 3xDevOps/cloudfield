@@ -316,8 +316,7 @@ func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed run
 // Reattached reports whether this server process adopted run's session from
 // the agent's keeper, with the tags of the requests an earlier server process
 // left with the agent. A paused or waking run with a keeper is undecided
-// until its resume or wake reconnected, and a sleeping one is asleep until
-// something wakes it.
+// until its resume or wake reconnected.
 func (s *Scheduler) Reattached(run domain.RunID) (delivered []string, state collab.Reattach) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -327,9 +326,6 @@ func (s *Scheduler) Reattached(run domain.RunID) (delivered []string, state coll
 	case entry.keeperAdopted:
 		return entry.keeperDelivered, collab.Adopted
 	case (entry.paused || entry.resuming || entry.waking != nil) && entry.agentKeeper != nil:
-		if entry.asleep() && entry.waking == nil {
-			return nil, collab.Asleep
-		}
 		return nil, collab.Undecided
 	}
 	return nil, collab.Restored

@@ -24,9 +24,8 @@ func (s *Service) deliverResult(ctx context.Context, msg *store.RoomMessage, act
 	if msg.Via == domain.ViaAgentMail {
 		return s.deliverWake(ctx, msg, approver, claimAdmission)
 	}
-	if left, err := s.leftToWake(ctx, msg.ID, approver); err != nil {
-		return Result{}, err
-	} else if left {
+	left, wakeErr := s.wakeHeld(ctx, msg, approver)
+	if left {
 		return s.stored(ctx, msg.ID)
 	}
 	admission := claimAdmission
@@ -46,6 +45,10 @@ func (s *Service) deliverResult(ctx context.Context, msg *store.RoomMessage, act
 		claimed, err = s.cfg.Store.ClaimRoomMessage(ctx, msg.ID, s.now(), force, string(approver))
 		if err != nil || !claimed {
 			return err
+		}
+		if wakeErr != nil {
+			receipt, failure = ReceiptNotSent, wakeFailure(msg.ID, wakeErr)
+			return nil
 		}
 		// Do not publish the uncertain claim before attempting PTY delivery.
 		// A publication outage must never turn an otherwise unattempted
@@ -305,13 +308,11 @@ func (s *Service) publishIDs(ctx context.Context, ids []string) error {
 // not, and not sent when the session was restored. One the session itself
 // held, which has a cause, never reached an agent: it is sent again, and a
 // session that still cannot take it holds it again. It leaves those of a
-// paused or sleeping run queued, but for one that waited for the sleeping
-// run's sandbox: nothing else wakes the run for it, and its delivery does,
-// also ahead of one queued behind the turn the run sleeps in. settled holds
-// the steers earlier calls settled, which a redelivery can leave queued;
-// unsaved holds those whose settlement failed to save, with the delivery
-// error to save again, so none is sent twice. It reports whether a later
-// call has any left to settle.
+// paused run queued. A sleeping run is woken first for one that is to be sent
+// again, and a later call sends it. settled holds the steers earlier calls
+// settled, which a redelivery can leave queued; unsaved holds those whose
+// settlement failed to save, with the delivery error to save again, so none
+// is sent twice. It reports whether a later call has any left to settle.
 func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool, unsaved map[string]error) (bool, error) {
 	var errs []error
 	for id, deliveryErr := range unsaved {
@@ -333,18 +334,27 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 			continue
 		}
 		delivered, state := s.cfg.Reattached(msg.RunID)
-		wakes := state == Asleep && msg.Cause == store.CauseSandbox
-		if !wakes && (undecided[msg.RunID] || state == Undecided || state == Asleep) {
+		var sends bool
+		switch state {
+		case Adopted:
+			sends = !slices.Contains(delivered, msg.ID)
+		case Restored:
+			sends = msg.Cause != ""
+		case Undecided:
+			// Its wake decides a sleeping run, and nothing else wakes the
+			// run for a message that waited for one.
+			sends = msg.Cause == store.CauseSandbox
+		}
+		if sends && s.wakeAsleep(ctx, msg) || state == Undecided || undecided[msg.RunID] {
 			undecided[msg.RunID] = true
 			continue
 		}
 		settled[msg.ID] = true
 		var deliveryErr error
 		switch {
-		case state == Restored && msg.Cause == "":
+		case state == Restored && !sends:
 			deliveryErr = acphost.ErrClosed
-		case slices.Contains(delivered, msg.ID):
-		default:
+		case sends:
 			var settle bool
 			if settle, deliveryErr = s.redeliver(ctx, msg); !settle {
 				continue
@@ -484,13 +494,15 @@ func (s *Service) TakeBack(ctx context.Context, workspace domain.WorkspaceID, ru
 	if err != nil {
 		return nil, err
 	}
+	// The session holds none that waits for its wake.
 	_, waking := s.waking.Load(id)
+	waking = waking || msg.Cause == store.CauseSandbox && s.asleep(run)
 	switch {
 	case msg.RunID != run || msg.WorkspaceID != workspace:
 		return nil, fmt.Errorf("collab: take back message %s: %w", id, store.ErrNotFound)
 	case msg.ActorID != by:
 		return nil, fmt.Errorf("collab: take back message %s: only its author may: %w", id, store.ErrConflict)
-	case msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == "" || !waking && !s.cfg.TakeBackHeld(run, id):
+	case msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == "" || !s.cfg.TakeBackHeld(run, id) && !waking:
 		return nil, fmt.Errorf("collab: take back message %s: it no longer waits for the agent: %w", id, store.ErrConflict)
 	}
 	// The session no longer holds it, so the row must say so whether or not

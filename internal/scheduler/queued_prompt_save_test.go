@@ -482,13 +482,25 @@ func TestARoomMessageStoredBeforeTheWakeReachesTheAgentOnceAfterARestart(t *test
 		t.Fatalf("mark the message waiting = %t, %v", ok, err)
 	}
 	s2 := e.restartACP(t)
-	if _, state := s2.Reattached(run.ID); state != collab.Asleep {
-		t.Fatalf("Reattached after the restart = %v, want asleep", state)
+	if !s2.MessageWakes(run.ID) {
+		t.Fatalf("the session is %+v after the restart, want it asleep", s2.Sleep(run.ID))
 	}
-	startRoom(t, e, s2, run.ID)
+	busy := errors.New("the wake did not reattach to the agent")
+	startRoom(t, e, s2, run.ID, func(cfg *collab.Config) {
+		cfg.Asleep, cfg.Wake = s2.MessageWakes, s2.WakeRun
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		rt.onAttach = func() error {
+			busy = cfg.Control.TryAdmit(string(run.ID), func() error { return nil })
+			return nil
+		}
+	})
 	roomDelivered(t, e, rt, msg.ID, body)
-	if sr.restores != 1 || !adopted(rt) {
+	if sr.restores != 1 || !adopted(rt) || s2.MessageWakes(run.ID) {
 		t.Fatalf("%d restores, %d agents; want the message to wake the saved agent once", sr.restores, len(rt.all()))
+	}
+	if busy != nil {
+		t.Fatalf("the session's control during the wake: %v", busy)
 	}
 }
 

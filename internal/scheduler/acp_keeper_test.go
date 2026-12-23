@@ -617,12 +617,10 @@ func TestReattachedWaitsForAPausedRunsKeeper(t *testing.T) {
 	s := &Scheduler{runs: map[domain.RunID]*supervised{
 		"paused":   {paused: true, agentKeeper: &keeperRecord{}},
 		"resuming": {resuming: true, agentKeeper: &keeperRecord{}},
-		"asleep":   {paused: true, asleepSince: time.Now(), agentKeeper: &keeperRecord{}},
-		"waking":   {paused: true, asleepSince: time.Now(), waking: make(chan struct{}), agentKeeper: &keeperRecord{}},
 		"adopted":  {keeperAdopted: true, keeperDelivered: []string{"m1"}},
 		"fresh":    {paused: true},
 	}}
-	for run, want := range map[domain.RunID]collab.Reattach{"paused": collab.Undecided, "resuming": collab.Undecided, "asleep": collab.Asleep, "waking": collab.Undecided, "adopted": collab.Adopted, "fresh": collab.Restored, "gone": collab.Restored} {
+	for run, want := range map[domain.RunID]collab.Reattach{"paused": collab.Undecided, "resuming": collab.Undecided, "adopted": collab.Adopted, "fresh": collab.Restored, "gone": collab.Restored} {
 		if _, got := s.Reattached(run); got != want {
 			t.Errorf("Reattached(%s) = %v, want %v", run, got, want)
 		}

@@ -54,20 +54,35 @@ func (s *Service) wakeFirst(ctx context.Context, in MessageInput, msg *store.Roo
 		if err == nil {
 			return s.stored(ctx, msg.ID)
 		}
-		if claimed, claimErr := s.cfg.Store.ClaimRoomMessage(ctx, msg.ID, *msg.DeliverAfter, false, ""); claimErr != nil {
-			return Result{}, claimErr
-		} else if !claimed {
-			// It was denied or cancelled meanwhile.
-			return s.stored(ctx, msg.ID)
-		}
-	} else {
-		woken()
+		return s.notWoken(ctx, msg, err)
 	}
+	woken()
 	if err != nil {
-		return s.settleResult(ctx, msg, ReceiptNotSent, "", handoffFailure(msg.ID, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)))
+		return s.notWoken(ctx, msg, err)
 	}
 	receipt, outcome, failure := s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), in.Steer)
 	return s.settleResult(ctx, msg, receipt, outcome, failure)
+}
+
+// notWoken settles msg, which its session did not wake for, as not sent with
+// the wake's error. A decision made on a held one meanwhile stands.
+func (s *Service) notWoken(ctx context.Context, msg *store.RoomMessage, wakeErr error) (Result, error) {
+	if msg.State == store.RoomMessageQueued {
+		due := s.now()
+		if msg.DeliverAfter != nil {
+			due = *msg.DeliverAfter
+		}
+		if claimed, err := s.cfg.Store.ClaimRoomMessage(ctx, msg.ID, due, false, ""); err != nil {
+			return Result{}, err
+		} else if !claimed {
+			return s.stored(ctx, msg.ID)
+		}
+	}
+	return s.settleResult(ctx, msg, ReceiptNotSent, "", wakeFailure(msg.ID, wakeErr))
+}
+
+func wakeFailure(id string, wakeErr error) *store.RoomMessageFailure {
+	return handoffFailure(id, fmt.Errorf("%w: %w", domain.ErrPromptNotSent, wakeErr))
 }
 
 func (s *Service) stops() bool {
@@ -81,20 +96,55 @@ func (s *Service) stops() bool {
 	}
 }
 
-// leftToWake reports whether the overdue sweep leaves message id to the wake
-// under way for it. An approval waits here for that wake to end, so that it
-// does not wait in the control admission.
-func (s *Service) leftToWake(ctx context.Context, id string, approver domain.MemberID) (bool, error) {
-	waking, under := s.waking.Load(id)
-	if !under || approver == "" {
-		return under, nil
+func (s *Service) asleep(run domain.RunID) bool {
+	return s.cfg.Asleep != nil && s.cfg.Wake != nil && s.cfg.Asleep(run)
+}
+
+// wakeAsleep reports whether the worker leaves msg because its session is
+// asleep. It then wakes the session beside the worker, with nothing held
+// and once at a time: the worker delivers msg when it next looks after the
+// wake. msg is not written before, so a server that stops meanwhile leaves
+// it to the next one; a wake that fails settles it.
+func (s *Service) wakeAsleep(ctx context.Context, msg *store.RoomMessage) bool {
+	if _, under := s.wakes.Load(msg.RunID); under {
+		return true
 	}
-	select {
-	case <-waking.(chan struct{}):
-		return false, nil
-	case <-ctx.Done():
-		return false, fmt.Errorf("collab: wait for the session to wake: %w", ctx.Err())
+	if !s.asleep(msg.RunID) {
+		return false
 	}
+	s.wakes.Store(msg.RunID, true)
+	s.wakers.Go(func() {
+		defer s.wakes.Delete(msg.RunID)
+		err := s.cfg.Wake(ctx, msg.RunID, msg.ActorID)
+		if err == nil || s.stops() {
+			return
+		}
+		if _, err = s.notWoken(ctx, msg, err); err != nil {
+			s.recordOverdueError(fmt.Errorf("settle message %q, whose session did not wake: %w", msg.ID, err))
+		}
+	})
+	return true
+}
+
+// wakeHeld has the session of msg, which is held for the member in control,
+// woken before msg is claimed. The sweep leaves msg to the wake. An approval
+// waits for it, with nothing held, and gets its error. left says msg is not
+// delivered now.
+func (s *Service) wakeHeld(ctx context.Context, msg *store.RoomMessage, approver domain.MemberID) (left bool, wakeErr error) {
+	waking, under := s.waking.Load(msg.ID)
+	switch {
+	case approver == "":
+		return under || msg.State == store.RoomMessageQueued && s.wakeAsleep(ctx, msg), nil
+	case under:
+		select {
+		case <-waking.(chan struct{}):
+		case <-ctx.Done():
+			return true, nil
+		}
+	case s.asleep(msg.RunID):
+		wakeErr = s.cfg.Wake(context.WithoutCancel(ctx), msg.RunID, msg.ActorID)
+	}
+	return s.stops(), wakeErr
 }
 
 func (s *Service) stored(ctx context.Context, id string) (Result, error) {

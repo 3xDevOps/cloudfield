@@ -136,6 +136,13 @@ type Config struct {
 	// behind an agent turn are settled once Ready closes and each run's
 	// reattach is decided: delivered, sent again, or not sent.
 	Reattached func(domain.RunID) (delivered []string, state Reattach)
+	// Asleep reports whether Inject would wait for run to wake, and Wake
+	// wakes it for a message of actor's. With both, a message an earlier
+	// server process left, one whose 45 seconds ended and an approved one
+	// wake their session before they are delivered, not within the
+	// session's control admission.
+	Asleep func(run domain.RunID) bool
+	Wake   func(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	// Awaiting says why the session itself still holds a message Inject
 	// answered as queued, as one of the store's causes, and TakeBackHeld
 	// takes one out of that hold, reporting whether it was in it. With
@@ -213,9 +220,6 @@ const (
 	Adopted
 	// Undecided: the run is paused, and reattaches once it resumes.
 	Undecided
-	// Asleep: the run sleeps with its agent, and reattaches once a use
-	// wakes it.
-	Asleep
 )
 
 type Service struct {
@@ -243,6 +247,9 @@ type Service struct {
 	// waking holds, by message id, a channel closed once the wake wakeFirst
 	// makes for the message ends.
 	waking sync.Map
+	// wakes holds the runs wakeAsleep wakes, and wakers its goroutines.
+	wakes  sync.Map
+	wakers sync.WaitGroup
 }
 
 // OverdueDeliveryError reports the latest overdue worker failure, kept after
@@ -329,6 +336,7 @@ func (s *Service) Start(ctx context.Context) error {
 
 	go func() {
 		defer func() {
+			s.wakers.Wait()
 			s.mu.Lock()
 			s.running = false
 			s.stop = nil
