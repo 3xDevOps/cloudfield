@@ -129,8 +129,8 @@ func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 	}
 	c := conditions[0]
 	if c.Spec != spec.Spec || c.State != protocol.WaitPending || c.SourceCheckedAt.IsZero() || c.LastCheckedAt.IsZero() ||
-		!c.NextCheckAt.After(c.SourceCheckedAt) || c.CreatedAt.IsZero() || c.Summary != "" || !c.ResolvedAt.IsZero() {
-		t.Fatalf("pending condition = %+v, want pending with its source read and next check, and no summary", c)
+		!c.NextCheckAt.After(c.SourceCheckedAt) || c.CreatedAt.IsZero() || !c.ResolvedAt.IsZero() {
+		t.Fatalf("pending condition = %+v, want pending with its source read and next check", c)
 	}
 
 	pr.done.Store(true)
@@ -141,7 +141,9 @@ func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 			t.Fatal(err)
 		}
 		c = conditions[0]
-		if c.LastDeliveryError != "" {
+		if waits, listErr := db.RunWaitConditions(ctx, run.ID); listErr != nil {
+			t.Fatal(listErr)
+		} else if waits[0].DeliveryError == "coord: inbox write: disk full" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -149,8 +151,8 @@ func TestTheSchedulerReadsTheRunsWaitConditions(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if c.State != protocol.WaitResolved || c.ResolvedAt.IsZero() || !c.DeliveredAt.IsZero() || c.LastDeliveryError != "coord: inbox write: disk full" {
-		t.Fatalf("resolved condition = %+v, want resolved, undelivered, with the inbox error", c)
+	if c.State != protocol.WaitResolved || c.ResolvedAt.IsZero() || !c.DeliveredAt.IsZero() {
+		t.Fatalf("resolved condition = %+v, want resolved and undelivered", c)
 	}
 }
 

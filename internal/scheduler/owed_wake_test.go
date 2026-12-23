@@ -193,7 +193,7 @@ func TestAWrittenWakeThatStartsNoTurnNeedsYou(t *testing.T) {
 	}
 	e.park(t)
 	passed := checking(time.Now())
-	passed.State, passed.Summary = waitResolved, "checks 12 passed"
+	passed.State = waitResolved
 	passed.ResolvedAt, passed.DeliveredAt = time.Now(), time.Now()
 	waits.set(nil, passed)
 	e.parkedFor(time.Hour, 2*time.Hour)
@@ -264,7 +264,6 @@ func TestAStalledSessionKeepsItsReasonWhenItsWaitBreaksToo(t *testing.T) {
 		t.Fatalf("got %s %q, want needs-you", stalled.Activity, stalled.Reason)
 	}
 	unread := checking(time.Now().Add(-2 * time.Hour))
-	unread.LastError = "gh: API rate limit exceeded"
 	waits.set(nil, unread)
 	if row := e.row(t); row.Reason != stalled.Reason || row.StatusSeq != stalled.StatusSeq || e.sched.Stalled(e.run.ID, row.Activity) != domain.StallOwedWake {
 		t.Fatalf("its source unread for an hour: %q seq %d, want %q seq %d still", row.Reason, row.StatusSeq, stalled.Reason, stalled.StatusSeq)

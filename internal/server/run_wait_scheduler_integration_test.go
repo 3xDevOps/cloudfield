@@ -185,7 +185,7 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	run = until("the broken wait", func(r protocol.Run) bool { return r.Activity == string(domain.ActivityNeedsYou) })
-	if run.Cause != string(events.CauseWaitFault) || run.Wait == nil || run.Wait.Kind != domain.WaitFault || run.Wait.Error != "coord: inbox write: disk full" ||
+	if run.Cause != string(events.CauseWaitFault) || run.Wait == nil || run.Wait.Kind != domain.WaitFault || run.Wait.Error != "" ||
 		strings.Contains(run.Reason+run.Wait.Detail, string(target.ID)) {
 		t.Fatalf("broken wait = %s by %s %q wait %+v", run.Activity, run.Cause, run.Reason, run.Wait)
 	}

@@ -60,7 +60,6 @@ func (w storeWaitConditions) RunWaits(ctx context.Context, run domain.RunID) ([]
 			Spec: c.Spec, Kind: c.Kind, CreatedAt: c.CreatedAt, State: c.WaitState,
 			LastCheckedAt: timeOf(c.LastCheckAt), SourceCheckedAt: timeOf(c.SourceCheckedAt), NextCheckAt: timeOf(c.NextCheckAt),
 			ConsecutiveFailures: c.Failures, ResolvedAt: timeOf(c.ResolvedAt), DeliveredAt: timeOf(c.DeliveredAt),
-			LastDeliveryError: c.DeliveryError,
 		}
 		condition.ReadySince, condition.QueueCheckedAt = readySince(c.Observed)
 		out = append(out, condition)
