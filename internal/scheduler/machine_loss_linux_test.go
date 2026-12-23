@@ -14,6 +14,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -60,9 +61,9 @@ type lastSave struct {
 	did *[]string
 }
 
-func (s lastSave) PublishSaved(context.Context, *domain.Run, string, domain.GitIdentity, []byte) (string, time.Time, error) {
+func (s lastSave) PublishSaved(context.Context, *domain.Run, string, domain.GitIdentity, []byte) (gitengine.LastWork, error) {
 	*s.did = append(*s.did, "publish")
-	return "0123456789abcdef0123456789abcdef01234567", s.at, nil
+	return gitengine.LastWork{Commit: "0123456789abcdef0123456789abcdef01234567", At: s.at}, nil
 }
 
 // A session leaves its machine only once a person removed that machine,
@@ -139,7 +140,13 @@ func TestAStateDiskFromAMachineKeepsItsDirectories(t *testing.T) {
 	}
 	e := newTestEnv(t, nil)
 	s := e.sched
-	s.cfg.StateObjects, s.cfg.StatePoints = objects, testPoints{points: []artifact.Point{point}}
+	// The files were saved with this disk, and a newer one goes with none.
+	c.At = c.At.Add(time.Minute)
+	newer, err := objects.SaveState(ctx, c, []string{"var/lib/state"}, strings.NewReader("conversation about newer files"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.StateObjects, s.cfg.StatePoints = objects, testPoints{points: []artifact.Point{newer, point}}
 	dir := s.vmStateDir(run.ID, false)
 	if err = os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -148,7 +155,7 @@ func TestAStateDiskFromAMachineKeepsItsDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if kept, bringErr := s.bringState(ctx, run); bringErr != nil || !kept {
+		if kept, bringErr := s.bringState(ctx, run, point.Manifest); bringErr != nil || !kept {
 			t.Fatalf("bringState = %v, %v", kept, bringErr)
 		}
 	}
@@ -185,13 +192,15 @@ func TestTheRestartSaysWhatIsLost(t *testing.T) {
 	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		at           time.Time
+		leftOut      []string
 		conversation bool
 		want         string
 	}{
-		{at, true, "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running."},
-		{time.Time{}, false, "This session is now on the main server. No files were saved from big-1, so it has the last commit the main server has (0123456789). Its conversation was not saved, so it starts a new one."},
+		{at, []string{"what is staged, since the index has conflicts", `nested repository "lib" holds uncommitted changes: commit and push them from a resumed session, or Discard the checkout`}, true, "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running. That save left out: what is staged, since the index has conflicts; nested repository \"lib\" holds uncommitted changes."},
+		{at, nil, true, "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running."},
+		{time.Time{}, nil, false, "This session is now on the main server. No files were saved from big-1, so it has the last commit the main server has (0123456789). Its conversation was not saved, so it starts a new one."},
 	} {
-		if got := movedHere("big-1", "0123456789abcdef", c.at, c.conversation); got != c.want {
+		if got := movedHere("big-1", gitengine.LastWork{Commit: "0123456789abcdef", At: c.at, LeftOut: c.leftOut}, c.conversation); got != c.want {
 			t.Errorf("told %q; want %q", got, c.want)
 		}
 	}
