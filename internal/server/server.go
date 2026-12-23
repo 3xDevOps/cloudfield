@@ -520,22 +520,21 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	missing := joinedMissing(cfg)
 	off := protocol.MachinesOff(missing, selfupdate.ServerCommand())
+	noMachine := false
 	if cfg.Workers == nil && cfg.Runtime == nil && goruntime.GOOS == "linux" {
 		joined, hostsErr := s.db.ListHosts(ctx)
 		if hostsErr != nil {
 			return nil, fmt.Errorf("server: read the joined machines: %w", hostsErr)
 		}
+		noMachine = len(joined) == 0
 		if off == "" {
-			if cfg.Workers, err = s.openJoined(cfg); err != nil && len(joined) != 0 {
+			if cfg.Workers, err = s.openJoined(cfg); err != nil && !noMachine {
 				return nil, fmt.Errorf("server: sessions on joined machines: %w", err)
 			}
 			if err != nil {
-				// A server with no machine is not held back by what only
-				// machines need.
-				off = "this server cannot run sessions on joined machines; its log says why"
-				slog.Error("server: sessions on joined machines are off", "error", err)
+				off = joinedFailed(err)
 			}
-		} else if len(joined) != 0 {
+		} else if !noMachine {
 			slog.Warn("server: " + off)
 		}
 	}
@@ -548,8 +547,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return nil, fmt.Errorf("server: find the server binary for the homes of sessions on workers: %w", exeErr)
 		}
 		if s.workers, err = startWorkerSessions(*cfg.Workers, cfg.DataDir, cfg.Operator, s.db, stateObjects,
-			func() *gitengine.Engine { return s.git }, hosthome.New(cfg.DataDir, exe, vm.SystemdUnits{}, cfg.MinFreeDiskBytes)); err != nil {
+			func() *gitengine.Engine { return s.git }, hosthome.New(cfg.DataDir, exe, vm.SystemdUnits{}, cfg.MinFreeDiskBytes)); err != nil && !noMachine {
 			return nil, fmt.Errorf("server: %w", err)
+		}
+		if err != nil {
+			off, cfg.Workers, s.workers, s.issuer = joinedFailed(err), nil, nil, nil
 		}
 	}
 	s.rt = cfg.Runtime

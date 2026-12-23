@@ -452,6 +452,12 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 		t.Fatalf("a session that ended still holds %+v", l)
 	}
 
+	if err = s.issuer.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if assigned := s.issuer.Assigned(); len(assigned) != 1 {
+		t.Fatalf("a machine the server still lists is no longer assigned: %v", assigned)
+	}
 	first := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
 	if err = s.issuer.Withdraw(t.Context(), testMachine, first); err != nil {
 		t.Fatal(err)
@@ -531,11 +537,12 @@ func TestCertificatesAreRenewedUnderAnOpenLinkAndAfterAnAbsence(t *testing.T) {
 	}
 	b.certificate = st.Machines[testMachine].Certificate.Envelope
 	brought, order := b.certificate, st.Machines[testMachine]
+	cut := make(chan struct{})
 	eventually(t, "the link was not admitted", func() error {
 		_, openErr := s.control.Open(workeradmission.Presented{
 			PeerKey: key.Public().(ed25519.PublicKey), MachineCertificate: brought,
 			OrderAction: workeradmission.Assign, OrderRef: order.OrderRef, OrderEpoch: epoch, OrderSeq: uint64(order.OrderSeq),
-		}, &conn{}, func() { t.Error("the link was cut") })
+		}, &conn{}, func() { close(cut) })
 		return openErr
 	})
 	for hours := 13; hours <= 26; hours += 13 {
@@ -562,6 +569,18 @@ func TestCertificatesAreRenewedUnderAnOpenLinkAndAfterAnAbsence(t *testing.T) {
 	if _, err = b.report(); !errors.As(err, &refused) || refused.code != "denied" {
 		t.Fatalf("a report with a certificate nobody issued = %v", err)
 	}
+
+	select {
+	case <-cut:
+		t.Fatal("the link was cut while its machine was assigned")
+	default:
+	}
+	// Removed by another process: the server's list has it no longer.
+	s.set(func() { s.machines = nil })
+	if err = s.issuer.Settle(t.Context()); err != nil || len(s.issuer.Assigned()) != 0 {
+		t.Fatalf("a machine the server lists no longer is assigned still: %v, %v", s.issuer.Assigned(), err)
+	}
+	<-cut
 }
 
 // Launches at once spread over the places with room, by the share each

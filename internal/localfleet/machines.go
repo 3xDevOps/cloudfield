@@ -62,7 +62,7 @@ type Machine struct {
 // asked anew at every decision, so a machine that joins, changes mode or
 // is removed needs no restart.
 type Machines struct {
-	// List is every joined machine, gone ones included.
+	// List is every joined machine. One that was removed may be left out.
 	List func(ctx context.Context) ([]Machine, error)
 	// Placed is the machine the server stored for session at its launch,
 	// and empty for a session on the server.
