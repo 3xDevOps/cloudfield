@@ -90,6 +90,7 @@ Typing `@` in a box that can mention people lists them ([components.md](componen
 - The list is a popover over the box, never inside its panel, at least 256px wide and at most 256px tall, on the side
   with room. Rows are 32px, 44px on touch: the avatar, the name, and an email or role only where two people share a name.
 - The first row is active. ↑ ↓ move, Enter, Tab or a press picks, Escape closes, and focus never leaves the box.
+  A name typed out completes by itself once the text goes on, when it is one person's; what follows it stays as typed.
 - The picked name is tinted at once ([status-identity.md](status-identity.md#where-the-colour-shows)) and stays plain
   text to type around. The placeholder names the key: "Add a note, @ to mention someone". No line under the box does.
 

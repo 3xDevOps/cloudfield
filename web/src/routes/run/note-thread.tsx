@@ -197,9 +197,9 @@ export function Notes({ run, room, nav, inset, covered, focus, onFocused, wide }
         <>
           <p role="status" className="sr-only">{announcement}</p>
           {error && (
-            <div ref={alert} role="alert" tabIndex={-1} className="flex items-start gap-2 text-ui-sm text-state-failed outline-none">
+            <div ref={alert} role="alert" tabIndex={-1} data-landing-retry="" className="flex items-start gap-2 text-ui-sm text-state-failed outline-none">
               <span className="min-w-0 flex-1 break-words">{error}</span>
-              <Button size="sm" variant="ghost" data-landing-retry="" onClick={retry}>Retry</Button>
+              <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>
             </div>
           )}
           {landing.gone && <GoneNote onDismiss={landing.dismiss} />}

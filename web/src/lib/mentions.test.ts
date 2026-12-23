@@ -1,4 +1,4 @@
-import { addMention, type DraftMention, draftOf, exactPerson, moveMentions, peopleAt, sentMessage, withoutTypedRest } from '@/lib/mentions'
+import { addMention, completeTyped, type DraftMention, draftOf, moveMentions, peopleAt, sentMessage } from '@/lib/mentions'
 import type { Member } from '@/lib/types'
 
 const person = (id: string, display_name: string): Member => ({ id, display_name, color: '#000', role: 'collaborator' })
@@ -89,22 +89,6 @@ describe('addMention', () => {
   })
 })
 
-describe('withoutTypedRest', () => {
-  const picked = [{ member_id: 'm1', start: 3, length: 11 }]
-
-  it('takes a last name typed after its first already picked the person', () => {
-    expect(withoutTypedRest('to @Hugo Huang huang ok', 20, picked)).toEqual({ body: 'to @Hugo Huang ok', mentions: picked, caret: 14 })
-  })
-
-  it.each([['to @Hugo Huang hua', 18], ['to @Hugo Huang and Huang', 24]])('leaves "%s" alone', (body, caret) => {
-    expect(withoutTypedRest(body, caret, picked)).toBeUndefined()
-  })
-
-  it('has nothing to take after a name of one word', () => {
-    expect(withoutTypedRest('@Sam', 4, [{ member_id: 'm4', start: 0, length: 4 }])).toBeUndefined()
-  })
-})
-
 describe('sentMessage and draftOf', () => {
   it('trims, and drops the "@" of each mention but no other', () => {
     const { body, mentions } = draft('\n [Hugo Huang] mail a@b.c or @src and [Zoë Ångström]  \n', 'm1', 'm3')
@@ -155,6 +139,7 @@ describe('peopleAt', () => {
     ['@src/lib', [0, 'src/lib']],
     ['@src lib', null],
     ['one\n@sam', [4, 'sam', 'm4', 'm5']],
+    ['@sam ', [0, 'sam ', 'm4', 'm5']],
     ['@sam\n', null],
     ['(@sam', [1, 'sam', 'm4', 'm5']],
     ['"@sam', [1, 'sam', 'm4', 'm5']],
@@ -164,6 +149,10 @@ describe('peopleAt', () => {
     ['😀 @sam l', [3, 'sam l', 'm5']],
   ])('reads %j', (text, expected) => {
     expect(at(text)).toEqual(expected)
+  })
+
+  it('puts the person whose whole name it is first', () => {
+    expect(at('@sam', [person('a', 'Ali Sam'), samLee, sam])).toEqual([0, 'sam', 'm4', 'a', 'm5'])
   })
 
   it('reads only up to the caret', () => {
@@ -178,19 +167,99 @@ describe('peopleAt', () => {
   })
 })
 
-describe('exactPerson', () => {
-  it('names the one person whose first or whole name was typed', () => {
-    expect(exactPerson('hugo', team)).toBe(hugo)
-    expect(exactPerson('Hugo Huang', team)).toBe(hugo)
-    expect(exactPerson('JEAN-LUC', team)).toBe(jean)
-    expect(exactPerson('sam lee', team)).toBe(samLee)
+interface Box { body: string; mentions: DraftMention[]; caret: number }
+
+const bob = person('b1', 'Bob Tran')
+const mary = person('b2', 'Mary Ann Smith')
+
+/** Types `text` key by key at the box's caret, as a box does. */
+function type(text: string, people: Member[], box: Box = { body: '', mentions: [], caret: 0 }, taken?: (words: string) => boolean): Box {
+  for (const key of text) {
+    const caret = box.caret + key.length
+    const after = box.body.slice(0, box.caret) + key + box.body.slice(box.caret)
+    box = completeTyped(box.body, after, caret, people, box.mentions, taken) ?? { body: after, mentions: moveMentions(box.body, after, box.mentions, caret), caret }
+  }
+  return box
+}
+
+describe('completeTyped', () => {
+  it.each([
+    ['@bob can', '@Bob Tran can'],
+    ['@bob ta', '@Bob Tran ta'],
+    ['@bob, ', '@Bob Tran, '],
+    ["@bob's turn", "@Bob Tran's turn"],
+    ['@bob\nlook', '@Bob Tran\nlook'],
+    ['@Bob Tran ', '@Bob Tran '],
+    ['@bob tran can', '@Bob Tran can'],
+    ['@mary ann c', '@Mary Ann Smith c'],
+    ['@mary ann can you check', '@Mary Ann Smith can you check'],
+    ['(@bob) and @mary, look', '(@Bob Tran) and @Mary Ann Smith, look'],
+  ])('completes "%s" as it is typed, and keeps the words after it', (typed, shown) => {
+    const { body, mentions, caret } = type(typed, [bob, mary])
+    expect([body, caret]).toEqual([shown, shown.length])
+    expect(mentions.map(({ start, length }) => body.slice(start, start + length))).toEqual(shown.match(/@Bob Tran|@Mary Ann Smith/g))
   })
 
-  it('names nobody when two could be meant, or for part of a name', () => {
-    expect(exactPerson('sam', team)).toBeUndefined()
-    expect(exactPerson('hugo huang', [hugo, person('m9', 'Hugo Huang')])).toBeUndefined()
-    expect(exactPerson('hug', team)).toBeUndefined()
-    expect(exactPerson('huang', team)).toBeUndefined()
-    expect(exactPerson('', team)).toBeUndefined()
+  it.each([
+    ['still the start of a name', '@bob t', [bob]],
+    ['a longer word', '@bobby can', [bob]],
+    ['a word nobody has', '@src can', [bob]],
+    ['a later word of a name', '@tran can', [bob]],
+    ['an address', '@bob@example.test can', [bob]],
+    ['two people who share the words', '@bob can', [bob, person('b9', 'Bob Lee')]],
+    ['two who share them once the list holds one', '@bob ta', [bob, person('b9', 'Bob Lee')]],
+    ['two people of one name', '@bob tran can', [bob, person('b9', 'Bob Tran')]],
+  ])('leaves %s as text', (_, typed, people) => {
+    expect(type(typed, people)).toEqual({ body: typed, mentions: [], caret: typed.length })
+  })
+
+  it('takes a whole name before one that only starts with it', () => {
+    expect(type('@sam can', [samLee, sam])).toMatchObject({ body: '@Sam can', mentions: [{ member_id: 'm4', start: 0, length: 4 }] })
+    expect(type('@sam lee can', [samLee, sam])).toMatchObject({ body: '@Sam Lee can', mentions: [{ member_id: 'm5' }] })
+    expect(type('@sam can', [samLee, sam, person('m9', 'Sam')]).mentions).toEqual([])
+  })
+
+  it('works in the middle of a text, between other mentions', () => {
+    const { body, mentions } = draft('[Zoë] ask  and [Sam]', 'm3', 'm4')
+    const done = type('@bob c', [bob], { body, mentions, caret: 9 })
+    expect([done.body, done.caret]).toEqual(['@Zoë ask @Bob Tran c and @Sam', 20])
+    expect(done.mentions.map(({ member_id, start, length }) => [member_id, done.body.slice(start, start + length)])).toEqual([['m3', '@Zoë'], ['b1', '@Bob Tran'], ['m4', '@Sam']])
+  })
+
+  it('takes a paste, a replaced selection or a finished composition as one edit after a typed name, and completes nothing inside one', () => {
+    expect(completeTyped('@bob ', '@bob can you', 12, [bob], [])).toMatchObject({ body: '@Bob Tran can you', caret: 17 })
+    expect(completeTyped('', '@bob can you', 12, [bob], [])).toBeUndefined()
+    expect(completeTyped('@bob xx now', '@bob can now', 8, [bob], [])).toMatchObject({ body: '@Bob Tran can now', caret: 13 })
+  })
+
+  it('completes nothing on a deletion, or when the words name a file too', () => {
+    expect(completeTyped('@bob  can', '@bob can', 5, [bob], [])).toBeUndefined()
+    expect(type('@bob can', [bob], undefined, (words) => words === 'bob').mentions).toEqual([])
+  })
+
+  it.each([
+    ['Wei Li', 'like this?'],
+    ['Bob T', 'take a look'],
+    ['Sam W', 'what about it'],
+    ['Mary Ann Smith', 'ann can you check'],
+    ['Jo An', 'and then'],
+    ['Kim I', 'I think so'],
+  ])('leaves what follows a picked %s alone: "%s"', (name, text) => {
+    const someone = person('p1', name)
+    const picked = addMention('@', 0, 1, someone.id, name, [])
+    expect(type(text, [someone], picked)).toMatchObject({ body: `@${name} ${text}`, mentions: picked.mentions })
+  })
+
+  it('never changes a sentence typed after a picked mention', () => {
+    // A fixed seed, so a failure repeats.
+    let seed = 732
+    const next = (below: number) => (seed = (seed * 48271) % 2147483647) % below
+    const parts = ['b', 'bob', 'Bob Tran', 'tran', 't', 'tr', 'ann', 'mary ann', 'smith', 'li', "'s", ', ', ' ', '  ', '.', '\n', '-', '😀', 'é', '7']
+    for (let round = 0; round < 500; round++) {
+      const someone = [bob, mary, sam, samLee][next(4)]!
+      const picked = addMention('ask @', 4, 5, someone.id, someone.display_name, [])
+      const sentence = Array.from({ length: 1 + next(8) }, () => parts[next(parts.length)]).join('')
+      expect(type(sentence, [bob, mary, sam, samLee], picked)).toEqual({ body: picked.body + sentence, mentions: picked.mentions, caret: picked.body.length + sentence.length })
+    }
   })
 })

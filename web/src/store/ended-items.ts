@@ -21,7 +21,7 @@ export interface EndedItemsSlice {
   /** Bumped on every `assistant.cards` event: one of the viewer's Assistant cards was raised or stopped waiting. */
   cardEvents: number
   noteCardEvent: () => void
-  /** Bumped on every `room.mention` event: a message mentioned the viewer, or such a mention was seen or went away. */
+  /** Bumped on every `room.mention` event, a message mentioned the viewer or such a mention was seen or went away, and when a session may take its mentions along. */
   mentionEvents: number
   noteMentionEvent: () => void
   /** The mentions Needs you shows the viewer, which its group counts beside the sessions. */
