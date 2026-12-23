@@ -1,0 +1,167 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner
+- main:
+  - 'button "Workspace: project, 4 sessions need you"':
+    - text: project
+    - img "4 sessions need you": "4"
+  - 'button "Status: 4 need you. 8 working"': 4 need you
+  - button "Search"
+  - combobox "Session owner": Everyone
+  - heading "Home" [level=1]
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "Map"
+    - tab "Lanes"
+    - tab "Overlaps"
+  - tabpanel "Board":
+    - button "4 need you"
+    - text: 8 working Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 4" [level=2]:
+        - button "Needs you 4" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-codex"
+            - time: 9m
+            - text: "Stopped: the model provider refused the turn · reply to continue"
+            - button "Reply"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-codex"
+            - time: 8m
+            - text: "Stopped: the model provider refused the turn · reply to continue"
+            - button "Reply"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-codex"
+            - time: 6m
+            - text: "Stopped: the model provider refused the turn · reply to continue"
+            - button "Reply"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-codex"
+            - time: 4m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+    - region "Working":
+      - heading "Working 8" [level=2]:
+        - button "Working 8" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Sender session S mxzp3dj9" [level=3]:
+              - button "Sender session S mxzp3dj9"
+            - img "mock"
+            - text: Turn ended
+            - time: 2m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Healthy session G mxzp3dj9" [level=3]:
+              - button "Healthy session G mxzp3dj9"
+            - img "mock"
+            - text: Turn ended
+            - time: 4m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Parent session P mxzp3dj9" [level=3]:
+              - button "Parent session P mxzp3dj9"
+            - img "mock"
+            - text: Turn ended
+            - time: 5m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Sender session S mxzp17ld" [level=3]:
+              - button "Sender session S mxzp17ld"
+            - img "mock"
+            - text: Turn ended
+            - time: 6m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Parent session P mxzp17ld" [level=3]:
+              - button "Parent session P mxzp17ld"
+            - img "mock"
+            - text: Turn ended
+            - time: 7m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Healthy session G mxzp17ld" [level=3]:
+              - button "Healthy session G mxzp17ld"
+            - img "mock"
+            - text: Turn ended
+            - time: 7m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Reminder check C mxzozazy" [level=3]:
+              - button "Reminder check C mxzozazy"
+            - img "mock"
+            - text: Turn ended
+            - time: 8m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Control session C mxzoy8ev" [level=3]:
+              - button "Control session C mxzoy8ev"
+            - img "mock"
+            - text: Turn ended
+            - time: 9m
+            - button "Open"
+  - status: 4 need you
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 4": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session"
+    - listitem:
+      - button "Assistant"
+    - listitem:
+      - button "More pages": More
+- status
+- status
+- region "Notifications alt+T"
+- alert

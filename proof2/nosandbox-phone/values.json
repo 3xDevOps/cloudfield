@@ -1,0 +1,58 @@
+{
+  "N": "run-n8c1fssken",
+  "N_after_3": {
+    "id": "run-n8c1fssken",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "free_dialog": "Free this session's sandbox?\n\nReply with exactly the word pong and nothing else; do not use tools.\nCloudfield commits this session's work to cloudfield/move-the-settings-page-mxzuo7pw, then removes its sandbox. Lost: running processes, installed packages and files git ignores. The session stays open; a message or Resume starts a new sandbox on that branch.\n\nCancel\nFree sandbox",
+  "N_none": {
+    "id": "run-n8c1fssken",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "none",
+    "unacked": 0,
+    "controller": ""
+  },
+  "notice_text": "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow more\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nResume\nClose session…",
+  "buttons": [
+    "Show more",
+    "Resume",
+    "Close session…"
+  ],
+  "page_text_below_chat": "x\n08:07 AM\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\n9 seconds ago\nThe model provider refused this turn/08:07 AM\nOpen in Trace\n\nThe model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow more\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nResume\nClose session…\nResume\ncloudfield/move-the-settings-page-mxzuo7pw\n\nThe session has no sandbox. Start typing, or press Resume, to build a new one on its branch.\n\nThe agent’s turn ended: The model provider refused this turn",
+  "N_sessions": "run        run-n8c1fssken\nstatus     Needs you\nreason     The model provider refused 3 turns in a row\nsandbox    none since 2026-12-23T08:08:11.135465038Z; cloudfield resume run-n8c1fssken starts a new one\nworkspace  project (ws-7m2hfs0tk1)\nbranch     cloudfield/move-the-settings-page-mxzuo7pw\nstate      needs-attention\nagent      mock-codex\nmode       enhanced\nrun-n8c1fssken needs-input: The model provider refused 3 turns in a row\n  since 2026-12-23T08:07:59.073006295Z\n  cloudfield session conversation run-n8c1fssken new    # starts another in its place\n  cloudfield session set run-n8c1fssken --model <model>\n",
+  "N_cli_new_without_sandbox": {
+    "code": 1,
+    "stdout": "cloudfield: rpc error -32002: scheduler: invalid session state transition: the session has no sandbox; resume it first\n",
+    "stderr": ""
+  },
+  "buttons_after": [
+    "Show more",
+    "Start a new conversation",
+    "Close session…"
+  ],
+  "N_after_resume": {
+    "id": "run-n8c1fssken",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "N_new": {
+    "id": "run-n8c1fssken",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  }
+}

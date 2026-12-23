@@ -1,0 +1,20 @@
+2026-12-23T08:00:32.308Z drive /home/build/clo733/drv2/control.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:00:32.310Z step three refusals
+2026-12-23T08:00:39.995Z cli cloudfield message run-vct1w6m3r1 provider refuses as a message -> exit 0
+2026-12-23T08:00:45.777Z cli cloudfield message run-vct1w6m3r1 provider refuses as a message -> exit 0
+2026-12-23T08:00:51.563Z cli cloudfield message run-vct1w6m3r1 provider refuses as a message -> exit 0
+2026-12-23T08:00:57.107Z   ok (24797 ms)
+2026-12-23T08:00:57.107Z step bob takes control
+2026-12-23T08:00:59.421Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/control-desktop/01-bob-before.png
+2026-12-23T08:01:00.448Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/control-desktop/02-bob-in-control.png
+2026-12-23T08:01:00.448Z   ok (3341 ms)
+2026-12-23T08:01:00.448Z step alice's Start a new conversation is refused
+2026-12-23T08:01:03.398Z cli cloudfield logs run-vct1w6m3r1 -> exit 0
+2026-12-23T08:01:05.759Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/control-desktop/03-alice-refused.png
+2026-12-23T08:01:06.176Z cli cloudfield session conversation run-vct1w6m3r1 new -> exit 1
+2026-12-23T08:01:06.521Z cli cloudfield logs run-vct1w6m3r1 -> exit 0
+2026-12-23T08:01:06.527Z   ok (6079 ms)
+2026-12-23T08:01:06.527Z step bob, in control, starts it
+2026-12-23T08:01:09.523Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/control-desktop/04-bob-new-conversation.png
+2026-12-23T08:01:09.527Z   ok (3000 ms)
+2026-12-23T08:01:10.094Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/control-desktop

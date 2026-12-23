@@ -1,0 +1,85 @@
+2026-12-23T05:31:31.268Z drive /home/build/clo733/drv/b.ts on desktop (1280x720, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:31:31.269Z step launch R (mock-codex), sender S, healthy receiver G, and parent P
+2026-12-23T05:31:53.437Z   ok (22168 ms)
+2026-12-23T05:31:53.437Z step S sends R a mail before any refusal; it wakes R once and stays unread
+2026-12-23T05:31:53.567Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:31:53.734Z cli cloudfield message run-2jjyjkf7gy run: /usr/local/bin/aether-internal send --to run-yh5v4sk73v --body 'First mail, sent before the refusals.' --idempotency-key first-mxzp3dj9 -> exit 0
+2026-12-23T05:31:59.396Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:31:59.533Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:32:03.561Z   ok (10124 ms)
+2026-12-23T05:32:03.561Z step B: one refused turn, typed in the composer
+2026-12-23T05:32:10.369Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/01-R-one-refusal.png
+2026-12-23T05:32:10.369Z   ok (6808 ms)
+2026-12-23T05:32:10.370Z step B: a second one
+2026-12-23T05:32:16.018Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/02-R-two-refusals.png
+2026-12-23T05:32:16.024Z   ok (5654 ms)
+2026-12-23T05:32:16.024Z step B: the third refused turn
+2026-12-23T05:32:21.687Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/03-R-three-refusals-in-control.png
+2026-12-23T05:32:21.717Z   ok (5693 ms)
+2026-12-23T05:32:21.717Z step release control
+2026-12-23T05:32:23.315Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/04-R-three-refusals.png
+2026-12-23T05:32:23.315Z   ok (1598 ms)
+2026-12-23T05:32:23.315Z step Home and Needs you list R with the reason
+2026-12-23T05:32:25.449Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/05-home-board.png
+2026-12-23T05:32:27.564Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/06-needs-you.png
+2026-12-23T05:32:27.742Z cli cloudfield sessions run-yh5v4sk73v -> exit 0
+2026-12-23T05:32:27.900Z cli cloudfield sessions -> exit 0
+2026-12-23T05:32:28.047Z cli cloudfield status -> exit 0
+2026-12-23T05:32:28.047Z   ok (4732 ms)
+2026-12-23T05:32:28.047Z step the earlier sender is told
+2026-12-23T05:32:28.192Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:32:32.370Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:32:32.550Z cli cloudfield message run-2jjyjkf7gy run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T05:32:38.238Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:32:40.281Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/07-S-earlier-sender-notice.png
+2026-12-23T05:32:40.281Z   ok (12234 ms)
+2026-12-23T05:32:40.281Z step C: S sends R mail after the third refusal; G gets the same as control
+2026-12-23T05:32:43.441Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:32:43.592Z cli cloudfield logs run-7n65vesrpf -> exit 0
+2026-12-23T05:32:43.732Z cli cloudfield logs run-7n65vesrpf -> exit 0
+2026-12-23T05:32:43.872Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:32:44.045Z cli cloudfield message run-2jjyjkf7gy run: /usr/local/bin/aether-internal send --to run-yh5v4sk73v --body 'Second mail, sent after the third refusal.' --idempotency-key second-mxzp3dj9 -> exit 0
+2026-12-23T05:32:49.712Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:32:51.810Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/08-S-send-result.png
+2026-12-23T05:32:51.982Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:32:52.174Z cli cloudfield message run-2jjyjkf7gy run: /usr/local/bin/aether-internal send --to run-7n65vesrpf --body 'Mail to a healthy session.' --idempotency-key healthy-mxzp3dj9 -> exit 0
+2026-12-23T05:32:57.861Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:32:59.451Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/09-S-send-result-healthy.png
+2026-12-23T05:32:59.451Z   ok (19170 ms)
+2026-12-23T05:32:59.451Z step G: the healthy session is woken
+2026-12-23T05:32:59.639Z cli cloudfield logs run-7n65vesrpf -> exit 0
+2026-12-23T05:33:03.819Z cli cloudfield logs run-7n65vesrpf -> exit 0
+2026-12-23T05:33:05.840Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/10-G-woken.png
+2026-12-23T05:33:05.840Z   ok (6389 ms)
+2026-12-23T05:33:05.840Z step C: R starts no turn for 120 s
+2026-12-23T05:33:06.001Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:11.158Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:16.331Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:21.463Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:26.619Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:31.774Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:36.922Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:42.071Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:47.222Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:52.367Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:33:57.506Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:02.637Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:07.785Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:12.915Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:18.050Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:23.187Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:28.335Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:33.482Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:38.631Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:43.797Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:48.949Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:54.150Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:34:59.286Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:35:04.421Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:35:09.567Z cli cloudfield logs run-yh5v4sk73v -> exit 0
+2026-12-23T05:35:09.708Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:35:09.864Z cli cloudfield message run-2jjyjkf7gy run: /usr/local/bin/aether-internal status --peer run-yh5v4sk73v -> exit 0
+2026-12-23T05:35:15.530Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:35:17.574Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2/11-R-after-120s-no-wake.png
+2026-12-23T05:35:17.574Z   ok (131734 ms)
+2026-12-23T05:35:39.377Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop-2

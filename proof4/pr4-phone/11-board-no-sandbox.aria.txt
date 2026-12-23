@@ -1,0 +1,97 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner
+- main:
+  - 'button "Workspace: project, 2 sessions need you"':
+    - text: project
+    - img "2 sessions need you": "2"
+  - 'button "Status: 2 need you. 3 working"': 2 need you
+  - button "Search"
+  - combobox "Session owner": Everyone
+  - heading "Home" [level=1]
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "Map"
+    - tab "Lanes"
+    - tab "Overlaps"
+  - tabpanel "Board":
+    - button "2 need you"
+    - text: 3 working Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 2" [level=2]:
+        - button "Needs you 2" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-next"
+            - time: 2m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-next"
+            - time: now
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+    - region "Working":
+      - heading "Working 3" [level=2]:
+        - button "Working 3" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-next"
+            - text: Turn ended
+            - time: now
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-next"
+            - text: Turn ended
+            - time: 3m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Update the changelog" [level=3]:
+              - button "Update the changelog"
+            - img "mock"
+            - text: Turn ended
+            - time: 4m
+            - button "Open"
+  - status: 2 need you
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 2": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session"
+    - listitem:
+      - button "Assistant"
+    - listitem:
+      - button "More pages": More
+- status
+- status
+- region "Notifications alt+T"
+- alert

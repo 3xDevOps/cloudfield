@@ -1,0 +1,268 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 3 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 3 sessions need you"':
+    - text: project
+    - img "3 sessions need you": "3"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 3" [level=2]:
+      - button "Needs you 3" [expanded]
+    - list:
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 2 minutes ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:27:44 AM
+          - time: 2m
+        - button "Reply"
+        - button "Open to the side"
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 2 minutes ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:28:27 AM
+          - time: 2m
+        - button "Reply"
+        - button "Open to the side"
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · now · your session · you control"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:30:18 AM
+          - time: now
+        - button "Reply"
+        - button "Open to the side"
+    - heading "Working 5" [level=2]:
+      - button "Working 5" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Parent session P mxzp17ld · 6 seconds ago · your session":
+          - text: Parent session P mxzp17ld 12/23/2026, 5:30:07 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Healthy session G mxzp17ld · 11 seconds ago · your session":
+          - text: Healthy session G mxzp17ld 12/23/2026, 5:30:02 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Sender session S mxzp17ld · 17 seconds ago · your session":
+          - text: Sender session S mxzp17ld 12/23/2026, 5:29:56 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reminder check C mxzozazy · 1 minute ago · your session":
+          - text: Reminder check C mxzozazy 12/23/2026, 5:28:49 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Control session C mxzoy8ev · 2 minutes ago · your session":
+          - text: Control session C mxzoy8ev 12/23/2026, 5:27:50 AM
+          - time: 2m
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Needs you: Reply with exactly the word pong and nothing else; do not use tools." [selected]'
+      - button "Close Reply with exactly the word pong and nothing else; do not use tools."
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 3 need you. 5 working"': 3 need you
+    - 'tabpanel "Needs you: Reply with exactly the word pong and nothing else; do not use tools."':
+      - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+      - status: Needs you
+      - 'button "Session tree: Needs you"': Needs you
+      - text: "Stopped: the model provider refused the turn · reply to continue mock-codex · Enhanced"
+      - toolbar "Session actions":
+        - button "Reply"
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Refused session R mxzp17ld
+            - button "Copy the message"
+            - time: 22 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 05:29 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:29 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-codex
+            - time: 05:29 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:29 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 6 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 05:30 AM
+            - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+            - time: now
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 05:30 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: now
+          - article:
+            - text: mock-codex
+            - time: 05:30 AM
+            - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+            - time: now
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 05:30 AM
+            - button "Open in Trace"
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto review"': Auto review
+        - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol Medium
+        - button "Context window, 9% used, 22.1K of 258.4K tokens": 9%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/refused-session-r-mxzp17ld"':
+          - code: cloudfield/refused-session-r-mxzp17ld
+        - button "Copy branch name"
+        - button "Memory 46 MB of 8.0 GB, CPU 0.01 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: Session is now needs attention
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Needs you":
+          - heading "Needs you" [level=2]
+          - 'group "Stopped: the model provider refused the turn · reply to continue"':
+            - paragraph: "Stopped: the model provider refused the turn · reply to continue"
+            - button "Reply"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: "Needs you Stopped: the model provider refused the turn · reply to continue"
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-codex / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 46 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.01 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 33 seconds ago
+          - term: Changed
+          - definition:
+            - time: 4 seconds ago
+          - term: Last reason
+          - definition: "Stopped: the model provider refused the turn"
+          - term: Task
+          - definition:
+            - paragraph: Refused session R mxzp17ld
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/refused-session-r-mxzp17ld": cloudfield/refused-session-r-mxzp17ld
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: a196d62e
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status: "Reply with exactly the word pong and nothing else; do not use tools.: Needs you"
+- region "Notifications alt+T"
+- alert

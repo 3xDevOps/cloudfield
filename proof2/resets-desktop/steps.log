@@ -1,0 +1,51 @@
+2026-12-23T08:00:33.375Z drive /home/build/clo733/drv2/resets.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:00:33.383Z step a sender
+2026-12-23T08:00:40.389Z   ok (7006 ms)
+2026-12-23T08:00:40.390Z step model change from the CLI
+2026-12-23T08:00:47.702Z cli cloudfield message run-7cb3hqtfm1 provider refuses as a message -> exit 0
+2026-12-23T08:00:53.484Z cli cloudfield message run-7cb3hqtfm1 provider refuses as a message -> exit 0
+2026-12-23T08:00:59.468Z cli cloudfield message run-7cb3hqtfm1 provider refuses as a message -> exit 0
+2026-12-23T08:01:05.444Z cli cloudfield logs run-9dkxf9mavz -> exit 0
+2026-12-23T08:01:05.858Z cli cloudfield message run-9dkxf9mavz run: /usr/local/bin/aether-internal send --to run-7cb3hqtfm1 --body 'Mail before the model change.' --idempotency-key m-mxzuf1bb -> exit 0
+2026-12-23T08:01:11.765Z cli cloudfield logs run-9dkxf9mavz -> exit 0
+2026-12-23T08:01:46.985Z cli cloudfield logs run-7cb3hqtfm1 -> exit 0
+2026-12-23T08:01:49.287Z cli cloudfield session set run-7cb3hqtfm1 --model gpt-6-luna -> exit 0
+2026-12-23T08:01:49.821Z cli cloudfield logs run-7cb3hqtfm1 -> exit 0
+2026-12-23T08:01:50.472Z cli cloudfield logs run-7cb3hqtfm1 -> exit 0
+2026-12-23T08:01:54.979Z cli cloudfield logs run-7cb3hqtfm1 -> exit 0
+2026-12-23T08:01:56.406Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resets-desktop/01-M-after-model-change.png
+2026-12-23T08:01:56.776Z cli cloudfield sessions run-7cb3hqtfm1 -> exit 0
+2026-12-23T08:01:56.776Z   ok (76386 ms)
+2026-12-23T08:01:56.776Z step model change in the dashboard
+2026-12-23T08:02:06.064Z cli cloudfield message run-4evjmhqqq2 provider refuses as a message -> exit 0
+2026-12-23T08:02:11.851Z cli cloudfield message run-4evjmhqqq2 provider refuses as a message -> exit 0
+2026-12-23T08:02:17.755Z cli cloudfield message run-4evjmhqqq2 provider refuses as a message -> exit 0
+2026-12-23T08:02:23.577Z cli cloudfield logs run-9dkxf9mavz -> exit 0
+2026-12-23T08:02:23.927Z cli cloudfield message run-9dkxf9mavz run: /usr/local/bin/aether-internal send --to run-4evjmhqqq2 --body 'Mail before the model change.' --idempotency-key u-mxzuf1bb -> exit 0
+2026-12-23T08:02:29.637Z cli cloudfield logs run-9dkxf9mavz -> exit 0
+2026-12-23T08:02:32.209Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resets-desktop/02-U-model-menu.png
+2026-12-23T08:02:32.536Z cli cloudfield logs run-4evjmhqqq2 -> exit 0
+2026-12-23T08:02:32.832Z cli cloudfield logs run-4evjmhqqq2 -> exit 0
+2026-12-23T08:02:33.276Z cli cloudfield logs run-4evjmhqqq2 -> exit 0
+2026-12-23T08:02:33.974Z cli cloudfield logs run-4evjmhqqq2 -> exit 0
+2026-12-23T08:02:38.912Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resets-desktop/03-U-after.png
+2026-12-23T08:02:38.916Z   ok (42140 ms)
+2026-12-23T08:02:38.916Z step background task, then three refusals (Claude shape)
+2026-12-23T08:02:53.766Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resets-desktop/04-B-background.png
+2026-12-23T08:03:11.732Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resets-desktop/05-B-refused-with-background.png
+2026-12-23T08:03:11.939Z cli cloudfield sessions run-d6nfscttyk -> exit 0
+2026-12-23T08:03:11.940Z   ok (33024 ms)
+2026-12-23T08:03:11.940Z step mode switch
+2026-12-23T08:03:20.011Z cli cloudfield message run-jqj5tke6zx provider refuses the turn -> exit 0
+2026-12-23T08:03:25.947Z cli cloudfield message run-jqj5tke6zx provider refuses the turn -> exit 0
+2026-12-23T08:03:31.790Z cli cloudfield message run-jqj5tke6zx provider refuses the turn -> exit 0
+2026-12-23T08:03:39.968Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resets-desktop/06-W-switch-dialog.png
+2026-12-23T08:04:39.385Z   FAIL expect(received).toBe(expected) // Object.is equality
+
+Expected: "tui"
+Received: "acp"
+
+Call Log:
+- Timeout 60000ms exceeded while waiting on the predicate
+2026-12-23T08:04:39.472Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resets-desktop/07-failed-mode-switch.png
+2026-12-23T08:05:05.539Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resets-desktop

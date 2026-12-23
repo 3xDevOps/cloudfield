@@ -1,0 +1,36 @@
+{
+  "R": "run-pjhx5cjhg7",
+  "R_controller_before": "",
+  "R_reminders_before": 1,
+  "R_message": {
+    "code": 0,
+    "stdout": "message room-t8x5mxg070 delivered to session run-pjhx5cjhg7\n",
+    "stderr": ""
+  },
+  "R_after": {
+    "id": "run-pjhx5cjhg7",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "controller": "",
+    "reminders": 1
+  },
+  "R_logs": "user: Reminder check R mxzozazy\nassistant: pong\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\n",
+  "C": "run-nyq6b716bq",
+  "C_controller_before": "",
+  "C_reminders_before": 1,
+  "C_message": {
+    "code": 0,
+    "stdout": "message room-erfe3xesb1 delivered to session run-nyq6b716bq\n",
+    "stderr": ""
+  },
+  "C_after": {
+    "id": "run-nyq6b716bq",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "controller": "",
+    "reminders": 2
+  },
+  "C_logs": "user: Reminder check C mxzozazy\nassistant: pong\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n"
+}

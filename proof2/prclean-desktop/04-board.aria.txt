@@ -1,0 +1,116 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 1 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Check the sign-in form · The model provider refused 3 turns in a row · 13 seconds ago · your session":
+          - text: Check the sign-in form 12/23/2026, 8:29:49 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Update the changelog · 48 seconds ago · your session":
+          - text: Update the changelog 12/23/2026, 8:29:14 AM
+          - time: now
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - heading "Home" [level=1]
+  - button "project"
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "List"
+    - tab "Map"
+    - tab "Lanes"
+    - tab "Overlaps"
+  - toolbar "Home actions":
+    - combobox "Session owner": Everyone
+  - 'button "Status: 1 needs you. 1 working"': 1 needs you 1 working
+  - tabpanel "Board":
+    - button "1 needs you"
+    - text: 1 working Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 1" [level=2]:
+        - button "Needs you 1" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "mock-next"
+            - heading "Check the sign-in form" [level=3]:
+              - button "Check the sign-in form"
+            - paragraph: The model provider refused 3 turns in a row
+            - time: now
+            - button "Open"
+    - region "Working":
+      - heading "Working 1" [level=2]:
+        - button "Working 1" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "mock"
+            - heading "Update the changelog" [level=3]:
+              - button "Update the changelog"
+            - img "Turn ended":
+              - img
+            - text: Turn ended
+            - time: now
+            - button "Open"
+    - region "Finished":
+      - heading "Finished 0" [level=2]:
+        - button "Finished 0" [expanded]
+      - button "More finished-session actions"
+      - paragraph: Finished sessions show here
+  - status: 1 needs you
+- status
+- status
+- region "Notifications alt+T"
+- alert

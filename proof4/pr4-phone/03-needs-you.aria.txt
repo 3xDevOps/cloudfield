@@ -1,0 +1,49 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - paragraph: Needs you
+  - 'button "Status: 2 need you. 2 working"': 2 need you 2 working
+  - button "Search"
+- main:
+  - heading "Needs you" [level=1]
+  - tablist "Needs you view":
+    - tab "Waiting 2" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting 2":
+    - list "Needs you":
+      - listitem:
+        - group "Reply with exactly the word pong and nothing else; do not use tools.":
+          - paragraph:
+            - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - paragraph:
+            - time: 1 minute ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+          - button "Ignore"
+      - listitem:
+        - group "Reply with exactly the word pong and nothing else; do not use tools.":
+          - paragraph:
+            - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - paragraph:
+            - time: 6 seconds ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+          - button "Ignore"
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 2": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session"
+    - listitem:
+      - button "Assistant"
+    - listitem:
+      - button "More pages": More
+- status
+- status
+- region "Notifications alt+T"
+- alert

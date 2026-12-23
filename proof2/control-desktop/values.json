@@ -1,0 +1,39 @@
+{
+  "A": "run-vct1w6m3r1",
+  "members": {
+    "alice": "mem-vq4zmhpx0y",
+    "bob": "mem-gwh4h9mr8t"
+  },
+  "controller_before": "",
+  "bob_buttons": [
+    "Show more",
+    "Start a new conversation",
+    "Close session…"
+  ],
+  "bob_took_by": "Take control",
+  "alice_error": "New conversation failed: bob controls session run-vct1w6m3r1, so its conversation is theirs to end; ask them, or take control in the dashboard",
+  "alice_cli": {
+    "code": 1,
+    "stdout": "cloudfield: rpc error -32003: run.conversation: bob controls session run-vct1w6m3r1, so its conversation is theirs to end; ask them, or take control in the dashboard\n",
+    "stderr": ""
+  },
+  "conversation_unchanged": true,
+  "A_after": {
+    "id": "run-vct1w6m3r1",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-gwh4h9mr8t"
+  },
+  "A_after_bob": {
+    "id": "run-vct1w6m3r1",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-gwh4h9mr8t"
+  }
+}

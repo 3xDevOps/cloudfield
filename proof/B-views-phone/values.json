@@ -1,0 +1,102 @@
+{
+  "close_run-mrd27q561z": {
+    "code": 1,
+    "stdout": "cloudfield: flag provided but not defined: -abandoned\nusage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]\nsee cloudfield close --help\n",
+    "stderr": ""
+  },
+  "close_run-sah7zxbx0z": {
+    "code": 1,
+    "stdout": "cloudfield: flag provided but not defined: -abandoned\nusage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]\nsee cloudfield close --help\n",
+    "stderr": ""
+  },
+  "close_run-pjhx5cjhg7": {
+    "code": 1,
+    "stdout": "cloudfield: flag provided but not defined: -abandoned\nusage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]\nsee cloudfield close --help\n",
+    "stderr": ""
+  },
+  "close_run-nyq6b716bq": {
+    "code": 1,
+    "stdout": "cloudfield: flag provided but not defined: -abandoned\nusage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]\nsee cloudfield close --help\n",
+    "stderr": ""
+  },
+  "close_run-4ndj4jpw39": {
+    "code": 1,
+    "stdout": "cloudfield: flag provided but not defined: -abandoned\nusage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]\nsee cloudfield close --help\n",
+    "stderr": ""
+  },
+  "close_run-zygwkh1evf": {
+    "code": 1,
+    "stdout": "cloudfield: flag provided but not defined: -abandoned\nusage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]\nsee cloudfield close --help\n",
+    "stderr": ""
+  },
+  "close_run-rzkc1djx3f": {
+    "code": 1,
+    "stdout": "cloudfield: flag provided but not defined: -abandoned\nusage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]\nsee cloudfield close --help\n",
+    "stderr": ""
+  },
+  "close_run-pdzx0csfrd": {
+    "code": 1,
+    "stdout": "cloudfield: flag provided but not defined: -abandoned\nusage: cloudfield close <session-id> --outcome completed|merged|abandoned [--force]\n       cloudfield close --all-finished [--force]\nsee cloudfield close --help\n",
+    "stderr": ""
+  },
+  "layout_412": {
+    "viewport": {
+      "width": 412,
+      "height": 839
+    },
+    "notice": {
+      "x": 14,
+      "y": 378.9,
+      "width": 384,
+      "height": 290.1
+    },
+    "Start a new conversation": {
+      "x": 40.8,
+      "y": 616,
+      "width": 199.9,
+      "height": 44,
+      "clipped": false
+    },
+    "Close session…": {
+      "x": 248.7,
+      "y": 616,
+      "width": 140.3,
+      "height": 44,
+      "clipped": false
+    },
+    "pageOverflowsX": false
+  },
+  "dialog_text_412": "Start a new conversation?\n\nThe agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.\n\nCancel\nStart a new conversation",
+  "list_412": "no List control on this viewport",
+  "needs_you_main_412": "Needs you\nWaiting\n4\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n9 minutes ago\n\nReply\nStopped: the agent refused · reply to continue\nSend\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n8 minutes ago\n\nReply\nStopped: the agent refused · reply to continue\nSend\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n6 minutes ago\n\nReply\nStopped: the agent refused · reply to continue\nSend\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n4 minutes ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater",
+  "layout_360": {
+    "viewport": {
+      "width": 360,
+      "height": 740
+    },
+    "notice": {
+      "x": 14,
+      "y": 225.9,
+      "width": 332,
+      "height": 342.1
+    },
+    "Start a new conversation": {
+      "x": 24,
+      "y": 463,
+      "width": 199.9,
+      "height": 44,
+      "clipped": false
+    },
+    "Close session…": {
+      "x": 24,
+      "y": 515,
+      "width": 140.3,
+      "height": 44,
+      "clipped": false
+    },
+    "pageOverflowsX": false
+  },
+  "dialog_text_360": "Start a new conversation?\n\nThe agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.\n\nCancel\nStart a new conversation",
+  "list_360": "no List control on this viewport",
+  "needs_you_main_360": "Needs you\nWaiting\n4\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n9 minutes ago\n\nReply\nStopped: the agent refused · reply to continue\nSend\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n8 minutes ago\n\nReply\nStopped: the agent refused · reply to continue\nSend\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n6 minutes ago\n\nReply\nStopped: the agent refused · reply to continue\nSend\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n4 minutes ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater"
+}

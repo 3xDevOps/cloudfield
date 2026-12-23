@@ -1,0 +1,339 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 9 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 9 sessions need you"':
+    - text: project
+    - img "9 sessions need you": "9"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 9" [level=2]:
+      - button "Needs you 9" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Check the sign-in form · The model provider refused 3 turns in a row · 3 minutes ago · your session":
+          - text: Check the sign-in form 12/23/2026, 8:43:04 AM
+          - time: 3m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Move the settings page · The model provider refused 3 turns in a row · 3 minutes ago · your session":
+          - text: Move the settings page 12/23/2026, 8:43:26 AM
+          - time: 3m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Check the sign-in form on small screens · The model provider refused 3 turns in a row · 2 minutes ago · your session":
+          - text: Check the sign-in form on small screens 12/23/2026, 8:44:50 AM
+          - time: 2m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Round the invoice totals · The model provider refused 3 turns in a row · 2 minutes ago · your session":
+          - text: Round the invoice totals 12/23/2026, 8:44:55 AM
+          - time: 2m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:45:00 AM
+          - time: 1m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Move the settings page on small screens · The model provider refused 3 turns in a row · 1 minute ago · your session":
+          - text: Move the settings page on small screens 12/23/2026, 8:45:13 AM
+          - time: 1m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Trim the build log mxzvzkme · The model provider refused 3 turns in a row · 1 minute ago · your session":
+          - text: Trim the build log mxzvzkme 12/23/2026, 8:45:14 AM
+          - time: 1m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Trim the test log mxzvzkme · The model provider refused 3 turns in a row · 39 seconds ago · your session":
+          - text: Trim the test log mxzvzkme 12/23/2026, 8:45:48 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Round the invoice totals · The model provider refused 3 turns in a row · 7 seconds ago · your session · you control":
+          - text: Round the invoice totals 12/23/2026, 8:46:20 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 3" [level=2]:
+      - button "Working 3" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Update the changelog mxzvzl78 · 1 minute ago · your session":
+          - text: Update the changelog mxzvzl78 12/23/2026, 8:45:12 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzvzl78 · 1 minute ago · your session":
+          - text: Collect review notes mxzvzl78 12/23/2026, 8:45:12 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Prepare the release mxzvzk79 · 2 minutes ago · your session":
+          - text: Prepare the release mxzvzk79 12/23/2026, 8:44:36 AM
+          - time: 2m
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Round the invoice totals, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Needs you: Round the invoice totals" [selected]'
+      - button "Close Round the invoice totals"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 9 need you. 3 working"': 9 need you
+    - 'tabpanel "Needs you: Round the invoice totals"':
+      - heading "Round the invoice totals" [level=1]
+      - status: Needs you
+      - 'button "Session tree: Needs you"': Needs you
+      - text: The model provider refused 3 turns in a row mock-next · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Round the invoice totals
+            - button "Copy the message"
+            - time: 28 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:45 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:45 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-next
+            - time: 08:45 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:45 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: Keep the totals in cents.
+            - button "Copy the message"
+            - text: Sent
+            - time: 23 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:46 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:46 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 18 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:46 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 18 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:46 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 12 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:46 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 12 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:46 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 6 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:46 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 6 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:46 AM
+            - button "Open in Trace"
+        - button "Jump to latest"
+        - status
+        - status
+        - status "The model provider refused this conversation 3 times in a row":
+          - text: The model provider refused this conversation 3 times in a row This is the provider's decision, not Cloudfield's.
+          - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.
+          - button "Show more"
+          - button "Copy the provider's message"
+          - text: Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.
+          - button "Start a new conversation"
+          - button "Close session…"
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto review"': Auto review
+        - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol Medium
+        - button "Context window, 9% used, 22.1K of 258.4K tokens": 9%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/round-the-invoice-totals-j1c8c31k58"':
+          - code: cloudfield/round-the-invoice-totals-j1c8c31k58
+        - button "Copy branch name"
+        - button "Memory 49 MB of 8.0 GB, CPU 0.01 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Needs you":
+          - heading "Needs you" [level=2]
+          - group "The model provider refused 3 turns in a row":
+            - paragraph: The model provider refused 3 turns in a row
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Needs you The model provider refused 3 turns in a row
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-next / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 49 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.01 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 29 seconds ago
+          - term: Changed
+          - definition:
+            - time: 7 seconds ago
+          - term: Task
+          - definition:
+            - paragraph: Round the invoice totals
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/round-the-invoice-totals-j1c8c31k58": cloudfield/round-the-invoice-totals-j1c8c31k58
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: 1e76598d
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

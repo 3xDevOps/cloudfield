@@ -1,0 +1,173 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "review the totals change" [level=1]
+  - paragraph:
+    - status: Needs you
+    - text: / mock-codex / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - navigation "Session lineage":
+    - button "Parent session P mxzp3dj9"
+    - text: This subsession
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Review the totals change mxzputep
+        - button "Copy the message"
+        - time: 5 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:52 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:52 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-codex
+        - time: 05:52 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:52 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-1hqa7jagp7":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Parent session P mxzp3dj9"
+          - text: Acknowledged
+          - time: 5m
+          - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 5 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:53 AM
+        - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+        - time: 5 minutes ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:53 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 5 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:53 AM
+        - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+        - time: 5 minutes ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:53 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 5 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:53 AM
+        - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+        - time: 5 minutes ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:53 AM
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-wh0kvzammy":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Parent session P mxzp3dj9"
+          - text: Acknowledged
+          - time: 4m
+          - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."
+          - button "Show more"
+      - article:
+        - article "Message msg-v52qhpjy2h":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Parent session P mxzp3dj9"
+          - text: Acknowledged
+          - time: 3m
+          - paragraph: "Subsession run-e8agh4thfk (review the totals change) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-e8agh4thfk."
+          - button "Show more"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 3 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:54 AM
+        - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+        - time: 3 minutes ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:54 AM
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-7040h8kqrn":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Parent session P mxzp3dj9"
+          - text: Delivered
+          - time: 3m
+          - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."
+          - button "Show more"
+    - status
+    - status
+    - status "The model provider refused this conversation 4 times in a row":
+      - text: The model provider refused this conversation 4 times in a row This is the provider's decision, not Cloudfield's.
+      - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+      - button "Show more"
+      - text: Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.
+      - button "Start a new conversation"
+      - button "Close session…"
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto review"'
+    - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol
+    - button "Context window, 9% used, 22.1K of 258.4K tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/review-the-totals-change-mxzputep"':
+      - code: cloudfield/review-the-totals-change-mxzputep
+    - button "Copy branch name"
+    - button "Memory 47 MB of 8.0 GB, CPU 0.01 of 8 cores"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

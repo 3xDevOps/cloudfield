@@ -1,0 +1,168 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Sender session S mxzp3dj9" [level=1]
+  - paragraph:
+    - status: Turn ended
+    - text: / mock / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: mock
+        - time: 05:35 AM
+        - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"review_base\":\"main\",\"wire_version\":\"v3\",\"run_id\":\"run-2jjyjkf7gy\",\"workspace_id\":\"ws-n7ghw4p7tg\",\"member_id\":\"mem-3e4v6s4nh4\",\"task\":\"Sender session S mxzp3dj9\",\"task_bytes\":25,\"peers\":[{\"run_id\":\"run-yh5v4sk73v\",\"member_id\":\"mem-3e4v6s4nh4\",\"task\":\"Refused session R mxzp3dj9\",\"task_bytes\":26,\"state\":\"workspace\",\"activity\":\"needs-you\",\"reason\":\"The model provider refused 3 turns in a row\",\"run_status\":\"needs-attention\",\"last_sent\":{\"message_id\":\"msg-5mjazw70dg\",\"state\":\"sent\",\"created_at\":\"2026-12-23T05:32:44Z\"},\"match\":\"peer ID\"}],\"peer_total\":11,\"match_total\":1,\"peers_truncated\":true,\"unread\":1,\"capabilities\":[\"coord.status\",\"dev.terminal.list\",\"dev.terminal.start\",\"dev.terminal.output\",\"dev.terminal.screen\",\"dev.terminal.input\",\"dev.terminal.resize\",\"dev.terminal.wait\",\"dev.terminal.stop\",\"dev.browser.status\",\"dev.browser.open\",\"dev.browser.pages\",\"dev.browser.navigate\",\"dev.browser.snapshot\",\"dev.browser.inspect\",\"dev.browser.action\",\"dev.browser.screenshot\",\"dev.browser.viewport\",\"dev.browser.wait\",\"dev.browser.console\",\"dev.browser.network\",\"dev.browser.reset\",\"dev.browser.close\",\"dev.artifact.list\",\"dev.artifact.get\",\"dev.artifact.delete\",\"dev.terminal.screenshot\",\"dev.artifact.retain\",\"dev.control.status\",\"dev.control.acquire\",\"dev.control.release\",\"memory.add\",\"memory.search\",\"memory.show\",\"memory.brief\",\"child.options\",\"child.list\",\"child.cancel\",\"child.fetch\",\"child.discard\",\"child.start\",\"coord.send\",\"coord.inbox\",\"coord.ask\",\"coord.reply\",\"coord.report\",\"coord.report.questions\",\"coord.ask.pictures\",\"coord.ask.owner\"]}}"
+        - text: Finished
+        - time: 05:35 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock
+        - time: 05:35 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:35 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: "run: /usr/local/bin/aether-internal send --to run-8xgrst9ymm --body 'Mail while refused.' --idempotency-key x-mxzpgarc"
+        - button "Copy the message"
+        - text: Sent
+        - time: 16 minutes ago
+      - article:
+        - article "Message msg-cmb8ma9x9y":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Claude-shape session desktop mxzpgarc"
+          - text: Sent
+          - time: 16m
+          - paragraph: Mail while refused.
+      - article:
+        - text: mock
+        - time: 05:41 AM
+        - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-cmb8ma9x9y\",\"recipient_status\":\"needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner mem-3e4v6s4nh4 starts a new conversation or changes the model.\"}}"
+        - text: Finished
+        - time: 05:41 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock
+        - time: 05:41 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:41 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: "run: /usr/local/bin/aether-internal send --to run-8nzab5b44t --body 'Mail while Y is refused.' --idempotency-key y-mxzpgarc"
+        - button "Copy the message"
+        - text: Sent
+        - time: 15 minutes ago
+      - article:
+        - article "Message msg-f27gez1gya":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - text: Sent
+          - time: 15m
+          - paragraph: Mail while Y is refused.
+      - article:
+        - text: mock
+        - time: 05:42 AM
+        - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-f27gez1gya\",\"recipient_status\":\"needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner mem-3e4v6s4nh4 starts a new conversation or changes the model.\"}}"
+        - text: Finished
+        - time: 05:42 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: "run: /usr/local/bin/aether-internal send --to run-etbg6e1exm --body 'Mail while refused.' --idempotency-key x-mxzpqsit"
+        - button "Copy the message"
+        - text: Sent
+        - time: 8 minutes ago
+      - article:
+        - article "Message msg-8c36jmr15x":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Claude-shape session phone mxzpqsit"
+          - text: Sent
+          - time: 8m
+          - paragraph: Mail while refused.
+      - article:
+        - text: mock
+        - time: 05:50 AM
+        - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-8c36jmr15x\",\"recipient_status\":\"needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner mem-3e4v6s4nh4 starts a new conversation or changes the model.\"}}"
+        - text: Finished
+        - time: 05:50 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: "run: /usr/local/bin/aether-internal send --to run-1dgxdqj443 --body 'Mail while Y is refused.' --idempotency-key y-mxzpqsit"
+        - button "Copy the message"
+        - text: Sent
+        - time: 7 minutes ago
+      - article:
+        - article "Message msg-7r5g7azc6a":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - text: Sent
+          - time: 7m
+          - paragraph: Mail while Y is refused.
+      - article:
+        - text: mock
+        - time: 05:51 AM
+        - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-7r5g7azc6a\",\"recipient_status\":\"needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner mem-3e4v6s4nh4 starts a new conversation or changes the model.\"}}"
+        - text: Finished
+        - time: 05:51 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock
+        - time: 05:51 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:51 AM
+        - button "Copy"
+        - button "Open in Trace"
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto"'
+    - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1
+    - button "Context window, 3% used, 27.1K of 1M tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/sender-session-s-mxzp3dj9"':
+      - code: cloudfield/sender-session-s-mxzp3dj9
+    - button "Copy branch name"
+    - button "Memory 46 MB of 8.0 GB, CPU 0.01 of 8 cores, Disk 0.0 GB of 32.0 GB"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: Finished"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

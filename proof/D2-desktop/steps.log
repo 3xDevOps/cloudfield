@@ -1,0 +1,40 @@
+2026-12-23T05:44:50.307Z drive /home/build/clo733/drv/d2.ts on desktop (1280x720, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:44:50.309Z step P starts a subsession on mock-codex
+2026-12-23T05:44:50.465Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:44:50.676Z cli cloudfield message run-be1wc8ctkz run: /usr/local/bin/aether-internal subsession start --harness mock-codex --mode enhanced --purpose 'review the totals change' --task 'Review the totals change mxzpki2t' --idempotency-key d-mxzpki2t; /usr/local/bin/aether-internal subsession list -> exit 0
+2026-12-23T05:44:56.372Z cli cloudfield message run-be1wc8ctkz run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T05:45:02.029Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:45:07.838Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/D2-desktop/01-D-child-launched.png
+2026-12-23T05:45:07.838Z   ok (17529 ms)
+2026-12-23T05:45:07.838Z step the subsession is refused 3 times
+2026-12-23T05:45:11.996Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:45:12.131Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:45:12.275Z cli cloudfield message run-7rgfb63emr provider refuses as a message -> exit 0
+2026-12-23T05:45:17.961Z cli cloudfield message run-7rgfb63emr provider refuses as a message -> exit 0
+2026-12-23T05:45:23.639Z cli cloudfield message run-7rgfb63emr provider refuses as a message -> exit 0
+2026-12-23T05:45:30.244Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/D2-desktop/02-D-child-refused.png
+2026-12-23T05:45:30.244Z   ok (22406 ms)
+2026-12-23T05:45:30.244Z step P gets one notice after about a minute
+2026-12-23T05:48:50.750Z   FAIL expect(locator).toBeVisible() failed
+
+Locator: getByText('cannot continue: the model provider refused its last 3 turns').first()
+Expected: visible
+Timeout: 200000ms
+Error: element(s) not found
+
+Call log:
+  - Expect "toBeVisible" getByText('cannot continue: the model provider refused its last 3 turns').first() with timeout 200000ms
+  - waiting for getByText('cannot continue: the model provider refused its last 3 turns').first()
+
+2026-12-23T05:48:50.750Z drive failed: expect(locator).toBeVisible() failed
+
+Locator: getByText('cannot continue: the model provider refused its last 3 turns').first()
+Expected: visible
+Timeout: 200000ms
+Error: element(s) not found
+
+Call log:
+  - Expect "toBeVisible" getByText('cannot continue: the model provider refused its last 3 turns').first() with timeout 200000ms
+  - waiting for getByText('cannot continue: the model provider refused its last 3 turns').first()
+
+2026-12-23T05:49:14.239Z FAILED; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/D2-desktop

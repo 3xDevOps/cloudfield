@@ -1,0 +1,61 @@
+2026-12-23T08:44:32.504Z drive /home/build/clo733/drv3/reload.ts on desktop (1280x720, dark), run /tmp/cfv-9YHcDp
+2026-12-23T08:44:32.506Z step refused 3 times
+2026-12-23T08:44:38.338Z cli cloudfield message run-7n9e21t47z Keep the totals in cents. -> exit 0
+2026-12-23T08:44:43.980Z cli cloudfield message run-7n9e21t47z provider refuses as a message -> exit 0
+2026-12-23T08:44:49.596Z cli cloudfield message run-7n9e21t47z provider refuses as a message -> exit 0
+2026-12-23T08:44:55.244Z cli cloudfield message run-7n9e21t47z provider refuses as a message -> exit 0
+2026-12-23T08:45:31.664Z   FAIL hover: Timeout 30000ms exceeded.
+Call log:
+  - waiting for getByRole('log', { name: 'Chat' })
+    - locator resolved to <div role="log" aria-live="off" aria-label="Chat" class="min-h-0 flex-1 scroll-pb-[calc(var(--composer-height)+1rem)] [mask-image:linear-gradient(black_calc(100%_-_var(--composer-height)_-_1rem),transparent_calc(100%_-_var(--composer-height)))]">…</div>
+  - attempting hover action
+    2 × waiting for element to be visible and stable
+      - element is visible and stable
+      - scrolling into view if needed
+      - done scrolling
+      - <p class="font-code wrap-anywhere whitespace-pre-wrap">This content was flagged for possible cybersecuri…</p> from <div class="pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full">…</div> subtree intercepts pointer events
+    - retrying hover action
+    - waiting 20ms
+    2 × waiting for element to be visible and stable
+      - element is visible and stable
+      - scrolling into view if needed
+      - done scrolling
+      - <p class="font-code wrap-anywhere whitespace-pre-wrap">This content was flagged for possible cybersecuri…</p> from <div class="pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full">…</div> subtree intercepts pointer events
+    - retrying hover action
+      - waiting 100ms
+    55 × waiting for element to be visible and stable
+       - element is visible and stable
+       - scrolling into view if needed
+       - done scrolling
+       - <p class="font-code wrap-anywhere whitespace-pre-wrap">This content was flagged for possible cybersecuri…</p> from <div class="pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full">…</div> subtree intercepts pointer events
+     - retrying hover action
+       - waiting 500ms
+
+2026-12-23T08:45:31.664Z drive failed: hover: Timeout 30000ms exceeded.
+Call log:
+  - waiting for getByRole('log', { name: 'Chat' })
+    - locator resolved to <div role="log" aria-live="off" aria-label="Chat" class="min-h-0 flex-1 scroll-pb-[calc(var(--composer-height)+1rem)] [mask-image:linear-gradient(black_calc(100%_-_var(--composer-height)_-_1rem),transparent_calc(100%_-_var(--composer-height)))]">…</div>
+  - attempting hover action
+    2 × waiting for element to be visible and stable
+      - element is visible and stable
+      - scrolling into view if needed
+      - done scrolling
+      - <p class="font-code wrap-anywhere whitespace-pre-wrap">This content was flagged for possible cybersecuri…</p> from <div class="pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full">…</div> subtree intercepts pointer events
+    - retrying hover action
+    - waiting 20ms
+    2 × waiting for element to be visible and stable
+      - element is visible and stable
+      - scrolling into view if needed
+      - done scrolling
+      - <p class="font-code wrap-anywhere whitespace-pre-wrap">This content was flagged for possible cybersecuri…</p> from <div class="pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full">…</div> subtree intercepts pointer events
+    - retrying hover action
+      - waiting 100ms
+    55 × waiting for element to be visible and stable
+       - element is visible and stable
+       - scrolling into view if needed
+       - done scrolling
+       - <p class="font-code wrap-anywhere whitespace-pre-wrap">This content was flagged for possible cybersecuri…</p> from <div class="pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full">…</div> subtree intercepts pointer events
+     - retrying hover action
+       - waiting 500ms
+
+2026-12-23T08:45:31.868Z FAILED; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload-desktop

@@ -1,0 +1,18 @@
+2026-12-23T08:20:06.793Z drive /home/build/clo733/drv2/asleep.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:20:06.794Z step a claude session (stand-in) refused 3 times falls asleep
+2026-12-23T08:20:12.989Z cli cloudfield message run-vzxrgrdmac Keep the headings. -> exit 0
+2026-12-23T08:20:18.730Z cli cloudfield message run-vzxrgrdmac provider refuses the turn -> exit 0
+2026-12-23T08:20:24.464Z cli cloudfield message run-vzxrgrdmac provider refuses the turn -> exit 0
+2026-12-23T08:20:30.287Z cli cloudfield message run-vzxrgrdmac provider refuses the turn -> exit 0
+2026-12-23T08:21:28.194Z cli cloudfield sessions run-vzxrgrdmac -> exit 0
+2026-12-23T08:21:28.194Z   ok (81400 ms)
+2026-12-23T08:21:28.195Z step the page of the asleep session
+2026-12-23T08:21:30.408Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-desktop/01-asleep.png
+2026-12-23T08:21:30.408Z   ok (2213 ms)
+2026-12-23T08:21:30.408Z step Start a new conversation
+2026-12-23T08:21:32.003Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-desktop/02-starting.png
+2026-12-23T08:21:38.079Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-desktop/03-new-conversation.png
+2026-12-23T08:21:43.905Z cli cloudfield logs run-vzxrgrdmac -> exit 0
+2026-12-23T08:21:44.004Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-desktop/04-answered.png
+2026-12-23T08:21:44.004Z   ok (13596 ms)
+2026-12-23T08:21:56.118Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-desktop

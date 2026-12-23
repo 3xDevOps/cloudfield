@@ -1,0 +1,443 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 2 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 2 sessions need you"':
+    - text: project
+    - img "2 sessions need you": "2"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 2" [level=2]:
+      - button "Needs you 2" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 5 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:56:54 AM
+          - time: 5m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Prepare the release mxzu9xg8 · 1 subsession / 1 needs you · 2 minutes ago · your session · you control":
+          - text: Prepare the release mxzu9xg8 12/23/2026, 8:00:14 AM 1
+          - time: 2m
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzu9xg8":
+          - listitem:
+            - button "Needs you · review the totals change · The model provider refused 4 turns in a row · 2 minutes ago · your session":
+              - text: review the totals change 12/23/2026, 8:00:20 AM
+              - time: 2m
+            - button "Open"
+            - button "Open to the side"
+    - heading "Working 13" [level=2]:
+      - button "Working 13" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Fix the time picker mxzuf1bb · now · your session":
+          - text: Fix the time picker mxzuf1bb 12/23/2026, 8:02:01 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Plan the import work mxzuddud · 1 subsession / 1 done · now · your session":
+          - text: Plan the import work mxzuddud 12/23/2026, 8:01:59 AM 1
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Plan the import work mxzuddud":
+          - listitem:
+            - button "1 finished"
+          - listitem:
+            - button "Closing · write the importer · Removing the sandbox · now · your session · you control":
+              - text: write the importer 12/23/2026, 8:01:58 AM
+              - time: now
+            - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · now · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:56 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 4 seconds ago · your session · you control":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:49 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 34 seconds ago · your session · you control":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:19 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 46 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:07 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender for resets mxzuf1bb · 48 seconds ago · your session":
+          - text: Mail sender for resets mxzuf1bb 12/23/2026, 8:01:05 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender mxzudda7 · 1 minute ago · your session":
+          - text: Mail sender mxzudda7 12/23/2026, 8:00:50 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:08 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:04 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:59:51 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzu9wrt · 4 minutes ago · your session":
+          - text: Collect review notes mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 4m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzu9wrt · 4 minutes ago · your session":
+          - text: Update the changelog mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 4m
+        - button "Open to the side"
+    - heading "Finished 1" [level=2]:
+      - button "Finished 1" [expanded]
+    - list:
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:03 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "write the importer, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Closing: write the importer" [selected]'
+      - button "Close write the importer"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 2 need you. 13 working"': 2 need you
+    - 'tabpanel "Closing: write the importer"':
+      - heading "write the importer" [level=1]
+      - status: Closing
+      - 'button "Session tree: Closing"': Closing
+      - text: Removing the sandbox mock-codex · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Terminal"
+      - button "Layout"
+      - navigation "Session lineage":
+        - button "Plan the import work mxzuddud"
+        - text: This subsession
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Write the importer mxzuddud
+            - button "Copy the message"
+            - time: 3 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 07:59 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 07:59 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-codex
+            - time: 07:59 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 07:59 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-8h3xr6zaha":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Plan the import work mxzuddud"
+              - text: Acknowledged
+              - time: 2m
+              - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+          - article:
+            - article "Message msg-yea4d4q5rk":
+              - img "Message"
+              - button "Plan the import work mxzuddud"
+              - img "to"
+              - text: This session Sent
+              - time: 2m
+              - paragraph: Mail before the refusals.
+          - article:
+            - text: Woken by new agent messages
+            - time: 2 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:00 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:00 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 2 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 2 minutes ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:00 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 2 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 2 minutes ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:00 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 2 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 2 minutes ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:00 AM
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-tesdt75vnk":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Plan the import work mxzuddud"
+              - text: Acknowledged
+              - time: 2m
+              - paragraph: "Session run-78bkt9yn20 could not read your message: the model provider refused its last 3 turns."
+          - article:
+            - article "Message msg-egszbb6wsf":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Plan the import work mxzuddud"
+              - text: Acknowledged
+              - time: now
+              - paragraph: "Subsession run-78bkt9yn20 (write the importer) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-78bkt9yn20."
+          - article:
+            - article "Message msg-jt90b8wgxf":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Plan the import work mxzuddud"
+              - text: Sent
+              - time: now
+              - paragraph: "Subsession run-78bkt9yn20 (write the importer) ended abandoned with no new final report: closed Its branch: cloudfield/write-the-importer-mxzuddud"
+        - status
+        - status
+        - paragraph:
+          - status "Closing"
+          - text: Closing… Removing the sandbox. Resume comes back when Cloudfield is done.
+        - status: The session is closing and takes no messages.
+        - 'button "Branch details: cloudfield/write-the-importer-mxzuddud"':
+          - code: cloudfield/write-the-importer-mxzuddud
+        - button "Copy branch name"
+        - status: Session is now abandoned
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Closing Removing the sandbox
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-codex / Enhanced
+          - term: Sandbox
+          - definition: Closing
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 3 minutes ago
+          - term: Changed
+          - definition:
+            - time: now
+          - term: Last reason
+          - definition: Closed
+          - term: Task
+          - definition:
+            - paragraph: Write the importer mxzuddud
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/write-the-importer-mxzuddud": cloudfield/write-the-importer-mxzuddud
+          - term: Base
+          - definition: cloudfield/plan-the-import-work-mxzuddud
+          - term: Starting commit
+          - definition:
+            - code: eca5b937
+        - region "Agent messages":
+          - heading "Agent messages 5" [level=2]
+          - status
+          - list:
+            - listitem:
+              - article "Message msg-jt90b8wgxf":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Plan the import work mxzuddud"
+                - text: Sent
+                - time: now
+                - paragraph: "Subsession run-78bkt9yn20 (write the importer) ended abandoned with no new final report: closed Its branch: cloudfield/write-the-importer-mxzuddud"
+            - listitem:
+              - article "Message msg-egszbb6wsf":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Plan the import work mxzuddud"
+                - text: Acknowledged
+                - time: now
+                - paragraph: "Subsession run-78bkt9yn20 (write the importer) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-78bkt9yn20."
+            - listitem:
+              - article "Message msg-tesdt75vnk":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Plan the import work mxzuddud"
+                - text: Acknowledged
+                - time: 2m
+                - paragraph: "Session run-78bkt9yn20 could not read your message: the model provider refused its last 3 turns."
+            - listitem:
+              - article "Message msg-yea4d4q5rk":
+                - img "Message"
+                - button "Plan the import work mxzuddud"
+                - img "to"
+                - text: This session Sent
+                - time: 2m
+                - paragraph: Mail before the refusals.
+            - listitem:
+              - article "Message msg-8h3xr6zaha":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Plan the import work mxzuddud"
+                - text: Acknowledged
+                - time: 2m
+                - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+          - button "Hide from Chat"
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

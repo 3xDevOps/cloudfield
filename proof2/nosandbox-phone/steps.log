@@ -1,0 +1,23 @@
+2026-12-23T08:07:41.586Z drive /home/build/clo733/drv2/nosandbox.ts on phone (412x839, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:07:41.588Z step three refusals
+2026-12-23T08:07:47.610Z cli cloudfield message run-n8c1fssken provider refuses as a message -> exit 0
+2026-12-23T08:07:53.338Z cli cloudfield message run-n8c1fssken provider refuses as a message -> exit 0
+2026-12-23T08:07:59.067Z cli cloudfield message run-n8c1fssken provider refuses as a message -> exit 0
+2026-12-23T08:08:05.388Z   ok (23800 ms)
+2026-12-23T08:08:05.388Z step Free sandbox…
+2026-12-23T08:08:06.950Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-phone/01-free-dialog.png
+2026-12-23T08:08:13.919Z   ok (8531 ms)
+2026-12-23T08:08:13.919Z step the notice without a sandbox
+2026-12-23T08:08:14.822Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-phone/02-no-sandbox-412.png
+2026-12-23T08:08:15.665Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-phone/03-no-sandbox-360.png
+2026-12-23T08:08:15.863Z cli cloudfield sessions run-n8c1fssken -> exit 0
+2026-12-23T08:08:16.063Z cli cloudfield session conversation run-n8c1fssken new -> exit 1
+2026-12-23T08:08:16.064Z   ok (2145 ms)
+2026-12-23T08:08:16.064Z step Resume
+2026-12-23T08:08:16.521Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-phone/04-resuming.png
+2026-12-23T08:08:24.609Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-phone/05-after-resume.png
+2026-12-23T08:08:24.609Z   ok (8545 ms)
+2026-12-23T08:08:24.609Z step new conversation after the resume
+2026-12-23T08:08:30.794Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-phone/06-new-conversation.png
+2026-12-23T08:08:30.794Z   ok (6185 ms)
+2026-12-23T08:08:32.930Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-phone

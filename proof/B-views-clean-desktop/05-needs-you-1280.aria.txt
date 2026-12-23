@@ -1,0 +1,148 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 1 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 6 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:32:16 AM
+          - time: 6m
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 3" [level=2]:
+      - button "Working 3" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Sender session S mxzp3dj9 · 3 minutes ago · your session":
+          - text: Sender session S mxzp3dj9 12/23/2026, 5:35:09 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Healthy session G mxzp3dj9 · 5 minutes ago · your session":
+          - text: Healthy session G mxzp3dj9 12/23/2026, 5:32:52 AM
+          - time: 5m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Parent session P mxzp3dj9 · 6 minutes ago · your session":
+          - text: Parent session P mxzp3dj9 12/23/2026, 5:31:48 AM
+          - time: 6m
+        - button "Open to the side"
+    - heading "Finished 8" [level=2]:
+      - button "Finished 8" [expanded]
+    - list:
+      - listitem:
+        - button "Closed · Parent session P mxzp17ld · Closed without merging · 8 seconds ago · your session":
+          - text: Parent session P mxzp17ld 12/23/2026, 5:37:53 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Healthy session G mxzp17ld · Closed without merging · 10 seconds ago · your session":
+          - text: Healthy session G mxzp17ld 12/23/2026, 5:37:51 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Sender session S mxzp17ld · Closed without merging · 12 seconds ago · your session":
+          - text: Sender session S mxzp17ld 12/23/2026, 5:37:49 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 15 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:46 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reminder check C mxzozazy · Closed without merging · 17 seconds ago · your session":
+          - text: Reminder check C mxzozazy 12/23/2026, 5:37:44 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 19 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:42 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Control session C mxzoy8ev · Closed without merging · 21 seconds ago · your session":
+          - text: Control session C mxzoy8ev 12/23/2026, 5:37:40 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 23 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:38 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - heading "Needs you" [level=1]
+  - 'button "Status: 1 needs you. 3 working"': 1 needs you 3 working
+  - tablist "Needs you view":
+    - tab "Waiting 1" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting 1":
+    - text: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - list "Needs you":
+      - listitem:
+        - group "Reply with exactly the word pong and nothing else; do not use tools.":
+          - paragraph:
+            - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - paragraph:
+            - time: 6 minutes ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+- status
+- status
+- region "Notifications alt+T"
+- alert

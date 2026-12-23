@@ -1,0 +1,26 @@
+2026-12-23T08:26:53.948Z drive /home/build/clo733/drv2/pr.ts on phone (412x839, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:26:53.950Z step sessions
+2026-12-23T08:27:05.288Z cli cloudfield message run-ga4ev47qq9 provider refuses as a message -> exit 0
+2026-12-23T08:27:10.817Z   ok (16867 ms)
+2026-12-23T08:27:10.817Z step one refusal
+2026-12-23T08:27:17.908Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone/01-one-refusal.png
+2026-12-23T08:27:24.535Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone/02-needs-you-one-refusal.png
+2026-12-23T08:27:24.535Z   ok (13718 ms)
+2026-12-23T08:27:24.535Z step three refusals
+2026-12-23T08:27:24.693Z cli cloudfield message run-ga4ev47qq9 provider refuses as a message -> exit 0
+2026-12-23T08:27:30.346Z cli cloudfield message run-ga4ev47qq9 provider refuses as a message -> exit 0
+2026-12-23T08:27:42.479Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone/03-needs-you.png
+2026-12-23T08:27:45.107Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone/04-board.png
+2026-12-23T08:27:52.111Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone/05-notice.png
+2026-12-23T08:27:52.907Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone/06-notice-360.png
+2026-12-23T08:27:53.622Z   ok (29087 ms)
+2026-12-23T08:27:53.622Z step new conversation
+2026-12-23T08:28:05.100Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone/07-new-conversation.png
+2026-12-23T08:28:05.104Z   ok (11482 ms)
+2026-12-23T08:28:05.104Z step no sandbox
+2026-12-23T08:28:10.940Z cli cloudfield message run-ryyk7p774x provider refuses as a message -> exit 0
+2026-12-23T08:28:16.585Z cli cloudfield message run-ryyk7p774x provider refuses as a message -> exit 0
+2026-12-23T08:28:22.243Z cli cloudfield message run-ryyk7p774x provider refuses as a message -> exit 0
+2026-12-23T08:28:40.310Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone/08-no-sandbox.png
+2026-12-23T08:28:40.310Z   ok (35206 ms)
+2026-12-23T08:28:44.219Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-phone

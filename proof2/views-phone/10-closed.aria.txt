@@ -1,0 +1,112 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Closing
+    - text: / mock-codex / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Check the sign-in form
+        - button "Copy the message"
+        - time: 49 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 07:59 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 07:59 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 44 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 44 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 07:59 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 38 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 38 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 07:59 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 33 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 32 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 07:59 AM
+        - button "Open in Trace"
+    - status
+    - status
+    - paragraph:
+      - status "Closing"
+      - text: Closing… Removing the sandbox. Resume comes back when Cloudfield is done.
+    - status: The session is closing and takes no messages.
+    - 'button "Branch details: cloudfield/check-the-sign-in-form-h18m3rj3tm"':
+      - code: cloudfield/check-the-sign-in-form-h18m3rj3tm
+    - button "Copy branch name"
+    - status: Session is now abandoned
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

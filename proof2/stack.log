@@ -1,0 +1,6 @@
+ready: server 127.0.0.1:13000, gateway 127.0.0.1:36737, member mem-vq4zmhpx0y, workspace ws-7m2hfs0tk1, bob mem-gwh4h9mr8t on gateway 127.0.0.1:36893 (meta commit 62d8524a3b6ab92af1602406ab947fc5491e523f)
+restart: asked
+restart: done, server pid 324685
+restart: asked
+restart: done, server pid 358965
+teardown: done

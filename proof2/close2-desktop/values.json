@@ -1,0 +1,41 @@
+{
+  "B": "run-30c83fj8qz",
+  "B_after_2": {
+    "id": "run-30c83fj8qz",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "B_closed": {
+    "id": "run-30c83fj8qz",
+    "status": "abandoned",
+    "reason": "closed",
+    "sandbox": "none",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "B_sessions_closed": "run         run-30c83fj8qz\nstatus      Closed\nreason      closed\nsandbox     none; cloudfield resume run-30c83fj8qz starts a new one\nworkspace   project (ws-7m2hfs0tk1)\nbranch      cloudfield/trim-the-build-log-mxzux16g\nstate       abandoned\nagent       mock-next\nmode        enhanced\ncontroller  admin\n",
+  "B_resumed": {
+    "id": "run-30c83fj8qz",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "B_after_one_more": {
+    "id": "run-30c83fj8qz",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "B_sessions": "run         run-30c83fj8qz\nstatus      Needs you\nreason      The model provider refused 3 turns in a row\nsandbox     awake\nworkspace   project (ws-7m2hfs0tk1)\nbranch      cloudfield/trim-the-build-log-mxzux16g\nstate       needs-attention\nagent       mock-next\nmode        enhanced\ncontroller  admin\nrun-30c83fj8qz needs-input: The model provider refused 3 turns in a row\n  since 2026-12-23T08:15:04.955730952Z\n  cloudfield session conversation run-30c83fj8qz new    # starts another in its place\n  cloudfield session set run-30c83fj8qz --model <model>\n",
+  "B_logs": "user: Trim the build log mxzux16g\nassistant: pong\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\nnotice info: New sandbox: This session now runs in a new sandbox. /workspace is a new checkout of cloudfield/trim-the-build-log-mxzux16g at eca5b937eeff. The conversation was restored. Gone with the earlier sandbox: running processes, /tmp, installed packages and, in a new checkout, files git ignores.\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n"
+}

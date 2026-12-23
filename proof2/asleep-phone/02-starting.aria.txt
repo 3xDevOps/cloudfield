@@ -1,0 +1,144 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Needs you
+    - text: / Claude Code / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - text: Auto-allow
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Tidy the help page mxzv5pi4
+        - button "Copy the message"
+        - time: 1 minute ago
+      - article:
+        - text: Claude Code
+        - time: 08:21 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 08:21 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: Claude Code
+        - time: 08:21 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 08:21 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: Keep the headings.
+        - button "Copy the message"
+        - text: Sent
+        - time: 1 minute ago
+      - article:
+        - text: Claude Code
+        - time: 08:21 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 08:21 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: Claude Code
+        - time: 08:21 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 08:21 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 1 minute ago
+      - article:
+        - text: Claude Code
+        - time: 08:21 AM
+        - paragraph: The model provider refused this request.
+        - time: 1 minute ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:21 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 55 seconds ago
+      - article:
+        - text: Claude Code
+        - time: 08:21 AM
+        - paragraph: The model provider refused this request.
+        - time: 55 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:21 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 49 seconds ago
+      - article:
+        - text: Claude Code
+        - time: 08:21 AM
+        - paragraph: The model provider refused this request.
+        - time: 49 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: Mode set to auto
+        - time: now
+      - article:
+        - text: Mode set to bypassPermissions
+        - time: now
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:21 AM
+        - button "Open in Trace"
+    - status
+    - status
+    - status "The model provider refused this conversation 3 times in a row":
+      - text: The model provider refused this conversation 3 times in a row This is the provider's decision, not Cloudfield's.
+      - paragraph: The model provider refused this request.
+      - text: Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.
+      - button "Start a new conversation" [disabled]
+      - button "Close session…"
+    - button "Show other notices": "+1"
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: not set"'
+    - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/tidy-the-help-page-mxzv5pi4"':
+      - code: cloudfield/tidy-the-help-page-mxzv5pi4
+    - button "Copy branch name"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

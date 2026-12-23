@@ -1,0 +1,30 @@
+2026-12-23T08:44:33.101Z drive /home/build/clo733/drv3/notice.ts on phone (412x839, dark), run /tmp/cfv-9YHcDp
+2026-12-23T08:44:33.103Z step two sessions refused 3 times
+2026-12-23T08:44:38.889Z cli cloudfield message run-chh0zvp5t4 provider refuses as a message -> exit 0
+2026-12-23T08:44:44.529Z cli cloudfield message run-chh0zvp5t4 provider refuses as a message -> exit 0
+2026-12-23T08:44:50.166Z cli cloudfield message run-chh0zvp5t4 provider refuses as a message -> exit 0
+2026-12-23T08:45:01.992Z cli cloudfield message run-jc2h6ytcyc provider refuses as a message -> exit 0
+2026-12-23T08:45:07.720Z cli cloudfield message run-jc2h6ytcyc provider refuses as a message -> exit 0
+2026-12-23T08:45:13.398Z cli cloudfield message run-jc2h6ytcyc provider refuses as a message -> exit 0
+2026-12-23T08:45:19.060Z cli cloudfield sessions run-chh0zvp5t4 -> exit 0
+2026-12-23T08:45:19.060Z   ok (45957 ms)
+2026-12-23T08:45:19.060Z step normal state
+2026-12-23T08:45:27.229Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/01-normal-412-closed.png
+2026-12-23T08:45:28.152Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/02-normal-412-open.png
+2026-12-23T08:45:35.970Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/03-normal-360-closed.png
+2026-12-23T08:45:36.851Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/04-normal-360-open.png
+2026-12-23T08:45:37.209Z   ok (18149 ms)
+2026-12-23T08:45:37.210Z step no sandbox
+2026-12-23T08:45:45.077Z cli cloudfield sessions run-jc2h6ytcyc -> exit 0
+2026-12-23T08:45:52.768Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/05-nosandbox-412-closed.png
+2026-12-23T08:45:53.655Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/06-nosandbox-412-open.png
+2026-12-23T08:46:01.379Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/07-nosandbox-360-closed.png
+2026-12-23T08:46:02.254Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/08-nosandbox-360-open.png
+2026-12-23T08:46:09.603Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/09-needs-you-412.png
+2026-12-23T08:46:12.240Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/10-board-412.png
+2026-12-23T08:46:19.573Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/11-needs-you-360.png
+2026-12-23T08:46:22.211Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone/12-board-360.png
+2026-12-23T08:46:22.211Z   ok (45001 ms)
+2026-12-23T08:46:22.211Z step resume brings Start a new conversation back
+2026-12-23T08:46:29.580Z   ok (7369 ms)
+2026-12-23T08:46:29.651Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-phone

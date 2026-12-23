@@ -1,0 +1,624 @@
+2026/12/23 07:55:49 ERROR server: nobody can sign in: edge-url is empty, and tailnet sign-in is off or tailscaled was not running at start; only devices that signed in before reach this server, at its address fix="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai && sudo systemctl restart aether-server"
+2026/12/23 07:55:49 ERROR server: this server has no members yet, and with edge-url empty nobody can join it: turn the edge on, restart, then claim the server with a code fix="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai && sudo systemctl restart aether-server" then="sudo cloudfield-server edge claim-code" and="cloudfield login && cloudfield link --claim <code>"
+cloudfield-server 62d8524a3-dirty (62d8524a3) serving SSH on 127.0.0.1:13000 (data dir /tmp/cfv-dLxjwf/data)
+2026/12/23 07:55:50 INFO sshd: workspace access granted actor=mem-vq4zmhpx0y workspace=ws-7m2hfs0tk1 members=[mem-gwh4h9mr8t]
+2026/12/23 07:56:37 INFO scheduler: agent timing run=run-95mfxt8cbk line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:56:37 INFO scheduler: agent start run=run-95mfxt8cbk host_cpu_some_avg10=0.9 total_ms=3218 admission_ms=15.6 base_ms=1.7 checkout_ms=172 cache_lock_ms=0.4 plan_ms=720.3 sandbox_ms=2075.8 agent_ms=28.7 agent_start_ms=203.4 agent_prep_ms=49.6 keeper_wait_ms=100.7 keeper_exec_ms=60.2 keeper_ready_ms=17.9 bridge_ms=100.9 initialize_ms=1.2 session_new_ms=0.8 prompt_ms=50.7 prompt_accepted=agent
+2026/12/23 07:56:37 INFO scheduler: launch steps run=run-95mfxt8cbk total_ms=3411.5 admission_ms=15.6 base_ms=1.7 checkout_ms=172 cache_lock_ms=0.4 plan_ms=720.3 sandbox_ms=2075.8 agent_ms=28.7 agent_start_ms=203.4
+2026/12/23 07:56:37 WARN scheduler: name the session's branch at the end of its turn run=run-95mfxt8cbk error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:56:38 INFO scheduler: agent timing run=run-q0vd2r0ht8 line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:56:38 INFO scheduler: agent start run=run-q0vd2r0ht8 host_cpu_some_avg10=0.9 total_ms=2940.2 admission_ms=7.4 base_ms=1.8 checkout_ms=625.3 cache_lock_ms=1486 plan_ms=96.3 sandbox_ms=522.3 agent_ms=33.2 agent_start_ms=167.9 agent_prep_ms=14.1 keeper_wait_ms=131.5 keeper_exec_ms=83.6 keeper_ready_ms=13.8 bridge_ms=73 initialize_ms=1.7 session_new_ms=0.8 prompt_ms=19.7 prompt_accepted=agent
+2026/12/23 07:56:38 INFO scheduler: launch steps run=run-q0vd2r0ht8 total_ms=3122.1 admission_ms=7.4 base_ms=1.8 checkout_ms=625.3 cache_lock_ms=1486 plan_ms=96.3 sandbox_ms=522.3 agent_ms=33.2 agent_start_ms=167.9
+2026/12/23 07:56:38 WARN scheduler: name the session's branch at the end of its turn run=run-q0vd2r0ht8 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:56:38 INFO scheduler: agent timing run=run-cq0fapb06k line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:56:38 INFO scheduler: agent start run=run-cq0fapb06k host_cpu_some_avg10=0.9 total_ms=2759.7 admission_ms=9.8 base_ms=1.8 checkout_ms=1041.6 cache_lock_ms=1034.4 plan_ms=66.2 sandbox_ms=426.6 agent_ms=23.1 agent_start_ms=156 agent_prep_ms=9.1 keeper_wait_ms=128.8 keeper_exec_ms=78.5 keeper_ready_ms=12.1 bridge_ms=70.1 initialize_ms=0.9 session_new_ms=0.6 prompt_ms=16.5 prompt_accepted=agent
+2026/12/23 07:56:38 INFO scheduler: launch steps run=run-cq0fapb06k total_ms=2917 admission_ms=9.8 base_ms=1.8 checkout_ms=1041.6 cache_lock_ms=1034.4 plan_ms=66.2 sandbox_ms=426.6 agent_ms=23.1 agent_start_ms=156
+2026/12/23 07:56:38 WARN scheduler: name the session's branch at the end of its turn run=run-cq0fapb06k error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:56:42 INFO scheduler: agent timing run=run-3w8w5cf8aw line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:56:42 INFO scheduler: agent start run=run-3w8w5cf8aw host_cpu_some_avg10=1.2 total_ms=818.3 admission_ms=6.4 base_ms=1.3 checkout_ms=182.2 cache_lock_ms=0.5 plan_ms=52.5 sandbox_ms=399.8 agent_ms=25.3 agent_start_ms=150.3 agent_prep_ms=10.7 keeper_wait_ms=122.2 keeper_exec_ms=69.7 keeper_ready_ms=11.4 bridge_ms=76.9 initialize_ms=1.1 session_new_ms=0.6 prompt_ms=15.7 prompt_accepted=agent
+2026/12/23 07:56:43 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: session admission is busy"
+2026/12/23 07:56:43 INFO scheduler: launch steps run=run-3w8w5cf8aw total_ms=1007.2 admission_ms=6.4 base_ms=1.3 checkout_ms=182.2 cache_lock_ms=0.5 plan_ms=52.5 sandbox_ms=399.8 agent_ms=25.3 agent_start_ms=150.3
+2026/12/23 07:56:43 WARN scheduler: name the session's branch at the end of its turn run=run-3w8w5cf8aw error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:56:43 INFO scheduler: agent timing run=run-1xqk9d74v9 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:56:43 INFO scheduler: agent start run=run-1xqk9d74v9 host_cpu_some_avg10=1.34 total_ms=858.6 admission_ms=7.3 base_ms=10.8 checkout_ms=183 cache_lock_ms=0.5 plan_ms=53.3 sandbox_ms=401.4 agent_ms=23.2 agent_start_ms=179.1 agent_prep_ms=13.7 keeper_wait_ms=146.8 keeper_exec_ms=79.3 keeper_ready_ms=12.6 bridge_ms=91.6 initialize_ms=1 session_new_ms=1.2 prompt_ms=16.4 prompt_accepted=agent
+2026/12/23 07:56:44 INFO scheduler: launch steps run=run-1xqk9d74v9 total_ms=992.3 admission_ms=7.3 base_ms=10.8 checkout_ms=183 cache_lock_ms=0.5 plan_ms=53.3 sandbox_ms=401.4 agent_ms=23.2 agent_start_ms=179.1
+2026/12/23 07:56:44 WARN scheduler: name the session's branch at the end of its turn run=run-1xqk9d74v9 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:56:48 INFO scheduler: agent timing run=run-ztcvy1rpa5 line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:56:48 INFO scheduler: agent start run=run-ztcvy1rpa5 host_cpu_some_avg10=1.05 total_ms=796 admission_ms=6.5 base_ms=1.3 checkout_ms=160.5 cache_lock_ms=0.4 plan_ms=50.1 sandbox_ms=405.6 agent_ms=27 agent_start_ms=144.6 agent_prep_ms=10.9 keeper_wait_ms=117.2 keeper_exec_ms=79.1 keeper_ready_ms=11.9 bridge_ms=63.8 initialize_ms=1 session_new_ms=1.2 prompt_ms=14.3 prompt_accepted=agent
+2026/12/23 07:56:48 INFO scheduler: launch steps run=run-ztcvy1rpa5 total_ms=948.4 admission_ms=6.5 base_ms=1.3 checkout_ms=160.5 cache_lock_ms=0.4 plan_ms=50.1 sandbox_ms=405.6 agent_ms=27 agent_start_ms=144.6
+2026/12/23 07:56:48 WARN scheduler: name the session's branch at the end of its turn run=run-ztcvy1rpa5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:56:53 INFO scheduler: the report reminder was not sent run=run-3w8w5cf8aw error="control: session admission is busy"
+2026/12/23 07:56:53 WARN scheduler: name the session's branch at the end of its turn run=run-3w8w5cf8aw error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:56:53 WARN scheduler: name the session's branch at the end of its turn run=run-95mfxt8cbk error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:57:15 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: session admission is busy"
+2026/12/23 07:57:21 WARN scheduler: name the session's branch at the end of its turn run=run-3w8w5cf8aw error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:57:35 INFO scheduler: the report reminder was not sent run=run-3w8w5cf8aw error="control: session admission is busy"
+2026/12/23 07:57:35 WARN scheduler: name the session's branch at the end of its turn run=run-3w8w5cf8aw error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:57:41 INFO scheduler: the report reminder was not sent run=run-3w8w5cf8aw error="control: a member controls the session"
+2026/12/23 07:57:41 WARN scheduler: name the session's branch at the end of its turn run=run-3w8w5cf8aw error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:57:47 INFO scheduler: the report reminder was not sent run=run-3w8w5cf8aw error="control: a member controls the session"
+2026/12/23 07:57:47 WARN scheduler: name the session's branch at the end of its turn run=run-3w8w5cf8aw error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:57:53 INFO scheduler: the report reminder was not sent run=run-3w8w5cf8aw error="control: a member controls the session"
+2026/12/23 07:57:53 WARN scheduler: name the session's branch at the end of its turn run=run-3w8w5cf8aw error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:57:53 WARN scheduler: name the session's branch at the end of its turn run=run-ztcvy1rpa5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:57:58 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: session admission is busy"
+2026/12/23 07:58:34 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: session admission is busy"
+2026/12/23 07:59:14 INFO scheduler: agent timing run=run-h18m3rj3tm line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:59:14 INFO scheduler: agent start run=run-h18m3rj3tm host_cpu_some_avg10=4.79 total_ms=2104.8 admission_ms=7.1 base_ms=1.6 checkout_ms=255.5 cache_lock_ms=0.6 plan_ms=68.9 sandbox_ms=1510.3 agent_ms=27.7 agent_start_ms=232.9 agent_prep_ms=11.2 keeper_wait_ms=198.9 keeper_exec_ms=74.4 keeper_ready_ms=12.8 bridge_ms=150.2 initialize_ms=1.3 session_new_ms=2.4 prompt_ms=19.1 prompt_accepted=agent
+2026/12/23 07:59:15 INFO scheduler: launch steps run=run-h18m3rj3tm total_ms=2359 admission_ms=7.1 base_ms=1.6 checkout_ms=255.5 cache_lock_ms=0.6 plan_ms=68.9 sandbox_ms=1510.3 agent_ms=27.7 agent_start_ms=232.9
+2026/12/23 07:59:15 WARN scheduler: name the session's branch at the end of its turn run=run-h18m3rj3tm error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:59:17 INFO scheduler: agent timing run=run-ksw667ye1d line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:59:17 INFO scheduler: agent start run=run-ksw667ye1d host_cpu_some_avg10=10.39 total_ms=1826.7 admission_ms=7.3 base_ms=1.4 checkout_ms=304.1 cache_lock_ms=0.5 plan_ms=97.4 sandbox_ms=1045.5 agent_ms=37.2 agent_start_ms=333.2 agent_prep_ms=24.1 keeper_wait_ms=228.2 keeper_exec_ms=120.3 keeper_ready_ms=26.1 bridge_ms=145.5 initialize_ms=2.4 session_new_ms=2.7 prompt_ms=73.1 prompt_accepted=agent
+2026/12/23 07:59:17 INFO scheduler: launch steps run=run-ksw667ye1d total_ms=2113.5 admission_ms=7.3 base_ms=1.4 checkout_ms=304.1 cache_lock_ms=0.5 plan_ms=97.4 sandbox_ms=1045.5 agent_ms=37.2 agent_start_ms=333.2
+2026/12/23 07:59:17 WARN scheduler: name the session's branch at the end of its turn run=run-ksw667ye1d error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:59:18 INFO scheduler: agent timing run=run-509xrnbhwe line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:59:18 INFO scheduler: agent start run=run-509xrnbhwe host_cpu_some_avg10=10.39 total_ms=2010 admission_ms=8 base_ms=1.9 checkout_ms=404.7 cache_lock_ms=323.7 plan_ms=132.5 sandbox_ms=758 agent_ms=33.1 agent_start_ms=348.1 agent_prep_ms=17.1 keeper_wait_ms=235 keeper_exec_ms=109.7 keeper_ready_ms=29.3 bridge_ms=147.5 initialize_ms=1.6 session_new_ms=1.3 prompt_ms=91.3 prompt_accepted=agent
+2026/12/23 07:59:18 INFO scheduler: launch steps run=run-509xrnbhwe total_ms=2266.6 admission_ms=8 base_ms=1.9 checkout_ms=404.7 cache_lock_ms=323.7 plan_ms=132.5 sandbox_ms=758 agent_ms=33.1 agent_start_ms=348.1
+2026/12/23 07:59:18 WARN scheduler: name the session's branch at the end of its turn run=run-509xrnbhwe error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:59:19 INFO scheduler: agent timing run=run-n8epws1fj3 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:59:19 INFO scheduler: agent start run=run-n8epws1fj3 host_cpu_some_avg10=10.39 total_ms=2056.4 admission_ms=10.7 base_ms=2.1 checkout_ms=495.3 cache_lock_ms=455.7 plan_ms=119 sandbox_ms=729.6 agent_ms=32.1 agent_start_ms=211.9 agent_prep_ms=19.7 keeper_wait_ms=172.5 keeper_exec_ms=72 keeper_ready_ms=26.2 bridge_ms=125.7 initialize_ms=1.2 session_new_ms=1.1 prompt_ms=17.3 prompt_accepted=agent
+2026/12/23 07:59:19 INFO scheduler: launch steps run=run-n8epws1fj3 total_ms=2241 admission_ms=10.7 base_ms=2.1 checkout_ms=495.3 cache_lock_ms=455.7 plan_ms=119 sandbox_ms=729.6 agent_ms=32.1 agent_start_ms=211.9
+2026/12/23 07:59:19 WARN scheduler: name the session's branch at the end of its turn run=run-n8epws1fj3 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:59:23 WARN subsessions: mark subsession started child=run-78bkt9yn20 error="store: conflict: subsession run-78bkt9yn20 is not [launching]"
+2026/12/23 07:59:23 INFO scheduler: the report reminder was not sent run=run-ksw667ye1d error="control: a member controls the session"
+2026/12/23 07:59:24 WARN scheduler: name the session's branch at the end of its turn run=run-ksw667ye1d error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:59:26 INFO scheduler: agent timing run=run-78bkt9yn20 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:59:26 INFO scheduler: agent start run=run-78bkt9yn20 host_cpu_some_avg10=18.86 total_ms=2627.3 admission_ms=19 base_ms=8.7 checkout_ms=672.9 cache_lock_ms=0.6 plan_ms=104.4 sandbox_ms=1504.1 agent_ms=33.4 agent_start_ms=284.1 agent_prep_ms=14.2 keeper_wait_ms=232.9 keeper_exec_ms=100.3 keeper_ready_ms=21.8 bridge_ms=158.6 initialize_ms=3 session_new_ms=4 prompt_ms=29.6 prompt_accepted=agent
+2026/12/23 07:59:26 INFO scheduler: launch steps run=run-78bkt9yn20 total_ms=3009.2 admission_ms=19 base_ms=8.7 checkout_ms=672.9 cache_lock_ms=0.6 plan_ms=104.4 sandbox_ms=1504.1 agent_ms=33.4 agent_start_ms=284.1
+2026/12/23 07:59:26 WARN scheduler: name the session's branch at the end of its turn run=run-78bkt9yn20 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:59:48 INFO connection closed run=run-n8epws1fj3 cause="peer connection closed"
+2026/12/23 07:59:48 INFO connection closed run=run-ksw667ye1d cause="peer connection closed"
+2026/12/23 07:59:49 INFO scheduler: agent timing run=run-ksw667ye1d line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 07:59:50 INFO scheduler: the report reminder was not sent run=run-95mfxt8cbk error="control: session admission is busy"
+2026/12/23 07:59:51 INFO scheduler: the report reminder was not sent run=run-95mfxt8cbk error="control: a member controls the session"
+2026/12/23 07:59:51 WARN scheduler: name the session's branch at the end of its turn run=run-95mfxt8cbk error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:59:51 WARN scheduler: name the session's branch at the end of its turn run=run-95mfxt8cbk error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 07:59:53 INFO scheduler: sandbox release done run=run-n8epws1fj3 cause=requested kept=false duration_ms=7654
+2026/12/23 07:59:55 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: a member controls the session"
+2026/12/23 07:59:57 INFO scheduler: the report reminder was not sent run=run-ksw667ye1d error="control: a member controls the session"
+2026/12/23 07:59:57 WARN scheduler: name the session's branch at the end of its turn run=run-ksw667ye1d error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:01 INFO scheduler: sandbox build steps run=run-n8epws1fj3 build=1798012797308166665 released=true result=success setup_ran=false host_cpu_some_avg10=53.67 total_ms=3749.9 checkout_ms=707.9 cache_lock_ms=0.2 plan_ms=104.1 sandbox_ms=1607 agent_ms=341.1 diff_watch_ms=963.8 terminals_ms=23.2 agent_prep_ms=56.6 keeper_wait_ms=267.9 keeper_exec_ms=127.2 keeper_ready_ms=41 bridge_ms=155.9 initialize_ms=2.9 session_resume_ms=3.5
+2026/12/23 08:00:01 WARN scheduler: name the session's branch at the end of its turn run=run-78bkt9yn20 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:02 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: a member controls the session"
+2026/12/23 08:00:02 INFO connection closed run=run-h18m3rj3tm cause="peer connection closed"
+2026/12/23 08:00:04 INFO scheduler: the report reminder was not sent run=run-ksw667ye1d error="control: a member controls the session"
+2026/12/23 08:00:04 WARN scheduler: name the session's branch at the end of its turn run=run-ksw667ye1d error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:07 INFO connection closed run=run-n8epws1fj3 cause="peer connection closed"
+2026/12/23 08:00:08 INFO scheduler: agent timing run=run-n8epws1fj3 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:00:08 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: session admission is busy"
+2026/12/23 08:00:12 INFO scheduler: agent timing run=run-bd32jn5mzj line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:00:12 INFO scheduler: agent start run=run-bd32jn5mzj host_cpu_some_avg10=43.88 total_ms=2300.6 admission_ms=14.1 base_ms=2.2 checkout_ms=552.4 cache_lock_ms=0.7 plan_ms=91.9 sandbox_ms=1264.1 agent_ms=33.8 agent_start_ms=341.4 agent_prep_ms=20.3 keeper_wait_ms=297.8 keeper_exec_ms=131.2 keeper_ready_ms=55.1 bridge_ms=165.1 initialize_ms=2.1 session_new_ms=1.3 prompt_ms=19.9 prompt_accepted=agent
+2026/12/23 08:00:13 INFO scheduler: launch steps run=run-bd32jn5mzj total_ms=2763.6 admission_ms=14.1 base_ms=2.2 checkout_ms=552.4 cache_lock_ms=0.7 plan_ms=91.9 sandbox_ms=1264.1 agent_ms=33.8 agent_start_ms=341.4
+2026/12/23 08:00:13 WARN scheduler: name the session's branch at the end of its turn run=run-bd32jn5mzj error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:14 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: a member controls the session"
+2026/12/23 08:00:19 INFO scheduler: agent timing run=run-q5458x5620 line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:00:19 INFO scheduler: agent start run=run-q5458x5620 host_cpu_some_avg10=28.48 total_ms=1650.3 admission_ms=9.3 base_ms=2.1 checkout_ms=335.1 cache_lock_ms=0.7 plan_ms=81.6 sandbox_ms=913 agent_ms=33.6 agent_start_ms=274.4 agent_prep_ms=17.5 keeper_wait_ms=229.3 keeper_exec_ms=116 keeper_ready_ms=26.7 bridge_ms=137.4 initialize_ms=1.4 session_new_ms=2.1 prompt_ms=23.3 prompt_accepted=agent
+2026/12/23 08:00:19 INFO scheduler: launch steps run=run-q5458x5620 total_ms=1955.2 admission_ms=9.3 base_ms=2.1 checkout_ms=335.1 cache_lock_ms=0.7 plan_ms=81.6 sandbox_ms=913 agent_ms=33.6 agent_start_ms=274.4
+2026/12/23 08:00:19 WARN scheduler: name the session's branch at the end of its turn run=run-q5458x5620 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:24 WARN scheduler: name the session's branch at the end of its turn run=run-bd32jn5mzj error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:34 INFO scheduler: agent timing run=run-vct1w6m3r1 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:00:34 INFO scheduler: agent start run=run-vct1w6m3r1 host_cpu_some_avg10=15.02 total_ms=2098.4 admission_ms=7.8 base_ms=1.7 checkout_ms=301.8 cache_lock_ms=0.6 plan_ms=70.3 sandbox_ms=1152.5 agent_ms=44.8 agent_start_ms=518.2 agent_prep_ms=22.2 keeper_wait_ms=285.8 keeper_exec_ms=130.8 keeper_ready_ms=27.5 bridge_ms=194.6 initialize_ms=2.6 session_new_ms=1.6 prompt_ms=205.6 prompt_accepted=agent
+2026/12/23 08:00:35 INFO scheduler: launch steps run=run-vct1w6m3r1 total_ms=2833.7 admission_ms=7.8 base_ms=1.7 checkout_ms=301.8 cache_lock_ms=0.6 plan_ms=70.3 sandbox_ms=1152.5 agent_ms=44.8 agent_start_ms=518.2
+2026/12/23 08:00:35 WARN scheduler: name the session's branch at the end of its turn run=run-vct1w6m3r1 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:35 INFO scheduler: agent timing run=run-9dkxf9mavz line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:00:35 INFO scheduler: agent start run=run-9dkxf9mavz host_cpu_some_avg10=23.53 total_ms=2367.4 admission_ms=23.5 base_ms=5.3 checkout_ms=585.7 cache_lock_ms=0.6 plan_ms=140.5 sandbox_ms=1342.4 agent_ms=38.4 agent_start_ms=230.8 agent_prep_ms=11.5 keeper_wait_ms=191.8 keeper_exec_ms=91 keeper_ready_ms=16.1 bridge_ms=134.2 initialize_ms=3.4 session_new_ms=2 prompt_ms=22 prompt_accepted=agent
+2026/12/23 08:00:36 INFO scheduler: launch steps run=run-9dkxf9mavz total_ms=2898.1 admission_ms=23.5 base_ms=5.3 checkout_ms=585.7 cache_lock_ms=0.6 plan_ms=140.5 sandbox_ms=1342.4 agent_ms=38.4 agent_start_ms=230.8
+2026/12/23 08:00:36 WARN scheduler: name the session's branch at the end of its turn run=run-9dkxf9mavz error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:42 INFO scheduler: agent timing run=run-7cb3hqtfm1 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:00:42 INFO scheduler: agent start run=run-7cb3hqtfm1 host_cpu_some_avg10=23.59 total_ms=2126.5 admission_ms=7.1 base_ms=1.8 checkout_ms=426.9 cache_lock_ms=0.9 plan_ms=89.3 sandbox_ms=1252.8 agent_ms=28.7 agent_start_ms=319 agent_prep_ms=18.9 keeper_wait_ms=270.4 keeper_exec_ms=124.1 keeper_ready_ms=33.5 bridge_ms=159.7 initialize_ms=2.7 session_new_ms=2 prompt_ms=25 prompt_accepted=agent
+2026/12/23 08:00:42 INFO scheduler: launch steps run=run-7cb3hqtfm1 total_ms=2581.3 admission_ms=7.1 base_ms=1.8 checkout_ms=426.9 cache_lock_ms=0.9 plan_ms=89.3 sandbox_ms=1252.8 agent_ms=28.7 agent_start_ms=319
+2026/12/23 08:00:43 WARN scheduler: name the session's branch at the end of its turn run=run-7cb3hqtfm1 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:50 INFO scheduler: the report reminder was not sent run=run-q5458x5620 error="control: session admission is busy"
+2026/12/23 08:00:50 WARN scheduler: name the session's branch at the end of its turn run=run-q5458x5620 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:00:50 WARN scheduler: name the session's branch at the end of its turn run=run-q5458x5620 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:01:05 INFO scheduler: the report reminder was not sent run=run-9dkxf9mavz error="control: session admission is busy"
+2026/12/23 08:01:05 WARN scheduler: name the session's branch at the end of its turn run=run-9dkxf9mavz error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:01:07 INFO connection closed run=run-vct1w6m3r1 cause="peer connection closed"
+2026/12/23 08:01:07 INFO scheduler: agent timing run=run-vct1w6m3r1 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:01:11 INFO connection closed run=run-bd32jn5mzj cause="peer connection closed"
+2026/12/23 08:01:11 INFO scheduler: agent timing run=run-bd32jn5mzj line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:01:11 INFO scheduler: the report reminder was not sent run=run-bd32jn5mzj error="control: a member controls the session"
+2026/12/23 08:01:11 WARN scheduler: name the session's branch at the end of its turn run=run-bd32jn5mzj error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:01:19 INFO scheduler: the report reminder was not sent run=run-bd32jn5mzj error="control: a member controls the session"
+2026/12/23 08:01:19 WARN scheduler: name the session's branch at the end of its turn run=run-bd32jn5mzj error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:01:27 INFO scheduler: agent timing run=run-mnadd3tj3p line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:01:27 INFO scheduler: agent start run=run-mnadd3tj3p host_cpu_some_avg10=19.84 total_ms=1900.1 admission_ms=12.4 base_ms=3.3 checkout_ms=431.8 cache_lock_ms=0.7 plan_ms=98 sandbox_ms=989.6 agent_ms=39.5 agent_start_ms=323.8 agent_prep_ms=26 keeper_wait_ms=279.8 keeper_exec_ms=129.9 keeper_ready_ms=53 bridge_ms=162 initialize_ms=2 session_new_ms=4.7 prompt_ms=11.1 prompt_accepted=agent
+2026/12/23 08:01:27 INFO scheduler: launch steps run=run-mnadd3tj3p total_ms=2317.3 admission_ms=12.4 base_ms=3.3 checkout_ms=431.8 cache_lock_ms=0.7 plan_ms=98 sandbox_ms=989.6 agent_ms=39.5 agent_start_ms=323.8
+2026/12/23 08:01:27 INFO scheduler: the report reminder was not sent run=run-509xrnbhwe error="control: a member controls the session"
+2026/12/23 08:01:27 WARN scheduler: name the session's branch at the end of its turn run=run-mnadd3tj3p error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:01:32 WARN scheduler: name the session's branch at the end of its turn run=run-mnadd3tj3p error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:01:32 INFO scheduler: the report reminder was not sent run=run-509xrnbhwe error="control: a member controls the session"
+2026/12/23 08:01:38 INFO scheduler: the report reminder was not sent run=run-509xrnbhwe error="control: session admission is busy"
+2026/12/23 08:01:45 INFO scheduler: the report reminder was not sent run=run-509xrnbhwe error="control: a member controls the session"
+2026/12/23 08:01:49 INFO scheduler: the report reminder was not sent run=run-7cb3hqtfm1 error="control: a member controls the session"
+2026/12/23 08:01:49 WARN scheduler: name the session's branch at the end of its turn run=run-7cb3hqtfm1 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:01:56 INFO connection closed run=run-mnadd3tj3p cause="peer connection closed"
+2026/12/23 08:01:56 INFO scheduler: agent timing run=run-mnadd3tj3p line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:01:57 INFO connection closed run=run-78bkt9yn20 cause="peer connection closed"
+2026/12/23 08:01:59 INFO scheduler: agent timing run=run-4evjmhqqq2 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:01:59 INFO scheduler: agent start run=run-4evjmhqqq2 host_cpu_some_avg10=50.77 total_ms=3120.4 admission_ms=28.3 base_ms=16.8 checkout_ms=859.3 cache_lock_ms=1.1 plan_ms=107.8 sandbox_ms=1657.4 agent_ms=43.9 agent_start_ms=405.5 agent_prep_ms=29.4 keeper_wait_ms=335.5 keeper_exec_ms=174.3 keeper_ready_ms=37.9 bridge_ms=196.4 initialize_ms=3 session_new_ms=4 prompt_ms=33.4 prompt_accepted=agent
+2026/12/23 08:02:01 INFO scheduler: launch steps run=run-4evjmhqqq2 total_ms=4328.2 admission_ms=28.3 base_ms=16.8 checkout_ms=859.3 cache_lock_ms=1.1 plan_ms=107.8 sandbox_ms=1657.4 agent_ms=43.9 agent_start_ms=405.5
+2026/12/23 08:02:01 WARN scheduler: name the session's branch at the end of its turn run=run-4evjmhqqq2 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:02:03 WARN scheduler: name the session's branch at the end of its turn run=run-mnadd3tj3p error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:02:12 INFO scheduler: the report reminder was not sent run=run-mnadd3tj3p error="control: a member controls the session"
+2026/12/23 08:02:12 WARN scheduler: name the session's branch at the end of its turn run=run-mnadd3tj3p error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:02:23 WARN scheduler: name the session's branch at the end of its turn run=run-9dkxf9mavz error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:02:33 INFO scheduler: the report reminder was not sent run=run-4evjmhqqq2 error="control: a member controls the session"
+2026/12/23 08:02:33 WARN scheduler: name the session's branch at the end of its turn run=run-4evjmhqqq2 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:02:39 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: a member controls the session"
+2026/12/23 08:02:41 INFO scheduler: agent timing run=run-d6nfscttyk line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:02:41 INFO scheduler: agent start run=run-d6nfscttyk host_cpu_some_avg10=25.31 total_ms=2884.1 admission_ms=16.3 base_ms=2.1 checkout_ms=421.6 cache_lock_ms=0.4 plan_ms=182.1 sandbox_ms=1650.8 agent_ms=47.6 agent_start_ms=563.2 agent_prep_ms=20.2 keeper_wait_ms=497.9 keeper_exec_ms=210.4 keeper_ready_ms=161.5 bridge_ms=194.3 initialize_ms=2.7 session_new_ms=21.9 mode_ms=5 prompt_ms=14.6 prompt_accepted=agent
+2026/12/23 08:02:42 INFO scheduler: launch steps run=run-d6nfscttyk total_ms=3367.5 admission_ms=16.3 base_ms=2.1 checkout_ms=421.6 cache_lock_ms=0.4 plan_ms=182.1 sandbox_ms=1650.8 agent_ms=47.6 agent_start_ms=563.2
+2026/12/23 08:02:42 WARN scheduler: name the session's branch at the end of its turn run=run-d6nfscttyk error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:02:45 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: a member controls the session"
+2026/12/23 08:02:47 INFO scheduler: the report reminder was not sent run=run-d6nfscttyk error="control: a member controls the session"
+2026/12/23 08:02:48 WARN scheduler: name the session's branch at the end of its turn run=run-d6nfscttyk error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:02:51 INFO scheduler: the report reminder was not sent run=run-q0vd2r0ht8 error="control: a member controls the session"
+2026/12/23 08:03:01 INFO scheduler: agent timing run=run-cjjj0qctj0 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:03:01 INFO scheduler: agent start run=run-cjjj0qctj0 host_cpu_some_avg10=23.64 total_ms=2745 admission_ms=9 base_ms=3.3 checkout_ms=529.1 cache_lock_ms=2.2 plan_ms=96.8 sandbox_ms=1766 agent_ms=37.4 agent_start_ms=301.1 agent_prep_ms=39.4 keeper_wait_ms=232.2 keeper_exec_ms=146.1 keeper_ready_ms=22.7 bridge_ms=139.3 initialize_ms=3.5 session_new_ms=1.5 prompt_ms=24.5 prompt_accepted=agent
+2026/12/23 08:03:02 INFO scheduler: launch steps run=run-cjjj0qctj0 total_ms=3144.4 admission_ms=9 base_ms=3.3 checkout_ms=529.1 cache_lock_ms=2.2 plan_ms=96.8 sandbox_ms=1766 agent_ms=37.4 agent_start_ms=301.1
+2026/12/23 08:03:02 WARN scheduler: name the session's branch at the end of its turn run=run-cjjj0qctj0 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:03:14 INFO scheduler: agent timing run=run-jqj5tke6zx line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:03:14 INFO scheduler: agent start run=run-jqj5tke6zx host_cpu_some_avg10=21.08 total_ms=2669 admission_ms=21.9 base_ms=5 checkout_ms=507.2 cache_lock_ms=0.9 plan_ms=116.5 sandbox_ms=1596.3 agent_ms=41.3 agent_start_ms=379.9 agent_prep_ms=41 keeper_wait_ms=304.7 keeper_exec_ms=183.2 keeper_ready_ms=32.8 bridge_ms=170.8 initialize_ms=1.7 session_new_ms=8.3 mode_ms=0.8 prompt_ms=23.2 prompt_accepted=agent
+2026/12/23 08:03:15 INFO scheduler: launch steps run=run-jqj5tke6zx total_ms=3148 admission_ms=21.9 base_ms=5 checkout_ms=507.2 cache_lock_ms=0.9 plan_ms=116.5 sandbox_ms=1596.3 agent_ms=41.3 agent_start_ms=379.9
+2026/12/23 08:03:15 WARN scheduler: name the session's branch at the end of its turn run=run-jqj5tke6zx error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:03:22 INFO connection closed run=run-cjjj0qctj0 cause="peer connection closed"
+2026/12/23 08:03:40 INFO connection closed run=run-jqj5tke6zx cause="peer connection closed"
+2026/12/23 08:03:42 INFO scheduler: agent timing run=run-29s28am2e1 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:03:42 INFO scheduler: agent start run=run-29s28am2e1 host_cpu_some_avg10=21.59 total_ms=2537.6 admission_ms=8.6 base_ms=2.3 checkout_ms=359.9 cache_lock_ms=0.6 plan_ms=114.1 sandbox_ms=1750 agent_ms=35.2 agent_start_ms=265.8 agent_prep_ms=16.3 keeper_wait_ms=219 keeper_exec_ms=132.8 keeper_ready_ms=25.2 bridge_ms=111.9 initialize_ms=2.8 session_new_ms=1.6 prompt_ms=26.1 prompt_accepted=agent
+2026/12/23 08:03:42 INFO scheduler: launch steps run=run-29s28am2e1 total_ms=2792.3 admission_ms=8.6 base_ms=2.3 checkout_ms=359.9 cache_lock_ms=0.6 plan_ms=114.1 sandbox_ms=1750 agent_ms=35.2 agent_start_ms=265.8
+2026/12/23 08:03:42 WARN scheduler: name the session's branch at the end of its turn run=run-29s28am2e1 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:03:44 INFO scheduler: read a terminal whose agent exited run=run-jqj5tke6zx error="the agent's terminal is not read: the session is not Standard"
+2026/12/23 08:04:09 INFO connection closed run=run-29s28am2e1 cause="peer connection closed"
+2026/12/23 08:04:19 INFO scheduler: agent timing run=run-gp3ywf8qe9 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:04:19 INFO scheduler: agent start run=run-gp3ywf8qe9 host_cpu_some_avg10=14.71 total_ms=1558.9 admission_ms=12.9 base_ms=2.6 checkout_ms=317 cache_lock_ms=0.6 plan_ms=102.7 sandbox_ms=802.9 agent_ms=30.1 agent_start_ms=290 agent_prep_ms=13.5 keeper_wait_ms=244.7 keeper_exec_ms=131.6 keeper_ready_ms=19.2 bridge_ms=137.2 initialize_ms=1.9 session_new_ms=0.9 prompt_ms=28.8 prompt_accepted=agent
+2026/12/23 08:04:19 INFO scheduler: launch steps run=run-gp3ywf8qe9 total_ms=1851.9 admission_ms=12.9 base_ms=2.6 checkout_ms=317 cache_lock_ms=0.6 plan_ms=102.7 sandbox_ms=802.9 agent_ms=30.1 agent_start_ms=290
+2026/12/23 08:04:19 WARN scheduler: name the session's branch at the end of its turn run=run-gp3ywf8qe9 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:04:52 INFO scheduler: agent timing run=run-6jxyn7cka6 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:04:52 INFO scheduler: agent start run=run-6jxyn7cka6 host_cpu_some_avg10=3.26 total_ms=1186.3 admission_ms=7.9 base_ms=2.1 checkout_ms=224 cache_lock_ms=0.6 plan_ms=70.3 sandbox_ms=640.5 agent_ms=33.9 agent_start_ms=207 agent_prep_ms=11.6 keeper_wait_ms=177.5 keeper_exec_ms=105.6 keeper_ready_ms=17.5 bridge_ms=99.6 initialize_ms=1.2 session_new_ms=1.1 prompt_ms=15.6 prompt_accepted=agent
+2026/12/23 08:04:52 INFO scheduler: launch steps run=run-6jxyn7cka6 total_ms=1433.5 admission_ms=7.9 base_ms=2.1 checkout_ms=224 cache_lock_ms=0.6 plan_ms=70.3 sandbox_ms=640.5 agent_ms=33.9 agent_start_ms=207
+2026/12/23 08:04:52 WARN scheduler: name the session's branch at the end of its turn run=run-6jxyn7cka6 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:05:20 INFO connection closed run=run-6jxyn7cka6 cause="peer connection closed"
+2026/12/23 08:06:31 INFO scheduler: agent timing run=run-t213nq4ds7 line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:06:31 INFO scheduler: agent start run=run-t213nq4ds7 host_cpu_some_avg10=0.01 total_ms=1117.1 admission_ms=9.3 base_ms=1.9 checkout_ms=201.9 cache_lock_ms=0.5 plan_ms=57.5 sandbox_ms=628.8 agent_ms=28.7 agent_start_ms=188.5 agent_prep_ms=15 keeper_wait_ms=155.7 keeper_exec_ms=84.3 keeper_ready_ms=14.4 bridge_ms=100.5 initialize_ms=1 session_new_ms=0.7 prompt_ms=16 prompt_accepted=agent
+2026/12/23 08:06:31 INFO scheduler: launch steps run=run-t213nq4ds7 total_ms=1341.2 admission_ms=9.3 base_ms=1.9 checkout_ms=201.9 cache_lock_ms=0.5 plan_ms=57.5 sandbox_ms=628.8 agent_ms=28.7 agent_start_ms=188.5
+2026/12/23 08:06:31 WARN scheduler: name the session's branch at the end of its turn run=run-t213nq4ds7 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:06:31 INFO scheduler: agent timing run=run-tb1e2mtd6w line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:06:31 INFO scheduler: agent start run=run-tb1e2mtd6w host_cpu_some_avg10=1.09 total_ms=1103.4 admission_ms=18.8 base_ms=1.8 checkout_ms=208.7 cache_lock_ms=74 plan_ms=67.4 sandbox_ms=552.6 agent_ms=25.4 agent_start_ms=154.7 agent_prep_ms=10.6 keeper_wait_ms=127 keeper_exec_ms=54.8 keeper_ready_ms=11.8 bridge_ms=96 initialize_ms=0.9 session_new_ms=2.1 mode_ms=0.6 prompt_ms=13.5 prompt_accepted=agent
+2026/12/23 08:06:32 INFO scheduler: launch steps run=run-tb1e2mtd6w total_ms=1280.5 admission_ms=18.8 base_ms=1.8 checkout_ms=208.7 cache_lock_ms=74 plan_ms=67.4 sandbox_ms=552.6 agent_ms=25.4 agent_start_ms=154.7
+2026/12/23 08:06:32 WARN scheduler: name the session's branch at the end of its turn run=run-tb1e2mtd6w error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:06:37 INFO scheduler: agent timing run=run-ftgv4z7313 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:06:37 INFO scheduler: agent start run=run-ftgv4z7313 host_cpu_some_avg10=0.88 total_ms=1133.7 admission_ms=7.9 base_ms=20.2 checkout_ms=180.7 cache_lock_ms=0.4 plan_ms=72.6 sandbox_ms=544.3 agent_ms=28.2 agent_start_ms=279.2 agent_prep_ms=10.2 keeper_wait_ms=240.3 keeper_exec_ms=90.7 keeper_ready_ms=34.7 bridge_ms=153 initialize_ms=3.1 session_new_ms=1.4 prompt_ms=24.1 prompt_accepted=agent
+2026/12/23 08:06:37 INFO scheduler: launch steps run=run-ftgv4z7313 total_ms=1418.2 admission_ms=7.9 base_ms=20.2 checkout_ms=180.7 cache_lock_ms=0.4 plan_ms=72.6 sandbox_ms=544.3 agent_ms=28.2 agent_start_ms=279.2
+2026/12/23 08:06:37 WARN scheduler: name the session's branch at the end of its turn run=run-ftgv4z7313 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:06:45 INFO scheduler: agent timing run=run-55hz10mtrc line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:06:45 INFO scheduler: agent start run=run-55hz10mtrc host_cpu_some_avg10=2.83 total_ms=1141.6 admission_ms=7.5 base_ms=1.9 checkout_ms=215 cache_lock_ms=0.6 plan_ms=61.5 sandbox_ms=621.8 agent_ms=30.7 agent_start_ms=202.6 agent_prep_ms=10.7 keeper_wait_ms=171.1 keeper_exec_ms=91.4 keeper_ready_ms=12.8 bridge_ms=108.1 initialize_ms=1.4 session_new_ms=0.7 prompt_ms=18.6 prompt_accepted=agent
+2026/12/23 08:06:45 INFO scheduler: launch steps run=run-55hz10mtrc total_ms=1331.8 admission_ms=7.5 base_ms=1.9 checkout_ms=215 cache_lock_ms=0.6 plan_ms=61.5 sandbox_ms=621.8 agent_ms=30.7 agent_start_ms=202.6
+2026/12/23 08:06:45 WARN scheduler: name the session's branch at the end of its turn run=run-55hz10mtrc error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:06:51 INFO scheduler: agent timing run=run-c6myxmxeyv line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:06:51 INFO scheduler: agent start run=run-c6myxmxeyv host_cpu_some_avg10=2.79 total_ms=1073.8 admission_ms=8.6 base_ms=1.8 checkout_ms=215.4 cache_lock_ms=0.5 plan_ms=63.4 sandbox_ms=549.1 agent_ms=31 agent_start_ms=204 agent_prep_ms=12.1 keeper_wait_ms=141.6 keeper_exec_ms=94.1 keeper_ready_ms=13.5 bridge_ms=77 initialize_ms=1.2 session_new_ms=2.3 mode_ms=0.5 prompt_ms=46 prompt_accepted=agent
+2026/12/23 08:06:51 INFO scheduler: launch steps run=run-c6myxmxeyv total_ms=1254 admission_ms=8.6 base_ms=1.8 checkout_ms=215.4 cache_lock_ms=0.5 plan_ms=63.4 sandbox_ms=549.1 agent_ms=31 agent_start_ms=204
+2026/12/23 08:06:51 WARN scheduler: name the session's branch at the end of its turn run=run-c6myxmxeyv error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:07:00 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: session admission is busy"
+2026/12/23 08:07:06 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: session admission is busy"
+2026/12/23 08:07:12 WARN scheduler: name the session's branch at the end of its turn run=run-ftgv4z7313 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:07:14 INFO connection closed run=run-c6myxmxeyv cause="peer connection closed"
+2026/12/23 08:07:42 INFO scheduler: agent timing run=run-n8c1fssken line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:07:42 INFO scheduler: agent start run=run-n8c1fssken host_cpu_some_avg10=1.41 total_ms=1122.5 admission_ms=7.8 base_ms=1.7 checkout_ms=227.2 cache_lock_ms=0.6 plan_ms=84.2 sandbox_ms=560.2 agent_ms=28.4 agent_start_ms=212.2 agent_prep_ms=9.6 keeper_wait_ms=183.7 keeper_exec_ms=85 keeper_ready_ms=16.2 bridge_ms=120.2 initialize_ms=1.4 session_new_ms=2 prompt_ms=15.5 prompt_accepted=agent
+2026/12/23 08:07:42 INFO scheduler: launch steps run=run-n8c1fssken total_ms=1289.9 admission_ms=7.8 base_ms=1.7 checkout_ms=227.2 cache_lock_ms=0.6 plan_ms=84.2 sandbox_ms=560.2 agent_ms=28.4 agent_start_ms=212.2
+2026/12/23 08:07:42 WARN scheduler: name the session's branch at the end of its turn run=run-n8c1fssken error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:07:43 INFO scheduler: agent timing run=run-wfv9yfw7g8 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:07:43 INFO scheduler: agent start run=run-wfv9yfw7g8 host_cpu_some_avg10=1.41 total_ms=959.7 admission_ms=7.5 base_ms=1.6 checkout_ms=206.2 cache_lock_ms=0.5 plan_ms=77.2 sandbox_ms=482.7 agent_ms=24.7 agent_start_ms=159.2 agent_prep_ms=10.7 keeper_wait_ms=128.7 keeper_exec_ms=81.2 keeper_ready_ms=11.5 bridge_ms=71.1 initialize_ms=0.9 session_new_ms=0.7 prompt_ms=18.1 prompt_accepted=agent
+2026/12/23 08:07:43 INFO scheduler: launch steps run=run-wfv9yfw7g8 total_ms=1141.8 admission_ms=7.5 base_ms=1.6 checkout_ms=206.2 cache_lock_ms=0.5 plan_ms=77.2 sandbox_ms=482.7 agent_ms=24.7 agent_start_ms=159.2
+2026/12/23 08:07:43 WARN scheduler: name the session's branch at the end of its turn run=run-wfv9yfw7g8 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:07:48 INFO scheduler: the report reminder was not sent run=run-wfv9yfw7g8 error="control: a member controls the session"
+2026/12/23 08:07:48 WARN scheduler: name the session's branch at the end of its turn run=run-wfv9yfw7g8 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:08:07 INFO connection closed run=run-n8c1fssken cause="peer connection closed"
+2026/12/23 08:08:11 INFO scheduler: sandbox release done run=run-n8c1fssken cause=requested kept=false duration_ms=4150
+2026/12/23 08:08:12 INFO connection closed run=run-wfv9yfw7g8 cause="peer connection closed"
+2026/12/23 08:08:12 INFO scheduler: agent timing run=run-wfv9yfw7g8 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:08:18 INFO scheduler: sandbox build steps run=run-n8c1fssken build=1798013296115099945 released=true result=success setup_ran=false host_cpu_some_avg10=13.68 total_ms=2828.6 checkout_ms=329.8 cache_lock_ms=0.1 plan_ms=75.7 sandbox_ms=1551.4 agent_ms=277.2 diff_watch_ms=572.3 terminals_ms=21.4 agent_prep_ms=47 keeper_wait_ms=219.1 keeper_exec_ms=106.8 keeper_ready_ms=26.3 bridge_ms=132.6 initialize_ms=2 session_resume_ms=0.9
+2026/12/23 08:08:22 INFO scheduler: the report reminder was not sent run=run-wfv9yfw7g8 error="control: session admission is busy"
+2026/12/23 08:08:22 WARN scheduler: name the session's branch at the end of its turn run=run-wfv9yfw7g8 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:08:25 INFO connection closed run=run-n8c1fssken cause="peer connection closed"
+2026/12/23 08:08:25 INFO scheduler: agent timing run=run-n8c1fssken line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:08:28 INFO scheduler: the report reminder was not sent run=run-wfv9yfw7g8 error="control: a member controls the session"
+2026/12/23 08:08:28 WARN scheduler: name the session's branch at the end of its turn run=run-wfv9yfw7g8 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:08:35 INFO scheduler: agent timing run=run-ec2tk8m4gn line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:08:35 INFO scheduler: agent start run=run-ec2tk8m4gn host_cpu_some_avg10=10.91 total_ms=1469.3 admission_ms=8.9 base_ms=1.8 checkout_ms=298.1 cache_lock_ms=1.1 plan_ms=85.7 sandbox_ms=827.8 agent_ms=27.3 agent_start_ms=218.5 agent_prep_ms=12.8 keeper_wait_ms=175.7 keeper_exec_ms=76.7 keeper_ready_ms=21.6 bridge_ms=117.2 initialize_ms=1.6 session_new_ms=2.3 prompt_ms=26 prompt_accepted=agent
+2026/12/23 08:08:36 INFO scheduler: launch steps run=run-ec2tk8m4gn total_ms=1715 admission_ms=8.9 base_ms=1.8 checkout_ms=298.1 cache_lock_ms=1.1 plan_ms=85.7 sandbox_ms=827.8 agent_ms=27.3 agent_start_ms=218.5
+2026/12/23 08:08:36 WARN scheduler: name the session's branch at the end of its turn run=run-ec2tk8m4gn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:08:40 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: a member controls the session"
+2026/12/23 08:08:42 INFO scheduler: agent timing run=run-5qz81jfe0c line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:08:42 INFO scheduler: agent start run=run-5qz81jfe0c host_cpu_some_avg10=9.42 total_ms=1587.7 admission_ms=8.7 base_ms=1.9 checkout_ms=319.6 cache_lock_ms=0.7 plan_ms=73.9 sandbox_ms=958.6 agent_ms=25.7 agent_start_ms=198.6 agent_prep_ms=12.1 keeper_wait_ms=165.9 keeper_exec_ms=88.4 keeper_ready_ms=22.1 bridge_ms=92.9 initialize_ms=1.1 session_new_ms=0.9 prompt_ms=18.6 prompt_accepted=agent
+2026/12/23 08:08:42 INFO scheduler: launch steps run=run-5qz81jfe0c total_ms=1848.6 admission_ms=8.7 base_ms=1.9 checkout_ms=319.6 cache_lock_ms=0.7 plan_ms=73.9 sandbox_ms=958.6 agent_ms=25.7 agent_start_ms=198.6
+2026/12/23 08:08:42 WARN scheduler: name the session's branch at the end of its turn run=run-5qz81jfe0c error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:08:45 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: a member controls the session"
+2026/12/23 08:08:47 WARN scheduler: name the session's branch at the end of its turn run=run-ec2tk8m4gn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:08:51 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: a member controls the session"
+2026/12/23 08:08:57 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: session admission is busy"
+2026/12/23 08:09:06 INFO connection closed run=run-ftgv4z7313 cause="peer connection closed"
+2026/12/23 08:09:12 INFO scheduler: the report reminder was not sent run=run-5qz81jfe0c error="control: session admission is busy"
+2026/12/23 08:09:12 WARN scheduler: name the session's branch at the end of its turn run=run-5qz81jfe0c error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:09:12 WARN scheduler: name the session's branch at the end of its turn run=run-5qz81jfe0c error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:09:29 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: session admission is busy"
+2026/12/23 08:09:33 INFO connection closed run=run-ec2tk8m4gn cause="peer connection closed"
+2026/12/23 08:09:33 INFO scheduler: agent timing run=run-ec2tk8m4gn line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:09:33 WARN scheduler: name the session's branch at the end of its turn run=run-ec2tk8m4gn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:09:38 INFO scheduler: sandbox build steps run=run-ftgv4z7313 build=1798013376118621011 released=false result=success setup_ran=false host_cpu_some_avg10=6.23 total_ms=1895.6 checkout_ms=276.5 cache_lock_ms=0.1 plan_ms=67.1 sandbox_ms=868.2 agent_ms=222 diff_watch_ms=441.9 terminals_ms=19.1 agent_prep_ms=45.2 keeper_wait_ms=164.4 keeper_exec_ms=86.3 keeper_ready_ms=13.9 bridge_ms=109 initialize_ms=2.4 session_resume_ms=0.8
+2026/12/23 08:09:42 WARN scheduler: name the session's branch at the end of its turn run=run-ec2tk8m4gn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:09:45 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: session admission is busy"
+2026/12/23 08:09:49 INFO scheduler: agent timing run=run-fvdm05j0pz line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:09:49 INFO scheduler: agent start run=run-fvdm05j0pz host_cpu_some_avg10=4.89 total_ms=1254.5 admission_ms=8.3 base_ms=1.7 checkout_ms=219.9 cache_lock_ms=0.6 plan_ms=83.5 sandbox_ms=690.1 agent_ms=29.3 agent_start_ms=221.1 agent_prep_ms=11.6 keeper_wait_ms=188.2 keeper_exec_ms=71.3 keeper_ready_ms=13.5 bridge_ms=144 initialize_ms=1 session_new_ms=0.9 prompt_ms=19.3 prompt_accepted=agent
+2026/12/23 08:09:49 INFO scheduler: launch steps run=run-fvdm05j0pz total_ms=1602.6 admission_ms=8.3 base_ms=1.7 checkout_ms=219.9 cache_lock_ms=0.6 plan_ms=83.5 sandbox_ms=690.1 agent_ms=29.3 agent_start_ms=221.1
+2026/12/23 08:09:49 WARN scheduler: name the session's branch at the end of its turn run=run-fvdm05j0pz error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:09:54 WARN scheduler: name the session's branch at the end of its turn run=run-fvdm05j0pz error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:10:00 INFO scheduler: agent timing run=run-z71cmett2k line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:10:00 INFO scheduler: agent start run=run-z71cmett2k host_cpu_some_avg10=4.82 total_ms=1250.5 admission_ms=11 base_ms=2.1 checkout_ms=254.5 cache_lock_ms=0.6 plan_ms=72.9 sandbox_ms=671.7 agent_ms=29.3 agent_start_ms=208.5 agent_prep_ms=10.5 keeper_wait_ms=170.1 keeper_exec_ms=75.6 keeper_ready_ms=17.7 bridge_ms=116.2 initialize_ms=3 session_new_ms=3.3 mode_ms=5.9 prompt_ms=15.5 prompt_accepted=agent
+2026/12/23 08:10:00 INFO scheduler: launch steps run=run-z71cmett2k total_ms=1548.2 admission_ms=11 base_ms=2.1 checkout_ms=254.5 cache_lock_ms=0.6 plan_ms=72.9 sandbox_ms=671.7 agent_ms=29.3 agent_start_ms=208.5
+2026/12/23 08:10:00 WARN scheduler: name the session's branch at the end of its turn run=run-z71cmett2k error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:10:18 INFO connection closed run=run-fvdm05j0pz cause="peer connection closed"
+2026/12/23 08:10:18 INFO scheduler: agent timing run=run-fvdm05j0pz line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:10:25 INFO scheduler: the report reminder was not sent run=run-fvdm05j0pz error="control: session admission is busy"
+2026/12/23 08:10:25 WARN scheduler: name the session's branch at the end of its turn run=run-fvdm05j0pz error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:10:33 WARN scheduler: name the session's branch at the end of its turn run=run-fvdm05j0pz error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:11:32 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: session admission is busy"
+2026/12/23 08:11:39 INFO scheduler: the report reminder was not sent run=run-t213nq4ds7 error="control: session admission is busy"
+2026/12/23 08:11:48 INFO scheduler: agent timing run=run-xrwdzw4za6 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:11:48 INFO scheduler: agent start run=run-xrwdzw4za6 host_cpu_some_avg10=3.71 total_ms=1247.1 admission_ms=9.1 base_ms=2.3 checkout_ms=255.7 cache_lock_ms=0.7 plan_ms=68.2 sandbox_ms=707 agent_ms=28.8 agent_start_ms=175.2 agent_prep_ms=13.6 keeper_wait_ms=131.7 keeper_exec_ms=60.8 keeper_ready_ms=12.5 bridge_ms=100.6 initialize_ms=3.9 session_new_ms=4.6 prompt_ms=21.3 prompt_accepted=agent
+2026/12/23 08:11:48 INFO scheduler: launch steps run=run-xrwdzw4za6 total_ms=1510.6 admission_ms=9.1 base_ms=2.3 checkout_ms=255.7 cache_lock_ms=0.7 plan_ms=68.2 sandbox_ms=707 agent_ms=28.8 agent_start_ms=175.2
+2026/12/23 08:11:48 WARN scheduler: name the session's branch at the end of its turn run=run-xrwdzw4za6 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:12:06 INFO connection closed run=run-xrwdzw4za6 cause="peer connection closed"
+2026/12/23 08:12:12 INFO scheduler: sandbox build steps run=run-xrwdzw4za6 build=1798013530831357480 released=false result=success setup_ran=false host_cpu_some_avg10=5.09 total_ms=1623.2 checkout_ms=295.2 cache_lock_ms=0.1 plan_ms=67.3 sandbox_ms=610.1 agent_ms=191.8 diff_watch_ms=411.5 terminals_ms=46.6 agent_prep_ms=38.7 keeper_wait_ms=143.6 keeper_exec_ms=83 keeper_ready_ms=17.1 bridge_ms=81.9 initialize_ms=1.4 session_resume_ms=0.6
+2026/12/23 08:12:18 INFO scheduler: sandbox first agent output run=run-xrwdzw4za6 build=1798013530831357480 mode=enhanced first_output_ms=8125
+2026/12/23 08:12:18 INFO scheduler: the report reminder was not sent run=run-xrwdzw4za6 error="control: a member controls the session"
+2026/12/23 08:12:36 INFO scheduler: agent timing run=run-yaj82k5b84 line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:12:36 INFO scheduler: agent start run=run-yaj82k5b84 host_cpu_some_avg10=2.74 total_ms=1172.7 admission_ms=7.7 base_ms=1.8 checkout_ms=214.4 cache_lock_ms=0.6 plan_ms=98.8 sandbox_ms=633.4 agent_ms=25.9 agent_start_ms=190 agent_prep_ms=14.4 keeper_wait_ms=156.5 keeper_exec_ms=97.7 keeper_ready_ms=19.1 bridge_ms=79.7 initialize_ms=1 session_new_ms=1 prompt_ms=17.1 prompt_accepted=agent
+2026/12/23 08:12:36 INFO scheduler: launch steps run=run-yaj82k5b84 total_ms=1454.8 admission_ms=7.7 base_ms=1.8 checkout_ms=214.4 cache_lock_ms=0.6 plan_ms=98.8 sandbox_ms=633.4 agent_ms=25.9 agent_start_ms=190
+2026/12/23 08:12:36 WARN scheduler: name the session's branch at the end of its turn run=run-yaj82k5b84 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:12:41 INFO scheduler: the report reminder was not sent run=run-yaj82k5b84 error="control: session admission is busy"
+2026/12/23 08:12:42 INFO scheduler: agent timing run=run-72v6z2hnzn line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:12:42 INFO scheduler: agent start run=run-72v6z2hnzn host_cpu_some_avg10=3.71 total_ms=1166.5 admission_ms=9 base_ms=12 checkout_ms=255.2 cache_lock_ms=21.9 plan_ms=62.8 sandbox_ms=569.3 agent_ms=28.3 agent_start_ms=208 agent_prep_ms=15.8 keeper_wait_ms=169.9 keeper_exec_ms=63.2 keeper_ready_ms=12.3 bridge_ms=138.7 initialize_ms=1.1 session_new_ms=0.9 prompt_ms=19.7 prompt_accepted=agent
+2026/12/23 08:12:42 INFO scheduler: launch steps run=run-72v6z2hnzn total_ms=1411.6 admission_ms=9 base_ms=12 checkout_ms=255.2 cache_lock_ms=21.9 plan_ms=62.8 sandbox_ms=569.3 agent_ms=28.3 agent_start_ms=208
+2026/12/23 08:12:42 WARN scheduler: name the session's branch at the end of its turn run=run-72v6z2hnzn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:13:05 WARN scheduler: name the session's branch at the end of its turn run=run-72v6z2hnzn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:14:33 INFO scheduler: agent timing run=run-30c83fj8qz line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:14:33 INFO scheduler: agent start run=run-30c83fj8qz host_cpu_some_avg10=1.54 total_ms=927.7 admission_ms=8.3 base_ms=2 checkout_ms=188.3 cache_lock_ms=0.6 plan_ms=56.4 sandbox_ms=483 agent_ms=25.2 agent_start_ms=163.9 agent_prep_ms=9.5 keeper_wait_ms=131.8 keeper_exec_ms=82.3 keeper_ready_ms=12.1 bridge_ms=71.8 initialize_ms=1.5 session_new_ms=0.9 prompt_ms=20.1 prompt_accepted=agent
+2026/12/23 08:14:34 INFO scheduler: launch steps run=run-30c83fj8qz total_ms=1113 admission_ms=8.3 base_ms=2 checkout_ms=188.3 cache_lock_ms=0.6 plan_ms=56.4 sandbox_ms=483 agent_ms=25.2 agent_start_ms=163.9
+2026/12/23 08:14:34 WARN scheduler: name the session's branch at the end of its turn run=run-30c83fj8qz error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:14:52 INFO connection closed run=run-30c83fj8qz cause="peer connection closed"
+2026/12/23 08:14:58 INFO scheduler: sandbox build steps run=run-30c83fj8qz build=1798013696769526654 released=false result=success setup_ran=false host_cpu_some_avg10=5.58 total_ms=1581.3 checkout_ms=268.6 cache_lock_ms=0.1 plan_ms=61.2 sandbox_ms=650.4 agent_ms=189.5 diff_watch_ms=392.1 terminals_ms=18.9 agent_prep_ms=39.2 keeper_wait_ms=140.4 keeper_exec_ms=97.9 keeper_ready_ms=12 bridge_ms=69.3 initialize_ms=1.5 session_resume_ms=0.8
+2026/12/23 08:15:02 INFO scheduler: the report reminder was not sent run=run-yaj82k5b84 error="control: session admission is busy"
+2026/12/23 08:15:04 INFO scheduler: sandbox first agent output run=run-30c83fj8qz build=1798013696769526654 mode=enhanced first_output_ms=8169
+2026/12/23 08:15:08 INFO connection closed run=run-72v6z2hnzn cause="peer connection closed"
+2026/12/23 08:15:34 INFO scheduler: sandbox build steps run=run-72v6z2hnzn build=1798013732558519012 released=false result=success setup_ran=false host_cpu_some_avg10=4.41 total_ms=1802.3 checkout_ms=340.6 cache_lock_ms=0.1 plan_ms=64.2 sandbox_ms=690.3 agent_ms=242.7 diff_watch_ms=440.2 terminals_ms=23.6 agent_prep_ms=51.1 keeper_wait_ms=181.7 keeper_exec_ms=102.1 keeper_ready_ms=15.8 bridge_ms=114.5 initialize_ms=1.3 session_resume_ms=0.8
+2026/12/23 08:15:35 INFO scheduler: the report reminder was not sent run=run-yaj82k5b84 error="control: session admission is busy"
+2026/12/23 08:16:33 INFO scheduler: agent timing run=run-pqkytj77re line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:16:33 INFO scheduler: agent start run=run-pqkytj77re host_cpu_some_avg10=3.33 total_ms=1196.4 admission_ms=8.2 base_ms=2.2 checkout_ms=231.1 cache_lock_ms=0.7 plan_ms=61.3 sandbox_ms=572.2 agent_ms=38.9 agent_start_ms=281.8 agent_prep_ms=16.1 keeper_wait_ms=222.3 keeper_exec_ms=102 keeper_ready_ms=25.3 bridge_ms=149.7 initialize_ms=5.1 session_new_ms=5.7 prompt_ms=32.4 prompt_accepted=agent
+2026/12/23 08:16:33 INFO scheduler: launch steps run=run-pqkytj77re total_ms=1440.5 admission_ms=8.2 base_ms=2.2 checkout_ms=231.1 cache_lock_ms=0.7 plan_ms=61.3 sandbox_ms=572.2 agent_ms=38.9 agent_start_ms=281.8
+2026/12/23 08:16:33 WARN scheduler: name the session's branch at the end of its turn run=run-pqkytj77re error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:16:39 INFO scheduler: agent timing run=run-qcncrntbx5 line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:16:39 INFO scheduler: agent start run=run-qcncrntbx5 host_cpu_some_avg10=4.48 total_ms=1138.1 admission_ms=7.8 base_ms=1.8 checkout_ms=253.7 cache_lock_ms=0.6 plan_ms=89.9 sandbox_ms=559.3 agent_ms=27 agent_start_ms=198 agent_prep_ms=13.6 keeper_wait_ms=162.2 keeper_exec_ms=99.3 keeper_ready_ms=10.9 bridge_ms=92.2 initialize_ms=1.5 session_new_ms=1.6 prompt_ms=19 prompt_accepted=agent
+2026/12/23 08:16:39 INFO scheduler: launch steps run=run-qcncrntbx5 total_ms=1432.2 admission_ms=7.8 base_ms=1.8 checkout_ms=253.7 cache_lock_ms=0.6 plan_ms=89.9 sandbox_ms=559.3 agent_ms=27 agent_start_ms=198
+2026/12/23 08:16:39 WARN scheduler: name the session's branch at the end of its turn run=run-qcncrntbx5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:16:45 INFO scheduler: agent timing run=run-dqmpeg0a4r line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:16:45 INFO scheduler: agent start run=run-dqmpeg0a4r host_cpu_some_avg10=5.06 total_ms=1176.7 admission_ms=7.2 base_ms=1.6 checkout_ms=223.9 cache_lock_ms=0.6 plan_ms=76 sandbox_ms=627.5 agent_ms=28.6 agent_start_ms=211.1 agent_prep_ms=10.3 keeper_wait_ms=179.5 keeper_exec_ms=98.4 keeper_ready_ms=13.1 bridge_ms=106.7 initialize_ms=1.2 session_new_ms=0.9 prompt_ms=19.1 prompt_accepted=agent
+2026/12/23 08:16:45 INFO scheduler: launch steps run=run-dqmpeg0a4r total_ms=1385.8 admission_ms=7.2 base_ms=1.6 checkout_ms=223.9 cache_lock_ms=0.6 plan_ms=76 sandbox_ms=627.5 agent_ms=28.6 agent_start_ms=211.1
+2026/12/23 08:16:45 WARN scheduler: name the session's branch at the end of its turn run=run-dqmpeg0a4r error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:07 INFO scheduler: the report reminder was not sent run=run-qcncrntbx5 error="control: session admission is busy"
+2026/12/23 08:17:07 WARN scheduler: name the session's branch at the end of its turn run=run-qcncrntbx5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:15 ERROR server: nobody can sign in: edge-url is empty, and tailnet sign-in is off or tailscaled was not running at start; only devices that signed in before reach this server, at its address fix="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai && sudo systemctl restart aether-server"
+2026/12/23 08:17:15 INFO scheduler: recovery: reconnecting sessions sessions=37 at_once=4
+2026/12/23 08:17:15 INFO scheduler: recovery: session started run=run-dqmpeg0a4r
+2026/12/23 08:17:15 INFO scheduler: recovery: session started run=run-d6nfscttyk
+2026/12/23 08:17:15 INFO scheduler: recovery: session started run=run-ksw667ye1d
+2026/12/23 08:17:15 INFO scheduler: recovery: session started run=run-95mfxt8cbk
+cloudfield-server 62d8524a3-dirty (62d8524a3) serving SSH on 127.0.0.1:13000 (data dir /tmp/cfv-dLxjwf/data)
+2026/12/23 08:17:16 INFO scheduler: recovery: session done run=run-d6nfscttyk took=1.055s
+2026/12/23 08:17:16 INFO scheduler: recovery: session done run=run-ksw667ye1d took=1.075s
+2026/12/23 08:17:16 INFO scheduler: recovery: session started run=run-509xrnbhwe
+2026/12/23 08:17:16 INFO scheduler: recovery: session started run=run-9dkxf9mavz
+2026/12/23 08:17:16 INFO scheduler: recovery: session done run=run-95mfxt8cbk took=1.133s
+2026/12/23 08:17:16 INFO scheduler: recovery: session started run=run-n8epws1fj3
+2026/12/23 08:17:16 INFO scheduler: recovery: session done run=run-dqmpeg0a4r took=1.166s
+2026/12/23 08:17:16 INFO scheduler: recovery: session started run=run-bd32jn5mzj
+2026/12/23 08:17:16 WARN scheduler: name the session's branch at the end of its turn run=run-95mfxt8cbk error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:17 INFO scheduler: recovery: session done run=run-509xrnbhwe took=1.34s
+2026/12/23 08:17:17 INFO scheduler: recovery: session started run=run-q5458x5620
+2026/12/23 08:17:17 INFO scheduler: recovery: session done run=run-n8epws1fj3 took=1.34s
+2026/12/23 08:17:17 INFO scheduler: recovery: session started run=run-vct1w6m3r1
+2026/12/23 08:17:17 INFO scheduler: recovery: session done run=run-9dkxf9mavz took=1.413s
+2026/12/23 08:17:17 INFO scheduler: recovery: session started run=run-5qz81jfe0c
+2026/12/23 08:17:17 INFO scheduler: recovery: session done run=run-bd32jn5mzj took=1.356s
+2026/12/23 08:17:17 INFO scheduler: recovery: session started run=run-jqj5tke6zx
+2026/12/23 08:17:17 WARN scheduler: name the session's branch at the end of its turn run=run-bd32jn5mzj error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:18 INFO scheduler: recovery: session done run=run-q5458x5620 took=724ms
+2026/12/23 08:17:18 INFO scheduler: recovery: session started run=run-gp3ywf8qe9
+2026/12/23 08:17:18 WARN scheduler: name the session's branch at the end of its turn run=run-q5458x5620 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:18 INFO scheduler: recovery: session done run=run-jqj5tke6zx took=743ms
+2026/12/23 08:17:18 INFO scheduler: recovery: session started run=run-t213nq4ds7
+2026/12/23 08:17:18 INFO scheduler: recovery: session done run=run-5qz81jfe0c took=777ms
+2026/12/23 08:17:18 INFO scheduler: recovery: session started run=run-tb1e2mtd6w
+2026/12/23 08:17:18 INFO scheduler: recovery: session done run=run-vct1w6m3r1 took=822ms
+2026/12/23 08:17:18 INFO scheduler: recovery: session started run=run-ftgv4z7313
+2026/12/23 08:17:18 WARN scheduler: name the session's branch at the end of its turn run=run-5qz81jfe0c error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:19 INFO scheduler: recovery: session done run=run-gp3ywf8qe9 took=734ms
+2026/12/23 08:17:19 INFO scheduler: recovery: session started run=run-55hz10mtrc
+2026/12/23 08:17:19 INFO scheduler: recovery: session done run=run-t213nq4ds7 took=755ms
+2026/12/23 08:17:19 INFO scheduler: recovery: session started run=run-c6myxmxeyv
+2026/12/23 08:17:19 INFO scheduler: recovery: session done run=run-tb1e2mtd6w took=790ms
+2026/12/23 08:17:19 INFO scheduler: recovery: session started run=run-n8c1fssken
+2026/12/23 08:17:19 INFO scheduler: recovery: session done run=run-ftgv4z7313 took=758ms
+2026/12/23 08:17:19 INFO scheduler: recovery: session started run=run-wfv9yfw7g8
+2026/12/23 08:17:19 INFO scheduler: recovery: session done run=run-55hz10mtrc took=798ms
+2026/12/23 08:17:19 INFO scheduler: recovery: session started run=run-ec2tk8m4gn
+2026/12/23 08:17:20 INFO scheduler: recovery: session done run=run-c6myxmxeyv took=931ms
+2026/12/23 08:17:20 INFO scheduler: recovery: session started run=run-ztcvy1rpa5
+2026/12/23 08:17:20 INFO scheduler: recovery: session done run=run-wfv9yfw7g8 took=1.043s
+2026/12/23 08:17:20 INFO scheduler: recovery: session started run=run-q0vd2r0ht8
+2026/12/23 08:17:20 INFO scheduler: recovery: session done run=run-n8c1fssken took=1.092s
+2026/12/23 08:17:20 INFO scheduler: recovery: session started run=run-cq0fapb06k
+2026/12/23 08:17:20 INFO scheduler: recovery: session done run=run-ec2tk8m4gn took=958ms
+2026/12/23 08:17:20 INFO scheduler: recovery: session started run=run-3w8w5cf8aw
+2026/12/23 08:17:21 WARN scheduler: name the session's branch at the end of its turn run=run-ec2tk8m4gn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:21 INFO scheduler: recovery: session done run=run-q0vd2r0ht8 took=805ms
+2026/12/23 08:17:21 INFO scheduler: recovery: session started run=run-1xqk9d74v9
+2026/12/23 08:17:21 INFO scheduler: recovery: session done run=run-cq0fapb06k took=789ms
+2026/12/23 08:17:21 INFO scheduler: recovery: session started run=run-72v6z2hnzn
+2026/12/23 08:17:21 INFO scheduler: recovery: session done run=run-ztcvy1rpa5 took=1.002s
+2026/12/23 08:17:21 INFO scheduler: recovery: session started run=run-fvdm05j0pz
+2026/12/23 08:17:21 WARN scheduler: name the session's branch at the end of its turn run=run-ztcvy1rpa5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:21 INFO scheduler: recovery: session done run=run-3w8w5cf8aw took=642ms
+2026/12/23 08:17:21 INFO scheduler: recovery: session started run=run-z71cmett2k
+2026/12/23 08:17:21 INFO scheduler: recovery: session done run=run-1xqk9d74v9 took=727ms
+2026/12/23 08:17:21 INFO scheduler: recovery: session done run=run-fvdm05j0pz took=683ms
+2026/12/23 08:17:21 INFO scheduler: recovery: session done run=run-72v6z2hnzn took=700ms
+2026/12/23 08:17:21 INFO scheduler: recovery: session started run=run-yaj82k5b84
+2026/12/23 08:17:21 INFO scheduler: recovery: session started run=run-qcncrntbx5
+2026/12/23 08:17:21 INFO scheduler: recovery: session started run=run-xrwdzw4za6
+2026/12/23 08:17:22 INFO scheduler: recovery: session done run=run-z71cmett2k took=671ms
+2026/12/23 08:17:22 INFO scheduler: recovery: session started run=run-30c83fj8qz
+2026/12/23 08:17:22 INFO scheduler: recovery: session done run=run-xrwdzw4za6 took=625ms
+2026/12/23 08:17:22 INFO scheduler: recovery: session started run=run-pqkytj77re
+2026/12/23 08:17:22 INFO scheduler: recovery: session done run=run-qcncrntbx5 took=662ms
+2026/12/23 08:17:22 INFO scheduler: recovery: session started run=run-4evjmhqqq2
+2026/12/23 08:17:22 INFO scheduler: recovery: session done run=run-yaj82k5b84 took=687ms
+2026/12/23 08:17:22 INFO scheduler: recovery: session started run=run-7cb3hqtfm1
+2026/12/23 08:17:22 INFO scheduler: recovery: session done run=run-30c83fj8qz took=673ms
+2026/12/23 08:17:22 INFO scheduler: recovery: session started run=run-mnadd3tj3p
+2026/12/23 08:17:23 INFO scheduler: recovery: session done run=run-pqkytj77re took=901ms
+2026/12/23 08:17:23 INFO scheduler: recovery: session done run=run-7cb3hqtfm1 took=883ms
+2026/12/23 08:17:23 INFO scheduler: the report reminder was not sent run=run-7cb3hqtfm1 error="control: session admission is busy"
+2026/12/23 08:17:23 INFO scheduler: recovery: session done run=run-4evjmhqqq2 took=948ms
+2026/12/23 08:17:23 WARN scheduler: name the session's branch at the end of its turn run=run-7cb3hqtfm1 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:23 WARN scheduler: name the session's branch at the end of its turn run=run-4evjmhqqq2 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:23 INFO scheduler: recovery: session done run=run-mnadd3tj3p took=974ms
+2026/12/23 08:17:23 INFO scheduler: recovery: sessions done sessions=37 took=8.596s
+2026/12/23 08:17:30 WARN scheduler: name the session's branch at the end of its turn run=run-qcncrntbx5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:36 WARN scheduler: name the session's branch at the end of its turn run=run-qcncrntbx5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:17:36 WARN scheduler: name the session's branch at the end of its turn run=run-dqmpeg0a4r error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:19 INFO scheduler: the report reminder was not sent run=run-qcncrntbx5 error="control: session admission is busy"
+2026/12/23 08:19:19 WARN scheduler: name the session's branch at the end of its turn run=run-qcncrntbx5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:49 ERROR server: nobody can sign in: edge-url is empty, and tailnet sign-in is off or tailscaled was not running at start; only devices that signed in before reach this server, at its address fix="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai && sudo systemctl restart aether-server"
+2026/12/23 08:19:49 INFO scheduler: recovery: reconnecting sessions sessions=37 at_once=4
+2026/12/23 08:19:49 INFO scheduler: recovery: session started run=run-dqmpeg0a4r
+2026/12/23 08:19:49 INFO scheduler: recovery: session started run=run-mnadd3tj3p
+2026/12/23 08:19:49 INFO scheduler: recovery: session started run=run-ztcvy1rpa5
+2026/12/23 08:19:49 INFO scheduler: recovery: session started run=run-bd32jn5mzj
+cloudfield-server 62d8524a3-dirty (62d8524a3) serving SSH on 127.0.0.1:13000 (data dir /tmp/cfv-dLxjwf/data) from /tmp/cfv-dLxjwf/server-options
+2026/12/23 08:19:50 INFO scheduler: recovery: session done run=run-mnadd3tj3p took=617ms
+2026/12/23 08:19:50 INFO scheduler: recovery: session started run=run-vct1w6m3r1
+2026/12/23 08:19:50 INFO scheduler: recovery: session done run=run-dqmpeg0a4r took=640ms
+2026/12/23 08:19:50 INFO scheduler: recovery: session started run=run-q0vd2r0ht8
+2026/12/23 08:19:50 INFO scheduler: recovery: session done run=run-bd32jn5mzj took=696ms
+2026/12/23 08:19:50 INFO scheduler: recovery: session started run=run-q5458x5620
+2026/12/23 08:19:50 INFO scheduler: recovery: session done run=run-ztcvy1rpa5 took=696ms
+2026/12/23 08:19:50 INFO scheduler: recovery: session started run=run-wfv9yfw7g8
+2026/12/23 08:19:50 WARN scheduler: name the session's branch at the end of its turn run=run-dqmpeg0a4r error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:50 WARN scheduler: name the session's branch at the end of its turn run=run-bd32jn5mzj error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:50 WARN scheduler: name the session's branch at the end of its turn run=run-ztcvy1rpa5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:50 INFO scheduler: recovery: session done run=run-vct1w6m3r1 took=677ms
+2026/12/23 08:19:50 INFO scheduler: recovery: session done run=run-q0vd2r0ht8 took=655ms
+2026/12/23 08:19:50 INFO scheduler: recovery: session started run=run-95mfxt8cbk
+2026/12/23 08:19:50 INFO scheduler: recovery: session started run=run-4evjmhqqq2
+2026/12/23 08:19:50 INFO scheduler: recovery: session done run=run-wfv9yfw7g8 took=627ms
+2026/12/23 08:19:50 INFO scheduler: recovery: session started run=run-9dkxf9mavz
+2026/12/23 08:19:50 INFO scheduler: recovery: session done run=run-q5458x5620 took=671ms
+2026/12/23 08:19:50 INFO scheduler: recovery: session started run=run-d6nfscttyk
+2026/12/23 08:19:51 WARN scheduler: name the session's branch at the end of its turn run=run-q5458x5620 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:51 INFO scheduler: recovery: session done run=run-95mfxt8cbk took=581ms
+2026/12/23 08:19:51 INFO scheduler: recovery: session started run=run-jqj5tke6zx
+2026/12/23 08:19:51 WARN scheduler: name the session's branch at the end of its turn run=run-95mfxt8cbk error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:51 INFO scheduler: recovery: session done run=run-9dkxf9mavz took=670ms
+2026/12/23 08:19:51 INFO scheduler: recovery: session done run=run-4evjmhqqq2 took=693ms
+2026/12/23 08:19:51 INFO scheduler: recovery: session started run=run-xrwdzw4za6
+2026/12/23 08:19:51 INFO scheduler: recovery: session started run=run-gp3ywf8qe9
+2026/12/23 08:19:51 INFO scheduler: recovery: session done run=run-d6nfscttyk took=633ms
+2026/12/23 08:19:51 INFO scheduler: recovery: session started run=run-ec2tk8m4gn
+2026/12/23 08:19:51 WARN scheduler: name the session's branch at the end of its turn run=run-4evjmhqqq2 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:52 INFO scheduler: recovery: session done run=run-jqj5tke6zx took=647ms
+2026/12/23 08:19:52 INFO scheduler: recovery: session started run=run-t213nq4ds7
+2026/12/23 08:19:52 INFO scheduler: recovery: session done run=run-xrwdzw4za6 took=567ms
+2026/12/23 08:19:52 INFO scheduler: recovery: session started run=run-5qz81jfe0c
+2026/12/23 08:19:52 INFO scheduler: recovery: session done run=run-gp3ywf8qe9 took=596ms
+2026/12/23 08:19:52 INFO scheduler: recovery: session started run=run-tb1e2mtd6w
+2026/12/23 08:19:52 INFO scheduler: recovery: session done run=run-ec2tk8m4gn took=646ms
+2026/12/23 08:19:52 INFO scheduler: recovery: session started run=run-fvdm05j0pz
+2026/12/23 08:19:52 WARN scheduler: name the session's branch at the end of its turn run=run-ec2tk8m4gn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:52 INFO scheduler: recovery: session done run=run-t213nq4ds7 took=591ms
+2026/12/23 08:19:52 INFO scheduler: recovery: session started run=run-ftgv4z7313
+2026/12/23 08:19:52 INFO scheduler: recovery: session done run=run-5qz81jfe0c took=585ms
+2026/12/23 08:19:52 INFO scheduler: recovery: session started run=run-z71cmett2k
+2026/12/23 08:19:52 INFO scheduler: recovery: session done run=run-tb1e2mtd6w took=620ms
+2026/12/23 08:19:52 INFO scheduler: recovery: session started run=run-55hz10mtrc
+2026/12/23 08:19:52 INFO scheduler: recovery: session done run=run-fvdm05j0pz took=597ms
+2026/12/23 08:19:52 INFO scheduler: recovery: session started run=run-c6myxmxeyv
+2026/12/23 08:19:52 WARN scheduler: name the session's branch at the end of its turn run=run-5qz81jfe0c error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:53 INFO scheduler: recovery: session done run=run-ftgv4z7313 took=565ms
+2026/12/23 08:19:53 INFO scheduler: recovery: session started run=run-30c83fj8qz
+2026/12/23 08:19:53 INFO scheduler: recovery: session done run=run-z71cmett2k took=587ms
+2026/12/23 08:19:53 INFO scheduler: recovery: session started run=run-n8c1fssken
+2026/12/23 08:19:53 INFO scheduler: recovery: session done run=run-55hz10mtrc took=606ms
+2026/12/23 08:19:53 INFO scheduler: recovery: session started run=run-yaj82k5b84
+2026/12/23 08:19:53 INFO scheduler: recovery: session done run=run-c6myxmxeyv took=602ms
+2026/12/23 08:19:53 INFO scheduler: recovery: session started run=run-7cb3hqtfm1
+2026/12/23 08:19:53 INFO scheduler: recovery: session done run=run-30c83fj8qz took=539ms
+2026/12/23 08:19:53 INFO scheduler: recovery: session started run=run-72v6z2hnzn
+2026/12/23 08:19:53 INFO scheduler: recovery: session done run=run-n8c1fssken took=571ms
+2026/12/23 08:19:53 INFO scheduler: recovery: session started run=run-pqkytj77re
+2026/12/23 08:19:54 INFO scheduler: recovery: session done run=run-yaj82k5b84 took=597ms
+2026/12/23 08:19:54 INFO scheduler: recovery: session started run=run-509xrnbhwe
+2026/12/23 08:19:54 INFO scheduler: recovery: session done run=run-7cb3hqtfm1 took=599ms
+2026/12/23 08:19:54 INFO scheduler: recovery: session started run=run-ksw667ye1d
+2026/12/23 08:19:54 WARN scheduler: name the session's branch at the end of its turn run=run-7cb3hqtfm1 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:19:54 INFO scheduler: recovery: session done run=run-72v6z2hnzn took=589ms
+2026/12/23 08:19:54 INFO scheduler: recovery: session started run=run-cq0fapb06k
+2026/12/23 08:19:54 INFO scheduler: recovery: session done run=run-pqkytj77re took=624ms
+2026/12/23 08:19:54 INFO scheduler: recovery: session started run=run-3w8w5cf8aw
+2026/12/23 08:19:54 INFO scheduler: recovery: session done run=run-ksw667ye1d took=600ms
+2026/12/23 08:19:54 INFO scheduler: recovery: session started run=run-n8epws1fj3
+2026/12/23 08:19:54 INFO scheduler: recovery: session done run=run-509xrnbhwe took=644ms
+2026/12/23 08:19:54 INFO scheduler: recovery: session started run=run-qcncrntbx5
+2026/12/23 08:19:54 INFO scheduler: recovery: session done run=run-cq0fapb06k took=570ms
+2026/12/23 08:19:54 INFO scheduler: recovery: session started run=run-1xqk9d74v9
+2026/12/23 08:19:55 INFO scheduler: recovery: session done run=run-3w8w5cf8aw took=622ms
+2026/12/23 08:19:55 INFO scheduler: recovery: session done run=run-n8epws1fj3 took=591ms
+2026/12/23 08:19:55 INFO scheduler: recovery: session done run=run-qcncrntbx5 took=599ms
+2026/12/23 08:19:55 INFO scheduler: recovery: session done run=run-1xqk9d74v9 took=551ms
+2026/12/23 08:19:55 INFO scheduler: recovery: sessions done sessions=37 took=5.938s
+2026/12/23 08:20:06 WARN scheduler: name the session's branch at the end of its turn run=run-qcncrntbx5 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:20:08 INFO scheduler: agent timing run=run-vzxrgrdmac line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:20:08 INFO scheduler: agent start run=run-vzxrgrdmac host_cpu_some_avg10=6.16 total_ms=1289.1 admission_ms=9.3 base_ms=1.7 checkout_ms=210.9 cache_lock_ms=25.1 plan_ms=320.9 sandbox_ms=478.7 agent_ms=56 agent_start_ms=186.4 agent_prep_ms=10.7 keeper_wait_ms=157.4 keeper_exec_ms=84.8 keeper_ready_ms=12.5 bridge_ms=126.4 initialize_ms=0.9 session_new_ms=2 mode_ms=0.6 prompt_ms=14.7 prompt_accepted=agent
+2026/12/23 08:20:08 INFO scheduler: launch steps run=run-vzxrgrdmac total_ms=1479.4 admission_ms=9.3 base_ms=1.7 checkout_ms=210.9 cache_lock_ms=25.1 plan_ms=320.9 sandbox_ms=478.7 agent_ms=56 agent_start_ms=186.4
+2026/12/23 08:20:08 WARN scheduler: name the session's branch at the end of its turn run=run-vzxrgrdmac error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:20:13 WARN scheduler: name the session's branch at the end of its turn run=run-vzxrgrdmac error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:20:26 INFO connection closed run=run-c6myxmxeyv cause="peer connection closed"
+2026/12/23 08:20:26 INFO connection closed run=run-jqj5tke6zx cause="peer connection closed"
+2026/12/23 08:21:18 INFO scheduler: agent timing run=run-d4efn15cnv line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:21:19 INFO scheduler: agent start run=run-d4efn15cnv host_cpu_some_avg10=4.85 total_ms=1211.4 admission_ms=10.6 base_ms=2.3 checkout_ms=265.1 cache_lock_ms=0.6 plan_ms=73.4 sandbox_ms=616.2 agent_ms=31.1 agent_start_ms=211.9 agent_prep_ms=13.3 keeper_wait_ms=179.9 keeper_exec_ms=92 keeper_ready_ms=18.8 bridge_ms=113.2 initialize_ms=1.3 session_new_ms=2.3 mode_ms=0.6 prompt_ms=14.4 prompt_accepted=agent
+2026/12/23 08:21:19 INFO scheduler: launch steps run=run-d4efn15cnv total_ms=1450 admission_ms=10.6 base_ms=2.3 checkout_ms=265.1 cache_lock_ms=0.6 plan_ms=73.4 sandbox_ms=616.2 agent_ms=31.1 agent_start_ms=211.9
+2026/12/23 08:21:19 WARN scheduler: name the session's branch at the end of its turn run=run-d4efn15cnv error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:21:24 WARN scheduler: name the session's branch at the end of its turn run=run-d4efn15cnv error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:21:26 INFO connection closed run=run-vzxrgrdmac cause="peer connection closed"
+2026/12/23 08:21:32 INFO scheduler: wake steps run=run-vzxrgrdmac attempt=1 host_cpu_some_avg10=6.13 total_ms=1080.2 wait_for_save_ms=0.5 admission_ms=10.4 reattach_ms=1061.7 attach_ms=447.9 agent_prep_ms=34.5 keeper_exec_ms=86.2 keeper_ready_ms=16.1 bridge_ms=88.4 initialize_ms=1.8 session_resume_ms=2.6 mode_ms=0.7 diff_watch_ms=372.3
+2026/12/23 08:21:32 INFO connection closed run=run-vzxrgrdmac cause="peer connection closed"
+2026/12/23 08:21:32 INFO scheduler: agent timing run=run-vzxrgrdmac line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:21:38 INFO scheduler: the report reminder was not sent run=run-vzxrgrdmac error="control: a member controls the session"
+2026/12/23 08:21:38 WARN scheduler: name the session's branch at the end of its turn run=run-vzxrgrdmac error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:22:26 INFO connection closed run=run-vzxrgrdmac cause="peer connection closed"
+2026/12/23 08:22:26 INFO connection closed run=run-d4efn15cnv cause="peer connection closed"
+2026/12/23 08:22:30 INFO scheduler: wake steps run=run-d4efn15cnv attempt=1 host_cpu_some_avg10=4.92 total_ms=1000.3 wait_for_save_ms=0.3 admission_ms=8.3 reattach_ms=983.3 attach_ms=453.1 agent_prep_ms=32.3 keeper_exec_ms=80.2 keeper_ready_ms=14.5 bridge_ms=72.5 initialize_ms=1.6 session_resume_ms=2.3 mode_ms=0.7 diff_watch_ms=313.5
+2026/12/23 08:22:30 INFO connection closed run=run-d4efn15cnv cause="peer connection closed"
+2026/12/23 08:22:31 INFO scheduler: agent timing run=run-d4efn15cnv line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:22:37 INFO scheduler: the report reminder was not sent run=run-d4efn15cnv error="control: a member controls the session"
+2026/12/23 08:22:37 WARN scheduler: name the session's branch at the end of its turn run=run-d4efn15cnv error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:23:15 INFO connection closed run=run-95mfxt8cbk cause="peer connection closed"
+2026/12/23 08:23:18 INFO connection closed run=run-q0vd2r0ht8 cause="peer connection closed"
+2026/12/23 08:23:19 INFO connection closed run=run-1xqk9d74v9 cause="peer connection closed"
+2026/12/23 08:23:20 INFO connection closed run=run-cq0fapb06k cause="peer connection closed"
+2026/12/23 08:23:22 INFO connection closed run=run-3w8w5cf8aw cause="peer connection closed"
+2026/12/23 08:23:25 INFO connection closed run=run-ztcvy1rpa5 cause="peer connection closed"
+2026/12/23 08:23:26 INFO connection closed run=run-d4efn15cnv cause="peer connection closed"
+2026/12/23 08:23:27 INFO connection closed run=run-ksw667ye1d cause="peer connection closed"
+2026/12/23 08:23:29 INFO connection closed run=run-509xrnbhwe cause="peer connection closed"
+2026/12/23 08:23:32 INFO connection closed run=run-n8epws1fj3 cause="peer connection closed"
+2026/12/23 08:23:34 INFO connection closed run=run-bd32jn5mzj cause="peer connection closed"
+2026/12/23 08:23:36 INFO connection closed run=run-q5458x5620 cause="peer connection closed"
+2026/12/23 08:23:38 INFO connection closed run=run-vct1w6m3r1 cause="peer connection closed"
+2026/12/23 08:23:40 INFO connection closed run=run-9dkxf9mavz cause="peer connection closed"
+2026/12/23 08:23:42 INFO connection closed run=run-7cb3hqtfm1 cause="peer connection closed"
+2026/12/23 08:23:45 INFO connection closed run=run-mnadd3tj3p cause="peer connection closed"
+2026/12/23 08:23:47 INFO connection closed run=run-4evjmhqqq2 cause="peer connection closed"
+2026/12/23 08:23:49 INFO connection closed run=run-d6nfscttyk cause="peer connection closed"
+2026/12/23 08:23:52 INFO connection closed run=run-gp3ywf8qe9 cause="peer connection closed"
+2026/12/23 08:23:54 INFO connection closed run=run-t213nq4ds7 cause="peer connection closed"
+2026/12/23 08:23:55 INFO connection closed run=run-ftgv4z7313 cause="peer connection closed"
+2026/12/23 08:23:57 INFO connection closed run=run-tb1e2mtd6w cause="peer connection closed"
+2026/12/23 08:23:59 INFO connection closed run=run-55hz10mtrc cause="peer connection closed"
+2026/12/23 08:24:03 INFO connection closed run=run-n8c1fssken cause="peer connection closed"
+2026/12/23 08:24:05 INFO connection closed run=run-wfv9yfw7g8 cause="peer connection closed"
+2026/12/23 08:24:07 INFO connection closed run=run-ec2tk8m4gn cause="peer connection closed"
+2026/12/23 08:24:10 INFO connection closed run=run-5qz81jfe0c cause="peer connection closed"
+2026/12/23 08:24:12 INFO connection closed run=run-fvdm05j0pz cause="peer connection closed"
+2026/12/23 08:24:14 INFO connection closed run=run-z71cmett2k cause="peer connection closed"
+2026/12/23 08:24:16 INFO connection closed run=run-xrwdzw4za6 cause="peer connection closed"
+2026/12/23 08:24:18 INFO connection closed run=run-yaj82k5b84 cause="peer connection closed"
+2026/12/23 08:24:20 INFO connection closed run=run-72v6z2hnzn cause="peer connection closed"
+2026/12/23 08:24:21 INFO connection closed run=run-30c83fj8qz cause="peer connection closed"
+2026/12/23 08:24:23 INFO connection closed run=run-pqkytj77re cause="peer connection closed"
+2026/12/23 08:24:25 INFO connection closed run=run-qcncrntbx5 cause="peer connection closed"
+2026/12/23 08:24:28 INFO connection closed run=run-dqmpeg0a4r cause="peer connection closed"
+2026/12/23 08:24:45 INFO scheduler: agent timing run=run-t165apv6qn line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:24:45 INFO scheduler: agent start run=run-t165apv6qn host_cpu_some_avg10=0.37 total_ms=984.2 admission_ms=7.2 base_ms=2.6 checkout_ms=212.1 cache_lock_ms=0.5 plan_ms=58.3 sandbox_ms=480.5 agent_ms=25.9 agent_start_ms=197.1 agent_prep_ms=10.2 keeper_wait_ms=162.8 keeper_exec_ms=85.7 keeper_ready_ms=11.5 bridge_ms=100.7 initialize_ms=1 session_new_ms=0.7 prompt_ms=22.3 prompt_accepted=agent
+2026/12/23 08:24:45 INFO scheduler: launch steps run=run-t165apv6qn total_ms=1154.7 admission_ms=7.2 base_ms=2.6 checkout_ms=212.1 cache_lock_ms=0.5 plan_ms=58.3 sandbox_ms=480.5 agent_ms=25.9 agent_start_ms=197.1
+2026/12/23 08:24:45 WARN scheduler: name the session's branch at the end of its turn run=run-t165apv6qn error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:24:50 INFO scheduler: agent timing run=run-hvccnvbqca line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:24:50 INFO scheduler: agent start run=run-hvccnvbqca host_cpu_some_avg10=0.32 total_ms=907.4 admission_ms=6.7 base_ms=2.1 checkout_ms=198.5 cache_lock_ms=0.6 plan_ms=54 sandbox_ms=442.3 agent_ms=24.5 agent_start_ms=178.7 agent_prep_ms=10.4 keeper_wait_ms=142.4 keeper_exec_ms=88.2 keeper_ready_ms=11.7 bridge_ms=77 initialize_ms=2.2 session_new_ms=3.3 prompt_ms=20.3 prompt_accepted=agent
+2026/12/23 08:24:50 INFO scheduler: launch steps run=run-hvccnvbqca total_ms=1106.6 admission_ms=6.7 base_ms=2.1 checkout_ms=198.5 cache_lock_ms=0.6 plan_ms=54 sandbox_ms=442.3 agent_ms=24.5 agent_start_ms=178.7
+2026/12/23 08:24:51 WARN scheduler: name the session's branch at the end of its turn run=run-hvccnvbqca error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:25:43 INFO connection closed run=run-hvccnvbqca cause="peer connection closed"
+2026/12/23 08:25:43 INFO scheduler: agent timing run=run-hvccnvbqca line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:25:54 INFO scheduler: agent timing run=run-fksv4kxrr0 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:25:54 INFO scheduler: agent start run=run-fksv4kxrr0 host_cpu_some_avg10=0.66 total_ms=1012.9 admission_ms=15.6 base_ms=3.1 checkout_ms=207 cache_lock_ms=0.6 plan_ms=67.3 sandbox_ms=533.9 agent_ms=24.3 agent_start_ms=161.2 agent_prep_ms=9.5 keeper_wait_ms=122.3 keeper_exec_ms=59.2 keeper_ready_ms=15.7 bridge_ms=81 initialize_ms=2.1 session_new_ms=4.5 prompt_ms=22.6 prompt_accepted=agent
+2026/12/23 08:25:55 INFO scheduler: launch steps run=run-fksv4kxrr0 total_ms=1257.8 admission_ms=15.6 base_ms=3.1 checkout_ms=207 cache_lock_ms=0.6 plan_ms=67.3 sandbox_ms=533.9 agent_ms=24.3 agent_start_ms=161.2
+2026/12/23 08:25:55 WARN scheduler: name the session's branch at the end of its turn run=run-fksv4kxrr0 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:26:18 INFO connection closed run=run-fksv4kxrr0 cause="peer connection closed"
+2026/12/23 08:26:20 INFO scheduler: sandbox release done run=run-fksv4kxrr0 cause=requested kept=false duration_ms=2474
+2026/12/23 08:26:54 INFO scheduler: agent timing run=run-0jt6mhjw5j line="[session/create] sessionId=dd6af2e5-4b03-4b80-88cf-53a2b8b4cb54 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:26:54 INFO scheduler: agent start run=run-0jt6mhjw5j host_cpu_some_avg10=0.02 total_ms=942.2 admission_ms=8.4 base_ms=2.5 checkout_ms=192.2 cache_lock_ms=0.5 plan_ms=55.2 sandbox_ms=442.9 agent_ms=61.1 agent_start_ms=179.3 agent_prep_ms=9.9 keeper_wait_ms=151.9 keeper_exec_ms=117.5 keeper_ready_ms=10.6 bridge_ms=94.4 initialize_ms=1 session_new_ms=0.6 prompt_ms=15.9 prompt_accepted=agent
+2026/12/23 08:26:55 INFO scheduler: launch steps run=run-0jt6mhjw5j total_ms=1096.1 admission_ms=8.4 base_ms=2.5 checkout_ms=192.2 cache_lock_ms=0.5 plan_ms=55.2 sandbox_ms=442.9 agent_ms=61.1 agent_start_ms=179.3
+2026/12/23 08:26:55 WARN scheduler: name the session's branch at the end of its turn run=run-0jt6mhjw5j error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:27:00 INFO scheduler: agent timing run=run-ga4ev47qq9 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:27:00 INFO scheduler: agent start run=run-ga4ev47qq9 host_cpu_some_avg10=0.13 total_ms=875.1 admission_ms=6.4 base_ms=2 checkout_ms=180.7 cache_lock_ms=0.5 plan_ms=53.3 sandbox_ms=419.4 agent_ms=24.6 agent_start_ms=188.3 agent_prep_ms=10.2 keeper_wait_ms=150.5 keeper_exec_ms=79.1 keeper_ready_ms=12.1 bridge_ms=93.7 initialize_ms=2 session_new_ms=4 prompt_ms=21.5 prompt_accepted=agent
+2026/12/23 08:27:00 INFO scheduler: launch steps run=run-ga4ev47qq9 total_ms=1057.2 admission_ms=6.4 base_ms=2 checkout_ms=180.7 cache_lock_ms=0.5 plan_ms=53.3 sandbox_ms=419.4 agent_ms=24.6 agent_start_ms=188.3
+2026/12/23 08:27:00 WARN scheduler: name the session's branch at the end of its turn run=run-ga4ev47qq9 error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:27:54 INFO connection closed run=run-ga4ev47qq9 cause="peer connection closed"
+2026/12/23 08:27:54 INFO scheduler: agent timing run=run-ga4ev47qq9 line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:28:06 INFO scheduler: agent timing run=run-ryyk7p774x line="[session/create] sessionId=01a10f44-babd-7b33-acc2-f76b86997d09 phase=register durationMs=0 totalMs=0"
+2026/12/23 08:28:06 INFO scheduler: agent start run=run-ryyk7p774x host_cpu_some_avg10=0.19 total_ms=977.6 admission_ms=8.5 base_ms=2.5 checkout_ms=185.2 cache_lock_ms=29.9 plan_ms=56.2 sandbox_ms=491.2 agent_ms=25.1 agent_start_ms=179 agent_prep_ms=10.1 keeper_wait_ms=142.4 keeper_exec_ms=77.3 keeper_ready_ms=9.8 bridge_ms=90.2 initialize_ms=2 session_new_ms=3.3 prompt_ms=21.2 prompt_accepted=agent
+2026/12/23 08:28:06 INFO scheduler: launch steps run=run-ryyk7p774x total_ms=1137.7 admission_ms=8.5 base_ms=2.5 checkout_ms=185.2 cache_lock_ms=29.9 plan_ms=56.2 sandbox_ms=491.2 agent_ms=25.1 agent_start_ms=179
+2026/12/23 08:28:06 WARN scheduler: name the session's branch at the end of its turn run=run-ryyk7p774x error="git for-each-ref in the session's checkout exited 127: "
+2026/12/23 08:28:29 INFO connection closed run=run-ryyk7p774x cause="peer connection closed"
+2026/12/23 08:28:31 INFO scheduler: sandbox release done run=run-ryyk7p774x cause=requested kept=false duration_ms=2256
+2026/12/23 08:28:41 INFO stop: step done step="serve loops" took=0s
+2026/12/23 08:28:41 INFO stop: step done step=terminals took=2ms
+2026/12/23 08:28:41 INFO stop: step done step=ssh took=0s
+2026/12/23 08:28:41 INFO stop: step done step=assistant took=0s
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: github sign-ins" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: background work" took=0s
+2026/12/23 08:28:41 INFO connection closed run=run-t165apv6qn cause="peer connection closed"
+2026/12/23 08:28:41 INFO connection closed run=run-ga4ev47qq9 cause="peer connection closed"
+2026/12/23 08:28:41 INFO connection closed run=run-hvccnvbqca cause="peer connection closed"
+2026/12/23 08:28:41 INFO connection closed run=run-0jt6mhjw5j cause="peer connection closed"
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: enhanced agents" took=1ms
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: codex app-servers" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: session titles" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: last use" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: ready assistant containers" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: Assistant networks" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="scheduler: session terminals" took=33ms
+2026/12/23 08:28:41 INFO stop: step done step=scheduler took=34ms
+2026/12/23 08:28:41 INFO stop: step done step=signing took=0s
+2026/12/23 08:28:41 INFO stop: step done step=adapters took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service approvals" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service children" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service collaboration" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service coord" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service cost" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service dictation" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service evidence-gc" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service overlap" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service push" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service serverupdate" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service sysbox" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service system" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service templates" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service watch" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="service watch-run" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="egress proxy" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="git engine" took=6ms
+2026/12/23 08:28:41 INFO stop: step done step="git view" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="event bus" took=0s
+2026/12/23 08:28:41 INFO stop: step done step="event log" took=2ms
+2026/12/23 08:28:41 INFO stop: step done step="container runtime client" took=0s
+2026/12/23 08:28:41 INFO stop: step done step=store took=41ms

@@ -1,0 +1,360 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 3 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 3 sessions need you"':
+    - text: project
+    - img "3 sessions need you": "3"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 3" [level=2]:
+      - button "Needs you 3" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Move the settings page · The model provider refused 3 turns in a row · 4 minutes ago · your session":
+          - text: Move the settings page 12/23/2026, 8:52:02 AM
+          - time: 4m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Move the settings page on small screens · The model provider refused 3 turns in a row · 3 minutes ago · your session":
+          - text: Move the settings page on small screens 12/23/2026, 8:53:45 AM
+          - time: 3m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Prepare the release mxzwc496 · 1 subsession / 1 needs you · 7 seconds ago · your session":
+          - text: Prepare the release mxzwc496 12/23/2026, 8:56:19 AM 1
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzwc496":
+          - listitem:
+            - button "Needs you · review the totals change · The model provider refused 3 turns in a row · 1 minute ago · your session · you control":
+              - text: review the totals change 12/23/2026, 8:55:00 AM
+              - time: 1m
+            - button "Open"
+            - button "Open to the side"
+    - heading "Working 3" [level=2]:
+      - button "Working 3" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Check the sign-in form on small screens · 3 minutes ago · your session":
+          - text: Check the sign-in form on small screens 12/23/2026, 8:53:17 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Check the sign-in form · 5 minutes ago · your session":
+          - text: Check the sign-in form 12/23/2026, 8:51:34 AM
+          - time: 5m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog · 6 minutes ago · your session":
+          - text: Update the changelog 12/23/2026, 8:50:36 AM
+          - time: 6m
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "review the totals change, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Needs you: review the totals change" [selected]'
+      - button "Close review the totals change"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 3 need you. 3 working"': 3 need you
+    - 'tabpanel "Needs you: review the totals change"':
+      - heading "review the totals change" [level=1]
+      - status: Needs you
+      - 'button "Session tree: Needs you / 2 agents running"': Needs you / 2 agents running
+      - text: The model provider refused 3 turns in a row mock · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - navigation "Session lineage":
+        - button "Prepare the release mxzwc496"
+        - text: This subsession
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Review the totals change mxzwc496
+            - button "Copy the message"
+            - time: 2 minutes ago
+          - article:
+            - text: mock
+            - time: 08:54 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:54 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 08:54 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:54 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-7gavr3pygc":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Prepare the release mxzwc496"
+              - text: Acknowledged
+              - time: 2m
+              - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+          - article:
+            - text: work in background twice
+            - button "Copy the message"
+            - text: Sent
+            - time: 1 minute ago
+          - article:
+            - text: mock
+            - time: 08:54 AM
+            - button "Ran 2 commands"
+          - article:
+            - paragraph: started
+            - text: Finished
+            - time: 08:54 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 08:54 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:54 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 1 minute ago
+          - article:
+            - text: mock
+            - time: 08:54 AM
+            - paragraph: The model provider refused this request.
+            - time: 1 minute ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:54 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 1 minute ago
+          - article:
+            - text: mock
+            - time: 08:54 AM
+            - paragraph: The model provider refused this request.
+            - time: 1 minute ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:54 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 1 minute ago
+          - article:
+            - text: mock
+            - time: 08:55 AM
+            - paragraph: The model provider refused this request.
+            - time: 1 minute ago
+            - button "Copy the reply"
+          - article:
+            - paragraph: "background done: mock-background-taskbackground done: mock-background-task-2"
+            - time: 1 minute ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:55 AM
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-tn95x0g6nj":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Prepare the release mxzwc496"
+              - text: Acknowledged
+              - time: now
+              - paragraph: "Subsession run-m39zthgjs8 (review the totals change) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-m39zthgjs8."
+              - button "Show more"
+        - status
+        - status
+        - status "The model provider refused this conversation 3 times in a row":
+          - text: The model provider refused this conversation 3 times in a row This is the provider's decision, not Cloudfield's.
+          - paragraph: "background done: mock-background-taskbackground done: mock-background-task-2"
+          - button "Show more"
+          - button "Copy the provider's message"
+          - text: Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.
+          - button "Start a new conversation"
+          - button "Close session…"
+        - region "Subagents and workflows":
+          - button "2 workflows / 2 running"
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto"': Auto
+        - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1 High
+        - button "Context window, 1% used, 1K of 200K tokens": 1%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/review-the-totals-change-mxzwc496"':
+          - code: cloudfield/review-the-totals-change-mxzwc496
+        - button "Copy branch name"
+        - button "Memory 49 MB of 8.0 GB, CPU 0.01 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Needs you":
+          - heading "Needs you" [level=2]
+          - group "The model provider refused 3 turns in a row":
+            - paragraph: The model provider refused 3 turns in a row
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Needs you The model provider refused 3 turns in a row
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 49 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.01 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 2 minutes ago
+          - term: Changed
+          - definition:
+            - time: 1 minute ago
+          - term: Task
+          - definition:
+            - paragraph: Review the totals change mxzwc496
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/review-the-totals-change-mxzwc496": cloudfield/review-the-totals-change-mxzwc496
+          - term: Base
+          - definition: cloudfield/prepare-the-release-mxzwc496
+          - term: Starting commit
+          - definition:
+            - code: cd0ef227
+        - region "Agent messages":
+          - heading "Agent messages 2" [level=2]
+          - status
+          - list:
+            - listitem:
+              - article "Message msg-tn95x0g6nj":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Prepare the release mxzwc496"
+                - text: Acknowledged
+                - time: now
+                - paragraph: "Subsession run-m39zthgjs8 (review the totals change) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-m39zthgjs8."
+                - button "Show more"
+            - listitem:
+              - article "Message msg-7gavr3pygc":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Prepare the release mxzwc496"
+                - text: Acknowledged
+                - time: 2m
+                - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+          - button "Hide from Chat"
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

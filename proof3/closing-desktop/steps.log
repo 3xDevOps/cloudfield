@@ -1,0 +1,20 @@
+2026-12-23T08:44:31.140Z drive /home/build/clo733/drv3/closing.ts on desktop (1280x720, dark), run /tmp/cfv-9YHcDp
+2026-12-23T08:44:31.142Z step close at two refusals while a long prompt runs
+2026-12-23T08:44:37.022Z cli cloudfield message run-gkyx8yshge provider refuses as a message -> exit 0
+2026-12-23T08:44:42.649Z cli cloudfield message run-gkyx8yshge provider refuses as a message -> exit 0
+2026-12-23T08:44:49.766Z cli cloudfield message run-gkyx8yshge wait -> exit 0
+2026-12-23T08:44:54.892Z cli cloudfield close run-gkyx8yshge --outcome abandoned --force -> exit 0
+2026-12-23T08:45:02.926Z cli cloudfield message run-gkyx8yshge provider refuses as a message -> exit 0
+2026-12-23T08:45:08.600Z cli cloudfield message run-gkyx8yshge provider refuses as a message -> exit 0
+2026-12-23T08:45:14.350Z cli cloudfield message run-gkyx8yshge provider refuses as a message -> exit 0
+2026-12-23T08:45:19.999Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/closing-desktop/01-L-three-more.png
+2026-12-23T08:45:20.139Z cli cloudfield logs run-gkyx8yshge -> exit 0
+2026-12-23T08:45:20.139Z   ok (48997 ms)
+2026-12-23T08:45:20.139Z step close idle at two, resume, one more
+2026-12-23T08:45:26.700Z cli cloudfield message run-9p3qqtk433 provider refuses as a message -> exit 0
+2026-12-23T08:45:32.375Z cli cloudfield message run-9p3qqtk433 provider refuses as a message -> exit 0
+2026-12-23T08:45:40.685Z cli cloudfield close run-9p3qqtk433 --outcome abandoned --force -> exit 0
+2026-12-23T08:45:48.957Z cli cloudfield message run-9p3qqtk433 provider refuses as a message -> exit 0
+2026-12-23T08:45:54.565Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/closing-desktop/02-B-one-more.png
+2026-12-23T08:45:54.565Z   ok (34426 ms)
+2026-12-23T08:45:54.662Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/closing-desktop

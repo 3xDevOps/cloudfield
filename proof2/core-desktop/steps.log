@@ -1,0 +1,81 @@
+2026-12-23T07:56:34.213Z drive /home/build/clo733/drv2/core.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T07:56:34.217Z step launch R, S, G
+2026-12-23T07:56:53.154Z   ok (18937 ms)
+2026-12-23T07:56:53.154Z step S mails R before the refusals
+2026-12-23T07:56:53.265Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:56:53.408Z cli cloudfield message run-3w8w5cf8aw run: /usr/local/bin/aether-internal send --to run-95mfxt8cbk --body 'First mail, sent before the refusals.' --idempotency-key first-mxzu9wrt -> exit 0
+2026-12-23T07:56:59.048Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:56:59.160Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:57:03.181Z   ok (10027 ms)
+2026-12-23T07:57:03.182Z step one refusal, typed
+2026-12-23T07:57:10.179Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/01-R-one-refusal.png
+2026-12-23T07:57:10.328Z cli cloudfield sessions run-95mfxt8cbk -> exit 0
+2026-12-23T07:57:12.943Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/02-needs-you-one-refusal.png
+2026-12-23T07:57:15.048Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/03-board-one-refusal.png
+2026-12-23T07:57:15.048Z   ok (11866 ms)
+2026-12-23T07:57:15.048Z step two more, typed
+2026-12-23T07:57:27.028Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/04-R-three-refusals.png
+2026-12-23T07:57:27.325Z cli cloudfield sessions run-95mfxt8cbk -> exit 0
+2026-12-23T07:57:27.325Z   ok (12277 ms)
+2026-12-23T07:57:27.325Z step release control
+2026-12-23T07:57:28.836Z   ok (1511 ms)
+2026-12-23T07:57:28.836Z step the earlier sender is told once
+2026-12-23T07:57:34.716Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/05-S-could-not-read.png
+2026-12-23T07:57:34.857Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:57:35.068Z cli cloudfield message run-3w8w5cf8aw run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:57:40.746Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:57:40.898Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:57:41.073Z cli cloudfield message run-3w8w5cf8aw run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:57:46.751Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:57:46.751Z   ok (17915 ms)
+2026-12-23T07:57:46.751Z step mail to R and to healthy G
+2026-12-23T07:57:46.905Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:57:47.090Z cli cloudfield message run-3w8w5cf8aw run: /usr/local/bin/aether-internal send --to run-95mfxt8cbk --body 'Second mail, sent after the third refusal.' --idempotency-key second-mxzu9wrt -> exit 0
+2026-12-23T07:57:52.797Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:57:52.935Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:57:53.083Z cli cloudfield logs run-ztcvy1rpa5 -> exit 0
+2026-12-23T07:57:53.240Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:57:53.453Z cli cloudfield message run-3w8w5cf8aw run: /usr/local/bin/aether-internal send --to run-ztcvy1rpa5 --body 'Mail to a healthy session.' --idempotency-key healthy-mxzu9wrt -> exit 0
+2026-12-23T07:57:59.118Z cli cloudfield logs run-3w8w5cf8aw -> exit 0
+2026-12-23T07:57:59.260Z cli cloudfield logs run-ztcvy1rpa5 -> exit 0
+2026-12-23T07:58:03.428Z cli cloudfield logs run-ztcvy1rpa5 -> exit 0
+2026-12-23T07:58:05.441Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/06-G-woken.png
+2026-12-23T07:58:05.441Z   ok (18690 ms)
+2026-12-23T07:58:05.441Z step R starts no turn for 100 s
+2026-12-23T07:58:05.582Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:05.725Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:09.879Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:14.021Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:18.166Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:22.328Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:26.469Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:30.601Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:34.790Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:38.931Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:43.079Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:47.272Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:51.518Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:55.706Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:58:59.883Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:04.070Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:08.232Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:12.363Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:16.582Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:20.760Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:24.974Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:29.130Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:33.313Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:37.490Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:41.859Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:49.203Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/07-R-after-100s.png
+2026-12-23T07:59:49.214Z   ok (103773 ms)
+2026-12-23T07:59:49.214Z step a normal typed prompt is answered, clears the state, and the mail wakes R
+2026-12-23T07:59:49.934Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:50.333Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T07:59:56.266Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/08-R-after-normal.png
+2026-12-23T07:59:56.472Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T08:00:00.886Z cli cloudfield logs run-95mfxt8cbk -> exit 0
+2026-12-23T08:00:02.096Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop/09-R-woken-by-waiting-mail.png
+2026-12-23T08:00:02.340Z cli cloudfield sessions run-95mfxt8cbk -> exit 0
+2026-12-23T08:00:02.340Z   ok (13126 ms)
+2026-12-23T08:00:30.852Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/core-desktop

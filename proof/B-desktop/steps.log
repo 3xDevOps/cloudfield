@@ -1,0 +1,38 @@
+2026-12-23T05:29:50.253Z drive /home/build/clo733/drv/b.ts on desktop (1280x720, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:29:50.257Z step launch R (mock-codex), sender S, healthy receiver G, and parent P
+2026-12-23T05:30:12.348Z   ok (22091 ms)
+2026-12-23T05:30:12.348Z step B: one refused turn, typed in the composer
+2026-12-23T05:30:18.861Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop/01-R-one-refusal.png
+2026-12-23T05:30:18.861Z   ok (6513 ms)
+2026-12-23T05:30:18.861Z step B: a second one
+2026-12-23T05:30:24.493Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop/02-R-two-refusals.png
+2026-12-23T05:30:24.495Z   ok (5634 ms)
+2026-12-23T05:30:24.495Z step S sends R a mail while alice controls R (mail starts no turn then), before the third refusal
+2026-12-23T05:30:24.631Z cli cloudfield logs run-zygwkh1evf -> exit 0
+2026-12-23T05:30:24.788Z cli cloudfield message run-zygwkh1evf run: /usr/local/bin/aether-internal send --to run-4ndj4jpw39 --body 'First mail, sent before the third refusal.' --idempotency-key first-mxzp17ld -> exit 0
+2026-12-23T05:30:30.423Z cli cloudfield logs run-zygwkh1evf -> exit 0
+2026-12-23T05:30:33.426Z   ok (8931 ms)
+2026-12-23T05:30:33.426Z step B: the third refused turn
+2026-12-23T05:31:08.980Z   FAIL expect(locator).toBeVisible() failed
+
+Locator: getByRole('status', { name: 'The model provider refused this conversation 3 times in a row' })
+Expected: visible
+Timeout: 30000ms
+Error: element(s) not found
+
+Call log:
+  - Expect "toBeVisible" getByRole('status', { name: 'The model provider refused this conversation 3 times in a row' }) with timeout 30000ms
+  - waiting for getByRole('status', { name: 'The model provider refused this conversation 3 times in a row' })
+
+2026-12-23T05:31:08.981Z drive failed: expect(locator).toBeVisible() failed
+
+Locator: getByRole('status', { name: 'The model provider refused this conversation 3 times in a row' })
+Expected: visible
+Timeout: 30000ms
+Error: element(s) not found
+
+Call log:
+  - Expect "toBeVisible" getByRole('status', { name: 'The model provider refused this conversation 3 times in a row' }) with timeout 30000ms
+  - waiting for getByRole('status', { name: 'The model provider refused this conversation 3 times in a row' })
+
+2026-12-23T05:31:09.247Z FAILED; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-desktop

@@ -1,0 +1,307 @@
+{
+  "ids": {
+    "V": "run-kpxdzmpbwy",
+    "N": "run-czm60cv5ds"
+  },
+  "cli_with_sandbox": "run        run-kpxdzmpbwy\nstatus     Needs you\nreason     The model provider refused 3 turns in a row\nsandbox    awake\nworkspace  project (ws-1vr2y8xpj7)\nbranch     cloudfield/check-the-sign-in-form\nstate      needs-attention\nagent      mock-next\nmode       enhanced\nrun-kpxdzmpbwy needs-input: The model provider refused 3 turns in a row\n  since 2026-12-23T08:43:04.153326251Z\n  cloudfield session conversation run-kpxdzmpbwy new    # starts another in its place\n  cloudfield session set run-kpxdzmpbwy --model <model>\n",
+  "normal_1280_closed": {
+    "notice": {
+      "x": 286,
+      "y": 358,
+      "right": 932,
+      "bottom": 556
+    },
+    "strip": {
+      "x": 286,
+      "y": 358,
+      "right": 932,
+      "bottom": 556,
+      "scrollTop": 0,
+      "client": 198,
+      "full": 198,
+      "scrolls": false
+    },
+    "title_offset_in_strip": 0,
+    "provider_lines_shown": 1,
+    "provider_lines_total": 5,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "name": "Show more",
+        "icon": false,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": false,
+        "x": 348,
+        "y": 448,
+        "right": 411,
+        "bottom": 464
+      },
+      {
+        "name": "Copy the provider's message",
+        "icon": true,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": true,
+        "x": 891,
+        "y": 423,
+        "right": 915,
+        "bottom": 447
+      },
+      {
+        "name": "Start a new conversation",
+        "icon": true,
+        "variant": null,
+        "border": "1px rgba(0, 0, 0, 0)",
+        "bg": "rgb(31, 31, 46)",
+        "clipped": false,
+        "x": 633,
+        "y": 519,
+        "right": 827,
+        "bottom": 547
+      },
+      {
+        "name": "Close session…",
+        "icon": false,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": false,
+        "x": 835,
+        "y": 525,
+        "right": 923,
+        "bottom": 541
+      }
+    ]
+  },
+  "normal_1280_open": {
+    "notice": {
+      "x": 286,
+      "y": 278,
+      "right": 932,
+      "bottom": 556
+    },
+    "strip": {
+      "x": 286,
+      "y": 278,
+      "right": 932,
+      "bottom": 556,
+      "scrollTop": 0,
+      "client": 278,
+      "full": 278,
+      "scrolls": false
+    },
+    "title_offset_in_strip": 0,
+    "provider_lines_shown": 5,
+    "provider_lines_total": 5,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "name": "Show less",
+        "icon": false,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": false,
+        "x": 348,
+        "y": 448,
+        "right": 403,
+        "bottom": 464
+      },
+      {
+        "name": "Copy the provider's message",
+        "icon": true,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": true,
+        "x": 891,
+        "y": 343,
+        "right": 915,
+        "bottom": 367
+      },
+      {
+        "name": "Start a new conversation",
+        "icon": true,
+        "variant": null,
+        "border": "1px rgba(0, 0, 0, 0)",
+        "bg": "rgb(31, 31, 46)",
+        "clipped": false,
+        "x": 633,
+        "y": 519,
+        "right": 827,
+        "bottom": 547
+      },
+      {
+        "name": "Close session…",
+        "icon": false,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": false,
+        "x": 835,
+        "y": 525,
+        "right": 923,
+        "bottom": 541
+      }
+    ]
+  },
+  "normal_1280_text": "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow less\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nStart a new conversation\nClose session…",
+  "copied": "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.",
+  "cli_without_sandbox": "run         run-czm60cv5ds\nstatus      Needs you\nreason      The model provider refused 3 turns in a row\nsandbox     none since 2026-12-23T08:43:45.854587954Z; cloudfield resume run-czm60cv5ds starts a new one\nworkspace   project (ws-1vr2y8xpj7)\nbranch      cloudfield/move-the-settings-page\nstate       needs-attention\nagent       mock-next\nmode        enhanced\ncontroller  admin\nrun-czm60cv5ds needs-input: The model provider refused 3 turns in a row\n  since 2026-12-23T08:43:26.570907809Z\n  cloudfield resume run-czm60cv5ds    # starts a new sandbox\n",
+  "nosandbox_1280_closed": {
+    "notice": {
+      "x": 286,
+      "y": 358,
+      "right": 932,
+      "bottom": 556
+    },
+    "strip": {
+      "x": 286,
+      "y": 358,
+      "right": 932,
+      "bottom": 556,
+      "scrollTop": 0,
+      "client": 198,
+      "full": 198,
+      "scrolls": false
+    },
+    "title_offset_in_strip": 0,
+    "provider_lines_shown": 1,
+    "provider_lines_total": 5,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "name": "Show more",
+        "icon": false,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": false,
+        "x": 348,
+        "y": 448,
+        "right": 411,
+        "bottom": 464
+      },
+      {
+        "name": "Copy the provider's message",
+        "icon": true,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": true,
+        "x": 891,
+        "y": 423,
+        "right": 915,
+        "bottom": 447
+      },
+      {
+        "name": "Resume",
+        "icon": true,
+        "variant": null,
+        "border": "1px rgba(0, 0, 0, 0)",
+        "bg": "rgb(31, 31, 46)",
+        "clipped": false,
+        "x": 738,
+        "y": 519,
+        "right": 827,
+        "bottom": 547
+      },
+      {
+        "name": "Close session…",
+        "icon": false,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": false,
+        "x": 835,
+        "y": 525,
+        "right": 923,
+        "bottom": 541
+      }
+    ]
+  },
+  "nosandbox_1280_open": {
+    "notice": {
+      "x": 286,
+      "y": 278,
+      "right": 932,
+      "bottom": 556
+    },
+    "strip": {
+      "x": 286,
+      "y": 278,
+      "right": 932,
+      "bottom": 556,
+      "scrollTop": 0,
+      "client": 278,
+      "full": 278,
+      "scrolls": false
+    },
+    "title_offset_in_strip": 0,
+    "provider_lines_shown": 5,
+    "provider_lines_total": 5,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "name": "Show less",
+        "icon": false,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": false,
+        "x": 348,
+        "y": 448,
+        "right": 403,
+        "bottom": 464
+      },
+      {
+        "name": "Copy the provider's message",
+        "icon": true,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": true,
+        "x": 891,
+        "y": 343,
+        "right": 915,
+        "bottom": 367
+      },
+      {
+        "name": "Resume",
+        "icon": true,
+        "variant": null,
+        "border": "1px rgba(0, 0, 0, 0)",
+        "bg": "rgb(31, 31, 46)",
+        "clipped": false,
+        "x": 738,
+        "y": 519,
+        "right": 827,
+        "bottom": 547
+      },
+      {
+        "name": "Close session…",
+        "icon": false,
+        "variant": null,
+        "border": "0px rgba(205, 214, 244, 0.1)",
+        "bg": "rgba(0, 0, 0, 0)",
+        "clipped": false,
+        "x": 835,
+        "y": 525,
+        "right": 923,
+        "bottom": 541
+      }
+    ]
+  },
+  "nosandbox_1280_text": "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow less\nCloudfield no longer wakes this session for mail or report reminders. Resume the session to start a new conversation or change the model.\nResume\nClose session…",
+  "needs_you_1280": "Needs you\n2 need you\nWaiting\n2\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nCheck the sign-in form\n\n54 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\nEsc\n\nMove the settings page\n\n31 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater",
+  "board_1280": "Home\nP\nproject\n/\nBoard\nList\nMap\nLanes\nOverlaps\nEveryone\n2 need you\n2 need you\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\nNEEDS YOU\n2\nCheck the sign-in form\n\nThe model provider refused 3 turns in a row\n\n1m\nOpen\nMove the settings page\n\nThe model provider refused 3 turns in a row\n\nnow\nOpen\nWORKING\n0\n\nRunning sessions show here\n\nFINISHED\n0\n\nFinished sessions show here\n\n2 need you",
+  "after_resume": [
+    "Show more",
+    "",
+    "Start a new conversation",
+    "Close session…"
+  ]
+}

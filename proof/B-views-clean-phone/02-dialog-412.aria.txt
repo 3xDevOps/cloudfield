@@ -1,0 +1,128 @@
+- main:
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Refused session R mxzp3dj9
+        - button "Copy the message"
+        - time: 7 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:31 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:31 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-codex
+        - time: 05:31 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:31 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-xy9za85721":
+          - img "Message"
+          - button "Sender session S mxzp3dj9"
+          - img "to"
+          - text: This session Sent
+          - time: 6m
+          - paragraph: First mail, sent before the refusals.
+      - article:
+        - text: Woken by new agent messages
+        - time: 6 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:31 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:31 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-codex
+        - time: 05:31 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:31 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 6 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:32 AM
+        - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+        - time: 6 minutes ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:32 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 6 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:32 AM
+        - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+        - time: 6 minutes ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:32 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 6 minutes ago
+      - article:
+        - text: mock-codex
+        - time: 05:32 AM
+        - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+        - time: 6 minutes ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:32 AM
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-8xeyykw7ya":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Sender session S mxzp3dj9"
+          - text: Delivered
+          - time: 6m
+          - paragraph: "Session run-yh5v4sk73v could not read your message: the model provider refused its last 3 turns."
+      - article:
+        - article "Message msg-5mjazw70dg":
+          - img "Message"
+          - button "Sender session S mxzp3dj9"
+          - img "to"
+          - text: This session Sent
+          - time: 5m
+          - paragraph: Second mail, sent after the third refusal.
+    - status
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- region "Notifications alt+T"
+- alertdialog "Start a new conversation?":
+  - heading "Start a new conversation?" [level=2]
+  - paragraph: The agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.
+  - button "Cancel"
+  - button "Start a new conversation"

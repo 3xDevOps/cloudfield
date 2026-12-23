@@ -1,0 +1,42 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - paragraph: Needs you
+  - 'button "Status: 1 needs you. 3 working"': 1 needs you 3 working
+  - button "Search"
+- main:
+  - heading "Needs you" [level=1]
+  - tablist "Needs you view":
+    - tab "Waiting 1" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting 1":
+    - text: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - list "Needs you":
+      - listitem:
+        - group "Reply with exactly the word pong and nothing else; do not use tools.":
+          - paragraph:
+            - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - paragraph:
+            - time: 6 minutes ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 1": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session"
+    - listitem:
+      - button "Assistant"
+    - listitem:
+      - button "More pages": More
+- status
+- status
+- region "Notifications alt+T"
+- alert

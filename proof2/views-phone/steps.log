@@ -1,0 +1,23 @@
+2026-12-23T07:59:12.649Z drive /home/build/clo733/drv2/views.ts on phone (412x839, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T07:59:12.653Z step a session refused 3 times, nobody in control
+2026-12-23T07:59:19.794Z cli cloudfield message run-h18m3rj3tm provider refuses as a message -> exit 0
+2026-12-23T07:59:25.615Z cli cloudfield message run-h18m3rj3tm provider refuses as a message -> exit 0
+2026-12-23T07:59:31.404Z cli cloudfield message run-h18m3rj3tm provider refuses as a message -> exit 0
+2026-12-23T07:59:36.935Z   ok (24282 ms)
+2026-12-23T07:59:36.935Z step views at 412
+2026-12-23T07:59:40.994Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/01-notice-412.png
+2026-12-23T07:59:42.441Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/02-notice-open-412.png
+2026-12-23T07:59:44.560Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/03-needs-you-412.png
+2026-12-23T07:59:47.495Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/04-board-412.png
+2026-12-23T07:59:47.498Z   ok (10563 ms)
+2026-12-23T07:59:47.498Z step views at 360
+2026-12-23T07:59:51.510Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/05-notice-360.png
+2026-12-23T07:59:52.662Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/06-notice-open-360.png
+2026-12-23T07:59:54.676Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/07-needs-you-360.png
+2026-12-23T07:59:56.805Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/08-board-360.png
+2026-12-23T07:59:56.805Z   ok (9307 ms)
+2026-12-23T07:59:56.805Z step close session
+2026-12-23T08:00:00.878Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/09-close-dialog.png
+2026-12-23T08:00:05.923Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone/10-closed.png
+2026-12-23T08:00:05.939Z   ok (9134 ms)
+2026-12-23T08:00:09.110Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-phone

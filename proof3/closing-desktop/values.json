@@ -1,0 +1,101 @@
+{
+  "L": "run-gkyx8yshge",
+  "L_after_2": {
+    "id": "run-gkyx8yshge",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "L_wait": {
+    "code": 0,
+    "stdout": "message room-rh5tmc85ha delivered to session run-gkyx8yshge\n",
+    "stderr": ""
+  },
+  "L_running": {
+    "id": "run-gkyx8yshge",
+    "status": "running",
+    "state": "working",
+    "reason": "agent resumed",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "L_close": {
+    "code": 0,
+    "stdout": "session run-gkyx8yshge abandoned\n",
+    "stderr": ""
+  },
+  "L_resumed": {
+    "id": "run-gkyx8yshge",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn interrupted",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-6chbq0weet"
+  },
+  "L_more_1": {
+    "id": "run-gkyx8yshge",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-6chbq0weet"
+  },
+  "L_more_2": {
+    "id": "run-gkyx8yshge",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-6chbq0weet"
+  },
+  "L_more_3": {
+    "id": "run-gkyx8yshge",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-6chbq0weet"
+  },
+  "L_logs": "user: Trim the build log mxzvzkme\nassistant: pong\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\nuser: wait\nnotice error: Turn interrupted: acphost: session/prompt: {\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"error\":\"peer disconnected before response\"}}\nnotice info: New sandbox: This session now runs in a new sandbox. /workspace is a new checkout of cloudfield/trim-the-build-log-mxzvzkme at 1e76598d592d. The conversation was restored. Gone with the earlier sandbox: running processes, /tmp, installed packages and, in a new checkout, files git ignores.\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n",
+  "B": "run-9p3qqtk433",
+  "B_after_2": {
+    "id": "run-9p3qqtk433",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "B_close": {
+    "code": 0,
+    "stdout": "session run-9p3qqtk433 abandoned\n",
+    "stderr": ""
+  },
+  "B_resumed": {
+    "id": "run-9p3qqtk433",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-6chbq0weet"
+  },
+  "B_more_1": {
+    "id": "run-9p3qqtk433",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-6chbq0weet"
+  }
+}

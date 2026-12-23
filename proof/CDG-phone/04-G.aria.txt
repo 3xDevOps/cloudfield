@@ -1,0 +1,93 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Healthy session G mxzp3dj9" [level=1]
+  - paragraph:
+    - status: Turn ended
+    - text: / mock / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Healthy session G mxzp3dj9
+        - button "Copy the message"
+        - time: 18 minutes ago
+      - article:
+        - text: mock
+        - time: 05:31 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:31 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock
+        - time: 05:31 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:31 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-ggpbybm4kg":
+          - img "Message"
+          - button "Sender session S mxzp3dj9"
+          - img "to"
+          - text: This session Sent
+          - time: 17m
+          - paragraph: Mail to a healthy session.
+      - article:
+        - text: Woken by new agent messages
+        - time: 17 minutes ago
+      - article:
+        - text: mock
+        - time: 05:32 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:32 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock
+        - time: 05:32 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:32 AM
+        - button "Copy"
+        - button "Open in Trace"
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto"'
+    - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1
+    - button "Context window, 3% used, 27.1K of 1M tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/healthy-session-g-mxzp3dj9"':
+      - code: cloudfield/healthy-session-g-mxzp3dj9
+    - button "Copy branch name"
+    - button "Memory 46 MB of 8.0 GB, CPU 0.01 of 8 cores, Disk 0.0 GB of 32.0 GB"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: Finished"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

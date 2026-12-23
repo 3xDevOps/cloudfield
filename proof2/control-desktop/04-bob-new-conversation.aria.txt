@@ -1,0 +1,291 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you"
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project"': project
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Working 13" [level=2]:
+      - button "Working 13" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · now · admin's session · you control · admin watching":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:07 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender for resets mxzuf1bb · now · admin's session":
+          - text: Mail sender for resets mxzuf1bb 12/23/2026, 8:01:05 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Waiting for admin · Reply with exactly the word pong and nothing else; do not use tools. · now · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:59 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Waiting for admin · Reply with exactly the word pong and nothing else; do not use tools. · 8 seconds ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:50 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender mxzudda7 · 8 seconds ago · admin's session":
+          - text: Mail sender mxzudda7 12/23/2026, 8:00:50 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Collapse 1 subsession" [expanded]
+        - button "Turn ended · Plan the import work mxzuddud · 1 subsession / 1 working · 31 seconds ago · admin's session · admin controls":
+          - text: Plan the import work mxzuddud 12/23/2026, 8:00:27 AM 1
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+        - list "Sessions in Plan the import work mxzuddud":
+          - listitem:
+            - button "Waiting for admin · write the importer · 31 seconds ago · admin's session":
+              - text: write the importer 12/23/2026, 8:00:27 AM
+              - time: now
+              - img "admin": A
+            - button "Open to the side"
+      - listitem:
+        - button "Collapse 1 subsession" [expanded]
+        - button "Turn ended · Prepare the release mxzu9xg8 · 1 subsession / 1 working · 44 seconds ago · admin's session · admin controls":
+          - text: Prepare the release mxzu9xg8 12/23/2026, 8:00:14 AM 1
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzu9xg8":
+          - listitem:
+            - button "Waiting for admin · review the totals change · 38 seconds ago · admin's session":
+              - text: review the totals change 12/23/2026, 8:00:20 AM
+              - time: now
+              - img "admin": A
+            - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 50 seconds ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:08 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 54 seconds ago · admin's session · admin controls":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:04 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 1 minute ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:59:51 AM
+          - time: 1m
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzu9wrt · 3 minutes ago · admin's session":
+          - text: Collect review notes mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 3m
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzu9wrt · 3 minutes ago · admin's session":
+          - text: Update the changelog mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 3m
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Waiting for admin · Reply with exactly the word pong and nothing else; do not use tools. · 4 minutes ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:56:54 AM
+          - time: 4m
+          - img "admin": A
+        - button "Open to the side"
+    - heading "Finished 1" [level=2]:
+      - button "Finished 1" [expanded]
+    - list:
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 55 seconds ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:03 AM
+          - time: now
+          - img "admin": A
+        - button "Resume"
+        - button "Open to the side"
+  - button "bob, server bob, Live":
+    - img "bob": B
+    - text: bob bob
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Turn ended: Reply with exactly the word pong and nothing else; do not use tools." [selected]'
+      - button "Close Reply with exactly the word pong and nothing else; do not use tools."
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 13 working"': 13 working
+    - 'tabpanel "Turn ended: Reply with exactly the word pong and nothing else; do not use tools."':
+      - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+      - status: Turn ended
+      - 'button "Session tree: Turn ended"': Turn ended
+      - group "Multiplayer controls":
+        - group "Session controller":
+          - img "bob": B
+          - text: You control
+        - button "Release"
+      - text: mock-codex · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: admin Sent
+            - time: 28 seconds ago
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: admin Sent
+            - time: 22 seconds ago
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: admin Sent
+            - time: 16 seconds ago
+          - article:
+            - text: New agent conversation
+            - time: now
+          - article:
+            - text: Mode set to agent
+            - time: now
+          - article:
+            - text: Started a new agent conversation
+            - time: now
+            - text: 3 earlier messages are not carried into this conversation because the model provider refused them.
+        - status
+        - status
+        - paragraph: People watching can see your draft
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto review"': Auto review
+        - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol Medium
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/review-the-sign-up-copy-mxzuf0hi"':
+          - code: cloudfield/review-the-sign-up-copy-mxzuf0hi
+        - button "Copy branch name"
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Turn ended
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-codex / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: In control
+          - definition:
+            - img "bob": B
+            - text: bob
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 36 seconds ago
+          - term: Changed
+          - definition:
+            - time: now
+          - term: Last reason
+          - definition: Turn ended without a report
+          - term: Task
+          - definition:
+            - paragraph: Review the sign-up copy mxzuf0hi
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/review-the-sign-up-copy-mxzuf0hi": cloudfield/review-the-sign-up-copy-mxzuf0hi
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: eca5b937
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

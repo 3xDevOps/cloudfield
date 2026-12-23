@@ -1,0 +1,27 @@
+2026-12-23T19:55:29.947Z drive /home/build/clo733/drv3/pr.ts on desktop (1280x720, dark), run /tmp/cfv-9WEQY2, members alice and bob
+2026-12-23T19:55:29.951Z step sessions
+2026-12-23T19:55:46.541Z cli cloudfield message run-bkqxwnzttc provider refuses as a message -> exit 0
+2026-12-23T19:55:52.061Z   ok (22110 ms)
+2026-12-23T19:55:52.061Z step one refusal
+2026-12-23T19:55:59.213Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/01-one-refusal.png
+2026-12-23T19:56:05.803Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/02-needs-you-one-refusal.png
+2026-12-23T19:56:05.803Z   ok (13742 ms)
+2026-12-23T19:56:05.804Z step three refusals
+2026-12-23T19:56:05.952Z cli cloudfield message run-bkqxwnzttc provider refuses as a message -> exit 0
+2026-12-23T19:56:11.614Z cli cloudfield message run-bkqxwnzttc provider refuses as a message -> exit 0
+2026-12-23T19:56:23.719Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/03-needs-you.png
+2026-12-23T19:56:26.303Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/04-board.png
+2026-12-23T19:56:33.296Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/05-notice.png
+2026-12-23T19:56:33.296Z   ok (27492 ms)
+2026-12-23T19:56:33.296Z step new conversation
+2026-12-23T19:56:44.308Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/06-new-conversation.png
+2026-12-23T19:56:44.311Z   ok (11015 ms)
+2026-12-23T19:56:44.311Z step no sandbox
+2026-12-23T19:56:50.158Z cli cloudfield message run-nh4dpcw222 provider refuses as a message -> exit 0
+2026-12-23T19:56:55.823Z cli cloudfield message run-nh4dpcw222 provider refuses as a message -> exit 0
+2026-12-23T19:57:01.486Z cli cloudfield message run-nh4dpcw222 provider refuses as a message -> exit 0
+2026-12-23T19:57:19.773Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/07-no-sandbox.png
+2026-12-23T19:57:26.346Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/08-needs-you-no-sandbox.png
+2026-12-23T19:57:28.921Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop/09-board-no-sandbox.png
+2026-12-23T19:57:28.926Z   ok (44615 ms)
+2026-12-23T19:57:40.035Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-9WEQY2/pr5-desktop

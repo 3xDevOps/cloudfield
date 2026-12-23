@@ -1,0 +1,24 @@
+2026-12-23T08:42:46.471Z drive /home/build/clo733/drv3/notice.ts on desktop (1280x720, dark), run /tmp/cfv-9YHcDp
+2026-12-23T08:42:46.473Z step two sessions refused 3 times
+2026-12-23T08:42:52.859Z cli cloudfield message run-kpxdzmpbwy provider refuses as a message -> exit 0
+2026-12-23T08:42:58.497Z cli cloudfield message run-kpxdzmpbwy provider refuses as a message -> exit 0
+2026-12-23T08:43:04.146Z cli cloudfield message run-kpxdzmpbwy provider refuses as a message -> exit 0
+2026-12-23T08:43:15.303Z cli cloudfield message run-czm60cv5ds provider refuses as a message -> exit 0
+2026-12-23T08:43:20.932Z cli cloudfield message run-czm60cv5ds provider refuses as a message -> exit 0
+2026-12-23T08:43:26.579Z cli cloudfield message run-czm60cv5ds provider refuses as a message -> exit 0
+2026-12-23T08:43:32.206Z cli cloudfield sessions run-kpxdzmpbwy -> exit 0
+2026-12-23T08:43:32.206Z   ok (45733 ms)
+2026-12-23T08:43:32.206Z step normal state
+2026-12-23T08:43:40.109Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-desktop/01-normal-1280-closed.png
+2026-12-23T08:43:40.921Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-desktop/02-normal-1280-open.png
+2026-12-23T08:43:41.264Z   ok (9058 ms)
+2026-12-23T08:43:41.264Z step no sandbox
+2026-12-23T08:43:48.050Z cli cloudfield sessions run-czm60cv5ds -> exit 0
+2026-12-23T08:43:55.806Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-desktop/03-nosandbox-1280-closed.png
+2026-12-23T08:43:56.637Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-desktop/04-nosandbox-1280-open.png
+2026-12-23T08:44:03.924Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-desktop/05-needs-you-1280.png
+2026-12-23T08:44:06.512Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-desktop/06-board-1280.png
+2026-12-23T08:44:06.512Z   ok (25248 ms)
+2026-12-23T08:44:06.512Z step resume brings Start a new conversation back
+2026-12-23T08:44:13.963Z   ok (7451 ms)
+2026-12-23T08:44:14.074Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/notice-desktop

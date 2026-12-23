@@ -1,0 +1,359 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 4 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 4 sessions need you"':
+    - text: project
+    - img "4 sessions need you": "4"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 4" [level=2]:
+      - button "Needs you 4" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 7 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:56:54 AM
+          - time: 7m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Prepare the release mxzu9xg8 · 1 subsession / 1 needs you · 1 minute ago · your session":
+          - text: Prepare the release mxzu9xg8 12/23/2026, 8:02:51 AM 1
+          - time: 1m
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzu9xg8":
+          - listitem:
+            - button "Needs you · review the totals change · The model provider refused 4 turns in a row · 4 minutes ago · your session":
+              - text: review the totals change 12/23/2026, 8:00:20 AM
+              - time: 4m
+            - button "Open"
+            - button "Open to the side"
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:03:05 AM
+          - time: 1m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 34 seconds ago · your session · you control":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:03:31 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 13" [level=2]:
+      - button "Working 13" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:02:33 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender for resets mxzuf1bb · 2 minutes ago · your session":
+          - text: Mail sender for resets mxzuf1bb 12/23/2026, 8:02:23 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Plan the import work mxzuddud · 1 subsession / 1 done · 2 minutes ago · your session":
+          - text: Plan the import work mxzuddud 12/23/2026, 8:02:21 AM 1
+          - time: 2m
+        - button "Open to the side"
+        - list "Sessions in Plan the import work mxzuddud":
+          - listitem:
+            - button "1 finished"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:02:12 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:49 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 3 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:19 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 3 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:07 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender mxzudda7 · 3 minutes ago · your session":
+          - text: Mail sender mxzudda7 12/23/2026, 8:00:50 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 4 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:08 AM
+          - time: 4m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 4 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:04 AM
+          - time: 4m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 4 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:59:51 AM
+          - time: 4m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzu9wrt · 6 minutes ago · your session":
+          - text: Collect review notes mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 6m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzu9wrt · 6 minutes ago · your session":
+          - text: Update the changelog mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 6m
+        - button "Open to the side"
+    - heading "Finished 3" [level=2]:
+      - button "Finished 3" [expanded]
+    - list:
+      - listitem:
+        - button "Closing · Reply with exactly the word pong and nothing else; do not use tools. · Saving work · 10 seconds ago · your session · you control":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:03:58 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 42 seconds ago · your session · you control":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:03:23 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 4 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:03 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Closing: Reply with exactly the word pong and nothing else; do not use tools." [selected]'
+      - button "Close Reply with exactly the word pong and nothing else; do not use tools."
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 4 need you. 13 working"': 4 need you
+    - 'tabpanel "Closing: Reply with exactly the word pong and nothing else; do not use tools."':
+      - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+      - status: Closing
+      - 'button "Session tree: Closing"': Closing
+      - text: Saving work mock-codex · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Close from the notice 1500 mxzuj12h
+            - button "Copy the message"
+            - time: 24 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:03 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:03 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-codex
+            - time: 08:03 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:03 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 21 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:03 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 19 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:03 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 15 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:03 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 13 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:03 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 10 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:03 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 7 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:03 AM
+            - button "Open in Trace"
+        - status
+        - status
+        - paragraph:
+          - status "Closing"
+          - text: Closing… Saving work to
+          - code: cloudfield/close-from-the-notice-1500-mxzuj12h
+          - text: . Resume comes back when Cloudfield is done.
+        - status: The session is closing and takes no messages.
+        - 'button "Branch details: cloudfield/close-from-the-notice-1500-mxzuj12h"':
+          - code: cloudfield/close-from-the-notice-1500-mxzuj12h
+        - button "Copy branch name"
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Needs you":
+          - heading "Needs you" [level=2]
+          - group "Saving work":
+            - paragraph: Saving work
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Closing Saving work
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-codex / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Closing
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 29 seconds ago
+          - term: Changed
+          - definition:
+            - time: 10 seconds ago
+          - term: Last reason
+          - definition: The model provider refused 3 turns in a row
+          - term: Task
+          - definition:
+            - paragraph: Close from the notice 1500 mxzuj12h
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/close-from-the-notice-1500-mxzuj12h": cloudfield/close-from-the-notice-1500-mxzuj12h
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: eca5b937
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

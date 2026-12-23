@@ -1,0 +1,61 @@
+2026-12-23T08:12:35.011Z drive /home/build/clo733/drv2/resume2.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:12:35.013Z step A, a subsession of P, refused 3 times with P's mail unread
+2026-12-23T08:12:41.169Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:12:41.453Z cli cloudfield message run-yaj82k5b84 run: /usr/local/bin/aether-internal subsession start --harness mock-codex --mode enhanced --purpose 'write the exporter' --task 'Write the exporter mxzuui4l' --idempotency-key c-mxzuui4l -> exit 0
+2026-12-23T08:12:47.152Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:13:05.394Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:13:05.595Z cli cloudfield message run-yaj82k5b84 run: /usr/local/bin/aether-internal send --to run-72v6z2hnzn --body 'Mail before the refusals.' --idempotency-key before-mxzuui4l -> exit 0
+2026-12-23T08:13:11.293Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:13:19.544Z cli cloudfield message run-72v6z2hnzn provider refuses as a message -> exit 0
+2026-12-23T08:13:25.249Z cli cloudfield message run-72v6z2hnzn provider refuses as a message -> exit 0
+2026-12-23T08:13:30.985Z cli cloudfield message run-72v6z2hnzn provider refuses as a message -> exit 0
+2026-12-23T08:14:55.760Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:14:55.955Z cli cloudfield message run-yaj82k5b84 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:15:01.645Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:01.814Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:02.011Z cli cloudfield message run-yaj82k5b84 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:15:07.733Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:07.733Z   ok (152720 ms)
+2026-12-23T08:15:07.733Z step close from the CLI, resume in the dashboard, leave the page
+2026-12-23T08:15:10.379Z cli cloudfield close run-72v6z2hnzn --outcome abandoned -> exit 0
+2026-12-23T08:15:19.571Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:19.768Z cli cloudfield message run-yaj82k5b84 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:15:25.444Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:25.597Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:25.787Z cli cloudfield message run-yaj82k5b84 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:15:31.495Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:34.568Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resume2-desktop/01-A-resumed.png
+2026-12-23T08:15:34.611Z   ok (26878 ms)
+2026-12-23T08:15:34.611Z step new mail wakes nothing for 95 s
+2026-12-23T08:15:34.786Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:35.055Z cli cloudfield message run-yaj82k5b84 run: /usr/local/bin/aether-internal send --to run-72v6z2hnzn --body 'Mail after the resume.' --idempotency-key after-mxzuui4l -> exit 0
+2026-12-23T08:15:40.766Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:15:40.961Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:15:41.148Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:15:45.331Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:15:49.510Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:15:53.701Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:15:57.905Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:02.094Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:06.273Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:10.447Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:14.643Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:18.823Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:23.014Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:27.198Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:31.374Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:35.567Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:39.777Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:43.961Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:48.157Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:52.352Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:16:56.552Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:17:00.763Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:17:04.960Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:17:09.149Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:17:13.351Z cli cloudfield logs run-72v6z2hnzn -> exit 0
+2026-12-23T08:17:17.673Z cli cloudfield logs run-yaj82k5b84 -> exit 0
+2026-12-23T08:17:17.930Z cli cloudfield message run-yaj82k5b84 run: /usr/local/bin/aether-internal inbox -> exit 1
+2026-12-23T08:17:17.930Z   FAIL {"code":1,"stdout":"cloudfield: message room-w16tjbtbzd to session run-yaj82k5b84 was not sent: ptyhost: no terminal for session: inject requires a running or needs-attention session\n","stderr":""}
+2026-12-23T08:17:17.931Z drive failed: {"code":1,"stdout":"cloudfield: message room-w16tjbtbzd to session run-yaj82k5b84 was not sent: ptyhost: no terminal for session: inject requires a running or needs-attention session\n","stderr":""}
+2026-12-23T08:17:50.211Z FAILED; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/resume2-desktop

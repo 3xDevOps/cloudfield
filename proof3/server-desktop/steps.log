@@ -1,0 +1,13 @@
+2026-12-23T08:44:30.595Z drive /home/build/clo733/drv3/server.ts on desktop (1280x720, dark), run /tmp/cfv-9YHcDp
+2026-12-23T08:44:30.597Z step parent: late follow-up turns of a child after its third refusal
+2026-12-23T08:44:36.409Z cli cloudfield logs run-49qpx1f048 -> exit 0
+2026-12-23T08:44:36.545Z cli cloudfield message run-49qpx1f048 run: /usr/local/bin/aether-internal subsession start --harness claude --mode enhanced --purpose 'review the totals change' --task 'Review the totals change mxzvzk79' --idempotency-key d-mxzvzk79 -> exit 0
+2026-12-23T08:44:42.159Z cli cloudfield logs run-49qpx1f048 -> exit 0
+2026-12-23T08:45:41.164Z   FAIL expect(received).toBeTruthy()
+
+Received: undefined
+
+Call Log:
+- Timeout 60000ms exceeded while waiting on the predicate
+2026-12-23T08:45:41.355Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/server-desktop/01-failed-parent-late-follow-up-turns-of-a-child-a.png
+2026-12-23T08:45:50.025Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/server-desktop

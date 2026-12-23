@@ -1,0 +1,29 @@
+2026-12-23T17:17:42.091Z drive /home/build/clo733/drv3/pr.ts on phone (412x839, dark), run /tmp/cfv-k2Oy6a, members alice and bob
+2026-12-23T17:17:42.095Z step sessions
+2026-12-23T17:17:47.816Z cli cloudfield message run-3gnqa3w3jx provider refuses as a message -> exit 0
+2026-12-23T17:17:53.339Z   ok (11244 ms)
+2026-12-23T17:17:53.339Z step one refusal
+2026-12-23T17:18:00.407Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/01-one-refusal.png
+2026-12-23T17:18:07.040Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/02-needs-you-one-refusal.png
+2026-12-23T17:18:07.040Z   ok (13701 ms)
+2026-12-23T17:18:07.040Z step three refusals
+2026-12-23T17:18:07.224Z cli cloudfield message run-3gnqa3w3jx provider refuses as a message -> exit 0
+2026-12-23T17:18:12.886Z cli cloudfield message run-3gnqa3w3jx provider refuses as a message -> exit 0
+2026-12-23T17:18:25.021Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/03-needs-you.png
+2026-12-23T17:18:27.647Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/04-board.png
+2026-12-23T17:18:34.655Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/05-notice.png
+2026-12-23T17:18:35.470Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/06-notice-360.png
+2026-12-23T17:18:36.181Z   ok (29141 ms)
+2026-12-23T17:18:36.181Z step new conversation
+2026-12-23T17:18:47.248Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/07-new-conversation.png
+2026-12-23T17:18:47.251Z   ok (11070 ms)
+2026-12-23T17:18:47.251Z step no sandbox
+2026-12-23T17:18:53.172Z cli cloudfield message run-m76280nhv4 provider refuses as a message -> exit 0
+2026-12-23T17:18:58.826Z cli cloudfield message run-m76280nhv4 provider refuses as a message -> exit 0
+2026-12-23T17:19:04.503Z cli cloudfield message run-m76280nhv4 provider refuses as a message -> exit 0
+2026-12-23T17:19:22.585Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/08-no-sandbox.png
+2026-12-23T17:19:24.202Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/09-no-sandbox-360.png
+2026-12-23T17:19:30.808Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/10-needs-you-no-sandbox.png
+2026-12-23T17:19:33.419Z shot /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone/11-board-no-sandbox.png
+2026-12-23T17:19:33.421Z   ok (46170 ms)
+2026-12-23T17:19:37.465Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-k2Oy6a/pr4-phone

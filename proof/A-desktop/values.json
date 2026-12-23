@@ -1,0 +1,57 @@
+{
+  "R": "run-mrd27q561z",
+  "C": "run-sah7zxbx0z",
+  "R_after_1": {
+    "id": "run-mrd27q561z",
+    "workspace_id": "ws-n7ghw4p7tg",
+    "member_id": "mem-3e4v6s4nh4",
+    "account_member_id": "mem-3e4v6s4nh4",
+    "task": "Refused session R mxzoy8ev",
+    "title": "Reply with exactly the word pong and nothing else; do not use tools.",
+    "harness": "mock-codex",
+    "mode": "acp",
+    "permission": "default",
+    "launched_by": "mem-3e4v6s4nh4",
+    "acp": true,
+    "status": "needs-attention",
+    "reason": "turn ended: refusal",
+    "state": "needs-you",
+    "status_seq": 6,
+    "cause": "human",
+    "liveness": {
+      "phase": "between-turns",
+      "last_progress_at": "2026-12-23T05:27:44.137404719Z",
+      "connected_at": "2026-12-23T05:27:32.992138773Z",
+      "transport": "open"
+    },
+    "paused": false,
+    "sandbox": {
+      "state": "awake",
+      "instance": "5fcafbe3fdabdb317922fc33f823ec1b"
+    },
+    "controller_member_id": "mem-3e4v6s4nh4",
+    "last_controller_member_id": "mem-3e4v6s4nh4",
+    "pending_inputs": [],
+    "branch": "cloudfield/refused-session-r-mxzoy8ev",
+    "created_at": "2026-12-23T05:27:31Z",
+    "started_at": "2026-12-23T05:27:33Z",
+    "finished_at": null,
+    "status_changed_at": "2026-12-23T05:27:44Z",
+    "unanswered_questions": 0,
+    "unacked_messages": 0,
+    "base_commit": "a196d62e129f191551d50bc4be0dca65e792217b",
+    "base_branch": "main",
+    "base_source": "local",
+    "base_checked_at": "2026-12-23T05:27:31Z"
+  },
+  "R_logs": "user: Refused session R mxzoy8ev\nassistant: pong\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\n",
+  "R_sessions": "run         run-mrd27q561z\nstatus      Needs you\nreason      turn ended: refusal\nsandbox     awake\nworkspace   project (ws-n7ghw4p7tg)\nbranch      cloudfield/refused-session-r-mxzoy8ev\nstate       needs-attention\nagent       mock-codex\nmode        enhanced\ncontroller  admin\nrun-mrd27q561z needs-input: Stopped: the agent refused · reply to continue\n  since 2026-12-23T05:27:44.163200529Z\n  cloudfield message run-mrd27q561z \"<reply>\"\n",
+  "C_after_1": {
+    "id": "run-sah7zxbx0z",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report"
+  },
+  "C_logs": "user: Control session C mxzoy8ev\nassistant: pong\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\nuser: provider refuses as a message\nassistant: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\n",
+  "C_sessions": "run         run-sah7zxbx0z\nstatus      Waiting\nreason      turn ended without a report\nsandbox     awake\nworkspace   project (ws-n7ghw4p7tg)\nbranch      cloudfield/control-session-c-mxzoy8ev\nstate       needs-attention\nagent       mock\nmode        enhanced\ncontroller  admin\n"
+}

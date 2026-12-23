@@ -1,0 +1,94 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 2 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 2 sessions need you"':
+    - text: project
+    - img "2 sessions need you": "2"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 2" [level=2]:
+      - button "Needs you 2" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Check the sign-in form · The model provider refused 3 turns in a row · 54 seconds ago · your session":
+          - text: Check the sign-in form 12/23/2026, 8:43:04 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Move the settings page · The model provider refused 3 turns in a row · 32 seconds ago · your session":
+          - text: Move the settings page 12/23/2026, 8:43:26 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - heading "Needs you" [level=1]
+  - 'button "Status: 2 need you"': 2 need you
+  - tablist "Needs you view":
+    - tab "Waiting 2" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting 2":
+    - text: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - list "Needs you":
+      - listitem:
+        - group "Check the sign-in form":
+          - paragraph:
+            - button "Check the sign-in form"
+          - paragraph:
+            - time: 54 seconds ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+      - listitem:
+        - group "Move the settings page":
+          - paragraph:
+            - button "Move the settings page"
+          - paragraph:
+            - time: 31 seconds ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+- status
+- status
+- region "Notifications alt+T"
+- alert

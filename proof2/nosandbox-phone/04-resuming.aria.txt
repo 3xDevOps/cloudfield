@@ -1,0 +1,124 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Needs you
+    - text: / mock-codex / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Move the settings page mxzuo7pw
+        - button "Copy the message"
+        - time: 25 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 08:07 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 08:07 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 29 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 20 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:07 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 23 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 15 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:07 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 17 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 9 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:07 AM
+        - button "Open in Trace"
+    - status
+    - status
+    - paragraph:
+      - status "Starting the sandbox"
+      - text: Starting sandbox…
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/move-the-settings-page-mxzuo7pw"':
+      - code: cloudfield/move-the-settings-page-mxzuo7pw
+    - button "Copy branch name"
+    - paragraph: The agent is starting. A message you send now is delivered when it is ready.
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T":
+  - list:
+    - listitem:
+      - button "Dismiss"
+      - text: Resumed
+- alert

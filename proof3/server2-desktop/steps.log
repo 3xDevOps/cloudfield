@@ -1,0 +1,27 @@
+2026-12-23T08:46:58.826Z drive /home/build/clo733/drv3/server.ts on desktop (1280x720, dark), run /tmp/cfv-9YHcDp
+2026-12-23T08:46:58.827Z step parent: late follow-up turns of a child after its third refusal
+2026-12-23T08:47:05.411Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:47:05.614Z cli cloudfield message run-jadz04rdyy run: /usr/local/bin/aether-internal subsession start --harness mock --mode enhanced --purpose 'review the totals change' --task 'Review the totals change mxzw2qkr' --idempotency-key d-mxzw2qkr -> exit 0
+2026-12-23T08:47:11.349Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:47:31.528Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:47:31.671Z cli cloudfield message run-jadz04rdyy run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:47:37.309Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:47:37.428Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:47:37.547Z cli cloudfield message run-jadz04rdyy run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:47:43.211Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:47:43.337Z cli cloudfield message run-7sevtrct4b work in background twice -> exit 0
+2026-12-23T08:47:43.489Z cli cloudfield message run-7sevtrct4b provider refuses the turn -> exit 0
+2026-12-23T08:47:43.628Z cli cloudfield message run-7sevtrct4b provider refuses the turn -> exit 0
+2026-12-23T08:47:43.768Z cli cloudfield message run-7sevtrct4b provider refuses the turn -> exit 0
+2026-12-23T08:47:55.967Z cli cloudfield logs run-7sevtrct4b -> exit 0
+2026-12-23T08:48:48.967Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:48:49.107Z cli cloudfield message run-jadz04rdyy run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:48:54.740Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:48:54.850Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:48:54.981Z cli cloudfield message run-jadz04rdyy run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:49:00.718Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:49:00.900Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:49:01.090Z cli cloudfield message run-jadz04rdyy run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:49:06.753Z cli cloudfield logs run-jadz04rdyy -> exit 0
+2026-12-23T08:49:06.865Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/server2-desktop/01-P-late-follow-up.png
+2026-12-23T08:49:09.060Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/server2-desktop/02-D-late-follow-up.png

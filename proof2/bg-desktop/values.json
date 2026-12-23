@@ -1,0 +1,62 @@
+{
+  "B": "run-z71cmett2k",
+  "B_after_hold": {
+    "id": "run-z71cmett2k",
+    "status": "running",
+    "state": "waiting-agents",
+    "reason": "working in background: 1 task",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y",
+    "mode": "acp"
+  },
+  "B_details_background": [
+    "Working in background: 1 task",
+    "hold in background",
+    "Working in background: 1 task",
+    "Working in background: 1 task",
+    "Working in background: 1 task"
+  ],
+  "B_after_1": {
+    "id": "run-z71cmett2k",
+    "status": "running",
+    "state": "waiting-agents",
+    "reason": "working in background: 1 task",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y",
+    "mode": "acp"
+  },
+  "B_after_2": {
+    "id": "run-z71cmett2k",
+    "status": "running",
+    "state": "waiting-agents",
+    "reason": "working in background: 1 task",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y",
+    "mode": "acp"
+  },
+  "B_after_3": {
+    "id": "run-z71cmett2k",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y",
+    "mode": "acp"
+  },
+  "B_notice": "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThe model provider refused this request.\n\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nStart a new conversation\nClose session…",
+  "B_sessions": "run                 run-z71cmett2k\nstatus              Needs you\nreason              The model provider refused 3 turns in a row\nsandbox             awake\nworkspace           project (ws-7m2hfs0tk1)\nbranch              cloudfield/build-the-preview-mxzur5un\nstate               needs-attention\nagent               claude\nmode                enhanced\ncontroller          admin\npermission prompts  always allow by default since 2026-12-23T08:09:59Z, following the launcher's setting even on shared accounts. Use cloudfield session set run-z71cmett2k --permission-prompts ask to review future tool requests\nrun-z71cmett2k needs-input: The model provider refused 3 turns in a row\n  since 2026-12-23T08:10:25.089601277Z\n  cloudfield session conversation run-z71cmett2k new    # starts another in its place\n  cloudfield session set run-z71cmett2k --model <model>\n",
+  "B_after_40s": {
+    "id": "run-z71cmett2k",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y",
+    "mode": "acp"
+  }
+}

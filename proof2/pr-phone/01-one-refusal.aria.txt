@@ -1,0 +1,84 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Check the sign-in form on small screens" [level=1]
+  - paragraph:
+    - status: Needs you
+    - text: / mock-next / Enhanced
+  - button "Reply"
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Check the sign-in form on small screens
+        - button "Copy the message"
+        - time: 11 seconds ago
+      - article:
+        - text: mock-next
+        - time: 08:27 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 08:27 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-next
+        - time: 08:27 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 08:27 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 6 seconds ago
+      - article:
+        - text: mock-next
+        - time: 08:27 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 6 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:27 AM
+        - button "Open in Trace"
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto review"'
+    - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol
+    - button "Context window, 9% used, 22.1K of 258.4K tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/check-the-sign-in-form-on-small-screens"':
+      - code: cloudfield/check-the-sign-in-form-on-small-screens
+    - button "Copy branch name"
+    - button "Memory 49 MB of 8.0 GB, CPU 0.01 of 8 cores"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

@@ -1,0 +1,43 @@
+2026-12-23T08:23:15.066Z drive /home/build/clo733/drv2/tidy.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:23:15.067Z step close every open session
+2026-12-23T08:23:17.434Z cli cloudfield close run-95mfxt8cbk --outcome abandoned --force -> exit 0
+2026-12-23T08:23:19.908Z cli cloudfield close run-q0vd2r0ht8 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:22.250Z cli cloudfield close run-cq0fapb06k --outcome abandoned --force -> exit 0
+2026-12-23T08:23:24.425Z cli cloudfield close run-3w8w5cf8aw --outcome abandoned --force -> exit 0
+2026-12-23T08:23:24.615Z cli cloudfield close run-1xqk9d74v9 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:26.859Z cli cloudfield close run-ztcvy1rpa5 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:29.099Z cli cloudfield close run-ksw667ye1d --outcome abandoned --force -> exit 0
+2026-12-23T08:23:31.355Z cli cloudfield close run-509xrnbhwe --outcome abandoned --force -> exit 0
+2026-12-23T08:23:33.546Z cli cloudfield close run-n8epws1fj3 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:35.765Z cli cloudfield close run-bd32jn5mzj --outcome abandoned --force -> exit 0
+2026-12-23T08:23:37.953Z cli cloudfield close run-q5458x5620 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:40.069Z cli cloudfield close run-vct1w6m3r1 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:42.221Z cli cloudfield close run-9dkxf9mavz --outcome abandoned --force -> exit 0
+2026-12-23T08:23:44.428Z cli cloudfield close run-7cb3hqtfm1 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:46.616Z cli cloudfield close run-mnadd3tj3p --outcome abandoned --force -> exit 0
+2026-12-23T08:23:48.780Z cli cloudfield close run-4evjmhqqq2 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:50.864Z cli cloudfield close run-d6nfscttyk --outcome abandoned --force -> exit 0
+2026-12-23T08:23:52.135Z cli cloudfield close run-jqj5tke6zx --outcome abandoned --force -> exit 0
+2026-12-23T08:23:54.257Z cli cloudfield close run-gp3ywf8qe9 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:56.529Z cli cloudfield close run-t213nq4ds7 --outcome abandoned --force -> exit 0
+2026-12-23T08:23:58.886Z cli cloudfield close run-tb1e2mtd6w --outcome abandoned --force -> exit 0
+2026-12-23T08:23:59.106Z cli cloudfield close run-ftgv4z7313 --outcome abandoned --force -> exit 0
+2026-12-23T08:24:01.344Z cli cloudfield close run-55hz10mtrc --outcome abandoned --force -> exit 0
+2026-12-23T08:24:02.747Z cli cloudfield close run-c6myxmxeyv --outcome abandoned --force -> exit 0
+2026-12-23T08:24:04.974Z cli cloudfield close run-n8c1fssken --outcome abandoned --force -> exit 0
+2026-12-23T08:24:07.245Z cli cloudfield close run-wfv9yfw7g8 --outcome abandoned --force -> exit 0
+2026-12-23T08:24:09.522Z cli cloudfield close run-ec2tk8m4gn --outcome abandoned --force -> exit 0
+2026-12-23T08:24:11.725Z cli cloudfield close run-5qz81jfe0c --outcome abandoned --force -> exit 0
+2026-12-23T08:24:13.911Z cli cloudfield close run-fvdm05j0pz --outcome abandoned --force -> exit 0
+2026-12-23T08:24:16.085Z cli cloudfield close run-z71cmett2k --outcome abandoned --force -> exit 0
+2026-12-23T08:24:18.279Z cli cloudfield close run-xrwdzw4za6 --outcome abandoned --force -> exit 0
+2026-12-23T08:24:20.640Z cli cloudfield close run-yaj82k5b84 --outcome abandoned --force -> exit 0
+2026-12-23T08:24:20.846Z cli cloudfield close run-72v6z2hnzn --outcome abandoned --force -> exit 0
+2026-12-23T08:24:23.038Z cli cloudfield close run-30c83fj8qz --outcome abandoned --force -> exit 0
+2026-12-23T08:24:25.218Z cli cloudfield close run-pqkytj77re --outcome abandoned --force -> exit 0
+2026-12-23T08:24:27.394Z cli cloudfield close run-qcncrntbx5 --outcome abandoned --force -> exit 0
+2026-12-23T08:24:29.594Z cli cloudfield close run-dqmpeg0a4r --outcome abandoned --force -> exit 0
+2026-12-23T08:24:30.882Z cli cloudfield close run-vzxrgrdmac --outcome abandoned --force -> exit 0
+2026-12-23T08:24:32.236Z cli cloudfield close run-d4efn15cnv --outcome abandoned --force -> exit 0
+2026-12-23T08:24:32.298Z   ok (77231 ms)
+2026-12-23T08:24:32.565Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/tidy-desktop

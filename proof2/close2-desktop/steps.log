@@ -1,0 +1,13 @@
+2026-12-23T08:14:33.015Z drive /home/build/clo733/drv2/close2.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:14:33.017Z step two refusals, close, resume, one more
+2026-12-23T08:14:38.843Z cli cloudfield message run-30c83fj8qz provider refuses as a message -> exit 0
+2026-12-23T08:14:44.569Z cli cloudfield message run-30c83fj8qz provider refuses as a message -> exit 0
+2026-12-23T08:14:56.533Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/close2-desktop/01-B-closed.png
+2026-12-23T08:14:56.711Z cli cloudfield sessions run-30c83fj8qz -> exit 0
+2026-12-23T08:15:04.750Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/close2-desktop/02-B-resumed.png
+2026-12-23T08:15:04.968Z cli cloudfield message run-30c83fj8qz provider refuses as a message -> exit 0
+2026-12-23T08:15:10.596Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/close2-desktop/03-B-third-refusal.png
+2026-12-23T08:15:10.787Z cli cloudfield sessions run-30c83fj8qz -> exit 0
+2026-12-23T08:15:10.963Z cli cloudfield logs run-30c83fj8qz -> exit 0
+2026-12-23T08:15:10.963Z   ok (37946 ms)
+2026-12-23T08:15:14.873Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/close2-desktop

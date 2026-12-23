@@ -1,0 +1,31 @@
+2026-12-23T08:20:06.043Z drive /home/build/clo733/drv2/unattended.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:20:06.045Z step after a restart, with no page open on X: no wake for 95 s
+2026-12-23T08:20:06.268Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:20:06.473Z cli cloudfield message run-qcncrntbx5 run: /usr/local/bin/aether-internal send --to run-pqkytj77re --body 'Mail with nobody watching.' --idempotency-key u1-mxzv4659 -> exit 0
+2026-12-23T08:20:12.174Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:20:12.365Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:12.537Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:16.743Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:20.962Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:25.160Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:29.386Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:33.582Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:37.773Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:42.002Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:46.212Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:50.421Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:54.621Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:20:58.830Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:03.051Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:07.261Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:11.467Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:15.679Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:19.907Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:24.131Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:28.356Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:32.642Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:36.843Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:41.081Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:45.288Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:21:49.294Z   ok (103249 ms)
+2026-12-23T08:22:02.022Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/unattended-desktop

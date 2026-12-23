@@ -1,0 +1,77 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner
+- main:
+  - 'button "Workspace: project, 2 sessions need you"':
+    - text: project
+    - img "2 sessions need you": "2"
+  - 'button "Status: 2 need you. 1 working"': 2 need you
+  - button "Search"
+  - combobox "Session owner": Everyone
+  - heading "Home" [level=1]
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "Map"
+    - tab "Lanes"
+    - tab "Overlaps"
+  - tabpanel "Board":
+    - button "2 need you"
+    - text: 1 working Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 2" [level=2]:
+        - button "Needs you 2" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Check the sign-in form" [level=3]:
+              - button "Check the sign-in form"
+            - img "mock-next"
+            - time: 1m
+            - text: "Stopped: the agent refused · reply to continue"
+            - button "Reply"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Check the sign-in form on small screens" [level=3]:
+              - button "Check the sign-in form on small screens"
+            - img "mock-next"
+            - time: now
+            - text: "Stopped: the agent refused · reply to continue"
+            - button "Reply"
+    - region "Working":
+      - heading "Working 1" [level=2]:
+        - button "Working 1" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Update the changelog" [level=3]:
+              - button "Update the changelog"
+            - img "mock"
+            - text: Turn ended
+            - time: 1m
+            - button "Open"
+  - status: 2 need you
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 2": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session"
+    - listitem:
+      - button "Assistant"
+    - listitem:
+      - button "More pages": More
+- status
+- status
+- region "Notifications alt+T"
+- alert

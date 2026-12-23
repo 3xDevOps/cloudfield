@@ -1,0 +1,23 @@
+2026-12-23T08:45:58.169Z drive /home/build/clo733/drv3/reload.ts on desktop (1280x720, dark), run /tmp/cfv-9YHcDp
+2026-12-23T08:45:58.171Z step refused 3 times
+2026-12-23T08:46:04.035Z cli cloudfield message run-j1c8c31k58 Keep the totals in cents. -> exit 0
+2026-12-23T08:46:09.711Z cli cloudfield message run-j1c8c31k58 provider refuses as a message -> exit 0
+2026-12-23T08:46:15.362Z cli cloudfield message run-j1c8c31k58 provider refuses as a message -> exit 0
+2026-12-23T08:46:21.008Z cli cloudfield message run-j1c8c31k58 provider refuses as a message -> exit 0
+2026-12-23T08:46:29.692Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop/01-0-before-new-conversation-top.png
+2026-12-23T08:46:33.192Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop/02-0-before-new-conversation-bottom.png
+2026-12-23T08:46:33.192Z   ok (35021 ms)
+2026-12-23T08:46:33.192Z step new conversation
+2026-12-23T08:46:41.872Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop/03-1-after-new-conversation-top.png
+2026-12-23T08:46:45.368Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop/04-1-after-new-conversation-bottom.png
+2026-12-23T08:46:45.368Z   ok (12176 ms)
+2026-12-23T08:46:45.368Z step reload
+2026-12-23T08:46:52.568Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop/05-2-after-reload-top.png
+2026-12-23T08:46:56.076Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop/06-2-after-reload-bottom.png
+2026-12-23T08:46:56.076Z   ok (10708 ms)
+2026-12-23T08:46:56.076Z step answer, then reload again
+2026-12-23T08:46:56.219Z cli cloudfield message run-j1c8c31k58 Are the totals rounded now? -> exit 0
+2026-12-23T08:47:09.062Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop/07-3-after-answer-and-reload-top.png
+2026-12-23T08:47:12.622Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop/08-3-after-answer-and-reload-bottom.png
+2026-12-23T08:47:12.623Z   ok (16547 ms)
+2026-12-23T08:47:12.765Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/reload2-desktop

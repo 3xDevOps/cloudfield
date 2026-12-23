@@ -1,0 +1,64 @@
+2026-12-23T08:44:31.890Z drive /home/build/clo733/drv3/core3.ts on desktop (1280x720, dark), run /tmp/cfv-9YHcDp
+2026-12-23T08:44:31.892Z step core regression
+2026-12-23T08:44:48.872Z cli cloudfield message run-awwvjt0mbk provider refuses as a message -> exit 0
+2026-12-23T08:44:54.512Z cli cloudfield message run-awwvjt0mbk provider refuses as a message -> exit 0
+2026-12-23T08:45:00.182Z cli cloudfield message run-awwvjt0mbk provider refuses as a message -> exit 0
+2026-12-23T08:45:05.856Z cli cloudfield logs run-a10hv7g1ck -> exit 0
+2026-12-23T08:45:06.054Z cli cloudfield message run-a10hv7g1ck run: /usr/local/bin/aether-internal send --to run-awwvjt0mbk --body 'Mail after the third refusal.' --idempotency-key c1-mxzvzl78 -> exit 0
+2026-12-23T08:45:11.704Z cli cloudfield logs run-a10hv7g1ck -> exit 0
+2026-12-23T08:45:11.828Z cli cloudfield logs run-2hayh7rryg -> exit 0
+2026-12-23T08:45:11.980Z cli cloudfield logs run-a10hv7g1ck -> exit 0
+2026-12-23T08:45:12.130Z cli cloudfield message run-a10hv7g1ck run: /usr/local/bin/aether-internal send --to run-2hayh7rryg --body 'Mail to a healthy session.' --idempotency-key c2-mxzvzl78 -> exit 0
+2026-12-23T08:45:17.777Z cli cloudfield logs run-a10hv7g1ck -> exit 0
+2026-12-23T08:45:17.891Z cli cloudfield logs run-2hayh7rryg -> exit 0
+2026-12-23T08:45:17.988Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:18.082Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:22.213Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:26.396Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:30.516Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:34.632Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:38.760Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:42.912Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:47.014Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:51.136Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:55.240Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:45:59.359Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:03.484Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:07.590Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:11.723Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:15.835Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:19.949Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:24.061Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:28.169Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:32.273Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:36.391Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:40.503Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:44.598Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:48.712Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:46:52.810Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:47:03.781Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:47:07.945Z cli cloudfield logs run-awwvjt0mbk -> exit 0
+2026-12-23T08:47:10.029Z shot /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/core3-desktop/01-R-woken.png
+2026-12-23T08:47:10.029Z   ok (158137 ms)
+2026-12-23T08:47:10.029Z step reply to a question the refused session asked
+2026-12-23T08:47:22.627Z cli cloudfield logs run-0fbpkv0b9r -> exit 0
+2026-12-23T08:47:22.759Z cli cloudfield message run-0fbpkv0b9r run: /usr/local/bin/aether-internal ask --to run-87tmqznh9d --body 'Question 1: which port?' --idempotency-key q1-mxzvzl78 -> exit 0
+2026-12-23T08:47:28.385Z cli cloudfield logs run-0fbpkv0b9r -> exit 0
+2026-12-23T08:47:28.538Z cli cloudfield logs run-0fbpkv0b9r -> exit 0
+2026-12-23T08:47:28.685Z cli cloudfield message run-0fbpkv0b9r run: /usr/local/bin/aether-internal ask --to run-87tmqznh9d --body 'Question 2: which port?' --idempotency-key q2-mxzvzl78 -> exit 0
+2026-12-23T08:47:34.311Z cli cloudfield logs run-0fbpkv0b9r -> exit 0
+2026-12-23T08:47:41.435Z cli cloudfield logs run-87tmqznh9d -> exit 0
+2026-12-23T08:47:41.566Z cli cloudfield message run-87tmqznh9d run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:47:47.189Z cli cloudfield logs run-87tmqznh9d -> exit 0
+2026-12-23T08:47:47.333Z cli cloudfield message run-0fbpkv0b9r provider refuses as a message -> exit 0
+2026-12-23T08:47:52.975Z cli cloudfield message run-0fbpkv0b9r provider refuses as a message -> exit 0
+2026-12-23T08:47:58.640Z cli cloudfield message run-0fbpkv0b9r provider refuses as a message -> exit 0
+2026-12-23T08:48:04.283Z cli cloudfield logs run-87tmqznh9d -> exit 0
+2026-12-23T08:48:04.427Z cli cloudfield message run-87tmqznh9d run: /usr/local/bin/aether-internal reply --question-id msg-skba099kdw --body 'Answer 1: 8080' --idempotency-key a1-mxzvzl78 -> exit 0
+2026-12-23T08:48:10.060Z cli cloudfield logs run-87tmqznh9d -> exit 0
+2026-12-23T08:48:12.742Z cli cloudfield close run-0fbpkv0b9r --outcome abandoned --force -> exit 0
+2026-12-23T08:48:12.864Z cli cloudfield logs run-87tmqznh9d -> exit 0
+2026-12-23T08:48:13.003Z cli cloudfield message run-87tmqznh9d run: /usr/local/bin/aether-internal reply --question-id msg-jp0tekear4 --body 'Answer 2: 8080' --idempotency-key a2-mxzvzl78 -> exit 0
+2026-12-23T08:48:18.643Z cli cloudfield logs run-87tmqznh9d -> exit 0
+2026-12-23T08:48:18.643Z   ok (68614 ms)
+2026-12-23T08:48:18.767Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-9YHcDp/core3-desktop

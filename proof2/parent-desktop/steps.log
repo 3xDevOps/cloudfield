@@ -1,0 +1,100 @@
+2026-12-23T07:56:35.093Z drive /home/build/clo733/drv2/parent.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T07:56:35.096Z step P starts subsession D
+2026-12-23T07:56:42.881Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:56:43.092Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal subsession start --harness mock-codex --mode enhanced --purpose 'review the totals change' --task 'Review the totals change mxzu9xg8' --idempotency-key d-mxzu9xg8 -> exit 0
+2026-12-23T07:56:48.754Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:08.966Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:09.151Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:57:14.824Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:14.954Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:15.148Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:57:20.856Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:21.030Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:21.224Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:57:26.906Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:26.907Z   ok (51811 ms)
+2026-12-23T07:57:26.907Z step refused turn 1
+2026-12-23T07:57:27.135Z cli cloudfield message run-1xqk9d74v9 provider refuses as a message -> exit 0
+2026-12-23T07:57:51.878Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:52.094Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:57:57.775Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:57.904Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:57:58.110Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:58:03.770Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:03.945Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:04.144Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:58:09.844Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:09.844Z   ok (42937 ms)
+2026-12-23T07:58:09.844Z step refused turn 2
+2026-12-23T07:58:10.020Z cli cloudfield message run-1xqk9d74v9 provider refuses as a message -> exit 0
+2026-12-23T07:58:34.770Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:34.980Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:58:40.631Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:40.772Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:40.955Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:58:46.650Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:46.805Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:47.005Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T07:58:52.716Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T07:58:52.716Z   ok (42872 ms)
+2026-12-23T07:58:52.716Z step refused turn 3
+2026-12-23T07:58:52.941Z cli cloudfield message run-1xqk9d74v9 provider refuses as a message -> exit 0
+2026-12-23T07:58:58.470Z   ok (5754 ms)
+2026-12-23T07:58:58.470Z step P is told once, with no provisional report
+2026-12-23T08:00:01.982Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/parent-desktop/01-P-cannot-continue.png
+2026-12-23T08:00:02.243Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:02.618Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:00:08.417Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:08.654Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:08.879Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:00:14.602Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:14.751Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:14.944Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:00:20.644Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:20.645Z   ok (82175 ms)
+2026-12-23T08:00:20.645Z step a fourth refused turn: nothing new for 130 s
+2026-12-23T08:00:20.860Z cli cloudfield message run-1xqk9d74v9 provider refuses as a message -> exit 0
+2026-12-23T08:00:26.556Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:26.733Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:30.886Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:35.250Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:39.448Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:43.663Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:47.888Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:52.061Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:00:56.283Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:00.658Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:05.157Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:09.498Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:13.662Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:17.864Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:22.067Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:26.314Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:30.504Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:34.684Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:38.913Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:43.071Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:47.403Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:51.785Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:01:56.199Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:00.594Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:05.006Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:09.355Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:13.566Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:17.960Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:22.200Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:26.423Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:30.699Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:34.881Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:39.183Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:39.502Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:02:45.275Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:45.479Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:45.695Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:02:51.415Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:51.575Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:02:51.831Z cli cloudfield message run-q0vd2r0ht8 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:02:57.564Z cli cloudfield logs run-q0vd2r0ht8 -> exit 0
+2026-12-23T08:03:00.002Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/parent-desktop/02-D-refused-child.png
+2026-12-23T08:03:00.002Z   ok (159357 ms)
+2026-12-23T08:03:52.915Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/parent-desktop

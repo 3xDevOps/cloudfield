@@ -1,0 +1,25 @@
+2026-12-23T08:29:12.087Z drive /home/build/clo733/drv2/pr.ts on desktop (1280x720, dark), run /tmp/cfv-arPXNq
+2026-12-23T08:29:12.089Z step sessions
+2026-12-23T08:29:24.820Z cli cloudfield message run-egqc8pzdr1 provider refuses as a message -> exit 0
+2026-12-23T08:29:30.341Z   ok (18252 ms)
+2026-12-23T08:29:30.341Z step one refusal
+2026-12-23T08:29:37.475Z shot /tmp/cloudfield-verify-evidence-1000/cfv-arPXNq/prclean-desktop/01-one-refusal.png
+2026-12-23T08:29:44.070Z shot /tmp/cloudfield-verify-evidence-1000/cfv-arPXNq/prclean-desktop/02-needs-you-one-refusal.png
+2026-12-23T08:29:44.070Z   ok (13729 ms)
+2026-12-23T08:29:44.070Z step three refusals
+2026-12-23T08:29:44.200Z cli cloudfield message run-egqc8pzdr1 provider refuses as a message -> exit 0
+2026-12-23T08:29:49.833Z cli cloudfield message run-egqc8pzdr1 provider refuses as a message -> exit 0
+2026-12-23T08:30:01.933Z shot /tmp/cloudfield-verify-evidence-1000/cfv-arPXNq/prclean-desktop/03-needs-you.png
+2026-12-23T08:30:04.517Z shot /tmp/cloudfield-verify-evidence-1000/cfv-arPXNq/prclean-desktop/04-board.png
+2026-12-23T08:30:11.525Z shot /tmp/cloudfield-verify-evidence-1000/cfv-arPXNq/prclean-desktop/05-notice.png
+2026-12-23T08:30:11.525Z   ok (27455 ms)
+2026-12-23T08:30:11.525Z step new conversation
+2026-12-23T08:30:22.596Z shot /tmp/cloudfield-verify-evidence-1000/cfv-arPXNq/prclean-desktop/06-new-conversation.png
+2026-12-23T08:30:22.600Z   ok (11075 ms)
+2026-12-23T08:30:22.600Z step no sandbox
+2026-12-23T08:30:28.495Z cli cloudfield message run-qdkmyjqqph provider refuses as a message -> exit 0
+2026-12-23T08:30:34.126Z cli cloudfield message run-qdkmyjqqph provider refuses as a message -> exit 0
+2026-12-23T08:30:39.759Z cli cloudfield message run-qdkmyjqqph provider refuses as a message -> exit 0
+2026-12-23T08:30:57.893Z shot /tmp/cloudfield-verify-evidence-1000/cfv-arPXNq/prclean-desktop/07-no-sandbox.png
+2026-12-23T08:30:57.893Z   ok (35293 ms)
+2026-12-23T08:30:57.980Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-arPXNq/prclean-desktop

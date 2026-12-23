@@ -1,0 +1,35 @@
+{
+  "ids": {
+    "R": "run-4ndj4jpw39",
+    "S": "run-zygwkh1evf",
+    "G": "run-rzkc1djx3f",
+    "P": "run-pdzx0csfrd"
+  },
+  "R_after_1": {
+    "id": "run-4ndj4jpw39",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal"
+  },
+  "R_after_2": {
+    "id": "run-4ndj4jpw39",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal"
+  },
+  "R_controller": "mem-3e4v6s4nh4",
+  "S_first_send": "user: run: /usr/local/bin/aether-internal send --to run-4ndj4jpw39 --body 'First mail, sent before the third refusal.' --idempotency-key first-mxzp17ld\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-tpkm1xaht3\",\"recipient_status\":\"needs-attention\"}}\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n",
+  "R_after_first_mail": {
+    "id": "run-4ndj4jpw39",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "unacked": 1
+  },
+  "R_after_3": {
+    "id": "run-4ndj4jpw39",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal"
+  }
+}

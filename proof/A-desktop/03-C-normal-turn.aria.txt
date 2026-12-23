@@ -1,0 +1,219 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 1 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 7 seconds ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:27:44 AM
+          - time: now
+        - button "Reply"
+        - button "Open to the side"
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Control session C mxzoy8ev · now · your session · you control":
+          - text: Control session C mxzoy8ev 12/23/2026, 5:27:50 AM
+          - time: now
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Control session C mxzoy8ev, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Turn ended: Control session C mxzoy8ev" [selected]'
+      - button "Close Control session C mxzoy8ev"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 1 needs you. 1 working"': 1 needs you
+    - 'tabpanel "Turn ended: Control session C mxzoy8ev"':
+      - heading "Control session C mxzoy8ev" [level=1]
+      - status: Turn ended
+      - 'button "Session tree: Turn ended"': Turn ended
+      - group "Multiplayer controls":
+        - group "Session controller":
+          - img "admin": A
+          - text: You control
+        - button "Release"
+      - text: mock · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - alert: "Control request failed: session control is held by another client"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Control session C mxzoy8ev
+            - button "Copy the message"
+            - time: 12 seconds ago
+          - article:
+            - text: mock
+            - time: 05:27 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:27 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:27 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:27 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: now
+          - article:
+            - text: mock
+            - time: 05:27 AM
+            - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.
+            - text: Finished
+            - time: 05:27 AM
+            - button "Copy"
+            - button "Open in Trace"
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto"': Auto
+        - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1 High
+        - button "Context window, 3% used, 27.1K of 1M tokens": 3%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/control-session-c-mxzoy8ev"':
+          - code: cloudfield/control-session-c-mxzoy8ev
+        - button "Copy branch name"
+        - button "Memory 48 MB of 8.0 GB, CPU 0.02 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: Session is now needs attention
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Turn ended
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 48 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.02 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 14 seconds ago
+          - term: Changed
+          - definition:
+            - time: now
+          - term: Last reason
+          - definition: Turn ended without a report
+          - term: Task
+          - definition:
+            - paragraph: Control session C mxzoy8ev
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/control-session-c-mxzoy8ev": cloudfield/control-session-c-mxzoy8ev
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: a196d62e
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

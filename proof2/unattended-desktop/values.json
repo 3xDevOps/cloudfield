@@ -1,0 +1,39 @@
+{
+  "X": {
+    "id": "run-pqkytj77re",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 4 turns in a row",
+    "sandbox": "awake",
+    "unacked": 2,
+    "controller": ""
+  },
+  "mail": "user: run: /usr/local/bin/aether-internal send --to run-pqkytj77re --body 'Mail with nobody watching.' --idempotency-key u1-mxzv4659\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-naga705gm9\",\"recipient_status\":\"needs-attention: the model provider refused its last 4 turns, and this message starts no turn. It is read once its owner mem-vq4zmhpx0y starts a new conversation or changes the model.\"}}\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n",
+  "X_no_wake": {
+    "from": "2026-12-23T08:20:12.174Z",
+    "to": "2026-12-23T08:21:49.290Z",
+    "seconds": 95,
+    "states": [
+      "needs-attention | The model provider refused 4 turns in a row"
+    ],
+    "turns_started": 0
+  },
+  "X_end": {
+    "id": "run-pqkytj77re",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 4 turns in a row",
+    "sandbox": "awake",
+    "unacked": 3,
+    "controller": ""
+  },
+  "A": {
+    "id": "run-72v6z2hnzn",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 1,
+    "controller": ""
+  }
+}

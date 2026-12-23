@@ -1,0 +1,121 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 2 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 2 sessions need you"':
+    - text: project
+    - img "2 sessions need you": "2"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 2" [level=2]:
+      - button "Needs you 2" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 10 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:56:54 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · now · your session · you control"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:57:04 AM
+          - time: now
+        - button "Reply"
+        - button "Open to the side"
+    - heading "Working 3" [level=2]:
+      - button "Working 3" [expanded]
+    - list:
+      - listitem:
+        - button "Collapse 1 subsession" [expanded]
+        - button "Waiting for 1 subsession · Prepare the release mxzu9xg8 · 1 subsession / 1 working · 5 seconds ago · your session":
+          - text: Prepare the release mxzu9xg8 12/23/2026, 7:56:59 AM 1
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzu9xg8":
+          - listitem:
+            - button "Turn ended · review the totals change · 20 seconds ago · your session":
+              - text: review the totals change 12/23/2026, 7:56:44 AM
+              - time: now
+            - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzu9wrt · 11 seconds ago · your session":
+          - text: Collect review notes mxzu9wrt 12/23/2026, 7:56:53 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzu9wrt · 16 seconds ago · your session":
+          - text: Update the changelog mxzu9wrt 12/23/2026, 7:56:48 AM
+          - time: now
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - heading "Needs you" [level=1]
+  - 'button "Status: 2 need you. 3 working"': 2 need you 3 working
+  - tablist "Needs you view":
+    - tab "Waiting 2" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting 2":
+    - text: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - list "Needs you":
+      - listitem:
+        - group "Reply with exactly the word pong and nothing else; do not use tools.":
+          - paragraph:
+            - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - paragraph:
+            - time: 10 seconds ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+      - listitem:
+        - group "Reply with exactly the word pong and nothing else; do not use tools.":
+          - paragraph:
+            - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - paragraph:
+            - time: 1 second ago
+          - text: "Reply Stopped: the model provider refused the turn · reply to continue"
+          - textbox "Reply to Reply with exactly the word pong and nothing else; do not use tools.":
+            - /placeholder: Reply to the agent…
+          - button "Send" [disabled]
+          - button "Later"
+- status
+- status: "Reply with exactly the word pong and nothing else; do not use tools.: Needs you"
+- region "Notifications alt+T"
+- alert

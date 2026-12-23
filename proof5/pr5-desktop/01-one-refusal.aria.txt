@@ -1,0 +1,225 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 1 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 7 seconds ago · your session · you control"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:55:46 PM
+          - time: now
+        - button "Reply"
+        - button "Open to the side"
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Update the changelog · 17 seconds ago · your session":
+          - text: Update the changelog 12/23/2026, 7:55:36 PM
+          - time: now
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Needs you: Reply with exactly the word pong and nothing else; do not use tools." [selected]'
+      - button "Close Reply with exactly the word pong and nothing else; do not use tools."
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 1 needs you. 1 working"': 1 needs you
+    - 'tabpanel "Needs you: Reply with exactly the word pong and nothing else; do not use tools."':
+      - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+      - status: Needs you
+      - 'button "Session tree: Needs you"': Needs you
+      - text: "Stopped: the model provider refused the turn · reply to continue mock-next · Enhanced"
+      - toolbar "Session actions":
+        - button "Reply"
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Check the sign-in form
+            - button "Copy the message"
+            - time: 11 seconds ago
+          - article:
+            - text: mock-next
+            - time: 07:55 PM
+            - paragraph: pong
+            - text: Finished
+            - time: 07:55 PM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-next
+            - time: 07:55 PM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 07:55 PM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 6 seconds ago
+          - article:
+            - text: mock-next
+            - time: 07:55 PM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 6 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 07:55 PM
+            - button "Open in Trace"
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto review"': Auto review
+        - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol Medium
+        - button "Context window, 9% used, 22.1K of 258.4K tokens": 9%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/check-the-sign-in-form"':
+          - code: cloudfield/check-the-sign-in-form
+        - button "Copy branch name"
+        - button "Memory 49 MB of 8.0 GB, CPU 0.01 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Needs you":
+          - heading "Needs you" [level=2]
+          - 'group "Stopped: the model provider refused the turn · reply to continue"':
+            - paragraph: "Stopped: the model provider refused the turn · reply to continue"
+            - button "Reply"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: "Needs you Stopped: the model provider refused the turn · reply to continue"
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-next / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 49 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.01 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 13 seconds ago
+          - term: Changed
+          - definition:
+            - time: 7 seconds ago
+          - term: Last reason
+          - definition: "Stopped: the model provider refused the turn"
+          - term: Task
+          - definition:
+            - paragraph: Check the sign-in form
+        - region "Notes":
+          - heading "Notes" [level=2]:
+            - button "Notes" [expanded]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - combobox "Add a note"
+          - button "Add note" [disabled]
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests" [level=2]:
+            - button "Branch and pull requests" [expanded]
+          - button "Open changes": Changes
+          - button "Copy branch cloudfield/check-the-sign-in-form": cloudfield/check-the-sign-in-form
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: e6ef59f8
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

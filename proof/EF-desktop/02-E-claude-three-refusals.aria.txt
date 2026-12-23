@@ -1,0 +1,348 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 3 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 3 sessions need you"':
+    - text: project
+    - img "3 sessions need you": "3"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 3" [level=2]:
+      - button "Needs you 3" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 9 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:32:16 AM
+          - time: 9m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Parent session P mxzp3dj9 · 1 subsession / 1 needs you · 44 seconds ago · your session":
+          - text: Parent session P mxzp3dj9 12/23/2026, 5:41:08 AM 1
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Parent session P mxzp3dj9":
+          - listitem:
+            - button "Needs you · review the totals change · The model provider refused 4 turns in a row · 2 minutes ago · your session":
+              - text: review the totals change 12/23/2026, 5:39:22 AM
+              - time: 2m
+            - button "Open"
+            - button "Open to the side"
+      - listitem:
+        - button "Needs you · Claude-shape session desktop mxzpgarc · The model provider refused 3 turns in a row · now · your session · you control":
+          - text: Claude-shape session desktop mxzpgarc 12/23/2026, 5:41:51 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 2" [level=2]:
+      - button "Working 2" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Sender session S mxzp3dj9 · now · your session":
+          - text: Sender session S mxzp3dj9 12/23/2026, 5:41:57 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Healthy session G mxzp3dj9 · 9 minutes ago · your session":
+          - text: Healthy session G mxzp3dj9 12/23/2026, 5:32:52 AM
+          - time: 9m
+        - button "Open to the side"
+    - heading "Finished 8" [level=2]:
+      - button "Finished 8" [expanded]
+    - list:
+      - listitem:
+        - button "Closed · Parent session P mxzp17ld · Closed without merging · 4 minutes ago · your session":
+          - text: Parent session P mxzp17ld 12/23/2026, 5:37:53 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Healthy session G mxzp17ld · Closed without merging · 4 minutes ago · your session":
+          - text: Healthy session G mxzp17ld 12/23/2026, 5:37:51 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Sender session S mxzp17ld · Closed without merging · 4 minutes ago · your session":
+          - text: Sender session S mxzp17ld 12/23/2026, 5:37:49 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 4 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:46 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reminder check C mxzozazy · Closed without merging · 4 minutes ago · your session":
+          - text: Reminder check C mxzozazy 12/23/2026, 5:37:44 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 4 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:42 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Control session C mxzoy8ev · Closed without merging · 4 minutes ago · your session":
+          - text: Control session C mxzoy8ev 12/23/2026, 5:37:40 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 4 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:38 AM
+          - time: 4m
+        - button "Resume"
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Claude-shape session desktop mxzpgarc, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Needs you: Claude-shape session desktop mxzpgarc" [selected]'
+      - button "Close Claude-shape session desktop mxzpgarc"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 3 need you. 2 working"': 3 need you
+    - 'tabpanel "Needs you: Claude-shape session desktop mxzpgarc"':
+      - heading "Claude-shape session desktop mxzpgarc" [level=1]
+      - status: Needs you
+      - 'button "Session tree: Needs you"': Needs you
+      - text: The model provider refused 3 turns in a row mock · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Claude-shape session desktop mxzpgarc
+            - button "Copy the message"
+            - time: 5 seconds ago
+          - article:
+            - text: mock
+            - time: 05:41 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:41 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:41 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:41 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 17 seconds ago
+          - article:
+            - text: mock
+            - time: 05:41 AM
+            - paragraph: The model provider refused this request.
+            - time: now
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 05:41 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 11 seconds ago
+          - article:
+            - text: mock
+            - time: 05:41 AM
+            - paragraph: The model provider refused this request.
+            - time: now
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 05:41 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 6 seconds ago
+          - article:
+            - text: mock
+            - time: 05:41 AM
+            - paragraph: The model provider refused this request.
+            - time: now
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 05:41 AM
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-cmb8ma9x9y":
+              - img "Message"
+              - button "Sender session S mxzp3dj9"
+              - img "to"
+              - text: This session Sent
+              - time: now
+              - paragraph: Mail while refused.
+        - status
+        - status
+        - status "The model provider refused this conversation 3 times in a row":
+          - text: The model provider refused this conversation 3 times in a row This is the provider's decision, not Cloudfield's.
+          - paragraph: The model provider refused this request.
+          - text: Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.
+          - button "Start a new conversation"
+          - button "Close session…"
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto"': Auto
+        - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1 High
+        - button "Context window, 3% used, 27.1K of 1M tokens": 3%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/claude-shape-session-desktop-mxzpgarc"':
+          - code: cloudfield/claude-shape-session-desktop-mxzpgarc
+        - button "Copy branch name"
+        - button "Memory 50 MB of 8.0 GB, CPU 0.01 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: Session is now needs attention
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Needs you":
+          - heading "Needs you" [level=2]
+          - group "The model provider refused 3 turns in a row":
+            - paragraph: The model provider refused 3 turns in a row
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Needs you The model provider refused 3 turns in a row
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 50 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.01 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 27 seconds ago
+          - term: Changed
+          - definition:
+            - time: 9 seconds ago
+          - term: Task
+          - definition:
+            - paragraph: Claude-shape session desktop mxzpgarc
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/claude-shape-session-desktop-mxzpgarc": cloudfield/claude-shape-session-desktop-mxzpgarc
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: a196d62e
+        - region "Agent messages":
+          - heading "Agent messages 1" [level=2]
+          - status
+          - list:
+            - listitem:
+              - article "Message msg-cmb8ma9x9y":
+                - img "Message"
+                - button "Sender session S mxzp3dj9"
+                - img "to"
+                - text: This session Sent
+                - time: now
+                - paragraph: Mail while refused.
+          - button "Hide from Chat"
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

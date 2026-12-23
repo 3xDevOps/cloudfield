@@ -1,0 +1,53 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - paragraph: Needs you
+  - 'button "Status: 2 need you. 2 working"': 2 need you 2 working
+  - button "Search"
+- main:
+  - heading "Needs you" [level=1]
+  - tablist "Needs you view":
+    - tab "Waiting 2" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting 2":
+    - text: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - list "Needs you":
+      - listitem:
+        - group "Move the settings page":
+          - paragraph:
+            - button "Move the settings page"
+          - paragraph:
+            - time: 40 seconds ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+      - listitem:
+        - group "Check the sign-in form on small screens":
+          - paragraph:
+            - button "Check the sign-in form on small screens"
+          - paragraph:
+            - time: 13 seconds ago
+          - text: "Reply Stopped: the model provider refused the turn · reply to continue"
+          - textbox "Reply to Check the sign-in form on small screens":
+            - /placeholder: Reply to the agent…
+          - button "Send" [disabled]
+          - button "Later"
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 2": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session"
+    - listitem:
+      - button "Assistant"
+    - listitem:
+      - button "More pages": More
+- status
+- status
+- region "Notifications alt+T"
+- alert

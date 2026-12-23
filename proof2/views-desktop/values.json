@@ -1,0 +1,93 @@
+{
+  "V": "run-cq0fapb06k",
+  "V_after": {
+    "id": "run-cq0fapb06k",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "box_1280": {
+    "text": "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.",
+    "ends_with_newline": false,
+    "line_height": 20,
+    "lines": 5,
+    "text_lines": 5,
+    "clamp_height": 60,
+    "full_height": 100,
+    "overflows_sideways": false,
+    "right_edge_ok": false,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "text": "Show more",
+        "x": 348,
+        "y": 448,
+        "w": 65,
+        "h": 16,
+        "clipped": false
+      },
+      {
+        "text": "Start a new conversation",
+        "x": 587,
+        "y": 519,
+        "w": 194,
+        "h": 28,
+        "clipped": false
+      },
+      {
+        "text": "Close session…",
+        "x": 789,
+        "y": 519,
+        "w": 134,
+        "h": 28,
+        "clipped": false
+      }
+    ]
+  },
+  "notice_text_1280": "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow more\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nStart a new conversation\nClose session…",
+  "show_more_1280": 1,
+  "box_open_1280": {
+    "text": "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.",
+    "ends_with_newline": false,
+    "line_height": 20,
+    "lines": 5,
+    "text_lines": 5,
+    "clamp_height": 100,
+    "full_height": 100,
+    "overflows_sideways": false,
+    "right_edge_ok": false,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "text": "Show less",
+        "x": 348,
+        "y": 448,
+        "w": 65,
+        "h": 16,
+        "clipped": false
+      },
+      {
+        "text": "Start a new conversation",
+        "x": 587,
+        "y": 519,
+        "w": 194,
+        "h": 28,
+        "clipped": false
+      },
+      {
+        "text": "Close session…",
+        "x": 789,
+        "y": 519,
+        "w": 134,
+        "h": 28,
+        "clipped": false
+      }
+    ]
+  },
+  "needs_you_1280": "Needs you\n2 need you\n3 working\nNeeds you\nReply with exactly the word pong and nothing else; do not use tools.\nWaiting\n2\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n10 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\nEsc\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n1 second ago\n\nReply\nStopped: the model provider refused the turn · reply to continue\nSend\nLater",
+  "close_dialog": "Close this session?\n\nReply with exactly the word pong and nothing else; do not use tools.\n\nClosing does not push, merge or close a pull request. Mark complete to finish without reporting a merge or abandoning the task. Cloudfield saves the work, then removes the sandbox, including ignored files and running processes. Resume starts a new sandbox from the saved work.\n\nCancel\nClose as abandoned\nClose as merged\nMark complete",
+  "FAILED close session": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: \"abandoned\"\nReceived: \"needs-attention\"\n\nCall Log:\n- Timeout 90000ms exceeded while waiting on the predicate"
+}

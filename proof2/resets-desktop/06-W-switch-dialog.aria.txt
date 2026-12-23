@@ -1,0 +1,84 @@
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - 'tabpanel "Needs you: Reply with exactly the word pong and nothing else; do not use tools."':
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Check the footer links mxzuf1bb
+            - button "Copy the message"
+            - time: 24 seconds ago
+          - article:
+            - text: Claude Code
+            - time: 08:03 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:03 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: Claude Code
+            - time: 08:03 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:03 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 19 seconds ago
+          - article:
+            - text: Claude Code
+            - time: 08:03 AM
+            - paragraph: The model provider refused this request.
+            - time: 19 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:03 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 13 seconds ago
+          - article:
+            - text: Claude Code
+            - time: 08:03 AM
+            - paragraph: The model provider refused this request.
+            - time: 13 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:03 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses the turn
+            - button "Copy the message"
+            - text: Sent
+            - time: 7 seconds ago
+          - article:
+            - text: Claude Code
+            - time: 08:03 AM
+            - paragraph: The model provider refused this request.
+            - time: 7 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:03 AM
+            - button "Open in Trace"
+        - status
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - status
+  - status
+  - status
+- region "Notifications alt+T"
+- alertdialog "Switch to Standard?":
+  - heading "Switch to Standard?" [level=2]
+  - paragraph: The agent restarts in its own terminal with the same conversation. You answer it in the Terminal view from then on.
+  - button "Cancel"
+  - button "Switch to Standard"

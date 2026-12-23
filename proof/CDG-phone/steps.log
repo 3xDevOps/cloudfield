@@ -1,0 +1,14 @@
+2026-12-23T05:49:18.038Z drive /home/build/clo733/drv/phone.ts on phone (412x839, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:49:18.039Z step D
+2026-12-23T05:49:20.651Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/CDG-phone/01-D.png
+2026-12-23T05:49:20.651Z   ok (2612 ms)
+2026-12-23T05:49:20.651Z step P
+2026-12-23T05:49:23.141Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/CDG-phone/02-P.png
+2026-12-23T05:49:23.141Z   ok (2490 ms)
+2026-12-23T05:49:23.141Z step S
+2026-12-23T05:49:25.660Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/CDG-phone/03-S.png
+2026-12-23T05:49:25.660Z   ok (2519 ms)
+2026-12-23T05:49:25.660Z step G
+2026-12-23T05:49:28.135Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/CDG-phone/04-G.png
+2026-12-23T05:49:28.135Z   ok (2475 ms)
+2026-12-23T05:49:28.311Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/CDG-phone

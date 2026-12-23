@@ -1,0 +1,100 @@
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - 'tabpanel "Needs you: Reply with exactly the word pong and nothing else; do not use tools."':
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Check the sign-in form
+            - button "Copy the message"
+            - time: 31 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 07:56 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 07:56 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-codex
+            - time: 07:56 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 07:56 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 26 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 07:56 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 26 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 07:56 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 20 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 07:56 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 20 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 07:56 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 15 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 07:56 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 15 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 07:56 AM
+            - button "Open in Trace"
+        - status
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - status
+  - status
+  - status
+- region "Notifications alt+T"
+- dialog "Close this session?":
+  - heading "Close this session?" [level=2]
+  - paragraph: Reply with exactly the word pong and nothing else; do not use tools.
+  - paragraph: Closing does not push, merge or close a pull request. Mark complete to finish without reporting a merge or abandoning the task. Cloudfield saves the work, then removes the sandbox, including ignored files and running processes. Resume starts a new sandbox from the saved work.
+  - button "Cancel"
+  - button "Close as abandoned"
+  - button "Close as merged"
+  - button "Mark complete"
+  - button "Close"

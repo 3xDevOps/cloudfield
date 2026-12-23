@@ -1,0 +1,40 @@
+{
+  "PD": {
+    "P": "run-zn69jrbqjx",
+    "D": "run-m39zthgjs8"
+  },
+  "D_sent": [
+    [
+      "work in background twice",
+      125,
+      "message room-vdb5yg1e2b delivered to session run-m39zthgjs8"
+    ],
+    [
+      "provider refuses the turn",
+      230,
+      "message room-35n9596br8 delivered to session run-m39zthgjs8"
+    ],
+    [
+      "provider refuses the turn",
+      341,
+      "message room-1prehdbxtk delivered to session run-m39zthgjs8"
+    ],
+    [
+      "provider refuses the turn",
+      461,
+      "message room-6wxpw66qg3 delivered to session run-m39zthgjs8"
+    ]
+  ],
+  "D_states": [
+    [
+      462,
+      "needs-attention | The model provider refused 3 turns in a row"
+    ]
+  ],
+  "D_logs": "user: Review the totals change mxzwc496\nassistant: pong\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\nuser: work in background twice\ntool completed: Workflow mock-background-task\ntool completed: Workflow mock-background-task-2\nassistant: started\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\nuser: provider refuses the turn\nassistant: The model provider refused this request.\nuser: provider refuses the turn\nassistant: The model provider refused this request.\nuser: provider refuses the turn\nassistant: The model provider refused this request.\nassistant: background done: mock-background-taskbackground done: mock-background-task-2\n",
+  "P_inbox": [
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-tn95x0g6nj\",\"kind\":\"message\",\"from_run_id\":\"run-m39zthgjs8\",\"body\":\"Subsession run-m39zthgjs8 (review the totals change) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-m39zthgjs8.\",\"created_at\":\"2026-12-23T08:56:02Z\"}],\"ack_token\":\"ack-5j36qa911h\"}}\n",
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[],\"acked\":true}}\n",
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[]}}\n"
+  ]
+}

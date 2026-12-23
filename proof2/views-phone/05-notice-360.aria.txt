@@ -1,0 +1,128 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Needs you
+    - text: / mock-codex / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Check the sign-in form
+        - button "Copy the message"
+        - time: 35 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 07:59 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 07:59 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 30 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 30 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 07:59 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 25 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 25 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 07:59 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 19 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 07:59 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 19 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 07:59 AM
+        - button "Open in Trace"
+    - status
+    - status
+    - status "The model provider refused this conversation 3 times in a row":
+      - text: The model provider refused this conversation 3 times in a row This is the provider's decision, not Cloudfield's.
+      - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.
+      - button "Show more"
+      - text: Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.
+      - button "Start a new conversation"
+      - button "Close session…"
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto review"'
+    - 'button "Model: 6 Sol, Reasoning effort: Medium"'
+    - button "Context window, 9% used, 22.1K of 258.4K tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/check-the-sign-in-form-h18m3rj3tm"':
+      - code: cloudfield/check-the-sign-in-form-h18m3rj3tm
+    - button "Copy branch name"
+    - button "Memory 48 MB of 8.0 GB, CPU 0.01 of 8 cores"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

@@ -1,0 +1,84 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 1 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 6 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:56:11 PM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Update the changelog · 42 seconds ago · your session":
+          - text: Update the changelog 12/23/2026, 7:55:36 PM
+          - time: now
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - heading "Needs you" [level=1]
+  - 'button "Status: 1 needs you. 1 working"': 1 needs you 1 working
+  - tablist "Needs you view":
+    - tab "Waiting 1" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting 1":
+    - list "Needs you":
+      - listitem:
+        - group "Reply with exactly the word pong and nothing else; do not use tools.":
+          - paragraph:
+            - button "Reply with exactly the word pong and nothing else; do not use tools."
+          - paragraph:
+            - time: 6 seconds ago
+          - text: Needs you The model provider refused 3 turns in a row
+          - button "Open"
+          - button "Later"
+          - button "Ignore"
+- status
+- status
+- region "Notifications alt+T"
+- alert

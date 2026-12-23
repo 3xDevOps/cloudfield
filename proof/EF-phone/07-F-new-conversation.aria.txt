@@ -1,0 +1,87 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Turn ended
+    - text: / mock-tee / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Keep the totals in cents.
+        - button "Copy the message"
+        - text: Sent
+        - time: 1 minute ago
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 59 seconds ago
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 54 seconds ago
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 48 seconds ago
+      - article:
+        - article "Message msg-7r5g7azc6a":
+          - img "Message"
+          - button "Sender session S mxzp3dj9"
+          - img "to"
+          - text: This session Sent
+          - time: now
+          - paragraph: Mail while Y is refused.
+      - article:
+        - text: New agent conversation
+        - time: now
+      - article:
+        - text: Mode set to agent
+        - time: now
+      - article:
+        - text: Woken by new agent messages
+        - time: now
+      - article:
+        - text: mock-tee
+        - time: 05:51 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:51 AM
+        - button "Copy"
+        - button "Open in Trace"
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto review"'
+    - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol
+    - button "Context window, 9% used, 22.1K of 258.4K tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/round-the-invoice-totals-phone-mxzpqsit"':
+      - code: cloudfield/round-the-invoice-totals-phone-mxzpqsit
+    - button "Copy branch name"
+    - button "Memory 47 MB of 8.0 GB, CPU 0.07 of 8 cores"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: Finished"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

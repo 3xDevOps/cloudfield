@@ -1,0 +1,23 @@
+2026-12-23T07:56:35.760Z drive /home/build/clo733/drv2/views.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T07:56:35.762Z step a session refused 3 times, nobody in control
+2026-12-23T07:56:43.359Z cli cloudfield message run-cq0fapb06k provider refuses as a message -> exit 0
+2026-12-23T07:56:49.017Z cli cloudfield message run-cq0fapb06k provider refuses as a message -> exit 0
+2026-12-23T07:56:54.671Z cli cloudfield message run-cq0fapb06k provider refuses as a message -> exit 0
+2026-12-23T07:57:00.187Z   ok (24425 ms)
+2026-12-23T07:57:00.187Z step views at 1280
+2026-12-23T07:57:03.092Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-desktop/01-notice-1280.png
+2026-12-23T07:57:03.783Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-desktop/02-notice-open-1280.png
+2026-12-23T07:57:05.996Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-desktop/03-needs-you-1280.png
+2026-12-23T07:57:07.813Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-desktop/04-board-1280.png
+2026-12-23T07:57:07.813Z   ok (7626 ms)
+2026-12-23T07:57:07.813Z step close session
+2026-12-23T07:57:10.968Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-desktop/05-close-dialog.png
+2026-12-23T07:58:40.298Z   FAIL expect(received).toBe(expected) // Object.is equality
+
+Expected: "abandoned"
+Received: "needs-attention"
+
+Call Log:
+- Timeout 90000ms exceeded while waiting on the predicate
+2026-12-23T07:58:40.381Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-desktop/06-failed-close-session.png
+2026-12-23T07:58:55.596Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/views-desktop

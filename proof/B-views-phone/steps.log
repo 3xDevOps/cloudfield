@@ -1,0 +1,24 @@
+2026-12-23T05:36:32.489Z drive /home/build/clo733/drv/views.ts on phone (412x839, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:36:32.490Z step close the sessions of the earlier drives
+2026-12-23T05:36:32.627Z cli cloudfield close run-mrd27q561z --abandoned -> exit 1
+2026-12-23T05:36:32.779Z cli cloudfield close run-sah7zxbx0z --abandoned -> exit 1
+2026-12-23T05:36:32.907Z cli cloudfield close run-pjhx5cjhg7 --abandoned -> exit 1
+2026-12-23T05:36:33.032Z cli cloudfield close run-nyq6b716bq --abandoned -> exit 1
+2026-12-23T05:36:33.158Z cli cloudfield close run-4ndj4jpw39 --abandoned -> exit 1
+2026-12-23T05:36:33.288Z cli cloudfield close run-zygwkh1evf --abandoned -> exit 1
+2026-12-23T05:36:33.423Z cli cloudfield close run-rzkc1djx3f --abandoned -> exit 1
+2026-12-23T05:36:33.559Z cli cloudfield close run-pdzx0csfrd --abandoned -> exit 1
+2026-12-23T05:36:33.559Z   ok (1069 ms)
+2026-12-23T05:36:33.559Z step views at 412
+2026-12-23T05:36:35.785Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone/01-notice-412.png
+2026-12-23T05:36:36.478Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone/02-dialog-412.png
+2026-12-23T05:36:38.282Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone/03-home-board-412.png
+2026-12-23T05:36:39.989Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone/04-needs-you-412.png
+2026-12-23T05:36:39.989Z   ok (6430 ms)
+2026-12-23T05:36:39.989Z step views at 360
+2026-12-23T05:36:42.032Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone/05-notice-360.png
+2026-12-23T05:36:42.712Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone/06-dialog-360.png
+2026-12-23T05:36:44.450Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone/07-home-board-360.png
+2026-12-23T05:36:46.637Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone/08-needs-you-360.png
+2026-12-23T05:36:46.638Z   ok (6649 ms)
+2026-12-23T05:36:46.775Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-phone

@@ -1,0 +1,18 @@
+2026-12-23T08:21:17.786Z drive /home/build/clo733/drv2/asleep.ts on phone (412x839, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:21:17.788Z step a claude session (stand-in) refused 3 times falls asleep
+2026-12-23T08:21:24.012Z cli cloudfield message run-d4efn15cnv Keep the headings. -> exit 0
+2026-12-23T08:21:29.800Z cli cloudfield message run-d4efn15cnv provider refuses the turn -> exit 0
+2026-12-23T08:21:35.581Z cli cloudfield message run-d4efn15cnv provider refuses the turn -> exit 0
+2026-12-23T08:21:41.399Z cli cloudfield message run-d4efn15cnv provider refuses the turn -> exit 0
+2026-12-23T08:22:27.302Z cli cloudfield sessions run-d4efn15cnv -> exit 0
+2026-12-23T08:22:27.302Z   ok (69514 ms)
+2026-12-23T08:22:27.302Z step the page of the asleep session
+2026-12-23T08:22:29.436Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-phone/01-asleep.png
+2026-12-23T08:22:29.436Z   ok (2134 ms)
+2026-12-23T08:22:29.436Z step Start a new conversation
+2026-12-23T08:22:30.926Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-phone/02-starting.png
+2026-12-23T08:22:36.924Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-phone/03-new-conversation.png
+2026-12-23T08:22:42.783Z cli cloudfield logs run-d4efn15cnv -> exit 0
+2026-12-23T08:22:42.908Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-phone/04-answered.png
+2026-12-23T08:22:42.908Z   ok (13472 ms)
+2026-12-23T08:22:43.057Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/asleep-phone

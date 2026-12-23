@@ -1,0 +1,351 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you"
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project"': project
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Working 13" [level=2]:
+      - button "Working 13" [expanded]
+    - list:
+      - listitem:
+        - button "Waiting for admin · Reply with exactly the word pong and nothing else; do not use tools. · 5 seconds ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:53 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Waiting for admin · Reply with exactly the word pong and nothing else; do not use tools. · 8 seconds ago · admin's session · nobody controls · you watching":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:51 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Waiting for admin · Reply with exactly the word pong and nothing else; do not use tools. · 8 seconds ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:50 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender mxzudda7 · 8 seconds ago · admin's session":
+          - text: Mail sender mxzudda7 12/23/2026, 8:00:50 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender for resets mxzuf1bb · 22 seconds ago · admin's session":
+          - text: Mail sender for resets mxzuf1bb 12/23/2026, 8:00:36 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Collapse 1 subsession" [expanded]
+        - button "Turn ended · Plan the import work mxzuddud · 1 subsession / 1 working · 31 seconds ago · admin's session · admin controls":
+          - text: Plan the import work mxzuddud 12/23/2026, 8:00:27 AM 1
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+        - list "Sessions in Plan the import work mxzuddud":
+          - listitem:
+            - button "Waiting for admin · write the importer · 31 seconds ago · admin's session":
+              - text: write the importer 12/23/2026, 8:00:27 AM
+              - time: now
+              - img "admin": A
+            - button "Open to the side"
+      - listitem:
+        - button "Collapse 1 subsession" [expanded]
+        - button "Turn ended · Prepare the release mxzu9xg8 · 1 subsession / 1 working · 44 seconds ago · admin's session · admin controls":
+          - text: Prepare the release mxzu9xg8 12/23/2026, 8:00:14 AM 1
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzu9xg8":
+          - listitem:
+            - button "Waiting for admin · review the totals change · 38 seconds ago · admin's session":
+              - text: review the totals change 12/23/2026, 8:00:20 AM
+              - time: now
+              - img "admin": A
+            - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 50 seconds ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:08 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 54 seconds ago · admin's session · admin controls":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:04 AM
+          - time: now
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 1 minute ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:59:51 AM
+          - time: 1m
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzu9wrt · 3 minutes ago · admin's session":
+          - text: Collect review notes mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 3m
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzu9wrt · 3 minutes ago · admin's session":
+          - text: Update the changelog mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 3m
+          - img "admin": A
+        - button "Open to the side"
+      - listitem:
+        - button "Waiting for admin · Reply with exactly the word pong and nothing else; do not use tools. · 4 minutes ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:56:54 AM
+          - time: 4m
+          - img "admin": A
+        - button "Open to the side"
+    - heading "Finished 1" [level=2]:
+      - button "Finished 1" [expanded]
+    - list:
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 55 seconds ago · admin's session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:03 AM
+          - time: now
+          - img "admin": A
+        - button "Resume"
+        - button "Open to the side"
+  - button "bob, server bob, Live":
+    - img "bob": B
+    - text: bob bob
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Waiting: Reply with exactly the word pong and nothing else; do not use tools." [selected]'
+      - button "Close Reply with exactly the word pong and nothing else; do not use tools."
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 13 working"': 13 working
+    - 'tabpanel "Waiting: Reply with exactly the word pong and nothing else; do not use tools."':
+      - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+      - status: Waiting
+      - 'button "Session tree: Waiting"': Waiting
+      - group "Multiplayer controls":
+        - group "Session controller": Nobody controls
+        - button "Take control"
+      - text: Waiting for admin mock-codex · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Review the sign-up copy mxzuf0hi
+            - button "Copy the message"
+            - text: admin
+            - time: 24 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:00 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:00 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: admin Sent
+            - time: 19 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 19 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:00 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: admin Sent
+            - time: 13 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 13 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:00 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: admin Sent
+            - time: 7 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:00 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 7 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:00 AM
+            - button "Open in Trace"
+        - status
+        - status
+        - status "The model provider refused this conversation 3 times in a row":
+          - text: The model provider refused this conversation 3 times in a row This is the provider's decision, not Cloudfield's.
+          - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.
+          - button "Show more"
+          - text: Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.
+          - button "Start a new conversation"
+          - button "Close session…"
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto review" [disabled]': Auto review
+        - 'button "Model: 6 Sol, Reasoning effort: Medium" [disabled]': 6 Sol Medium
+        - button "Context window, 9% used, 22.1K of 258.4K tokens": 9%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/review-the-sign-up-copy-mxzuf0hi"':
+          - code: cloudfield/review-the-sign-up-copy-mxzuf0hi
+        - button "Copy branch name"
+        - paragraph: Sends a suggestion. Delivers in 45 s unless the controller decides sooner.
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Waiting Waiting for admin
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-codex / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: In control
+          - definition: Nobody
+          - term: Watching
+          - definition:
+            - img "bob": B
+            - text: bob
+          - term: Created
+          - definition:
+            - time: 27 seconds ago
+          - term: Changed
+          - definition:
+            - time: 8 seconds ago
+          - term: Last reason
+          - definition: The model provider refused 3 turns in a row
+          - term: Task
+          - definition:
+            - paragraph: Review the sign-up copy mxzuf0hi
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/review-the-sign-up-copy-mxzuf0hi": cloudfield/review-the-sign-up-copy-mxzuf0hi
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: eca5b937
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

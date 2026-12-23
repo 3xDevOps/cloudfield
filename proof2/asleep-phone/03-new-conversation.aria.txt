@@ -1,0 +1,75 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Turn ended
+    - text: / Claude Code / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - text: Auto-allow
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Keep the headings.
+        - button "Copy the message"
+        - text: Sent
+        - time: 1 minute ago
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 1 minute ago
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 56 seconds ago
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 50 seconds ago
+      - article:
+        - text: New agent conversation
+        - time: now
+      - article:
+        - text: Mode set to auto
+        - time: now
+      - article:
+        - text: Mode set to bypassPermissions
+        - time: now
+      - article:
+        - text: Started a new agent conversation
+        - time: now
+        - text: 3 earlier messages are not carried into this conversation because the model provider refused them.
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: not set"'
+    - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/tidy-the-help-page-mxzv5pi4"':
+      - code: cloudfield/tidy-the-help-page-mxzv5pi4
+    - button "Copy branch name"
+    - button "Memory 46 MB of 8.0 GB"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

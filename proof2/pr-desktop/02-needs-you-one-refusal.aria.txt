@@ -1,0 +1,344 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 1 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - 'button "Needs you · Check the sign-in form · Stopped: the model provider refused the turn · reply to continue · 14 seconds ago · your session"':
+          - text: Check the sign-in form 12/23/2026, 8:24:55 AM
+          - time: now
+        - button "Reply"
+        - button "Open to the side"
+    - heading "Working 1" [level=2]:
+      - button "Working 1" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Update the changelog · 24 seconds ago · your session":
+          - text: Update the changelog 12/23/2026, 8:24:45 AM
+          - time: now
+        - button "Open to the side"
+    - heading "Finished 40" [level=2]:
+      - button "Finished 40" [expanded]
+    - list:
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 38 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:31 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 39 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:30 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Healthy over the restart mxzuzl2l · Closed without merging · 41 seconds ago · your session":
+          - text: Healthy over the restart mxzuzl2l 12/23/2026, 8:24:28 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Sender over the restart mxzuzl2l · Closed without merging · 43 seconds ago · your session":
+          - text: Sender over the restart mxzuzl2l 12/23/2026, 8:24:26 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 45 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:24 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 47 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:22 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Plan the export work mxzuui4l · Closed without merging · 1 subsession / 1 done · 50 seconds ago · your session":
+          - text: Plan the export work mxzuui4l 12/23/2026, 8:24:19 AM 1
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+        - list "Sessions in Plan the export work mxzuui4l":
+          - listitem:
+            - button "1 finished"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 52 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:17 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 54 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:15 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 57 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:12 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Mail sender mxzuo89e · Closed without merging · 59 seconds ago · your session":
+          - text: Mail sender mxzuo89e 12/23/2026, 8:24:10 AM
+          - time: now
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:08 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:06 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:03 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:24:01 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Mail sender for the switch mxzump3s · Closed without merging · 1 minute ago · your session":
+          - text: Mail sender for the switch mxzump3s 12/23/2026, 8:24:00 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:57 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Plan the import work mxzumon3 · Closed without merging · 1 subsession / 1 done · 1 minute ago · your session":
+          - text: Plan the import work mxzumon3 12/23/2026, 8:23:55 AM 1
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+        - list "Sessions in Plan the import work mxzumon3":
+          - listitem:
+            - button "1 finished"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:53 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:51 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:49 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:47 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:45 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:43 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Mail sender for resets mxzuf1bb · Closed without merging · 1 minute ago · your session":
+          - text: Mail sender for resets mxzuf1bb 12/23/2026, 8:23:41 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:39 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Mail sender mxzudda7 · Closed without merging · 2 minutes ago · your session":
+          - text: Mail sender mxzudda7 12/23/2026, 8:23:36 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:34 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:32 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Plan the import work mxzuddud · Closed without merging · 1 subsession / 1 done · 2 minutes ago · your session":
+          - text: Plan the import work mxzuddud 12/23/2026, 8:23:30 AM 1
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+        - list "Sessions in Plan the import work mxzuddud":
+          - listitem:
+            - button "1 finished"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:28 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Update the changelog mxzu9wrt · Closed without merging · 2 minutes ago · your session":
+          - text: Update the changelog mxzu9wrt 12/23/2026, 8:23:25 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Collect review notes mxzu9wrt · Closed without merging · 2 minutes ago · your session":
+          - text: Collect review notes mxzu9wrt 12/23/2026, 8:23:23 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:21 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Prepare the release mxzu9xg8 · Closed without merging · 1 subsession / 1 done · 2 minutes ago · your session":
+          - text: Prepare the release mxzu9xg8 12/23/2026, 8:23:18 AM 1
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzu9xg8":
+          - listitem:
+            - button "1 finished"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 2 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:23:16 AM
+          - time: 2m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 20 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:05:20 AM
+          - time: 20m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 21 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:04:10 AM
+          - time: 21m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 22 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:03:23 AM
+          - time: 22m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 25 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:03 AM
+          - time: 25m
+        - button "Resume"
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - heading "Needs you" [level=1]
+  - 'button "Status: 1 needs you. 1 working"': 1 needs you 1 working
+  - tablist "Needs you view":
+    - tab "Waiting 1" [selected]
+    - tab "Past questions"
+  - tabpanel "Waiting 1":
+    - text: Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - list "Needs you":
+      - listitem:
+        - group "Check the sign-in form":
+          - paragraph:
+            - button "Check the sign-in form"
+          - paragraph:
+            - time: 13 seconds ago
+          - text: "Reply Stopped: the model provider refused the turn · reply to continue"
+          - textbox "Reply to Check the sign-in form":
+            - /placeholder: Reply to the agent…
+          - button "Send" [disabled]
+          - button "Later"
+- status
+- status
+- region "Notifications alt+T"
+- alert

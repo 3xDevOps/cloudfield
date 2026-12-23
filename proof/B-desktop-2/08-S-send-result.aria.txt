@@ -1,0 +1,390 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 4 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 4 sessions need you"':
+    - text: project
+    - img "4 sessions need you": "4"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 4" [level=2]:
+      - button "Needs you 4" [expanded]
+    - list:
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 5 minutes ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:27:44 AM
+          - time: 5m
+        - button "Reply"
+        - button "Open to the side"
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 4 minutes ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:28:27 AM
+          - time: 4m
+        - button "Reply"
+        - button "Open to the side"
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 2 minutes ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:30:33 AM
+          - time: 2m
+        - button "Reply"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 35 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:32:16 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 8" [level=2]:
+      - button "Working 8" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Sender session S mxzp3dj9 · 7 seconds ago · your session · you control":
+          - text: Sender session S mxzp3dj9 12/23/2026, 5:32:44 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Parent session P mxzp3dj9 · 1 minute ago · your session":
+          - text: Parent session P mxzp3dj9 12/23/2026, 5:31:48 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Healthy session G mxzp3dj9 · 1 minute ago · your session":
+          - text: Healthy session G mxzp3dj9 12/23/2026, 5:31:43 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Sender session S mxzp17ld · 2 minutes ago · your session":
+          - text: Sender session S mxzp17ld 12/23/2026, 5:30:24 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Parent session P mxzp17ld · 3 minutes ago · your session":
+          - text: Parent session P mxzp17ld 12/23/2026, 5:30:07 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Healthy session G mxzp17ld · 3 minutes ago · your session":
+          - text: Healthy session G mxzp17ld 12/23/2026, 5:30:02 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reminder check C mxzozazy · 4 minutes ago · your session":
+          - text: Reminder check C mxzozazy 12/23/2026, 5:28:49 AM
+          - time: 4m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Control session C mxzoy8ev · 5 minutes ago · your session":
+          - text: Control session C mxzoy8ev 12/23/2026, 5:27:50 AM
+          - time: 5m
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Sender session S mxzp3dj9, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Turn ended: Sender session S mxzp3dj9" [selected]'
+      - button "Close Sender session S mxzp3dj9"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 4 need you. 8 working"': 4 need you
+    - 'tabpanel "Turn ended: Sender session S mxzp3dj9"':
+      - heading "Sender session S mxzp3dj9" [level=1]
+      - status: Turn ended
+      - 'button "Session tree: Turn ended"': Turn ended
+      - text: mock · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Sender session S mxzp3dj9
+            - button "Copy the message"
+            - time: 1 minute ago
+          - article:
+            - text: mock
+            - time: 05:31 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:31 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:31 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:31 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: "run: /usr/local/bin/aether-internal send --to run-yh5v4sk73v --body 'First mail, sent before the refusals.' --idempotency-key first-mxzp3dj9"
+            - button "Copy the message"
+            - text: Sent
+            - time: 57 seconds ago
+          - article:
+            - article "Message msg-xy9za85721":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+              - text: Sent
+              - time: now
+              - paragraph: First mail, sent before the refusals.
+          - article:
+            - text: mock
+            - time: 05:31 AM
+            - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-xy9za85721\",\"recipient_status\":\"needs-attention\"}}"
+            - text: Finished
+            - time: 05:31 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:31 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:31 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-8xeyykw7ya":
+              - img "Message"
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+              - img "to"
+              - text: This session Delivered
+              - time: now
+              - paragraph: "Session run-yh5v4sk73v could not read your message: the model provider refused its last 3 turns."
+          - article:
+            - text: Woken by new agent messages
+            - time: 35 seconds ago
+          - article:
+            - text: mock
+            - time: 05:32 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:32 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:32 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:32 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: "run: /usr/local/bin/aether-internal inbox"
+            - button "Copy the message"
+            - text: Sent
+            - time: 18 seconds ago
+          - article:
+            - text: mock
+            - time: 05:32 AM
+            - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-8xeyykw7ya\",\"kind\":\"message\",\"from_run_id\":\"run-yh5v4sk73v\",\"body\":\"Session run-yh5v4sk73v could not read your message: the model provider refused its last 3 turns.\",\"created_at\":\"2026-12-23T05:32:16Z\"}],\"ack_token\":\"ack-47480e5jnt\"}}"
+            - text: Finished
+            - time: 05:32 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:32 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:32 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: "run: /usr/local/bin/aether-internal send --to run-yh5v4sk73v --body 'Second mail, sent after the third refusal.' --idempotency-key second-mxzp3dj9"
+            - button "Copy the message"
+            - text: Sent
+            - time: 7 seconds ago
+          - article:
+            - article "Message msg-5mjazw70dg":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+              - text: Sent
+              - time: now
+              - paragraph: Second mail, sent after the third refusal.
+          - article:
+            - text: mock
+            - time: 05:32 AM
+            - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-5mjazw70dg\",\"recipient_status\":\"needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner mem-3e4v6s4nh4 starts a new conversation or changes the model.\"}}"
+            - text: Finished
+            - time: 05:32 AM
+            - button "Copy"
+            - button "Open in Trace"
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto"': Auto
+        - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1 High
+        - button "Context window, 3% used, 27.1K of 1M tokens": 3%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/sender-session-s-mxzp3dj9"':
+          - code: cloudfield/sender-session-s-mxzp3dj9
+        - button "Copy branch name"
+        - button "Memory 48 MB of 8.0 GB, CPU 0.02 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: Finished"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Turn ended
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 48 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.02 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 1 minute ago
+          - term: Changed
+          - definition:
+            - time: 7 seconds ago
+          - term: Last reason
+          - definition: Turn ended without a report
+          - term: Task
+          - definition:
+            - paragraph: Sender session S mxzp3dj9
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/sender-session-s-mxzp3dj9": cloudfield/sender-session-s-mxzp3dj9
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: a196d62e
+        - region "Agent messages":
+          - heading "Agent messages 3" [level=2]
+          - status
+          - list:
+            - listitem:
+              - article "Message msg-5mjazw70dg":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Reply with exactly the word pong and nothing else; do not use tools."
+                - text: Sent
+                - time: now
+                - paragraph: Second mail, sent after the third refusal.
+            - listitem:
+              - article "Message msg-8xeyykw7ya":
+                - img "Message"
+                - button "Reply with exactly the word pong and nothing else; do not use tools."
+                - img "to"
+                - text: This session Delivered
+                - time: now
+                - paragraph: "Session run-yh5v4sk73v could not read your message: the model provider refused its last 3 turns."
+            - listitem:
+              - article "Message msg-xy9za85721":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Reply with exactly the word pong and nothing else; do not use tools."
+                - text: Sent
+                - time: now
+                - paragraph: First mail, sent before the refusals.
+          - button "Hide from Chat"
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

@@ -1,0 +1,21 @@
+2026-12-23T08:06:30.805Z drive /home/build/clo733/drv2/mode.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:06:30.808Z step background workflow, then three refusals (Claude shape)
+2026-12-23T08:06:44.011Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/mode-desktop/01-B-background.png
+2026-12-23T08:06:44.042Z   FAIL innerText: Error: strict mode violation: locator('header') resolved to 2 elements:
+    1) <header class="shrink-0 bg-chrome pt-[var(--safe-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">…</header> aka getByRole('banner')
+    2) <header data-slot="pane-header" class="@container/views relative flex h-(--toolbar-height) shrink-0 items-center gap-1.5 pr-2 pl-2.5">…</header> aka getByRole('tabpanel', { name: 'Waiting for agents: Reply' }).locator('header')
+
+Call log:
+  - waiting for locator('header')
+
+2026-12-23T08:06:44.118Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/mode-desktop/02-failed-background-workflow-then-three-refusals-.png
+2026-12-23T08:06:44.118Z step mode switch
+2026-12-23T08:06:55.959Z cli cloudfield message run-c6myxmxeyv provider refuses the turn -> exit 0
+2026-12-23T08:07:01.656Z cli cloudfield message run-c6myxmxeyv provider refuses the turn -> exit 0
+2026-12-23T08:07:07.389Z cli cloudfield message run-c6myxmxeyv provider refuses the turn -> exit 0
+2026-12-23T08:07:23.157Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/mode-desktop/03-W-standard.png
+2026-12-23T08:07:23.333Z cli cloudfield sessions run-c6myxmxeyv -> exit 0
+2026-12-23T08:07:29.626Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/mode-desktop/04-W-enhanced-again.png
+2026-12-23T08:07:29.820Z cli cloudfield message run-c6myxmxeyv provider refuses the turn -> exit 0
+2026-12-23T08:07:35.342Z   ok (51224 ms)
+2026-12-23T08:07:41.884Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/mode-desktop

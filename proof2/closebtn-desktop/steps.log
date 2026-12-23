@@ -1,0 +1,23 @@
+2026-12-23T08:03:39.685Z drive /home/build/clo733/drv2/closebtn.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:03:39.689Z step close from the notice after 1500
+2026-12-23T08:03:47.308Z cli cloudfield message run-29s28am2e1 provider refuses as a message -> exit 0
+2026-12-23T08:03:53.044Z cli cloudfield message run-29s28am2e1 provider refuses as a message -> exit 0
+2026-12-23T08:03:58.796Z cli cloudfield message run-29s28am2e1 provider refuses as a message -> exit 0
+2026-12-23T08:04:09.410Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/closebtn-desktop/01-just-after-1500.png
+2026-12-23T08:04:17.594Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/closebtn-desktop/02-later-1500.png
+2026-12-23T08:04:17.594Z   ok (37905 ms)
+2026-12-23T08:04:17.594Z step close from the notice after 0
+2026-12-23T08:04:24.203Z cli cloudfield message run-gp3ywf8qe9 provider refuses as a message -> exit 0
+2026-12-23T08:04:29.962Z cli cloudfield message run-gp3ywf8qe9 provider refuses as a message -> exit 0
+2026-12-23T08:04:35.694Z cli cloudfield message run-gp3ywf8qe9 provider refuses as a message -> exit 0
+2026-12-23T08:04:43.296Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/closebtn-desktop/03-just-after-0.png
+2026-12-23T08:04:51.428Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/closebtn-desktop/04-later-0.png
+2026-12-23T08:04:51.429Z   ok (33835 ms)
+2026-12-23T08:04:51.429Z step close from the notice after 4000
+2026-12-23T08:04:57.596Z cli cloudfield message run-6jxyn7cka6 provider refuses as a message -> exit 0
+2026-12-23T08:05:03.331Z cli cloudfield message run-6jxyn7cka6 provider refuses as a message -> exit 0
+2026-12-23T08:05:09.032Z cli cloudfield message run-6jxyn7cka6 provider refuses as a message -> exit 0
+2026-12-23T08:05:20.537Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/closebtn-desktop/05-just-after-4000.png
+2026-12-23T08:05:28.643Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/closebtn-desktop/06-later-4000.png
+2026-12-23T08:05:28.643Z   ok (37214 ms)
+2026-12-23T08:05:28.946Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/closebtn-desktop

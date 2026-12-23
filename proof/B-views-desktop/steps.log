@@ -1,0 +1,19 @@
+2026-12-23T05:36:15.373Z drive /home/build/clo733/drv/views.ts on desktop (1280x720, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:36:15.374Z step close the sessions of the earlier drives
+2026-12-23T05:36:15.513Z cli cloudfield close run-mrd27q561z --abandoned -> exit 1
+2026-12-23T05:36:15.642Z cli cloudfield close run-sah7zxbx0z --abandoned -> exit 1
+2026-12-23T05:36:15.786Z cli cloudfield close run-pjhx5cjhg7 --abandoned -> exit 1
+2026-12-23T05:36:15.909Z cli cloudfield close run-nyq6b716bq --abandoned -> exit 1
+2026-12-23T05:36:16.025Z cli cloudfield close run-4ndj4jpw39 --abandoned -> exit 1
+2026-12-23T05:36:16.144Z cli cloudfield close run-zygwkh1evf --abandoned -> exit 1
+2026-12-23T05:36:16.264Z cli cloudfield close run-rzkc1djx3f --abandoned -> exit 1
+2026-12-23T05:36:16.419Z cli cloudfield close run-pdzx0csfrd --abandoned -> exit 1
+2026-12-23T05:36:16.419Z   ok (1045 ms)
+2026-12-23T05:36:16.419Z step views at 1280
+2026-12-23T05:36:18.721Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-desktop/01-notice-1280.png
+2026-12-23T05:36:19.376Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-desktop/02-dialog-1280.png
+2026-12-23T05:36:21.114Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-desktop/03-home-board-1280.png
+2026-12-23T05:36:22.459Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-desktop/04-home-list-1280.png
+2026-12-23T05:36:24.651Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-desktop/05-needs-you-1280.png
+2026-12-23T05:36:24.651Z   ok (8232 ms)
+2026-12-23T05:36:25.617Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-desktop

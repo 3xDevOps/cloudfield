@@ -1,0 +1,11 @@
+2026-12-23T08:50:31.560Z drive /home/build/clo733/drv3/base.ts on desktop (1280x720, dark), run /tmp/cfv-kLuCLW
+2026-12-23T08:50:31.562Z step three Codex-shape refused turns on the base
+2026-12-23T08:50:47.284Z cli cloudfield message run-kcecpn8ts4 provider refuses as a message -> exit 0
+2026-12-23T08:50:52.913Z cli cloudfield message run-kcecpn8ts4 provider refuses as a message -> exit 0
+2026-12-23T08:50:58.546Z cli cloudfield message run-kcecpn8ts4 provider refuses as a message -> exit 0
+2026-12-23T08:51:11.344Z shot /tmp/cloudfield-verify-evidence-1000/cfv-kLuCLW/before-desktop/01-session.png
+2026-12-23T08:51:11.452Z cli cloudfield sessions run-kcecpn8ts4 -> exit 0
+2026-12-23T08:51:18.037Z shot /tmp/cloudfield-verify-evidence-1000/cfv-kLuCLW/before-desktop/02-needs-you.png
+2026-12-23T08:51:20.626Z shot /tmp/cloudfield-verify-evidence-1000/cfv-kLuCLW/before-desktop/03-board.png
+2026-12-23T08:51:20.626Z   ok (49064 ms)
+2026-12-23T08:51:20.750Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-kLuCLW/before-desktop

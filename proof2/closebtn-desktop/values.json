@@ -1,0 +1,51 @@
+{
+  "V1500": "run-29s28am2e1",
+  "req_1798013046730": "v1/run.close_check",
+  "res_1798013046751": "200 {\"runs\":[{\"run_id\":\"run-29s28am2e1\",\"warnings\":[],\"merged_pull_request\":false,\"idle_since\":\"2026-12-23T08:03:47Z\"}]}",
+  "dialog1500": "Close this session?\n\nReply with exactly the word pong and nothing else; do not use tools.\n\nClosing does not push, merge or close a pull request. Mark complete to finish without reporting a merge or abandoning the task. Cloudfield saves the work, then removes the sandbox, including ignored files and running processes. Resume starts a new sandbox from the saved work.\n\nCancel\nClose as abandoned\nClose as merged\nMark complete",
+  "req_1798013048438": "v1/run.close",
+  "dialog_open_after1500": false,
+  "toasts1500": [],
+  "res_1798013052371": "200 {\"run\":{\"id\":\"run-29s28am2e1\",\"workspace_id\":\"ws-7m2hfs0tk1\",\"member_id\":\"mem-vq4zmhpx0y\",\"account_member_id\":\"mem-vq4zmhpx0y\",\"task\":\"Close from the notice 1500 mxzuj12h\",\"title\":\"Reply with exactly the word pong and nothing else; do not use tools.\",\"harness\":\"mock-codex\",\"mode\":\"acp\",\"permission\":\"default\",\"launched_by\":\"mem-vq4zmhpx0y\",\"acp\":true,\"status\":\"abandoned\",\"reason\":\"closed\",\"status_seq\":11,\"paused\":false,\"sandbox\":{\"state\":\"none\"},\"controller_member_id\":\"mem-vq4zmhpx0y\",\"last_controller_member_id\":\"mem-vq4zmhpx0y\",\"pending_inputs\":[],\"branch\":\"cloudfield/close-from-the-notice-150",
+  "V_after1500": {
+    "id": "run-29s28am2e1",
+    "status": "abandoned",
+    "reason": "closed",
+    "sandbox": "none",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "V0": "run-gp3ywf8qe9",
+  "req_1798013082185": "v1/run.close_check",
+  "res_1798013082223": "200 {\"runs\":[{\"run_id\":\"run-gp3ywf8qe9\",\"warnings\":[],\"merged_pull_request\":false,\"idle_since\":\"2026-12-23T08:04:19Z\"}]}",
+  "dialog0": "Close this session?\n\nReply with exactly the word pong and nothing else; do not use tools.\n\nClosing does not push, merge or close a pull request. Mark complete to finish without reporting a merge or abandoning the task. Cloudfield saves the work, then removes the sandbox, including ignored files and running processes. Resume starts a new sandbox from the saved work.\n\nCancel\nClose as abandoned\nClose as merged\nMark complete",
+  "dialog_open_after0": false,
+  "toasts0": [
+    "The session changed while its close was being checked, so it was not closed"
+  ],
+  "V_after0": {
+    "id": "run-gp3ywf8qe9",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "V4000": "run-6jxyn7cka6",
+  "req_1798013115586": "v1/run.close_check",
+  "res_1798013115595": "200 {\"runs\":[{\"run_id\":\"run-6jxyn7cka6\",\"warnings\":[],\"merged_pull_request\":false,\"idle_since\":\"2026-12-23T08:05:09Z\"}]}",
+  "dialog4000": "Close this session?\n\nReply with exactly the word pong and nothing else; do not use tools.\n\nClosing does not push, merge or close a pull request. Mark complete to finish without reporting a merge or abandoning the task. Cloudfield saves the work, then removes the sandbox, including ignored files and running processes. Resume starts a new sandbox from the saved work.\n\nCancel\nClose as abandoned\nClose as merged\nMark complete",
+  "req_1798013119687": "v1/run.close",
+  "dialog_open_after4000": false,
+  "toasts4000": [],
+  "res_1798013122241": "200 {\"run\":{\"id\":\"run-6jxyn7cka6\",\"workspace_id\":\"ws-7m2hfs0tk1\",\"member_id\":\"mem-vq4zmhpx0y\",\"account_member_id\":\"mem-vq4zmhpx0y\",\"task\":\"Close from the notice 4000 mxzuj12h\",\"title\":\"Reply with exactly the word pong and nothing else; do not use tools.\",\"harness\":\"mock-codex\",\"mode\":\"acp\",\"permission\":\"default\",\"launched_by\":\"mem-vq4zmhpx0y\",\"acp\":true,\"status\":\"abandoned\",\"reason\":\"closed\",\"status_seq\":11,\"paused\":false,\"sandbox\":{\"state\":\"none\"},\"controller_member_id\":\"mem-vq4zmhpx0y\",\"last_controller_member_id\":\"mem-vq4zmhpx0y\",\"pending_inputs\":[],\"branch\":\"cloudfield/close-from-the-notice-400",
+  "V_after4000": {
+    "id": "run-6jxyn7cka6",
+    "status": "abandoned",
+    "reason": "closed",
+    "sandbox": "none",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  }
+}

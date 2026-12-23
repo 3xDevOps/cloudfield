@@ -1,0 +1,29 @@
+2026-12-23T05:38:26.477Z drive /home/build/clo733/drv/d.ts on desktop (1280x720, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:38:26.479Z step P starts a subsession on mock-codex
+2026-12-23T05:38:26.599Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:38:26.854Z cli cloudfield message run-be1wc8ctkz run: /usr/local/bin/aether-internal subsession start --harness mock-codex --mode enhanced --purpose 'review the totals change' --task 'Review the totals change mxzpc9wv' --idempotency-key d-mxzpc9wv; /usr/local/bin/aether-internal subsession list -> exit 0
+2026-12-23T05:38:32.492Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:38:38.222Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/D-desktop/01-D-child-launched.png
+2026-12-23T05:38:38.223Z   ok (11744 ms)
+2026-12-23T05:38:38.223Z step the subsession is refused 3 times
+2026-12-23T05:38:42.376Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:38:42.502Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:38:42.632Z cli cloudfield message run-7rgfb63emr provider refuses as a message -> exit 0
+2026-12-23T05:38:48.344Z cli cloudfield message run-7rgfb63emr provider refuses as a message -> exit 0
+2026-12-23T05:38:54.007Z cli cloudfield message run-7rgfb63emr provider refuses as a message -> exit 0
+2026-12-23T05:39:00.603Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/D-desktop/02-D-child-refused.png
+2026-12-23T05:39:00.603Z   ok (22380 ms)
+2026-12-23T05:39:00.603Z step P gets one notice after about a minute
+2026-12-23T05:39:14.778Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:39:14.923Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:39:15.072Z cli cloudfield message run-be1wc8ctkz run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T05:39:20.710Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:39:22.738Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/D-desktop/03-D-parent-notice.png
+2026-12-23T05:39:22.738Z   ok (22135 ms)
+2026-12-23T05:39:22.738Z step a fourth refusal sends P nothing new
+2026-12-23T05:39:22.890Z cli cloudfield message run-7rgfb63emr provider refuses as a message -> exit 0
+2026-12-23T05:41:08.542Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:41:08.686Z cli cloudfield message run-be1wc8ctkz run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T05:41:14.327Z cli cloudfield logs run-be1wc8ctkz -> exit 0
+2026-12-23T05:41:14.327Z   ok (111589 ms)
+2026-12-23T05:41:30.130Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/D-desktop

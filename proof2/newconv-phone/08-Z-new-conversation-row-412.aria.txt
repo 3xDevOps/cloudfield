@@ -1,0 +1,105 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Turn ended
+    - text: / mock-next / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Keep the old file names.
+        - button "Copy the message"
+        - text: Sent
+        - time: 47 seconds ago
+      - article:
+        - text: "run: echo 3 >/tmp/refuse-next; cat /tmp/refuse-next"
+        - button "Copy the message"
+        - text: Sent
+        - time: 41 seconds ago
+      - article:
+        - text: Add the missing column headings.
+        - button "Copy the message"
+        - text: Sent
+        - time: 31 seconds ago
+      - article:
+        - article "Message msg-g6wcqfb1x9":
+          - img "Message"
+          - button "Mail sender mxzuo89e"
+          - img "to"
+          - text: This session Sent
+          - time: now
+          - paragraph: Note 1 from the sender.
+      - article:
+        - article "Message msg-wbkbj1vytv":
+          - img "Message"
+          - text: This session
+          - img "to"
+          - button "Mail sender mxzuo89e"
+          - text: Sent
+          - time: now
+          - paragraph: "Session run-ec2tk8m4gn could not read your message: the model provider refused its last 3 turns."
+      - article:
+        - text: New agent conversation
+        - time: now
+      - article:
+        - text: Mode set to agent
+        - time: now
+      - article:
+        - text: Started a new agent conversation
+        - time: now
+        - text: 1 earlier message is not carried into this conversation because the model provider refused it.
+      - article:
+        - text: Woken by new agent messages
+        - time: now
+      - article:
+        - text: mock-next
+        - time: 08:09 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 08:09 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-next
+        - time: 08:09 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 08:09 AM
+        - button "Copy"
+        - button "Open in Trace"
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto review"'
+    - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol
+    - button "Context window, 9% used, 22.1K of 258.4K tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/tidy-the-export-page-mxzuo89e"':
+      - code: cloudfield/tidy-the-export-page-mxzuo89e
+    - button "Copy branch name"
+    - button "Memory 48 MB of 8.0 GB, CPU 0.08 of 8 cores"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: Finished"
+  - status
+  - status
+  - status
+- status
+- status: "write the importer: Needs you"
+- region "Notifications alt+T"
+- alert

@@ -1,0 +1,6 @@
+2026-12-23T05:49:35.739Z drive /home/build/clo733/drv/ylog.ts on desktop (1280x720, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:49:35.740Z step Y transcript
+2026-12-23T05:49:35.875Z cli cloudfield logs run-8nzab5b44t -> exit 0
+2026-12-23T05:49:39.460Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/F-transcript-desktop/01-timeline.png
+2026-12-23T05:49:39.460Z   ok (3720 ms)
+2026-12-23T05:49:39.979Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/F-transcript-desktop

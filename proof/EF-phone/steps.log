@@ -1,0 +1,43 @@
+2026-12-23T05:49:43.779Z drive /home/build/clo733/drv/ef.ts on phone (412x839, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:49:43.781Z step E: a session on the default mock, refused 3 times with Claude's stop reason
+2026-12-23T05:49:55.910Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone/01-E-claude-one-refusal.png
+2026-12-23T05:50:07.233Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:50:07.398Z cli cloudfield message run-2jjyjkf7gy run: /usr/local/bin/aether-internal send --to run-etbg6e1exm --body 'Mail while refused.' --idempotency-key x-mxzpqsit -> exit 0
+2026-12-23T05:50:13.041Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:50:18.165Z cli cloudfield logs run-etbg6e1exm -> exit 0
+2026-12-23T05:50:18.273Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone/02-E-claude-three-refusals.png
+2026-12-23T05:50:18.273Z   ok (34492 ms)
+2026-12-23T05:50:18.273Z step E: a fourth refusal raises the number
+2026-12-23T05:50:23.987Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone/03-E-four-refusals.png
+2026-12-23T05:50:23.987Z   ok (5714 ms)
+2026-12-23T05:50:23.987Z step E: a normal message is sent as typed and answered; the mail then wakes the session
+2026-12-23T05:50:24.119Z cli cloudfield logs run-etbg6e1exm -> exit 0
+2026-12-23T05:50:29.839Z cli cloudfield logs run-etbg6e1exm -> exit 0
+2026-12-23T05:50:34.014Z cli cloudfield logs run-etbg6e1exm -> exit 0
+2026-12-23T05:50:35.114Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone/04-E-after-normal-message.png
+2026-12-23T05:50:35.114Z   ok (11127 ms)
+2026-12-23T05:50:35.114Z step F: a fresh session on the recording codex mock, refused 3 times, with mail before and after
+2026-12-23T05:51:03.961Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:51:04.107Z cli cloudfield message run-2jjyjkf7gy run: /usr/local/bin/aether-internal send --to run-1dgxdqj443 --body 'Mail while Y is refused.' --idempotency-key y-mxzpqsit -> exit 0
+2026-12-23T05:51:09.761Z cli cloudfield logs run-2jjyjkf7gy -> exit 0
+2026-12-23T05:51:44.894Z cli cloudfield logs run-1dgxdqj443 -> exit 0
+2026-12-23T05:51:45.017Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone/05-F-before.png
+2026-12-23T05:51:45.017Z   ok (69903 ms)
+2026-12-23T05:51:45.017Z step F: Start a new conversation, confirm
+2026-12-23T05:51:45.160Z cli cloudfield logs run-1dgxdqj443 -> exit 0
+2026-12-23T05:51:45.767Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone/06-F-dialog.png
+2026-12-23T05:51:46.360Z cli cloudfield logs run-1dgxdqj443 -> exit 0
+2026-12-23T05:51:50.500Z cli cloudfield logs run-1dgxdqj443 -> exit 0
+2026-12-23T05:51:51.624Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone/07-F-new-conversation.png
+2026-12-23T05:51:51.624Z   ok (6607 ms)
+2026-12-23T05:51:51.624Z step F: a normal message is answered in the new conversation
+2026-12-23T05:51:57.327Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone/08-F-normal-message-answered.png
+2026-12-23T05:51:57.466Z cli cloudfield logs run-1dgxdqj443 -> exit 0
+2026-12-23T05:51:57.586Z cli cloudfield sessions run-1dgxdqj443 -> exit 0
+2026-12-23T05:51:57.586Z   ok (5962 ms)
+2026-12-23T05:51:57.586Z step F: what the mock received
+2026-12-23T05:51:57.722Z cli cloudfield logs run-1dgxdqj443 -> exit 0
+2026-12-23T05:51:57.895Z cli cloudfield message run-1dgxdqj443 run: grep -E "session/(new|prompt|load|resume)" /tmp/acp-in.jsonl | tail -n 5 -> exit 0
+2026-12-23T05:52:03.529Z cli cloudfield logs run-1dgxdqj443 -> exit 0
+2026-12-23T05:52:03.530Z   ok (5944 ms)
+2026-12-23T05:52:08.667Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/EF-phone

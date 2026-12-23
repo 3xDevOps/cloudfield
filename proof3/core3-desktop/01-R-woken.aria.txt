@@ -1,0 +1,370 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 7 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 7 sessions need you"':
+    - text: project
+    - img "7 sessions need you": "7"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 7" [level=2]:
+      - button "Needs you 7" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Check the sign-in form · The model provider refused 3 turns in a row · 4 minutes ago · your session":
+          - text: Check the sign-in form 12/23/2026, 8:43:04 AM
+          - time: 4m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Move the settings page · The model provider refused 3 turns in a row · 4 minutes ago · your session":
+          - text: Move the settings page 12/23/2026, 8:43:26 AM
+          - time: 4m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Check the sign-in form on small screens · The model provider refused 3 turns in a row · 2 minutes ago · your session":
+          - text: Check the sign-in form on small screens 12/23/2026, 8:44:50 AM
+          - time: 2m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Round the invoice totals · The model provider refused 3 turns in a row · 2 minutes ago · your session":
+          - text: Round the invoice totals 12/23/2026, 8:44:55 AM
+          - time: 2m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Move the settings page on small screens · The model provider refused 3 turns in a row · 2 minutes ago · your session":
+          - text: Move the settings page on small screens 12/23/2026, 8:45:13 AM
+          - time: 2m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Trim the build log mxzvzkme · The model provider refused 3 turns in a row · 2 minutes ago · your session":
+          - text: Trim the build log mxzvzkme 12/23/2026, 8:45:14 AM
+          - time: 2m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Trim the test log mxzvzkme · The model provider refused 3 turns in a row · 1 minute ago · your session":
+          - text: Trim the test log mxzvzkme 12/23/2026, 8:45:48 AM
+          - time: 1m
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 6" [level=2]:
+      - button "Working 6" [expanded]
+    - list:
+      - listitem:
+        - button "Collapse 1 subsession" [expanded]
+        - button "Waiting for 1 subsession · Prepare the release mxzw2qkr · 1 subsession / 1 working · 3 seconds ago · your session":
+          - text: Prepare the release mxzw2qkr 12/23/2026, 8:47:05 AM 1
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzw2qkr":
+          - listitem:
+            - button "Turn ended · review the totals change · 1 second ago · your session":
+              - text: review the totals change 12/23/2026, 8:47:07 AM
+              - time: now
+            - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 11 seconds ago · your session · you control":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:46:58 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Round the invoice totals · 13 seconds ago · your session · you control":
+          - text: Round the invoice totals 12/23/2026, 8:46:56 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzvzl78 · 2 minutes ago · your session":
+          - text: Update the changelog mxzvzl78 12/23/2026, 8:45:12 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzvzl78 · 2 minutes ago · your session":
+          - text: Collect review notes mxzvzl78 12/23/2026, 8:45:12 AM
+          - time: 2m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Prepare the release mxzvzk79 · 3 minutes ago · your session":
+          - text: Prepare the release mxzvzk79 12/23/2026, 8:44:36 AM
+          - time: 3m
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Turn ended: Reply with exactly the word pong and nothing else; do not use tools." [selected]'
+      - button "Close Reply with exactly the word pong and nothing else; do not use tools."
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 7 need you. 6 working"': 7 need you
+    - 'tabpanel "Turn ended: Reply with exactly the word pong and nothing else; do not use tools."':
+      - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+      - status: Turn ended
+      - 'button "Session tree: Turn ended"': Turn ended
+      - text: mock-codex · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Check the export form mxzvzl78
+            - button "Copy the message"
+            - time: 3 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 08:44 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:44 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-codex
+            - time: 08:44 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:44 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 2 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 08:44 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 2 minutes ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:44 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 2 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 08:44 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 2 minutes ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:44 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 2 minutes ago
+          - article:
+            - text: mock-codex
+            - time: 08:45 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 2 minutes ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:45 AM
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-s81ycj4wwp":
+              - img "Message"
+              - button "Collect review notes mxzvzl78"
+              - img "to"
+              - text: This session Sent
+              - time: 2m
+              - paragraph: Mail after the third refusal.
+          - article:
+            - text: What is left to do on the form?
+            - button "Copy the message"
+            - text: Sent
+            - time: 11 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:46 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:46 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: Woken by new agent messages
+            - time: 11 seconds ago
+          - article:
+            - text: mock-codex
+            - time: 08:46 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:46 AM
+            - button "Copy"
+            - button "Open in Trace"
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto review"': Auto review
+        - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol Medium
+        - button "Context window, 9% used, 22.1K of 258.4K tokens": 9%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/check-the-export-form-mxzvzl78"':
+          - code: cloudfield/check-the-export-form-mxzvzl78
+        - button "Copy branch name"
+        - button "Memory 47 MB of 8.0 GB, CPU 0.01 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: Finished"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Turn ended
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-codex / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 47 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.01 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 3 minutes ago
+          - term: Changed
+          - definition:
+            - time: 11 seconds ago
+          - term: Last reason
+          - definition: Turn ended without a report
+          - term: Task
+          - definition:
+            - paragraph: Check the export form mxzvzl78
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/check-the-export-form-mxzvzl78": cloudfield/check-the-export-form-mxzvzl78
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: 1e76598d
+        - region "Agent messages":
+          - heading "Agent messages 1" [level=2]
+          - status
+          - list:
+            - listitem:
+              - article "Message msg-s81ycj4wwp":
+                - img "Message"
+                - button "Collect review notes mxzvzl78"
+                - img "to"
+                - text: This session Sent
+                - time: 2m
+                - paragraph: Mail after the third refusal.
+          - button "Hide from Chat"
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

@@ -1,0 +1,473 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 3 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 3 sessions need you"':
+    - text: project
+    - img "3 sessions need you": "3"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 3" [level=2]:
+      - button "Needs you 3" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 22 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:32:16 AM
+          - time: 22m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Collapse 1 subsession" [expanded]
+        - button "Waiting for 1 subsession · Parent session P mxzp3dj9 · 3 subsessions / 1 working / 2 needs you · 7 seconds ago · your session · you control":
+          - text: Parent session P mxzp3dj9 12/23/2026, 5:54:31 AM 3
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Parent session P mxzp3dj9":
+          - listitem:
+            - button "Needs you · review the totals change · The model provider refused 7 turns in a row · 9 minutes ago · your session":
+              - text: review the totals change 12/23/2026, 5:45:23 AM
+              - time: 9m
+            - button "Open"
+            - button "Open to the side"
+          - listitem:
+            - button "Turn ended · review the totals change · 10 minutes ago · your session":
+              - text: review the totals change 12/23/2026, 5:44:51 AM
+              - time: 10m
+            - button "Open to the side"
+          - listitem:
+            - button "Needs you · review the totals change · The model provider refused 3 turns in a row · 1 minute ago · your session":
+              - text: review the totals change 12/23/2026, 5:53:25 AM
+              - time: 1m
+            - button "Open"
+            - button "Open to the side"
+    - heading "Working 6" [level=2]:
+      - button "Working 6" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 3 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:51:57 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Sender session S mxzp3dj9 · 4 minutes ago · your session":
+          - text: Sender session S mxzp3dj9 12/23/2026, 5:51:04 AM
+          - time: 4m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Claude-shape session phone mxzpqsit · 4 minutes ago · your session":
+          - text: Claude-shape session phone mxzpqsit 12/23/2026, 5:50:24 AM
+          - time: 4m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 11 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:43:48 AM
+          - time: 11m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Claude-shape session desktop mxzpgarc · 12 minutes ago · your session":
+          - text: Claude-shape session desktop mxzpgarc 12/23/2026, 5:42:14 AM
+          - time: 12m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Healthy session G mxzp3dj9 · 22 minutes ago · your session":
+          - text: Healthy session G mxzp3dj9 12/23/2026, 5:32:52 AM
+          - time: 22m
+        - button "Open to the side"
+    - heading "Finished 8" [level=2]:
+      - button "Finished 8" [expanded]
+    - list:
+      - listitem:
+        - button "Closed · Parent session P mxzp17ld · Closed without merging · 17 minutes ago · your session":
+          - text: Parent session P mxzp17ld 12/23/2026, 5:37:53 AM
+          - time: 17m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Healthy session G mxzp17ld · Closed without merging · 17 minutes ago · your session":
+          - text: Healthy session G mxzp17ld 12/23/2026, 5:37:51 AM
+          - time: 17m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Sender session S mxzp17ld · Closed without merging · 17 minutes ago · your session":
+          - text: Sender session S mxzp17ld 12/23/2026, 5:37:49 AM
+          - time: 17m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 17 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:46 AM
+          - time: 17m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reminder check C mxzozazy · Closed without merging · 17 minutes ago · your session":
+          - text: Reminder check C mxzozazy 12/23/2026, 5:37:44 AM
+          - time: 17m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 17 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:42 AM
+          - time: 17m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Control session C mxzoy8ev · Closed without merging · 17 minutes ago · your session":
+          - text: Control session C mxzoy8ev 12/23/2026, 5:37:40 AM
+          - time: 17m
+        - button "Resume"
+        - button "Open to the side"
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 17 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:37:38 AM
+          - time: 17m
+        - button "Resume"
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Parent session P mxzp3dj9, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Waiting for agents: Parent session P mxzp3dj9" [selected]'
+      - button "Close Parent session P mxzp3dj9"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 3 need you. 6 working"': 3 need you
+    - 'tabpanel "Waiting for agents: Parent session P mxzp3dj9"':
+      - heading "Parent session P mxzp3dj9" [level=1]
+      - status: Waiting for agents
+      - 'button "Session tree: Waiting for agents"': Waiting for agents
+      - text: Waiting for 1 subsession mock · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: mock
+            - time: 05:52 AM
+            - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"run_id\":\"run-e8agh4thfk\",\"parent_run_id\":\"run-be1wc8ctkz\",\"root_run_id\":\"run-be1wc8ctkz\",\"purpose\":\"review the totals change\",\"harness\":\"mock-codex\",\"mode\":\"enhanced\",\"owner_member_id\":\"mem-3e4v6s4nh4\",\"account_member_id\":\"mem-3e4v6s4nh4\",\"state\":\"queued\",\"base_commit\":\"a196d62e129f191551d50bc4be0dca65e792217b\",\"created_at\":\"2026-12-23T05:52:51Z\",\"next\":\"Queued until one of this session's subsessions finishes (cloudfield-internal subsession options shows the limits). The subsession's report arrives in your inbox and wakes you: end your turn or report waiting --for agents. Do not poll it.\"}} {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"children\":[{\"run_id\":\"run-7rgfb63emr\",\"parent_run_id\":\"run-be1wc8ctkz\",\"root_run_id\":\"run-be1wc8ctkz\",\"purpose\":\"review the totals change\",\"harness\":\"mock-codex\",\"mode\":\"enhanced\",\"owner_member_id\":\"mem-3e4v6s4nh4\",\"account_member_id\":\"mem-3e4v6s4nh4\",\"state\":\"needs-you\",\"branch\":\"cloudfield/review-the-totals-change-mxzpc9wv\",\"base_commit\":\"a196d62e129f191551d50bc4be0dca65e792217b\",\"error\":\"The model provider refused 7 turns in a row\",\"created_at\":\"2026-12-23T05:38:26Z\"},{\"run_id\":\"run-1shafap3yk\",\"parent_run_id\":\"run-be1wc8ctkz\",\"root_run_id\":\"run-be1wc8ctkz\",\"purpose\":\"review the totals change\",\"harness\":\"mock-codex\",\"mode\":\"enhanced\",\"owner_member_id\":\"mem-3e4v6s4nh4\",\"account_member_id\":\"mem-3e4v6s4nh4\",\"state\":\"waiting\",\"branch\":\"cloudfield/review-the-totals-change-mxzpki2t\",\"base_commit\":\"a196d62e129f191551d50bc4be0dca65e792217b\",\"created_at\":\"2026-12-23T05:44:50Z\"},{\"run_id\":\"run-e8agh4thfk\",\"parent_run_id\":\"run-be1wc8ctkz\",\"root_run_id\":\"run-be1wc8ctkz\",\"purpose\":\"review the totals change\",\"harness\":\"mock-codex\",\"mode\":\"enhanced\",\"owner_member_id\":\"mem-3e4v6s4nh4\",\"account_member_id\":\"mem-3e4v6s4nh4\",\"state\":\"starting\",\"base_commit\":\"a196d62e129f191551d50bc4be0dca65e792217b\",\"created_at\":\"2026-12-23T05:52:51Z\"}]}}"
+            - text: Finished
+            - time: 05:52 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:52 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:52 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: "run: /usr/local/bin/aether-internal inbox"
+            - button "Copy the message"
+            - text: Sent
+            - time: 2 minutes ago
+          - article:
+            - text: mock
+            - time: 05:52 AM
+            - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-h4m01j9jdz\",\"kind\":\"message\",\"correlation_id\":\"provisional:1798004691805572\",\"from_run_id\":\"run-1shafap3yk\",\"body\":\"Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message:\\n\\npong\",\"created_at\":\"2026-12-23T05:45:06Z\"},{\"id\":\"msg-9myce95g4g\",\"kind\":\"message\",\"correlation_id\":\"provisional:1798004723620516\",\"from_run_id\":\"run-7rgfb63emr\",\"body\":\"Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message:\\n\\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\\n\\n\",\"created_at\":\"2026-12-23T05:45:38Z\"}],\"ack_token\":\"ack-dj249mh89y\"}}"
+            - text: Finished
+            - time: 05:52 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-1hqa7jagp7":
+              - img "Message"
+              - button "review the totals change"
+              - img "to"
+              - text: This session Delivered
+              - time: 2m
+              - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+          - article:
+            - text: Woken by new agent messages
+            - time: 2 minutes ago
+          - article:
+            - text: mock
+            - time: 05:53 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:53 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:53 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:53 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-wh0kvzammy":
+              - img "Message"
+              - button "review the totals change"
+              - img "to"
+              - text: This session Delivered
+              - time: now
+              - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."
+              - button "Show more"
+          - article:
+            - text: Woken by new agent messages
+            - time: 58 seconds ago
+          - article:
+            - text: mock
+            - time: 05:53 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:53 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-v52qhpjy2h":
+              - img "Message"
+              - button "review the totals change"
+              - img "to"
+              - text: This session Delivered
+              - time: now
+              - paragraph: "Subsession run-e8agh4thfk (review the totals change) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-e8agh4thfk."
+              - button "Show more"
+          - article:
+            - text: Woken by new agent messages
+            - time: 11 seconds ago
+          - article:
+            - text: mock
+            - time: 05:54 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:54 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: "run: /usr/local/bin/aether-internal inbox"
+            - button "Copy the message"
+            - text: Sent
+            - time: 7 seconds ago
+          - article:
+            - text: mock
+            - time: 05:54 AM
+            - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-1hqa7jagp7\",\"kind\":\"message\",\"correlation_id\":\"provisional:1798005173029433\",\"from_run_id\":\"run-e8agh4thfk\",\"body\":\"Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message:\\n\\npong\",\"created_at\":\"2026-12-23T05:53:08Z\"},{\"id\":\"msg-wh0kvzammy\",\"kind\":\"message\",\"correlation_id\":\"provisional:1798005205021498\",\"from_run_id\":\"run-e8agh4thfk\",\"body\":\"Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message:\\n\\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\\n\\n\",\"created_at\":\"2026-12-23T05:53:40Z\"},{\"id\":\"msg-v52qhpjy2h\",\"kind\":\"message\",\"from_run_id\":\"run-e8agh4thfk\",\"body\":\"Subsession run-e8agh4thfk (review the totals change) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-e8agh4thfk.\",\"created_at\":\"2026-12-23T05:54:26Z\"}],\"ack_token\":\"ack-04mmvacw36\",\"acked\":true}}"
+            - text: Finished
+            - time: 05:54 AM
+            - button "Copy"
+            - button "Open in Trace"
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto"': Auto
+        - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1 High
+        - button "Context window, 3% used, 27.1K of 1M tokens": 3%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/parent-session-p-mxzp3dj9"':
+          - code: cloudfield/parent-session-p-mxzp3dj9
+        - button "Copy branch name"
+        - button "Memory 47 MB of 8.0 GB, CPU 0.02 of 8 cores, Disk 0.0 GB of 32.0 GB": Memory CPU Disk
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: Finished"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Waiting for agents Waiting for 1 subsession
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 47 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.02 of 8 cores
+          - term: Sandbox size
+          - definition:
+            - text: 0.0 GB of its 32.0 GB limit root disk 0.0 GB checkouts 0.0 GB data disk with /tmp 0.0 GB measured
+            - time: 8 minutes ago
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 23 minutes ago
+          - term: Changed
+          - definition:
+            - time: 7 seconds ago
+          - term: Last reason
+          - definition: Waiting for 1 subsession
+          - term: Task
+          - definition:
+            - paragraph: Parent session P mxzp3dj9
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/parent-session-p-mxzp3dj9": cloudfield/parent-session-p-mxzp3dj9
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: a196d62e
+        - region "Subsessions":
+          - heading "Subsessions 3" [level=2]
+          - list "Subsessions of Parent session P mxzp3dj9":
+            - listitem:
+              - img "Needs you":
+                - img
+              - text: review the totals change
+              - paragraph: Needs you / mock-codex / On admin's account / Cost not reported
+              - paragraph: The model provider refused 7 turns in a row
+              - button "Open"
+            - listitem:
+              - img "Waiting":
+                - img
+              - text: review the totals change
+              - paragraph: Waiting / mock-codex / On admin's account / Cost not reported
+              - button "Open"
+            - listitem:
+              - img "Needs you":
+                - img
+              - text: review the totals change
+              - paragraph: Needs you / mock-codex / On admin's account / Cost not reported
+              - paragraph: The model provider refused 3 turns in a row
+              - button "Open"
+          - term: Cost
+          - definition: "At least $0.34: 3 sessions report no cost over 4 sessions, this one included"
+          - term: Tokens
+          - definition: 27K input, 4 output tokens
+          - term: Limits
+          - definition: 0 of 8 busy, 0 queued, 3 started
+        - region "Agent messages":
+          - heading "Agent messages 8" [level=2]
+          - status
+          - list:
+            - listitem:
+              - article "Message msg-v52qhpjy2h":
+                - img "Message"
+                - button "review the totals change"
+                - img "to"
+                - text: This session Delivered
+                - time: now
+                - paragraph: "Subsession run-e8agh4thfk (review the totals change) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-e8agh4thfk."
+                - button "Show more"
+            - listitem:
+              - article "Message msg-wh0kvzammy":
+                - img "Message"
+                - button "review the totals change"
+                - img "to"
+                - text: This session Delivered
+                - time: now
+                - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."
+                - button "Show more"
+            - listitem:
+              - article "Message msg-1hqa7jagp7":
+                - img "Message"
+                - button "review the totals change"
+                - img "to"
+                - text: This session Delivered
+                - time: 2m
+                - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+            - listitem:
+              - article "Message msg-9myce95g4g":
+                - img "Message"
+                - button "review the totals change"
+                - img "to"
+                - text: This session Acknowledged
+                - time: 9m
+                - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."
+                - button "Show more"
+            - listitem:
+              - article "Message msg-h4m01j9jdz":
+                - img "Message"
+                - button "review the totals change"
+                - img "to"
+                - text: This session Acknowledged
+                - time: 10m
+                - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+          - button "Show all"
+          - button "Hide from Chat"
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

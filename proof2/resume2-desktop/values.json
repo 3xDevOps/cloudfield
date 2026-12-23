@@ -1,0 +1,64 @@
+{
+  "ids": {
+    "P": "run-yaj82k5b84",
+    "A": "run-72v6z2hnzn"
+  },
+  "A_after_3": {
+    "id": "run-72v6z2hnzn",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 1,
+    "controller": ""
+  },
+  "P_inbox_before_close": [
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-f043h840ht\",\"kind\":\"message\",\"correlation_id\":\"provisional:1798013562835153\",\"from_run_id\":\"run-72v6z2hnzn\",\"body\":\"Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message:\\n\\npong\",\"created_at\":\"2026-12-23T08:12:57Z\"},{\"id\":\"msg-6dc43a5k5k\",\"kind\":\"message\",\"from_run_id\":\"run-72v6z2hnzn\",\"body\":\"Session run-72v6z2hnzn could not read your message: the model provider refused its last 3 turns.\",\"created_at\":\"2026-12-23T08:13:30Z\"},{\"id\":\"msg-mfxsjcjjp5\",\"kind\":\"message\",\"from_run_id\":\"run-72v6z2hnzn\",\"body\":\"Subsession run-72v6z2hnzn (write the exporter) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-72v6z2hnzn.\",\"created_at\":\"2026-12-23T08:14:31Z\"}],\"ack_token\":\"ack-sk4macdeaq\"}}\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n",
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[],\"acked\":true}}\n"
+  ],
+  "close": {
+    "code": 0,
+    "stdout": "session run-72v6z2hnzn abandoned\nBefore closing run-72v6z2hnzn:\n  messages: 1 message from run-yaj82k5b84 is unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread\n",
+    "stderr": ""
+  },
+  "A_closed": {
+    "id": "run-72v6z2hnzn",
+    "status": "abandoned",
+    "reason": "closed",
+    "sandbox": "none",
+    "unacked": 0,
+    "controller": ""
+  },
+  "P_inbox_after_close": [
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-220q5bnazm\",\"kind\":\"message\",\"from_run_id\":\"run-72v6z2hnzn\",\"body\":\"Subsession run-72v6z2hnzn (write the exporter) ended abandoned with no new final report: closed\\nIts branch: cloudfield/write-the-exporter-mxzuui4l\",\"created_at\":\"2026-12-23T08:15:09Z\"}],\"ack_token\":\"ack-0b43f31xqc\"}}\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n",
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[],\"acked\":true}}\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n"
+  ],
+  "A_resumed": {
+    "id": "run-72v6z2hnzn",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "P_mail": "user: run: /usr/local/bin/aether-internal send --to run-72v6z2hnzn --body 'Mail after the resume.' --idempotency-key after-mxzuui4l\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-sbkbapfpcv\",\"recipient_status\":\"needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner mem-vq4zmhpx0y starts a new conversation or changes the model.\"}}\n",
+  "A_no_wake": {
+    "from": "2026-12-23T08:15:40.766Z",
+    "to": "2026-12-23T08:17:17.356Z",
+    "seconds": 95,
+    "states": [
+      "needs-attention | The model provider refused 3 turns in a row"
+    ],
+    "turns_started": 0
+  },
+  "A_end": {
+    "id": "run-72v6z2hnzn",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "none",
+    "unacked": 1,
+    "controller": ""
+  }
+}

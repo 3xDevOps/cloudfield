@@ -1,0 +1,167 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner
+- main:
+  - 'button "Workspace: project, 9 sessions need you"':
+    - text: project
+    - img "9 sessions need you": "9"
+  - 'button "Status: 9 need you. 3 working"': 9 need you
+  - button "Search"
+  - combobox "Session owner": Everyone
+  - heading "Home" [level=1]
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "Map"
+    - tab "Lanes"
+    - tab "Overlaps"
+  - tabpanel "Board":
+    - button "9 need you"
+    - text: 3 working Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 9" [level=2]:
+        - button "Needs you 9" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Check the sign-in form" [level=3]:
+              - button "Check the sign-in form"
+            - img "mock-next"
+            - time: 3m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Move the settings page" [level=3]:
+              - button "Move the settings page"
+            - img "mock-next"
+            - time: 3m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Check the sign-in form on small screens" [level=3]:
+              - button "Check the sign-in form on small screens"
+            - img "mock-next"
+            - time: 2m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Round the invoice totals" [level=3]:
+              - button "Round the invoice totals"
+            - img "mock-next"
+            - time: 1m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-codex"
+            - time: 1m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Move the settings page on small screens" [level=3]:
+              - button "Move the settings page on small screens"
+            - img "mock-next"
+            - time: 1m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Trim the build log mxzvzkme" [level=3]:
+              - button "Trim the build log mxzvzkme"
+            - img "mock-next"
+            - time: 1m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Trim the test log mxzvzkme" [level=3]:
+              - button "Trim the test log mxzvzkme"
+            - img "mock-next"
+            - time: now
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Round the invoice totals" [level=3]:
+              - button "Round the invoice totals"
+            - img "mock-next"
+            - time: now
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+    - region "Working":
+      - heading "Working 3" [level=2]:
+        - button "Working 3" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Update the changelog mxzvzl78" [level=3]:
+              - button "Update the changelog mxzvzl78"
+            - img "mock"
+            - text: Turn ended
+            - time: 1m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Collect review notes mxzvzl78" [level=3]:
+              - button "Collect review notes mxzvzl78"
+            - img "mock"
+            - text: Turn ended
+            - time: 1m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Prepare the release mxzvzk79" [level=3]:
+              - button "Prepare the release mxzvzk79"
+            - img "mock"
+            - text: Turn ended
+            - time: 2m
+            - button "Open"
+  - status: 9 need you
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 9": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session"
+    - listitem:
+      - button "Assistant"
+    - listitem:
+      - button "More pages": More
+- status
+- status: "Round the invoice totals: Needs you"
+- region "Notifications alt+T"
+- alert

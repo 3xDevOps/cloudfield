@@ -1,0 +1,49 @@
+2026-12-23T07:59:15.581Z drive /home/build/clo733/drv2/newconv.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T07:59:15.583Z step three refused typed prompts
+2026-12-23T07:59:47.109Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop/01-Y-before.png
+2026-12-23T07:59:48.534Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop/02-Y-dialog.png
+2026-12-23T07:59:55.250Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop/03-Y-new-conversation.png
+2026-12-23T07:59:56.670Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop/04-Y-new-conversation-row-1280.png
+2026-12-23T08:00:03.528Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop/05-Y-carries-on.png
+2026-12-23T08:00:03.834Z cli cloudfield logs run-ksw667ye1d -> exit 0
+2026-12-23T08:00:04.206Z cli cloudfield logs run-ksw667ye1d -> exit 0
+2026-12-23T08:00:04.644Z cli cloudfield message run-ksw667ye1d run: grep -n '"method":"session/new"' /tmp/acp-in.jsonl | tail -n 1 | cut -c1-60; n=$(grep -n '"method":"session/new"' /tmp/acp-in.jsonl | tail -n 1 | cut -d: -f1); tail -n +$n /tmp/acp-in.jsonl | grep '"method":"session/prompt"' | head -n 1 -> exit 0
+2026-12-23T08:00:10.355Z cli cloudfield logs run-ksw667ye1d -> exit 0
+2026-12-23T08:00:10.571Z cli cloudfield logs run-ksw667ye1d -> exit 0
+2026-12-23T08:00:10.571Z   ok (54988 ms)
+2026-12-23T08:00:10.571Z step one refused typed prompt among the refused turns
+2026-12-23T08:00:24.580Z cli cloudfield message run-bd32jn5mzj Keep the old file names. -> exit 0
+2026-12-23T08:00:30.290Z cli cloudfield logs run-bd32jn5mzj -> exit 0
+2026-12-23T08:00:30.466Z cli cloudfield message run-bd32jn5mzj run: echo 3 >/tmp/refuse-next; cat /tmp/refuse-next -> exit 0
+2026-12-23T08:00:36.302Z cli cloudfield logs run-bd32jn5mzj -> exit 0
+2026-12-23T08:00:40.639Z cli cloudfield message run-bd32jn5mzj Add the missing column headings. -> exit 0
+2026-12-23T08:00:50.443Z cli cloudfield logs run-q5458x5620 -> exit 0
+2026-12-23T08:00:50.698Z cli cloudfield message run-q5458x5620 run: /usr/local/bin/aether-internal send --to run-bd32jn5mzj --body 'Note 1 from the sender.' --idempotency-key z1-mxzudda7 -> exit 0
+2026-12-23T08:00:56.450Z cli cloudfield logs run-q5458x5620 -> exit 0
+2026-12-23T08:01:09.885Z cli cloudfield logs run-bd32jn5mzj -> exit 0
+2026-12-23T08:01:17.003Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop/06-Z-new-conversation.png
+2026-12-23T08:01:18.345Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop/07-Z-new-conversation-row-1280.png
+2026-12-23T08:01:19.281Z cli cloudfield logs run-bd32jn5mzj -> exit 0
+2026-12-23T08:01:19.469Z cli cloudfield logs run-bd32jn5mzj -> exit 0
+2026-12-23T08:01:19.672Z cli cloudfield message run-bd32jn5mzj run: grep -n '"method":"session/new"' /tmp/acp-in.jsonl | tail -n 1 | cut -c1-60; n=$(grep -n '"method":"session/new"' /tmp/acp-in.jsonl | tail -n 1 | cut -d: -f1); tail -n +$n /tmp/acp-in.jsonl | grep '"method":"session/prompt"' | head -n 1 -> exit 0
+2026-12-23T08:01:25.434Z cli cloudfield logs run-bd32jn5mzj -> exit 0
+2026-12-23T08:01:25.437Z   ok (74866 ms)
+2026-12-23T08:01:25.437Z step the same from the CLI
+2026-12-23T08:01:32.503Z cli cloudfield message run-mnadd3tj3p Sort by date. -> exit 0
+2026-12-23T08:01:38.238Z cli cloudfield message run-mnadd3tj3p provider refuses as a message -> exit 0
+2026-12-23T08:01:44.024Z cli cloudfield message run-mnadd3tj3p provider refuses as a message -> exit 0
+2026-12-23T08:01:49.996Z cli cloudfield message run-mnadd3tj3p provider refuses as a message -> exit 0
+2026-12-23T08:01:55.974Z cli cloudfield sessions run-mnadd3tj3p -> exit 0
+2026-12-23T08:01:56.861Z cli cloudfield session conversation run-mnadd3tj3p new -> exit 0
+2026-12-23T08:02:03.428Z cli cloudfield sessions run-mnadd3tj3p -> exit 0
+2026-12-23T08:02:03.676Z cli cloudfield message run-mnadd3tj3p Is the list sorted now? -> exit 0
+2026-12-23T08:02:09.492Z cli cloudfield logs run-mnadd3tj3p -> exit 0
+2026-12-23T08:02:09.663Z cli cloudfield sessions run-mnadd3tj3p -> exit 0
+2026-12-23T08:02:11.797Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop/08-C-after-cli.png
+2026-12-23T08:02:12.126Z cli cloudfield logs run-mnadd3tj3p -> exit 0
+2026-12-23T08:02:12.368Z cli cloudfield logs run-mnadd3tj3p -> exit 0
+2026-12-23T08:02:12.627Z cli cloudfield message run-mnadd3tj3p run: grep -n '"method":"session/new"' /tmp/acp-in.jsonl | tail -n 1 | cut -c1-60; n=$(grep -n '"method":"session/new"' /tmp/acp-in.jsonl | tail -n 1 | cut -d: -f1); tail -n +$n /tmp/acp-in.jsonl | grep '"method":"session/prompt"' | head -n 1 -> exit 0
+2026-12-23T08:02:18.523Z cli cloudfield logs run-mnadd3tj3p -> exit 0
+2026-12-23T08:02:18.744Z cli cloudfield session conversation run-mnadd3tj3p new -> exit 1
+2026-12-23T08:02:18.744Z   ok (53307 ms)
+2026-12-23T08:02:44.704Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/newconv-desktop

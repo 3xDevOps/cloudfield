@@ -1,0 +1,2 @@
+ready: server 127.0.0.1:19500, gateway 127.0.0.1:41793, member mem-3e4v6s4nh4, workspace ws-n7ghw4p7tg, bob mem-grgkq97baf on gateway 127.0.0.1:45579 (meta commit 3c90b75380fddc2228a8566de78d82010a7ab8ff)
+teardown: done

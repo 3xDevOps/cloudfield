@@ -1,0 +1,64 @@
+{
+  "layout_412": {
+    "viewport": {
+      "width": 412,
+      "height": 839
+    },
+    "notice": {
+      "x": 14,
+      "y": 378.9,
+      "width": 384,
+      "height": 290.1
+    },
+    "Start a new conversation": {
+      "x": 40.8,
+      "y": 616,
+      "width": 199.9,
+      "height": 44,
+      "clipped": false
+    },
+    "Close session…": {
+      "x": 248.7,
+      "y": 616,
+      "width": 140.3,
+      "height": 44,
+      "clipped": false
+    },
+    "pageOverflowsX": false
+  },
+  "dialog_text_412": "Start a new conversation?\n\nThe agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.\n\nCancel\nStart a new conversation",
+  "board_main_412": "P\nproject\n1\n1\nneeds you\nEveryone\nHome\nBoard\nMap\nLanes\nOverlaps\n1 needs you\n3 working\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\nNEEDS YOU\n1\nReply with exactly the word pong and nothing else; do not use tools.\n6m\nThe model provider refused 3 turns in a row\nOpen\nWORKING\n3\nSender session S mxzp3dj9\nTurn ended\n3m\nOpen\nHealthy session G mxzp3dj9\nTurn ended\n5m\nOpen\nParent session P mxzp3dj9\nTurn ended\n6m\nOpen\nFINISHED\n8\n1 needs you",
+  "list_412": "no List control on this viewport",
+  "needs_you_main_412": "Needs you\nWaiting\n1\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n6 minutes ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater",
+  "layout_360": {
+    "viewport": {
+      "width": 360,
+      "height": 740
+    },
+    "notice": {
+      "x": 14,
+      "y": 225.9,
+      "width": 332,
+      "height": 342.1
+    },
+    "Start a new conversation": {
+      "x": 24,
+      "y": 463,
+      "width": 199.9,
+      "height": 44,
+      "clipped": false
+    },
+    "Close session…": {
+      "x": 24,
+      "y": 515,
+      "width": 140.3,
+      "height": 44,
+      "clipped": false
+    },
+    "pageOverflowsX": false
+  },
+  "dialog_text_360": "Start a new conversation?\n\nThe agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.\n\nCancel\nStart a new conversation",
+  "board_main_360": "P\nproject\n1\n1\nneeds you\nEveryone\nHome\nBoard\nMap\nLanes\nOverlaps\n1 needs you\n3 working\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\nNEEDS YOU\n1\nReply with exactly the word pong and nothing else; do not use tools.\n6m\nThe model provider refused 3 turns in a row\nOpen\nWORKING\n3\nSender session S mxzp3dj9\nTurn ended\n3m\nOpen\nHealthy session G mxzp3dj9\nTurn ended\n5m\nOpen\nParent session P mxzp3dj9\nTurn ended\n7m\nOpen\nFINISHED\n8\n1 needs you",
+  "list_360": "no List control on this viewport",
+  "needs_you_main_360": "Needs you\nWaiting\n1\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n6 minutes ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater"
+}

@@ -1,0 +1,16 @@
+2026-12-23T05:28:21.357Z drive /home/build/clo733/drv/a2.ts on desktop (1280x720, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:28:21.358Z step R: provider refuses as a message, sent with cloudfield message, nobody in control
+2026-12-23T05:28:27.054Z cli cloudfield logs run-pjhx5cjhg7 -> exit 0
+2026-12-23T05:28:27.177Z cli cloudfield message run-pjhx5cjhg7 provider refuses as a message -> exit 0
+2026-12-23T05:28:41.319Z cli cloudfield logs run-pjhx5cjhg7 -> exit 0
+2026-12-23T05:28:41.418Z cli cloudfield logs run-pjhx5cjhg7 -> exit 0
+2026-12-23T05:28:43.560Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/A2-desktop/01-R-after.png
+2026-12-23T05:28:43.561Z   ok (22203 ms)
+2026-12-23T05:28:43.561Z step C: provider refuses as a message, sent with cloudfield message, nobody in control
+2026-12-23T05:28:49.499Z cli cloudfield logs run-nyq6b716bq -> exit 0
+2026-12-23T05:28:49.636Z cli cloudfield message run-nyq6b716bq provider refuses as a message -> exit 0
+2026-12-23T05:29:03.777Z cli cloudfield logs run-nyq6b716bq -> exit 0
+2026-12-23T05:29:03.881Z cli cloudfield logs run-nyq6b716bq -> exit 0
+2026-12-23T05:29:05.860Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/A2-desktop/02-C-after.png
+2026-12-23T05:29:05.860Z   ok (22299 ms)
+2026-12-23T05:29:10.247Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/A2-desktop

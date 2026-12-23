@@ -1,0 +1,179 @@
+{
+  "V": "run-h18m3rj3tm",
+  "V_after": {
+    "id": "run-h18m3rj3tm",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "box_412": {
+    "text": "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.",
+    "ends_with_newline": false,
+    "line_height": 20,
+    "lines": 9,
+    "text_lines": 9,
+    "clamp_height": 60,
+    "full_height": 180,
+    "overflows_sideways": false,
+    "right_edge_ok": false,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "text": "Show more",
+        "x": 76,
+        "y": 529,
+        "w": 65,
+        "h": 16,
+        "clipped": false
+      },
+      {
+        "text": "Start a new conversation",
+        "x": 41,
+        "y": 616,
+        "w": 200,
+        "h": 44,
+        "clipped": false
+      },
+      {
+        "text": "Close session…",
+        "x": 249,
+        "y": 616,
+        "w": 140,
+        "h": 44,
+        "clipped": false
+      }
+    ]
+  },
+  "notice_text_412": "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow more\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nStart a new conversation\nClose session…",
+  "show_more_412": 1,
+  "box_open_412": {
+    "text": "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.",
+    "ends_with_newline": false,
+    "line_height": 20,
+    "lines": 9,
+    "text_lines": 9,
+    "clamp_height": 180,
+    "full_height": 180,
+    "overflows_sideways": false,
+    "right_edge_ok": false,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "text": "Show less",
+        "x": 76,
+        "y": 529,
+        "w": 65,
+        "h": 16,
+        "clipped": false
+      },
+      {
+        "text": "Start a new conversation",
+        "x": 41,
+        "y": 616,
+        "w": 200,
+        "h": 44,
+        "clipped": false
+      },
+      {
+        "text": "Close session…",
+        "x": 249,
+        "y": 616,
+        "w": 140,
+        "h": 44,
+        "clipped": false
+      }
+    ]
+  },
+  "needs_you_412": "Needs you\nWaiting\n6\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n3 minutes ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n2 minutes ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\nSubsession of\nPrepare the release mxzu9xg8\n\n51 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n12 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n8 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n3 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater",
+  "box_360": {
+    "text": "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.",
+    "ends_with_newline": false,
+    "line_height": 20,
+    "lines": 11,
+    "text_lines": 11,
+    "clamp_height": 60,
+    "full_height": 220,
+    "overflows_sideways": false,
+    "right_edge_ok": true,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "text": "Show more",
+        "x": 76,
+        "y": 376,
+        "w": 65,
+        "h": 16,
+        "clipped": false
+      },
+      {
+        "text": "Start a new conversation",
+        "x": 24,
+        "y": 463,
+        "w": 200,
+        "h": 44,
+        "clipped": false
+      },
+      {
+        "text": "Close session…",
+        "x": 24,
+        "y": 515,
+        "w": 140,
+        "h": 44,
+        "clipped": false
+      }
+    ]
+  },
+  "notice_text_360": "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow more\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nStart a new conversation\nClose session…",
+  "show_more_360": 1,
+  "box_open_360": {
+    "text": "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.",
+    "ends_with_newline": false,
+    "line_height": 20,
+    "lines": 11,
+    "text_lines": 11,
+    "clamp_height": 220,
+    "full_height": 220,
+    "overflows_sideways": false,
+    "right_edge_ok": true,
+    "page_overflows": false,
+    "buttons": [
+      {
+        "text": "Show less",
+        "x": 76,
+        "y": 376,
+        "w": 65,
+        "h": 16,
+        "clipped": false
+      },
+      {
+        "text": "Start a new conversation",
+        "x": 24,
+        "y": 463,
+        "w": 200,
+        "h": 44,
+        "clipped": false
+      },
+      {
+        "text": "Close session…",
+        "x": 24,
+        "y": 515,
+        "w": 140,
+        "h": 44,
+        "clipped": false
+      }
+    ]
+  },
+  "needs_you_360": "Needs you\nWaiting\n4\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n3 minutes ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\nSubsession of\nPrepare the release mxzu9xg8\n\n1 minute ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n23 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n18 seconds ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nResume\nLater",
+  "close_dialog": "Close this session?\n\nReply with exactly the word pong and nothing else; do not use tools.\n\nClosing does not push, merge or close a pull request. Mark complete to finish without reporting a merge or abandoning the task. Cloudfield saves the work, then removes the sandbox, including ignored files and running processes. Resume starts a new sandbox from the saved work.\n\nCancel\nClose as abandoned\nClose as merged\nMark complete",
+  "V_closed": {
+    "id": "run-h18m3rj3tm",
+    "status": "abandoned",
+    "reason": "closed",
+    "sandbox": "ending",
+    "unacked": 0,
+    "controller": ""
+  }
+}

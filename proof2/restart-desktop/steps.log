@@ -1,0 +1,58 @@
+2026-12-23T08:16:32.107Z drive /home/build/clo733/drv2/restart.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:16:32.110Z step X refused 3 times with unread mail
+2026-12-23T08:16:50.160Z cli cloudfield message run-pqkytj77re provider refuses as a message -> exit 0
+2026-12-23T08:16:55.940Z cli cloudfield message run-pqkytj77re provider refuses as a message -> exit 0
+2026-12-23T08:17:01.674Z cli cloudfield message run-pqkytj77re provider refuses as a message -> exit 0
+2026-12-23T08:17:07.405Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:17:07.647Z cli cloudfield message run-qcncrntbx5 run: /usr/local/bin/aether-internal send --to run-pqkytj77re --body 'Mail before the restart.' --idempotency-key r1-mxzuzl2l -> exit 0
+2026-12-23T08:17:13.363Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:17:15.036Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/restart-desktop/01-before-restart.png
+2026-12-23T08:17:15.037Z   ok (42927 ms)
+2026-12-23T08:17:15.037Z step restart the server
+2026-12-23T08:17:27.414Z   ok (12377 ms)
+2026-12-23T08:17:27.414Z step the refused state survived
+2026-12-23T08:17:29.577Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/restart-desktop/02-after-restart.png
+2026-12-23T08:17:29.786Z cli cloudfield sessions run-pqkytj77re -> exit 0
+2026-12-23T08:17:29.787Z   ok (2373 ms)
+2026-12-23T08:17:29.787Z step no wake for 95 s; new mail says so; a healthy session is woken
+2026-12-23T08:17:29.998Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:17:30.283Z cli cloudfield message run-qcncrntbx5 run: /usr/local/bin/aether-internal send --to run-pqkytj77re --body 'Mail after the restart.' --idempotency-key r2-mxzuzl2l -> exit 0
+2026-12-23T08:17:35.997Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:17:36.180Z cli cloudfield logs run-dqmpeg0a4r -> exit 0
+2026-12-23T08:17:36.398Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:17:36.642Z cli cloudfield message run-qcncrntbx5 run: /usr/local/bin/aether-internal send --to run-dqmpeg0a4r --body 'Mail to the healthy session.' --idempotency-key r3-mxzuzl2l -> exit 0
+2026-12-23T08:17:42.387Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:17:42.590Z cli cloudfield logs run-dqmpeg0a4r -> exit 0
+2026-12-23T08:17:42.785Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:17:42.997Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:17:47.230Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:17:51.428Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:17:55.608Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:17:59.802Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:03.998Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:08.178Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:12.377Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:16.578Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:20.782Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:24.957Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:29.182Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:33.373Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:37.571Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:41.746Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:45.941Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:50.127Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:54.332Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:18:58.527Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:19:02.715Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:19:06.923Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:19:11.139Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:19:15.354Z cli cloudfield logs run-pqkytj77re -> exit 0
+2026-12-23T08:19:19.562Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:19:19.804Z cli cloudfield message run-qcncrntbx5 run: /usr/local/bin/aether-internal inbox -> exit 0
+2026-12-23T08:19:25.547Z cli cloudfield logs run-qcncrntbx5 -> exit 0
+2026-12-23T08:19:25.548Z   ok (115761 ms)
+2026-12-23T08:19:25.548Z step one more refusal counts on
+2026-12-23T08:19:25.789Z cli cloudfield message run-pqkytj77re provider refuses as a message -> exit 0
+2026-12-23T08:19:31.431Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/restart-desktop/03-fourth-after-restart.png
+2026-12-23T08:19:31.431Z   ok (5883 ms)
+2026-12-23T08:19:49.180Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/restart-desktop

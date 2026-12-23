@@ -1,0 +1,123 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Claude-shape session phone mxzpqsit" [level=1]
+  - paragraph:
+    - status: Needs you
+    - text: / mock / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Claude-shape session phone mxzpqsit
+        - button "Copy the message"
+        - time: 5 seconds ago
+      - article:
+        - text: mock
+        - time: 05:49 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:49 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock
+        - time: 05:49 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:49 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 17 seconds ago
+      - article:
+        - text: mock
+        - time: 05:49 AM
+        - paragraph: The model provider refused this request.
+        - time: now
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:49 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 11 seconds ago
+      - article:
+        - text: mock
+        - time: 05:49 AM
+        - paragraph: The model provider refused this request.
+        - time: now
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:49 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses the turn
+        - button "Copy the message"
+        - text: Sent
+        - time: 6 seconds ago
+      - article:
+        - text: mock
+        - time: 05:50 AM
+        - paragraph: The model provider refused this request.
+        - time: now
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 05:50 AM
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-8c36jmr15x":
+          - img "Message"
+          - button "Sender session S mxzp3dj9"
+          - img "to"
+          - text: This session Sent
+          - time: now
+          - paragraph: Mail while refused.
+    - status
+    - status
+    - status "The model provider refused this conversation 3 times in a row":
+      - text: The model provider refused this conversation 3 times in a row This is the provider's decision, not Cloudfield's.
+      - paragraph: The model provider refused this request.
+      - text: Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.
+      - button "Start a new conversation"
+      - button "Close session…"
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto"'
+    - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1
+    - button "Context window, 3% used, 27.1K of 1M tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/claude-shape-session-phone-mxzpqsit"':
+      - code: cloudfield/claude-shape-session-phone-mxzpqsit
+    - button "Copy branch name"
+    - button "Memory 49 MB of 8.0 GB, CPU 0.01 of 8 cores"
+    - paragraph
+    - status
+    - status: Session is now needs attention
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

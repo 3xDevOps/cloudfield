@@ -1,0 +1,107 @@
+- main:
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Round the invoice totals mxzuo89e
+        - button "Copy the message"
+        - time: 6 seconds ago
+      - article:
+        - text: mock-tee
+        - time: 08:07 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 08:07 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-tee
+        - time: 08:07 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 08:07 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: Keep the totals in cents.
+        - button "Copy the message"
+        - text: Sent
+        - time: 17 seconds ago
+      - article:
+        - text: mock-tee
+        - time: 08:07 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 08:07 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 12 seconds ago
+      - article:
+        - text: mock-tee
+        - time: 08:07 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: now
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:07 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 6 seconds ago
+      - article:
+        - text: mock-tee
+        - time: 08:08 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: now
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:08 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: now
+      - article:
+        - text: mock-tee
+        - time: 08:08 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: now
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:08 AM
+        - button "Open in Trace"
+    - status
+    - status
+    - status: Session is now needs attention
+  - status
+  - status
+  - status
+- region "Notifications alt+T"
+- alertdialog "Start a new conversation?":
+  - heading "Start a new conversation?" [level=2]
+  - paragraph: The agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.
+  - button "Cancel"
+  - button "Start a new conversation"

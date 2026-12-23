@@ -1,0 +1,27 @@
+2026-12-23T08:50:30.723Z drive /home/build/clo733/drv3/pr.ts on desktop (1280x720, dark), run /tmp/cfv-FALQEU
+2026-12-23T08:50:30.726Z step sessions
+2026-12-23T08:50:47.158Z cli cloudfield message run-2fs0s5p592 provider refuses as a message -> exit 0
+2026-12-23T08:50:52.675Z   ok (21949 ms)
+2026-12-23T08:50:52.675Z step one refusal
+2026-12-23T08:50:59.824Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/01-one-refusal.png
+2026-12-23T08:51:06.426Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/02-needs-you-one-refusal.png
+2026-12-23T08:51:06.427Z   ok (13752 ms)
+2026-12-23T08:51:06.427Z step three refusals
+2026-12-23T08:51:06.547Z cli cloudfield message run-2fs0s5p592 provider refuses as a message -> exit 0
+2026-12-23T08:51:12.198Z cli cloudfield message run-2fs0s5p592 provider refuses as a message -> exit 0
+2026-12-23T08:51:24.300Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/03-needs-you.png
+2026-12-23T08:51:26.885Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/04-board.png
+2026-12-23T08:51:33.889Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/05-notice.png
+2026-12-23T08:51:33.889Z   ok (27462 ms)
+2026-12-23T08:51:33.889Z step new conversation
+2026-12-23T08:51:44.879Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/06-new-conversation.png
+2026-12-23T08:51:44.884Z   ok (10995 ms)
+2026-12-23T08:51:44.884Z step no sandbox
+2026-12-23T08:51:50.749Z cli cloudfield message run-bh3ndwy4g6 provider refuses as a message -> exit 0
+2026-12-23T08:51:56.408Z cli cloudfield message run-bh3ndwy4g6 provider refuses as a message -> exit 0
+2026-12-23T08:52:02.044Z cli cloudfield message run-bh3ndwy4g6 provider refuses as a message -> exit 0
+2026-12-23T08:52:20.290Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/07-no-sandbox.png
+2026-12-23T08:52:26.868Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/08-needs-you-no-sandbox.png
+2026-12-23T08:52:29.454Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop/09-board-no-sandbox.png
+2026-12-23T08:52:29.456Z   ok (44572 ms)
+2026-12-23T08:52:29.593Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-desktop

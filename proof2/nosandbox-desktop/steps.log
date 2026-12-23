@@ -1,0 +1,21 @@
+2026-12-23T07:59:16.976Z drive /home/build/clo733/drv2/nosandbox.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T07:59:16.981Z step three refusals
+2026-12-23T07:59:24.068Z cli cloudfield message run-n8epws1fj3 provider refuses as a message -> exit 0
+2026-12-23T07:59:29.970Z cli cloudfield message run-n8epws1fj3 provider refuses as a message -> exit 0
+2026-12-23T07:59:35.771Z cli cloudfield message run-n8epws1fj3 provider refuses as a message -> exit 0
+2026-12-23T07:59:43.663Z   ok (26682 ms)
+2026-12-23T07:59:43.663Z step Free sandbox…
+2026-12-23T07:59:45.842Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-desktop/01-free-dialog.png
+2026-12-23T07:59:56.189Z   ok (12526 ms)
+2026-12-23T07:59:56.189Z step the notice without a sandbox
+2026-12-23T07:59:57.066Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-desktop/02-no-sandbox-1280.png
+2026-12-23T07:59:57.259Z cli cloudfield sessions run-n8epws1fj3 -> exit 0
+2026-12-23T07:59:57.260Z   ok (1071 ms)
+2026-12-23T07:59:57.260Z step Resume
+2026-12-23T07:59:57.986Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-desktop/03-resuming.png
+2026-12-23T08:00:07.183Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-desktop/04-after-resume.png
+2026-12-23T08:00:07.204Z   ok (9944 ms)
+2026-12-23T08:00:07.204Z step new conversation after the resume
+2026-12-23T08:00:13.587Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-desktop/05-new-conversation.png
+2026-12-23T08:00:13.587Z   ok (6383 ms)
+2026-12-23T08:00:13.922Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/nosandbox-desktop

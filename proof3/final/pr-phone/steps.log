@@ -1,0 +1,29 @@
+2026-12-23T08:52:22.806Z drive /home/build/clo733/drv3/pr.ts on phone (412x839, dark), run /tmp/cfv-FALQEU
+2026-12-23T08:52:22.808Z step sessions
+2026-12-23T08:52:28.673Z cli cloudfield message run-z15kga046m provider refuses as a message -> exit 0
+2026-12-23T08:52:34.201Z   ok (11393 ms)
+2026-12-23T08:52:34.201Z step one refusal
+2026-12-23T08:52:41.285Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/01-one-refusal.png
+2026-12-23T08:52:47.921Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/02-needs-you-one-refusal.png
+2026-12-23T08:52:47.921Z   ok (13720 ms)
+2026-12-23T08:52:47.921Z step three refusals
+2026-12-23T08:52:48.040Z cli cloudfield message run-z15kga046m provider refuses as a message -> exit 0
+2026-12-23T08:52:53.680Z cli cloudfield message run-z15kga046m provider refuses as a message -> exit 0
+2026-12-23T08:53:05.820Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/03-needs-you.png
+2026-12-23T08:53:08.439Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/04-board.png
+2026-12-23T08:53:15.454Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/05-notice.png
+2026-12-23T08:53:16.267Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/06-notice-360.png
+2026-12-23T08:53:16.980Z   ok (29059 ms)
+2026-12-23T08:53:16.980Z step new conversation
+2026-12-23T08:53:28.459Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/07-new-conversation.png
+2026-12-23T08:53:28.464Z   ok (11484 ms)
+2026-12-23T08:53:28.464Z step no sandbox
+2026-12-23T08:53:34.299Z cli cloudfield message run-4e4nvgk0ff provider refuses as a message -> exit 0
+2026-12-23T08:53:39.917Z cli cloudfield message run-4e4nvgk0ff provider refuses as a message -> exit 0
+2026-12-23T08:53:45.567Z cli cloudfield message run-4e4nvgk0ff provider refuses as a message -> exit 0
+2026-12-23T08:54:03.616Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/08-no-sandbox.png
+2026-12-23T08:54:05.232Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/09-no-sandbox-360.png
+2026-12-23T08:54:11.842Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/10-needs-you-no-sandbox.png
+2026-12-23T08:54:14.461Z shot /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone/11-board-no-sandbox.png
+2026-12-23T08:54:14.463Z   ok (45999 ms)
+2026-12-23T08:54:14.523Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-FALQEU/pr-phone

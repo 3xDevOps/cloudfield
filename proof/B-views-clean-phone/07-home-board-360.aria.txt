@@ -1,0 +1,91 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner
+- main:
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project
+    - img "1 session needs you": "1"
+  - 'button "Status: 1 needs you. 3 working"': 1 needs you
+  - button "Search"
+  - combobox "Session owner": Everyone
+  - heading "Home" [level=1]
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "Map"
+    - tab "Lanes"
+    - tab "Overlaps"
+  - tabpanel "Board":
+    - button "1 needs you"
+    - text: 3 working Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 1" [level=2]:
+        - button "Needs you 1" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Needs you":
+              - img
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - img "mock-codex"
+            - time: 6m
+            - text: The model provider refused 3 turns in a row
+            - button "Open"
+    - region "Working":
+      - heading "Working 3" [level=2]:
+        - button "Working 3" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Sender session S mxzp3dj9" [level=3]:
+              - button "Sender session S mxzp3dj9"
+            - img "mock"
+            - text: Turn ended
+            - time: 3m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Healthy session G mxzp3dj9" [level=3]:
+              - button "Healthy session G mxzp3dj9"
+            - img "mock"
+            - text: Turn ended
+            - time: 5m
+            - button "Open"
+        - listitem:
+          - article:
+            - img "Turn ended":
+              - img
+            - heading "Parent session P mxzp3dj9" [level=3]:
+              - button "Parent session P mxzp3dj9"
+            - img "mock"
+            - text: Turn ended
+            - time: 7m
+            - button "Open"
+    - region "Finished":
+      - heading "Finished 8" [level=2]:
+        - button "Finished 8"
+      - button "More finished-session actions"
+  - status: 1 needs you
+- navigation "Main navigation":
+  - list:
+    - listitem:
+      - button "Needs you, 1": Needs you
+    - listitem:
+      - button "Sessions"
+    - listitem:
+      - button "New session"
+    - listitem:
+      - button "Assistant"
+    - listitem:
+      - button "More pages": More
+- status
+- status
+- region "Notifications alt+T"
+- alert

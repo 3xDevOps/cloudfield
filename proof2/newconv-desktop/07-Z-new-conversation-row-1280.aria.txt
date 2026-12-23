@@ -1,0 +1,332 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 4 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 4 sessions need you"':
+    - text: project
+    - img "4 sessions need you": "4"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 4" [level=2]:
+      - button "Needs you 4" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 4 minutes ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:56:54 AM
+          - time: 4m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Prepare the release mxzu9xg8 · 1 subsession / 1 needs you · 56 seconds ago · your session · you control":
+          - text: Prepare the release mxzu9xg8 12/23/2026, 8:00:14 AM 1
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzu9xg8":
+          - listitem:
+            - button "Needs you · review the totals change · The model provider refused 4 turns in a row · 50 seconds ago · your session":
+              - text: review the totals change 12/23/2026, 8:00:20 AM
+              - time: now
+            - button "Open"
+            - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Plan the import work mxzuddud · 1 subsession / 1 needs you · 44 seconds ago · your session · you control":
+          - text: Plan the import work mxzuddud 12/23/2026, 8:00:27 AM 1
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Plan the import work mxzuddud":
+          - listitem:
+            - button "Needs you · write the importer · The model provider refused 3 turns in a row · 44 seconds ago · your session":
+              - text: write the importer 12/23/2026, 8:00:27 AM
+              - time: now
+            - button "Open"
+            - button "Open to the side"
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 11 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:59 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 9" [level=2]:
+      - button "Working 9" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · now · your session · you control":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:11 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 3 seconds ago · your session · bob controls":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:01:07 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender for resets mxzuf1bb · 5 seconds ago · your session":
+          - text: Mail sender for resets mxzuf1bb 12/23/2026, 8:01:05 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Mail sender mxzudda7 · 20 seconds ago · your session":
+          - text: Mail sender mxzudda7 12/23/2026, 8:00:50 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:08 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:04 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reply with exactly the word pong and nothing else; do not use tools. · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:59:51 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzu9wrt · 3 minutes ago · your session":
+          - text: Collect review notes mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzu9wrt · 3 minutes ago · your session":
+          - text: Update the changelog mxzu9wrt 12/23/2026, 7:57:53 AM
+          - time: 3m
+        - button "Open to the side"
+    - heading "Finished 1" [level=2]:
+      - button "Finished 1" [expanded]
+    - list:
+      - listitem:
+        - button "Closed · Reply with exactly the word pong and nothing else; do not use tools. · Closed without merging · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:00:03 AM
+          - time: 1m
+        - button "Resume"
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Reply with exactly the word pong and nothing else; do not use tools., Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Turn ended: Reply with exactly the word pong and nothing else; do not use tools." [selected]'
+      - button "Close Reply with exactly the word pong and nothing else; do not use tools."
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 4 need you. 9 working"': 4 need you
+    - 'tabpanel "Turn ended: Reply with exactly the word pong and nothing else; do not use tools."':
+      - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+      - status: Turn ended
+      - 'button "Session tree: Turn ended"': Turn ended
+      - text: mock-next · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Keep the old file names.
+            - button "Copy the message"
+            - text: Sent
+            - time: 48 seconds ago
+          - article:
+            - text: "run: echo 3 >/tmp/refuse-next; cat /tmp/refuse-next"
+            - button "Copy the message"
+            - text: Sent
+            - time: 42 seconds ago
+          - article:
+            - text: Add the missing column headings.
+            - button "Copy the message"
+            - text: Sent
+            - time: 32 seconds ago
+          - article:
+            - article "Message msg-ayxsdmcpr9":
+              - img "Message"
+              - button "Mail sender mxzudda7"
+              - img "to"
+              - text: This session Sent
+              - time: now
+              - paragraph: Note 1 from the sender.
+          - article:
+            - article "Message msg-vsbj40af9q":
+              - img "Message"
+              - text: This session
+              - img "to"
+              - button "Mail sender mxzudda7"
+              - text: Sent
+              - time: now
+              - paragraph: "Session run-bd32jn5mzj could not read your message: the model provider refused its last 3 turns."
+          - article:
+            - text: New agent conversation
+            - time: now
+          - article:
+            - text: Mode set to agent
+            - time: now
+          - article:
+            - text: Started a new agent conversation
+            - time: now
+            - text: 1 earlier message is not carried into this conversation because the model provider refused it.
+          - article:
+            - text: Woken by new agent messages
+            - time: now
+          - article:
+            - text: mock-next
+            - time: 08:01 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:01 AM
+            - button "Copy"
+            - button "Open in Trace"
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto review"': Auto review
+        - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol Medium
+        - button "Context window, 9% used, 22.1K of 258.4K tokens": 9%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/tidy-the-export-page-mxzudda7"':
+          - code: cloudfield/tidy-the-export-page-mxzudda7
+        - button "Copy branch name"
+        - button "Memory 48 MB of 8.0 GB, CPU 0.10 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: Finished"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Turn ended
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-next / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 48 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.10 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 1 minute ago
+          - term: Changed
+          - definition:
+            - time: now
+          - term: Last reason
+          - definition: Turn ended without a report
+          - term: Task
+          - definition:
+            - paragraph: Tidy the export page mxzudda7
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/tidy-the-export-page-mxzudda7": cloudfield/tidy-the-export-page-mxzudda7
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: eca5b937
+        - region "Agent messages":
+          - heading "Agent messages 2" [level=2]
+          - status
+          - list:
+            - listitem:
+              - article "Message msg-vsbj40af9q":
+                - img "Message"
+                - text: This session
+                - img "to"
+                - button "Mail sender mxzudda7"
+                - text: Sent
+                - time: now
+                - paragraph: "Session run-bd32jn5mzj could not read your message: the model provider refused its last 3 turns."
+            - listitem:
+              - article "Message msg-ayxsdmcpr9":
+                - img "Message"
+                - button "Mail sender mxzudda7"
+                - img "to"
+                - text: This session Sent
+                - time: now
+                - paragraph: Note 1 from the sender.
+          - button "Hide from Chat"
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

@@ -1,0 +1,265 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 1 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 1 session needs you"':
+    - text: project
+    - img "1 session needs you": "1"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 1" [level=2]:
+      - button "Needs you 1" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Move the settings page · The model provider refused 3 turns in a row · 10 seconds ago · your session · you control":
+          - text: Move the settings page 12/23/2026, 8:52:02 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 2" [level=2]:
+      - button "Working 2" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Check the sign-in form · 34 seconds ago · your session":
+          - text: Check the sign-in form 12/23/2026, 8:51:34 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog · 2 minutes ago · your session":
+          - text: Update the changelog 12/23/2026, 8:50:36 AM
+          - time: 2m
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Move the settings page, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Needs you: Move the settings page" [selected]'
+      - button "Close Move the settings page"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 1 needs you. 2 working"': 1 needs you
+    - 'tabpanel "Needs you: Move the settings page"':
+      - heading "Move the settings page" [level=1]
+      - status: No sandbox since 08:52 AM
+      - 'button "Session tree: No sandbox since 08:52 AM"': No sandbox since 08:52 AM
+      - text: The model provider refused 3 turns in a row mock-next · Enhanced
+      - toolbar "Session actions":
+        - button "Resume"
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Move the settings page
+            - button "Copy the message"
+            - time: 24 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:51 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 08:51 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock-next
+            - time: 08:51 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 08:51 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 21 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:51 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 19 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:51 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 16 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:51 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 14 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:51 AM
+            - button "Open in Trace"
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 10 seconds ago
+          - article:
+            - text: mock-next
+            - time: 08:52 AM
+            - paragraph:
+              - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+              - link "https://platform.openai.com/settings/organization/status-and-access":
+                - /url: https://platform.openai.com/settings/organization/status-and-access
+              - text: before retrying.
+            - time: 8 seconds ago
+            - button "Copy the reply"
+          - article:
+            - text: The model provider refused this turn
+            - time: 08:52 AM
+            - button "Open in Trace"
+        - status
+        - status
+        - status "The model provider refused this conversation 3 times in a row":
+          - text: The model provider refused this conversation 3 times in a row This is the provider's decision, not Cloudfield's.
+          - paragraph: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.
+          - button "Show more"
+          - button "Copy the provider's message"
+          - text: Cloudfield no longer wakes this session for mail or report reminders. Resume the session to start a new conversation or change the model.
+          - button "Resume"
+          - button "Close session…"
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - button "Resume"
+        - 'button "Branch details: cloudfield/move-the-settings-page"':
+          - code: cloudfield/move-the-settings-page
+        - button "Copy branch name"
+        - paragraph: The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Needs you":
+          - heading "Needs you" [level=2]
+          - group "The model provider refused 3 turns in a row":
+            - paragraph: The model provider refused 3 turns in a row
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: No sandbox since 08:52 AM The model provider refused 3 turns in a row
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-next / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: None
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 36 seconds ago
+          - term: Changed
+          - definition:
+            - time: 18 seconds ago
+          - term: Task
+          - definition:
+            - paragraph: Move the settings page
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/move-the-settings-page": cloudfield/move-the-settings-page
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: cd0ef227
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

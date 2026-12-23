@@ -1,0 +1,65 @@
+{
+  "B": "run-tb1e2mtd6w",
+  "B_after_hold": {
+    "id": "run-tb1e2mtd6w",
+    "status": "running",
+    "state": "waiting-agents",
+    "reason": "working in background: 1 task",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y",
+    "mode": "acp"
+  },
+  "FAILED background workflow, then three refusals (Claude shape)": "Error: innerText: Error: strict mode violation: locator('header') resolved to 2 elements:\n    1) <header class=\"shrink-0 bg-chrome pt-[var(--safe-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]\">…</header> aka getByRole('banner')\n    2) <header data-slot=\"pane-header\" class=\"@container/views relative flex h-(--toolbar-height) shrink-0 items-center gap-1.5 pr-2 pl-2.5\">…</header> aka getByRole('tabpanel', { name: 'Waiting for agents: Reply' }).locator('header')\n\nCall log:\n  - waiting for locator('header')\n",
+  "W": "run-c6myxmxeyv",
+  "W_after_3": {
+    "id": "run-c6myxmxeyv",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "W_3s": {
+    "id": "run-c6myxmxeyv",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "",
+    "mode": "acp"
+  },
+  "toasts": [],
+  "W_standard": {
+    "id": "run-c6myxmxeyv",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y",
+    "mode": "tui"
+  },
+  "W_sessions_standard": "run         run-c6myxmxeyv\nstatus      Waiting\nreason      turn ended without a report\nsandbox     awake\nworkspace   project (ws-7m2hfs0tk1)\nbranch      cloudfield/check-the-footer-links-mxzump3s\nstate       needs-attention\nagent       claude\nmode        standard\ncontroller  admin\n",
+  "W_enhanced": {
+    "id": "run-c6myxmxeyv",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y",
+    "mode": "acp"
+  },
+  "W_one_refusal_after": {
+    "id": "run-c6myxmxeyv",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  }
+}

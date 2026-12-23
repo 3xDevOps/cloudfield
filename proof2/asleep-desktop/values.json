@@ -1,0 +1,64 @@
+{
+  "Z": "run-vzxrgrdmac",
+  "Z_after_3": {
+    "id": "run-vzxrgrdmac",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "Z_asleep": {
+    "id": "run-vzxrgrdmac",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "asleep",
+    "asleep_since": "2026-12-23T08:21:25.56073441Z",
+    "unacked": 0,
+    "controller": ""
+  },
+  "Z_sessions_asleep": "run        run-vzxrgrdmac\nstatus     Needs you\nreason     The model provider refused 3 turns in a row\nasleep     since 2026-12-23T08:21:25.56073441Z; its container is stopped until a message, opening its terminal (the dashboard's Terminal view, or cloudfield attach without --read-only), cloudfield ssh or cloudfield resume wakes it\nworkspace  project (ws-7m2hfs0tk1)\nbranch     cloudfield/tidy-the-help-page-mxzv46q2\nstate      needs-attention\nagent      claude\nmode       enhanced\nrun-vzxrgrdmac needs-input: The model provider refused 3 turns in a row\n  since 2026-12-23T08:20:30.277234827Z\n  cloudfield session conversation run-vzxrgrdmac new    # starts another in its place\n  cloudfield session set run-vzxrgrdmac --model <model>\n",
+  "asleep_on_page": {
+    "id": "run-vzxrgrdmac",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "asleep",
+    "asleep_since": "2026-12-23T08:21:25.56073441Z",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "buttons": [
+    "Start a new conversation",
+    "Close session…"
+  ],
+  "callouts": [
+    "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThe model provider refused this request.\n\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nStart a new conversation\nClose session…"
+  ],
+  "asleep_when_pressed": true,
+  "alerts": [
+    ""
+  ],
+  "Z_after": {
+    "id": "run-vzxrgrdmac",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "chat": "Keep the headings.\nSent\n1 minute ago\nprovider refuses the turn\nSent\n1 minute ago\nprovider refuses the turn\nSent\n1 minute ago\nprovider refuses the turn\nSent\n1 minute ago\nNew agent conversation\nnow\nMode set to auto\nnow\nMode set to bypassPermissions\nnow\nStarted a new agent conversation\nnow\n3 earlier messages are not carried into this conversation because the model provider refused them.",
+  "Z_after_normal": {
+    "id": "run-vzxrgrdmac",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "Z_logs": "notice info: Started a new agent conversation: 3 earlier messages are not carried into this conversation because the model provider refused them.\nuser: Is the page tidy now?\nassistant: pong\n"
+}

@@ -1,0 +1,168 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 2 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 2 sessions need you"':
+    - text: project
+    - img "2 sessions need you": "2"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 2" [level=2]:
+      - button "Needs you 2" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 13 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:56:54 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 2 seconds ago · your session · you control"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 7:57:04 AM
+          - time: now
+        - button "Reply"
+        - button "Open to the side"
+    - heading "Working 3" [level=2]:
+      - button "Working 3" [expanded]
+    - list:
+      - listitem:
+        - button "Collapse 1 subsession" [expanded]
+        - button "Waiting for 1 subsession · Prepare the release mxzu9xg8 · 1 subsession / 1 working · 8 seconds ago · your session":
+          - text: Prepare the release mxzu9xg8 12/23/2026, 7:56:59 AM 1
+          - time: now
+        - button "Open to the side"
+        - list "Sessions in Prepare the release mxzu9xg8":
+          - listitem:
+            - button "Turn ended · review the totals change · 23 seconds ago · your session":
+              - text: review the totals change 12/23/2026, 7:56:44 AM
+              - time: now
+            - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzu9wrt · 14 seconds ago · your session":
+          - text: Collect review notes mxzu9wrt 12/23/2026, 7:56:53 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzu9wrt · 19 seconds ago · your session":
+          - text: Update the changelog mxzu9wrt 12/23/2026, 7:56:48 AM
+          - time: now
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - heading "Home" [level=1]
+  - button "project"
+  - tablist "Board view":
+    - tab "Board" [selected]
+    - tab "List"
+    - tab "Map"
+    - tab "Lanes"
+    - tab "Overlaps"
+  - toolbar "Home actions":
+    - combobox "Session owner": Everyone
+  - 'button "Status: 2 need you. 3 working"': 2 need you 3 working
+  - tabpanel "Board":
+    - button "2 need you"
+    - text: 3 working Let agents use Docker in their sessions
+    - paragraph: Agents can build and run containers inside their own sessions, isolated from this server.
+    - button "Install"
+    - button "Dismiss"
+    - region "Needs you":
+      - heading "Needs you 2" [level=2]:
+        - button "Needs you 2" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "mock-codex"
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - paragraph: The model provider refused 3 turns in a row
+            - time: now
+            - button "Open"
+        - listitem:
+          - article:
+            - img "mock-codex"
+            - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=3]:
+              - button "Reply with exactly the word pong and nothing else; do not use tools."
+            - paragraph: "Stopped: the model provider refused the turn · reply to continue"
+            - time: now
+            - button "Reply"
+    - region "Working":
+      - heading "Working 3" [level=2]:
+        - button "Working 3" [expanded]
+      - list:
+        - listitem:
+          - article:
+            - img "mock"
+            - heading "Prepare the release mxzu9xg8" [level=3]:
+              - button "Prepare the release mxzu9xg8"
+            - img "Waiting for 1 subsession":
+              - img
+            - text: Waiting for 1 subsession
+            - time: now
+            - 'img "1 subsession: 1 working"': "1"
+            - button "Open"
+        - listitem:
+          - article:
+            - img "mock"
+            - heading "Collect review notes mxzu9wrt" [level=3]:
+              - button "Collect review notes mxzu9wrt"
+            - img "Turn ended":
+              - img
+            - text: Turn ended
+            - time: now
+            - button "Open"
+        - listitem:
+          - article:
+            - img "mock"
+            - heading "Update the changelog mxzu9wrt" [level=3]:
+              - button "Update the changelog mxzu9wrt"
+            - img "Turn ended":
+              - img
+            - text: Turn ended
+            - time: now
+            - button "Open"
+    - region "Finished":
+      - heading "Finished 0" [level=2]:
+        - button "Finished 0" [expanded]
+      - button "More finished-session actions"
+      - paragraph: Finished sessions show here
+  - status: 2 need you
+- status
+- status
+- region "Notifications alt+T"
+- alert

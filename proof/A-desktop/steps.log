@@ -1,0 +1,15 @@
+2026-12-23T05:27:31.347Z drive /home/build/clo733/drv/a.ts on desktop (1280x720, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:27:31.351Z step launch R on the codex-fixture mock and a control on the default mock
+2026-12-23T05:27:43.157Z   ok (11806 ms)
+2026-12-23T05:27:43.157Z step R: one refused turn
+2026-12-23T05:27:44.084Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/A-desktop/01-R-before.png
+2026-12-23T05:27:49.737Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/A-desktop/02-R-one-refusal.png
+2026-12-23T05:27:49.867Z cli cloudfield logs run-mrd27q561z -> exit 0
+2026-12-23T05:27:49.986Z cli cloudfield sessions run-mrd27q561z -> exit 0
+2026-12-23T05:27:49.986Z   ok (6829 ms)
+2026-12-23T05:27:49.986Z step control: same prompt on the default mock
+2026-12-23T05:27:56.349Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/A-desktop/03-C-normal-turn.png
+2026-12-23T05:27:56.469Z cli cloudfield logs run-sah7zxbx0z -> exit 0
+2026-12-23T05:27:56.582Z cli cloudfield sessions run-sah7zxbx0z -> exit 0
+2026-12-23T05:27:56.582Z   ok (6596 ms)
+2026-12-23T05:27:59.100Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/A-desktop

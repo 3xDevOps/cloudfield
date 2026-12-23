@@ -1,0 +1,55 @@
+{
+  "ids": {
+    "P": "run-509xrnbhwe",
+    "A": "run-78bkt9yn20"
+  },
+  "P_mail_before": "user: run: /usr/local/bin/aether-internal send --to run-78bkt9yn20 --body 'Mail before the refusals.' --idempotency-key before-mxzuddud\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"message_id\":\"msg-yea4d4q5rk\",\"recipient_status\":\"needs-attention\"}}\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n",
+  "A_after_3": {
+    "id": "run-78bkt9yn20",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 1,
+    "controller": ""
+  },
+  "P_inbox_before_close": [
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-tesdt75vnk\",\"kind\":\"message\",\"from_run_id\":\"run-78bkt9yn20\",\"body\":\"Session run-78bkt9yn20 could not read your message: the model provider refused its last 3 turns.\",\"created_at\":\"2026-12-23T08:00:27Z\"},{\"id\":\"msg-egszbb6wsf\",\"kind\":\"message\",\"from_run_id\":\"run-78bkt9yn20\",\"body\":\"Subsession run-78bkt9yn20 (write the importer) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-78bkt9yn20.\",\"created_at\":\"2026-12-23T08:01:27Z\"}],\"ack_token\":\"ack-y4fsj78fas\"}}\n",
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[],\"acked\":true}}\n",
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[]}}\n"
+  ],
+  "A_closed": {
+    "id": "run-78bkt9yn20",
+    "status": "abandoned",
+    "reason": "closed",
+    "sandbox": "ending",
+    "unacked": 1,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "A_sessions_closed": "run         run-78bkt9yn20\nstatus      Closed\nreason      closed\nsandbox     ending: Removing the sandbox\nworkspace   project (ws-7m2hfs0tk1)\nbranch      cloudfield/write-the-importer-mxzuddud\nstate       abandoned\nagent       mock-codex\nmode        enhanced\nparent      run-509xrnbhwe\nmail        1 not acknowledged, oldest sent 2026-12-23T08:00:01Z\ncontroller  admin\n",
+  "P_inbox_after_close": [
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-jt90b8wgxf\",\"kind\":\"message\",\"from_run_id\":\"run-78bkt9yn20\",\"body\":\"Subsession run-78bkt9yn20 (write the importer) ended abandoned with no new final report: closed\\nIts branch: cloudfield/write-the-importer-mxzuddud\",\"created_at\":\"2026-12-23T08:01:58Z\"}],\"ack_token\":\"ack-e9g9xchkte\"}}\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n",
+    "user: run: /usr/local/bin/aether-internal inbox\nassistant: {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[],\"acked\":true}}\nuser: Report your state with aether_report or aether-internal report (answered, waiting, needs-input, blocked, success or failure) before ending the turn.\nassistant: nothing to report\n"
+  ],
+  "FAILED three refusals, close, resume": "TimeoutError: click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Resume', exact: true }).first()\n    - locator resolved to <button tabindex=\"-1\" data-slot=\"button\" aria-label=\"Resume\" data-state=\"closed\" class=\"inline-flex shrink-0 items-center justify-center whitespace-nowrap text-ui font-medium [-webkit-app-region:no-drag] [--press-duration:var(--duration-release)] active:[--press-duration:var(--duration-press)] [transition:color_var(--duration-hover)_var(--ease-hover),background-color_var(--duration-hover)_var(--ease-hover),border-color_var(--duration-hover)_var(--ease-hover),box-shadow_var(--duration-hover)_var(--ease…>…</button>\n  - attempting click action\n    - waiting for element to be visible, enabled and stable\n    - element is visible, enabled and stable\n    - scrolling into view if needed\n    - done scrolling\n    - <div tabindex=\"0\" role=\"separator\" aria-valuenow=\"258\" aria-valuemin=\"220\" aria-valuemax=\"420\" aria-controls=\"sidebar\" aria-orientation=\"vertical\" aria-label=\"Resize sidebar\" class=\"absolute inset-y-0 -right-1 z-10 w-2.25 cursor-col-resize touch-none outline-none coarse:-right-3 coarse:w-6 after:absolute after:inset-y-0 after:left-1/2 after:w-0.75 after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-hover hover:after:bg-accent focus-visible:after:bg-accent active:after:b…></div> intercepts pointer events\n  - retrying click action\n    - waiting for element to be visible, enabled and stable\n ",
+  "B": "run-cjjj0qctj0",
+  "B_after_2": {
+    "id": "run-cjjj0qctj0",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "B_closed": {
+    "id": "run-cjjj0qctj0",
+    "status": "abandoned",
+    "reason": "closed",
+    "sandbox": "none",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "B_sessions_closed": "run         run-cjjj0qctj0\nstatus      Closed\nreason      closed\nsandbox     none; cloudfield resume run-cjjj0qctj0 starts a new one\nworkspace   project (ws-7m2hfs0tk1)\nbranch      cloudfield/trim-the-build-log-mxzuddud\nstate       abandoned\nagent       mock-codex\nmode        enhanced\ncontroller  admin\n",
+  "FAILED two refusals, close, resume, one more": "TimeoutError: click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for getByRole('button', { name: 'Resume', exact: true }).first()\n    - locator resolved to <button tabindex=\"-1\" data-slot=\"button\" aria-label=\"Resume\" data-state=\"closed\" class=\"inline-flex shrink-0 items-center justify-center whitespace-nowrap text-ui font-medium [-webkit-app-region:no-drag] [--press-duration:var(--duration-release)] active:[--press-duration:var(--duration-press)] [transition:color_var(--duration-hover)_var(--ease-hover),background-color_var(--duration-hover)_var(--ease-hover),border-color_var(--duration-hover)_var(--ease-hover),box-shadow_var(--duration-hover)_var(--ease…>…</button>\n  - attempting click action\n    - waiting for element to be visible, enabled and stable\n    - element is visible, enabled and stable\n    - scrolling into view if needed\n    - done scrolling\n    - <div tabindex=\"0\" role=\"separator\" aria-valuenow=\"258\" aria-valuemin=\"220\" aria-valuemax=\"420\" aria-controls=\"sidebar\" aria-orientation=\"vertical\" aria-label=\"Resize sidebar\" class=\"absolute inset-y-0 -right-1 z-10 w-2.25 cursor-col-resize touch-none outline-none coarse:-right-3 coarse:w-6 after:absolute after:inset-y-0 after:left-1/2 after:w-0.75 after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-hover hover:after:bg-accent focus-visible:after:bg-accent active:after:b…></div> intercepts pointer events\n  - retrying click action\n    - waiting for element to be visible, enabled and stable\n "
+}

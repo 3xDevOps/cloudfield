@@ -1,0 +1,295 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 4 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 4 sessions need you"':
+    - text: project
+    - img "4 sessions need you": "4"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 4" [level=2]:
+      - button "Needs you 4" [expanded]
+    - list:
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 5 minutes ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:27:44 AM
+          - time: 5m
+        - button "Reply"
+        - button "Open to the side"
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 5 minutes ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:28:27 AM
+          - time: 5m
+        - button "Reply"
+        - button "Open to the side"
+      - listitem:
+        - 'button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · Stopped: the model provider refused the turn · reply to continue · 3 minutes ago · your session"':
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:30:33 AM
+          - time: 3m
+        - button "Reply"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 49 seconds ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 5:32:16 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 8" [level=2]:
+      - button "Working 8" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Healthy session G mxzp3dj9 · 12 seconds ago · your session · you control":
+          - text: Healthy session G mxzp3dj9 12/23/2026, 5:32:52 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Sender session S mxzp3dj9 · 12 seconds ago · your session":
+          - text: Sender session S mxzp3dj9 12/23/2026, 5:32:52 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Parent session P mxzp3dj9 · 1 minute ago · your session":
+          - text: Parent session P mxzp3dj9 12/23/2026, 5:31:48 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Sender session S mxzp17ld · 3 minutes ago · your session":
+          - text: Sender session S mxzp17ld 12/23/2026, 5:30:24 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Parent session P mxzp17ld · 3 minutes ago · your session":
+          - text: Parent session P mxzp17ld 12/23/2026, 5:30:07 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Healthy session G mxzp17ld · 3 minutes ago · your session":
+          - text: Healthy session G mxzp17ld 12/23/2026, 5:30:02 AM
+          - time: 3m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Reminder check C mxzozazy · 4 minutes ago · your session":
+          - text: Reminder check C mxzozazy 12/23/2026, 5:28:49 AM
+          - time: 4m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Control session C mxzoy8ev · 5 minutes ago · your session":
+          - text: Control session C mxzoy8ev 12/23/2026, 5:27:50 AM
+          - time: 5m
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Healthy session G mxzp3dj9, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Turn ended: Healthy session G mxzp3dj9" [selected]'
+      - button "Close Healthy session G mxzp3dj9"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 4 need you. 8 working"': 4 need you
+    - 'tabpanel "Turn ended: Healthy session G mxzp3dj9"':
+      - heading "Healthy session G mxzp3dj9" [level=1]
+      - status: Turn ended
+      - 'button "Session tree: Turn ended"': Turn ended
+      - text: mock · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Healthy session G mxzp3dj9
+            - button "Copy the message"
+            - time: 1 minute ago
+          - article:
+            - text: mock
+            - time: 05:31 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:31 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:31 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:31 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - article "Message msg-ggpbybm4kg":
+              - img "Message"
+              - button "Sender session S mxzp3dj9"
+              - img "to"
+              - text: This session Sent
+              - time: now
+              - paragraph: Mail to a healthy session.
+          - article:
+            - text: Woken by new agent messages
+            - time: 12 seconds ago
+          - article:
+            - text: mock
+            - time: 05:32 AM
+            - paragraph: pong
+            - text: Finished
+            - time: 05:32 AM
+            - button "Copy"
+            - button "Open in Trace"
+          - article:
+            - button "Cloudfield reminded the agent to report its state Show"
+          - article:
+            - text: mock
+            - time: 05:32 AM
+            - paragraph: nothing to report
+            - text: Finished
+            - time: 05:32 AM
+            - button "Copy"
+            - button "Open in Trace"
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto"': Auto
+        - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1 High
+        - button "Context window, 3% used, 27.1K of 1M tokens": 3%
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/healthy-session-g-mxzp3dj9"':
+          - code: cloudfield/healthy-session-g-mxzp3dj9
+        - button "Copy branch name"
+        - button "Memory 47 MB of 8.0 GB, CPU 0.01 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: Finished"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Turn ended
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 47 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.01 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 1 minute ago
+          - term: Changed
+          - definition:
+            - time: 13 seconds ago
+          - term: Last reason
+          - definition: Turn ended without a report
+          - term: Task
+          - definition:
+            - paragraph: Healthy session G mxzp3dj9
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/healthy-session-g-mxzp3dj9": cloudfield/healthy-session-g-mxzp3dj9
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: a196d62e
+        - region "Agent messages":
+          - heading "Agent messages 1" [level=2]
+          - status
+          - list:
+            - listitem:
+              - article "Message msg-ggpbybm4kg":
+                - img "Message"
+                - button "Sender session S mxzp3dj9"
+                - img "to"
+                - text: This session Sent
+                - time: now
+                - paragraph: Mail to a healthy session.
+          - button "Hide from Chat"
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

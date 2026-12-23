@@ -1,0 +1,264 @@
+- link "Skip to content":
+  - /url: "#main"
+- banner:
+  - navigation "Main navigation":
+    - list:
+      - listitem:
+        - button "Home"
+      - listitem:
+        - button "Needs you, 8 waiting": Needs you
+      - listitem:
+        - button "Review"
+      - listitem:
+        - button "Agents"
+      - listitem:
+        - button "Environment"
+      - listitem:
+        - button "Files"
+      - listitem:
+        - button "Memory"
+      - listitem:
+        - button "Templates"
+      - listitem:
+        - button "Insights"
+      - listitem:
+        - button "Activity"
+  - img "Cloudfield"
+  - text: dev
+- navigation "Cloudfield":
+  - 'button "Workspace: project, 8 sessions need you"':
+    - text: project
+    - img "8 sessions need you": "8"
+  - button "Hide sidebar"
+  - button "Search"
+  - group "New session":
+    - button "New session"
+  - button "Assistant"
+  - paragraph: Sessions
+  - combobox "Session owner": Everyone
+  - region "Sessions":
+    - heading "Needs you 8" [level=2]:
+      - button "Needs you 8" [expanded]
+    - list:
+      - listitem:
+        - button "Needs you · Check the sign-in form · The model provider refused 3 turns in a row · 3 minutes ago · your session":
+          - text: Check the sign-in form 12/23/2026, 8:43:04 AM
+          - time: 3m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Move the settings page · The model provider refused 3 turns in a row · 3 minutes ago · your session":
+          - text: Move the settings page 12/23/2026, 8:43:26 AM
+          - time: 3m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Check the sign-in form on small screens · The model provider refused 3 turns in a row · 2 minutes ago · your session":
+          - text: Check the sign-in form on small screens 12/23/2026, 8:44:50 AM
+          - time: 2m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Round the invoice totals · The model provider refused 3 turns in a row · 2 minutes ago · your session":
+          - text: Round the invoice totals 12/23/2026, 8:44:55 AM
+          - time: 2m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Reply with exactly the word pong and nothing else; do not use tools. · The model provider refused 3 turns in a row · 1 minute ago · your session":
+          - text: Reply with exactly the word pong and nothing else; do not use tools. 12/23/2026, 8:45:00 AM
+          - time: 1m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Move the settings page on small screens · The model provider refused 3 turns in a row · 1 minute ago · your session":
+          - text: Move the settings page on small screens 12/23/2026, 8:45:13 AM
+          - time: 1m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Trim the build log mxzvzkme · The model provider refused 3 turns in a row · 1 minute ago · your session":
+          - text: Trim the build log mxzvzkme 12/23/2026, 8:45:14 AM
+          - time: 1m
+        - button "Open"
+        - button "Open to the side"
+      - listitem:
+        - button "Needs you · Trim the test log mxzvzkme · The model provider refused 3 turns in a row · 39 seconds ago · your session":
+          - text: Trim the test log mxzvzkme 12/23/2026, 8:45:48 AM
+          - time: now
+        - button "Open"
+        - button "Open to the side"
+    - heading "Working 4" [level=2]:
+      - button "Working 4" [expanded]
+    - list:
+      - listitem:
+        - button "Turn ended · Round the invoice totals · now · your session · you control":
+          - text: Round the invoice totals 12/23/2026, 8:46:34 AM
+          - time: now
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Update the changelog mxzvzl78 · 1 minute ago · your session":
+          - text: Update the changelog mxzvzl78 12/23/2026, 8:45:12 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Collect review notes mxzvzl78 · 1 minute ago · your session":
+          - text: Collect review notes mxzvzl78 12/23/2026, 8:45:12 AM
+          - time: 1m
+        - button "Open to the side"
+      - listitem:
+        - button "Turn ended · Prepare the release mxzvzk79 · 2 minutes ago · your session":
+          - text: Prepare the release mxzvzk79 12/23/2026, 8:44:36 AM
+          - time: 2m
+        - button "Open to the side"
+  - button "admin, server alice, Live":
+    - img "admin": A
+    - text: admin alice
+  - button "Members"
+  - button "Settings"
+- separator "Resize sidebar"
+- main:
+  - region "Round the invoice totals, Chat, tile 1 of 1":
+    - tablist "Sessions in this tile":
+      - 'tab "Turn ended: Round the invoice totals" [selected]'
+      - button "Close Round the invoice totals"
+    - button "Add a tab"
+    - button "Split right"
+    - button "Split down"
+    - 'button "Status: 8 need you. 4 working"': 8 need you
+    - 'tabpanel "Turn ended: Round the invoice totals"':
+      - heading "Round the invoice totals" [level=1]
+      - status: Turn ended
+      - 'button "Session tree: Turn ended"': Turn ended
+      - text: mock-next · Enhanced
+      - toolbar "Session actions":
+        - button "Side questions"
+        - button "More"
+      - group "Panels":
+        - button "Details" [pressed]
+        - button "Changes"
+        - button "Files"
+        - button "Terminal"
+        - button "Browser"
+      - button "Layout"
+      - tablist "Main view":
+        - tab "Chat" [selected]
+        - tab "Trace"
+      - tabpanel "Chat":
+        - log "Chat":
+          - article:
+            - text: Keep the totals in cents.
+            - button "Copy the message"
+            - text: Sent
+            - time: 38 seconds ago
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 24 seconds ago
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 19 seconds ago
+          - article:
+            - text: provider refuses as a message
+            - button "Copy the message"
+            - text: Sent
+            - time: 13 seconds ago
+          - article:
+            - text: New agent conversation
+            - time: now
+          - article:
+            - text: Mode set to agent
+            - time: now
+          - article:
+            - text: Started a new agent conversation
+            - time: now
+            - text: 3 earlier messages are not carried into this conversation because the model provider refused them.
+        - status
+        - status
+        - combobox "Message the agent"
+        - button "Choose files to attach"
+        - button "Attach files"
+        - button "Insert a template"
+        - 'button "Mode: Auto review"': Auto review
+        - 'button "Model: 6 Sol, Reasoning effort: Medium"': 6 Sol Medium
+        - button "Send" [disabled]
+        - 'button "Branch details: cloudfield/round-the-invoice-totals-j1c8c31k58"':
+          - code: cloudfield/round-the-invoice-totals-j1c8c31k58
+        - button "Copy branch name"
+        - button "Memory 48 MB of 8.0 GB, CPU 0.01 of 8 cores": Memory CPU
+        - paragraph
+        - status
+        - status: "The agent’s turn ended: The model provider refused this turn"
+      - complementary "Session details":
+        - text: Details
+        - button "Expand Details"
+        - button "Move Details"
+        - button "Close Details"
+        - region "Details":
+          - heading "Details" [level=2]
+          - term: Status
+          - definition: Turn ended
+          - term: Owner
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Agent
+          - definition: mock-next / Enhanced
+          - term: Permission prompts
+          - definition:
+            - paragraph: Asks you
+          - definition:
+            - button "Allow in this session"
+            - paragraph: Allow in this session also replaces Ask choices in attached subsessions.
+            - button "How it works"
+          - term: Sandbox
+          - definition: Running
+          - term: Memory
+          - definition: 48 MB of 8.0 GB
+          - term: CPU
+          - definition: 0.01 of 8 cores
+          - term: In control
+          - definition:
+            - img "admin": A
+            - text: admin
+          - term: Watching
+          - definition: Nobody else
+          - term: Created
+          - definition:
+            - time: 46 seconds ago
+          - term: Changed
+          - definition:
+            - time: 10 seconds ago
+          - term: Last reason
+          - definition: Turn ended without a report
+          - term: Task
+          - definition:
+            - paragraph: Round the invoice totals
+        - region "Branch and pull requests":
+          - heading "Branch and pull requests Open changes" [level=2]:
+            - text: Branch and pull requests
+            - button "Open changes": Changes
+          - button "Copy branch cloudfield/round-the-invoice-totals-j1c8c31k58": cloudfield/round-the-invoice-totals-j1c8c31k58
+          - term: Base
+          - definition: main
+          - term: Starting commit
+          - definition:
+            - code: 1e76598d
+        - region "Notes":
+          - heading "Notes" [level=2]
+          - status
+          - paragraph: Notes are for people. The agent never sees them.
+          - textbox "Add a note":
+            - /placeholder: Add a note for people on this session
+          - button "Add note" [disabled]
+      - separator "Resize chat and panels"
+      - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

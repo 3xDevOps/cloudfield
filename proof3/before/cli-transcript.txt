@@ -1,0 +1,55 @@
+$ cloudfield message run-kcecpn8ts4 provider refuses as a message
+message room-2eb5sa57mm delivered to session run-kcecpn8ts4
+[exit 0]
+
+$ cloudfield message run-kcecpn8ts4 provider refuses as a message
+message room-4qc9d9zzar delivered to session run-kcecpn8ts4
+[exit 0]
+
+$ cloudfield message run-kcecpn8ts4 provider refuses as a message
+message room-7x43kbcy83 delivered to session run-kcecpn8ts4
+[exit 0]
+
+$ cloudfield sessions run-kcecpn8ts4
+run         run-kcecpn8ts4
+status      Needs you
+reason      turn ended: refusal
+sandbox     awake
+workspace   project (ws-m5h51nqgqd)
+branch      cloudfield/check-the-sign-in-form
+state       needs-attention
+agent       mock-next
+mode        enhanced
+controller  admin
+run-kcecpn8ts4 needs-input: Stopped: the agent refused · reply to continue
+  since 2026-12-23T08:50:58.544205052Z
+  cloudfield message run-kcecpn8ts4 "<reply>"
+[exit 0]
+
+$ cloudfield message run-zrpdv8kk2n provider refuses as a message
+message room-3tay7j8bn6 delivered to session run-zrpdv8kk2n
+[exit 0]
+
+$ cloudfield message run-zrpdv8kk2n provider refuses as a message
+message room-4xctc4a38v delivered to session run-zrpdv8kk2n
+[exit 0]
+
+$ cloudfield message run-zrpdv8kk2n provider refuses as a message
+message room-ekw4k0js30 delivered to session run-zrpdv8kk2n
+[exit 0]
+
+$ cloudfield sessions run-zrpdv8kk2n
+run        run-zrpdv8kk2n
+status     Needs you
+reason     turn ended: refusal
+sandbox    awake
+workspace  project (ws-m5h51nqgqd)
+branch     cloudfield/check-the-sign-in-form-on-small-screens
+state      needs-attention
+agent      mock-next
+mode       enhanced
+run-zrpdv8kk2n needs-input: Stopped: the agent refused · reply to continue
+  since 2026-12-23T08:51:38.312781729Z
+  cloudfield message run-zrpdv8kk2n "<reply>"
+[exit 0]
+

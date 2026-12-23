@@ -1,0 +1,16 @@
+2026-12-23T05:38:09.382Z drive /home/build/clo733/drv/views.ts on phone (412x839, dark), run /tmp/cfv-EYY22S, members alice and bob
+2026-12-23T05:38:09.384Z step close the sessions of the earlier drives
+2026-12-23T05:38:09.391Z   ok (7 ms)
+2026-12-23T05:38:09.391Z step views at 412
+2026-12-23T05:38:11.593Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone/01-notice-412.png
+2026-12-23T05:38:12.291Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone/02-dialog-412.png
+2026-12-23T05:38:14.169Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone/03-home-board-412.png
+2026-12-23T05:38:16.357Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone/04-needs-you-412.png
+2026-12-23T05:38:16.357Z   ok (6966 ms)
+2026-12-23T05:38:16.357Z step views at 360
+2026-12-23T05:38:18.392Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone/05-notice-360.png
+2026-12-23T05:38:19.057Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone/06-dialog-360.png
+2026-12-23T05:38:20.890Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone/07-home-board-360.png
+2026-12-23T05:38:23.029Z shot /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone/08-needs-you-360.png
+2026-12-23T05:38:23.029Z   ok (6672 ms)
+2026-12-23T05:38:23.563Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-EYY22S/B-views-clean-phone

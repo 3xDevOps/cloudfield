@@ -1,0 +1,66 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Turn ended
+    - text: / mock-codex / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 38 seconds ago
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 32 seconds ago
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 27 seconds ago
+      - article:
+        - text: New agent conversation
+        - time: now
+      - article:
+        - text: Mode set to agent
+        - time: now
+      - article:
+        - text: Started a new agent conversation
+        - time: now
+        - text: 3 earlier messages are not carried into this conversation because the model provider refused them.
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto review"'
+    - 'button "Model: 6 Sol, Reasoning effort: Medium"'
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/move-the-settings-page-mxzuo7pw"':
+      - code: cloudfield/move-the-settings-page-mxzuo7pw
+    - button "Copy branch name"
+    - button "Memory 48 MB of 8.0 GB, CPU 0.08 of 8 cores"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

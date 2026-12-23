@@ -1,0 +1,12 @@
+{
+  "V_after_3": {
+    "id": "run-kcecpn8ts4",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "turn ended: refusal",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "cli": "run         run-kcecpn8ts4\nstatus      Needs you\nreason      turn ended: refusal\nsandbox     awake\nworkspace   project (ws-m5h51nqgqd)\nbranch      cloudfield/check-the-sign-in-form\nstate       needs-attention\nagent       mock-next\nmode        enhanced\ncontroller  admin\nrun-kcecpn8ts4 needs-input: Stopped: the agent refused · reply to continue\n  since 2026-12-23T08:50:58.544205052Z\n  cloudfield message run-kcecpn8ts4 \"<reply>\"\n"
+}

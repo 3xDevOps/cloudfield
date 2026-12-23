@@ -1,0 +1,97 @@
+- main:
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Move the settings page mxzuo7pw
+        - button "Copy the message"
+        - time: 23 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 08:07 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 08:07 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 18 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 18 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:07 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 12 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 12 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:07 AM
+        - button "Open in Trace"
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 7 seconds ago
+      - article:
+        - text: mock-codex
+        - time: 08:07 AM
+        - paragraph:
+          - text: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via
+          - link "https://platform.openai.com/settings/organization/status-and-access":
+            - /url: https://platform.openai.com/settings/organization/status-and-access
+          - text: before retrying.
+        - time: 6 seconds ago
+        - button "Copy the reply"
+      - article:
+        - text: The model provider refused this turn
+        - time: 08:07 AM
+        - button "Open in Trace"
+    - status
+    - status
+    - status: "The agent’s turn ended: The model provider refused this turn"
+  - status
+  - status
+  - status
+- region "Notifications alt+T"
+- alertdialog "Free this session's sandbox?":
+  - heading "Free this session's sandbox?" [level=2]
+  - paragraph:
+    - text: Reply with exactly the word pong and nothing else; do not use tools. Cloudfield commits this session's work to
+    - code: cloudfield/move-the-settings-page-mxzuo7pw
+    - text: ", then removes its sandbox. Lost: running processes, installed packages and files git ignores. The session stays open; a message or Resume starts a new sandbox on that branch."
+  - button "Cancel"
+  - button "Free sandbox"

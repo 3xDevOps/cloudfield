@@ -1,0 +1,25 @@
+2026-12-23T08:24:44.148Z drive /home/build/clo733/drv2/pr.ts on desktop (1280x720, dark), run /tmp/cfv-dLxjwf, members alice and bob
+2026-12-23T08:24:44.150Z step sessions
+2026-12-23T08:24:55.626Z cli cloudfield message run-hvccnvbqca provider refuses as a message -> exit 0
+2026-12-23T08:25:01.145Z   ok (16995 ms)
+2026-12-23T08:25:01.145Z step one refusal
+2026-12-23T08:25:08.451Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-desktop/01-one-refusal.png
+2026-12-23T08:25:15.070Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-desktop/02-needs-you-one-refusal.png
+2026-12-23T08:25:15.070Z   ok (13925 ms)
+2026-12-23T08:25:15.070Z step three refusals
+2026-12-23T08:25:15.240Z cli cloudfield message run-hvccnvbqca provider refuses as a message -> exit 0
+2026-12-23T08:25:20.935Z cli cloudfield message run-hvccnvbqca provider refuses as a message -> exit 0
+2026-12-23T08:25:33.039Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-desktop/03-needs-you.png
+2026-12-23T08:25:35.664Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-desktop/04-board.png
+2026-12-23T08:25:42.785Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-desktop/05-notice.png
+2026-12-23T08:25:42.785Z   ok (27715 ms)
+2026-12-23T08:25:42.785Z step new conversation
+2026-12-23T08:25:53.809Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-desktop/06-new-conversation.png
+2026-12-23T08:25:53.816Z   ok (11031 ms)
+2026-12-23T08:25:53.816Z step no sandbox
+2026-12-23T08:25:59.730Z cli cloudfield message run-fksv4kxrr0 provider refuses as a message -> exit 0
+2026-12-23T08:26:05.402Z cli cloudfield message run-fksv4kxrr0 provider refuses as a message -> exit 0
+2026-12-23T08:26:11.046Z cli cloudfield message run-fksv4kxrr0 provider refuses as a message -> exit 0
+2026-12-23T08:26:29.214Z shot /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-desktop/07-no-sandbox.png
+2026-12-23T08:26:29.214Z   ok (35398 ms)
+2026-12-23T08:26:29.454Z passed; evidence in /tmp/cloudfield-verify-evidence-1000/cfv-dLxjwf/pr-desktop

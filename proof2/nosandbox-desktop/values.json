@@ -1,0 +1,53 @@
+{
+  "N": "run-n8epws1fj3",
+  "N_after_3": {
+    "id": "run-n8epws1fj3",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": ""
+  },
+  "free_dialog": "Free this session's sandbox?\n\nReply with exactly the word pong and nothing else; do not use tools.\nCloudfield commits this session's work to cloudfield/move-the-settings-page-mxzuded1, then removes its sandbox. Lost: running processes, installed packages and files git ignores. The session stays open; a message or Resume starts a new sandbox on that branch.\n\nEsc\nkeeps it\nCancel\nFree sandbox",
+  "N_none": {
+    "id": "run-n8epws1fj3",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "none",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "notice_text": "The model provider refused this conversation 3 times in a row\nThis is the provider's decision, not Cloudfield's.\n\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. If you’re doing authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow more\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nResume\nClose session…",
+  "buttons": [
+    "Show more",
+    "Resume",
+    "Close session…"
+  ],
+  "page_text_below_chat": "g authorized security work that requires more cyber permissive safeguards, apply for Daybreak access via https://platform.openai.com/settings/organization/status-and-access before retrying.\n\nShow more\nCloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.\nResume\nClose session…\nResume\ncloudfield/move-the-settings-page-mxzuded1\n\nThe session has no sandbox. Start typing, or press Resume, to build a new one on its branch.\n\nThe agent’s turn ended: The model provider refused this turn\nDetails\nNeeds you\n\nThe model provider refused 3 turns in a row\n\nDetails\nStatus\nNo sandbox since 07:59 AM\nThe model provider refused 3 turns in a row\nOwner\nA\nadmin\nAgent\nmock-codex / Enhanced\nPermission prompts\n\nAsks you\n\nAllow in this session\n\nAllow in this session also replaces Ask choices in attached subsessions.\n\nHow it works\nSandbox\nNone\nIn control\nA\nadmin\nWatching\nNobody else\nCreated\n38 seconds ago\nChanged\n19 seconds ago\nTask\n\nMove the settings page mxzuded1\n\nBranch and pull requests\nChanges\ncloudfield/move-the-settings-page-mxzuded1\nBase\nmain\nStarting commit\neca5b937\nNotes\n\nNotes are for people. The agent never sees them.",
+  "N_sessions": "run         run-n8epws1fj3\nstatus      Needs you\nreason      The model provider refused 3 turns in a row\nsandbox     none since 2026-12-23T07:59:53.574459272Z; cloudfield resume run-n8epws1fj3 starts a new one\nworkspace   project (ws-7m2hfs0tk1)\nbranch      cloudfield/move-the-settings-page-mxzuded1\nstate       needs-attention\nagent       mock-codex\nmode        enhanced\ncontroller  admin\nrun-n8epws1fj3 needs-input: The model provider refused 3 turns in a row\n  since 2026-12-23T07:59:35.751950635Z\n  cloudfield session conversation run-n8epws1fj3 new    # starts another in its place\n  cloudfield session set run-n8epws1fj3 --model <model>\n",
+  "buttons_after": [
+    "Show more",
+    "Start a new conversation",
+    "Close session…"
+  ],
+  "N_after_resume": {
+    "id": "run-n8epws1fj3",
+    "status": "needs-attention",
+    "state": "needs-you",
+    "reason": "The model provider refused 3 turns in a row",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  },
+  "N_new": {
+    "id": "run-n8epws1fj3",
+    "status": "needs-attention",
+    "state": "waiting",
+    "reason": "turn ended without a report",
+    "sandbox": "awake",
+    "unacked": 0,
+    "controller": "mem-vq4zmhpx0y"
+  }
+}

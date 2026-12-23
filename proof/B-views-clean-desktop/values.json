@@ -1,0 +1,34 @@
+{
+  "layout_1280": {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "notice": {
+      "x": 286,
+      "y": 339.9,
+      "width": 646,
+      "height": 216.1
+    },
+    "Start a new conversation": {
+      "x": 586.8,
+      "y": 519,
+      "width": 193.9,
+      "height": 28,
+      "clipped": false
+    },
+    "Close session…": {
+      "x": 788.7,
+      "y": 519,
+      "width": 134.3,
+      "height": 28,
+      "clipped": false
+    },
+    "pageOverflowsX": false
+  },
+  "dialog_text_1280": "Start a new conversation?\n\nThe agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.\n\nEsc\nkeeps it\nCancel\nStart a new conversation",
+  "board_main_1280": "Home\nP\nproject\n/\nBoard\nList\nMap\nLanes\nOverlaps\nEveryone\n1 needs you\n3 working\n1 needs you\n3 working\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\nNEEDS YOU\n1\nReply with exactly the word pong and nothing else; do not use tools.\n\nThe model provider refused 3 turns in a row\n\n6m\nOpen\nWORKING\n3\nSender session S mxzp3dj9\nTurn ended\n3m\nOpen\nHealthy session G mxzp3dj9\nTurn ended\n5m\nOpen\nParent session P mxzp3dj9\nTurn ended\n6m\nOpen\nFINISHED\n8\nDone\n8\nParent session P mxzp17ld\n\nClosed without merging\n\nClosed\nnow\nResume\nHealthy session G mxzp17ld\n\nClosed without merging\n\nClosed\nnow\nResume\nSender session S mxzp17ld\n\nClosed without merging\n\nClosed\nnow\nResume\nReply with exactly the word pong and nothing else; do not use tools.\n\nClosed without merging\n\nClosed\nnow\nResume\nReminder check C mxzozazy\n\nClosed without merging\n\nClosed\nnow\nResume\nReply with exactly the word pong and nothing else; do not use tools.\n\nClosed without merging\n\nClosed\nnow\nResume\nControl session C mxzoy8ev\n\nClosed without merging\n\nClosed\nnow\nResume\nReply with exactly the word pong and nothing else; do not use tools.\n\nClosed without merging\n\nClosed\nnow\nResume\n1 needs you",
+  "list_main_1280": "Home\nP\nproject\n/\nBoard\nList\nMap\nLanes\nOverlaps\nEveryone\n1 needs you\n3 working\n1 needs you\n3 working\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\nSession\nOwner\nChanges\nAge\nNEEDS YOU\n1\nReply with exactly the word pong and nothing else; do not use tools.\nThe model provider refused 3 turns in a row\n6m\nOpen\nWORKING\n3\nSender session S mxzp3dj9\nTurn ended\n3m\nOpen\nHealthy session G mxzp3dj9\nTurn ended\n5m\nOpen\nParent session P mxzp3dj9\nTurn ended\n6m\nOpen\nFINISHED\n8\n1 needs you",
+  "list_has_reason_1280": 1,
+  "needs_you_main_1280": "Needs you\n1 needs you\n3 working\nWaiting\n1\nPast questions\nLet agents use Docker in their sessions\n\nAgents can build and run containers inside their own sessions, isolated from this server.\n\nInstall\nDismiss\n\nReply with exactly the word pong and nothing else; do not use tools.\n\n6 minutes ago\n\nNeeds you\nThe model provider refused 3 turns in a row\nOpen\nLater\nEsc"
+}

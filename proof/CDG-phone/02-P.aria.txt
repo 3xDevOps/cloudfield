@@ -1,0 +1,135 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Parent session P mxzp3dj9" [level=1]
+  - paragraph:
+    - status: Waiting for agents
+    - text: / mock / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: mock
+        - time: 05:41 AM
+        - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-pzrdk1921y\",\"kind\":\"message\",\"correlation_id\":\"provisional:1798004362864031\",\"from_run_id\":\"run-7rgfb63emr\",\"body\":\"Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message:\\n\\nThis content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.\\n\\n\",\"created_at\":\"2026-12-23T05:39:37Z\"},{\"id\":\"msg-x50xvqf42r\",\"kind\":\"message\",\"from_run_id\":\"run-7rgfb63emr\",\"body\":\"Subsession run-7rgfb63emr (review the totals change) cannot continue: the model provider refused its last 4 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id run-7rgfb63emr.\",\"created_at\":\"2026-12-23T05:40:23Z\"}],\"ack_token\":\"ack-tee0rh9z9g\",\"acked\":true}}"
+        - text: Finished
+        - time: 05:41 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: "run: /usr/local/bin/aether-internal subsession start --harness mock-codex --mode enhanced --purpose 'review the totals change' --task 'Review the totals change mxzpki2t' --idempotency-key d-mxzpki2t; /usr/local/bin/aether-internal subsession list"
+        - button "Copy the message"
+        - text: Sent
+        - time: 5 minutes ago
+      - article:
+        - text: mock
+        - time: 05:44 AM
+        - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"run_id\":\"run-1shafap3yk\",\"parent_run_id\":\"run-be1wc8ctkz\",\"root_run_id\":\"run-be1wc8ctkz\",\"purpose\":\"review the totals change\",\"harness\":\"mock-codex\",\"mode\":\"enhanced\",\"owner_member_id\":\"mem-3e4v6s4nh4\",\"account_member_id\":\"mem-3e4v6s4nh4\",\"state\":\"queued\",\"base_commit\":\"a196d62e129f191551d50bc4be0dca65e792217b\",\"created_at\":\"2026-12-23T05:44:50Z\",\"next\":\"Queued until one of this session's subsessions finishes (cloudfield-internal subsession options shows the limits). The subsession's report arrives in your inbox and wakes you: end your turn or report waiting --for agents. Do not poll it.\"}} {\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"children\":[{\"run_id\":\"run-7rgfb63emr\",\"parent_run_id\":\"run-be1wc8ctkz\",\"root_run_id\":\"run-be1wc8ctkz\",\"purpose\":\"review the totals change\",\"harness\":\"mock-codex\",\"mode\":\"enhanced\",\"owner_member_id\":\"mem-3e4v6s4nh4\",\"account_member_id\":\"mem-3e4v6s4nh4\",\"state\":\"needs-you\",\"branch\":\"cloudfield/review-the-totals-change-mxzpc9wv\",\"base_commit\":\"a196d62e129f191551d50bc4be0dca65e792217b\",\"error\":\"The model provider refused 4 turns in a row\",\"created_at\":\"2026-12-23T05:38:26Z\"},{\"run_id\":\"run-1shafap3yk\",\"parent_run_id\":\"run-be1wc8ctkz\",\"root_run_id\":\"run-be1wc8ctkz\",\"purpose\":\"review the totals change\",\"harness\":\"mock-codex\",\"mode\":\"enhanced\",\"owner_member_id\":\"mem-3e4v6s4nh4\",\"account_member_id\":\"mem-3e4v6s4nh4\",\"state\":\"starting\",\"base_commit\":\"a196d62e129f191551d50bc4be0dca65e792217b\",\"created_at\":\"2026-12-23T05:44:50Z\"}]}}"
+        - text: Finished
+        - time: 05:44 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock
+        - time: 05:44 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:44 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - text: "run: /usr/local/bin/aether-internal inbox"
+        - button "Copy the message"
+        - text: Sent
+        - time: 4 minutes ago
+      - article:
+        - text: mock
+        - time: 05:44 AM
+        - paragraph: "{\"schema_version\":\"v3\",\"ok\":true,\"result\":{\"messages\":[],\"acked\":true}}"
+        - text: Finished
+        - time: 05:44 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-h4m01j9jdz":
+          - img "Message"
+          - button "review the totals change"
+          - img "to"
+          - text: This session Sent
+          - time: 4m
+          - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: pong"
+      - article:
+        - text: Woken by new agent messages
+        - time: 4 minutes ago
+      - article:
+        - text: mock
+        - time: 05:45 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:45 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - button "Cloudfield reminded the agent to report its state Show"
+      - article:
+        - text: mock
+        - time: 05:45 AM
+        - paragraph: nothing to report
+        - text: Finished
+        - time: 05:45 AM
+        - button "Copy"
+        - button "Open in Trace"
+      - article:
+        - article "Message msg-9myce95g4g":
+          - img "Message"
+          - button "review the totals change"
+          - img "to"
+          - text: This session Sent
+          - time: 4m
+          - paragraph: "Provisional report: this session ended its turn without a report. A report from it supersedes this one. Its last message: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."
+          - button "Show more"
+      - article:
+        - text: Woken by new agent messages
+        - time: 4 minutes ago
+      - article:
+        - text: mock
+        - time: 05:45 AM
+        - paragraph: pong
+        - text: Finished
+        - time: 05:45 AM
+        - button "Copy"
+        - button "Open in Trace"
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto"'
+    - 'button "Model: Fable 5.1, Effort: High"': Fable 5.1
+    - button "Context window, 3% used, 27.1K of 1M tokens"
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/parent-session-p-mxzp3dj9"':
+      - code: cloudfield/parent-session-p-mxzp3dj9
+    - button "Copy branch name"
+    - button "Memory 46 MB of 8.0 GB, CPU 0.01 of 8 cores, Disk 0.0 GB of 32.0 GB"
+    - paragraph
+    - status
+    - status: "The agent’s turn ended: Finished"
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert

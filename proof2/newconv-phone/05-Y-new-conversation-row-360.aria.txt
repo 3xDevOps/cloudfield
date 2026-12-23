@@ -1,0 +1,71 @@
+- link "Skip to content":
+  - /url: "#main"
+- main:
+  - button "Back"
+  - heading "Reply with exactly the word pong and nothing else; do not use tools." [level=1]
+  - paragraph:
+    - status: Turn ended
+    - text: / mock-tee / Enhanced
+  - button "More"
+  - tablist "Session views":
+    - tab "Chat" [selected]
+    - tab "Changes"
+    - tab "Terminal"
+    - tab "Trace"
+    - tab "Files"
+    - tab "Browser"
+  - tabpanel "Chat":
+    - log "Chat":
+      - article:
+        - text: Keep the totals in cents.
+        - button "Copy the message"
+        - text: Sent
+        - time: 29 seconds ago
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 24 seconds ago
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 18 seconds ago
+      - article:
+        - text: provider refuses as a message
+        - button "Copy the message"
+        - text: Sent
+        - time: 13 seconds ago
+      - article:
+        - text: New agent conversation
+        - time: 6 seconds ago
+      - article:
+        - text: Mode set to agent
+        - time: 6 seconds ago
+      - article:
+        - text: Started a new agent conversation
+        - time: 6 seconds ago
+        - text: 3 earlier messages are not carried into this conversation because the model provider refused them.
+    - status
+    - status
+    - combobox "Message the agent"
+    - button "Choose files to attach"
+    - button "Attach files"
+    - button "Insert a template"
+    - 'button "Mode: Auto review"'
+    - 'button "Model: 6 Sol, Reasoning effort: Medium"'
+    - button "Send" [disabled]
+    - 'button "Branch details: cloudfield/round-the-invoice-totals-mxzuo89e"':
+      - code: cloudfield/round-the-invoice-totals-mxzuo89e
+    - button "Copy branch name"
+    - button "Memory 48 MB of 8.0 GB, CPU 0.09 of 8 cores"
+    - paragraph
+    - status
+    - status: Session is now needs attention
+  - status
+  - status
+  - status
+- status
+- status
+- region "Notifications alt+T"
+- alert
