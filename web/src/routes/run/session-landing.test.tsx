@@ -202,6 +202,20 @@ describe('landing on a chat message', () => {
     await landed()
   })
 
+  it.each([['idle', false], ['working', true]])('follows the end again once the person replies, with the agent %s', async (_, turn_in_flight) => {
+    const before = longSession().rest
+    const [start, prompt] = [item('turn_start', 2), say(2, 'user', ask)]
+    open()
+    const session = socket().open({ state: state({ turn_in_flight }) }, [...before, start, prompt])
+    act(() => useStore.getState().upsertRoomMessage(mention({ created_at: prompt.time })))
+    act(land)
+    await landed()
+    act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_reply', kind: 'steer_request', body: 'on it', created_at: new Date(Date.parse(prompt.time) + 500).toISOString() })))
+    session.items(...Array.from({ length: 120 }, (_, n) => say(2, 'assistant', `Answer ${n}`)))
+    expect(await screen.findByText('Answer 119')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
+  })
+
   it('stays at a message near the end while the reply to it streams', async () => {
     const before = longSession().rest
     const [start, prompt] = [item('turn_start', 2), say(2, 'user', ask)]

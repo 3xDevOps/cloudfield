@@ -45,9 +45,9 @@ export function useMessageLanding(runID: string, active: boolean, room: RunRoom,
     // A reply is drawn under its question.
     return message !== undefined && (message.kind !== 'reply' || messages.some((m) => m.id === message.correlation_id))
   })
-  /** Deleted, or taken back by its author; a message the server cancelled says why and stays. */
+  /** Deleted, or taken back by its author; a message the server cancelled says why and stays. Or shown in the other place, when a link did not say which. */
   const deleted = useStore((s) => id !== undefined && (s.deletedRoomIDs[runID]?.has(id) === true ||
-    s.roomMessages[runID]?.some((m) => m.id === id && m.state === 'cancelled' && !m.failure) === true))
+    s.roomMessages[runID]?.some((m) => m.id === id && ((m.kind === 'steer_request') !== chat || (m.state === 'cancelled' && !m.failure))) === true))
   const pagination = useStore((s) => s.roomPagination[runID])
   const loading = useStore((s) => s.roomLoading[runID] === true)
   const error = useStore((s) => s.roomError[runID])

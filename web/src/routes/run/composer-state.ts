@@ -95,8 +95,10 @@ export const sentDraft: Partial<ComposerDraft> = { body: '', images: [], idempot
 let restored = 0
 
 /** Puts a message taken back from the agent ahead of what the box holds; its files keep the paths they were uploaded to. */
-export function restoreDraft(runID: string, message: Pick<RoomMessage, 'body' | 'mentions' | 'attachments'>): void {
+export function restoreDraft(runID: string, message: Pick<RoomMessage, 'body' | 'mentions' | 'attachments' | 'idempotency_key'>): void {
   const draft = composerDraft(runID)
+  // Its send still waits for the session to wake, and the box holds it until that ends.
+  if (draft.busy && draft.idempotency?.key === message.idempotency_key) return
   const files = (message.attachments ?? []).map((path) => ({ id: --restored, file: new File([], path.slice(path.lastIndexOf('/') + 1)), path }))
   const taken = draftOf(message)
   const body = [taken.body, draft.body].filter(Boolean).join('\n\n')

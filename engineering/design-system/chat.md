@@ -63,7 +63,8 @@ drawer rather than a frame. Without a tray the shell draws nothing of its own.
   ink and carries an Enter keycap, so Queue turns ink while Ctrl or Cmd and Shift are held. An agent that cannot steer
   shows Queue alone, in ink. An empty box during a turn shows the square, disabled, named for what Enter will do. Resume,
   Resume and send, and Ask are ink buttons with words in the same slot; a busy one reads Sending… or Still waiting with
-  Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now.
+  Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now;
+  one that mentions someone reads Queued for the agent, since they are told already.
 - Interrupt: while a turn runs, Interrupt sits at the trailing end of the shelf, whatever the box holds, away from
   Send: a shelf item in `text-text` 500 with a `--state-failed` stop square, which tints red (`bg-state-failed-soft`)
   under the pointer. While the agent only waits on background work, Stop waiting takes its place. Neither takes a key.
@@ -87,13 +88,13 @@ drawer rather than a frame. Without a tray the shell draws nothing of its own.
   45 s, a finished session that resumes first) is the text box's screen-reader description, never a visible line.
   "People watching can see your draft", and why a held `/btw` draft is not sent, sit above the box with the errors; an
   upload shows on its chip and on Attach, and on Send in the one-line docked box.
-- Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), at most
-  256px tall. Its groups, Commands, or People then Files, are headed in `text-eyebrow`; a heading stays at the top while
-  its group scrolls under it. People rows are those of [the note box](forms.md#mentioning-people). Rows are 32px: a 14px icon in `text-icon-faint`, the command, or the file or
-  folder name within the typed folder, in `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked
-  row is on `bg-hover` with an Enter keycap. Picking a file inserts its whole path. The empty box says it in one line on a
-  390px phone: "Message, / for commands, @ for files and people", or without "and people" where there is nobody to
-  mention.
+- Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), at most 256px
+  tall. Its groups, Commands, or People then Files, are headed in `text-eyebrow`; a heading stays at the top while its
+  group scrolls under it. People rows are those of [the note box](forms.md#mentioning-people). Rows are 32px: a 14px
+  icon in `text-icon-faint`, the command, or the file or folder name within the typed folder, in `text-ui-sm` code in
+  `text-text`, its description in `text-muted`; the picked row is on `bg-hover` with an Enter keycap. Picking a file
+  inserts its whole path. The empty box says it in one line on a 360px phone, in the list's order: "Message, / commands,
+  @ people and files", or "Message the agent, / for commands, @ for files" where there is nobody to mention.
 - Drop: dragged files show an overlay inset 6px with a 1.5px dashed edge, an upload icon and one line on what a drop
   does. A drop that attaches turns the edge `--accent-mark` with an accent wash (`--tone-wash`); a refused one keeps a
   `--control-border` edge and no wash. Over the whole chat the overlay lays an 80% `--canvas` scrim and sets its line

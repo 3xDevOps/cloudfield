@@ -709,7 +709,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           if (hasContent) act(side !== null ? 'ask' : turnRunning ? 'queue' : 'send')
         }}
         onEscape={onEscape}
-        placeholder={connecting ?? (ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? (people.length > 0 ? 'Say what is left to do, @ for files and people' : 'Say what is left to do, / for commands, @ for files') : people.length > 0 ? 'Message, / for commands, @ for files and people' : 'Message the agent, / for commands, @ for files')}
+        placeholder={connecting ?? (ended ? endedPlaceholder : noSandbox ? noSandboxPlaceholder : run.conversation_error ? 'Your message waits until a conversation opens' : starting ? 'Message the agent while it starts' : turnRunning || waiting ? 'Message the agent while it works' : notFinishedYet(run) ? (people.length > 0 ? 'Say what is left to do, @ for people and files' : 'Say what is left to do, / for commands, @ for files') : people.length > 0 ? 'Message, / commands, @ people and files' : 'Message the agent, / for commands, @ for files')}
         describedBy={hintID}
         combobox={menu.combobox}
         menu={<SuggestionList id={listID} people={matches} items={suggestions} active={menu.active} onPerson={mention} onPick={pick} />}

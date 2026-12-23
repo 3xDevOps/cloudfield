@@ -82,7 +82,8 @@ export function namesFile(run: Pick<RunRecord, 'id' | 'workspace_id'>, name: str
 
 function SuggestionIcon({ item }: { item: Suggestion }) {
   const Icon = item.insert.startsWith('@') ? (item.folder ? Folder : FileText) : item.id === btwCommand.name ? MessagesSquare : Slash
-  return <Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
+  // In a 20px box, as wide as a person's avatar, so names and files line up.
+  return <Icon aria-hidden className="mx-0.75 size-3.5 shrink-0 text-icon-faint" />
 }
 
 /** Its label stays at the top while the group scrolls under it; the list's scroll padding keeps a row clear of it. */

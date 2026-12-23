@@ -139,6 +139,16 @@ describe('a message taken back', () => {
     expect(draft.idempotency).toBeUndefined()
   })
 
+  it('leaves the box alone while the send of that message still holds it', () => {
+    saveComposerDraft('run_1', { ...sentDraft, body: 'ask @Bob', mentions: [{ member_id: 'mem_bob', start: 4, length: 4 }], idempotency: { identity: 'x', key: 'k1' }, busy: 1 })
+    const taken = { body: 'ask Bob', mentions: [{ member_id: 'mem_bob', start: 4, length: 3 }] }
+    restoreDraft('run_1', { ...taken, idempotency_key: 'k1' })
+    expect(composerDraft('run_1').body).toBe('ask @Bob')
+    restoreDraft('run_1', { ...taken, idempotency_key: 'k0' })
+    expect(composerDraft('run_1').body).toBe('ask @Bob\n\nask @Bob')
+    saveComposerDraft('run_1', { ...sentDraft, busy: undefined })
+  })
+
   it('brings back whom it mentions, ahead of the people in the draft', () => {
     saveComposerDraft('run_1', { body: '@Vera too', mentions: [{ member_id: 'mem_vera', start: 0, length: 5 }], images: [] })
     restoreDraft('run_1', { body: 'ask Bob', mentions: [{ member_id: 'mem_bob', start: 4, length: 3 }] })

@@ -22,7 +22,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 const person = (id: string, display_name: string): Member => ({ ...vera, id, display_name })
 const people = [{ ...bob, display_name: 'Bob Tran' }, person('mem_ann', 'Ann Lee'), person('mem_dan', 'Dan Bo'), vera]
 const file = (name: string, kind: FileTreeEntry['kind'] = 'file'): FileTreeEntry => ({ name, kind, size: 1 })
-const placeholder = 'Message, / for commands, @ for files and people'
+const placeholder = 'Message, / commands, @ people and files'
 
 const box = () => screen.getByRole<HTMLTextAreaElement>('combobox', { name: 'Message the agent' })
 /** What a row says, without its icon or avatar and its Enter keycap. */

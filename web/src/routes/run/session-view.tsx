@@ -477,11 +477,14 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
     viewport.current?.focus({ preventScroll: true })
   }
   const focusedIndex = focused === null ? -1 : flat.findIndex((item) => item.key === focused)
-  /** A jump that ended near the end of a running turn stays there: the reply does not push the message away. */
-  const landed = useRef(false)
+  /**
+   * Set while a jump's message has not been scrolled away from, to the time of the newest row it landed among. Near the
+   * end of a running turn the list stays there: the reply does not push the message away.
+   */
+  const landed = useRef<number>(undefined)
+  const scrolled = () => performance.now() - lastInput.current < userScrollWindow
   const markInput = () => {
     lastInput.current = performance.now()
-    landed.current = false
   }
   // Pressing a control opens a block, and measuring its rows moves the offset: that is not the person scrolling.
   const markScrollKey = (event: React.KeyboardEvent) => {
@@ -519,7 +522,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
     const handle = list.current!
     const box = footer.current!.offsetHeight
     unpin()
-    landed.current = true
+    landed.current = Math.max(...rows.map((each) => Date.parse(each.at)))
+    lastInput.current = -Infinity
     handle.scrollToIndex(targetIndex + Number(older), row.offsetHeight < handle.viewportSize - box ? { align: 'center', offset: box / 2 } : { align: 'start' })
     row.tabIndex = -1
     row.focus({ preventScroll: true })
@@ -528,6 +532,14 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
     landing.settle()
   }
   const landOn = useCallback((row: HTMLElement) => land.current(row), [])
+  // The person's own reply takes them back to the end, where it and the answer to it show.
+  const newestOwn = useStore((s) => s.roomMessages[run.id]?.filter((m) => m.kind === 'steer_request' && m.actor_id === s.info?.member.id && !m.via).at(-1)?.created_at)
+  useLayoutEffect(() => {
+    if (landed.current === undefined || newestOwn === undefined || Date.parse(newestOwn) <= landed.current) return
+    landed.current = undefined
+    pin(true)
+    follow.current()
+  }, [newestOwn])
   useEffect(() => {
     if (!landing.gone) return
     pin(true)
@@ -646,23 +658,25 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
       >
         {(log?.error || roomError || olderError || landing.gone) && (
           // A press on Retry, or a key on the way to it, does not give the jump up that it goes on with.
-          <div ref={notices} tabIndex={-1} data-landing-retry="" className={cn(sessionColumn, 'flex flex-col gap-2 pt-3 outline-none')}>
-            {log?.error && (
-              <Callout tone="failed" title="The conversation history could not be read" actions={<Button size="sm" variant="secondary" onClick={() => void readSessionLog(useStore, api, run)}>Retry</Button>}>
-                {log.error}
-              </Callout>
-            )}
-            {olderError && (
-              <Callout tone="failed" title="Earlier items could not be read" actions={<Button size="sm" variant="secondary" onClick={loadOlder}>Retry</Button>}>
-                {olderError}
-              </Callout>
-            )}
-            {roomError && (
-              <Callout tone="failed" title="Messages could not be read" actions={<Button size="sm" variant="secondary" onClick={() => void room.refresh()}>Retry</Button>}>
-                {roomError}
-              </Callout>
-            )}
-            {landing.gone && <GoneLine what="message" onDismiss={landing.dismiss} />}
+          <div ref={notices} tabIndex={-1} data-landing-retry="" className={cn(sessionColumn, 'pt-3 outline-none')}>
+            <div className="flex flex-col gap-2 border-b border-seam pb-2">
+              {log?.error && (
+                <Callout tone="failed" title="The conversation history could not be read" actions={<Button size="sm" variant="secondary" onClick={() => void readSessionLog(useStore, api, run)}>Retry</Button>}>
+                  {log.error}
+                </Callout>
+              )}
+              {olderError && (
+                <Callout tone="failed" title="Earlier items could not be read" actions={<Button size="sm" variant="secondary" onClick={loadOlder}>Retry</Button>}>
+                  {olderError}
+                </Callout>
+              )}
+              {roomError && (
+                <Callout tone="failed" title="Messages could not be read" actions={<Button size="sm" variant="secondary" onClick={() => void room.refresh()}>Retry</Button>}>
+                  {roomError}
+                </Callout>
+              )}
+              {landing.gone && <GoneLine what="message" onDismiss={landing.dismiss} />}
+            </div>
           </div>
         )}
         {enhanced && count === 0 && (checkpoint !== null || !loading)
@@ -685,10 +699,11 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           onScroll={() => {
             const end = endShows()
             setAtEnd(end)
+            if (scrolled()) landed.current = undefined
             // Only the person's own scrolling unpins; resizes and row measurements move the offset too.
             if (end) {
-              if (!pinned.current && !(landed.current && turnRunning)) pin(true)
-            } else if (pinned.current && performance.now() - lastInput.current < userScrollWindow) pin(false)
+              if (!pinned.current && !(landed.current !== undefined && turnRunning)) pin(true)
+            } else if (pinned.current && scrolled()) pin(false)
             loadEarlier()
           }}
           onResize={loadEarlier}

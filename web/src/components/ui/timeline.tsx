@@ -79,7 +79,7 @@ function bubbleOutline(width: number, height: number): string {
 
 /** Given `from` and `until`, the border empties clockwise from the top as that time runs out. */
 function BubbleBorder({ color, from, until }: { color?: string; from?: string; until?: string }) {
-  const [box, { width, height }] = useElementSize<HTMLDivElement>()
+  const [box, { width, height }] = useElementSize<HTMLDivElement>(false, true)
   const path = useRef<SVGPathElement>(null)
   useLayoutEffect(() => {
     if (!from || !until || prefersReducedMotion()) return

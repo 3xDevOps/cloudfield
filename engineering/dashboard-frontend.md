@@ -979,10 +979,11 @@ text with its chips from the stored ranges.
   `--selection` as a note does; a clamp that hides the viewer's name in it opens
   (`LandedRow`). Chat no longer follows the end. When the landing is near the
   end of a running turn, the reply does not push the message away, and **Jump to
-  latest** shows once something is below it. A message that is nowhere, or that
-  its author took back, leaves Chat at its end under "This message is no longer
-  here.", and marks nothing seen. Trace's **Show in Chat** ends the same way, at
-  a row the store always holds.
+  latest** shows once something is below it. The person's own next message pins
+  Chat to its end again, unless they scrolled away first. A message that is
+  nowhere, or that its author took back, leaves Chat at its end under "This
+  message is no longer here.", and marks nothing seen. Trace's **Show in Chat**
+  ends the same way, at a row the store always holds.
 - **The message box** of an Enhanced session offers people beside files
   ([Chat view](#chat-view)). A message with a mention goes to the agent and the
   teammate alike.

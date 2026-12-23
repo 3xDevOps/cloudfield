@@ -35,7 +35,7 @@ test('a mention in a message to the agent brings the teammate to it', async ({ p
     await page.keyboard.type('can you check the totals?')
     await box.press('ControlOrMeta+Shift+Enter')
     await expect(box).toHaveValue('')
-    await expect(chat.getByRole('article').filter({ hasText: '@Bob Tran can you check the totals?' })).toContainText('Queued')
+    await expect(chat.getByRole('article').filter({ hasText: '@Bob Tran can you check the totals?' })).toContainText('Queued for the agent')
 
     const landed = async (text: string) => {
       const row = bobPage.getByRole('log', { name: 'Chat' }).getByRole('article').filter({ hasText: text })
@@ -46,6 +46,13 @@ test('a mention in a message to the agent brings the teammate to it', async ({ p
     }
     await waiting.getByRole('button', { name: /mentioned you in Move the totals to cents/ }).click()
     await landed('@Bob Tran can you check the totals?')
+    const reply = bobPage.getByRole('combobox', { name: 'Message the agent' })
+    await reply.fill('On it')
+    await reply.press('Enter')
+    const answer = bobPage.getByRole('log', { name: 'Chat' }).getByRole('article').filter({ hasText: 'On it' })
+    await expect(answer).toBeVisible()
+    const clear = async () => (await bobPage.locator('[data-slot=composer]').boundingBox())!.y - (await answer.getByText('On it').boundingBox())!.y
+    await expect.poll(clear, 'the reply shows above the message box').toBeGreaterThan(20)
     await bobPage.reload()
     await expect(bobPage.getByRole('button', { name: /Move the totals to cents/ }).first()).toBeVisible()
     await expect(bobPage.getByText('mentioned you')).toHaveCount(0)
