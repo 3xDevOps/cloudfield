@@ -269,6 +269,12 @@ func (s *Scheduler) FreezeHeld(ctx context.Context, run domain.RunID) error {
 	return err
 }
 
+// Recovery can precede the worker link, so asleepRunning alone cannot
+// tell whether a sleeping worker guest still needs to be paused.
+func (s *Scheduler) workerHoldPendingLocked(e *supervised) bool {
+	return !e.asleepSince.IsZero() && !e.asleepHalted && s.warmWakeOnly(e.containerID)
+}
+
 // freezeHeld freezes the running sandbox of held session run, and makes a
 // pause that is not its member's the hold's own, which no guard thaws.
 // paused is set when this call froze the sandbox. A session that is
@@ -298,7 +304,12 @@ func (s *Scheduler) freezeHeld(ctx context.Context, run domain.RunID) (paused bo
 	live := s.runs[run] == entry && !entry.status.Terminal()
 	busy := live && (entry.waking != nil || entry.starting != nil)
 	awake := live && !entry.gone && entry.asleepSince.IsZero() && !entry.paused
+	worker := live && !entry.gone && s.workerHoldPendingLocked(entry)
+	cid := entry.containerID
 	s.mu.Unlock()
+	if worker && !busy && unproved == nil {
+		unproved = s.haltSleepingVM(ctx, entry, cid)
+	}
 	entry.lifecycleMu.Unlock()
 	switch {
 	case unproved != nil:
@@ -353,7 +364,10 @@ func (s *Scheduler) enforceOperatorHolds(ctx context.Context) {
 	var awake []domain.RunID
 	for _, h := range s.operatorHolds {
 		e := s.runs[h.Run]
-		if e != nil && !e.status.Terminal() && !e.gone && e.asleepSince.IsZero() && (!e.paused || e.pausing) && !e.endingLocked() && !e.finalizing {
+		if e == nil || e.status.Terminal() || e.gone || e.endingLocked() || e.finalizing {
+			continue
+		}
+		if e.asleepSince.IsZero() && (!e.paused || e.pausing) || s.workerHoldPendingLocked(e) {
 			awake = append(awake, h.Run)
 		}
 	}

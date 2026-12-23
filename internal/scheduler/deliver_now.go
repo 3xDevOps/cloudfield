@@ -118,7 +118,7 @@ func (d *acpDriver) steerQueued(ctx context.Context, run domain.RunID, tag strin
 	defer cancel()
 	receipt, err := sess.SteerQueued(ctx, tag)
 	switch {
-	case errors.Is(err, acphost.ErrNoSteering):
+	case errors.Is(err, acphost.ErrNoSteering), errors.Is(err, acphost.ErrRequestOpen):
 		err = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	case errors.Is(err, acphost.ErrPromptUnsent):
 		err = fmt.Errorf("%w: %w", ptyhost.ErrSessionEnded, err)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -37,8 +38,6 @@ var ErrSwitching = errors.New("scheduler: the session is switching agents or mod
 // Standard to count: a CLI that cannot resume the session exits at once.
 const tuiSettle = 3 * time.Second
 
-const switchedFromStandard = "Switched from Standard"
-
 func modeName(mode domain.LaunchMode) string {
 	if mode == domain.LaunchACP {
 		return "Enhanced"
@@ -46,10 +45,12 @@ func modeName(mode domain.LaunchMode) string {
 	return "Standard"
 }
 
+// Switching is the mode run is switching to, "" for none.
 func (s *Scheduler) Switching(run domain.RunID) domain.LaunchMode {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if entry := s.runs[run]; entry != nil {
+	// An unwind claims the switch and keeps the mode.
+	if entry := s.runs[run]; entry != nil && entry.switching != entry.launchMode {
 		return entry.switching
 	}
 	return ""
@@ -205,6 +206,23 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 }
 
 func (s *Scheduler) switchableLocked(entry *supervised, mode domain.LaunchMode) error {
+	if err := s.agentReplaceableLocked(entry, "switch modes"); err != nil {
+		return err
+	}
+	switch {
+	case !entry.launchMode.Interactive():
+		return fmt.Errorf("%w: a background session cannot switch modes", ErrInvalidTransition)
+	case entry.launchMode == mode:
+		return fmt.Errorf("%w: the session is already %s", ErrInvalidTransition, modeName(mode))
+	case entry.coordDir == "":
+		return fmt.Errorf("%w: the session has no session directory for its supervisor to read", ErrInvalidTransition)
+	}
+	return nil
+}
+
+// agentReplaceableLocked refuses to do what, which stops entry's agent and
+// starts it again, on a session whose sandbox does not run it.
+func (s *Scheduler) agentReplaceableLocked(entry *supervised, what string) error {
 	switch {
 	case s.runs[entry.runID] == entry && entry.noSandbox():
 		return entry.noSandboxRefusal()
@@ -213,16 +231,10 @@ func (s *Scheduler) switchableLocked(entry *supervised, mode domain.LaunchMode) 
 		return fmt.Errorf("%w: the session's sandbox is not live", ErrInvalidTransition)
 	case entry.status != domain.RunRunning && entry.status != domain.RunNeedsAttention:
 		return fmt.Errorf("%w: the session is %s", ErrInvalidTransition, entry.status)
-	case entry.sharedVMRefusalLocked("switch modes") != "":
-		return fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked("switch modes"))
+	case entry.sharedVMRefusalLocked(what) != "":
+		return fmt.Errorf("%w: %s", ErrInvalidTransition, entry.sharedVMRefusalLocked(what))
 	case entry.paused:
 		return fmt.Errorf("%w: the session is paused; resume it first", ErrInvalidTransition)
-	case !entry.launchMode.Interactive():
-		return fmt.Errorf("%w: a background session cannot switch modes", ErrInvalidTransition)
-	case entry.launchMode == mode:
-		return fmt.Errorf("%w: the session is already %s", ErrInvalidTransition, modeName(mode))
-	case entry.coordDir == "":
-		return fmt.Errorf("%w: the session has no session directory for its supervisor to read", ErrInvalidTransition)
 	}
 	return nil
 }
@@ -303,7 +315,7 @@ func (m modeSwitch) toEnhanced(ctx context.Context) error {
 	if err := m.s.swapChild(ctx, m.cid, nonce, 0); err != nil {
 		return errors.Join(fmt.Errorf("stop the agent's terminal: %w", err), m.restoreStandard(ctx))
 	}
-	m.s.acp.switchNotice(m.entry.runID, "info", switchedFromStandard,
+	m.s.acp.switchNotice(m.entry.runID, "info", acphost.SwitchedFromStandard,
 		"Turns the agent took in its terminal are not shown here.")
 	if err := m.s.acp.openRestored(ctx, m.entry, openSwitch); err != nil {
 		m.s.acp.switchNotice(m.entry.runID, "error", "Switch to Enhanced failed", err.Error())

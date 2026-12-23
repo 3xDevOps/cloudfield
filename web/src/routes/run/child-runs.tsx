@@ -4,8 +4,9 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Network } from '@/components/icons'
 import type { ExtraItem } from '@/components/run-actions'
+import { countWords } from '@/components/shell/status-counts'
 import { Button } from '@/components/ui/button'
-import { type Mark, StatusMark, type Tone } from '@/components/ui/status-dot'
+import { type Mark, StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api, type Api } from '@/lib/api'
 import { errorSentence, message, money } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
@@ -13,8 +14,8 @@ import { useCanResume } from '@/lib/resume'
 import { runLoginName } from '@/lib/run-account'
 import { runLabel } from '@/lib/status'
 import type { Child, ChildState, ChildUsage, RunChildrenResult } from '@/lib/types'
-import { cn } from '@/lib/utils'
 import { HeldResume } from '@/routes/board/card-action'
+import { FoldSection } from '@/routes/run/details'
 import { RetryRead } from '@/routes/run/retry-read'
 import { limitsText } from '@/routes/settings/children'
 import { useStore } from '@/store'
@@ -223,18 +224,17 @@ export function ChildRuns({ run, inset, client = api }: { run: RunRecord; inset:
   const resumable = useCanResume(run) && isTerminal(run.status)
   const ended = useStore((s) => result?.children.filter((child) => !child.detached && s.runs[child.run_id] && isTerminal(s.runs[child.run_id].status)).length ?? 0)
   if (!result?.children.length && !error) return null
+  const inState = (state: ChildState) => result?.children.filter((child) => child.state === state).length ?? 0
+  const [urgent] = countWords({ needs: inState('needs-you'), failed: inState('failed'), working: 0 })
   return (
-    <section aria-label="Subsessions" className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
-      <h2 className="flex items-center gap-1.5 text-ui-sm font-medium text-muted">
-        Subsessions
-        {result && <span className="text-text tabular-nums">{result.children.length}</span>}
-      </h2>
-      {error && (
+    <FoldSection id="details-subsessions" title="Subsessions" count={result?.children.length} inset={inset}
+      foldedBadge={urgent && <StateBadge tone={urgent.key === 'needs' ? 'needs-you' : 'failed'}>{urgent.count} {urgent.noun}</StateBadge>}
+      pinned={error && (
         <div role="alert" className="flex items-center gap-2 text-ui-sm text-state-failed">
           <span className="min-w-0 flex-1 break-words">{error}</span>
           <RetryRead retrying={retrying} onRetry={retry} />
         </div>
-      )}
+      )}>
       {result && (
         <>
           {resumable && ended > 0 && (
@@ -252,6 +252,6 @@ export function ChildRuns({ run, inset, client = api }: { run: RunRecord; inset:
           <Usage result={result} root={result.root_run_id === run.id} />
         </>
       )}
-    </section>
+    </FoldSection>
   )
 }

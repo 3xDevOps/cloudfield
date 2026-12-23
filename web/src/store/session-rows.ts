@@ -20,7 +20,7 @@ export function isAttachedFile(path: string): boolean {
 /** Native ACP pictures split the Markdown stream at their character offset. */
 export type ReplyImage = { offset: number; uri?: string; error?: string }
 
-export type SessionRow =
+export type SessionRow = (
   | {
       kind: 'user'
       id: string
@@ -42,6 +42,8 @@ export type SessionRow =
       failure?: string
       /** The session item's row id, when a room message's id replaced it. */
       itemID?: string
+      /** The session item of a message that started a turn, which an unwind can go back to. */
+      seq?: number
     }
   | { kind: 'note'; id: string; at: string; authorID: string; authorName?: string; via?: string; body: string; question?: boolean; pending?: boolean }
   | { kind: 'assistant'; id: string; at: string; text: string; pictures?: ReplyImage[]; streaming: boolean; outcome?: Extract<SessionRow, { kind: 'finished' }> }
@@ -82,6 +84,11 @@ export type SessionRow =
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
   | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
+  | { kind: 'unwound'; id: string; at: string; seq: number; messages: number; undoable: boolean }
+) & {
+  /** An unwind took it out of the agent's conversation. */
+  unwound?: true
+}
 
 export interface Turn {
   turn: number
@@ -347,6 +354,7 @@ export function turnRows(turn: Turn): SessionRow[] {
   const waitingOn = new Set([...requests.values()].flatMap(({ request }) => (request.status === 'pending' && request.tool_call_id ? [request.tool_call_id] : [])))
   const parts: Part[] = []
   const step = (s: Step) => parts.push({ kind: 'step', step: s })
+  const opening = slots.find((slot) => slot.kind === 'message' && slot.role === 'user')
   let agents: string[] = []
   const flushAgents = () => {
     if (agents.length === 0) return
@@ -386,7 +394,7 @@ export function turnRows(turn: Turn): SessionRow[] {
       const boundary = (row: SessionRow) => parts.push({ kind: 'boundary', row })
       const wake = attached ? undefined : wakeText(slot.text)
       if (wake) boundary({ kind: 'event', id: slot.id, at, text: wake })
-      else boundary({ kind: 'user', id: slot.id, at, body: slot.text, ...(slot.images.length ? { images: slot.images } : {}), ...(slot.files.length ? { files: slot.files } : {}) })
+      else boundary({ kind: 'user', id: slot.id, at, body: slot.text, ...(started && slot === opening ? { seq: slot.first.seq } : {}), ...(slot.images.length ? { images: slot.images } : {}), ...(slot.files.length ? { files: slot.files } : {}) })
     } else if (slot.role === 'thought') {
       const thought = Date.parse(slot.last.time) - Date.parse(at)
       step({ kind: 'thought', id: slot.id, at, text: slot.text, streaming: !slot.complete && !ended, ...(thought >= 1000 ? { durationMs: thought } : {}) })

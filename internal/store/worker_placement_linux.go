@@ -381,12 +381,22 @@ func (d *DB) WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64,
 // LastWorkerCall is the number of the last call recorded for generation
 // of run, and 0 where none is.
 func (d *DB) LastWorkerCall(ctx context.Context, run domain.RunID, generation int64) (int64, error) {
-	var last int64
-	if err := d.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(seq), 0) FROM worker_calls WHERE run_id = ? AND generation = ?`, run, generation).Scan(&last); err != nil {
-		return 0, fmt.Errorf("store: read the last worker call of %s: %w", run, err)
+	last, _, err := d.WorkerCallStatus(ctx, run, generation)
+	return last.Seq, err
+}
+
+// WorkerCallStatus returns the generation's latest numbered operation
+// and its recorded answer, or zero values before the first operation.
+func (d *DB) WorkerCallStatus(ctx context.Context, run domain.RunID, generation int64) (WorkerCall, string, error) {
+	var last WorkerCall
+	var state string
+	err := d.db.QueryRowContext(ctx,
+		`SELECT id, seq, op, state FROM worker_calls WHERE run_id = ? AND generation = ? ORDER BY seq DESC LIMIT 1`,
+		run, generation).Scan(&last.ID, &last.Seq, &last.Op, &state)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return WorkerCall{}, "", fmt.Errorf("store: read the last worker call of %s: %w", run, err)
 	}
-	return last, nil
+	return last, state, nil
 }
 
 // WorkerCallCount is how many calls are recorded for generation of run.

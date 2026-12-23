@@ -28,6 +28,7 @@ type RoomService interface {
 	Status(context.Context, domain.WorkspaceID, domain.RunID) (collab.Status, error)
 	Post(context.Context, collab.MessageInput) (collab.Result, error)
 	ApproveNow(context.Context, string, domain.MemberID, string, uint64) (collab.Result, error)
+	DeliverNow(context.Context, string, domain.MemberID, string, uint64) (collab.Result, error)
 	Deny(context.Context, string, domain.MemberID, string, uint64) (*store.RoomMessage, error)
 	Resolve(context.Context, string, domain.MemberID, store.RoomResolution) (*store.RoomMessage, error)
 	Protect(context.Context, domain.RunID, domain.MemberID) error
@@ -393,27 +394,28 @@ func (s *Server) runRoomDecide(ctx context.Context, member domain.MemberID, raw 
 		return nil, invalidParams("message_id is required")
 	}
 	var (
-		msg     *store.RoomMessage
-		receipt collab.Receipt
-		err     error
+		result collab.Result
+		err    error
 	)
 	switch strings.ToLower(p.Decision) {
 	case "approve":
-		var result collab.Result
 		result, err = rooms.ApproveNow(ctx, p.MessageID, member, p.ControlSessionID, p.ControlGeneration)
-		msg, receipt = result.Message, result.Receipt
+	case "deliver":
+		result, err = rooms.DeliverNow(ctx, p.MessageID, member, p.ControlSessionID, p.ControlGeneration)
 	case "deny":
-		msg, err = rooms.Deny(ctx, p.MessageID, member, p.ControlSessionID, p.ControlGeneration)
+		result.Message, err = rooms.Deny(ctx, p.MessageID, member, p.ControlSessionID, p.ControlGeneration)
 	default:
-		return nil, invalidParams(`decision must be "approve" or "deny"`)
+		return nil, invalidParams(`decision must be "approve", "deny" or "deliver"`)
 	}
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	if msg == nil {
+	if result.Message == nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "room service returned no message"}
 	}
-	return protocol.RunRoomDecideResult{Message: protocol.RoomMessageFromStore(msg), Receipt: string(receipt)}, nil
+	messages := []protocol.RoomMessage{protocol.RoomMessageFromStore(result.Message)}
+	s.markBehindTurn(ctx, messages, time.Now())
+	return protocol.RunRoomDecideResult{Message: messages[0], Receipt: string(result.Receipt), Outcome: result.Outcome, NotDelivered: result.NotDelivered}, nil
 }
 
 func (s *Server) runRoomResolve(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

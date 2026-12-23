@@ -100,13 +100,13 @@ export function SuggestionList({ id, items, active, onPick }: {
             }}
             className={cn(
               focusRingInset,
-              'flex h-8 min-w-0 cursor-pointer items-center gap-2.5 rounded-control px-2 text-ui text-muted coarse:h-11',
+              'flex h-8 min-w-0 cursor-pointer items-center gap-2.5 rounded-control px-2 text-ui text-muted coarse:h-auto coarse:min-h-11 coarse:py-1.5',
               index === active && 'bg-hover',
             )}
           >
             <SuggestionIcon item={item} />
             <span className="max-w-[60%] min-w-20 shrink-0 truncate font-code text-ui-sm text-text">{item.label}</span>
-            {item.detail && <span className="min-w-0 flex-1 truncate">{item.detail}</span>}
+            {item.detail && <span className="min-w-0 flex-1 truncate coarse:line-clamp-2 coarse:whitespace-normal">{item.detail}</span>}
             {index === active && <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcutLabel('composer-send')}</Kbd>}
           </li>
         ))}

@@ -62,6 +62,7 @@ type logIndex struct {
 	mode      string
 	changeSeq int64
 	prefixSeq int64
+	cuts      []cut
 }
 
 type itemHeader struct {
@@ -204,6 +205,13 @@ func (l *Log) note(h itemHeader, mode string, change *AgentChange, off int64) {
 	if h.Kind == KindModeChange {
 		l.mode = mode
 	}
+	if h.Kind == KindUnwind && unwind != nil {
+		if n := len(l.cuts); unwind.Undo && n > 0 {
+			// A copy: a cached index can share the array.
+			l.cuts = slices.Clone(l.cuts[:n-1])
+		}
+		l.cuts = append(l.cuts, cut{unwind.From, h.Seq})
+	}
 }
 
 // Append assigns a globally increasing sequence, epoch and timestamp.
@@ -302,10 +310,44 @@ func (l *Log) ReadAfter(seq int64, limit int) ([]Item, error) {
 	return r.items()
 }
 
-// ReadBefore returns retained items with Seq less than seq, oldest first.
+// ReadBefore returns the newest retained items with Seq less than seq that no
+// unwind removed from the conversation, oldest first. It stops short of limit
+// at the items one removed, so only an empty page means there are no more.
 func (l *Log) ReadBefore(seq int64, limit int) ([]Item, error) {
-	page, err := l.History(seq, limit)
-	return page.Items, err
+	l.mu.Lock()
+	start, end := l.keptLocked(seq)
+	if limit > 0 && end-start > limit {
+		start = end - limit
+	}
+	r := l.span(start, end)
+	l.mu.Unlock()
+	return r.items()
+}
+
+// keptLocked is the index range of the newest run of items with Seq less than
+// seq that no unwind removed.
+func (l *Log) keptLocked(seq int64) (start, end int) {
+	at := func(seq int64) int {
+		return sort.Search(len(l.seqs), func(i int) bool { return l.seqs[i] >= seq })
+	}
+	end = at(seq)
+	for moved := true; moved && end > 0; {
+		moved = false
+		for _, c := range l.cuts {
+			if last := l.seqs[end-1]; c.from <= last && last < c.to {
+				end, moved = at(c.from), true
+				if end == 0 {
+					break
+				}
+			}
+		}
+	}
+	for _, c := range l.cuts {
+		if to := at(c.to); to <= end {
+			start = max(start, to)
+		}
+	}
+	return start, end
 }
 
 // History captures page contents and any legacy missing-prefix boundary together.

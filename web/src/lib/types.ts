@@ -1456,6 +1456,8 @@ export interface SideQuestion {
 export interface RoomDecideResult {
   message: RoomMessage
   receipt?: RoomDeliveryReceipt
+  outcome?: RoomPostResult['outcome']
+  not_delivered?: string
 }
 
 export interface RoomResolveResult {

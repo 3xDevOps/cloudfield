@@ -32,6 +32,7 @@ const (
 	KindTurnEnd       Kind = "turn_end"
 	KindBackground    Kind = "background"
 	KindReset         Kind = "reset"
+	KindUnwind        Kind = "unwind"
 	KindScreen        Kind = "screen"
 	KindUnknown       Kind = "unknown"
 )
@@ -96,6 +97,7 @@ type Item struct {
 	Title         string           `json:"title,omitempty"`
 	Notice        *Notice          `json:"notice,omitempty"`
 	Screen        *protocol.Screen `json:"screen,omitempty"`
+	Unwind        *Unwind          `json:"unwind,omitempty"`
 	StopReason    string           `json:"stop_reason,omitempty"`
 	Raw           json.RawMessage  `json:"raw,omitempty"`
 
@@ -466,7 +468,7 @@ func (it Item) Wire(limit int) (b []byte, truncated bool, err error) {
 		return b, true, err
 	}
 	brief := Item{Seq: it.Seq, Epoch: it.Epoch, Time: it.Time, Turn: it.Turn, Kind: it.Kind, Truncated: true,
-		Mode: cut.Mode, StopReason: cut.StopReason, PlanParentID: cut.PlanParentID, FollowUp: cut.FollowUp}
+		Mode: cut.Mode, StopReason: cut.StopReason, PlanParentID: cut.PlanParentID, FollowUp: cut.FollowUp, Unwind: cut.Unwind}
 	for _, t := range cut.Tasks {
 		brief.Tasks = append(brief.Tasks, Task{ID: t.ID, Type: t.Type, Holds: t.Holds})
 	}

@@ -354,6 +354,8 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		ctx = acphost.WithRebuild(ctx, d.rebuildInstructions(run.ID, slices.Clip(blocks), instructions, settleInstructions))
 		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
+	// A frozen agent cannot answer a steer.
+	steer = steer && !d.s.standsStill(run.ID)
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
 		settle(taken)
 		if taken == nil {
@@ -1103,6 +1105,10 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	}
 	run, profile, adapter, command, managed, protect := a.run, a.profile, a.adapter, a.command, a.managed, a.protect
 	sessionID := cmp.Or(run.HarnessSessionID, cachedSession)
+	unwound := d.s.owedUnwind(entry.runID)
+	if unwound != nil {
+		sessionID = unwound.Conversation
+	}
 	// A session that had a turn and records no conversation gets a new one
 	// with a brief of the earlier one, never its task again; so does one a
 	// person chose a new conversation for, whose turns the agent's terminal
@@ -1114,6 +1120,11 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			return err
 		}
 		replaced = replaced || chosen
+	}
+	if replaced && unwound != nil {
+		// The new conversation has had no instructions, and the task went
+		// with the messages an unwind removed.
+		task = ""
 	}
 	// A restart during a launch's open, or a move after one that failed,
 	// leaves no session to restore: the run's first one is still owed, with

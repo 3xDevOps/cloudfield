@@ -230,6 +230,8 @@ precedence. Sending or clearing a draft removes its preview.
   **Deny** it right away, even if you sent it yourself. The same choices
   appear in **Details → Needs you**. Taking control alone doesn't send the
   message. Without a decision, it goes to the agent when the countdown ends.
+  Either way it joins an Enhanced agent's running turn
+  ([The composer](enhanced-sessions.md#the-composer)).
 - The row ends as **Sent**, **Not sent**, **Delivery uncertain**, **Denied** or
   **Cancelled**. **Sent** means the terminal accepted the write, not that the
   agent read it.

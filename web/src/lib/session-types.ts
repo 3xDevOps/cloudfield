@@ -20,6 +20,7 @@ export type SessionItemKind =
   | 'turn_end'
   | 'background'
   | 'reset'
+  | 'unwind'
   | 'screen'
   | 'unknown'
 
@@ -163,6 +164,8 @@ export interface SessionItem {
   stop_reason?: string
   autonomous?: boolean
   origin?: string
+  /** Takes the items from seq `from` up to this one out of the agent's conversation; with `undo`, takes back the unwind at `from`. */
+  unwind?: { from: number; messages?: number; undo?: boolean }
   tasks?: BackgroundTask[]
   follow_up?: boolean
   raw?: unknown

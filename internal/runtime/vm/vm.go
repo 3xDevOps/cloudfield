@@ -622,9 +622,30 @@ func (r *Runtime) Save(ctx context.Context, id runtime.ID) error {
 	return r.vms.save(ctx, key)
 }
 
+// WarmWakeOnly keeps a worker guest resident until the runtime can also
+// boot its disks with a new agent command.
+func (r *Runtime) WarmWakeOnly(id runtime.ID) bool {
+	if _, ok := r.onHost(id); !ok {
+		return false
+	}
+	_, ok := r.remote.hosts.(SessionSleeper)
+	return ok
+}
+
 func (r *Runtime) Halt(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
-		return v.notHere("halt")
+		hosts, ok := r.remote.hosts.(SessionSleeper)
+		if !ok {
+			return v.notHere("halt")
+		}
+		r.remote.mu.Lock()
+		at := HostRun{Run: v.run, Host: v.host, Generation: v.generation}
+		r.remote.mu.Unlock()
+		saved, err := hosts.SleepSession(ctx, at)
+		r.remote.mu.Lock()
+		v.savedPause = saved
+		r.remote.mu.Unlock()
+		return err
 	}
 	key, ok := vmKey(id)
 	if !ok {
@@ -635,7 +656,17 @@ func (r *Runtime) Halt(ctx context.Context, id runtime.ID) error {
 
 func (r *Runtime) Unhalt(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
-		return v.notHere("unhalt")
+		hosts, ok := r.remote.hosts.(SessionSleeper)
+		if !ok {
+			return v.notHere("unhalt")
+		}
+		r.remote.mu.Lock()
+		at, saved := HostRun{Run: v.run, Host: v.host, Generation: v.generation}, v.savedPause
+		r.remote.mu.Unlock()
+		if err := hosts.WakeSession(ctx, at, saved); err != nil {
+			return fmt.Errorf("%w: %w", runtime.ErrHaltPending, err)
+		}
+		return nil
 	}
 	key, ok := vmKey(id)
 	if !ok {
@@ -645,8 +676,12 @@ func (r *Runtime) Unhalt(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *Runtime) Halted(ctx context.Context, id runtime.ID) bool {
-	if _, ok := r.onHost(id); ok {
-		return false
+	if v, ok := r.onHost(id); ok {
+		if _, ok := r.remote.hosts.(SessionSleeper); !ok {
+			return false
+		}
+		st, err := r.remote.running(ctx, v, "check pause of")
+		return err == nil && st.GetPaused() && !st.GetPartial() && !r.remote.replaced(v)
 	}
 	key, ok := vmKey(id)
 	return ok && r.vms.halted(ctx, key)

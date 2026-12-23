@@ -1027,7 +1027,8 @@ export const api = {
   }) => call<RoomPostResult>('run.room.post', params),
   runRoomDecide: (params: {
     message_id: string
-    decision: 'approve' | 'deny'
+    /** `deliver` sends a message queued behind the running turn into it. */
+    decision: 'approve' | 'deny' | 'deliver'
     control_session_id: string
     control_generation: number
   }) => call<RoomDecideResult>('run.room.decide', params),

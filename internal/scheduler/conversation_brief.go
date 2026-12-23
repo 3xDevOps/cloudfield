@@ -61,7 +61,7 @@ func (s *Scheduler) conversationBrief(ctx context.Context, run *domain.Run, sinc
 }
 
 // peopleWrote lists the newest briefMessages messages people sent run's
-// agent that are not still waiting to reach it, oldest first; cut says the
+// agent that are not still waiting to reach it nor unwound, oldest first; cut says the
 // room holds earlier ones.
 func (s *Scheduler) peopleWrote(ctx context.Context, run *domain.Run, since time.Time) (wrote []*store.RoomMessage, cut bool, err error) {
 	page, err := s.cfg.Store.ListRoomMessages(ctx, run.WorkspaceID, run.ID, "", store.MaxCollaborationPageSize)
