@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -108,6 +109,17 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 	}
 	if call == "create" {
 		l.made[linkMade(req.GetRunId(), req.GetGeneration())] = true
+	}
+	if call == "pause" || call == "resume" {
+		// A list under way still reads the states it was given.
+		states := make([]*hostpb.VMState, len(l.listed))
+		for i, st := range l.listed {
+			states[i] = proto.CloneOf(st)
+			if st.GetRunId() == req.GetRunId() && st.GetGeneration() == req.GetGeneration() {
+				states[i].Paused = call == "pause"
+			}
+		}
+		l.listed = states
 	}
 	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
 }
