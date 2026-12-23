@@ -22,6 +22,11 @@ import (
 // and admits counts each ask.
 func keptRelease(t *testing.T, earlier, confirmed bool) (f *fixture, op workerrelease.Operation, admits *int) {
 	t.Helper()
+	return keptReleaseAs(t, "release-1", earlier, confirmed)
+}
+
+func keptReleaseAs(t *testing.T, id string, earlier, confirmed bool) (f *fixture, op workerrelease.Operation, admits *int) {
+	t.Helper()
 	f = newFixture(t)
 	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}
 	f.placer.reservation, f.placer.reserved, f.placer.earlier = selected(1), true, earlier
@@ -45,7 +50,7 @@ func keptRelease(t *testing.T, earlier, confirmed bool) (f *fixture, op workerre
 		t.Fatal(err)
 	}
 	op = workerrelease.Operation{
-		ID: "release-1", Epoch: 1, Wake: 7, InventoryDigest: bound,
+		ID: id, Epoch: 1, Wake: 7, InventoryDigest: bound,
 		Request: workerrelease.Request{
 			Worker: "worker-a", Team: "tlocal", Controller: "c", CreateID: "create-1", Run: testRun, Generation: 1,
 			Admission: workercheck.Admission{
