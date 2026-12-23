@@ -21,6 +21,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
+type gatewayRuns struct{ sshd.RunController }
+
+func (gatewayRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
+	return false, nil
+}
+
 type gatewayWhoIs struct{ login string }
 
 func (who *gatewayWhoIs) WhoIs(context.Context, string) (sshd.WhoIsIdentity, error) {
@@ -68,7 +74,7 @@ func newOAuthGateway(t *testing.T, methods ...string) oauthGateway {
 	who := &gatewayWhoIs{login: reader.TailnetLogin}
 	server, err := sshd.New(sshd.Config{
 		HostKeyPath: filepath.Join(dir, "host-key"), Store: db, Bus: bus, WhoIs: who,
-		Git: struct{ sshd.GitTransport }{}, PTY: struct{ sshd.PTYAttacher }{}, Runs: struct{ sshd.RunController }{},
+		Git: struct{ sshd.GitTransport }{}, PTY: struct{ sshd.PTYAttacher }{}, Runs: gatewayRuns{},
 		ConnectionSignIn: signIns,
 		ConnectionAccess: func(context.Context, domain.MemberID) bool { return true },
 		Services:         sshd.Services{Connections: &sshd.ConnectionService{DB: db}},

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 )
@@ -41,8 +42,8 @@ func TestASubsessionGoesByTheUsageOfItsModel(t *testing.T) {
 		{"opus used up", "opus", "", true, work, ""},
 		{"sonnet left", "sonnet", "", true, "", ""},
 		{"no model", "", "", true, "", ""},
-		{"the parent's login first", "sonnet", work, true, work, ""},
-		{"the parent's login out of it", "sonnet", work, false, "", ""},
+		{"parent on second, both eligible", "sonnet", work, true, "", ""},
+		{"parent on second, only first eligible", "sonnet", work, false, "", ""},
 		{"no login can serve", "claude-opus-5-5", "", false, "", "No login has Opus usage left; choose another model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,5 +78,69 @@ func TestASubsessionGoesByTheUsageOfItsModel(t *testing.T) {
 				t.Fatalf("launched %+v, state %s %q; want one on login %q", h.runs.launched, child.State, child.Error, tc.want)
 			}
 		})
+	}
+}
+
+func TestClaudeSubsessionStartsAtTopForItsOwnModel(t *testing.T) {
+	for _, tc := range []struct{ lead, builder string }{{"Fable", "Opus"}, {"Opus", "Fable"}} {
+		t.Run(tc.lead+" lead "+tc.builder+" builder", func(t *testing.T) {
+			h := newHarness(t)
+			first := domain.AccountOf(h.ada.ID)
+			team := domain.Account{Member: h.ada.ID, Login: "lgn-second0000"}
+			h.addLogin(team.Member, team.Login, "team")
+			h.svc.cfg.Usage = modelUsage{
+				first: {"": 58, tc.lead: 100, tc.builder: 35},
+				team:  {"": 48, tc.lead: 5, tc.builder: 5},
+			}
+			asked := fallback.ModelLaunch{Model: tc.lead, Payer: func() (string, error) { return "", nil }}
+			measured, err := asked.Measure(h.ctx, h.db, h.svc.cfg.Usage, h.ada.ID, first, "claude", domain.AccountFallback{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			chosen, excluded, refusal := asked.Select(h.ctx, h.db, measured, h.ada.ID, first, "claude", []domain.WorkspaceID{h.ws.ID}, domain.AccountFallback{}, nil)
+			if chosen != team || excluded != nil || refusal != nil {
+				t.Fatalf("lead chose %v, %v, %v; want team", chosen, excluded, refusal)
+			}
+			parent := &domain.Run{WorkspaceID: h.ws.ID, MemberID: h.ada.ID, AccountMemberID: chosen.Member, AccountLogin: chosen.Login, Task: "parent", Harness: "claude", Model: tc.lead, Mode: domain.LaunchACP, Status: domain.RunRunning}
+			if err := h.db.CreateRun(h.ctx, parent); err != nil {
+				t.Fatal(err)
+			}
+			h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Model: tc.builder})
+			h.settle()
+			if len(h.runs.launched) != 1 || h.runs.launched[0].AccountLogin != first.Login || h.runs.accounts[0] != first.Member {
+				t.Fatalf("builder launched on %v with %v, want first", h.runs.accounts, h.runs.launched)
+			}
+			if lead, err := h.db.GetRun(h.ctx, parent.ID); err != nil || lead.Account() != team {
+				t.Fatalf("lead moved from team: %v, %v", lead, err)
+			}
+		})
+	}
+}
+
+func TestClaudeSubsessionWithFallbackDisabled(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		h := newHarness(t)
+		account := domain.Account{Member: h.ada.ID, Login: "lgn-work000000"}
+		if shared {
+			if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.db.GrantWorkspace(h.ctx, h.ws.ID, h.bob.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			account.Member = h.bob.ID
+			h.agents.missing[h.ada.ID] = true
+		}
+		h.addLogin(account.Member, account.Login, "work")
+		h.runs.startLogin = "lgn-console000"
+		parent := &domain.Run{WorkspaceID: h.ws.ID, MemberID: h.ada.ID, AccountMemberID: account.Member, AccountLogin: account.Login, Task: "parent", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning, Fallback: domain.AccountFallback{Disabled: true}}
+		if err := h.db.CreateRun(h.ctx, parent); err != nil {
+			t.Fatal(err)
+		}
+		h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Model: "opus"})
+		h.settle()
+		if len(h.runs.launched) != 1 || h.runs.accounts[0] != account.Member || h.runs.launched[0].AccountLogin != account.Login {
+			t.Fatalf("fallback disabled: launched %v on %v, want %v", h.runs.launched, h.runs.accounts, account)
+		}
 	}
 }

@@ -873,6 +873,7 @@ export interface AgentLogin {
   usage_limit?: number
   /** While Claude's refusal at the limit has Cloudfield pass over a login with usage_credits on. */
   credits_refused_until?: string
+  model_refusals?: Record<string, { until: string; known_reset?: boolean }>
   /** When a session on the login last reported spending usage credits, whatever usage_credits says. */
   using_credits_at?: string
   position: number
@@ -927,6 +928,7 @@ export interface UsageProvider {
   provider: UsageProviderName
   status: UsageProviderStatus
   windows: UsageWindow[]
+  credit_notes?: string[]
   plan?: string
   updated_at?: string
   checked_at: string

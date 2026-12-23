@@ -670,17 +670,26 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	stop := func(cause string) (usageOutcome, string) {
 		return usageNoFallback, m.cannotContinue(fromName, cause)
 	}
-	if m.actor == "" && !m.revoked {
+	usageLimit := m.actor == "" && !m.revoked
+	var asked fallback.ModelLaunch
+	if usageLimit {
 		s.noteCreditsSpent(ctx, run, from)
 	}
-	s.mu.Lock()
-	shared := entry.sharedVMRefusalLocked("change account")
-	s.mu.Unlock()
-	if shared != "" {
-		return stop(shared)
-	}
-	if run.Harness == "codex" && from.Login.Added() {
-		return stop("a named Codex login cannot change during a session. Start a new session to use another login")
+	if m.actor == "" && run.Harness == "claude" {
+		home := run.HomeMember()
+		asked.UsageUnknown = func(ctx context.Context, _ domain.MemberID, login domain.Account, agent string) (bool, error) {
+			return s.LoginUsageUnknown(ctx, home, login, agent)
+		}
+		if run.Model != "" {
+			asked.Model = run.Model
+			asked.Payer = sync.OnceValues(func() (string, error) {
+				mode := run.Mode
+				if run.ACP {
+					mode = domain.LaunchACP
+				}
+				return s.LoginPayer(ctx, run.WorkspaceID, home, run.Harness, mode)
+			})
+		}
 	}
 	f := s.usageFallbackSeam()
 	var logins []domain.AgentLogin
@@ -688,8 +697,17 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	if run.Harness != "codex" {
 		logins, listErr = s.cfg.Store.ListAgentLogins(ctx, from.Member, run.Harness)
 	}
-	if m.actor == "" && !m.revoked && len(logins) > 0 && f != nil && f.Usage != nil {
-		s.noteRunOut(ctx, f, run, from)
+	s.mu.Lock()
+	shared := entry.sharedVMRefusalLocked("change account")
+	s.mu.Unlock()
+	if usageLimit && f != nil && f.Usage != nil && (asked.Model != "" || len(logins) > 0 && shared == "") {
+		s.noteRunOut(ctx, f, run, from, &asked)
+	}
+	if shared != "" {
+		return stop(shared)
+	}
+	if run.Harness == "codex" && from.Login.Added() {
+		return stop("a named Codex login cannot change during a session. Start a new session to use another login")
 	}
 	if m.actor == "" && run.Fallback.Disabled {
 		return usageNoFallback, m.stopped(fromName) + "fallback is off for this session"
@@ -732,7 +750,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		}
 		defer release()
 		var to domain.Account
-		run, to, _, err = s.chooseMove(ctx, entry, f, m, run.ID, from, nil)
+		run, to, _, err = s.chooseMove(ctx, entry, f, m, run.ID, from, nil, &asked)
 		if err != nil {
 			return stop(err.Error())
 		}
@@ -743,7 +761,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	// logins keeps it in the item log; it is empty otherwise.
 	var reported string
 	if m.revoked {
-		measured, err = fallback.MeasureAway(ctx, s.cfg.Store, f.Usage, run.MemberID, from, run.Harness, run.Fallback)
+		measured, err = asked.MeasureAway(ctx, s.cfg.Store, f.Usage, run.MemberID, from, run.Harness, run.Fallback)
 	} else {
 		var segments []*store.RunAccountSegment
 		segments, err = s.cfg.Store.ListRunAccountSegments(ctx, run.ID)
@@ -788,7 +806,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 			s.noteRestricted(entry, from.Member)
 			m.restricted = true
 		}
-		measured, err = fallback.MeasureNext(ctx, s.cfg.Store, f.Usage, run.MemberID, from, used, run.Harness, run.Fallback)
+		measured, err = asked.MeasureNext(ctx, s.cfg.Store, f.Usage, run.MemberID, from, used, run.Harness, run.Fallback)
 	}
 	if err != nil {
 		return stop("read fallback usage: " + err.Error())
@@ -805,7 +823,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		return stop(err.Error())
 	}
 	defer release()
-	run, to, excluded, err := s.chooseMove(ctx, entry, f, m, run.ID, from, measured)
+	run, to, excluded, err := s.chooseMove(ctx, entry, f, m, run.ID, from, measured, &asked)
 	switch {
 	case err != nil:
 		return stop(err.Error())
@@ -848,7 +866,7 @@ func (s *Scheduler) mayLaunch(ctx context.Context, id domain.MemberID, workspace
 // account when none qualifies with excluded joining the candidate checks
 // that failed. commitMove records the account once the old container is
 // gone.
-func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageFallback, m accountMove, id domain.RunID, from domain.Account, measured fallback.Measured) (*domain.Run, domain.Account, error, error) {
+func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageFallback, m accountMove, id domain.RunID, from domain.Account, measured fallback.Measured, asked *fallback.ModelLaunch) (*domain.Run, domain.Account, error, error) {
 	var none domain.Account
 	f.AuthorizationMu.Lock()
 	defer f.AuthorizationMu.Unlock()
@@ -880,7 +898,7 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 		}
 		to = m.target
 	} else {
-		to, excluded, err = s.selectFallbackMove(ctx, run, from, measured)
+		to, excluded, err = s.selectFallbackMove(ctx, run, from, measured, asked)
 		if err != nil {
 			return nil, none, nil, err
 		}
@@ -913,7 +931,7 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 	return run, to, excluded, nil
 }
 
-func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, from domain.Account, measured fallback.Measured) (domain.Account, error, error) {
+func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, from domain.Account, measured fallback.Measured, choice *fallback.ModelLaunch) (domain.Account, error, error) {
 	home, workspaces := run.HomeMember(), runWorkspaces(run)
 	mode := run.Mode
 	if run.ACP {
@@ -928,7 +946,7 @@ func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, fro
 		off = settings.Off
 	}
 	payer := sync.OnceValues(func() (string, error) { return s.LoginPayer(ctx, run.WorkspaceID, home, run.Harness, mode) })
-	to, excluded := fallback.Select(ctx, s.cfg.Store, measured, run.MemberID, from, run.Harness, workspaces, run.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
+	to, excluded, _ := choice.Select(ctx, s.cfg.Store, measured, run.MemberID, from, run.Harness, workspaces, run.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
 		if off.Covers(run.Harness, account.Member) {
 			return false, nil
 		}

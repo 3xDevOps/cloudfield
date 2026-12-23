@@ -87,6 +87,7 @@ func TestAccountUsageSelfAndSharedAccount(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	reader := &usageReaderStub{providers: usageProviderFixture()}
+	reader.providers[0].CreditNotes = []string{"Usage credits spent: USD 12.34"}
 	installUsageStub(e, reader)
 
 	self, perr := dispatchUsage(t, e, e.member.ID, nil)
@@ -110,6 +111,9 @@ func TestAccountUsageSelfAndSharedAccount(t *testing.T) {
 	shared, perr := dispatchUsage(t, e, grantee.ID, usageParams(t, protocol.AccountUsageParams{AccountMemberID: string(e.member.ID)}))
 	if perr != nil {
 		t.Fatalf("shared account.usage: %+v", perr)
+	}
+	if len(self.Providers[0].CreditNotes) != 1 || len(shared.Providers[0].CreditNotes) != 0 {
+		t.Fatalf("credit notes for owner %v and grantee %v", self.Providers[0].CreditNotes, shared.Providers[0].CreditNotes)
 	}
 	if shared.AccountMemberID != string(e.member.ID) || reader.Calls() != 2 {
 		t.Fatalf("shared result/calls = %+v/%d", shared, reader.Calls())

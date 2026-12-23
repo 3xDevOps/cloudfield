@@ -60,8 +60,7 @@ type Runs interface {
 	// minute, and the launch is tried again.
 	SpareMissed(err error) bool
 	AwaitSpare(ctx context.Context, run domain.RunID)
-	// ChildLogin is the login a subsession of owner starts from on its
-	// parent's account.
+	// ChildLogin resolves the first login to check at dispatch.
 	ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
 	LoginPayer(ctx context.Context, workspace domain.WorkspaceID, home domain.MemberID, harness string, mode domain.LaunchMode) (string, error)
 	LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, harness string) (bool, error)

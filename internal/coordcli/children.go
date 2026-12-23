@@ -206,8 +206,9 @@ Steps:
    asked about it once your session ends and can resume the subsession to save
    the work, or delete it with that work, which cannot be undone:
    aether-internal subsession discard --run-id <id>.
-Accounts: a subsession of this session's agent starts on this session's
-account; any other agent starts on your session owner's own sign-in.
+Cloudfield starts a Claude Code subsession on the owner's first login that
+can serve its model, then tries shared accounts. A login billed per use
+comes last. An agent does not choose or name a login.
 --account picks the owner's account or one a teammate shared with the owner,
 from the accounts options lists; a choice that is not signed in is refused
 with the reason. A choice the owner turned off (state off) is refused; pick

@@ -67,14 +67,16 @@ func readLogin(ctx context.Context, usage fallback.QuotaReader, account domain.A
 
 // spentWindows is the windows of agent's usage that are spent for a login
 // with the usage limit and have not reset, every window included; ok is
-// false when none was read.
+// false when no general window was read.
 func spentWindows(providers []quota.Provider, agent string, limit int, now time.Time) (spent []quota.Window, ok bool) {
 	for _, p := range providers {
 		if p.Provider != agent || p.Status != "ok" {
 			continue
 		}
-		ok = true
 		for _, w := range p.Windows {
+			if agent != "claude" || w.ID == "five_hour" || w.ID == "seven_day" {
+				ok = true
+			}
 			if fallback.Spent(w, agent, limit, now) {
 				spent = append(spent, w)
 			}
@@ -110,20 +112,47 @@ func (s *Scheduler) checkTeammateSignal(ctx context.Context, f *UsageFallback, r
 	return "the agent reported a usage limit that " + s.accountLabel(ctx, from, run.Harness) + "'s usage does not show"
 }
 
-// noteRunOut passes a login whose usage cannot be read over for a while,
-// when its owner's own session reported it run out: a Console login out of
-// credit is not chosen again by every launch.
-func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account) {
+// Only the owner's session can mark a login. An unreadable subscription
+// can still serve another model, whereas Console credit is login-wide.
+func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account, asked *fallback.ModelLaunch) {
 	if run.MemberID != from.Member || run.HomeMember() != from.Member {
 		return
 	}
-	providers, err := readLogin(ctx, f.Usage, from, false)
-	if err == nil {
-		if _, read := spentWindows(providers, run.Harness, domain.NoUsageLimit, time.Now()); read {
+	if asked.Model != "" {
+		if payer, err := asked.Payer(); err != nil || payer != "" {
 			return
 		}
 	}
-	fallback.NoteRunOut(from, run.Harness, time.Now())
+	providers, err := readLogin(ctx, f.Usage, from, false)
+	if err != nil {
+		providers = nil
+	}
+	now := time.Now()
+	if asked.Model != "" {
+		// The display mark omits a sole API-key default. Check the billing
+		// kind before attaching a refusal to a subscription model.
+		perUse, _, err := s.loginBilling(ctx, run.HomeMember(), from, run.Harness)
+		if err != nil {
+			return
+		}
+		if perUse || run.AccountLoginPerUse {
+			fallback.NoteRunOut(from, run.Harness, now)
+			return
+		}
+		// A login spending credits already has a 30-minute hold at its
+		// plan limit. Its weekly reset says nothing about a credit top-up.
+		if login, _ := s.loginRow(ctx, from, run.Harness); login.SpendsCredits() {
+			spent, _ := spentWindows(providers, run.Harness, domain.NoUsageLimit, now)
+			if len(quota.ModelWindows(spent, asked.Model, now)) > 0 {
+				return
+			}
+		}
+		fallback.NoteModelRunOut(from, asked.Model, providers, now)
+		return
+	}
+	if _, read := spentWindows(providers, run.Harness, domain.NoUsageLimit, now); !read {
+		fallback.NoteRunOut(from, run.Harness, now)
+	}
 }
 
 // noteCreditsSpent passes a login that spends usage credits over for a while

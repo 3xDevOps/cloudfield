@@ -500,13 +500,7 @@ func (s *Scheduler) StartLogin(ctx context.Context, workspace domain.WorkspaceID
 }
 
 // ChildLogin is the login a subsession of owner starts from on account.
-// inherited is its parent's current login there ("default" for the
-// default login), or empty when the subsession named the account itself:
-// then, as for a launch that names none, the account's first eligible login
-// serves. The parent's login is inherited when it is automatic, owner owns
-// it or it is on for shares, it can still run, and it is not billed per
-// use, whichever its id: one named for the parent alone, or billed per use,
-// is chosen for anew.
+// For Claude only a fixed account policy supplies an inherited login.
 func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error) {
 	if harness == "codex" {
 		if !inherited.Added() {
@@ -551,6 +545,12 @@ func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID
 // login whose files cannot be read is not billed per use: the flag only
 // orders and labels, and the read must not fail what would run.
 func (s *Scheduler) LoginPerUse(ctx context.Context, home domain.MemberID, login domain.Account, agent string) (bool, error) {
+	// Keep the existing session billing mark for homes without login rows.
+	if !login.Login.Added() && login.Member == home && agent == "claude" && s.cfg.Homes != nil {
+		if rows, err := s.cfg.Store.ListAgentLogins(ctx, home, agent); err != nil || len(rows) == 0 {
+			return false, err
+		}
+	}
 	perUse, _, err := s.loginBilling(ctx, home, login, agent)
 	return perUse, err
 }
@@ -558,7 +558,7 @@ func (s *Scheduler) LoginPerUse(ctx context.Context, home domain.MemberID, login
 // LoginUsageUnknown reports whether a launch that names no login counts the
 // usage of login, its start, as unknown, so that it yields to a login with
 // usage known to be left: login is billed per use, or it is home's own
-// default login whose kind its files do not tell, beside added logins.
+// default login whose kind its files do not tell.
 func (s *Scheduler) LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, agent string) (bool, error) {
 	perUse, unread, err := s.loginBilling(ctx, home, login, agent)
 	return perUse || unread, err
@@ -577,8 +577,10 @@ func (s *Scheduler) loginBilling(ctx context.Context, home domain.MemberID, logi
 	if agent == "codex" || login.Member != home || s.cfg.Homes == nil {
 		return false, false, nil
 	}
-	if keeps, err := s.cfg.Store.ListAgentLogins(ctx, login.Member, agent); err != nil || len(keeps) == 0 {
-		return false, false, err
+	if agent != "claude" {
+		if keeps, err := s.cfg.Store.ListAgentLogins(ctx, login.Member, agent); err != nil || len(keeps) == 0 {
+			return false, false, err
+		}
 	}
 	if settings, settingsErr := s.cfg.Homes.ClaudeSettings(home); settingsErr == nil && agent == "claude" {
 		// A subscription's own token, as `claude setup-token` makes it.

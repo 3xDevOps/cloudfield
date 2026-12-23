@@ -166,11 +166,16 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	for _, l := range logins {
 		wire := s.agentLoginWire(l)
 		if wire.Kind == memberhome.LoginSubscription {
-			account := domain.Account{Member: member}
-			if l.ID.Added() {
-				account.Login = l.ID
-			}
+			account := loginAccount(member, l.ID)
 			credits := fallback.ReadCredits(s.cfg.Services.Usage, account, p.Agent, l.SpendsCredits())
+			if p.Agent == "claude" {
+				if refusals := fallback.ModelRefusals(account); len(refusals) > 0 {
+					wire.ModelRefusals = make(map[string]protocol.ModelRefusal, len(refusals))
+					for model, refusal := range refusals {
+						wire.ModelRefusals[model] = protocol.ModelRefusal(refusal)
+					}
+				}
+			}
 			if !credits.RefusedUntil.IsZero() {
 				wire.CreditsRefusedUntil = &credits.RefusedUntil
 			}
@@ -292,6 +297,9 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	via, _, _ := auditVia(ctx)
 	audit := func(method string) func(domain.AgentLogin) {
 		return func(login domain.AgentLogin) {
+			if method == MethodAgentLoginReplaced && p.Agent == "claude" {
+				fallback.ForgetLoginRunOuts(loginAccount(member, login.ID), p.Agent)
+			}
 			s.recordAudit(context.Background(), &store.AuditEntry{At: time.Now(), Member: member, Via: via,
 				Method: method, Target: string(login.ID), Security: true})
 		}
@@ -619,6 +627,9 @@ func (s *Server) agentLoginUsageCredits(ctx context.Context, member domain.Membe
 	if err := s.cfg.Store.SetAgentLoginUsageCredits(ctx, member, p.Agent, login.ID, *p.UsageCredits); err != nil {
 		return nil, rpcError(err)
 	}
+	if *p.UsageCredits != login.UsageCredits {
+		fallback.ForgetLoginRunOuts(loginAccount(member, login.ID), p.Agent)
+	}
 	noteChange(ctx)
 	return struct{}{}, nil
 }
@@ -660,8 +671,18 @@ func (s *Server) agentLoginUsageLimit(ctx context.Context, member domain.MemberI
 	if err := s.cfg.Store.SetAgentLoginUsageLimit(ctx, member, p.Agent, login.ID, percent); err != nil {
 		return nil, rpcError(err)
 	}
+	if percent != login.UsageLimit {
+		fallback.ForgetLoginRunOuts(loginAccount(member, login.ID), p.Agent)
+	}
 	noteChange(ctx)
 	return struct{}{}, nil
+}
+
+func loginAccount(member domain.MemberID, id domain.LoginID) domain.Account {
+	if !id.Added() {
+		return domain.AccountOf(member)
+	}
+	return domain.Account{Member: member, Login: id}
 }
 
 // ownLogin finds the caller's login id of agent, the default one included,
@@ -749,8 +770,7 @@ func (s *Server) launchLogin(ctx context.Context, workspace domain.WorkspaceID, 
 // MeasureUnnamed reads the usage fallback.Select decides on for member's
 // launch on login, which the launch did not name but was chosen for it: a
 // login billed per use, or whose kind cannot be read, is taken only when no
-// candidate with readable usage is left. An account whose owner keeps no
-// login rows is measured as before logins existed, and so is a launch where
+// subscription can serve. This includes a lone API-key default unless
 // something else signs the agent in (asked.Payer): that pays on every
 // account.
 func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, login domain.Account, harness string, policy domain.AccountFallback, asked *fallback.ModelLaunch) (fallback.Measured, error) {
@@ -759,7 +779,7 @@ func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, lo
 		return nil, err
 	}
 	unknown := false
-	if len(rows) > 0 {
+	if len(rows) > 0 || harness == "claude" {
 		if unknown, err = cfg.Runs.LoginUsageUnknown(ctx, member, login, harness); err != nil {
 			return nil, err
 		}

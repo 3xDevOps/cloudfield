@@ -46,6 +46,10 @@ type (
 	noRuns struct{ sshd.RunController }
 )
 
+func (noRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
+	return false, nil
+}
+
 // linkEnd is a worker's end of a certified link, for tests: it answers
 // every call as done and takes every stage stream, and records both.
 type linkEnd struct {

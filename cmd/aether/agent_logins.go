@@ -513,12 +513,12 @@ func printLogins(w io.Writer, logins []loginUsage) error {
 		case l.UsageError != "":
 			usage = "not read"
 			problems = append(problems, fmt.Sprintf("usage of login %s: %s", l.Name, l.UsageError))
-		case l.Usage != nil && len(l.Usage.Windows) > 0:
+		case l.Usage != nil && (len(l.Usage.Windows) > 0 || len(l.Usage.CreditNotes) > 0):
 			used := make([]string, 0, len(l.Usage.Windows))
 			for _, win := range l.Usage.Windows {
 				used = append(used, fmt.Sprintf("%s %.0f%%", win.Label, win.UsedPercent))
 			}
-			usage = strings.Join(used, ", ")
+			usage = strings.Join(append(used, l.Usage.CreditNotes...), ", ")
 		case l.Usage != nil && l.Usage.Status != "ok":
 			usage = l.Usage.Status
 		}

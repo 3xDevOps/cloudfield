@@ -31,9 +31,7 @@ func (u opusSpent) ReadLogin(ctx context.Context, account domain.Account, refres
 
 // Ada's order is default, console (billed per use), work, and both
 // subscriptions are out of Opus. An Opus session on the default login whose
-// agent reports a usage limit moves by the general windows alone: to work
-// while those have usage left, and to console once they do not or work ran
-// out in the session too.
+// agent reports a usage limit skips work even with general usage left.
 func TestASessionOutOfItsModelEndsOnTheLoginBilledPerUse(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -41,7 +39,7 @@ func TestASessionOutOfItsModelEndsOnTheLoginBilledPerUse(t *testing.T) {
 		general float64
 		moves   []string
 	}{
-		{"general usage left", 10, []string{"work", "console"}},
+		{"general usage left", 10, []string{"console"}},
 		{"general usage spent", 97, []string{"console"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

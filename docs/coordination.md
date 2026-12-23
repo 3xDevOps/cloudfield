@@ -2473,9 +2473,10 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   the subsession runs Enhanced where the agent's Enhanced mode is installed.
   Where it is not, the subsession runs Standard, or Background for
   Antigravity. `--mode standard` for Antigravity is
-  refused with the same message as a Standard Antigravity parent. Without
-  `--account`, a subsession of the parent's agent starts on the parent's
-  account, and any other agent on the owner's own account. A parent handed over
+  refused with the same message as a Standard Antigravity parent. Cloudfield
+  starts a Claude Code subsession on the owner's first login that can serve
+  its model, then tries shared accounts. A login billed per use comes last.
+  An agent does not choose or name a login. A parent handed over
   from another member is refused: it still runs the previous owner's agent on
   their home. `--account` takes the owner's account or one shared
   with them whose owner reaches every workspace of the parent; any other is

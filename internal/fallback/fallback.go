@@ -172,53 +172,19 @@ func Measure(ctx context.Context, st store.Store, usage QuotaReader, launcher do
 
 // Measure is Measure for a launch that may ask for a model.
 func (m *ModelLaunch) Measure(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
-	if policy.Disabled || usage == nil {
-		return nil, nil
-	}
-	if err := m.begin(harness); err != nil {
-		return nil, err
-	}
-	account, err := ResolveLaunchAccount(ctx, st, launcher, string(requested.Member))
-	if err != nil {
-		return nil, nil
-	}
-	requested.Member = account
-	used, spent, ok := m.usedPercent(ctx, usage, requested, harness)
-	m.spent = spent
-	if !ok && ranOutRecently(requested, harness, time.Now()) {
-		used, ok = 100, true
-	}
-	if !ok {
-		return nil, nil
-	}
-	settings, err := LoginSettings(ctx, st, requested, harness)
-	if err != nil {
-		return nil, err
-	}
-	used = recordedAs(used, settings, requested, harness)
-	measured := Measured{requested: used}
-	if used != OnCredits && used < ExhaustedPercent {
-		return measured, nil
-	}
-	if err := m.measureCandidates(ctx, st, usage, launcher, requested, harness, policy, measured, false); err != nil {
-		return nil, err
-	}
-	return measured, nil
+	return m.MeasureStart(ctx, st, usage, launcher, requested, harness, policy, false)
 }
 
 // MeasureStart is Measure for a launch that named no login and starts on
 // requested. A start billed per use (perUse) has no usage to read: it
-// counts as Unknown, so Select takes the first candidate with usage known to
-// be left, in its order, before it, and stays on it when none is.
+// counts as Unknown. In automatic Claude routing even an unreadable
+// subscription comes before one billed per use.
 func MeasureStart(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback, perUse bool) (Measured, error) {
 	return new(ModelLaunch).MeasureStart(ctx, st, usage, launcher, requested, harness, policy, perUse)
 }
 
 // MeasureStart is MeasureStart for a launch that may ask for a model.
 func (m *ModelLaunch) MeasureStart(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback, perUse bool) (Measured, error) {
-	if !perUse {
-		return m.Measure(ctx, st, usage, launcher, requested, harness, policy)
-	}
 	if policy.Disabled || usage == nil {
 		return nil, nil
 	}
@@ -230,8 +196,34 @@ func (m *ModelLaunch) MeasureStart(ctx context.Context, st store.Store, usage Qu
 		return nil, nil
 	}
 	requested.Member = account
-	measured := Measured{requested: Unknown}
-	if err := m.measureCandidates(ctx, st, usage, launcher, requested, harness, policy, measured, false); err != nil {
+	m.perUseStart = perUse
+	used := float64(Unknown)
+	if !perUse {
+		var ok bool
+		used, m.spent, ok = m.usedPercent(ctx, usage, requested, harness)
+		if !ok {
+			if !m.held(requested, harness, Unknown) {
+				return nil, nil
+			}
+			used = Unknown
+			if m.UsageUnknown == nil {
+				used = 100
+			}
+		}
+		settings, err := LoginSettings(ctx, st, requested, harness)
+		if err != nil {
+			return nil, err
+		}
+		used = recordedAs(used, settings)
+	}
+	measured := Measured{requested: used}
+	if used >= 0 && used < ExhaustedPercent && !m.held(requested, harness, used) {
+		return measured, nil
+	}
+	// Even a lone per-use login yields to an authorized shared
+	// subscription whose usage cannot be read.
+	tryUnknown := harness == "claude" && m.UsageUnknown != nil
+	if err := m.measureCandidates(ctx, st, usage, launcher, requested, harness, policy, measured, tryUnknown); err != nil {
 		return nil, err
 	}
 	return measured, nil
@@ -244,8 +236,16 @@ func (m *ModelLaunch) MeasureStart(ctx context.Context, st store.Store, usage Qu
 // as Unknown: the run has stopped either way, so Select tries it when no
 // candidate has usage known to be left.
 func MeasureNext(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, used []domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
+	return new(ModelLaunch).MeasureNext(ctx, st, usage, launcher, current, used, harness, policy)
+}
+
+// MeasureNext measures a move for the model the run will resume with.
+func (m *ModelLaunch) MeasureNext(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, used []domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
 	if policy.Disabled || usage == nil {
 		return nil, nil
+	}
+	if err := m.begin(harness); err != nil {
+		return nil, err
 	}
 	measured := Measured{current: 100}
 	for _, account := range used {
@@ -253,7 +253,7 @@ func MeasureNext(ctx context.Context, st store.Store, usage QuotaReader, launche
 	}
 	// An agent with no quota windows is never measured, so its candidates
 	// stay out rather than all reading as Unknown.
-	if err := new(ModelLaunch).measureCandidates(ctx, st, usage, launcher, current, harness, policy, measured, Reads(harness)); err != nil {
+	if err := m.measureCandidates(ctx, st, usage, launcher, current, harness, policy, measured, Reads(harness)); err != nil {
 		return nil, err
 	}
 	return measured, nil
@@ -263,9 +263,12 @@ func MeasureNext(ctx context.Context, st store.Store, usage QuotaReader, launche
 // leave current, whose owner revoked the share it ran on: current counts as
 // exhausted, and a candidate whose usage cannot be read is Unknown for every
 // agent, so the run moves wherever its agent can run rather than stop.
-func MeasureAway(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
+func (m *ModelLaunch) MeasureAway(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
+	if err := m.begin(harness); err != nil {
+		return nil, err
+	}
 	measured := Measured{current: 100}
-	if err := new(ModelLaunch).measureCandidates(ctx, st, usage, launcher, current, harness, policy, measured, true); err != nil {
+	if err := m.measureCandidates(ctx, st, usage, launcher, current, harness, policy, measured, true); err != nil {
 		return nil, err
 	}
 	return measured, nil
@@ -297,13 +300,12 @@ func (m *ModelLaunch) measureCandidates(ctx context.Context, st store.Store, usa
 			used, _, ok := m.usedPercent(ctx, usage, c.account, harness)
 			if !ok && !unknown && c.legacy {
 				return
-			}
-			if !ok && ranOutRecently(c.account, harness, time.Now()) {
+			} else if !ok && m.UsageUnknown == nil && ranOutRecently(c.account, harness, time.Now()) {
 				used = 100
 			} else if !ok {
 				used = Unknown
 			} else {
-				used = recordedAs(used, c.settings, c.account, harness)
+				used = recordedAs(used, c.settings)
 			}
 			mu.Lock()
 			measured[c.account] = used
@@ -329,15 +331,15 @@ type Launchable func(ctx context.Context, account domain.Account) (bool, error)
 // longer spend them, or whose limit was lowered to what it reads, counts as
 // exhausted, and one whose limit was raised above its reading has usage left.
 // Select records in measured what each comes to, for the caller. A
-// requested login Measure recorded as Unknown is the first Unknown
-// candidate. Candidates come in three groups: the
+// requested login measured as Unknown keeps its place among logins of
+// the same billing kind. Candidates come in three groups: the
 // requested account's other logins in its owner's order; the launcher's own
 // logins when the account is a teammate's and the launcher added logins;
 // and the other accounts, in the policy's order or by most usage left, each
 // served by its first login with usage known to be left. Ranked by usage,
 // a login OnCredits comes after every one with plan usage left. The first with
-// usage known to be left is taken; an Unknown one only when none is, in the
-// same sequence. A nil launchable refuses nothing. When no candidate
+// usage known to be left is taken, then an unreadable subscription, then
+// a login billed per use. A nil launchable refuses nothing. When no candidate
 // qualifies, the launch stays on the requested login. A candidate whose
 // check fails is left out like a refused one, so it never fails a launch
 // that can stay on the requested login; excluded joins those failures.
@@ -348,9 +350,10 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 
 // Select is Select for the launch m measured. refusal is a
 // *NoModelUsageError when every login was checked, none can serve, and the
-// requested one, where the launch would stay, reads ExhaustedPercent or more
-// of the model's own limit. Neither its general windows nor its owner's usage
-// limit alone refuses a launch, nor does another login out of the model.
+// requested one, where the launch would stay, reads
+// ExhaustedPercent or more of its own limit. Neither its general windows
+// nor its owner's usage limit alone refuses a launch, nor does another
+// login out of the model.
 func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measured, launcher domain.MemberID, requested domain.Account, harness string, workspaces []domain.WorkspaceID, policy domain.AccountFallback, launchable Launchable) (account domain.Account, excluded, refusal error) {
 	// A reading still held on return is of a login not judged, so exhausted.
 	defer func() {
@@ -370,12 +373,9 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 			return requested, fmt.Errorf("read the requested login's usage limit and credits: %w", err), nil
 		}
 		used = settledAs(used, settings)
-		if used == OnCredits && ranOutRecently(requested, harness, time.Now()) {
-			used = 100
-		}
 		measured[requested] = used
 	}
-	if !ok || (used != Unknown && used < ExhaustedPercent) {
+	if !ok || (used != Unknown && used < ExhaustedPercent && !m.held(requested, harness, used)) {
 		return requested, nil, nil
 	}
 	candidates, err := candidates(ctx, st, launcher, requested, harness, policy)
@@ -390,23 +390,32 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 	// A requested login held at its limit is judged as a candidate too: one
 	// removed, or no longer the launcher's to use unnamed, is not among them.
 	if used > heldAtLimit {
-		if used = measured[requested]; used == OnCredits && ranOutRecently(requested, harness, time.Now()) {
-			used, measured[requested] = 100, 100
-		}
-		if used < ExhaustedPercent {
+		used = measured[requested]
+		if used < ExhaustedPercent && !m.held(requested, harness, used) {
 			return requested, nil, nil
 		}
 	}
 	var (
 		failures []error
 		unknown  *domain.Account
+		perUse   *domain.Account
+		held     *domain.Account
 		best     *domain.Account
 		bestUsed float64
 		credits  *domain.Account
 		served   = map[domain.MemberID]bool{}
 	)
-	if used == Unknown {
-		unknown = &requested
+	if used < ExhaustedPercent {
+		if m.perUseStart && harness == "claude" && m.UsageUnknown != nil {
+			perUse = &requested
+		} else if m.held(requested, harness, used) {
+			held = &requested
+			if used == OnCredits && ranOutRecently(requested, harness, time.Now()) {
+				measured[requested] = 100
+			}
+		} else {
+			unknown = &requested
+		}
 	}
 	for _, c := range candidates {
 		if c.account == requested || (c.group == otherAccounts && served[c.account.Member]) {
@@ -422,12 +431,6 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 		if !ok || used >= ExhaustedPercent || (used == Unknown && unknown != nil) {
 			continue
 		}
-		// A run-out is noted without the mutex, so the mark is read here, not
-		// before the candidates ahead were checked.
-		if used == OnCredits && ranOutRecently(c.account, harness, time.Now()) {
-			measured[c.account] = 100
-			continue
-		}
 		if launchable != nil {
 			allowed, launchErr := launchable(ctx, c.account)
 			if launchErr != nil {
@@ -437,6 +440,28 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 			if !allowed {
 				continue
 			}
+		}
+		if harness == "claude" && m.UsageUnknown != nil {
+			last, err := m.UsageUnknown(ctx, launcher, c.account, harness)
+			if err != nil {
+				failures = append(failures, &Skip{Account: c.account, Reason: ReasonAgent, Err: err})
+				continue
+			}
+			if last {
+				if perUse == nil && !ranOutRecently(c.account, harness, time.Now()) {
+					perUse = &c.account
+				}
+				continue
+			}
+		}
+		if m.held(c.account, harness, used) {
+			if used == OnCredits && ranOutRecently(c.account, harness, time.Now()) {
+				measured[c.account] = 100
+			}
+			if held == nil || measured[*held] == 100 && measured[c.account] != 100 {
+				held = &c.account
+			}
+			continue
 		}
 		if used == Unknown {
 			unknown = &c.account
@@ -463,6 +488,12 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 		return *credits, errors.Join(failures...), nil
 	case unknown != nil:
 		return *unknown, errors.Join(failures...), nil
+	case held != nil && measured[*held] < ExhaustedPercent:
+		// A held subscription comes before per-use unless its plan is
+		// at its limit now and Claude recently refused its credits.
+		return *held, errors.Join(failures...), nil
+	case perUse != nil && (held == nil || measured[*held] >= ExhaustedPercent):
+		return *perUse, errors.Join(failures...), nil
 	}
 	if len(failures) == 0 && m.spent != "" {
 		refusal = &NoModelUsageError{Model: m.spent}
@@ -648,15 +679,11 @@ func atReading(used float64, login domain.AgentLogin) float64 {
 // recordedAs is the value Measure records for a login whose windows read
 // used, for Select to judge again: at a usage limit its owner lowered, the
 // reading over heldAtLimit.
-func recordedAs(used float64, login domain.AgentLogin, account domain.Account, harness string) float64 {
+func recordedAs(used float64, login domain.AgentLogin) float64 {
 	if login.UsageLimit < domain.NoUsageLimit && exhausted(used, login.UsageLimit) {
 		return heldAtLimit + used
 	}
-	value := atReading(used, login)
-	if value == OnCredits && ranOutRecently(account, harness, time.Now()) {
-		return used
-	}
-	return value
+	return atReading(used, login)
 }
 
 // settledAs is what a value Measure recorded comes to by login's settings
@@ -764,42 +791,6 @@ const runOutFor = 30 * time.Minute
 type runOut struct {
 	account domain.Account
 	agent   string
-}
-
-var runOuts = struct {
-	sync.Mutex
-	at    map[runOut]time.Time
-	using map[runOut]time.Time
-}{at: map[runOut]time.Time{}, using: map[runOut]time.Time{}}
-
-// NoteRunOut records that account's login of agent ran out at, for one whose
-// usage cannot be read or that spends usage credits, which no read shows.
-// It has none left to spend.
-func NoteRunOut(account domain.Account, agent string, at time.Time) {
-	runOuts.Lock()
-	defer runOuts.Unlock()
-	runOuts.at[runOut{account, agent}] = at
-	delete(runOuts.using, runOut{account, agent})
-}
-
-// ForgetRunOuts drops what NoteRunOut recorded of member's logins of agent,
-// once one of them is removed.
-func ForgetRunOuts(member domain.MemberID, agent string) {
-	runOuts.Lock()
-	defer runOuts.Unlock()
-	maps.DeleteFunc(runOuts.at, func(k runOut, _ time.Time) bool { return k.account.Member == member && k.agent == agent })
-}
-
-func ranOutRecently(account domain.Account, agent string, now time.Time) bool {
-	runOuts.Lock()
-	defer runOuts.Unlock()
-	key := runOut{account, agent}
-	at, ok := runOuts.at[key]
-	if ok && now.Sub(at) >= runOutFor {
-		delete(runOuts.at, key)
-		return false
-	}
-	return ok
 }
 
 // ResolveLoginUse is ResolveLaunchAccountIn for a container that mounts

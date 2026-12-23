@@ -67,7 +67,7 @@ func (s *Service) choices(ctx context.Context, p *policy) ([]protocol.ChildChoic
 				continue
 			}
 			var inherited domain.LoginID
-			if account == p.parent.AccountMember() && c.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner {
+			if (c.Harness != "claude" || p.parent.Fallback.Disabled) && account == p.parent.AccountMember() && c.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner {
 				inherited = cmp.Or(p.parent.AccountLogin, domain.DefaultLogin)
 			}
 			keeps, err := s.keepsLogins(ctx, account, c.Harness, inherited)
@@ -246,6 +246,33 @@ type launchSpec struct {
 // choose resolves a start request against the policy, refusing anything
 // outside it.
 func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStartParams) (launchSpec, *protocol.Error) {
+	spec, refusal := s.chooseOnAccount(ctx, p, req)
+	if refusal == nil || refusal.Code != protocol.CodeDenied || req.Harness != "claude" || req.AccountMemberID != "" || p.parent.Fallback.Disabled {
+		return spec, refusal
+	}
+	// Usage fallback needs an eligible account to start from. The owner
+	// may have no installation, sign-in or enabled login of their own.
+	order := p.parent.Fallback.Order
+	if len(order) == 0 {
+		var err error
+		order, err = s.sharedAccounts(ctx, p.owner)
+		if err != nil {
+			return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
+		}
+	}
+	for _, member := range order {
+		if member == p.owner || member == "" {
+			continue
+		}
+		req.AccountMemberID = string(member)
+		if shared, err := s.chooseOnAccount(ctx, p, req); err == nil {
+			return shared, nil
+		}
+	}
+	return launchSpec{}, refusal
+}
+
+func (s *Service) chooseOnAccount(ctx context.Context, p *policy, req protocol.ChildStartParams) (launchSpec, *protocol.Error) {
 	var mode domain.LaunchMode
 	if req.Mode != "" {
 		var ok bool
@@ -266,7 +293,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 		login = p.parent.AccountLogin
 	case req.AccountMemberID != "":
 		account = domain.MemberID(req.AccountMemberID)
-	case req.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner:
+	case (req.Harness != "claude" || p.parent.Fallback.Disabled) && req.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner:
 		account, login = p.parent.AccountMember(), cmp.Or(p.parent.AccountLogin, domain.DefaultLogin)
 	}
 	if err := s.admit(ctx, p, account); err != nil {

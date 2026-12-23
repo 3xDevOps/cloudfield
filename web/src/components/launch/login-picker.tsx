@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { creditsRefused, kindWords, loginAgent, usageLimited } from '@/components/agents/agent-logins'
+import { creditsRefused, firstAutomaticLogin, kindWords, loginAgent, usageLimited } from '@/components/agents/agent-logins'
 import { Coins, KeyRound, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -8,7 +8,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { note, type Note } from '@/components/launch/launch-note'
 import { stationFold } from '@/components/launch/station-fold'
 import type { Api } from '@/lib/api'
-import { message } from '@/lib/format'
+import { clockTime, message } from '@/lib/format'
 import type { AgentLogin, UsageProvider } from '@/lib/types'
 import { currentWindows, exhaustedPercent, loginLimit, modelWindows } from '@/routes/settings/usage'
 
@@ -143,9 +143,25 @@ function modelWindowAt(provider: UsageProvider | undefined, now: number, model: 
   return provider?.status === 'ok' ? modelWindows(currentWindows(provider, now), model).find((window) => window.used_percent >= percent) : undefined
 }
 
+function modelRefusal(login: AgentLogin, now: number, model: string) {
+  if (!model || !login.model_refusals) return
+  const live = Object.entries(login.model_refusals).flatMap(([key, value]) =>
+    Date.parse(value.until) > now ? [{ model: key, ...value }] : [])
+  return live.find((r) => r.model === model) ?? modelWindows(live, model).sort((a, b) => Date.parse(b.until) - Date.parse(a.until))[0]
+}
+
+function refusalNote(login: AgentLogin, provider: UsageProvider | undefined, now: number, model: string) {
+  const refusal = modelRefusal(login, now, model)
+  if (!refusal) return
+  const name = modelWindows(currentWindows(provider, now), model)[0]?.model ??
+    (refusal.model.replace(/^claude-/i, '').replace(/^(?:\d+-)+/, '').replace(/[-\s]?\d.*$|\[.*$/, '').replace(/^./, (letter) => letter.toUpperCase()) || model)
+  const duration = refusal.known_reset ? `until ${clockTime(refusal.until, now)}` : 'for 30 minutes'
+  return { name, words: `At its ${name} limit: Claude refused a launch here. Skipped for ${name} ${duration}.` }
+}
+
 /** Whether usage passes one of `logins` over for `model` alone, which nothing is said of until usePayer answers that the logins pay. */
 export function modelLimited(logins: AgentLogin[], usage: Record<string, UsageProvider | undefined>, now: number, model: string): boolean {
-  return logins.some((login) => modelWindowAt(usage[login.id], now, model, Math.min(login.usage_limit ?? 100, exhaustedPercent)))
+  return logins.some((login) => modelRefusal(login, now, model) || modelWindowAt(usage[login.id], now, model, Math.min(login.usage_limit ?? 100, exhaustedPercent)))
 }
 
 /**
@@ -163,9 +179,12 @@ function modelOut({ logins, value, usage = {}, now, model = '', moves, otherAcco
   const plans = logins.filter((login) => (login.automatic || login === picked) && !login.per_use)
   const read = plans.map((login) => loginLimit(usage[login.id], now, login.usage_limit, model))
   if (read.some((limit, i) => !limit || limit.own !== undefined || onCredits(plans[i]!, now))) return undefined
-  const start = picked ?? able[0]
-  const window = plans.filter((login) => perUse || login === start).map((login) => modelWindowAt(usage[login.id], now, model)).find(Boolean)
-  return window && { model: window.model!, perUse }
+  const start = picked ?? firstAutomaticLogin(able)
+  for (const login of plans) {
+    if (!perUse && login !== start) continue
+    const name = modelWindowAt(usage[login.id], now, model)?.model
+    if (name) return { model: name, perUse }
+  }
 }
 
 /** What pays in `workspaceID` instead of the member's logins, asked while `enabled`: empty when they pay, undefined until the server says. */
@@ -204,8 +223,11 @@ export function loginNotes(props: LoginNotesProps): Note[] {
   if (value !== '' && !picked) return []
   const out = modelOut(props)
   const others = logins.some((login) => login.automatic && login !== picked)
+  const start = picked ?? firstAutomaticLogin(logins)
+  const refusal = moves && start ? refusalNote(start, usage[start.id], now, model) : undefined
   const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit, model)
-  const limitName = pickedLimit?.model ? `${pickedLimit.model} limit` : 'limit'
+  const limitModel = refusal?.name ?? pickedLimit?.model
+  const limitName = limitModel ? `${limitModel} limit` : 'limit'
   const passedOver = others
     ? ', so the session may start on your first other automatic login with usage left.'
     : otherAccounts
@@ -236,7 +258,8 @@ export function loginNotes(props: LoginNotesProps): Note[] {
     moves && reach.length > 0 && `Can move to ${orList(reach.map((login) => login.name))}, billed per use to ${payers(reach)}.`,
   ].filter((line): line is string => !!line)
   return [
-    ...(warning || help ? [note('login-help', { tone: warning ? 'warning' : 'neutral', title: warning || help })] : []),
+    ...(refusal ? [note('model-refusal', { tone: 'neutral', title: refusal.words })] : []),
+    ...(warning || (help && !refusal) ? [note('login-help', { tone: warning ? 'warning' : 'neutral', title: warning || help })] : []),
     ...(costs.length ? [note('billed', { tone: out?.perUse ? 'warning' : 'neutral', title: 'Billed per use', children: costs.map((line) => <CostLine key={line}>{line}</CostLine>) })] : []),
   ]
 }
