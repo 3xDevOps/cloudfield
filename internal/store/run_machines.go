@@ -83,7 +83,7 @@ func (d *DB) MachineTakes(ctx context.Context, machine domain.HostID, workspace 
 func (d *DB) SavedEnvironments(ctx context.Context) ([]*SavedEnvironment, error) {
 	rows, err := d.db.QueryContext(ctx,
 		`SELECT id, image FROM members WHERE image <> '' AND merged_into = ''
-		 ORDER BY (SELECT MAX(created_at) FROM runs WHERE member_id = members.id) DESC, id`)
+		 ORDER BY (SELECT MAX(created_at) FROM visible_runs WHERE member_id = members.id) DESC, id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list saved environments: %w", err)
 	}
