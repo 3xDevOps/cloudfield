@@ -1107,6 +1107,8 @@ type supervised struct {
 	asleepHeld    bool
 	asleepHalted  bool
 	asleepCard    bool
+	// asleepOnWorker is a session on a worker that recovery took up asleep.
+	asleepOnWorker bool
 	// workerReopening is set while reopenOnWorker tries to open the
 	// conversation again, workerReopened is when it last did, and
 	// workerReopenWait what it waits first after a loss soon after that.

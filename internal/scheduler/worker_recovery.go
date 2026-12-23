@@ -272,7 +272,7 @@ func (w *workerRecovery) keepAsleep(ctx context.Context, placements WorkerPlacem
 		return err
 	}
 	s.mu.Lock()
-	entry.asleepRunning, entry.asleepHalted = true, true
+	entry.asleepRunning, entry.asleepHalted, entry.asleepOnWorker = true, true, true
 	s.mu.Unlock()
 	return nil
 }
