@@ -347,17 +347,19 @@ func (r *Run) WaitsForSubsessions(paused bool) bool {
 }
 
 func (r *Run) reportedForReview(paused bool) bool {
-	if paused || r.OutcomeHeld() || r.Review != ReviewReady && r.Review != ReviewLater {
-		return false
-	}
-	return r.Status == RunCompleted || r.Status.Live() && r.Activity == ActivityFinished
+	return !paused && !r.OutcomeHeld() && r.unreviewedSuccess()
+}
+
+func (r *Run) unreviewedSuccess() bool {
+	return (r.Review == ReviewReady || r.Review == ReviewLater) &&
+		(r.Status == RunCompleted || r.Status.Live() && r.Activity == ActivityFinished)
 }
 
 // SuccessStands reports whether the run is live and rests on a success
-// its agent reported that awaits review, whether or not it waits for
-// subsessions.
+// its agent reported that nobody accepted or withdrew, whether it waits for
+// subsessions or is an attached one itself.
 func (r *Run) SuccessStands() bool {
-	return r.Status.Live() && r.reportedForReview(false)
+	return r.Status.Live() && r.unreviewedSuccess()
 }
 
 // ReviewSince is when the run's success last became one to review: when

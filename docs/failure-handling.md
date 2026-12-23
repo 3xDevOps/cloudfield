@@ -548,6 +548,11 @@ count below Needs you, and the label `Finished: review` in the dashboard and
 `cfd sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
 
+A reported success stays until a person's message, another session's question
+or a message from its parent session reopens it. What else reaches the
+session leaves the success and your review choice as they are
+([A reported success stands](coordination.md#a-reported-success-stands)).
+
 A reported success with an open attached subsession (queued, starting, or
 live in any state, including one that reported) is not Finished: review
 yet. The dashboard and `cfd sessions` show `Waiting for 1 subsession`

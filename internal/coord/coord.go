@@ -241,10 +241,19 @@ type Config struct {
 	// scheduler); coord.ask to owner is refused where it does not. Nil
 	// says every run's does.
 	MailWakes func(domain.RunID) bool
-	// SuccessStands reports whether run's agent reported a success that a
-	// turn would set aside (the scheduler), asked at each wake for its
-	// subsessions' quiet mail (store.RunMessage.Quiet). Nil says none does.
+	// SuccessStands reports whether run's agent reported a success that
+	// still stands (the scheduler), asked at each wake for the mail that is
+	// quiet while it does (store.DB.ListQuietRunMessageIDs). Nil says none
+	// does.
 	SuccessStands func(ctx context.Context, run domain.RunID) bool
+	// Reopen sets run's reported success aside for mail that asks it for
+	// work, which reached its agent at sent (the scheduler). A success
+	// reported since stands. Nil leaves that to the agent's next turn.
+	Reopen func(run domain.RunID, sent time.Time) error
+	// KeepSuccess has run's reported success stand through the turn that
+	// mail which does not reopen it starts at the given time (the
+	// scheduler). Nil leaves that to the agent's next turn.
+	KeepSuccess func(run domain.RunID, at time.Time) error
 	// CLI is the coordination command's name in run's container, for an
 	// error that tells run's agent to run it (the scheduler); nil says
 	// coordhooks.OldCLI, which every container has.

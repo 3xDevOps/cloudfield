@@ -389,7 +389,8 @@ type CoordSendParams struct {
 }
 
 // CoordSendResult is the result of coord.send. RecipientStatus is the
-// recipient run's lifecycle status when the receipt was issued, or held.
+// recipient run's lifecycle status when the receipt was issued, or held. It
+// goes on in words when the message starts nothing there.
 type CoordSendResult struct {
 	MessageID       string `json:"message_id"`
 	RecipientStatus string `json:"recipient_status,omitempty"`

@@ -46,36 +46,76 @@ type QuietRunMessageIDsStore interface {
 	ListQuietRunMessageIDs(ctx context.Context, ids []string, successStands bool) (map[string]struct{}, error)
 }
 
+// ReopeningRunMessageIDsStore is an optional, read-only mailbox observation
+// seam, as UnackedRunMessageIDsStore is.
+type ReopeningRunMessageIDsStore interface {
+	ListReopeningRunMessageIDs(ctx context.Context, ids []string) (map[string]struct{}, error)
+}
+
+var _ ReopeningRunMessageIDsStore = (*DB)(nil)
+
 var _ QuietRunMessageIDsStore = (*DB)(nil)
 
-// ListQuietRunMessageIDs returns those of ids that start no turn
-// (RunMessage.Quiet) in a recipient whose reported success stands or not,
-// as successStands says.
+// ListQuietRunMessageIDs returns those of ids that start no turn in a
+// recipient whose reported success stands or not, as successStands says.
+// Mail stored quiet (RunMessage.Quiet) is, but for a subsession's while no
+// success stands. While one does, so is all mail that does not reopen it
+// (reopeningMail), but for the wake of one of the recipient's own waits.
 func (d *DB) ListQuietRunMessageIDs(ctx context.Context, ids []string, successStands bool) (map[string]struct{}, error) {
-	quiet := map[string]struct{}{}
-	if len(ids) == 0 {
-		return quiet, nil
+	quiet, err := d.messagesWhere(ctx, ids, `(m.quiet = 1 AND m.from_run = m.to_run OR ? AND (m.quiet = 1 OR NOT `+reopeningMail+`
+		AND NOT (m.from_run = m.to_run AND m.idempotency_key GLOB 'wait:*')))`, successStands)
+	if err != nil {
+		return nil, fmt.Errorf("store: quiet messages: %w", err)
 	}
-	args := make([]any, 0, len(ids)+1)
-	args = append(args, successStands)
+	return quiet, nil
+}
+
+// ListReopeningRunMessageIDs returns those of ids that put a recipient whose
+// reported success stands back to work (reopeningMail).
+func (d *DB) ListReopeningRunMessageIDs(ctx context.Context, ids []string) (map[string]struct{}, error) {
+	reopening, err := d.messagesWhere(ctx, ids, reopeningMail)
+	if err != nil {
+		return nil, fmt.Errorf("store: messages that reopen a session: %w", err)
+	}
+	return reopening, nil
+}
+
+// messagesWhere returns those of ids whose run_messages row m meets where,
+// with its arguments.
+func (d *DB) messagesWhere(ctx context.Context, ids []string, where string, args ...any) (map[string]struct{}, error) {
+	found := map[string]struct{}{}
+	if len(ids) == 0 {
+		return found, nil
+	}
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT id FROM run_messages WHERE quiet = 1 AND (? OR from_run = to_run)
-		AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	rows, err := d.db.QueryContext(ctx, `SELECT m.id FROM run_messages m WHERE `+where+` AND m.id IN (`+placeholders(len(ids))+`)`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("store: quiet messages: %w", err)
+		return nil, err
 	}
 	defer rows.Close() //nolint:errcheck // read-only rows
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("store: quiet messages: %w", err)
+			return nil, err
 		}
-		quiet[id] = struct{}{}
+		found[id] = struct{}{}
 	}
-	return quiet, rows.Err()
+	return found, rows.Err()
 }
+
+// reopeningMail is the condition on a run_messages row m that puts a
+// recipient whose success stands back to work: a question another session
+// asks, any message of the session it is attached to now, or a person's
+// answer to a question, unless an inbox read returned it before the success
+// was reported. No session can choose a key that starts with question:,
+// which the mail a question writes has; a default nobody answered is no
+// person's answer. GLOB matches case, as the check on a session's key does.
+const reopeningMail = `((m.kind = 'question' OR m.idempotency_key GLOB 'question:*' AND m.idempotency_key NOT GLOB 'question:*:defaulted'
+		OR EXISTS (SELECT 1 FROM run_children rc WHERE rc.run_id = m.to_run AND rc.parent_run_id = m.from_run AND rc.detached = 0))
+	AND NOT COALESCE(m.delivered_at < (SELECT MAX(r.created_at) FROM coord_reports r
+		WHERE r.run_id = m.to_run AND r.outcome = 'success' AND r.state = 'finalized' AND r.superseded_at IS NULL), 0))`
 
 // OwedMail is mail a parked run was to be woken by and has not been shown.
 // Attached marks a recipient that is an attached subsession, whose mail

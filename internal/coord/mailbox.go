@@ -341,6 +341,16 @@ func (s *Service) Send(ctx context.Context, from domain.RunID, p protocol.CoordS
 	if rpcErr != nil {
 		return protocol.CoordSendResult{}, rpcErr
 	}
+	if status == string(recipient) && !recipient.Terminal() && msg.DeliveredAt == nil && s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, to) {
+		quiet, err := s.quietMail(ctx, to, []string{msg.ID})
+		if err != nil {
+			return protocol.CoordSendResult{}, internalError(method, err)
+		}
+		if len(quiet) > 0 {
+			status = fmt.Sprintf("%s, done, and this message does not reopen it: it is read when the session next works. To have it act now, ask instead: `%s ask --to %s --body '<question>'`",
+				status, s.cli(ctx, from), to)
+		}
+	}
 	return protocol.CoordSendResult{MessageID: msg.ID, RecipientStatus: status}, nil
 }
 
@@ -587,6 +597,18 @@ func (s *Service) Inbox(ctx context.Context, run domain.RunID, p protocol.CoordI
 		return protocol.CoordInboxResult{}, internalError(method, err)
 	}
 	s.noteRead(ctx, run, begun, out)
+	if len(msgs) > 0 {
+		ids := make([]string, len(msgs))
+		for i, m := range msgs {
+			ids[i] = m.ID
+		}
+		reopens, err := s.reopens(ctx, run, ids)
+		if err != nil {
+			slog.Warn("coord: read whether mail reopens a session", "run", run, "error", err)
+		} else if reopens {
+			s.reopen(run, s.now())
+		}
+	}
 	return protocol.CoordInboxResult{Messages: out, AckToken: token, Acked: acked, More: more}, nil
 }
 

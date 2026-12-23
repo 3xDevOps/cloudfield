@@ -230,6 +230,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 		Description: "Send one durable, attributed message to any live run_id, listed by aether_status or not, that your owner may message. " +
 			"Send a short plan for a conflict, dependency or decision affecting that peer, not for disjoint edits. " +
 			coordhooks.Named(coordhooks.ReceiptRule, cli) + " recipient_status is the peer's status when the receipt is returned, or held while a person controls that subsession. " +
+			"A session that reported success stays done: it reads your message when it next works, and the receipt says so. To have it act now, use aether_ask. " +
 			"An explicit stable idempotency_key is required; retries with the same key return the original receipt.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordSendParams) (*mcp.CallToolResult, protocol.CoordSendResult, error) {
 		var out protocol.CoordSendResult
