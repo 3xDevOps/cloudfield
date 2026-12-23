@@ -784,10 +784,10 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		return protocol.CoordReportResult{}, internalError(method, err)
 	}
 	if report.State == store.CoordReportFinalized && report.PublishedAt != nil {
-		if err = s.endWaits(context.WithoutCancel(ctx), run, p.Outcome, report.CreatedAt); err != nil {
+		result := coordReportResult(report)
+		if result.HeldWaits, err = s.waitsAfter(context.WithoutCancel(ctx), run, p, report.CreatedAt); err != nil {
 			return protocol.CoordReportResult{}, internalError(method, err)
 		}
-		result := coordReportResult(report)
 		if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
 			return protocol.CoordReportResult{}, rpcErr
 		}
@@ -843,7 +843,8 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	if report.State != store.CoordReportFinalized {
 		return protocol.CoordReportResult{}, internalError(method, errors.New("coord report did not finalize"))
 	}
-	if err = s.endWaits(context.WithoutCancel(ctx), run, p.Outcome, report.CreatedAt); err != nil {
+	heldWaits, err := s.waitsAfter(context.WithoutCancel(ctx), run, p, report.CreatedAt)
+	if err != nil {
 		return protocol.CoordReportResult{}, internalError(method, err)
 	}
 	if report.PublishedAt != nil {
@@ -857,6 +858,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 		}
 	}
 	result := coordReportResult(report)
+	result.HeldWaits = heldWaits
 	if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
 		return protocol.CoordReportResult{}, rpcErr
 	}

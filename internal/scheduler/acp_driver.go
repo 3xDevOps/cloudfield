@@ -347,6 +347,9 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	defer release()
+	if prompt.Note != "" {
+		blocks = append(blocks, instructionsBlock(prompt.Note))
+	}
 	if brief != "" {
 		blocks = append(blocks, instructionsBlock(brief))
 	}
@@ -1885,8 +1888,8 @@ func taskBlocks(task, instructions string, packed bool) []acp.ContentBlock {
 	return []acp.ContentBlock{acp.TextBlock(task), instructionsBlock(instructions)}
 }
 
-// instructionsBlock carries run instructions, or a conversation's brief,
-// held for a later prompt to the agent, opening with a blank line after
+// instructionsBlock carries run instructions, a conversation's brief or a
+// prompt's note, held for a later prompt to the agent, opening with a blank line after
 // the prompt's text; the transcript does not record it.
 func instructionsBlock(instructions string) acp.ContentBlock {
 	return acphost.RecordAs(acp.TextBlock("\n\n"+instructions), "")

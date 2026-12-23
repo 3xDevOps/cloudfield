@@ -1317,15 +1317,10 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 		s.unpark(run)
 		return acphost.OutcomeQueued, nil
 	}
-	// The run stops waiting before the prompt reaches it, so a condition it
-	// registers in answer stays.
-	if err = s.endRunWaits(ctx, run, "a person sent a new prompt"); err != nil {
-		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
-	}
 	// Before the hand-off: after it, the snapshot would hold the agent's
 	// first edits in answer too.
 	s.cfg.Git.SnapshotNow(ctx, run)
-	outcome, err := s.entryDriver(entry).Deliver(ctx, r, m, prompt, steer, delivered)
+	outcome, err := s.entryDriver(entry).Deliver(ctx, r, m, s.withWaits(ctx, run, prompt), steer, delivered)
 	if err != nil {
 		return "", err
 	}
