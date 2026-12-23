@@ -1286,6 +1286,17 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		outcome, err := s.injectLive(ctx, entry, workspace, actor, prompt, steer, delivered)
 		if err == nil {
 			s.promptTaken(run, sent)
+			// Nothing else tells when a Standard agent has a typed message.
+			if entry.launchMode == domain.LaunchTUI {
+				s.mu.Lock()
+				if sent.After(entry.injectedAt) {
+					entry.injectedAt = sent
+				}
+				s.mu.Unlock()
+				if reopenErr := s.Reopen(run, sent); reopenErr != nil {
+					slog.Warn("scheduler: a member's message reached the agent", "run", run, "error", reopenErr)
+				}
+			}
 		}
 		return outcome, err
 	}

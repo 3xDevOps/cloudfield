@@ -4,7 +4,6 @@
 package coordtransport
 
 import (
-	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 )
 
@@ -49,6 +48,9 @@ const (
 	// SocketPath is the run's v3 coordination socket inside a container.
 	SocketPath      = MountDir + "/" + SocketName
 	NextCommandName = "next-command"
+	// SupervisorName is argument 3 of the shell that runs a session's main
+	// terminal, after "-c" and its script.
+	SupervisorName = "aether-run-supervisor"
 	// InstructionArgName holds the value of a Standard agent's instruction
 	// argument, which its next-command script reads as it runs.
 	InstructionArgName = "instruction-arg"
@@ -107,7 +109,7 @@ var NewNameReadEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, Backgro
 // SessionEnv are the variables the server sets for its own programs in a
 // session or an exec in it, the whole list. Neither name of one reaches a
 // session from a workspace's variables or secrets.
-var SessionEnv = append(NewNameReadEnv[:], WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv, ManagedNativeWakeEnv, acpkeeper.CommandPrefixEnv, devexec.ControlGroupEnv)
+var SessionEnv = append(NewNameReadEnv[:], WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv, ManagedNativeWakeEnv, devexec.ControlGroupEnv)
 
 // ServerBinaryTargets is every path at which a session's sandbox has the
 // server's binary: the binary and the coordination CLI under both names,

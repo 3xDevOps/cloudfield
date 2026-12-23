@@ -455,6 +455,16 @@ func (d *acpDriver) letGo(run domain.RunID) *acpRun {
 	return r
 }
 
+// abandon lets go of an agent whose connection has already ended, so that
+// its watch does not record that end over the death of its VM.
+func (d *acpDriver) abandon(run domain.RunID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if r := d.runs[run]; r != nil && r.session == nil {
+		delete(d.runs, run)
+	}
+}
+
 // shutdown detaches every session from its keeper without recording or
 // reporting its end: the adapter, its turn and its requests run on, and the
 // next server process reattaches and adopts them. A halted VM's keeper is

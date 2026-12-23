@@ -264,8 +264,10 @@ finishes" needs no one polling:
   other session with the reason.
 - Each notice is written into each session's inbox once, as a
   server-authored message. An idle session whose agent Cloudfield can wake
-  starts a turn for it; any other session reads it at its next turn or inbox
-  read ([how agents notice mail](coordination.md#delivery-acknowledgement-and-retries)).
+  starts a turn for it, unless its agent [reported
+  success](coordination.md#a-reported-success-stands): that session stays
+  done and the notice waits in its inbox. Any other session reads it at its
+  next turn or inbox read ([how agents notice mail](coordination.md#delivery-acknowledgement-and-retries)).
   `delivered` means written to the inbox. It names the watch and you
   (`Cloudfield: watch wat-… of Ada relays a notice about session run-a:
   finished.`), quotes the target's title and the notice on an `Untrusted

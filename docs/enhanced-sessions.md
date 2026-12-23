@@ -1519,7 +1519,10 @@ prints, a secret included, can be in it
 ## Limits
 
 - Enhanced mode does not isolate the agent from its tools. They share one
-  container, so a build that runs out of memory can end the agent.
+  sandbox. In a VM the kernel ends the session's other processes before the
+  agent when memory runs out; in a container a build that runs out of memory
+  can end the agent
+  ([What happens when](failure-handling.md#what-happens-when)).
 - Codex subagents do not nest in the timeline yet: a spawn shows as a
   `spawnAgent` tool call holding its prompt, the subagent's own work is not
   shown, and its permission requests are the session's (#1900).
@@ -1558,6 +1561,8 @@ prints, a secret included, can be in it
   only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.
+  After [the session's VM died](failure-handling.md#a-vm-that-dies),
+  Cloudfield sends the agent one that says so.
 - A mode switch discards the turn in progress.
 
 Next: [Teams](teams.md).

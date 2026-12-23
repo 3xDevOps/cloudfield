@@ -48,6 +48,10 @@ import (
 
 var ErrInvalidTransition = errors.New("scheduler: invalid session state transition")
 
+// ErrWorksOn refuses Mark all complete for a session whose agent works on
+// while it still shows its success.
+var ErrWorksOn = errors.New("scheduler: the session's agent is working")
+
 // ErrReviewNotReported refuses a reportedOnly complete of a live run whose
 // reported success does not await review.
 var ErrReviewNotReported = errors.New("scheduler: the session has no reported success awaiting review")
@@ -955,9 +959,28 @@ type supervised struct {
 	idleReportID string
 	idleReportAt time.Time
 	// answeredAt is when the server last took a person's message for the
-	// agent after it asked a question: a question asked before it has its
-	// answer, though the agent may not have read it yet.
+	// agent after it asked a question or reported success, or mail that
+	// reopens a success: a question asked before it has its answer, and a
+	// success reported before it is set aside by the next turn, though the
+	// agent may not have read it yet.
 	answeredAt time.Time
+	// injectedAt is when the member's message last typed into a Standard
+	// run's terminal was sent. In memory only.
+	injectedAt time.Time
+	// lineAt is when a member last pressed Enter in a Standard run's
+	// terminal with no dialog open, as its reports saw it, and dialogAt when
+	// a dialog was last seen open: an Enter up to then answered it. In
+	// memory only.
+	lineAt, dialogAt time.Time
+	// noticeAt is when mail that leaves a success standing was last handed
+	// to a Standard run's agent (KeepSuccess), and noticeSeen the last
+	// activity its turn explains. promptsLost marks a recovered run: a line
+	// submitted before the restart is not known.
+	noticeAt, noticeSeen time.Time
+	promptsLost          bool
+	// laterReport is the report whose success the owner had put off when
+	// another reason took its place, so that it shows as put off again.
+	laterReport string
 	// workersReason is the reason Aether wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string
@@ -1071,6 +1094,9 @@ type supervised struct {
 	wakeTries    int
 	wakeFailures int
 	wakeRetryAt  time.Time
+	// revivedAt is when the session last fell asleep because its VM died:
+	// the asleepSince of that sleep.
+	revivedAt time.Time
 	// wakingSince is when the wake in flight, or the first wake waiting for
 	// a sleep's save, began, and wakeBy when it gives up, zero until it has
 	// measured the saved memory it loads. loadErr is the boot error of a
