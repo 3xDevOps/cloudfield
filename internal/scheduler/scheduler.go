@@ -302,12 +302,13 @@ type Config struct {
 	// called when Wake's wait for a wake under way ends,
 	// reattachTimeout of acpReattachTimeout, spareDepth of how many
 	// spares of a kind a member keeps, uncarriedCheck of
-	// uncarriedCheckTimeout, and cachesSwept, called when Start's first
-	// cache sweep ends.
+	// uncarriedCheckTimeout, workerRetry of workerRetryInitial, and
+	// cachesSwept, called when Start's first cache sweep ends.
 	sleepAnyAgent        bool
 	agentSettle          time.Duration
 	spareDepth           int
 	reattachTimeout      time.Duration
+	workerRetry          time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
 	conversationCopy     time.Duration

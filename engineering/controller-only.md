@@ -57,6 +57,15 @@ the same way. Two rules hold only there:
   then fails the open instead of starting a second agent. Only a VM that
   its worker reports ended or gone counts as an ended command.
 
+After a restart the server takes up a running session only once its worker
+shows the VM, at one generation, and says whether its agent still runs. A
+try that fails changes nothing and is repeated, 1 second later at first and
+at most 30 seconds apart, until the server stops. No try removes a VM.
+
+These sessions are not taken up: one whose launch, move or end was under
+way, one whose VM ended while no server ran, and one asleep whose VM its
+worker does not show paused.
+
 A stream or command belongs to one VM. Once the session's VM is made again
 on another worker, the old one is refused.
 

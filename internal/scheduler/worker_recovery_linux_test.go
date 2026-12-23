@@ -1,0 +1,200 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// placedWorkers says one worker holds every sandbox, at generation 3 or
+// what the next of generations says.
+type placedWorkers struct {
+	fakeWorkerSessions
+	at          sync.Mutex
+	generations []int64
+}
+
+func (p *placedWorkers) Placed(context.Context, domain.RunID) (string, int64, error) {
+	p.at.Lock()
+	defer p.at.Unlock()
+	if len(p.generations) == 0 {
+		return "worker-a", 3, nil
+	}
+	next := p.generations[0]
+	p.generations = p.generations[1:]
+	return "worker-a", next, nil
+}
+
+// linkedRuntime is a runtime whose sandboxes a worker holds. inspects and
+// attaches are how many of the next calls find the worker out of reach, and
+// asks says it of each next RecoverExec.
+type linkedRuntime struct {
+	*acpRuntime
+	calls                      sync.Mutex
+	inspects, attaches         int
+	asks                       []bool
+	inspected, destroys, asked int
+	gone                       bool
+}
+
+var errLinkDown = errors.New("the worker's link is down")
+
+func (r *linkedRuntime) drop(left *int) bool {
+	r.calls.Lock()
+	defer r.calls.Unlock()
+	*left--
+	return *left >= 0
+}
+
+func (r *linkedRuntime) count(n *int) int {
+	r.calls.Lock()
+	defer r.calls.Unlock()
+	return *n
+}
+
+func (r *linkedRuntime) Inspect(ctx context.Context, id runtime.ID) (runtime.ContainerInfo, error) {
+	r.calls.Lock()
+	r.inspected++
+	gone := r.gone
+	r.calls.Unlock()
+	switch {
+	case gone:
+		return runtime.ContainerInfo{}, runtime.ErrNotFound
+	case r.drop(&r.inspects):
+		return runtime.ContainerInfo{}, errLinkDown
+	}
+	return r.acpRuntime.Inspect(ctx, id)
+}
+
+func (r *linkedRuntime) Attach(ctx context.Context, id runtime.ID) (runtime.Attachment, error) {
+	if r.drop(&r.attaches) {
+		return nil, errLinkDown
+	}
+	return r.acpRuntime.Attach(ctx, id)
+}
+
+func (r *linkedRuntime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	r.calls.Lock()
+	r.asked++
+	down := len(r.asks) > 0 && r.asks[0]
+	r.asks = r.asks[min(1, len(r.asks)):]
+	r.calls.Unlock()
+	if down {
+		return nil, fmt.Errorf("%w: %w", runtime.ErrExecUnavailable, errLinkDown)
+	}
+	return r.acpRuntime.RecoverExec(ctx, identity)
+}
+
+func (r *linkedRuntime) Destroy(ctx context.Context, id runtime.ID) error {
+	r.calls.Lock()
+	r.destroys++
+	r.calls.Unlock()
+	return r.acpRuntime.Destroy(ctx, id)
+}
+
+// restartOnWorkers launches an Enhanced session, gives it to the workers
+// and starts a new server over rt and workers.
+func restartOnWorkers(t *testing.T, link *linkedRuntime, workers *placedWorkers) (s *Scheduler, run domain.RunID, agents int) {
+	t.Helper()
+	e, rt := newACPEnv(t)
+	launched := e.launchACP(t, acpmock.PromptAskPermission)
+	waitFor(t, "permission request", func() bool { return len(e.sched.PendingInputs(launched.ID)) == 1 })
+	e.waitAgentWorking(t, launched.ID)
+	if err := e.sched.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.AssignRunToWorkers(t.Context(), launched.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	link.acpRuntime = rt
+	cfg := e.cfg
+	cfg.Runtime, cfg.WorkerSessions, cfg.workerRetry = link, workers, 5*time.Millisecond
+	cfg.PTY = newFakePTY()
+	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	agents = len(rt.all())
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	startScheduler(t, s)
+	return s, launched.ID, agents
+}
+
+// After a restart a session on a worker is taken up once its worker shows
+// its sandbox, its one generation and its agent. Until then every failure
+// leaves the sandbox, and no second agent is started.
+func TestARestartTakesUpASessionOnceItsWorkerAnswers(t *testing.T) {
+	t.Parallel()
+	link := &linkedRuntime{inspects: 2, attaches: 1, asks: []bool{true}}
+	// The first proof that gets that far sees the sandbox made again.
+	workers := &placedWorkers{generations: []int64{3, 3, 3, 3, 4}}
+	s, run, agents := restartOnWorkers(t, link, workers)
+	waitFor(t, "the session's conversation", func() bool { return s.acp.session(run) != nil })
+	if left := link.count(&link.attaches); left >= 0 {
+		t.Errorf("the attachment that failed was not tried: %d left", left)
+	}
+	if n := len(link.all()); n != agents {
+		t.Errorf("%d agents run, want the %d the last server left", n, agents)
+	}
+	if n := link.count(&link.destroys); n != 0 {
+		t.Errorf("the sandbox was destroyed %d times", n)
+	}
+	row, err := s.cfg.Store.GetRun(t.Context(), run)
+	if err != nil || row.Status.Terminal() {
+		t.Errorf("the session is %+v, %v; want it open", row, err)
+	}
+}
+
+// The link that drops after the proof fails the open. The conversation is
+// opened again once the worker answers, with the agent it had.
+func TestAnOpenThatLostItsWorkerIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	// The proof is answered. The open's reattach, and its look for the
+	// earlier agent, are not.
+	link := &linkedRuntime{asks: []bool{false, true, true}}
+	s, run, agents := restartOnWorkers(t, link, &placedWorkers{})
+	waitFor(t, "the session's conversation", func() bool { return s.acp.session(run) != nil })
+	if n := link.count(&link.asked); n != 5 {
+		t.Errorf("the worker was asked about the agent %d times, want 5: a proof and a failed open, then a proof and an open", n)
+	}
+	if n := len(link.all()); n != agents {
+		t.Errorf("%d agents run, want %d", n, agents)
+	}
+}
+
+// A sandbox its worker does not list is not taken for one that ended, and
+// the tries end with the server.
+func TestAMissingWorkerSandboxIsKeptAndTheTriesEndWithTheServer(t *testing.T) {
+	t.Parallel()
+	link := &linkedRuntime{gone: true}
+	s, run, agents := restartOnWorkers(t, link, &placedWorkers{})
+	waitFor(t, "three tries", func() bool { return link.count(&link.inspected) >= 3 })
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the server did not stop while a worker was awaited")
+	}
+	if n := link.count(&link.destroys); n != 0 || len(link.all()) != agents {
+		t.Errorf("destroyed %d times, %d agents; want none and %d", n, len(link.all()), agents)
+	}
+	if row, err := s.cfg.Store.GetRun(t.Context(), run); err != nil || row.Status.Terminal() {
+		t.Errorf("the session is %+v, %v; want it open", row, err)
+	}
+	if _, err := os.Stat(s.sidecarPath(run)); err != nil {
+		t.Errorf("the session's record: %v", err)
+	}
+}

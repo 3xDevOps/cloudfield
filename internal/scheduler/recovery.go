@@ -111,7 +111,8 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 		}
 	}
-	active = slices.DeleteFunc(active, elsewhere)
+	all := active
+	active = slices.DeleteFunc(slices.Clone(active), elsewhere)
 	if len(active) > 0 {
 		slog.Info("scheduler: recovery: reconnecting sessions", "sessions", len(active), "at_once", runRecoveryConcurrency)
 	}
@@ -146,21 +147,7 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 				return
 			}
 			slog.Info("scheduler: recovery: session started", "run", r.ID)
-			if c := s.confiner(); c != nil {
-				conf, confined, confErr := c.Sandbox(ctx, r.ID)
-				if confErr != nil {
-					// A run ever marked stays confined until a start decides again.
-					slog.Warn("scheduler: recovery: read the session's confinement", "run", r.ID, "error", confErr)
-					if confined, confErr = c.EverMarked(ctx, r.ID); confErr != nil {
-						slog.Warn("scheduler: recovery: read whether the session was carried", "run", r.ID, "error", confErr)
-					}
-					conf = carry.Confinement{Confined: confined}
-				}
-				if confined {
-					s.recoveredConfined.Store(r.ID, conf)
-					defer s.recoveredConfined.Delete(r.ID)
-				}
-			}
+			defer s.noteRecoveredConfinement(ctx, r.ID)()
 			start := time.Now()
 			if sc, err := s.readSidecar(r.ID); err == nil && sc.AsleepSince == nil && !s.sleepFrozen(ctx, r, sc) {
 				defer s.needGuest(runtime.ID(sc.ContainerID))()
@@ -213,7 +200,31 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	// staged bridge binaries; anything they no longer name is a build no
 	// container holds.
 	s.collectStagedBridges()
+	s.recoverOnWorkers(all)
 	return nil
+}
+
+// noteRecoveredConfinement keeps how run was confined for the owner its
+// recovery installs, until the returned function is called.
+func (s *Scheduler) noteRecoveredConfinement(ctx context.Context, run domain.RunID) (drop func()) {
+	c := s.confiner()
+	if c == nil {
+		return func() {}
+	}
+	conf, confined, err := c.Sandbox(ctx, run)
+	if err != nil {
+		// A run ever marked stays confined until a start decides again.
+		slog.Warn("scheduler: recovery: read the session's confinement", "run", run, "error", err)
+		if confined, err = c.EverMarked(ctx, run); err != nil {
+			slog.Warn("scheduler: recovery: read whether the session was carried", "run", run, "error", err)
+		}
+		conf = carry.Confinement{Confined: confined}
+	}
+	if !confined {
+		return func() {}
+	}
+	s.recoveredConfined.Store(run, conf)
+	return func() { s.recoveredConfined.Delete(run) }
 }
 
 // copyAgentCosts hands the cost an older server kept in each session's
@@ -1136,8 +1147,14 @@ func (s *Scheduler) admitRecoveryAttachment(ctx context.Context, r *domain.Run, 
 
 // cleanupFailedRecoveryAttachment keeps the owner in s.runs until cleanup
 // completes so no second owner fills a gap. Caller holds entry.lifecycleMu.
-func (s *Scheduler) cleanupFailedRecoveryAttachment(ctx context.Context, entry *supervised, cid runtime.ID) {
+// A sandbox on a worker, remote, is never cleaned up for it: the attachment
+// is tried again.
+func (s *Scheduler) cleanupFailedRecoveryAttachment(ctx context.Context, entry *supervised, cid runtime.ID, remote bool) {
 	if entry == nil {
+		return
+	}
+	if remote {
+		s.letGoOfRecovery(entry)
 		return
 	}
 	var pendingSidecar sidecar
@@ -1253,7 +1270,7 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		if err := s.checkMountedCodex(ctx, r, cid, sc.Home); err != nil {
 			s.publishTimeline(ctx, r.WorkspaceID, r.ID, "", events.TimelineNote, "cannot recover the named Codex login: "+err.Error())
 			if ctx.Err() == nil {
-				s.cleanupFailedRecoveryAttachment(ctx, entry, cid)
+				s.cleanupFailedRecoveryAttachment(ctx, entry, cid, elsewhere(r))
 			}
 			return
 		}
@@ -1288,7 +1305,7 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(serr, ctxErr) {
 				return
 			}
-			s.cleanupFailedRecoveryAttachment(ctx, entry, cid)
+			s.cleanupFailedRecoveryAttachment(ctx, entry, cid, elsewhere(r))
 			return
 		}
 		s.startSupervision(entry)
@@ -1302,7 +1319,7 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 		}
 		return
 	}
-	s.cleanupFailedRecoveryAttachment(ctx, entry, cid)
+	s.cleanupFailedRecoveryAttachment(ctx, entry, cid, elsewhere(r))
 }
 
 func containerHome(env []string) string {
