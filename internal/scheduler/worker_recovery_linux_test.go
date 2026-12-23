@@ -473,6 +473,9 @@ func TestASleepingSessionOnAWorkerIsTakenUpPaused(t *testing.T) {
 				entry := s.runs[run]
 				return entry != nil && entry.asleepHalted && entry.asleepRunning && entry.paused
 			})
+			// The take-up of halted sessions at start, which may come before
+			// or after the worker answers, wakes none of them.
+			s.takeUpHalted(t.Context())
 			if n := link.count(&link.halts); n != tc.want {
 				t.Errorf("paused %d times, want %d", n, tc.want)
 			}
