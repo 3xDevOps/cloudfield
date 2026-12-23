@@ -414,13 +414,13 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
 
 ## More machines
 
-A server can take more machines, each a host that will run session VMs for
-it ([machines.md](machines.md)). A host installs the same `cloudfield-server`
+A server can run sessions on more machines, each called a host
+([machines.md](machines.md)). A host installs the same `cloudfield-server`
 binary and joins with `sudo cfd-server host join <server host:port>`
 and a code from `sudo cfd-server host join-code` on the server. It runs
 `aether-host.service`, not `aether-server.service`, and needs neither Docker
 nor a database. Its data directory holds only `ssh/` (its key) and `host/`
-(the link and its status). In this release a host runs no session yet.
+(the link and its status).
 
 ## The install script
 

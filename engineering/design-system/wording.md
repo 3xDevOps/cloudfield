@@ -51,6 +51,8 @@ Finished: review and the rest) are in [status-identity.md](status-identity.md#se
 | Needs you | Everything waiting on a person: questions, permission requests, approvals. | Blockers, Waiting on you |
 | Enhanced, Standard, Background | The three session modes. | headless, Native messages |
 | sandbox | The container or virtual machine one session runs in. | container, as the general word |
+| machine | A computer that runs sessions: the main server, or one joined to it. Everywhere it shows by the name people gave it. | host, worker, node |
+| main server | The machine the Cloudfield server itself runs on, beside joined ones. | primary |
 | Environment | A member's own long-lived sandbox with their home, for installing agents and signing in. | the sandbox |
 | Permission prompts: Ask me, Always allow | Whether Cloudfield answers an agent's tool requests for you. | Auto-allow, Prompts, Answer tool requests automatically |
 | the agent's answer words | The options of one agent request in the agent's own words and order, such as Allow and Reject; the same words in the session and in Needs you. | Yes, No |

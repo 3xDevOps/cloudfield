@@ -1232,8 +1232,9 @@ The server also keeps a durable audit history of:
 - [Always allow](enhanced-sessions.md#always-allow): `run.auto_allow.set`,
   `member.permission_prompts.set`, an answer that turned it on and a launch with
   `permission_prompts`, however they were made
-- changes to a [host](security.md#hosts): `host.set`, `host.remove`,
-  `host.workspace.set` and `host.member.set`, however they were made;
+- changes to a [host](security.md#hosts): `host.join_code`, never the
+  code, `host.set`, `host.remove`, `host.workspace.set` and
+  `host.member.set`, however they were made;
   `cfd-server host remove` on the server writes the database
   directly and is not recorded
 - [added logins](agents.md#several-logins) record `agent.login.rename`,

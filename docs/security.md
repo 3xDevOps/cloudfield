@@ -1762,11 +1762,12 @@ machine and forwards it only to the terminal the link appeared in.
 ## Hosts
 
 A [host](machines.md) is a machine that joined this server to run session VMs
-for it. In this release it runs none: it joins and keeps a link.
+for it. The root user of a host can read the logins of the sessions it runs,
+so join only machines you control.
 
-- It joins only with a code printed by root on the server (`sudo
-  cfd-server host join-code`): single use, 30 minutes, 5 attempts,
-  only its hash stored. No dashboard or API call issues one. An attempt is
+- It joins only with a code that a super admin makes (`host.join_code`) or
+  root prints on the server (`sudo cfd-server host join-code`): single use,
+  30 minutes, 5 attempts, only its hash stored. An attempt is
   spent only after the joining machine proved it holds its key, so a scan
   cannot use the code up without one.
 - The host checks the server's SSH host key against the server id in the
@@ -1783,14 +1784,14 @@ for it. In this release it runs none: it joins and keeps a link.
   connected, and the server records when.
 - Removing a host marks its row removed and its key stays refused; a
   connected host is disconnected within a few seconds.
-- A host runs [bare VMs](machines.md#bare-vms-on-a-host) for the server
+- A host runs [bare VMs](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#bare-vms-on-a-host) for the server
   only when it joined with `--bare-vms`, which is off by default, and then
   only for placement grants signed with the key the server showed at that
   join. No server release shows one yet.
 
-A machine can instead join a [fleet service](machines.md#join-a-fleet-service)
+A machine can instead join a [fleet service](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#join-a-fleet-service)
 as a worker (`sudo CLOUDFIELD_WORKER_PREVIEW=1 cfd-server host join --fleet <file>`;
-the command is [off by default](machines.md#commands-that-are-off-by-default)):
+the command is [off by default](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#commands-that-are-off-by-default)):
 
 - It dials the service over TLS 1.3 and accepts only the public key pinned
   in the file it was given. It listens on nothing and follows no redirect.
@@ -1807,11 +1808,8 @@ the command is [off by default](machines.md#commands-that-are-off-by-default)):
 - A report carries a reason code and numbers. The text of a failed check,
   which can name a path or an address, stays on the machine.
 
-What a host cannot protect yet: a new host is in mode `joined` and the server
-sends it nothing, and a super admin compares the fingerprint `host join`
-printed with the one the server lists before turning it on; the list and
-turning a host on come in a later release. Whoever is root on a host holds
-its key.
+A new host gets nothing until a super admin compares its fingerprint and
+turns it on. Whoever is root on a host holds its key.
 
 ## Sign-in
 
@@ -1937,18 +1935,19 @@ A **host** is a machine that runs session VMs for a Cloudfield server, the
 | Change | Who | Method |
 | --- | --- | --- |
 | Turn a host on (`named` or `on`) or `off`, rename it, set its session cap | a super admin | `host.set` |
+| Make a join code | a super admin; on the primary, `sudo cfd-server host join-code` | `host.join_code` |
 | Remove a host and close its connections | a super admin; on the primary, `sudo cfd-server host remove <host-id>` | `host.remove` |
-| Allow or withdraw one workspace on a host | a super admin | `host.workspace.set` |
-| Let a host serve your home, or withdraw that | each member, for their own home only | `host.member.set` |
+| Keep one workspace off a host, or allow it again | a super admin | `host.workspace.set` |
+| Keep your sessions off a host, or allow them again | each member, for their own home only | `host.member.set` |
 
 - A host joins in mode `joined` and takes nothing until a super admin moves
   it to `named`, `on` or `off`; it never goes back to `joined`. Before you
   turn it on, compare the fingerprint `host.list` shows with the one the
   host printed when it joined.
-- A host that serves your home can read and write your agent logins there.
-  Nobody else, a super admin included, can turn that on for you:
+- A host that is on takes sessions of every workspace and member that did
+  not refuse it. Only you can refuse or allow it for your own sessions:
   `host.member.set` names no member.
-- The built-in assistant and every connector are refused all five host
+- The built-in assistant and every connector are refused all six host
   methods, `host.list` included.
 - Each change through these methods is kept in the
   [audit history](connectors.md#audit-history) with the host's id, whoever
