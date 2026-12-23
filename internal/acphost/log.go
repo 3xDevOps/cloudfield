@@ -60,6 +60,7 @@ type logIndex struct {
 	turnStart int64
 	openTurn  bool
 	mode      string
+	changeSeq int64
 	prefixSeq int64
 	cuts      []cut
 }
@@ -82,6 +83,7 @@ type logCheckpoint struct {
 type logRecord struct {
 	itemHeader
 	Mode       string         `json:"mode,omitempty"`
+	Change     *AgentChange   `json:"agent_change,omitempty"`
 	Unwind     *Unwind        `json:"unwind,omitempty"`
 	Checkpoint *logCheckpoint `json:"_acphost_checkpoint,omitempty"`
 	Continues  *logContinues  `json:"_acphost_continues,omitempty"`
@@ -180,7 +182,7 @@ func (l *Log) indexSize(size int64) error {
 			if record.Seq <= l.last.Seq {
 				return fmt.Errorf("acphost: non-increasing item sequence at byte %d", off)
 			}
-			l.note(record.itemHeader, record.Mode, record.Unwind, off)
+			l.note(record.itemHeader, record.Mode, record.Change, record.Unwind, off)
 		}
 		off += int64(len(line))
 	}
@@ -188,7 +190,7 @@ func (l *Log) indexSize(size int64) error {
 	return nil
 }
 
-func (l *Log) note(h itemHeader, mode string, unwind *Unwind, off int64) {
+func (l *Log) note(h itemHeader, mode string, change *AgentChange, unwind *Unwind, off int64) {
 	l.seqs = append(l.seqs, h.Seq)
 	l.offsets = append(l.offsets, off)
 	l.last = h
@@ -197,6 +199,9 @@ func (l *Log) note(h itemHeader, mode string, unwind *Unwind, off int64) {
 		l.openTurn, l.turnStart = true, h.Seq
 	case KindTurnEnd, KindReset:
 		l.openTurn = false
+	}
+	if h.Kind == KindReset && change != nil {
+		l.mode, l.changeSeq = "", h.Seq
 	}
 	if h.Kind == KindModeChange {
 		l.mode = mode
@@ -250,7 +255,7 @@ func (l *Log) Append(it *Item) error {
 		}
 		return appendErr
 	}
-	l.note(itemHeader{Seq: it.Seq, Epoch: it.Epoch, Turn: it.Turn, Kind: it.Kind}, it.Mode, it.Unwind, l.size)
+	l.note(itemHeader{Seq: it.Seq, Epoch: it.Epoch, Turn: it.Turn, Kind: it.Kind}, it.Mode, it.AgentChange, it.Unwind, l.size)
 	l.size += int64(len(b))
 	return nil
 }
@@ -453,6 +458,19 @@ func (l *Log) TurnStartSeq() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.turnStart
+}
+
+// LastAgentChange returns the reset that changed agents, or a zero item
+// for a session still using its original agent.
+func (l *Log) LastAgentChange() (Item, error) {
+	l.mu.Lock()
+	seq := l.changeSeq
+	l.mu.Unlock()
+	if seq == 0 {
+		return Item{}, nil
+	}
+	it, _, err := l.Item(seq)
+	return it, err
 }
 
 // Mode includes the latest mode carried by a legacy prefix checkpoint.

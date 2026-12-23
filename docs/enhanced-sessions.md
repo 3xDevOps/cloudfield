@@ -668,8 +668,8 @@ Files stay as they are: the agent can find changes in the checkout that it no
 longer remembers making.
 
 The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
-it. **Undo** returns the agent to the original conversation, until the next
-message is sent; it does not start stopped processes again. `cloudfield logs`
+it. **Undo** returns the agent to the original conversation until you send
+another message or switch agents. It does not restart stopped processes. `cloudfield logs`
 and an exported conversation keep the removed messages and mark the unwind,
 but after an unwind to the first message `logs` starts at the new conversation.
 An unwind deletes no text: what was removed stays in the session's log and in
@@ -1036,7 +1036,7 @@ Standard session whose agent reports its turns. The reason tells you how it ende
 | `turn ended: <stop reason>` | `needs-you` | Any other ACP stop reason, such as `max_tokens`, or `refusal` when the model provider refused the turn. A Codex turn that ran no tool also ends with `refusal` when its whole reply is exactly one of the provider's refusal messages Cloudfield knows; any other wording counts as an ordinary reply until it is added. Send a message to continue |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
 | `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
-| `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes |
+| `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes. `the agent did not answer initialize within <time>` means its program was still starting at the deadline |
 
 ### Background work
 
@@ -1292,7 +1292,8 @@ buttons, Needs you lists the session, and `run.get` carries the error as
   earlier one was <id>`) and starts a new one in the same sandbox. Its first
   prompt carries a brief, not shown in the Chat view: the task as work
   already given, the last report, the newest 10 messages people sent the
-  agent, the branch and its last published commit. The brief asks for
+  agent, the branch and its last published commit. After a switch without
+  context it includes only work since the switch. The brief asks for
   nothing and says what it cut. The task is never sent again, also when the
   agent ran it in Standard before a switch to Enhanced.
 
@@ -1429,6 +1430,37 @@ session is prompted to continue. The session must be restorable there, or the se
 parks with `enhanced session failed: <error>`. With no account to move to, the session
 parks with a `Usage limit reached on <A>'s account; ...` reason that says why
 ([Usage limit mid-session](failure-handling.md#usage-limit-mid-session)).
+
+## Switch to a different agent
+
+In your running Enhanced session, choose **More → Switch agent…**. Select
+another agent set up for Enhanced mode. If someone holds control, switch
+from that tab or take control first.
+
+Leave **Carry over context** off for a fresh conversation. Turn it on to
+send the new agent a brief with its first prompt: the original task, last
+report, up to 10 recent messages people sent, branch and last published
+commit. Each text is limited to 2,000 characters. The brief marks these as
+background, not requests. It leaves out [unwound messages](#unwind-to-an-earlier-message),
+system prompts, tool history, attachments and the old agent's replies. The new agent gets
+its own instructions and the usual workspace context either way.
+
+Choose **Switch agent**. This stops the current turn. The session keeps
+its sandbox, branch, uncommitted edits, shell tabs and Chat history. The
+new agent starts with its default model and effort. Send it your next
+request. Switching back starts another conversation, not the old one.
+If the new agent fails to open, Cloudfield shows the error and tries to
+reopen the previous conversation. An interrupted turn does not restart.
+
+Only the owner can switch, in a session using their own home and default
+login. A switch cannot change mounts. For a named or shared login, an
+Isolated, scoped or confined sandbox, or a subsession, start a new session.
+In a [session VM](harnesses.md#agents-in-session-vms), agents that need a
+private database mount also require a new session. If the new agent needs a
+server variable the sandbox started without, stay in Enhanced mode: the
+terminal cannot inherit it. [Insights](insights.md#cost) groups the session's
+usage under the last agent.
+In Standard mode you can [run another CLI in the terminal](terminal.md#when-the-agent-exits).
 
 ## Switching a running agent
 

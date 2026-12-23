@@ -86,6 +86,12 @@ func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 		}
 	}
 	own := list(grantee.ID)
+	s.cfg.SessionVMs = true
+	vm := list(grantee.ID)
+	s.cfg.SessionVMs = false
+	if own["codex"].RequiresNewVM || !vm["codex"].RequiresNewVM || vm["claude"].RequiresNewVM {
+		t.Fatal("only agents that need a private database mount in a VM should require a new VM")
+	}
 	check(own, map[string]state{
 		"codex": {true, true, "acp", true},
 		"omp":   {true, false, "acp", true},

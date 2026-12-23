@@ -476,10 +476,17 @@ reads **Not sent**: send it again. **Take back** on your own waiting message
 withdraws it and puts its text back in the message box. Mail from other
 sessions waits in the inbox and starts no turn until the agent runs.
 
+You can switch agents by hand in the same checkout. For example, after
+exiting Claude Code, type `agent` in that shell to run Cursor if it is
+installed. The **Agent not running** notice above the terminal hides when
+Cloudfield sees a program in the foreground and returns at the shell prompt.
+While connected, the dashboard shows **Terminal in use** instead of asking
+you to restart the original agent.
+
 Cloudfield does not track an agent you start by hand, in that shell, in a
-session shell or over `ssh`: it gets no status reports and no messages, its
-conversation is not recorded, and the session still reads **Agent not
-running**. Quit it before you choose **Resume**.
+session shell or over `ssh`: it gets no status reports and no messages, and
+its conversation is not recorded. Chat still explains why messages wait.
+Quit the program before you choose **Resume** to bring the original agent back.
 
 ### After the sandbox starts again
 

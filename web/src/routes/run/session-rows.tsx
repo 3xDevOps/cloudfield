@@ -50,7 +50,7 @@ import type { Step, StepsRow, WorkItem } from '@/store/session-steps'
 
 export type FlatRow = (
   /** `author` marks the agent row that opens a turn, which names the agent. */
-  | { kind: 'row'; key: string; row: SessionRow; open: boolean; author?: true }
+  | { kind: 'row'; key: string; row: SessionRow; open: boolean; author?: true | string }
   | { kind: 'step'; key: string; step: Step; live: boolean }
   | { kind: 'detail'; key: string; entry: WorkItem }
   | { kind: 'more'; key: string; hidden: number; open: boolean }
@@ -76,7 +76,16 @@ const endsTurn = (row: SessionRow) => row.kind === 'user' || row.kind === 'finis
 export function flattenRows(rows: SessionRow[], expanded: Record<string, boolean> | undefined, policy: OpenPolicy = openWhileCurrent, tailAt = foldAt): FlatRow[] {
   const out: FlatRow[] = []
   let turnStart = true
+  let agentStart = 0
   for (const row of rows) {
+    if (row.kind === 'event' && row.previousAgent) {
+      for (let i = agentStart; i < out.length; i++) {
+        const prior = out[i]!
+        if (prior.kind === 'row' && prior.author) prior.author = row.previousAgent
+      }
+      agentStart = out.length
+      turnStart = true
+    }
     const author = turnStart && (row.kind === 'steps' || row.kind === 'assistant') ? { author: true as const } : {}
     const unwound = row.unwound && { unwound: row.unwound }
     if (author.author) turnStart = false
@@ -433,12 +442,13 @@ function AnswerRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'assistant' 
 }
 
 /** An agent row that opens a turn carries the agent's name above it. */
-function Row({ row, open, author, ctx }: { row: SessionRow; open: boolean; author?: true; ctx: RowContext }) {
+function Row({ row, open, author, ctx }: { row: SessionRow; open: boolean; author?: true | string; ctx: RowContext }) {
   const body = <RowBody row={row} open={open} ctx={ctx} />
   if (!author || !ctx.author) return body
+  const { agent, name } = author === true ? ctx.author : { agent: author, name: author }
   return (
     <div className="flex flex-col gap-2.5">
-      <TurnAuthor agent={ctx.author.agent} name={ctx.author.name} at={row.at} />
+      <TurnAuthor agent={agent} name={name} at={row.at} />
       {body}
     </div>
   )

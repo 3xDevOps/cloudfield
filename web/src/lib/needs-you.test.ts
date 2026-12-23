@@ -3,6 +3,7 @@ import { groupOf, presentRun } from '@/lib/status'
 import type { Run, ServerEdge } from '@/lib/types'
 import { createRootStore } from '@/store'
 import { toRecord, type RunRecord } from '@/store/runs'
+import { initialTerminal } from '@/store/terminal'
 import {
   alice,
   bob,
@@ -83,6 +84,12 @@ describe("an open session's diff a refusal stopped", () => {
     ['its agent reported a success that awaits review', { status: 'needs-attention', state: 'finished', review: 'ready' }],
   ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
     expect(needsYou(refused(over), stateContext())?.id).not.toBe('checkout-refused')
+  })
+
+  it('still asks for attention to the diff when another CLI owns the terminal', () => {
+    const shell = refused({ mode: 'tui', conversation_error: 'the agent exited', state: 'waiting', status: 'needs-attention' })
+    const ctx = stateContext({ terminals: { [shell.id]: { ...initialTerminal, connection: 'live', foregroundProgram: true } } })
+    expect(needsYou(shell, ctx)?.id).toBe('checkout-refused')
   })
 
   it('comes after a failure its owner has not seen', () => {

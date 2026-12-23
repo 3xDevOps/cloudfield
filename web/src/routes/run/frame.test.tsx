@@ -20,6 +20,8 @@ import { emptyTiles } from '@/store/tiles'
 import { applyEvent } from '@/store/sync'
 import { agentInfo, alice, assistantOn, bob, fakeApi, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { ApiError } from '@/lib/api'
+import { ScriptedSession } from '@/test/acp-stream'
+import { openSelect, pickOption } from '@/test/select'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 
@@ -1079,13 +1081,103 @@ describe('the Browser view', () => {
   })
 })
 
-describe('switching the mode from More', () => {
-  async function openMore() {
-    const trigger = screen.getByRole('button', { name: 'More' })
-    trigger.focus()
-    await userEvent.keyboard('{Enter}')
-    return within(await screen.findByRole('menu'))
+async function openMore() {
+  const trigger = screen.getByRole('button', { name: 'More' })
+  trigger.focus()
+  await userEvent.keyboard('{Enter}')
+  return within(await screen.findByRole('menu'))
+}
+
+describe('switching the Enhanced agent from More', () => {
+  const enhanced = { mode: 'acp', acp: true, account_login: 'default' }
+  const destination = run({ ...enhanced, harness: 'codex' })
+  const available = [
+    agentInfo({ enhanced: 'adapter', enhanced_installed: true }),
+    agentInfo({ name: 'codex', display_name: 'Codex', enhanced: 'native', enhanced_installed: true }),
+    agentInfo({ name: 'standard', enhanced: 'none' }),
+    agentInfo({ name: 'missing', enhanced: 'adapter', enhanced_installed: false }),
+    agentInfo({ name: 'signed-out', enhanced: 'native', enhanced_installed: true, login_found: false }),
+  ]
+  beforeEach(() => {
+    xterm.enabled = false
+    useStore.setState({ info: { ...serverInfo, features: ['harness-switch'] }, acpSessions: {} })
+    vi.mocked(api.runHarnessSwitch).mockClear()
+  })
+
+  async function chooseAgent() {
+    const menu = await openMore()
+    const item = menu.getByRole('menuitem', { name: 'Switch agent…' })
+    expect(menu.getAllByRole('menuitem')[0]).toBe(item)
+    fireEvent.click(item)
+    return within(await screen.findByRole('dialog', { name: 'Switch agent' }))
   }
+
+  it('offers only ready alternatives and switches with the lease and an explicitly requested brief', async () => {
+    vi.mocked(api.agentList).mockResolvedValueOnce(available).mockResolvedValueOnce(available)
+    vi.mocked(api.runHarnessSwitch).mockResolvedValueOnce(destination)
+    open({ ...enhanced, controller_member_id: alice.id })
+    const stream = ScriptedSession.last().open({ has_control: true, control_generation: 8 })
+    const dialog = await chooseAgent()
+    const list = await openSelect(dialog.getByRole('combobox', { name: 'New agent' }))
+    expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual(['Codex'])
+    fireEvent.click(within(list).getByRole('option', { name: 'Codex' }))
+    const brief = dialog.getByRole('checkbox', { name: 'Carry over context' })
+    expect(brief.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(brief)
+    fireEvent.click(dialog.getByRole('button', { name: 'Switch agent' }))
+    await waitFor(() => expect(api.runHarnessSwitch).toHaveBeenCalledWith('run_1', 'codex', true, {
+      control_session_id: stream.header().control_session_id, control_generation: 8,
+    }))
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Codex · Enhanced'))
+  })
+
+  it('defaults to no brief on a phone, needs no lease when free and shows a refusal without changing agents', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    vi.mocked(api.agentList).mockResolvedValueOnce(available).mockResolvedValueOnce(available)
+    vi.mocked(api.runHarnessSwitch).mockRejectedValueOnce(new Error('Codex could not open a conversation'))
+    open(enhanced)
+    ScriptedSession.last().open()
+    const dialog = await chooseAgent()
+    await pickOption(dialog.getByRole('combobox', { name: 'New agent' }), 'Codex')
+    fireEvent.click(dialog.getByRole('button', { name: 'Switch agent' }))
+    expect((await dialog.findByRole('alert')).textContent).toContain('Codex could not open a conversation')
+    expect(api.runHarnessSwitch).toHaveBeenCalledWith('run_1', 'codex', false, undefined)
+    expect(useStore.getState().runs.run_1?.harness).toBe('claude')
+  })
+
+  it('explains why an installed alternative needs a new VM instead of starting it', async () => {
+    const agents = available.map((a) => ({ ...a, requires_new_vm: a.name === 'codex' }))
+    vi.mocked(api.agentList).mockResolvedValueOnce(agents).mockResolvedValueOnce(agents)
+    open(enhanced)
+    ScriptedSession.last().open()
+    const dialog = await chooseAgent()
+    const list = await openSelect(dialog.getByRole('combobox', { name: 'New agent' }))
+    expect(within(list).getByRole('option', { name: /Codex.*Needs a new VM/ }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('does not offer an unavailable server feature even through a wildcard gateway', async () => {
+    useStore.setState({ info: serverInfo })
+    open(enhanced)
+    expect((await openMore()).queryByRole('menuitem', { name: /Switch agent/ })).toBeNull()
+  })
+
+  it.each<Partial<Run>>([
+    { mode: 'tui', acp: false }, { mode: 'headless' }, { member_id: bob.id }, { account_member_id: bob.id },
+    { account_login: 'lgn-work' }, { parent_run_id: 'parent' }, { permission: 'isolated' }, { status: 'completed' },
+  ])('omits the switch for an ineligible session: %o', async (over) => {
+    open({ ...enhanced, ...over })
+    expect((await openMore()).queryByRole('menuitem', { name: /Switch agent/ })).toBeNull()
+  })
+
+  it('does not let the owner switch under another controller', async () => {
+    open({ ...enhanced, controller_member_id: bob.id })
+    const item = (await openMore()).getByRole('menuitem', { name: /Switch agent/ })
+    expect(item.getAttribute('aria-disabled')).toBe('true')
+    expect(item.textContent).toContain('Take control')
+  })
+})
+
+describe('switching the mode from More', () => {
   const claude = (over = {}) => vi.mocked(api.agentList).mockResolvedValue([
     agentInfo({ display_name: 'Claude Code', switchable: true, enhanced_installed: true, ...over }),
   ])

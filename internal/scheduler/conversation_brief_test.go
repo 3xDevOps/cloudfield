@@ -57,7 +57,7 @@ func TestTheBriefSetsApartWhatItRepeats(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			brief := e.sched.conversationBrief(t.Context(), row)
+			brief := e.sched.conversationBrief(t.Context(), row, time.Time{})
 			if !strings.Contains(brief, "Lines indented by four spaces repeat, as written,") {
 				t.Errorf("the brief does not say what its indented lines are:\n%s", brief)
 			}

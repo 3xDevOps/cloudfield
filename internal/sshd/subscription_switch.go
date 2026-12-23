@@ -54,12 +54,5 @@ func (s *Server) runSubscriptionSwitch(ctx context.Context, member domain.Member
 	err := s.cfg.Runs.SwitchSubscription(ctx, id, member, target, func(begin func() error) error {
 		return s.admitControl(ctx, member, id, p.ACPLease, begin)
 	})
-	if err != nil {
-		return nil, modeSwitchError(err)
-	}
-	run, err := s.cfg.Store.GetRun(ctx, id)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return protocol.RunResult{Run: s.runSnapshot(ctx, member, run)}, nil
+	return s.switchResult(ctx, member, id, err)
 }
