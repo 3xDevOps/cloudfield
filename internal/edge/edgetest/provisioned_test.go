@@ -273,3 +273,29 @@ func TestProvisionedFirstOwnerRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestProvisionedFirstOwnerClockTolerance(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	iss := provisiontest.New(t)
+	for _, early := range []bool{true, false} {
+		s := h.provisionedServer()
+		s.start()
+		now := time.Now().UTC().Truncate(time.Second)
+		st := iss.Statement(s.id, alice.account(), now.Add(-time.Minute))
+		if early {
+			st.IssuedAt = now.Add(provision.ClockSkew / 2)
+		} else {
+			st.NotAfter = now.Add(-time.Second)
+		}
+		provisiontest.Write(t, s.provisioning, iss.FileOf(t, st, now))
+		begin := func(edgeagent.FirstOwnerUse) error { return nil }
+		_, err := s.ssh.FirstOwner(s.provisioning, true)(t.Context(), alice.account(), nil, begin)
+		if err == nil || !strings.Contains(err.Error(), "first owner claim outside the statement interval") {
+			t.Fatalf("recording with early=%v: %v", early, err)
+		}
+		if _, err = s.ssh.FirstOwner(s.provisioning, false)(t.Context(), alice.account(), nil, begin); err != nil {
+			t.Fatalf("ordinary claim with early=%v: %v", early, err)
+		}
+	}
+}

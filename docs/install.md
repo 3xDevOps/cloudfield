@@ -1322,9 +1322,11 @@ the server first connects to the edge.
 sudo cfd-server config set operator-first-owner true
 ```
 
-Keep the original provisioning file unchanged. The server records the
-claim with the first member during the signed interval. Turning this
-on later cannot reconstruct an earlier claim.
+The server records the claim with the first member at or after `issued_at`
+and before `not_after`, without the usual 30-second clock tolerance.
+If the claim falls outside this interval, [check the clocks and retry](edge.md#a-server-a-program-made).
+After acceptance, keep the original provisioning file unchanged.
+Turning recording on later cannot reconstruct an earlier claim.
 
 Send `POST /v1/first-owner/acceptance` over `operator.sock` with one JSON
 object of at most 4096 bytes. Include exactly these seven strings.
