@@ -818,7 +818,10 @@ func (s *Server) runPause(ctx context.Context, member domain.MemberID, params js
 	return struct{}{}, nil
 }
 
-const agentStartTheirs = "the shell in its agent's terminal is theirs to end"
+const (
+	agentStartTheirs      = "the shell in its agent's terminal is theirs to end"
+	newConversationTheirs = "its conversation is theirs to end"
+)
 
 // admitAgentStart refuses method while another member controls a Standard
 // session whose agent is not running: the start ends the login shell its
@@ -841,7 +844,11 @@ func (s *Server) admitAgentStart(ctx context.Context, member domain.MemberID, ru
 func (s *Server) agentStartError(ctx context.Context, err error, run domain.RunID, method string) *protocol.Error {
 	var held *scheduler.ControlHeldError
 	if errors.As(err, &held) {
-		return s.controlRefusal(ctx, &controlHeldError{holder: held.Holder}, method, run, agentStartTheirs)
+		theirs := agentStartTheirs
+		if r, getErr := s.cfg.Store.GetRun(ctx, run); getErr == nil && r.Mode == domain.LaunchACP {
+			theirs = newConversationTheirs
+		}
+		return s.controlRefusal(ctx, &controlHeldError{holder: held.Holder}, method, run, theirs)
 	}
 	return rpcError(err)
 }

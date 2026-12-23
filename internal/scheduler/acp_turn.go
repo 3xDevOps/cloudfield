@@ -49,6 +49,7 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	d.s.mu.Lock()
 	refused := entry.authRefused
 	entry.authRefused = nil
+	refusedStop := entry.refusedStop()
 	// Before askReport holds the turn's end: the reminder's fallback shows
 	// the warning too. A new session's first state carries no warning,
 	// though no turn started: only a turn start clears it.
@@ -65,11 +66,12 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		d.s.turnWorked(ctx, entry.runID)
 		cancel()
 	}
-	// A child run's ended turn hands its last message to its parent.
+	// A child run's ended turn hands its last message to its parent, which
+	// has a notice instead of a child its provider keeps refusing.
 	forward, message := false, ""
 	switch acp.StopReason(st.Reason) {
 	case acp.StopReasonEndTurn, acp.StopReasonMaxTokens, acp.StopReasonMaxTurnRequests, acp.StopReasonRefusal, "error":
-		if sess := d.session(entry.runID); sess != nil && d.s.hasParent(entry.runID) {
+		if sess := d.session(entry.runID); !refusedStop && sess != nil && d.s.hasParent(entry.runID) {
 			forward, message = true, acphost.LastMessage(sess.Log())
 		}
 	}
@@ -95,9 +97,16 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	}
 	d.s.mu.Lock()
 	entry.betweenTurns = st.Working && st.Reason == "background" && !st.Autonomous
+	refusals := ""
+	if entry.refusedStop() {
+		refusals = entry.refusedReason()
+	}
 	d.s.mu.Unlock()
 	report := agentstatus.Report{State: agentstatus.Working}
 	switch {
+	// Background tasks run on, but no turn does and mail starts none.
+	case refusals != "" && st.Working && st.Reason == "background" && !st.Autonomous:
+		report = agentstatus.Report{State: agentstatus.Idle, Reason: refusals}
 	case st.Working && st.Reason == "background":
 		report.Reason, report.Tools = agentstatus.BackgroundReason(st.Tasks), st.Tasks > 0 && st.Agents == 0
 		if st.Autonomous {
@@ -109,10 +118,19 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		// Not a turn end: a waiting outcome report must not finish the run
 		// on a turn that failed.
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpTurnFailedReason + st.Failed.Error()}
+	case refusals != "":
+		report = agentstatus.Report{State: agentstatus.Idle, Reason: refusals}
 	default:
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpIdleReason(st.Reason)}
 	}
 	d.report(entry.runID, report)
+	if refusals != "" && report.Reason == refusals {
+		// A change that ended the refusals before this report found nothing
+		// to replace.
+		d.reportIf(entry.runID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}, func(e *supervised) bool {
+			return e == entry && !e.refusedStop() && e.agentReport.State == agentstatus.Idle && e.agentReport.Reason == refusals
+		})
+	}
 	// Between turns a mail prompt can start one; PromptIdle refuses while a
 	// follow-up is owed, and the follow-up's end wakes again.
 	if !st.Working || (st.Reason == "background" && !st.Autonomous) {

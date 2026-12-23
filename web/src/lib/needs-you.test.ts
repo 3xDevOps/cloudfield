@@ -223,6 +223,16 @@ describe('ignoring a notification', () => {
     expect(needsYou({ ...run, pending_inputs: [permission, { ...permission, id: 'second' }] }, ctx)?.id).toBe('permission')
     expect(needsYou({ ...run, reason: 'blocked: disk full' }, ctx)?.id).toBe('blocked')
     expect(needsYou({ ...run, reason: 'turn ended: refusal' }, ctx)?.id).toBe('needs-input')
+    expect(needsYou({ ...run, reason: 'The model provider refused 3 turns in a row' }, ctx)?.id).toBe('needs-input')
+  })
+
+  it('ignores only the current refusal and keeps it visible on the session', () => {
+    const reason = 'The model provider refused 3 turns in a row'
+    const run = record({ mode: 'acp', acp: true, state: 'needs-you', status: 'needs-attention', reason })
+    const ctx = ignored({ ...item, kind: 'needs-input', reason, status_seq: run.status_seq })
+    expect(needsYou(run, ctx)).toBeUndefined()
+    expect(presentRun(run, ctx, 'header').needsYou?.id).toBe('needs-input')
+    expect(needsYou({ ...run, status_seq: run.status_seq + 1 }, ctx)?.id).toBe('needs-input')
   })
 
   it('keeps an ignored question answerable on the session without repeating its needs-input report', () => {
@@ -393,7 +403,7 @@ describe('needs you conditions', () => {
   })
 
   it.each([
-    ['turn ended: refusal', 'Stopped: the agent refused · reply to continue'],
+    ['turn ended: refusal', 'Stopped: the model provider refused the turn · reply to continue'],
     ['turn ended: max_tokens', 'Stopped: the reply reached its token limit · reply to continue'],
     [
       'wait broken: pr:o/r#12:checks resolved, but the agent was not woken',
@@ -576,6 +586,15 @@ describe('needs you conditions', () => {
   it("words a session whose sandbox did not start with the runtime's error", () => {
     const parked = record({ status: 'needs-attention', state: 'needs-you', reason: 'sandbox did not start: fake runtime: no room to start' })
     expect(presentRun(parked, stateContext())).toMatchObject({ state: 'needs-you', reason: 'Sandbox did not start: fake runtime: no room to start' })
+  })
+
+  it('offers Open, not a reply, for a session whose model provider keeps refusing', () => {
+    const reason = 'The model provider refused 3 turns in a row'
+    const parked = record({ mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason })
+    const shown = presentRun(parked, stateContext())
+    expect(shown).toMatchObject({ state: 'needs-you', reason, needsYou: { id: 'needs-input' } })
+    expect(groupOf(shown)).toBe('needs-you')
+    expect(shown.needsYou?.action(parked)).toEqual({ kind: 'open', label: 'Open' })
   })
 })
 

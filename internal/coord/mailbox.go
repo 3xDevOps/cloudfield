@@ -460,7 +460,22 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 	if rpcErr != nil {
 		return protocol.CoordReplyResult{}, rpcErr
 	}
-	return protocol.CoordReplyResult{MessageID: msg.ID}, nil
+	refused, err := s.refusedReceipt(ctx, question.FromRun, string(domain.RunNeedsAttention))
+	if err != nil {
+		return protocol.CoordReplyResult{}, internalError(method, err)
+	}
+	if refused != "" {
+		asker, rpcErr := s.resolvePeer(ctx, method, question.FromRun)
+		if rpcErr != nil {
+			return protocol.CoordReplyResult{}, rpcErr
+		}
+		// The question lets the reply through; the asker's state is told only
+		// to a session that may message it. One that ended since reads no mail.
+		if asker.Status.Terminal() || s.reachable(ctx, method, self, asker) != nil {
+			refused = ""
+		}
+	}
+	return protocol.CoordReplyResult{MessageID: msg.ID, RecipientStatus: refused}, nil
 }
 
 // Inbox answers coord.inbox for run: acknowledge the previous batch, then
@@ -1330,6 +1345,25 @@ func (s *Service) heldChild(ctx context.Context, run domain.RunID) (bool, error)
 	return parent != "", err
 }
 
+// refusedReceipt is the recipient status, led by state, of a session mail
+// starts no turn in because the model provider keeps refusing it, "" for any
+// other.
+func (s *Service) refusedReceipt(ctx context.Context, to domain.RunID, state string) (string, error) {
+	if s.cfg.Waker == nil {
+		return "", nil
+	}
+	turns, _ := s.cfg.Waker.ProviderRefused(to)
+	if turns == 0 {
+		return "", nil
+	}
+	target, err := s.cfg.Store.GetRun(ctx, to)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s: the model provider refused its last %d turns, and this message starts no turn. It is read once its owner %s starts a new conversation or changes the model.",
+		state, turns, target.MemberID), nil
+}
+
 func (s *Service) receiptStatus(ctx context.Context, method string, to domain.RunID, recipient domain.RunStatus) (string, *protocol.Error) {
 	if recipient.Terminal() {
 		return string(recipient), nil
@@ -1338,10 +1372,18 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 	if err != nil {
 		return "", internalError(method, err)
 	}
+	state := string(domain.RunNeedsAttention)
 	if held {
-		return protocol.CoordSentStateHeld, nil
+		state = protocol.CoordSentStateHeld
 	}
-	if s.cfg.Waker == nil {
+	switch refused, err := s.refusedReceipt(ctx, to, state); {
+	case err != nil:
+		return "", internalError(method, err)
+	case refused != "":
+		return refused, nil
+	case held:
+		return state, nil
+	case s.cfg.Waker == nil:
 		return string(recipient), nil
 	}
 	// The mail is stored and starts nothing: the session is paused, its last

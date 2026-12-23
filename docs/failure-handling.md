@@ -526,6 +526,8 @@ Close anyway? [y/N]:
 or deny a request, or unblock a session. The badge counts requests, not
 sessions. A parked session (`needs-attention`) can simply be waiting on
 another agent, a process or CI. A retry in progress asks nothing of you.
+A session whose model provider refused 3 or more turns in a row needs you
+([A provider that keeps refusing](#a-provider-that-keeps-refusing)).
 
 A message that mentions you waits under **Mentions** and counts in the
 badge until you see it or choose **Mark as read**. It does not change
@@ -2408,6 +2410,14 @@ one never had a message. The session is awake
 with **Conversation not restored** and the agent's error, and waits for
 **Retry** or **Start a new conversation**
 ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+
+### A provider that keeps refusing
+
+After the model provider refused 3 turns of an Enhanced session in a row,
+unread mail no longer wakes it, and it needs you with the reason
+`The model provider refused 3 turns in a row`. Unread mail is not a
+[stall](#stalled) then. [A conversation the provider keeps refusing](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing)
+says what starts it again.
 
 ### A wake that keeps failing
 

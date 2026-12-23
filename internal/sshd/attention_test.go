@@ -71,6 +71,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	overDisk := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "disk limit: 32.1 GB of 32.0 GB", domain.ActivityNeedsYou)
 	notStarted := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "sandbox did not start: fake runtime: no room to start", domain.ActivityNeedsYou)
 	timer := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, domain.TimerLoopReason, domain.ActivityNeedsYou)
+	refused := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "The model provider refused 3 turns in a row", domain.ActivityNeedsYou)
 	inBand := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn interrupted; Codex dismissed questions that could not be recorded for you to see: no space left on device", domain.ActivityNeedsYou)
 	stranded := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: pr:o/r#12:checks resolved, but the agent was not woken", domain.ActivityNeedsYou)
 	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
@@ -139,6 +140,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	got := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
 	want := map[domain.RunID][2]string{
 		permission.ID:       {protocol.AttentionKindPermission, "Permission requested"},
+		refused.ID:          {protocol.AttentionKindNeedsInput, "The model provider refused 3 turns in a row"},
 		asks.ID:             {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
 		warned.ID:           {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — Codex dismissed questions that could not be recorded for you to see: no space left on device · reply to continue"},
 		overDisk.ID:         {protocol.AttentionKindNeedsInput, "disk limit: 32.1 GB of 32.0 GB"},
@@ -240,6 +242,7 @@ func TestPlainReasonMatchesTheDashboard(t *testing.T) {
 		"killed":                         "Stopped",
 		"agent exited 2: boom":           "Agent exited with code 2: boom",
 		"turn ended: max_tokens":         "Stopped: the reply reached its token limit",
+		"turn ended: refusal":            "Stopped: the model provider refused the turn",
 		"turn ended: end_turn":           "The agent finished its turn",
 		"turn ended: other":              "The agent's turn ended (other)",
 		"working in background: 2 tasks": "Working in background: 2 tasks",

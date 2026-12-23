@@ -91,6 +91,6 @@ func (s *Scheduler) applyHeldStop(entry *supervised, started, heldAt time.Time) 
 func (e *supervised) reportOwed(submitted time.Time) bool {
 	return e.coordDir != "" && e.launchMode.Interactive() && !e.turnStartedAt.IsZero() && !e.reportAsked.Equal(e.turnStartedAt) && !e.stopHeld &&
 		!e.successKept(e.submittedLine(submitted)) &&
-		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention) && e.reported == "" && !e.atPrompt() &&
+		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention) && e.reported == "" && !e.atPrompt() && !e.refusedStop() &&
 		!e.killRequested && !e.finalizing && !e.destroyPending && !e.exitObserved
 }

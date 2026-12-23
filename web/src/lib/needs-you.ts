@@ -232,6 +232,14 @@ const turnCutShort = (run: RunRecord) => run.reason?.startsWith('turn ended: ') 
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+// Mirrors the reason internal/scheduler writes once the model provider refused several turns in a row.
+const refusedInARow = /^The model provider refused (\d+) turns in a row$/
+
+/** How many turns in a row the model provider refused, once that stopped the session: a reply is not the way out. */
+export function refusedTurns(run: Pick<Run, 'state' | 'reason'>): number | undefined {
+  const match = run.state === 'needs-you' ? refusedInARow.exec(run.reason ?? '') : null
+  return match ? Number(match[1]) : undefined
+}
 const behindTurn = (run: RunRecord) => run.reason !== undefined && stallInReason(run.reason) === 'message-behind-turn'
 // Mirrors domain.InterruptOrWait, domain.LegacyInterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
 const stallSuffixes: [string, string][] = [['. Interrupt the turn, or wait for it.', 'message-behind-turn'], [': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
@@ -267,7 +275,7 @@ function inputReason(run: RunRecord): string | undefined {
   // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
   if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
   if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-  if (asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || run.reason === timerLoopReason) return plainReason(run.reason!)
+  if (asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || run.reason === timerLoopReason || refusedTurns(run) !== undefined) return plainReason(run.reason!)
 }
 
 // A notification can also appear as its session's less specific wire state. Never mute

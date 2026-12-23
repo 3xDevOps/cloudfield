@@ -378,9 +378,10 @@ func (s *Scheduler) readTyped(ctx context.Context, entry *supervised) (runs, agr
 	return runs, runs != shell, nil
 }
 
-// ControlHeldError refuses a start of a Standard session's agent while
-// Holder, a member other than the caller, controls the session: the start
-// ends the login shell its terminal runs, which may be theirs.
+// ControlHeldError refuses a start of a session's agent while Holder, a
+// member other than the caller, controls the session: the start ends the
+// login shell a Standard session's terminal runs, or the conversation an
+// Enhanced session has open, which may be theirs.
 type ControlHeldError struct{ Holder domain.MemberID }
 
 func (e *ControlHeldError) Error() string {
@@ -412,6 +413,20 @@ func (s *Scheduler) standardSideConversation(run domain.RunID, session string) (
 	return time.Time{}, current
 }
 
+// uncontrolled refuses while a member other than actor controls run.
+// Control taken after this is not seen, as after a mode switch's.
+func (s *Scheduler) uncontrolled(run domain.RunID, actor domain.MemberID) error {
+	if s.cfg.Control == nil {
+		return nil
+	}
+	return s.cfg.Control.AdmitSnapshot(string(run), func(holder control.Snapshot, held bool) error {
+		if held && holder.MemberID != actor {
+			return &ControlHeldError{Holder: holder.MemberID}
+		}
+		return nil
+	})
+}
+
 // startAgent starts entry's Standard agent in place of the login shell its
 // terminal runs: on the conversation the session records, or, anew, on a
 // new one, which the record follows once that agent reports its own. It is
@@ -432,16 +447,8 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 	case runs:
 		return fmt.Errorf("%w: the agent is running", ErrInvalidTransition)
 	}
-	if s.cfg.Control != nil {
-		// Control taken after this is not seen, as after a mode switch's.
-		if err = s.cfg.Control.AdmitSnapshot(string(entry.runID), func(holder control.Snapshot, held bool) error {
-			if held && holder.MemberID != actor {
-				return &ControlHeldError{Holder: holder.MemberID}
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
+	if err = s.uncontrolled(entry.runID, actor); err != nil {
+		return err
 	}
 	run, profile, session, err := s.recordedConversation(ctx, entry)
 	if err != nil {

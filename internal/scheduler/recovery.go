@@ -585,6 +585,7 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 	delete(s.evidenceUnavailable, entry.runID)
 	s.closeDone(entry)
 	delete(s.runs, entry.runID)
+	s.refused.Delete(entry.runID)
 	s.mu.Unlock()
 	s.removeSidecar(entry.runID)
 	return nil
@@ -1128,6 +1129,7 @@ func (s *Scheduler) admitRecoveryAttachment(ctx context.Context, r *domain.Run, 
 		s.mu.Lock()
 		if resumeErr != nil {
 			delete(s.runs, r.ID)
+			s.refused.Delete(r.ID)
 			s.syncRunUserReservationsLocked()
 			s.mu.Unlock()
 			entry.lifecycleMu.Unlock()
@@ -1505,7 +1507,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 	if sc.HelperHost != "" {
 		helper = &helperSandbox{host: sc.HelperHost, links: sc.HelperLinks}
 	}
-	return &supervised{
+	entry := &supervised{
 		runID:  r.ID,
 		helper: helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
@@ -1594,6 +1596,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		resumable:          sc.Resumable,
 		conversationChosen: sc.ConversationChosen,
 		ownConversation:    sc.OwnConversation,
+		refusedTurns:       sc.RefusedTurns,
+		refusedSince:       sc.RefusedSince,
 		agentCost:          sc.AgentCost,
 		agentCostUnknown:   sc.AgentCostUnknown,
 		agentExec:          sc.AgentExec,
@@ -1627,4 +1631,6 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		revivedAt:     sc.RevivedAt,
 		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
+	s.noteRefusals(entry)
+	return entry
 }

@@ -328,5 +328,6 @@ func (s *Scheduler) switchNoSandbox(ctx context.Context, entry *supervised, owne
 		return err
 	}
 	s.publishAccount(ctx, id, from)
+	s.refusalsOver(entry)
 	return nil
 }

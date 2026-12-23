@@ -607,6 +607,15 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("stalled rows = %v, want each rule's own label and the name of one this build does not know", rows)
 	}
 
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-once", Reason: "Stopped: the model provider refused the turn · reply to continue"},
+		{Kind: protocol.AttentionKindNeedsInput, RunID: "run-repeated", Reason: "The model provider refused 3 turns in a row"},
+	}})
+	_, out = run(t, cs, "aether_needs_attention", nil)
+	if rows := out["items"].([]any); len(rows) != 2 || rows[0].(map[string]any)["answer_with"] != "aether_message_session" ||
+		rows[1].(map[string]any)["answer_with"] != "the session in the Cloudfield dashboard" {
+		t.Fatalf("provider refusals = %v, want a reply for one turn and the dashboard for repeated refusals", rows)
+	}
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{})
 
 	f.answers[protocol.MethodInsightsGet] = func(raw json.RawMessage) (any, error) {

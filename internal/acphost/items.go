@@ -129,6 +129,11 @@ type Message struct {
 	Text        string    `json:"text"`
 	Attachments []Content `json:"attachments,omitempty"`
 	Complete    bool      `json:"complete,omitempty"`
+	// PromptTag is what WithTag marked a user message's prompt with.
+	PromptTag string `json:"prompt_tag,omitempty"`
+	// PromptTurn is the turn a steered message joined, set when a later
+	// turn had started before the agent answered the steer.
+	PromptTurn int64 `json:"prompt_turn,omitempty"`
 }
 
 // Content is a reference to a non-text content block, or the text of a

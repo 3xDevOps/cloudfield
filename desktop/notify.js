@@ -669,7 +669,7 @@ function statusBody(run) {
   if (run.state === 'needs-you') {
     if (reason.startsWith('blocked: ')) return 'Blocked: ' + reason.slice('blocked: '.length)
     if (reason.startsWith('needs input: ')) return reason.slice('needs input: '.length)
-    if (reason.startsWith('Usage limit reached on ')) return reason
+    if (reason.startsWith('Usage limit reached on ') || reason.startsWith('The model provider refused ')) return reason
     if (reason.startsWith('turn ended: ')) return `Turn ended (${reason.slice('turn ended: '.length)}), send a message to continue`
     if (reason.startsWith('Stalled: ') && reason.endsWith('. Interrupt the turn, or wait for it.')) return reason
     if (reason.startsWith('wait broken: ')) {

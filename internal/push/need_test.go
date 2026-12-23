@@ -68,6 +68,7 @@ func TestNeedOf(t *testing.T) {
 		{name: "failure seen", run: parked(domain.ActivityFailed, "agent failed")},
 		{name: "usage limit", run: parked(needsYou, "Usage limit reached on Ada's account; no fallback has usage left"), want: "Usage limit reached on Ada's account; no fallback has usage left"},
 		{name: "only re-set a timer", run: parked(needsYou, domain.TimerLoopReason, enhanced), want: "This session has only re-set a timer 3 times"},
+		{name: "provider keeps refusing", run: parked(needsYou, "The model provider refused 3 turns in a row", enhanced), want: "The model provider refused 3 turns in a row"},
 		{name: "carried session cannot start", run: parked(needsYou, domain.SandboxNotStartedReasonPrefix+carriedOnly), want: "Sandbox did not start: " + carriedOnly},
 		{name: "carried subsession refused at wake", run: parked(needsYou, domain.SandboxNotStartedReasonPrefix+carriedChild), want: "Sandbox did not start: " + carriedChild},
 		{name: "carried subsession refused at launch", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened), want: carriedChild},

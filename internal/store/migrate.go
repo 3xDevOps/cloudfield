@@ -5111,6 +5111,12 @@ ALTER TABLE coord_state_reports ADD COLUMN timer TEXT NOT NULL DEFAULT '' CHECK 
 ALTER TABLE coord_state_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK (drop_waits IN (0, 1));
 ALTER TABLE coord_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK (drop_waits IN (0, 1));
 `,
+	// v220: how many turns in a row the model provider refused, when they
+	// stopped the session's wakes, in nanoseconds, and the conversation they
+	// were refused in, which a resume of the ended session takes up.
+	`ALTER TABLE runs ADD COLUMN refused_turns INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN refused_since INTEGER;
+ALTER TABLE runs ADD COLUMN refused_conversation TEXT NOT NULL DEFAULT '';`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
