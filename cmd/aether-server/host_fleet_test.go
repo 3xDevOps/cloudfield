@@ -105,7 +105,7 @@ func TestHostDrain(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if err := hostDrain(&out, dir, now); err != nil || !strings.Contains(out.String(), "2 session VMs are still on it") {
+	if err := hostDrain(&out, dir, now); err != nil || !strings.Contains(out.String(), "2 session VMs still on it") {
 		t.Fatalf("drain = %v\n%s", err, out.String())
 	}
 	if err := admits(dir); err == nil || !strings.Contains(err.Error(), "takes no new session VM") {
@@ -196,11 +196,11 @@ func TestADrainCountsAVMThatIsStillBeingMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err = hostDrain(&out, dir, time.Now()); err != nil || !strings.Contains(out.String(), "1 session VMs are still on it") {
+	if err = hostDrain(&out, dir, time.Now()); err != nil || !strings.Contains(out.String(), "1 session VM still on it") {
 		t.Fatalf("drain while a VM is being made = %v\n%s", err, out.String())
 	}
 	out.Reset()
-	if err = hostStatus(&out, dir, time.Now()); !strings.Contains(out.String(), "1 session VMs left") {
+	if err = hostStatus(&out, dir, time.Now()); !strings.Contains(out.String(), "1 session VM left") {
 		t.Fatalf("status while a VM is being made = %v\n%s", err, out.String())
 	}
 	// Its directory appears before the start ends: it is one VM, not two.
