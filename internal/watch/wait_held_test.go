@@ -180,6 +180,11 @@ func TestWhatStartsTheTimerCountOver(t *testing.T) {
 		}, 3},
 		"a live subsession":  {func(h *waitHarness, owner *domain.Run) { h.timer(owner, false, "time:20m") }, 3},
 		"an answered report": {func(h *waitHarness, owner *domain.Run) { accept(h, owner, protocol.CoordOutcomeAnswered) }, 3},
+		"a handover": {func(h *waitHarness, owner *domain.Run) {
+			h.handOver(owner)
+			owner.MemberID = h.bob.ID
+			h.timer(owner, true, "time:20m")
+		}, 3},
 		"a success never accepted": {func(h *waitHarness, owner *domain.Run) {
 			reserve(h, owner)
 			h.timer(owner, true, "time:20m")
@@ -579,5 +584,29 @@ func TestAHandoverRightAfterAWakeAddsNothing(t *testing.T) {
 	}
 	if w := h.only(owner.ID); w.State != protocol.WaitResolved || w.DeliveredAt == "" {
 		t.Fatalf("wait = %+v, want it resolved and delivered", w)
+	}
+}
+
+// The check-back the server sets counts against the same hourly limit as the
+// conditions a session names.
+func TestCheckBacksCountAgainstTheHourlyLimit(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner := h.run(h.ada, "Lead")
+	checkBack := func(key string) error {
+		_, err := h.svc.RegisterWait(h.ctx, owner, &store.CoordStateReport{RunID: owner.ID, IdempotencyKey: key,
+			Outcome: protocol.CoordOutcomeWaiting, Summary: "s", CheckBack: true}, []protocol.WaitSpec{protocol.CheckBackSpec()})
+		return err
+	}
+	for n := range store.MaxWaitReportsPerHour {
+		if err := checkBack(fmt.Sprintf("c%d", n)); err != nil {
+			t.Fatalf("check-back %d: %v", n+1, err)
+		}
+	}
+	if err := checkBack("over"); err == nil || !strings.Contains(err.Error(), "in the last hour") {
+		t.Fatalf("a check-back past the limit = %v, want it refused", err)
+	}
+	if err := h.register(owner, "named", "time:20m"); err == nil {
+		t.Fatal("a named condition past the limit was set")
 	}
 }

@@ -455,7 +455,8 @@ read of an open pull request also asks GitHub's GraphQL API for its last
 merge queue event, so that login needs the access a
 [`pr` watch](#pull-requests-and-ci) needs; a refused read
 retries, and after an hour the wait is broken and the session needs you. A
-session records at most 30 waiting reports with `--until` an hour; the next
+session records at most 30 waiting reports an hour that set conditions, the
+server's own check-back included; the next
 is refused with that error.
 
 | Condition | Resolves | Outcome |
