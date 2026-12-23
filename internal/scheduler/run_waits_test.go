@@ -81,3 +81,35 @@ func TestATerminalsExitIsAnnouncedToItsWaits(t *testing.T) {
 		t.Fatalf("WaitTerminal after the exit = %+v, %v; want exit status 3", term, err)
 	}
 }
+
+// A terminal whose exec could not be recovered after a restart reads as
+// unavailable until it is, and its exit is then read and announced.
+func TestATerminalsExitIsReadOnceItsExecIsRecovered(t *testing.T) {
+	e := newKeptTerminalEnv(t)
+	rt := e.sched.cfg.Runtime.(*terminalTestRuntime)
+	run, _ := e.launchFake(t, "late-exec")
+	started := startTestTerminal(t, e, run.ID, "job")
+	process := terminalTestProcess(t, e, run.ID, started).process
+	recovered := restartScheduler(t, e)
+	waits := &recordedWaits{}
+	recovered.UseRunWaits(waits)
+	rt.mu.Lock()
+	rt.failRecover = 2
+	rt.mu.Unlock()
+	term, err := recovered.WaitTerminal(t.Context(), run.ID, "job")
+	if err != nil || term.Process.State != "unavailable" || term.Process.Reason == "" {
+		t.Fatalf("WaitTerminal without the exec = %+v, %v; want it unavailable with why", term, err)
+	}
+	if term, err = recovered.WaitTerminal(t.Context(), run.ID, "job"); err != nil || term.Process.State != "running" {
+		t.Fatalf("WaitTerminal once the exec is back = %+v, %v; want it running", term, err)
+	}
+	process.exitNow(5)
+	waitFor(t, "the exit announced", func() bool {
+		waits.mu.Lock()
+		defer waits.mu.Unlock()
+		return len(waits.exited) == 1
+	})
+	if term, err = recovered.WaitTerminal(t.Context(), run.ID, "job"); err != nil || term.Process.ExitCode == nil || *term.Process.ExitCode != 5 {
+		t.Fatalf("WaitTerminal after the exit = %+v, %v; want exit status 5", term, err)
+	}
+}

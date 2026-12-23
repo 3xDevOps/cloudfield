@@ -296,8 +296,16 @@ func (s *Scheduler) refreshRunTerminalLocked(ctx context.Context, run domain.Run
 		default:
 		}
 	}
+	// Without its exec a terminal's exit is never read. A deferred set waits
+	// for the next load to take its terminals up.
+	if terminal.Exec == nil && terminal.State.Running && !set.deferred && !terminal.Gone && !terminal.ContainerEnded {
+		s.recoverTerminalExecLocked(ctx, terminal)
+		if terminal.Gone {
+			return s.persistRunTerminalsLocked(run, set)
+		}
+	}
 	// Each refresh tries again until a running keeper takes the bridge.
-	if terminal.Keeper != nil && terminal.Client == nil && terminal.State.Running && !terminal.Gone && !terminal.ContainerEnded {
+	if terminal.Keeper != nil && terminal.Exec != nil && terminal.Client == nil && terminal.State.Running && !terminal.Gone && !terminal.ContainerEnded {
 		if err := s.attachTerminalLocked(ctx, run, set, terminal); err != nil {
 			slog.Warn("scheduler: reattach to a terminal's keeper", "run", run, "terminal", terminal.ID, "error", err)
 			terminal.Generation, attached = 0, false
@@ -309,7 +317,7 @@ func (s *Scheduler) refreshRunTerminalLocked(ctx context.Context, run domain.Run
 	}
 	if terminal.Exec != nil && !terminal.ContainerEnded && !terminal.Gone {
 		state, err := terminal.Exec.Status(ctx)
-		if errors.Is(err, runtime.ErrNotFound) {
+		if errors.Is(err, runtime.ErrNotFound) && ctx.Err() == nil {
 			terminalGone(terminal, err)
 			return s.persistRunTerminalsLocked(run, set)
 		}
@@ -604,7 +612,8 @@ func (s *Scheduler) stopRunTerminalsLocked(ctx context.Context, run domain.RunID
 }
 
 // recoverTerminalExecLocked retries recovering the exec of a terminal the
-// scheduler could not recover when it loaded the run's terminals.
+// scheduler could not recover when it loaded the run's terminals. An exec
+// not found once ctx has ended proves nothing (recoverRunTerminalLocked).
 func (s *Scheduler) recoverTerminalExecLocked(ctx context.Context, terminal *runTerminal) {
 	managed, ok := s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
@@ -612,7 +621,7 @@ func (s *Scheduler) recoverTerminalExecLocked(ctx context.Context, terminal *run
 	}
 	execution, err := managed.RecoverExec(ctx, terminal.Identity)
 	switch {
-	case errors.Is(err, runtime.ErrNotFound):
+	case errors.Is(err, runtime.ErrNotFound) && ctx.Err() == nil:
 		terminalGone(terminal, err)
 	case err != nil:
 		terminal.Unavailable = err.Error()
