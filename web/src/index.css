@@ -893,6 +893,8 @@ div.xterm .xterm-viewport {
   .sticky-note {
     background: color-mix(in srgb, var(--accent-mark) 24%, var(--canvas));
     border-color: color-mix(in srgb, var(--accent-mark) 38%, transparent);
+    /* A member's colour falls under 4.5:1 on the note's own fill. */
+    --mention-ground: var(--canvas);
   }
 
   .sticky-note__header {

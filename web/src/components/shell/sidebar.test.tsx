@@ -14,7 +14,7 @@ import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { applyEvent, hydrate } from '@/store/sync'
 import type { Event, ServerUpdateStatus } from '@/lib/types'
-import { alice, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
+import { alice, attentionMention, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
 import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
@@ -1404,5 +1404,54 @@ describe('merge proposals', () => {
 
     fireEvent.click(runList().getByRole('button', { name: /A merge proposal waiting for you/ }))
     expect(await screen.findByRole('dialog', { name: 'Profile' })).toBeDefined()
+  })
+})
+
+describe('mentions', () => {
+  const setup = (over: Partial<ReturnType<typeof useStore.getState>>) => {
+    useStore.setState({ profileOpen: false, ...over })
+    act(() => useAttention.setState({ items: [], mentions: [attentionMention({ message_id: 'm1', workspace_id: otherWorkspace.id }), attentionMention({ message_id: 'm2' })] }))
+    const seen = vi.spyOn(api, 'runRoomMentionSeen').mockResolvedValue({})
+    const list = vi.spyOn(api, 'attentionList').mockReturnValue(new Promise(() => {}))
+    onTestFinished(() => {
+      seen.mockRestore()
+      list.mockRestore()
+      useAttention.setState({ items: null, mentions: [], seen: new Set(), mentionErrors: {} })
+    })
+    return seen
+  }
+  const group = () => runList().getByRole('button', { name: /^Needs you/ })
+  const rows = () => within(runList().getByRole('list', { name: 'Mentions' }))
+
+  it('keep Needs you on screen alone, whatever the workspace and owner filters, and count in it and in the top bar alike', () => {
+    setup({ runs: {}, activeWorkspace: workspace.id, ownerFilter: bob.id })
+    render(<AppShell />)
+    expect(group().textContent).toBe('Needs you2')
+    expect(runList().getByRole('heading', { name: 'Mentions' })).toBeDefined()
+    expect(rows().getAllByRole('button', { name: /^Bob mentioned you in rewrite the checkout flow/ })).toHaveLength(2)
+    expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Needs you, 2 waiting' })).toBeDefined()
+  })
+
+  it('join the arrow keys of the list and open the session at the message', () => {
+    setup({ runs: {} })
+    render(<AppShell />)
+    const [first, second] = rows().getAllByRole('button', { name: /^Bob mentioned you/ })
+    first!.focus()
+    fireEvent.keyDown(first!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(second)
+    fireEvent.click(second!)
+    expect(useStore.getState().route.params).toMatchObject({ runId: 'run_1', message: 'm2', kind: 'comment' })
+  })
+
+  it('leave with Mark as read, and a refused one comes back and says why', async () => {
+    const seen = setup({ runs: {} })
+    render(<><AppShell /><Toaster /></>)
+    fireEvent.click(rows().getAllByRole('button', { name: 'Mark as read' })[0]!)
+    expect(group().textContent).toBe('Needs you1')
+    seen.mockRejectedValueOnce(new Error('server unreachable'))
+    fireEvent.click(rows().getByRole('button', { name: 'Mark as read' }))
+    expect(runList().queryByRole('button', { name: /^Needs you/ })).toBeNull()
+    expect(await screen.findByText('server unreachable')).toBeDefined()
+    expect(group().textContent).toBe('Needs you1')
   })
 })

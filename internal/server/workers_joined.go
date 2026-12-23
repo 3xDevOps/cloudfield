@@ -59,7 +59,7 @@ func joinedMissing(cfg Config) []string {
 // the same: it is not held back by what only machines need.
 func joinedFailed(err error) string {
 	slog.Error("server: sessions on joined machines are off", "error", err)
-	return "This server cannot run sessions on joined machines; its log says why."
+	return "The main server cannot run sessions on joined machines; its log says why."
 }
 
 // openJoined opens the server's own fleet service for the machines joined

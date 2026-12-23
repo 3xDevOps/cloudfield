@@ -331,8 +331,8 @@ kill $fwd`
 
 // TestKVMHelperEnds starts a subsession as a helper in its session's real
 // VM. The helper reaches the host over its own session directory's socket
-// and not its session's, has the network its session has, answers a
-// second prompt, and writes a file in its tree. Its end commits that file, parks
+// and not its session's, has the network its session has, ranks its
+// agent behind the agent's commands, and writes a file in its tree. Its end commits that file, parks
 // the commit on its branch in the session's checkout, and removes the
 // helper; the session then answers a prompt. The checkout record of the
 // subsession, which never had a disk, is logged before and after the end.
@@ -348,9 +348,7 @@ func TestKVMHelperEnds(t *testing.T) {
 	if inSession := kvmEgress(t, e, vms, parent.ID, child.ID, cid, "session"); inHelper != inSession {
 		t.Errorf("a name lookup in the helper: %s; in the session: %s; want the same", inHelper, inSession)
 	}
-	if said, ended := kvmTurn(t, e, child.ID, 2, "a second prompt"); !ended {
-		t.Fatalf("the subsession's second turn did not end: %s", said)
-	}
+	kvmRanks(t, e, child.ID, 2)
 	kvmSh(t, vms, hid, e.cfg.WorktreeMount, "echo made > made-by-the-helper && git status --short")
 	if seen := kvmSh(t, vms, cid, e.cfg.WorktreeMount, "ls"); strings.Contains(seen, "made-by-the-helper") {
 		t.Errorf("the session's checkout shows the helper's file before its end: %s", seen)

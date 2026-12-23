@@ -1,6 +1,6 @@
 import type { NoticeTone, Tone } from '@/components/ui/status-dot'
 import type { SessionItem, SessionRequest, SessionScreen, SessionToolCall } from '@/lib/session-types'
-import type { RoomCause } from '@/lib/types'
+import type { RoomCause, RoomMention } from '@/lib/types'
 import { toolTenses } from '@/store/activity'
 import { segmentTurn, type Part, type Step, type WorkItem, type WorkStatus } from '@/store/session-steps'
 
@@ -45,7 +45,7 @@ export type SessionRow = (
       /** The session item of a message that started a turn, which an unwind can go back to. */
       seq?: number
     }
-  | { kind: 'note'; id: string; at: string; authorID: string; authorName?: string; via?: string; body: string; question?: boolean; pending?: boolean }
+  | { kind: 'note'; id: string; at: string; authorID: string; authorName?: string; via?: string; body: string; mentions?: RoomMention[]; question?: boolean; pending?: boolean }
   | { kind: 'assistant'; id: string; at: string; text: string; pictures?: ReplyImage[]; streaming: boolean; outcome?: Extract<SessionRow, { kind: 'finished' }> }
   | {
       kind: 'steps'
@@ -76,9 +76,10 @@ export type SessionRow = (
       answer: 'input' | 'reply'
       title: string
       body?: string
+      mentions?: RoomMention[]
       authorID?: string
       via?: string
-      reply?: { authorID: string; via?: string; body: string }
+      reply?: { id: string; authorID: string; via?: string; body: string; mentions?: RoomMention[] }
     }
   | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: NoticeTone; report?: true; full?: true; plain?: true }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }

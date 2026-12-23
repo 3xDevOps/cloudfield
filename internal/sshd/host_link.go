@@ -227,7 +227,7 @@ func (s *Server) hostChannel(ctx context.Context, id domain.HostID, c *hostConn,
 
 // ErrHostNotLinked is a host with no control connection that said Hello,
 // or, for its calls, no down channel on it.
-var ErrHostNotLinked = errors.New("the host is not linked to this server")
+var ErrHostNotLinked = errors.New("the machine is not connected to the main server")
 
 // HostCalls returns the client of the calls host serves on its down
 // channel.

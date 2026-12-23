@@ -1462,7 +1462,9 @@ type fakePTYSession struct {
 	last  time.Time
 	typed time.Time
 	draft time.Time
-	ended bool
+	// submitted is when a person last pressed Enter in the terminal.
+	submitted time.Time
+	ended     bool
 	// printing makes every LastOutput report output just now, as a working
 	// agent's spinner does.
 	printing bool
@@ -1632,6 +1634,26 @@ func (p *fakePTY) Drafting(key ptyhost.SessionKey) time.Time {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	return sess.draft
+}
+
+func (p *fakePTY) Submitted(key ptyhost.SessionKey) time.Time {
+	p.mu.Lock()
+	sess, ok := p.sessions[key]
+	p.mu.Unlock()
+	if !ok {
+		return time.Time{}
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.submitted
+}
+
+// submit has a person type a prompt into run's terminal.
+func (p *fakePTY) submit(run domain.RunID) {
+	sess := p.session(run)
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	sess.submitted = time.Now()
 }
 
 func (p *fakePTY) LastInput(key ptyhost.SessionKey) (time.Time, bool) {

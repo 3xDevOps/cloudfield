@@ -98,6 +98,10 @@ func (f *handlerRoomService) TakeBack(_ context.Context, _ domain.WorkspaceID, _
 	return f.takeBackResult, f.takeBackErr
 }
 
+func (f *handlerRoomService) SeeMentions(context.Context, domain.MemberID, []string) error {
+	return nil
+}
+
 type persistentRoomService struct {
 	db   store.Store
 	last collab.MessageInput
@@ -151,6 +155,11 @@ func (f *persistentRoomService) TakeBack(ctx context.Context, _ domain.Workspace
 		return nil, err
 	}
 	return f.db.GetRoomMessage(ctx, id)
+}
+
+func (f *persistentRoomService) SeeMentions(ctx context.Context, member domain.MemberID, ids []string) error {
+	_, err := f.db.SeeMentions(ctx, member, ids, time.Now())
+	return err
 }
 
 type handlerEvidenceService struct {

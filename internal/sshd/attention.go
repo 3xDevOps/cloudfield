@@ -209,6 +209,13 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if asked {
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
 	}
+	if person {
+		mentions, mentionErr := s.unseenMentions(ctx, actor, domain.WorkspaceID(p.WorkspaceID))
+		if mentionErr != nil {
+			return nil, rpcError(mentionErr)
+		}
+		result.Mentions = mentions
+	}
 	return result, nil
 }
 

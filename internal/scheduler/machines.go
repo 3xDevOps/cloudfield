@@ -280,16 +280,21 @@ const (
 	roomWait  = 10 * time.Minute
 )
 
+// unpick gives back the place of a launch whose machine makes nothing for
+// it. What the machine may still make is counted there by its create, and is
+// not given back.
+func (s *Scheduler) unpick(run *domain.Run) {
+	if s.cfg.Machines != nil && run.ChosenMachine != "" {
+		s.cfg.Machines.Unpick(string(run.ID))
+	}
+}
+
 // backFromMachine has a launch whose machine could not take it start on
 // this server instead, once it has the room, and returns what gives that
 // room back. It answers false for any other launch, which failed for cause:
 // one that named its machine, one that was stopped, and one of which the
 // machine made something or may have.
 func (s *Scheduler) backFromMachine(ctx context.Context, entry *supervised, run *domain.Run, cause error) (release func(), back bool) {
-	if s.cfg.Machines != nil && run.ChosenMachine != "" {
-		// What its machine may still make is counted there by its create.
-		s.cfg.Machines.Unpick(string(run.ID))
-	}
 	returns, ok := s.cfg.WorkerSessions.(MachineReturns)
 	s.mu.Lock()
 	stays := entry.destroyPending || entry.containerID != "" || entry.killStandsLocked()
@@ -302,6 +307,7 @@ func (s *Scheduler) backFromMachine(ctx context.Context, entry *supervised, run 
 		return nil, false
 	}
 	slog.Info("scheduler: a launch goes on on this server; its machine did not take it", "run", run.ID, "machine", run.ChosenMachine, "reason", cause)
+	s.unpick(run)
 	run.ChosenMachine, run.Machine, run.VMGeneration = "", "", 0
 	for until := time.Now().Add(roomWait); ; {
 		room, err := s.reserveLaunch(ctx, run.ID, true, nil)

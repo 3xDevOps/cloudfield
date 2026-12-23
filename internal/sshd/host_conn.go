@@ -104,7 +104,7 @@ func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, e
 			go ssh.DiscardRequests(reqs)
 		case !errors.As(err, &refused):
 			// The connection ended before the machine said yes or no.
-			err = fmt.Errorf("%w: the machine does not answer, its connection was cut: %w", ErrHostNotLinked, err)
+			err = fmt.Errorf("%w: it does not answer, its connection was cut: %w", ErrHostNotLinked, err)
 		}
 		done <- opened{ch, err}
 	}()

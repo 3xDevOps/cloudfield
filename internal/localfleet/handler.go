@@ -81,7 +81,7 @@ func answer[Req, Reply any](limit int64, serve func(context.Context, call, Req) 
 			var refused *refusal
 			if !errors.As(err, &refused) {
 				slog.Warn("localfleet: a joined machine's call was not answered", "machine", caller.Machine, "path", r.URL.Path, "error", err)
-				refused = &refusal{http.StatusServiceUnavailable, "retry", errors.New("the server cannot answer now")}
+				refused = &refusal{http.StatusServiceUnavailable, "retry", errors.New("the main server cannot answer now")}
 			}
 			status, reply = refused.status, fleetv1.ErrorBody{Error: refused.code, Reason: refused.Error()}
 		}
@@ -102,13 +102,13 @@ func (i *Issuer) member(ctx context.Context, id string) (Machine, error) {
 			return m, nil
 		}
 	}
-	return Machine{}, denied(errors.New("this machine is not joined to this server"))
+	return Machine{}, denied(errors.New("this machine is not joined to the main server"))
 }
 
 func (i *Issuer) inTime(at time.Time) error {
 	now := i.cfg.Now()
 	if off := at.Sub(now); off > signed.ClockTolerance || off < -signed.ClockTolerance {
-		return malformed(fmt.Errorf("this machine's clock reads %s and the server's %s: they may be %s apart; turn on time synchronization on both",
+		return malformed(fmt.Errorf("this machine's clock reads %s and the main server's %s: they may be %s apart; turn on time synchronization on both",
 			at.UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339), signed.ClockTolerance))
 	}
 	return nil
@@ -179,11 +179,11 @@ func (i *Issuer) join(ctx context.Context, c call, req fleetv1.JoinRequest) (fle
 // another address.
 const addressEvery = time.Minute
 
-var errGone = errors.New("this machine was removed from this server")
+var errGone = errors.New("this machine was removed from the main server")
 
 func address(host string) error {
 	if name, port, err := net.SplitHostPort(host); err != nil || name == "" || port == "" || len(host) > 255 {
-		return malformed(fmt.Errorf("the address %q this machine reached the server by is no host:port", host))
+		return malformed(fmt.Errorf("the address %q this machine reached the main server by is no name:port", host))
 	}
 	return nil
 }
@@ -285,8 +285,12 @@ func (i *Issuer) report(ctx context.Context, c call, req fleetv1.ReportRequest) 
 		return none, err
 	}
 	i.mu.Lock()
+	was := i.live[m.ID].report
 	i.live[m.ID] = live{report: r, at: i.cfg.Now()}
 	i.mu.Unlock()
+	if was.State != r.State || was.Reason != r.Reason {
+		slog.Info("localfleet: a joined machine reports another state", "machine", m.ID, "name", m.Name, "state", r.State, "reason", r.Reason)
+	}
 
 	e, settings := st.Machines[m.ID], i.settings()
 	reply := fleetv1.ReportReply{MachineCertificate: e.Certificate.Envelope, Settings: &settings}
@@ -314,7 +318,7 @@ func (i *Issuer) issued(doc string, c call) error {
 		err = signed.Decode(payload, &m)
 	}
 	if err != nil || m.WorkerID != c.Machine || m.PublicKey != encodeKey(c.Key) {
-		return denied(errors.New("the report's machine certificate is not one this server issued to this machine"))
+		return denied(errors.New("the report's machine certificate is not one the main server issued to this machine"))
 	}
 	return nil
 }

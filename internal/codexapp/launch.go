@@ -22,6 +22,9 @@ import (
 	"github.com/coder/websocket"
 )
 
+// Command is the staged binary's subcommand that runs Launch.
+const Command = "codex-app-server"
+
 // socketPath is where a run's app-server listens. Codex links it to its own
 // socket under /tmp/codex-daemon-<uid>.
 func socketPath() string {
@@ -48,7 +51,7 @@ const (
 // that server, the staged server binary's path in the container, starts
 // with serverArgs.
 func LaunchCommand(server string, serverArgs, tui []string) []string {
-	argv := append([]string{server, "codex-app-server"}, serverArgs...)
+	argv := append([]string{server, Command}, serverArgs...)
 	return append(append(argv, "--"), tui...)
 }
 

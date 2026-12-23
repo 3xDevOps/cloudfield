@@ -479,7 +479,7 @@ type workerSessions struct {
 	// basePack writes the pack of base in ws's repository.
 	basePack func(ctx context.Context, ws domain.WorkspaceID, base string, w io.Writer) error
 	// saveFiles copies the checkout of a session on a joined machine.
-	saveFiles func(ctx context.Context, run *domain.Run, c artifact.Capture) (leftOut []string, err error)
+	saveFiles func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
 	recovery  *workerrecovery.Controller
 	kept      *workerrelease.Deliveries
 	streams   sessionStreams
@@ -574,12 +574,14 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return engine.BasePack(ctx, ws, base, out)
 		},
-		saveFiles: func(ctx context.Context, run *domain.Run, c artifact.Capture) ([]string, error) {
+		saveFiles: func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) ([]string, error) {
 			engine := git()
 			if engine == nil {
 				return nil, errors.New("the git engine is not started")
 			}
-			return engine.SaveRunning(ctx, run, c)
+			return engine.SaveRunning(ctx, run, c, gitengine.SavedState{Point: state, Keep: func(points ...artifact.Digest) error {
+				return db.KeepStatePoints(ctx, run.ID, points...)
+			}})
 		},
 		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, environment: cfg.Environment, fleet: cfg.Fleet,
 	}

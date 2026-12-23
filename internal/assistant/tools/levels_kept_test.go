@@ -534,9 +534,12 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodWatchGet: under("watch.", watch) + ` notifications[].body notifications[].condition
 			notifications[].deliveries[].at notifications[].deliveries[].channel notifications[].deliveries[].detail
 			notifications[].deliveries[].run_id notifications[].deliveries[].status notifications[].link notifications[].title`,
-		protocol.MethodWatchCreate:      under("watch.", watch) + " receipt",
-		protocol.MethodWatchUpdate:      under("watch.", watch) + " receipt",
-		protocol.MethodAttentionList:    under("items[].", attention) + " " + under("defaulted[].", attention),
+		protocol.MethodWatchCreate: under("watch.", watch) + " receipt",
+		protocol.MethodWatchUpdate: under("watch.", watch) + " receipt",
+		protocol.MethodAttentionList: under("items[].", attention) + " " + under("defaulted[].", attention) +
+			// A person's own read alone carries mentions.
+			" " + under("mentions[].", `message_id kind run_id workspace_id title harness from body since ended
+				mentions[].member_id mentions[].start mentions[].length`),
 		protocol.MethodAttentionRequest: "answer_id kind title",
 		protocol.MethodRunCloseCheck: `runs[].error.code runs[].error.data runs[].error.message runs[].idle_since runs[].warnings[].detail
 			runs[].warnings[].ended_run_ids[] runs[].warnings[].kind runs[].warnings[].observed_at runs[].warnings[].run_ids[] runs[].warnings[].subsession
@@ -630,7 +633,7 @@ var outsidePaths = func() map[string][]string {
 			logins[].organization_id logins[].organization_name logins[].plan logins[].problem paid_by sign_in.login_id
 			sign_in.replaces`,
 		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
-			hosts[].report.vm_host_error hosts[].workspaces[]`,
+			hosts[].report.vm_host_error hosts[].takes_none hosts[].workspaces[]`,
 	}
 	paths := map[string][]string{}
 	for m, l := range out {

@@ -109,7 +109,7 @@ func removeHost(ctx context.Context, w io.Writer, db *store.DB, id domain.HostID
 		return err
 	}
 	if n := sessions[id]; n > 0 {
-		return fmt.Errorf("host %s (%s) still has %d sessions, and their newest work may be on it alone: remove it on the dashboard's Machines page or with `cfd machine remove %s`, which saves them first",
+		return fmt.Errorf("machine %s (%s) still has %d sessions, and their newest work may be on it alone: remove it on the dashboard's Machines page or with `cfd machine remove %s`, which saves them first",
 			h.ID, printable(h.Name), n, h.ID)
 	}
 	if err = db.RemoveHost(ctx, id, "", now); err != nil {
