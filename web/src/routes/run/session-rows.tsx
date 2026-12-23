@@ -13,7 +13,7 @@ import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
-import { ChartGantt, Info } from '@/components/icons'
+import { ChartGantt, Info, Undo2 } from '@/components/icons'
 import { AssistantRow, EventRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
 import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
@@ -35,6 +35,7 @@ import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
 import { isReportReminder } from '@/routes/run/stall-recovery'
 import { SubagentGroup } from '@/routes/run/subagent-cards'
+import { UnwoundRow, type RowUnwind } from '@/routes/run/unwind'
 import { sameIdentity, useStore } from '@/store'
 import { agentMailVia, assistantVia } from '@/store/collaboration'
 import { useCapability, useSelf } from '@/store/hooks'
@@ -45,12 +46,13 @@ import { sessionLease } from '@/store/session-stream'
 import { agentQueued } from '@/store/sessions'
 import type { Step, StepsRow, WorkItem } from '@/store/session-steps'
 
-export type FlatRow =
+export type FlatRow = (
   /** `author` marks the agent row that opens a turn, which names the agent. */
   | { kind: 'row'; key: string; row: SessionRow; open: boolean; author?: true }
   | { kind: 'step'; key: string; step: Step; live: boolean }
   | { kind: 'detail'; key: string; entry: WorkItem }
   | { kind: 'more'; key: string; hidden: number; open: boolean }
+) & { unwound?: true }
 
 /** The chat's column: 680px of text, 28px clear of each side, 14px when its card is under 560px. */
 export const sessionColumn = 'mx-auto w-full max-w-[736px] px-7 @max-[560px]/chat:px-3.5'
@@ -74,14 +76,15 @@ export function flattenRows(rows: SessionRow[], expanded: Record<string, boolean
   let turnStart = true
   for (const row of rows) {
     const author = turnStart && (row.kind === 'steps' || row.kind === 'assistant') ? { author: true as const } : {}
+    const unwound = row.unwound && { unwound: row.unwound }
     if (author.author) turnStart = false
     if (endsTurn(row)) turnStart = true
     if (row.kind !== 'steps') {
-      out.push({ kind: 'row', key: row.id, row, open: false, ...author })
+      out.push({ kind: 'row', key: row.id, row, open: false, ...author, ...unwound })
       continue
     }
     const open = expanded?.[row.id] ?? policy(row)
-    out.push({ kind: 'row', key: row.id, row, open, ...author })
+    out.push({ kind: 'row', key: row.id, row, open, ...author, ...unwound })
     if (!open) continue
     const live = row.live !== undefined
     const moreKey = `${row.id}/more`
@@ -89,11 +92,11 @@ export function flattenRows(rows: SessionRow[], expanded: Record<string, boolean
     const fold = tail > foldHead
     const all = expanded?.[moreKey] ?? false
     row.steps.forEach((step, index) => {
-      if (fold && index === foldHead) out.push({ kind: 'more', key: moreKey, hidden: tail - foldHead, open: all })
+      if (fold && index === foldHead) out.push({ kind: 'more', key: moreKey, hidden: tail - foldHead, open: all, ...unwound })
       if (fold && !all && index >= foldHead && index < tail) return
       const key = `${row.id}/${step.id}`
-      out.push({ kind: 'step', key, step, live })
-      if (step.kind === 'tool' && expanded?.[step.id] && hasDetail(step.entry)) out.push({ kind: 'detail', key: `${key}/detail`, entry: step.entry })
+      out.push({ kind: 'step', key, step, live, ...unwound })
+      if (step.kind === 'tool' && expanded?.[step.id] && hasDetail(step.entry)) out.push({ kind: 'detail', key: `${key}/detail`, entry: step.entry, ...unwound })
     })
   }
   return out
@@ -161,6 +164,7 @@ export interface RowContext {
   /** The agent that writes the turns, named where each turn opens. */
   author?: { agent: string; name: string }
   openTrace?: () => void
+  unwind?: RowUnwind
 }
 
 const leftQueued = 'The server left it queued.'
@@ -195,7 +199,7 @@ async function takeBack(runID: string, m: RoomMessage, focusComposer: () => void
   }
 }
 
-export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavigation, room?: RunRoom): RowContext {
+export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavigation, room?: RunRoom, unwind?: RowUnwind): RowContext {
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
   const maySteer = allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
@@ -227,7 +231,8 @@ export function useRowContext(run: RunRecord, agent: AgentTerminal, nav: RunNavi
     takeBack: takes ? (m) => takeBack(run.id, m, () => latest.current.nav.focusComposer()) : undefined,
     author: agentName ? { agent: run.harness, name: agentName } : undefined,
     openTrace: run.acp ? () => latest.current.nav.go('trace') : undefined,
-  }), [run.id, run.task, run.member_id, run.harness, run.acp, agentName, agent.hasAgentTerminal, steer, delivers, takes])
+    unwind,
+  }), [run.id, run.task, run.member_id, run.harness, run.acp, agentName, agent.hasAgentTerminal, steer, delivers, takes, unwind])
 }
 
 function MailRow({ messageID, runID }: { messageID: string; runID: string }) {
@@ -321,7 +326,14 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
         </>
       )}
       attachments={row.images?.length || row.files?.length ? <MessageAttachments runID={ctx.runID} images={row.images} files={row.files} /> : undefined}
-      copy={<CopyButton text={body} label="Copy the message" source={text} />}
+      copy={(
+        <span className="flex">
+          {ctx.unwind && row.seq !== undefined && row.seq > ctx.unwind.after && !row.unwound && (
+            <Button variant="ghost" size="icon-sm" label="Unwind to here" onClick={() => ctx.unwind!.to(row)}><Undo2 /></Button>
+          )}
+          <CopyButton text={body} label="Copy the message" source={text} />
+        </span>
+      )}
       meta={
         <>
           {author && <span aria-hidden>/</span>}
@@ -487,6 +499,8 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
       return <MailRow messageID={row.messageID} runID={ctx.runID} />
     case 'screen':
       return <ScreenStep screen={row.screen} />
+    case 'unwound':
+      return <UnwoundRow row={row} runID={ctx.runID} undo={ctx.unwind?.undo} />
   }
 }
 

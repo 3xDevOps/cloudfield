@@ -40,14 +40,16 @@ import { NotesRail, NotesStrip } from '@/routes/run/session-notes'
 import type { RunShells } from '@/routes/run/shells'
 import { useLiveLaunches } from '@/routes/run/subagent-cards'
 import { TypingIndicator } from '@/routes/run/typing'
+import { useUnwind } from '@/routes/run/unwind'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 import { messageScopeKey, useMessageList } from '@/store/messages'
 import type { RunRecord } from '@/store/runs'
-import { liveActivity, rowsOfTurn, type SessionRow, type Turn } from '@/store/session-rows'
+import { liveActivity, type SessionRow, type Turn } from '@/store/session-rows'
 import { agentQueued, backgroundWait, deliveryOf, readSessionLog, roomFiles, roomImages, rowsForRun, type AcpSession } from '@/store/sessions'
 import { loadOlderItems } from '@/store/session-stream'
+import { foldUnwound, rowsWithUnwinds, unwindsOf } from '@/store/session-unwind'
 import { agentState, extrasSig, noAgents, turnExtras, withAgentRows, type AgentIndex } from '@/store/subagents'
 
 const emptyRoom: RoomMessage[] = []
@@ -146,11 +148,12 @@ function withSteers(rows: SessionRow[], room: RoomMessage[], floor: number): Ses
 
 export function enhancedRows(turns: Turn[] | undefined, streaming: boolean, extras: ReturnType<typeof turnExtras>, wait: { label: string; at: string; tone: Tone } | null): SessionRow[] {
   if (!turns) return []
+  const unwinds = unwindsOf(turns)
   const held = new Set(turns.map((turn) => turn.turn))
   const lost = [...extras].flatMap(([turn, { orphans }]): SessionRow[] => (!held.has(turn)
     ? [{ kind: 'subagents', id: `orphans:${turn}`, ...orphans }]
     : []))
-  const rows = byTime(turns.flatMap((turn) => withAgentRows(rowsOfTurn(turn), turn.turn, extras)), lost)
+  const rows = byTime(turns.flatMap((turn) => withAgentRows(rowsWithUnwinds(turn, unwinds), turn.turn, extras)), lost)
   const open = turns.at(-1)
   const live = streaming ? liveActivity(open) : null
   // The open turn's last block carries the live state in its header; a turn without one yet keeps the live row.
@@ -181,7 +184,8 @@ function useRows(run: RunRecord, enhanced: boolean, showMessages: boolean): { ro
   const paused = useStore((s) => s.pausedRuns[run.id] ?? run.paused ?? false)
   const messageIDs = useStore((s) => s.messageLists[messageScopeKey({ kind: 'run', workspaceID: run.workspace_id, runID: run.id })]?.ids ?? emptyIDs)
   const messages = useStore(useShallow((s) => messageIDs.map((id) => s.runMessages[id]!)))
-  const rows = useMemo(() => {
+  const expanded = useStore((s) => s.expandedRows[run.id])
+  const all = useMemo(() => {
     const wait = waitLabel === undefined ? null : { label: waitLabel, at: lastActivity, tone: stateTone[liveStateOf(run.status as 'running', run.state)] }
     const floor = historyFloor(turns, agentFloor, more)
     const base = enhanced
@@ -192,6 +196,7 @@ function useRows(run: RunRecord, enhanced: boolean, showMessages: boolean): { ro
     const mail = messages.filter((m) => Date.parse(m.created_at) >= floor)
     return byTime(reported ? base.filter((row) => row.kind !== 'event' || !row.report) : base, mail.map((m) => ({ kind: 'agent-message', id: `mail:${m.id}`, at: m.created_at, messageID: m.id })))
   }, [enhanced, turns, more, streaming, waitLabel, lastActivity, agentFloor, extras, room, run, events, members, mergedInto, messages, showMessages, paused])
+  const rows = useMemo(() => foldUnwound(all, expanded), [all, expanded])
   const roomIDs = new Set(room.map((m) => m.id))
   const missingRoomImages = enhanced && rows.some((row) => row.kind === 'user' && row.images?.some((image) => !roomIDs.has(image.messageID)))
   return { rows, session, missingRoomImages }
@@ -199,7 +204,7 @@ function useRows(run: RunRecord, enhanced: boolean, showMessages: boolean): { ro
 
 function useAnnouncement(run: RunRecord, rows: SessionRow[], session: AcpSession | undefined, agentName: string): string {
   const [text, setText] = useState('')
-  const ended = [...rows].reverse().find((row) => row.kind === 'finished' || (row.kind === 'assistant' && row.outcome !== undefined))
+  const ended = [...rows].reverse().find((row) => row.kind === 'finished' || row.kind === 'unwound' || (row.kind === 'assistant' && row.outcome !== undefined))
   const finished = ended?.kind === 'assistant' ? ended.outcome : ended
   const pending = session?.pending.at(-1)
   const seen = useRef({ finished: finished?.id, pending: pending?.id, status: run.status })
@@ -208,6 +213,7 @@ function useAnnouncement(run: RunRecord, rows: SessionRow[], session: AcpSession
     seen.current = { finished: finished?.id, pending: pending?.id, status: run.status }
     if (pending && pending.id !== prior.pending) setText(requestAnnouncement(useStore.getState().acpSessions[run.id], pending, agentName))
     else if (finished?.kind === 'finished' && finished.id !== prior.finished) setText(`The agent’s turn ended: ${finished.text}`)
+    else if (finished?.kind === 'unwound' && finished.id !== prior.finished) setText('The conversation went back to an earlier message.')
     else if (run.status !== prior.status) setText(`Session is now ${run.status.replace('-', ' ')}`)
   }, [finished, pending, run.status, run.id, agentName])
   return text
@@ -450,7 +456,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   }, [run.id])
   const announcement = useAnnouncement(run, rows, session, agentName)
 
-  const ctx = useRowContext(run, agent, nav, room)
+  const unwind = useUnwind(run, agent, nav, rows)
+  const ctx = useRowContext(run, agent, nav, room, unwind.row)
 
   const count = flat.length + (older ? 1 : 0)
   const reached = useCheckpoint(run)
@@ -664,7 +671,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
               }}
-              className={cn(sessionColumn, 'min-w-0 overflow-x-clip', rowGap(item), index === count - 1 && 'pb-[calc(var(--composer-height)+1rem)]', index === 0 && 'pt-6.5')}
+              className={cn(sessionColumn, 'min-w-0 overflow-x-clip', rowGap(item), item.unwound && 'opacity-muted', index === count - 1 && 'pb-[calc(var(--composer-height)+1rem)]', index === 0 && 'pt-6.5')}
             >
               <RunFileLinks run={run}>
                 <TimelineRow item={item} ctx={ctx} />
@@ -691,8 +698,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           {!changesBeside && <ChangesNote run={run} go={nav.go} />}
           <FinishBox run={run} />
         </SessionNotices>
-        <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
+        <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} onUnwind={unwind.pick} />
       </div>
+      {unwind.dialog}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.overlay}
     </div>
