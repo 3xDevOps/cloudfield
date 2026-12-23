@@ -1745,12 +1745,9 @@ retries and a server restart treat it as any sleeping session. The wake is
 the agent's mail: the inbox stores the notice and retries it, so no timer or
 queue does.
 
-The scheduler acts only on a VM the runtime recorded as lost, whose unit is
-gone, while it holds the session's lifecycle lock, so no second monitor opens
-the disks. `revived_at` in the session's record is the time of that sleep.
-It refuses another revive for an hour, also after a restart, and marks the
-sleep whose failed wake ends the session: a VM that dies at every boot must
-not boot forever, and a parent that waits on a subsession must be told.
+`revived_at` in the session's record refuses another revive for an hour, also
+after a restart: a VM that dies at every boot must not boot forever, and a
+parent that waits on a subsession must be told.
 
 ## Freezing the root disk
 

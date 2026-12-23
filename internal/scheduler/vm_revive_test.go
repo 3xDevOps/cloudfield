@@ -115,6 +115,7 @@ func TestAVMThatDiedAwakeIsStartedAgainAndItsAgentTold(t *testing.T) {
 	r.kill(t, run)
 	waitTimelineNote(t, sub, run, "stopped while the session ran: "+lostVMReason)
 	waitItems(t, r.sched, run, "the notice's turn", turnEnded("end_turn", 1))
+	waitItems(t, r.sched, run, "the wake's notice", noticed("Woke from sleep", "This session's sandbox had stopped, so Cloudfield started the session again from its disk"))
 	if state := r.sched.Sleep(run); state.AsleepSince != nil || r.cid(t, run) != cid {
 		t.Fatalf("the session is %+v in %s, want it awake in %s", state, r.cid(t, run), cid)
 	}
@@ -143,6 +144,25 @@ func TestAVMThatDiesAnHourAfterItsReviveIsStartedAgain(t *testing.T) {
 	r.sched.mu.Unlock()
 	r.kill(t, run)
 	waitItems(t, r.sched, run, "the notice's turn", turnEnded("end_turn", 2))
+}
+
+// The death fails the launch's open, so the agent never got the task and the
+// start after it gives it.
+func TestAVMThatDiesWhileItsAgentStartsStillGetsItsTask(t *testing.T) {
+	t.Parallel()
+	r := newReviveEnv(t)
+	r.held.Store(true)
+	r.mr.acpRuntime.startErr = errors.New("the VM is gone")
+	run := r.launchACP(t, "say pong")
+	r.kill(t, run.ID)
+	r.waitAsleep(t, run.ID)
+	r.mr.acpRuntime.mu.Lock()
+	r.mr.acpRuntime.startErr = nil
+	r.mr.acpRuntime.mu.Unlock()
+	if err := r.sched.WakeRun(t.Context(), run.ID, r.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, r.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
 }
 
 func TestAStandardVMThatDiedAwakeIsStartedAgain(t *testing.T) {
@@ -182,6 +202,9 @@ func TestADeadVMThatIsNotStartedAgain(t *testing.T) {
 			e.killRequested = true
 		}},
 		"paused": {code: 255, change: func(_ *Scheduler, e *supervised) { e.paused, e.personPaused = true, true }},
+		"protected": {code: 255, change: func(s *Scheduler, e *supervised) {
+			_ = s.cfg.Store.SetRunProtected(context.Background(), e.runID, true)
+		}},
 		"held by the operator": {code: 255, change: func(s *Scheduler, e *supervised) {
 			s.operatorHolds = map[domain.RunID]store.RunHold{e.runID: {}}
 		}},
@@ -244,6 +267,46 @@ func TestAReviveWhoseVMDiesInItsWakeEndsTheSession(t *testing.T) {
 			}
 			r.wantOneNotice(t, run)
 		})
+	}
+}
+
+// The wake can come long after the death: when the host has room again, or a
+// person writes to a finished session the next day.
+func TestAReviveThatFailsHoursAfterTheDeathEndsTheSession(t *testing.T) {
+	t.Parallel()
+	r := newReviveEnv(t)
+	run := r.runOf(t, r.launchVM(t, r.mr, "say pong", 1<<30))
+	r.held.Store(true)
+	r.kill(t, run)
+	r.waitAsleep(t, run)
+	entry := r.entry(run)
+	r.sched.mu.Lock()
+	entry.revivedAt = entry.revivedAt.Add(-2 * reviveInterval)
+	entry.asleepSince = entry.revivedAt
+	r.sched.mu.Unlock()
+	r.rt.mu.Lock()
+	r.mr.startHook = func(c *fakeContainer) { c.endProcess(255) }
+	r.rt.mu.Unlock()
+	if err := r.sched.WakeRun(t.Context(), run, r.member.ID); err == nil {
+		t.Fatal("the wake of a VM that died in it succeeded")
+	}
+	if row := r.waitStoreStatus(t, run, domain.RunFailed); !strings.Contains(row.Reason, lostVMReason) {
+		t.Fatalf("the session ended %q, want the VM's cause", row.Reason)
+	}
+	r.wantOneNotice(t, run)
+}
+
+// With nothing to wake it, a session put to sleep would read as working.
+func TestAVMThatDiedWithNoNoticeStoredEndsTheSession(t *testing.T) {
+	t.Parallel()
+	r := newReviveEnv(t)
+	run := r.runOf(t, r.launchVM(t, r.mr, "say pong", 1<<30))
+	r.sched.mu.Lock()
+	r.sched.coordination.enabled = false
+	r.sched.mu.Unlock()
+	r.kill(t, run)
+	if row := r.waitStoreStatus(t, run, domain.RunFailed); !strings.Contains(row.Reason, lostVMReason) {
+		t.Fatalf("the session ended %q, want the VM's cause", row.Reason)
 	}
 }
 

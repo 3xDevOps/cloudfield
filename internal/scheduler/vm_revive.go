@@ -40,6 +40,10 @@ func (s *Scheduler) revive(ctx context.Context, entry *supervised, cid runtime.I
 	if failure.Reason == "" || failure.CodeOnly {
 		return false
 	}
+	// Mail, which starts the session again, wakes no protected session.
+	if run, err := s.cfg.Store.GetRun(ctx, entry.runID); err != nil || run.Protected {
+		return false
+	}
 	since := time.Now().UTC()
 	s.mu.Lock()
 	if s.runs[entry.runID] != entry || entry.containerID != cid || entry.sleepGen != gen || entry.sleeping || !entry.asleepSince.IsZero() ||
@@ -53,15 +57,18 @@ func (s *Scheduler) revive(ctx context.Context, entry *supervised, cid runtime.I
 	entry.revivedAt, entry.waitStarted = since, false
 	s.mu.Unlock()
 
-	// Before the sleep is on disk: a server that stops in between ends the
-	// session, and never leaves it asleep with nothing to wake it.
+	// Before the sleep is on disk: a server that stops in between, or a
+	// notice that is not stored, ends the session, and never leaves it
+	// asleep with nothing to wake it.
+	var err error
 	if !finished {
 		key := fmt.Sprintf("vm-stopped:%s:%s", entry.runID, since.Format(time.RFC3339Nano))
-		if err := (carrySessions{s}).Message(ctx, entry.runID, fmt.Sprintf(vmDiedNotice, failure.Reason), key); err != nil {
-			slog.Warn("scheduler: tell a session's agent that its VM died; the session sleeps until its next message", "run", entry.runID, "error", err)
-		}
+		err = (carrySessions{s}).Message(ctx, entry.runID, fmt.Sprintf(vmDiedNotice, failure.Reason), key)
 	}
-	if err := s.markAsleep(entry, since); err != nil {
+	if err == nil {
+		err = s.markAsleep(entry, since)
+	}
+	if err != nil {
 		slog.Warn("scheduler: end a session whose VM died", "run", entry.runID, "error", err)
 		s.endSleep(entry, false)
 		return true
@@ -92,6 +99,9 @@ func (s *Scheduler) endFailedRevive(ctx context.Context, entry *supervised) {
 		return
 	}
 	s.mu.Lock()
+	// The hour starts over, or a wake that came later than that would leave
+	// this end to another revive.
+	entry.revivedAt = time.Now().UTC()
 	entry.asleepSince, entry.asleepRunning, entry.paused = time.Time{}, false, false
 	err := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()

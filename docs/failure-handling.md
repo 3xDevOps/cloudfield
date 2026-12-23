@@ -2136,18 +2136,20 @@ are gone, and so may be the last seconds of file writes. The session:
 3. wakes for that message as for any mail, once the host has room, and
    restores its conversation as after any start from disk
    ([Sessions in VMs](#sessions-in-vms)). Cloudfield repeats no command and
-   no prompt.
+   no prompt. It sends the session's task only when the VM died before the
+   agent got it.
 
 A session whose agent had already reported success or failure gets no message:
-it sleeps until its next use. With `--conflict-coordination=false` there is no
-inbox, and every session sleeps until then.
+it sleeps until its next use.
 
 A VM that dies again within an hour, or that this start leaves dead, ends the
 session as `failed` with **Sandbox stopped** and the cause, and its work is
 committed and published as at any end. So does the first death of a Background
-session, a paused session, one with subsessions in its VM, one on a server
-with [scoped sessions](scoped-sessions.md), and a session whose VM died
-while no server ran.
+session, a paused session, a [protected](teams.md#roles) session, one with
+subsessions in its VM, one on a server with
+[scoped sessions](scoped-sessions.md), one whose message could not be stored,
+as with `--conflict-coordination=false`, and a session whose VM died while no
+server ran.
 
 ## Enhanced sessions
 
