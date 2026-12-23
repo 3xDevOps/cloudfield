@@ -1071,6 +1071,9 @@ type supervised struct {
 	wakeTries    int
 	wakeFailures int
 	wakeRetryAt  time.Time
+	// revivedAt is when the session last fell asleep because its VM died:
+	// the asleepSince of that sleep.
+	revivedAt time.Time
 	// wakingSince is when the wake in flight, or the first wake waiting for
 	// a sleep's save, began, and wakeBy when it gives up, zero until it has
 	// measured the saved memory it loads. loadErr is the boot error of a

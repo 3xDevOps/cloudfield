@@ -1539,6 +1539,8 @@ prints, a secret included, can be in it
   only its subagents ([Background work](#background-work)).
 - Antigravity has no Enhanced mode.
 - An interrupted turn is not resumed on its own. Send a message to continue.
+  After [the session's VM died](failure-handling.md#a-vm-that-dies),
+  Cloudfield sends the agent one that says so.
 - A mode switch discards the turn in progress.
 
 Next: [Teams](teams.md).

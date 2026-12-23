@@ -1588,6 +1588,7 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		diskNoticed:   sc.DiskNoticed,
 		diskFull:      sc.DiskFull,
 		diskAllowance: sc.DiskAllowance,
+		revivedAt:     sc.RevivedAt,
 		helpers:       leftHelperSet(s.leftHelpers[r.ID]),
 	}
 }

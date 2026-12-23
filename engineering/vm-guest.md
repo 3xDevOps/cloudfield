@@ -1736,6 +1736,22 @@ those times has moved. From the resume on, the record reads running:
 - A guest that still runs but does not answer, or whose clock cannot be set,
   keeps running without its saved state, for the caller to take up.
 
+### A VM that died awake
+
+A session whose VM is lost while awake falls asleep and wakes from its disks
+(`internal/scheduler/vm_revive.go`), as one whose VM died asleep always did.
+There is no restart path of its own, so admission, the awake limit, the
+retries and a server restart treat it as any sleeping session. The wake is
+the agent's mail: the inbox stores the notice and retries it, so no timer or
+queue does.
+
+The scheduler acts only on a VM the runtime recorded as lost, whose unit is
+gone, while it holds the session's lifecycle lock, so no second monitor opens
+the disks. `revived_at` in the session's record is the time of that sleep.
+It refuses another revive for an hour, also after a restart, and marks the
+sleep whose failed wake ends the session: a VM that dies at every boot must
+not boot forever, and a parent that waits on a subsession must be told.
+
 ## Freezing the root disk
 
 `Freeze` flushes the root filesystem and holds every write to it, as

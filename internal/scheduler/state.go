@@ -581,6 +581,8 @@ type sidecar struct {
 	DiskNoticed   bool  `json:"disk_noticed,omitempty"`
 	DiskFull      bool  `json:"disk_full,omitempty"`
 	DiskAllowance int64 `json:"disk_allowance,omitempty"`
+	// RevivedAt is when the session last fell asleep because its VM died.
+	RevivedAt time.Time `json:"revived_at,omitzero"`
 	// Timed is the clock of the session's timed release.
 	Timed timedClock `json:"timed,omitzero"`
 }
@@ -732,6 +734,7 @@ func (e *supervised) sidecar() sidecar {
 		DiskNoticed:         e.diskNoticed,
 		DiskFull:            e.diskFull,
 		DiskAllowance:       e.diskAllowance,
+		RevivedAt:           e.revivedAt,
 		Timed:               timed,
 	}
 }
