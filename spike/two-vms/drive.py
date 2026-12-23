@@ -14,9 +14,10 @@ ANSWER = 60  # seconds a command may take, the wait for a new VM included
 LOST = "The machine that runs commands was lost"
 SEED = int(os.environ.get("GITHUB_RUN_ID", time.time()))
 
-# OMP answers a bare "sh -c", and cat, echo and sleep, inside its own process. omp-programs names the shell by its path,
-# which OMP starts as a program, to test the starts it does make.
-SH = "/bin/sh" if AGENT == "omp-programs" else "sh"
+# OMP answers a bare "sh -c", and cat, echo and sleep, inside its own process. The two extra OMP jobs name the shell by
+# its path, which OMP starts as a program, to test the starts it does make: omp-programs with the vendor's file, and
+# omp-marked with one byte changed so that the copies OMP starts of itself stay in the agent VM.
+SH = "/bin/sh" if AGENT.startswith("omp-") else "sh"
 
 cv = threading.Condition(threading.RLock())
 live = None  # the work VM that proved itself alive, or None
@@ -393,7 +394,7 @@ threading.Thread(target=ModelServer(f"{RUN}/agent.sock_7001", Model).serve_forev
 threading.Thread(target=work_vms, daemon=True).start()
 with cv:
     cv.wait_for(lambda: live)
-agent = VM("agent", AGENT.removesuffix("-programs"), 3072)
+agent = VM("agent", AGENT.split("-")[0], 3072)
 last = WARM + 2 * KILLS
 while True:
     time.sleep(0.1)

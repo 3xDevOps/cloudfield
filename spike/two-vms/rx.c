@@ -105,9 +105,10 @@ static void run_exec(int s){
   if(sl>=0)close(sl);if(in[0]>=0)close(in[0]);if(o1[1]>=0)close(o1[1]);if(o2[1]>=0)close(o2[1]);
   int wi=m>=0&&h.tty[0]?m:in[1];if(wi>=0&&wi!=m)fcntl(wi,F_SETFL,O_NONBLOCK);
   int r1=h.tty[1]?m:o1[0],r2=h.tty[2]?(h.tty[1]?-1:m):o2[0];if(m>=0&&!h.tty[1]&&!h.tty[2])r1=r1; // tty on stdin only: output goes to pipes
+  int ended=syscall(SYS_pidfd_open,c,0);
   static char q[CREDIT];int qh=0,qn=0,eof=0,exited=0;static char d[65536];char t;uint32_t l;int32_t st=0;
   #define DROP do{kill(-c,SIGKILL);_exit(0);}while(0)
-  for(;;){struct pollfd f[4]={{s,POLLIN,0},{r1,POLLIN,0},{r2,POLLIN,0},{qn?wi:-1,POLLOUT,0}};int r=poll(f,4,exited?100:20);
+  for(;;){struct pollfd f[5]={{s,POLLIN,0},{r1,POLLIN,0},{r2,POLLIN,0},{qn?wi:-1,POLLOUT,0},{exited?-1:ended,POLLIN,0}};int r=poll(f,5,exited?100:20);
     if(r>0&&f[0].revents){if(rframe(s,&t,d,&l))DROP;
       if(t=='0'){if(wi>=0){memcpy(q+qh+qn,d,l);qn+=l;}else{int32_t x=l;frame(s,'k',&x,4);}}
       else if(t=='e')eof=1;else if(t=='S'){int32_t g;memcpy(&g,d,4);kill(-c,g);}
