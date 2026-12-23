@@ -1,8 +1,9 @@
-import { useState } from 'react'
-import { CircleCheck, MessageSquarePlus, Play } from '@/components/icons'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { MessageSquarePlus, Play } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { well } from '@/components/ui/code'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Clamped } from '@/components/ui/request-card'
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
@@ -49,6 +50,18 @@ function Refused({ run, turns, words }: { run: RunRecord; turns: number; words?:
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [confirm, setConfirm] = useState(false)
+  const notice = useRef<HTMLDivElement>(null)
+  const source = useRef<HTMLParagraphElement>(null)
+  // The strip above the composer rests at its foot, so a notice taller than it would hide its title.
+  useLayoutEffect(() => {
+    const el = notice.current!
+    const strip = el.parentElement!
+    const observer = new ResizeObserver(() => {
+      strip.scrollTop += el.getBoundingClientRect().top - strip.getBoundingClientRect().top
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   const start = async () => {
     setBusy(true)
     setError(undefined)
@@ -64,11 +77,12 @@ function Refused({ run, turns, words }: { run: RunRecord; turns: number; words?:
   return (
     <>
       <Callout
+        ref={notice}
         role="status"
         aria-label={title}
         tone={maySteer ? 'needs-you' : 'neutral'}
         title={title}
-        blockDetail
+        actionsBelow
         actions={(maySteer || mayClose) && (
           <>
             {sandboxGone && resume && (
@@ -82,21 +96,20 @@ function Refused({ run, turns, words }: { run: RunRecord; turns: number; words?:
               </Button>
             )}
             {mayClose && (
-              <Button size="sm" variant="secondary" onClick={() => useStore.getState().openPaletteDialog('close', run.id)}>
-                <CircleCheck aria-hidden />Close session…
-              </Button>
+              <Button size="sm" variant="quiet" onClick={() => useStore.getState().openPaletteDialog('close', run.id)}>Close session…</Button>
             )}
           </>
         )}
       >
         <span className="block">This is the provider's decision, not Cloudfield's.</span>
+        {error && <span role="alert" className="mt-1 block text-state-failed">New conversation failed: {error}</span>}
         {words && (
-          <div className={cn(well, 'my-2 px-3 py-2 font-code leading-5 text-text')}>
-            <Clamped className="max-h-[3lh]"><p className="wrap-anywhere whitespace-pre-wrap">{words}</p></Clamped>
+          <div className={cn(well, 'relative my-2 py-2 pr-10 pl-3 leading-5 text-text')}>
+            <Clamped className="max-h-[1lh]"><p ref={source} className="font-code wrap-anywhere whitespace-pre-wrap">{words}</p></Clamped>
+            <CopyButton text={words} label="Copy the provider's message" source={source} className="absolute top-1.75 right-1.75 coarse:-top-0.75 coarse:-right-0.75" />
           </div>
         )}
-        <span className="block">Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.</span>
-        {error && <span role="alert" className="mt-1 block text-state-failed">New conversation failed: {error}</span>}
+        <span className="block">Cloudfield no longer wakes this session for mail or report reminders. {sandboxGone ? 'Resume the session to start a new conversation or change the model.' : 'Start a new conversation, change the model, or close the session.'}</span>
       </Callout>
       <ConfirmNewConversation open={confirm} onOpenChange={setConfirm} onConfirm={() => void start()} />
     </>

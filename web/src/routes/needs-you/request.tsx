@@ -16,7 +16,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { KeptCheckouts, KeptReason, useMayDiscard } from '@/components/unpublished-branches'
 import { type Always, api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { useCanResume } from '@/lib/resume'
+import { useRowResumes } from '@/lib/resume'
 import { memberName } from '@/lib/member-name'
 import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
@@ -483,7 +483,7 @@ function ConversationAction({ run, label, onOpen }: { run: RunRecord; label: str
 
 /** Resume where the session's rows offer it, in place of a plain Open: the card's title opens the session. */
 function OpenOrResume({ run, label, onOpen }: { run: RunRecord; label: string; onOpen: () => void }) {
-  const resumes = useCanResume(run)
+  const resumes = useRowResumes(run)
   const resume = useRowResume(run)
   const opens = !resumes || label !== openAction.label
   return (

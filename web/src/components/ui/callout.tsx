@@ -39,6 +39,7 @@ const looks: Record<NoticeTone, Look> = {
  * detail (`children`) beside it or under it, and at the trailing end the `actions`. Without a title, `children` is
  * the sentence. `icon={false}` drops the tile, for a notice folded to a row that draws its own leading mark.
  * `blockDetail` is for a detail that is a list: the actions drop under the text below 20rem of it instead of 12rem.
+ * `actionsBelow` keeps the actions on their own line under the text at every width, for a notice that holds a well.
  */
 export function Callout({
   tone,
@@ -46,6 +47,7 @@ export function Callout({
   actions,
   icon,
   blockDetail = false,
+  actionsBelow = false,
   children,
   className,
   ...props
@@ -55,6 +57,7 @@ export function Callout({
   actions?: React.ReactNode
   icon?: false
   blockDetail?: boolean
+  actionsBelow?: boolean
 }) {
   const tile = icon !== false
   // A neutral tile draws no box, so the first line's letters are the top edge the eye reads.
@@ -82,7 +85,7 @@ export function Callout({
         {(tile || title || children) && (
           // The tile and the text are one item, so the tile stays level with the first line wherever the actions centre it;
           // the actions drop under the text when it would get narrower than 12rem, or 20rem for a block detail.
-          <div className={cn('flex min-w-0 items-start gap-2.75', blockDetail ? 'flex-[1_1_calc(20rem+--spacing(9.75))]' : tile ? 'flex-[1_1_calc(12rem+--spacing(9.75))]' : 'flex-[1_1_12rem]')}>
+          <div className={cn('flex min-w-0 items-start gap-2.75', actionsBelow ? 'flex-[1_1_100%]' : blockDetail ? 'flex-[1_1_calc(20rem+--spacing(9.75))]' : tile ? 'flex-[1_1_calc(12rem+--spacing(9.75))]' : 'flex-[1_1_12rem]')}>
             {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
             {/* One flow: the detail follows the sentence and wraps under it; block content starts its own line. */}
             {/* Under a filled tile the margin hands back the last line's leading (the glyph box is 1.25em), so wrapped text ends as
@@ -95,7 +98,7 @@ export function Callout({
           </div>
         )}
         {/* Dropped under the text beside a bare tile, the buttons keep as much room below them as the first line keeps above its letters. */}
-        {actions && <div className={cn('ml-auto flex flex-wrap items-center gap-2', watchDrop && dropped && 'pb-[calc((1.75rem-1.25em)/2)]')}>{actions}</div>}
+        {actions && <div className={cn('ml-auto flex flex-wrap items-center justify-end gap-2', watchDrop && dropped && 'pb-[calc((1.75rem-1.25em)/2)]')}>{actions}</div>}
       </div>
     </div>
   )
