@@ -31,6 +31,12 @@ type CoordStateReport struct {
 	// TimerResets is how many reports in a row, this one last, only set a
 	// timer after one of the session's timers fired.
 	TimerResets int
+	// Member is set by the caller on a waiting report to the session's
+	// owner as it read them: a new receipt fails ErrNotOwned once the
+	// session is another's. With NeedsHeld it fails ErrNothingHeld unless
+	// the session still has a pending condition.
+	Member    domain.MemberID
+	NeedsHeld bool
 	// Applied is set on a loaded receipt whose report took effect.
 	Applied bool
 }
@@ -38,6 +44,10 @@ type CoordStateReport struct {
 // MaxTimerResets is the CoordStateReport.TimerResets at which a report's
 // timer is not set.
 const MaxTimerResets = 3
+
+// ErrNothingHeld refuses a waiting report that rests on the conditions its
+// session holds once it holds none.
+var ErrNothingHeld = errors.New("store: the session holds no pending condition")
 
 // queryExecer is a *sql.DB or a *sql.Tx.
 type queryExecer interface {
@@ -90,6 +100,9 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 		return false, fmt.Errorf("store: record coord state report: %w", err)
 	}
 	if inserted == 1 {
+		if err := checkWaiting(ctx, db, report); err != nil {
+			return false, err
+		}
 		report.CreatedAt, report.TimerResets = ts, resets
 		return true, nil
 	}
@@ -103,6 +116,29 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 	}
 	*report = *prior
 	return false, nil
+}
+
+// checkWaiting refuses a new receipt whose session was handed over, or lost
+// the conditions it rests on, since its caller read it.
+func checkWaiting(ctx context.Context, db queryExecer, report *CoordStateReport) error {
+	if report.Member == "" {
+		return nil
+	}
+	var (
+		owner domain.MemberID
+		held  bool
+	)
+	if err := db.QueryRowContext(ctx, `SELECT member_id, EXISTS (SELECT 1 FROM watches WHERE owner_run_id = r.id AND wait_state = 'pending')
+		FROM visible_runs r WHERE id = ?`, report.RunID).Scan(&owner, &held); err != nil {
+		return fmt.Errorf("store: record coord state report: %w", mapNoRows(err))
+	}
+	switch {
+	case owner != report.Member:
+		return fmt.Errorf("store: record coord state report: %w", ErrNotOwned)
+	case report.NeedsHeld && !held:
+		return ErrNothingHeld
+	}
+	return nil
 }
 
 // timerResets is the CoordStateReport.TimerResets of a new report: that of

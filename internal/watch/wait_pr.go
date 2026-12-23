@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -455,68 +454,6 @@ func waitBody(w *store.RunWait, link string, held []*store.RunWait) string {
 	}
 	b.WriteString("They stay whatever you report, unless it is waiting with --until, which replaces them, or carries --drop-waits.")
 	return b.String()
-}
-
-// handoverBody tells run which of waits, its latest, a handover ended. It
-// names only those that everyone who reads run may read about, and nothing
-// a read found: the earlier owner may have reached more. Its first line,
-// which is all most members read of a wait's mail, names none.
-func (s *Service) handoverBody(ctx context.Context, run *domain.Run, waits []*store.RunWait) (string, error) {
-	reach := append(run.ExtraWorkspaces(), run.WorkspaceID)
-	repos, err := s.workspaceRepositories(ctx, reach)
-	if err != nil {
-		return "", err
-	}
-	unnamed := 0
-	var b strings.Builder
-	b.WriteString("Cloudfield: this session was handed to another member, which ended what it waited on:\n")
-	for _, w := range waits {
-		if w.Cause != store.WaitHandedOver {
-			continue
-		}
-		named := w.Repo == "" || repos[w.Repo]
-		if w.TargetRun != "" {
-			target, err := s.store.GetRun(ctx, w.TargetRun)
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return "", fmt.Errorf("read run %s: %w", w.TargetRun, err)
-			}
-			named = err == nil && !slices.ContainsFunc(append(target.ExtraWorkspaces(), target.WorkspaceID),
-				func(ws domain.WorkspaceID) bool { return !slices.Contains(reach, ws) })
-		}
-		if !named {
-			unnamed++
-			continue
-		}
-		fmt.Fprintf(&b, "- %s\n", w.Spec)
-	}
-	if unnamed > 0 {
-		fmt.Fprintf(&b, "- %d more, about a repository or session outside this session's workspaces\n", unnamed)
-	}
-	b.WriteString("Nothing wakes you for these now. To wait on them again, report waiting with an --until for each.")
-	return b.String(), nil
-}
-
-// workspaceRepositories are the GitHub repositories, in lower case, that
-// workspaces ids have as their origin or mirror source.
-func (s *Service) workspaceRepositories(ctx context.Context, ids []domain.WorkspaceID) (map[string]bool, error) {
-	repos := map[string]bool{}
-	for _, id := range ids {
-		ws, err := s.store.GetWorkspace(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("read workspace %s: %w", id, err)
-		}
-		repos[strings.ToLower(protocol.GitHubRemoteRepository(ws.Origin))] = true
-	}
-	mirrors, err := s.store.ListWorkspaceMirrors(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read the workspaces' mirrors: %w", err)
-	}
-	for _, m := range mirrors {
-		if slices.Contains(ids, m.WorkspaceID) {
-			repos[strings.ToLower(protocol.GitHubRemoteRepository(m.SourceURL))] = true
-		}
-	}
-	return repos, nil
 }
 
 // heldState is what a pending wait was last seen as, in the server's own

@@ -112,10 +112,17 @@ type RunMessage struct {
 	// its parent, which starts no turn only while the parent's reported
 	// success stands, as asked at each wake. Set only on an append.
 	Quiet bool
-	// Claim, when set on an append, is the wait whose delivery the message
-	// is: it is written only while the wait stands as claimed, else the
-	// append fails ErrWaitClaimLost.
-	Claim *RunWait
+	// Claim, when set on an append, is the wait delivery the message
+	// completes, recorded in the same transaction. The append fails
+	// ErrWaitClaimLost once the wait changed since it was claimed.
+	Claim *WaitDelivery
+}
+
+// WaitDelivery is a claimed wait as it stands once its message is written,
+// at the version claimed, and the delivery that records it.
+type WaitDelivery struct {
+	Wait     RunWait
+	Delivery WatchDelivery
 }
 
 // CoordReport is a durable outcome submitted by a run. A pending report is
@@ -284,6 +291,26 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 	if !m.Kind.Valid() {
 		return false, fmt.Errorf("store: append session message: invalid kind %q", m.Kind)
 	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("store: append session message: begin: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	written := *m
+	created, err := appendRunMessage(ctx, tx, &written, maxUnacked)
+	if err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, fmt.Errorf("store: append session message: commit: %w", err)
+	}
+	*m = written
+	return created, nil
+}
+
+// appendRunMessage writes a validated m in tx, or loads the message its key
+// already wrote, and reports whether it is new.
+func appendRunMessage(ctx context.Context, tx *sql.Tx, m *RunMessage, maxUnacked int) (bool, error) {
 	id, ts, err := prepareCreate("msg", m.CreatedAt)
 	if err != nil {
 		return false, err
@@ -297,11 +324,14 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 		return false, fmt.Errorf("store: append session message: %w", err)
 	}
 
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, fmt.Errorf("store: append session message: begin: %w", err)
+	if m.Claim != nil {
+		w := m.Claim.Wait
+		if err := setRunWaitDelivery(ctx, tx, &w, m.Claim.Delivery); errors.Is(err, ErrConflict) {
+			return false, fmt.Errorf("store: append session message: %w", ErrWaitClaimLost)
+		} else if err != nil {
+			return false, err
+		}
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
 	// Read the idempotency row in the same write transaction as the eventual
 	// insert. A key is shared across kinds so its reuse cannot change the
@@ -316,22 +346,10 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 					ErrIdempotencyConflict, m.IdempotencyKey)
 			}
 			*m = *prior
-			if commitErr := tx.Commit(); commitErr != nil {
-				return false, fmt.Errorf("store: append session message: commit retry: %w", commitErr)
-			}
 			return false, nil
 		}
 		if !errors.Is(qerr, sql.ErrNoRows) {
 			return false, fmt.Errorf("store: append session message: idempotency lookup: %w", qerr)
-		}
-	}
-
-	if m.Claim != nil {
-		var found int
-		if qerr := tx.QueryRowContext(ctx, `SELECT 1 FROM watches WHERE id = ? AND version = ?`, m.Claim.ID, m.Claim.Version).Scan(&found); errors.Is(qerr, sql.ErrNoRows) {
-			return false, fmt.Errorf("store: append session message: %w", ErrWaitClaimLost)
-		} else if qerr != nil {
-			return false, fmt.Errorf("store: append session message: read the wait it delivers: %w", qerr)
 		}
 	}
 
@@ -371,9 +389,6 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 						ErrIdempotencyConflict, m.IdempotencyKey)
 				}
 				*m = *prior
-				if err := tx.Commit(); err != nil {
-					return false, fmt.Errorf("store: append session message: commit retry: %w", err)
-				}
 				return false, nil
 			}
 			if !errors.Is(qerr, sql.ErrNoRows) {
@@ -392,9 +407,6 @@ func (d *DB) AppendRunMessageCreated(ctx context.Context, m *RunMessage, maxUnac
 	}
 	if err := enqueueCoordAudit(ctx, tx, CoordAuditMessage, `m.id = ?`, id); err != nil {
 		return false, fmt.Errorf("store: append session message: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("store: append session message: commit: %w", err)
 	}
 	m.ID, m.CreatedAt = id, ts
 	m.CorrelationID = correlation

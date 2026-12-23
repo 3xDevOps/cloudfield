@@ -37,20 +37,26 @@ type fakeInbox struct {
 	fail  atomic.Bool
 	// claimed runs between the claim of a wait's delivery and its write.
 	claimed atomic.Pointer[func()]
+	// written runs once a wait's message committed, before NotifyWait answers.
+	written atomic.Pointer[func()]
 }
 
 func (f *fakeInbox) NotifyRun(ctx context.Context, from, to, source domain.RunID, body, corr, key string) (bool, error) {
 	return f.notify(ctx, from, to, source, body, corr, key, nil)
 }
 
-func (f *fakeInbox) NotifyWait(ctx context.Context, claim *store.RunWait, source domain.RunID, body, corr, key string) (bool, error) {
+func (f *fakeInbox) NotifyWait(ctx context.Context, d *store.WaitDelivery, source domain.RunID, body, key string) (bool, error) {
 	if hook := f.claimed.Swap(nil); hook != nil {
 		(*hook)()
 	}
-	return f.notify(ctx, claim.OwnerRunID, claim.OwnerRunID, source, body, corr, key, claim)
+	written, err := f.notify(ctx, d.Wait.OwnerRunID, d.Wait.OwnerRunID, source, body, d.Wait.ID, key, d)
+	if hook := f.written.Swap(nil); hook != nil {
+		(*hook)()
+	}
+	return written, err
 }
 
-func (f *fakeInbox) notify(ctx context.Context, from, to, source domain.RunID, body, corr, key string, claim *store.RunWait) (bool, error) {
+func (f *fakeInbox) notify(ctx context.Context, from, to, source domain.RunID, body, corr, key string, claim *store.WaitDelivery) (bool, error) {
 	if f.fail.Load() {
 		return false, errors.New("inbox unavailable")
 	}
@@ -162,7 +168,7 @@ func (h *waitHarness) register(owner *domain.Run, key string, until ...string) e
 		specs, texts = append(specs, spec), append(texts, spec.Spec)
 	}
 	_, err := h.svc.RegisterWait(h.ctx, owner, &store.CoordStateReport{
-		RunID: owner.ID, IdempotencyKey: key, Outcome: protocol.CoordOutcomeWaiting, Summary: "waiting", Until: texts,
+		RunID: owner.ID, IdempotencyKey: key, Outcome: protocol.CoordOutcomeWaiting, Summary: "waiting", Until: texts, Member: owner.MemberID,
 	}, specs)
 	return err
 }
