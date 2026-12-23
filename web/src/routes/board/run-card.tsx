@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef } from 'react'
 import { Network } from '@/components/icons'
 import { modeLabel } from '@/components/launch/modes'
-import { MachineLabel } from '@/components/machine-label'
+import { MachineLabel, usePlacement } from '@/components/machine-label'
 import { ProtectedMark } from '@/components/protected-mark'
 import { Slot } from '@/components/slots'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -122,6 +122,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
   const replying = useReply((s) => s.reply?.runId === run.id)
   const cardRef = useRef<HTMLElement>(null)
   const facts = useSessionFacts(card)
+  const placed = usePlacement(run)
   const needsYou = card.group === 'needs-you'
 
   return (
@@ -141,10 +142,10 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
             className="mt-0.5 pl-5.25"
             facts={(
               <>
-                {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={givesWay}>{facts.label}</StateBadge>}
+                {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={placed ? 'max-w-full shrink-0' : givesWay}>{facts.label}</StateBadge>}
                 <RelativeTime compact at={facts.since} />
                 {card.workspaceName && <span className="max-w-full min-w-0 truncate">{card.workspaceName}</span>}
-                <MachineLabel run={run} />
+                <MachineLabel run={run} className="max-w-max shrink grow basis-28" />
                 {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
                 <SessionChanges runId={run.id} />
                 <CardControls className="empty:hidden">

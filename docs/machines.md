@@ -17,7 +17,9 @@ later. It connects out to the main server over SSH, so it needs no open port.
 
 On the main server, sessions must run in VMs (`session-runtime` is `vm`), and
 these two [options](install.md#server-options) must be on. Without them every
-session stays on the main server.
+session stays on the main server. `durable-commits` writes each change to disk
+before it is reported as saved. `carry-git-work` keeps stashes and unfinished
+git work when a session's VM is replaced.
 
 ```sh
 sudo cfd-server config set durable-commits true
