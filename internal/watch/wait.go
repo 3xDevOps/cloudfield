@@ -369,7 +369,8 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 	}
 	before := *w
 	w.LastCheckAt, w.UpdatedAt = &now, now
-	r, readErr := s.readWait(ctx, w, owner, now, inline || w.SourceCheckedAt == nil)
+	first := inline || w.SourceCheckedAt == nil
+	r, readErr := s.readWait(ctx, w, owner, now, first || expired, first)
 	if readErr != nil && ctx.Err() != nil {
 		if r.head == "" || r.head == before.HeadSHA {
 			return ctx.Err()
@@ -499,7 +500,9 @@ func minTime(a, b time.Time) time.Time {
 	return a
 }
 
-func (s *Service) readWait(ctx context.Context, w *store.RunWait, owner *domain.Run, now time.Time, fresh bool) (waitReading, error) {
+// readWait reads w's target. fresh asks GitHub rather than reuse a read
+// made moments ago, and first takes a refusal as final (waitReadError).
+func (s *Service) readWait(ctx context.Context, w *store.RunWait, owner *domain.Run, now time.Time, fresh, first bool) (waitReading, error) {
 	switch w.Kind {
 	case protocol.WaitKindRunFinished:
 		return s.readWaitRun(ctx, w, now)
@@ -510,9 +513,9 @@ func (s *Service) readWait(ctx context.Context, w *store.RunWait, owner *domain.
 	case protocol.WaitKindTime:
 		return readWaitTime(w, now), nil
 	case protocol.WaitKindCommitChecks:
-		return s.readWaitCommit(ctx, w, owner.HomeMember(), now, fresh)
+		return s.readWaitCommit(ctx, w, owner.HomeMember(), now, fresh, first)
 	}
-	return s.readWaitPR(ctx, w, owner.HomeMember(), now, fresh)
+	return s.readWaitPR(ctx, w, owner.HomeMember(), now, fresh, first)
 }
 
 func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Time) (waitReading, error) {

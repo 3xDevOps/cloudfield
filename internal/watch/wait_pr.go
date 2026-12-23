@@ -32,12 +32,12 @@ func (p *PRs) Snapshot(ctx context.Context, member domain.MemberID, repo string,
 }
 
 // waitReadError marks a refusal that resolves the wait. One GitHub may take
-// back is asked once more, as a watch's is, unless the read is fresh: a
+// back is asked once more, as a watch's is, unless the read is first: a
 // report's own read, or one before any read of the wait succeeded, so a
 // name that never existed is answered at once.
-func waitReadError(err error, fresh bool) error {
+func waitReadError(err error, first bool) error {
 	var pe *prError
-	if errors.As(err, &pe) && (pe.gone || pe.noLogin || !pe.transient && fresh) {
+	if errors.As(err, &pe) && (pe.gone || pe.noLogin || !pe.transient && first) {
 		return fmt.Errorf("%w: %s", errWaitUnreadable, pe.msg)
 	}
 	return err
@@ -46,7 +46,7 @@ func waitReadError(err error, fresh bool) error {
 // readWaitCommit reads a commit_checks wait with the GitHub login of home.
 // Its first read binds the commit the branch or sha names; a branch that
 // names another one later resolves it as superseded.
-func (s *Service) readWaitCommit(ctx context.Context, w *store.RunWait, home domain.MemberID, now time.Time, fresh bool) (waitReading, error) {
+func (s *Service) readWaitCommit(ctx context.Context, w *store.RunWait, home domain.MemberID, now time.Time, fresh, first bool) (waitReading, error) {
 	r := waitReading{link: "https://github.com/" + w.Repo}
 	src, ok := s.pr.(prSnapshots)
 	if !ok {
@@ -56,7 +56,7 @@ func (s *Service) readWaitCommit(ctx context.Context, w *store.RunWait, home dom
 	snap, err := src.CommitSnapshot(ctx, home, w.Repo, ref, w.HeadSHA, fresh)
 	r.head = cmp.Or(w.HeadSHA, snap.HeadSHA)
 	if err != nil {
-		return r, waitReadError(err, fresh)
+		return r, waitReadError(err, first)
 	}
 	r.link += "/commit/" + snap.HeadSHA
 	r.observed.HeadSHA = snap.HeadSHA
@@ -110,7 +110,7 @@ func (s *Service) pollEvery(busy bool) time.Duration {
 // also resolves on a later head whose checks finished after it began. A
 // named head that a push replaced before its checks finished resolves as
 // superseded; one not yet seen is waited for, up to namedHeadGrace.
-func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.MemberID, now time.Time, fresh bool) (waitReading, error) {
+func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.MemberID, now time.Time, fresh, first bool) (waitReading, error) {
 	ref := fmt.Sprintf("%s#%d", w.Repo, w.Number)
 	r := waitReading{link: "https://github.com/" + w.Repo + "/pull/" + strconv.Itoa(w.Number)}
 	src, ok := s.pr.(prSnapshots)
@@ -119,7 +119,7 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 	}
 	snap, err := src.Snapshot(ctx, home, w.Repo, w.Number, w.Kind == protocol.WaitKindPRChecks, fresh)
 	if err != nil {
-		return r, waitReadError(err, fresh)
+		return r, waitReadError(err, first)
 	}
 	checks := countedChecks(snap, w.CreatedAt, now)
 	r.observed = protocol.WaitObserved{

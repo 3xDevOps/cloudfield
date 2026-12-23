@@ -432,3 +432,21 @@ func TestABranchStaysPinnedWhenItsChecksCannotBeRead(t *testing.T) {
 	h.clock.advance(2 * PRPollBusy)
 	h.wakeHas(owner.ID, "resolved: superseded.", "now points at commit "+shaOne+", not 2222222")
 }
+
+// What GitHub says at the deadline decides, not a read made seconds before.
+func TestTheReadAtADeadlineAsksGitHubAgain(t *testing.T) {
+	h, gh := newWaitPRHarness(t)
+	gh.set(func(f *fakeGitHub) {
+		f.checks[shaOne] = []fakeCheck{{ID: 1, Name: "build", Status: "in_progress"}}
+		f.branches = map[string]string{"release": shaTwo}
+		f.commitChecks = map[string][]fakeCheck{shaTwo: {{ID: 1, Name: "build", Status: "in_progress"}}}
+	})
+	commit, pull := h.run(h.ada, "Commit"), h.run(h.ada, "Pull")
+	h.mustReport(commit, "checks:acme/app@release,deadline=5s")
+	h.mustReport(pull, "pr:acme/app#7:checks,deadline=5s")
+	done := []fakeCheck{{ID: 1, Name: "build", Status: "completed", Conclusion: "success", Completed: h.clock.now().Add(time.Second).UTC().Format(time.RFC3339)}}
+	gh.set(func(f *fakeGitHub) { f.checks[shaOne], f.commitChecks[shaTwo] = done, done })
+	h.clock.advance(6 * time.Second)
+	h.wakeHas(commit.ID, "resolved: passed.")
+	h.wakeHas(pull.ID, "resolved: passed.")
+}
