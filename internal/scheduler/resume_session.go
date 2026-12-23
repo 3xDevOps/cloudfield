@@ -236,7 +236,12 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		case readErr != nil && !os.IsNotExist(readErr):
 			return refuse(fmt.Errorf("scheduler: resume: read the session's record: %w", readErr))
 		}
+		turns, since, readErr := s.cfg.Store.RunRefusals(ctx, run, latest.HarnessSessionID)
+		if readErr != nil {
+			return refuse(fmt.Errorf("scheduler: resume: %w", readErr))
+		}
 		entry = s.entryFromSidecar(latest, sidecar{
+			RefusedTurns: turns, RefusedSince: since,
 			RunID: string(run), WorkspaceID: string(latest.WorkspaceID), Mode: open.Mode, AgentSessionID: latest.HarnessSessionID,
 			RelaunchedAt: &now, EvidenceIdentity: fmt.Sprintf("launch:%d", now.UnixNano()),
 			Starting: &startIntent{Step: protocol.SandboxStepStart}, EndedBefore: endedAs(latest),
@@ -266,6 +271,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 				entry.starting = nil
 			}
 		}
+	}
+	if entry.refusedTurns != 0 && (open.Mode != latest.Mode || login != nil && accountErr == nil && login.account != latest.Account()) {
+		s.clearRefusalsLocked(entry)
 	}
 	entry.status, entry.reason, entry.activity = domain.RunNeedsAttention, "", open.Activity
 	s.runs[run] = entry

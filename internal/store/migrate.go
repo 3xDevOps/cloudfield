@@ -5075,6 +5075,12 @@ CREATE TABLE room_mentions (
 );
 CREATE INDEX idx_room_mentions_unseen ON room_mentions(member_id) WHERE seen_at IS NULL;
 `,
+	// v217: how many turns in a row the model provider refused, when they
+	// stopped the session's wakes, in nanoseconds, and the conversation they
+	// were refused in, which a resume of the ended session takes up.
+	`ALTER TABLE runs ADD COLUMN refused_turns INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN refused_since INTEGER;
+ALTER TABLE runs ADD COLUMN refused_conversation TEXT NOT NULL DEFAULT '';`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

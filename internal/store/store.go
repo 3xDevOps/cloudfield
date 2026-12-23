@@ -273,6 +273,11 @@ type Store interface {
 	// before the server recorded it.
 	RunAgentCost(ctx context.Context, id domain.RunID) (cost float64, known bool, err error)
 	SetRunAgentCost(ctx context.Context, id domain.RunID, cost float64) error
+	// RunRefusals is how many turns in a row the model provider refused in
+	// run's conversation and when they stopped its wakes, zero for another
+	// conversation than SetRunRefusals recorded.
+	RunRefusals(ctx context.Context, id domain.RunID, conversation string) (turns int, since time.Time, err error)
+	SetRunRefusals(ctx context.Context, id domain.RunID, conversation string, turns int, since time.Time) error
 	// CopyAgentCosts fills the sessions the column's migration left to be
 	// filled: with their cost in costs, or else as not known.
 	CopyAgentCosts(ctx context.Context, costs map[domain.RunID]float64) error

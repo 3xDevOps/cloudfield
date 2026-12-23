@@ -1099,7 +1099,8 @@ A provider that refused a conversation tends to refuse every later turn in
 it. After 3 prompt turns in a row that ended with `refusal`, whatever started
 them, mail starts no turn in the session and its reason is
 `The model provider refused 3 turns in a row`. The count goes up with each
-further refused turn and outlasts a server restart. Mail stays unread, and
+further refused turn, and outlasts a server restart and a close: a session
+resumed on the same conversation is still stopped. Mail stays unread, and
 each session whose mail is unread at the third refusal gets one message:
 `Session <id> could not read your message: the model provider refused its last 3 turns.`
 What you type is still sent, as you typed it.
