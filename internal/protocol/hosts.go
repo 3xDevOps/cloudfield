@@ -18,7 +18,54 @@ const (
 	// MethodHostMemberSet lets a host serve the caller's own home or
 	// withdraws that.
 	MethodHostMemberSet = "host.member.set"
+	// MethodHostJoinCode makes a join code, replacing any earlier one;
+	// super admin.
+	MethodHostJoinCode = "host.join_code"
+	// MethodRunStartElsewhere starts a session whose machine is gone on
+	// another one, from its last saved work.
+	MethodRunStartElsewhere = "run.start_elsewhere"
 )
+
+// RunMachineServer is RunLaunchParams.MachineID for this server itself.
+const RunMachineServer = "server"
+
+// The values of RunMachine.State.
+const (
+	RunMachineConnected   = "connected"
+	RunMachineUnreachable = "unreachable"
+	// RunMachineLost is a machine a person removed or declared gone: the
+	// session can start elsewhere.
+	RunMachineLost = "lost"
+)
+
+// RunMachine is the joined machine a session runs on.
+type RunMachine struct {
+	ID    string     `json:"id"`
+	Name  string     `json:"name"`
+	State string     `json:"state"`
+	Since *time.Time `json:"since,omitempty"`
+	// SavedAt is when the session's work on that machine was last saved to
+	// this server, absent before the first save.
+	SavedAt *time.Time `json:"saved_at,omitempty"`
+}
+
+// HostJoinCodeParams are the params of host.join_code. Address is what the
+// machine dials; empty takes the server's own answer.
+type HostJoinCodeParams struct {
+	Address string `json:"address,omitempty"`
+}
+
+// HostJoinCodeResult is the only time the code is shown.
+type HostJoinCodeResult struct {
+	Code      string    `json:"code"`
+	Address   string    `json:"address"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// RunStartElsewhereParams are the params of run.start_elsewhere.
+type RunStartElsewhereParams struct {
+	RunID string `json:"run_id"`
+}
 
 // The values of Host.Link.
 const (
@@ -34,8 +81,12 @@ type Host struct {
 	// Fingerprint is the SHA256 fingerprint of the host's key, to compare
 	// with the one the host printed when it joined.
 	Fingerprint string `json:"fingerprint"`
-	// Mode is joined, named, on or off.
-	Mode       string `json:"mode"`
+	// Mode is joined, named, on or off. A machine that is off keeps its
+	// sessions and takes no new one: it is draining while Sessions is above
+	// zero.
+	Mode string `json:"mode"`
+	// Sessions is how many sessions have their VM on the machine.
+	Sessions   int    `json:"sessions"`
 	SessionCap int    `json:"session_cap"`
 	Release    string `json:"release,omitempty"`
 	Protocol   int    `json:"protocol,omitempty"`

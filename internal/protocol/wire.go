@@ -49,7 +49,10 @@ type Run struct {
 	TaskBytes int `json:"task_bytes,omitempty"`
 	// Subsessions is set on a run.list row with finished subsessions.
 	Subsessions *RunSubsessions `json:"subsessions,omitempty"`
-	Title       string          `json:"title,omitempty"`
+	// Machine is the joined machine the session is on, absent for a session
+	// on this server.
+	Machine *RunMachine `json:"machine,omitempty"`
+	Title   string      `json:"title,omitempty"`
 	// TitleRedacted marks a Title a carried session's agent set that the
 	// reader does not read: Title is then "<owner name>'s carried session".
 	TitleRedacted bool   `json:"title_redacted,omitempty"`
@@ -845,6 +848,10 @@ type RunLaunchParams struct {
 	// nests with aether-prepared, or is taken by or nests with an existing
 	// branch. Empty or blank lets the server name it.
 	Branch string `json:"branch,omitempty"`
+	// MachineID pins the session to a joined machine, or to this server
+	// with RunMachineServer. Empty lets the server pick. A pinned machine
+	// that cannot take the session refuses the launch with the reason.
+	MachineID string `json:"machine_id,omitempty"`
 }
 
 // ErrorReasonInvalidBranchName is the data.reason of the -32602 run.launch
