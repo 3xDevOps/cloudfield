@@ -115,11 +115,11 @@ func (f *fakeWorkerSignIns) called() []workerSignInCall {
 	return slices.Clone(f.calls)
 }
 
-// count is how often op was called for attempt.
-func (f *fakeWorkerSignIns) count(op string, attempt domain.LoginID) int {
+// removals is how often RemoveSignIn was called for attempt.
+func (f *fakeWorkerSignIns) removals(attempt domain.LoginID) int {
 	n := 0
 	for _, c := range f.called() {
-		if c.op == op && c.attempt == attempt {
+		if c.op == "remove" && c.attempt == attempt {
 			n++
 		}
 	}
@@ -384,7 +384,7 @@ func TestCancellingASignInAWorkerIsStarting(t *testing.T) {
 				return e.sched.loginSignIns[id].cancelled != nil
 			})
 			if asked {
-				waitFor(t, "the cancel's removal", func() bool { return workers.count("remove", id) == 1 })
+				waitFor(t, "the cancel's removal", func() bool { return workers.removals(id) == 1 })
 			}
 			release()
 			if err := received(t, "the start", started); err == nil || !strings.Contains(err.Error(), "the sign-in was cancelled") {
@@ -397,7 +397,7 @@ func TestCancellingASignInAWorkerIsStarting(t *testing.T) {
 			if asked {
 				starts, removals = 1, 2
 			}
-			if workers.starts() != starts || workers.count("remove", id) != removals || e.sandboxesLeft() != 0 {
+			if workers.starts() != starts || workers.removals(id) != removals || e.sandboxesLeft() != 0 {
 				t.Fatalf("the workers were asked %+v, %d VMs left; want %d starts, %d removals of the attempt and none left", workers.called(), e.sandboxesLeft(), starts, removals)
 			}
 			if got := e.defaultLogin(t); got != defaultLoginFile {
@@ -447,7 +447,7 @@ func TestAWorkerStartOfUnknownOutcomeIsRemoved(t *testing.T) {
 	if _, err := e.sched.StartLoginSignIn(t.Context(), e.member.ID, id, 80, 24); !errors.Is(err, workers.startErr) {
 		t.Fatalf("start = %v; want the worker's error", err)
 	}
-	if workers.count("remove", id) != 1 || e.sandboxesLeft() != 0 {
+	if workers.removals(id) != 1 || e.sandboxesLeft() != 0 {
 		t.Fatalf("the workers were asked %+v, %d VMs left; want the attempt removed", workers.called(), e.sandboxesLeft())
 	}
 	if _, err := e.sched.LoginSignInResult(t.Context(), e.member.ID, "claude", id); !errors.Is(err, workers.startErr) {
@@ -593,9 +593,9 @@ func TestASweepAndASignInOnAWorkerNeverOverlap(t *testing.T) {
 	id := e.beginDefault(t)
 	e.startOpen(t, id)
 	agedHome(t, home)
-	asked := workers.count("remove", "")
+	asked := workers.removals("")
 	e.sched.sweepScratch(t.Context())
-	if _, err := os.Lstat(home); err != nil || !workers.running(id) || workers.count("remove", "") != asked {
+	if _, err := os.Lstat(home); err != nil || !workers.running(id) || workers.removals("") != asked {
 		t.Fatalf("a sweep during a sign-in: home %v, VM running %v; want both kept and no worker asked", err, workers.running(id))
 	}
 	if err := e.sched.CancelLoginSignIn(t.Context(), e.member.ID, "claude", id); err != nil {
