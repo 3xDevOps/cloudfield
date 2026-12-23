@@ -646,12 +646,15 @@ longer remembers making.
 
 The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
 it. **Undo** returns the agent to the original conversation, until the next
-message is sent; it does not start stopped processes again.
+message is sent; it does not start stopped processes again. `cloudfield logs`
+and an exported conversation keep the removed messages and mark the unwind.
 
 You can unwind to any message that started a turn since the agent's
 conversation began. One [steered](#the-composer) into a running turn, one
-before `/clear` or a new conversation, and one before a switch from Standard
-cannot be picked. If Codex was interrupted in the reply just before the message, that
+before a new conversation, and one before a switch from Standard or the first
+after it cannot be picked. Nor can any once `/clear`, `/reset` or `/new` was
+sent, because the agent cannot copy its conversation after that. If Codex was
+interrupted in the reply just before the message, that
 reply and its message go too, because Codex does not keep an unfinished reply.
 
 Unwinding needs permission to steer the session, and the session's control

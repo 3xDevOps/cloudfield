@@ -59,6 +59,11 @@ const maxUnwindPoints = 16
 // the agent never finished answering. Without a reply to keep, the one point
 // has no MessageID: a new conversation.
 func UnwindPoints(log *Log, seq int64) ([]UnwindPoint, error) {
+	if gone, err := cleared(log); err != nil {
+		return nil, err
+	} else if gone {
+		return nil, refuseUnwind("the conversation was cleared with a command, and the agent cannot copy one after that")
+	}
 	var points []UnwindPoint
 	var from int64
 	messages, turnMessages, found, finished := 0, 0, false, false
@@ -84,7 +89,7 @@ func UnwindPoints(log *Log, seq int64) ([]UnwindPoint, error) {
 		for _, it := range slices.Backward(items) {
 			prompt := it.Kind == KindMessage && it.Message != nil && it.Message.Role == "user"
 			switch {
-			case it.Kind == KindReset, prompt && startsAnew(it.Message.Text):
+			case it.Kind == KindReset:
 				if !found {
 					return nil, refuseUnwind("the agent started a new conversation after this message")
 				}
@@ -120,6 +125,27 @@ func UnwindPoints(log *Log, seq int64) ([]UnwindPoint, error) {
 				if len(points) == maxUnwindPoints {
 					return points, nil
 				}
+			}
+		}
+		before = items[0].Seq
+	}
+}
+
+// cleared reports whether a person cleared the agent's conversation from
+// within: Claude then goes on in a transcript that its session id, which a
+// copy or an undo would open, does not name.
+func cleared(log *Log) (bool, error) {
+	for before := int64(math.MaxInt64); ; {
+		items, err := log.ReadBefore(before, 512)
+		if err != nil || len(items) == 0 {
+			return false, err
+		}
+		for _, it := range slices.Backward(items) {
+			switch {
+			case it.Kind == KindReset:
+				return false, nil
+			case it.Kind == KindMessage && it.Message != nil && it.Message.Role == "user" && startsAnew(it.Message.Text):
+				return true, nil
 			}
 		}
 		before = items[0].Seq

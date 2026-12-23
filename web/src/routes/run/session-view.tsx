@@ -671,7 +671,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
               }}
-              className={cn(sessionColumn, 'min-w-0 overflow-x-clip', rowGap(item), item.unwound && 'opacity-muted', index === count - 1 && 'pb-[calc(var(--composer-height)+1rem)]', index === 0 && 'pt-6.5')}
+              className={cn(sessionColumn, 'min-w-0 overflow-x-clip', rowGap(item), item.unwound && 'opacity-75', index === count - 1 && 'pb-[calc(var(--composer-height)+1rem)]', index === 0 && 'pt-6.5')}
             >
               <RunFileLinks run={run}>
                 <TimelineRow item={item} ctx={ctx} />

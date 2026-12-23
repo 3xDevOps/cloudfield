@@ -58,9 +58,22 @@ describe('an unwound conversation', () => {
   it('goes back only to messages after the conversation last began', () => {
     const reset = item('reset', 1)
     expect(unwindsOf(appendItems([], [...turn(1, 'one'), reset, ...turn(2, 'two')])).start).toBeGreaterThanOrEqual(reset.seq)
-    const clear = turn(3, '/clear')
-    expect(unwindsOf(appendItems([], [...clear, ...turn(4, 'four')])).start).toBe(clear[1]!.seq)
+    const cleared = appendItems([], [...turn(3, '/clear'), ...turn(4, 'four')])
+    expect(unwindsOf(cleared).start).toBe(Infinity)
+    const again = item('reset', 5)
+    expect(unwindsOf(appendItems(cleared, [again])).start).toBe(again.seq)
   })
+})
+
+it('offers the undo of an unwind to the first message, and its messages again after it', () => {
+  const one = turn(1, 'one')
+  const unwind = item('unwind', 1, { unwind: { from: one[0]!.seq, messages: 1 } })
+  const reset = item('reset', 1)
+  let turns = appendItems([], [...one, unwind, reset])
+  expect(unwindsOf(turns)).toMatchObject({ undoable: unwind.seq, start: reset.seq })
+  turns = appendItems(turns, [item('unwind', 1, { unwind: { from: unwind.seq, undo: true } })])
+  expect(unwindsOf(turns)).toMatchObject({ undoable: undefined, start: 0 })
+  expect(words(rowsOf(turns))).toEqual(['one', 're one'])
 })
 
 it('offers only the message that started a turn', () => {

@@ -1,18 +1,8 @@
 import { useCallback, useMemo, useState } from 'react'
 import type * as React from 'react'
 import { MessageSquare, Undo2 } from '@/components/icons'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { Confirm } from '@/components/confirm'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
 import { well } from '@/components/ui/code'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -87,11 +77,9 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 const quote = 'line-clamp-2 min-w-0 break-words whitespace-pre-wrap'
 
-function Confirm({ row, later, run, agent, onDone, onClose }: { row: UserRow; later: number; run: RunRecord; agent: AgentTerminal; onDone: () => void; onClose: () => void }) {
+function UnwindConfirm({ row, later, run, agent, nav, onClose }: { row: UserRow; later: number; run: RunRecord; agent: AgentTerminal; nav: RunNavigation; onClose: () => void }) {
   const state = useStore((s) => s.acpSessions[run.id]?.state)
   const control = useImplicitControl(run, agent)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string>()
   const working = state?.turn_in_flight === true
   const tasks = (state?.tasks ?? []).map((task) => task.description || task.type || task.id)
   const interrupt = () => new Promise<void>((resolve, reject) => {
@@ -101,60 +89,39 @@ function Confirm({ row, later, run, agent, onDone, onClose }: { row: UserRow; la
     }, () => reject(new Error('This tab did not get control of the session. Nothing was unwound.')))
   })
   const unwind = async () => {
-    setBusy(true)
-    setError(undefined)
-    try {
-      if (useStore.getState().acpSessions[run.id]?.state?.turn_in_flight) {
-        await interrupt()
-        await turnEnd(run.id)
-      }
-      useStore.getState().upsertRun(await api.runUnwind(run.id, row.seq!, false, sessionLease(useStore, run.id)))
-      putBack(run, row)
-      onDone()
-    } catch (err) {
-      setError(errorSentence(err))
-      setBusy(false)
+    if (useStore.getState().acpSessions[run.id]?.state?.turn_in_flight) {
+      await interrupt()
+      await turnEnd(run.id)
     }
+    useStore.getState().upsertRun(await api.runUnwind(run.id, row.seq!, false, sessionLease(useStore, run.id)))
+    putBack(run, row)
   }
   return (
-    <AlertDialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
-      <AlertDialogContent>
-        <AlertDialogHeader icon={<Undo2 />}>
-          <AlertDialogTitle>Unwind to before this message?</AlertDialogTitle>
-          <AlertDialogDescription>
-            The agent forgets this message{later > 0 && ` and the ${later === 1 ? 'one' : later} after it`}. Its text returns to the message box. Files stay as they are.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <p className={cn(well, 'px-3 py-2 text-ui-sm')}><span className={quote}>{row.body}</span></p>
-        <div className="flex flex-col gap-1 text-ui-sm text-muted">
-          <p>{working ? 'Interrupts the agent’s turn, and stops' : 'Stops'} everything the agent is running: commands, subagents and workflows.</p>
-          {tasks.length > 0 && (
-            <ul className="list-disc space-y-0.5 pl-4 text-text">
-              {tasks.slice(0, 5).map((task, index) => <li key={index} className="break-words">{task}</li>)}
-              {tasks.length > 5 && <li className="text-muted">and {tasks.length - 5} more</li>}
-            </ul>
-          )}
-        </div>
-        {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <AlertDialogFooter escapeHint={!busy}>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant={working || tasks.length > 0 ? 'danger' : 'primary'}
-            disabled={busy}
-            onClick={(event) => {
-              event.preventDefault()
-              void unwind()
-            }}
-          >
-            {busy ? 'Unwinding…' : 'Unwind'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <Confirm
+      title="Unwind to before this message?"
+      description={`The agent forgets this message and ${later === 0 ? 'its reply' : `everything after it, ${later + 1} messages in all`}. This message’s text returns to the message box. Files stay as they are. You can undo this until the next message is sent.`}
+      action="Unwind"
+      pending="Unwinding…"
+      tone={working || tasks.length > 0 ? 'danger' : undefined}
+      onConfirm={unwind}
+      focusAfter={nav.focusComposer}
+      onClose={onClose}
+    >
+      <p className={cn(well, 'px-3 py-2 text-ui-sm')}><span className={quote}>{row.body}</span></p>
+      <div className="flex flex-col gap-1 text-ui-sm text-muted">
+        <p>{working ? 'Interrupts the agent’s turn, and stops' : 'Stops'} everything the agent is running: commands, subagents and workflows.</p>
+        {tasks.length > 0 && (
+          <ul className="list-disc space-y-0.5 pl-4 text-text">
+            {tasks.slice(0, 5).map((task, index) => <li key={index} className="break-words">{task}</li>)}
+            {tasks.length > 5 && <li className="text-muted">and {tasks.length - 5} more</li>}
+          </ul>
+        )}
+      </div>
+    </Confirm>
   )
 }
 
-function Picker({ run, targets, onPick, onClose }: { run: RunRecord; targets: UserRow[]; onPick: (row: UserRow) => void; onClose: () => void }) {
+function Picker({ run, targets, cleared, onPick, onClose }: { run: RunRecord; targets: UserRow[]; cleared: boolean; onPick: (row: UserRow) => void; onClose: () => void }) {
   const more = useStore((s) => s.acpSessions[run.id]?.more === true)
   const loading = useStore((s) => s.acpSessions[run.id]?.olderLoading === true)
   const self = useStore((s) => s.info?.member.id)
@@ -168,7 +135,7 @@ function Picker({ run, targets, onPick, onClose }: { run: RunRecord; targets: Us
     <CommandDialog open onOpenChange={(open) => { if (!open) onClose() }} title="Unwind to a message" description="Pick the message to go back to. The agent forgets it and everything after it." shouldFilter={false} showCloseButton={false}>
       <CommandInput value={query} onValueChange={setQuery} placeholder="Unwind to which message?" aria-label="Search your messages" />
       <CommandList>
-        <CommandEmpty>{targets.length === 0 ? 'No message to go back to.' : 'Nothing matches.'}</CommandEmpty>
+        <CommandEmpty>{cleared ? 'This conversation was cleared with a command, so the agent cannot go back in it.' : targets.length === 0 ? 'No message to go back to.' : 'Nothing matches.'}</CommandEmpty>
         <CommandGroup value="messages">
           {shown.map((row) => (
             <CommandItem key={row.id} value={row.id} onSelect={() => onPick(row)} className="data-[selected=true]:[&_.text-muted]:text-text">
@@ -179,7 +146,7 @@ function Picker({ run, targets, onPick, onClose }: { run: RunRecord; targets: Us
               </span>
             </CommandItem>
           ))}
-          {more && (
+          {more && !cleared && (
             <CommandItem value="load-earlier" disabled={loading} onSelect={() => void loadOlderItems(useStore, api, run.id)}>
               {loading ? 'Loading earlier messages…' : 'Load earlier messages'}
             </CommandItem>
@@ -212,18 +179,15 @@ export function useUnwind(run: RunRecord, agent: AgentTerminal, nav: RunNavigati
   if (asking && can) {
     const held = rows.filter((held): held is UserRow => held.kind === 'user' && !held.unwound && (held.delivery === undefined || held.delivery === 'Sent'))
     dialog = asking === 'pick'
-      ? <Picker run={run} targets={held.filter((held) => held.seq !== undefined && held.seq > after).reverse()} onPick={setAsking} onClose={() => setAsking(undefined)} />
+      ? <Picker run={run} targets={held.filter((held) => held.seq !== undefined && held.seq > after).reverse()} cleared={after === Infinity} onPick={setAsking} onClose={() => setAsking(undefined)} />
       : (
-        <Confirm
+        <UnwindConfirm
           row={asking}
           later={held.length - 1 - held.findIndex((held) => held.seq === asking.seq)}
           run={run}
           agent={agent}
+          nav={nav}
           onClose={() => setAsking(undefined)}
-          onDone={() => {
-            setAsking(undefined)
-            requestAnimationFrame(() => nav.focusComposer())
-          }}
         />
       )
   }
@@ -235,6 +199,11 @@ export function UnwoundRow({ row, runID, undo }: { row: Extract<SessionRow, { ki
   const open = useStore((s) => s.expandedRows[runID]?.[row.id] ?? false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const toggle = () => {
+    useStore.getState().setSessionRow(runID, row.id, !open)
+    // Following the newest message would scroll this row away as the others appear.
+    if (!open) useStore.getState().revealSessionRow(runID, row.id)
+  }
   const press = () => {
     setBusy(true)
     setError(undefined)
@@ -245,7 +214,7 @@ export function UnwoundRow({ row, runID, undo }: { row: Extract<SessionRow, { ki
       <div className="flex min-h-7 min-w-0 items-center gap-1">
         <Undo2 aria-hidden className="mr-1 size-3.5 shrink-0 text-icon-faint" />
         <span className="min-w-0 truncate">Unwound {plural(row.messages, 'message')}</span>
-        <Button variant="ghost" size="sm" aria-expanded={open} aria-label={open ? 'Hide the unwound messages' : 'Show the unwound messages'} onClick={() => useStore.getState().setSessionRow(runID, row.id, !open)}>{open ? 'Hide' : 'Show'}</Button>
+        <Button variant="ghost" size="sm" aria-expanded={open} aria-label={open ? 'Hide the unwound messages' : 'Show the unwound messages'} onClick={toggle}>{open ? 'Hide' : 'Show'}</Button>
         {undo && row.undoable && <Button variant="ghost" size="sm" disabled={busy} aria-label="Undo the unwind" onClick={press}>{busy ? 'Undoing…' : 'Undo'}</Button>}
         <span aria-hidden className="h-px min-w-4 flex-1 bg-seam" />
         <span className="shrink-0 pl-1 text-icon-faint tabular-nums"><RelativeTime at={row.at} /></span>

@@ -89,7 +89,7 @@ it('goes back to the message picked with /unwind, puts its text in the box and o
   ])
   await userEvent.click(within(picker).getByRole('option', { name: /round the totals/ }))
   const ask = await screen.findByRole('alertdialog', { name: 'Unwind to before this message?' })
-  expect(ask.textContent).toContain('The agent forgets this message and the one after it.')
+  expect(ask.textContent).toContain('The agent forgets this message and everything after it, 2 messages in all.')
   expect(ask.textContent).toContain('Stops everything the agent is running')
   await userEvent.click(within(ask).getByRole('button', { name: 'Unwind' }))
   await waitFor(() => expect(box().value).toBe('round the totals'))

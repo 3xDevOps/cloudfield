@@ -164,6 +164,67 @@ func TestAnUnwindThatDoesNotOpenPutsTheConversationBack(t *testing.T) {
 	}
 }
 
+// An undo the agent then does not open leaves the message removed, and can be
+// tried again.
+func TestAnUndoThatDoesNotOpenKeepsTheUnwind(t *testing.T) {
+	t.Parallel()
+	e, rt, run := unwindEnv(t, "say pong", "second")
+	original := e.sched.acp.session(run).SessionID()
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	fork := e.sched.acp.session(run).SessionID()
+	rt.fixture.LoseSessions = new(atomic.Bool)
+	var opens atomic.Int32
+	rt.fixture.OnRequest = func(method string, _ json.RawMessage) {
+		if method == acp.AgentMethodInitialize {
+			rt.fixture.LoseSessions.Store(opens.Add(1) == 1)
+		}
+	}
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err == nil {
+		t.Fatal("the undo succeeded")
+	}
+	if got := e.sched.acp.session(run).SessionID(); got != fork {
+		t.Fatalf("the session is on %q, want %s", got, fork)
+	}
+	if removed, err := e.sched.unwoundFrom(run); err != nil || !removed.Prompt("second") {
+		t.Fatalf("the message does not count as removed: %+v, %v", removed, err)
+	}
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.sched.acp.session(run).SessionID(); got != original {
+		t.Fatalf("after the second undo the session is on %q, want %s", got, original)
+	}
+	if removed, err := e.sched.unwoundFrom(run); err != nil || removed.Prompt("second") {
+		t.Fatalf("the message still counts as removed: %+v, %v", removed, err)
+	}
+}
+
+// A recorded unwind holds although the log went on before the agent opened
+// its conversation.
+func TestAnUnwindIsRecordedBeforeItsConversationOpens(t *testing.T) {
+	t.Parallel()
+	e, rt, run := unwindEnv(t, "say pong", "second")
+	recorded := make(chan string, 1)
+	var opens atomic.Int32
+	rt.fixture.OnRequest = func(method string, _ json.RawMessage) {
+		if method == acp.AgentMethodInitialize && opens.Add(1) == 1 {
+			row, err := e.db.GetRun(t.Context(), run)
+			if err != nil {
+				t.Error(err)
+			}
+			recorded <- row.HarnessSessionID
+		}
+	}
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-recorded; !strings.HasPrefix(got, "fork-") {
+		t.Fatalf("the session recorded %q while its agent started, want the copy", got)
+	}
+}
+
 // A server that stopped between recording the unwind and opening its
 // conversation opens it when it is back.
 func TestARestartFinishesAnUnwind(t *testing.T) {

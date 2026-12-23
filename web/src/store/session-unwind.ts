@@ -15,11 +15,11 @@ export interface Unwinds {
   cuts: Cut[]
   /** The unwind that can still be undone. */
   undoable?: number
-  /** The item the agent's conversation began at, as far as Cloudfield can tell: an unwind goes back to a later one. */
+  /** The item the agent's conversation began at: an unwind goes back to a later one. Infinity once a command cleared it. */
   start: number
 }
 
-// What internal/acphost/unwind.go UnwindPoints stops at.
+// What internal/acphost/unwind.go UnwindPoints stops at or refuses.
 const startsAnew = (item: SessionItem) => item.kind === 'reset' ||
   (item.kind === 'message' && item.message?.role === 'user' && /^\s*\/(clear|reset|new)(\s|$)/.test(item.message.text)) ||
   (item.kind === 'notice' && item.notice?.title === 'Switched from Standard')
@@ -38,11 +38,11 @@ function marksOf(turn: Turn): SessionItem[] {
 export function unwindsOf(turns: Turn[]): Unwinds {
   let cuts: Cut[] = []
   let undoable: number | undefined
-  let start = 0
+  const starts: SessionItem[] = []
   for (const item of turns.flatMap(marksOf)) {
     if (!item.unwind) {
-      start = item.seq
-      undoable = undefined
+      starts.push(item)
+      if (item.kind === 'notice') undoable = undefined
       continue
     }
     const { from, undo = false, messages = 0 } = item.unwind
@@ -50,11 +50,12 @@ export function unwindsOf(turns: Turn[]): Unwinds {
     cuts.push({ from, to: item.seq, messages, undo })
     undoable = undo ? undefined : item.seq
   }
+  const start = starts.filter(({ seq }) => !cuts.some((cut) => seq >= cut.from && seq <= cut.to)).at(-1)
   const wentOn = turns.at(-1)?.items.some((item) => item.kind === 'turn_start' && item.seq > (undoable ?? Infinity))
   return {
     cuts: cuts.filter((cut) => !cuts.some((outer) => outer !== cut && outer.from <= cut.from && outer.to >= cut.to)),
     undoable: wentOn ? undefined : undoable,
-    start,
+    start: start?.kind === 'message' ? Infinity : start?.seq ?? 0,
   }
 }
 

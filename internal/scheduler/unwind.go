@@ -97,6 +97,8 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 	if known {
 		next.PreviousCost = &cost
 	}
+	// back takes next back, should its conversation not open.
+	back := acphost.Unwind{Undo: true, Conversation: next.Previous}
 	charged := new(float64)
 	if undo {
 		undone, undoErr := acphost.UndoPoint(sess.Log(), seq)
@@ -104,6 +106,9 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 			return undoErr
 		}
 		next.From, next.Undo, next.Conversation, charged = seq, true, undone.Previous, undone.PreviousCost
+		// The unwind again, which can still be undone.
+		back = undone
+		back.Conversation = next.Previous
 	} else {
 		points, pointsErr := acphost.UnwindPoints(sess.Log(), seq)
 		if pointsErr != nil {
@@ -130,12 +135,16 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 	if err = acphost.AppendUnwind(logPath, s.cfg.DurableHistory, next); err != nil {
 		return errors.Join(err, s.openUnwound(ctx, entry))
 	}
+	s.recordUnwound(ctx, entry, next.Conversation)
 	s.setAgentCost(ctx, run, charged)
 	if err = s.openUnwound(ctx, entry); err != nil {
-		back := acphost.Unwind{From: s.lastUnwind(run), Undo: true, Conversation: next.Previous}
+		if back.Undo {
+			back.From = s.lastUnwind(run)
+		}
 		if backErr := acphost.AppendUnwind(logPath, s.cfg.DurableHistory, back); backErr != nil {
 			return errors.Join(err, backErr)
 		}
+		s.recordUnwound(ctx, entry, back.Conversation)
 		s.setAgentCost(ctx, run, next.PreviousCost)
 		return errors.Join(err, s.openUnwound(ctx, entry))
 	}
@@ -168,6 +177,19 @@ func (s *Scheduler) unwindIdle(run domain.RunID, sess *acphost.Session) error {
 		return fmt.Errorf("%w: a message waits for the agent; take it back or let it be sent first", ErrInvalidTransition)
 	}
 	return nil
+}
+
+// recordUnwound has every later open of entry's session, and not only one that
+// finds the unwind last in the log, take conversation, empty for a new one.
+func (s *Scheduler) recordUnwound(ctx context.Context, entry *supervised, conversation string) {
+	err := s.cfg.Store.SetRunAgentSession(ctx, entry.runID, conversation)
+	err = errors.Join(err, s.acp.persist(entry, func() {
+		entry.agentSessionID = conversation
+		entry.conversationChosen = entry.conversationChosen || conversation == ""
+	}))
+	if err != nil {
+		slog.Warn("scheduler: record the unwound conversation", "run", entry.runID, "error", err)
+	}
 }
 
 // openUnwound starts entry's stopped agent on the conversation its item log
