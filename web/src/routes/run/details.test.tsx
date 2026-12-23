@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type * as apiModule from '@/lib/api'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
-import { container, contextFreshMs, contextPollMs, DoneNotes, Held, heldPollMs, LastInterruption, RunContext, SandboxSize, Status } from '@/routes/run/details'
+import { container, contextFreshMs, contextPollMs, DoneNotes, FoldSection, Held, heldPollMs, LastInterruption, RunContext, SandboxSize, Status } from '@/routes/run/details'
 import { useRecordedPullRequestReads } from '@/routes/run/session-pull-requests'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -37,6 +37,26 @@ describe('done history', () => {
     const bodies = screen.getAllByText(/completed/)
     expect(bodies.map((el) => el.textContent)).toEqual(['old note, just completed', 'new note, completed earlier'])
   })
+})
+
+it('folds a section to its title, count, action and what it pins, and stays folded for the next session', () => {
+  useStore.setState({ detailsFolded: {} })
+  const section = <FoldSection id="details-branches" title="Branch" count={3} inset={false} action={<button>Changes</button>} pinned={<p role="alert">not read</p>}>the body</FoldSection>
+  const first = render(section)
+  const title = () => screen.getByRole('button', { name: 'Branch 3' })
+  expect(title().getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('the body')).toBeTruthy()
+  fireEvent.click(title())
+  first.unmount()
+  render(section)
+  expect(title().getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByText('the body')).toBeNull()
+  expect(within(screen.getByRole('region', { name: 'Branch' })).getByRole('heading').textContent).toBe('Branch 3')
+  expect(screen.getByRole('button', { name: 'Changes' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toBe('not read')
+  fireEvent.click(title())
+  expect(screen.getByText('the body')).toBeTruthy()
+  expect(useStore.getState().detailsFolded).toEqual({})
 })
 
 it('shows private evidence on opening a listed session and replaces it when a recovered agent has no new status', async () => {
@@ -622,5 +642,26 @@ describe('what the session was given', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByText(/^v2 \/ built at launch,/)).toBeDefined()
     expect(outcome()).toBe('done given')
+  })
+
+  it('keeps a failed read in sight while folded, with its Retry, and a failed read of the open text', async () => {
+    useStore.setState({ detailsFolded: { 'details-context': true } })
+    vi.mocked(api.knowledgeDelivery).mockRejectedValueOnce(new ApiError(503, 'database is locked', -32603))
+      .mockResolvedValue({ switched_on: true, delivery: delivery({ text: packText }) })
+    await mount()
+    expect(screen.getByRole('alert').textContent).toContain('database is locked')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await act(async () => {})
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText('Given')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Context' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show the pack text' }))
+    await act(async () => {})
+    expect(screen.getByText(packText)).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Context' }))
+    vi.mocked(api.knowledgeDelivery).mockRejectedValue(new ApiError(503, 'disk I/O error', -32603))
+    await act(async () => useStore.getState().noteReachChange())
+    expect(screen.getByRole('alert').textContent).toBe('disk I/O error')
   })
 })

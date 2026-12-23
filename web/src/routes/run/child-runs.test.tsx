@@ -88,6 +88,23 @@ describe('child run usage', () => {
     expect(within(list).getByRole('listitem').textContent).toContain("On Bob's account, login console")
   })
 
+  it('keeps a failed read and its Retry in sight while folded, then counts what the read found', async () => {
+    const parent = run()
+    setUp([parent])
+    useStore.setState({ detailsFolded: { 'details-subsessions': true } })
+    const runChildren = vi.fn().mockRejectedValueOnce(new Error('run.children: store is closed')).mockResolvedValue({
+      root_run_id: 'run_1',
+      children: [child({})],
+      limits: { max_live: 8 },
+      usage: { runs: 2, metered_runs: 0, unmetered_runs: 2, input_tokens: 0, output_tokens: 0, cost_usd: 0, by_account: [] },
+    })
+    render(<ChildRuns run={toRecord(parent)} inset={false} client={fakeApi({ runChildren })} />)
+    fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: 'Subsessions 1' })).toBeDefined()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('list')).toBeNull()
+  })
+
   it('shows a failed read with the server message and reads again on Retry', async () => {
     const parent = run()
     setUp([parent, run({ id: 'run_c1', parent_run_id: 'run_1' })])

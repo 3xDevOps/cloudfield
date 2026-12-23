@@ -10,7 +10,7 @@ import { timeAgo } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { targetLink } from '@/lib/watches'
 import { cn } from '@/lib/utils'
-import { Row, Section } from '@/routes/run/details'
+import { FoldSection, Row } from '@/routes/run/details'
 import { SavedBranches } from '@/routes/run/saved-branches'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RepoPullRequests, RunPullRequest } from '@/routes/run/pull-request'
@@ -20,8 +20,8 @@ import type { RunRecord } from '@/store/runs'
 export function RunBranches({ run, pullRequest, nav, inset }: { run: RunRecord; pullRequest: RunPullRequest; nav: RunNavigation; inset: boolean }) {
   const { repos, openChecks } = pullRequest
   return (
-    <Section id="details-branches" title={repos.length > 1 ? 'Branches and pull requests' : 'Branch and pull requests'} inset={inset}
-      action={repos.length === 1 && <Button variant="link" size="sm" className="ml-auto coarse:min-h-11" aria-label="Open changes" onClick={() => nav.go('changes')}>Changes</Button>}>
+    <FoldSection id="details-branches" title={repos.length > 1 ? 'Branches and pull requests' : 'Branch and pull requests'} inset={inset}
+      action={repos.length === 1 && <Button variant="link" size="sm" className="coarse:min-h-11" aria-label="Open changes" onClick={() => nav.go('changes')}>Changes</Button>}>
       {repos.map((group, index) => (
         <div key={group.key} className={cn('flex flex-col gap-2', index > 0 && 'border-t border-seam pt-2')}>
           {group.repo && (
@@ -36,7 +36,7 @@ export function RunBranches({ run, pullRequest, nav, inset }: { run: RunRecord; 
           <SavedBranches key={run.id} run={run} repo={group.run.repo} />
         </div>
       ))}
-    </Section>
+    </FoldSection>
   )
 }
 

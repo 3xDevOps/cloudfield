@@ -1,7 +1,8 @@
 // Agent messages in a session's Details: newest first, and mail that arrives
 // while the reader is down the list waits behind a cue instead of moving the
 // rows under them. Only a real browser scrolls, sticks the cue and reports
-// where the list's top is.
+// where the list's top is. Its section, like Notes, folds and stays folded on
+// a reload, until a jump into it opens it again.
 //
 // The session and its mail are answered in the browser, as in lanes.spec.ts:
 // what is under test is the list, not how a session starts or sends mail.
@@ -131,3 +132,29 @@ for (const { where, width, height, phone } of [
     await expect(cue).toHaveCount(0)
   })
 }
+
+test('folded sections of Details stay folded across a reload, and Leave a comment opens Notes for good', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await setUp(page, aether, 12)
+  const messages = await openMessages(page)
+  const notes = page.locator('#run-details').getByRole('region', { name: 'Notes', exact: true })
+  const field = notes.getByRole('textbox', { name: 'Add a note' })
+  await messages.getByRole('button', { name: 'Agent messages 12', exact: true }).click()
+  await notes.getByRole('button', { name: /^Notes/ }).click()
+  await expect(messages.getByRole('article')).toHaveCount(0)
+  await expect(field).toHaveCount(0)
+
+  await page.reload()
+  await expect(messages.getByRole('button', { name: 'Agent messages 12', exact: true, expanded: false })).toBeVisible()
+  await expect(messages.getByRole('article')).toHaveCount(0)
+  await expect(notes.getByRole('button', { name: /^Notes/, expanded: false })).toBeVisible()
+
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Leave a comment…' }).click()
+  await expect(field).toBeFocused()
+  await expect(messages.getByRole('article')).toHaveCount(0)
+
+  await page.reload()
+  await expect(field).toBeVisible()
+  await expect(messages.getByRole('article')).toHaveCount(0)
+})

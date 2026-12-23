@@ -272,9 +272,9 @@ one file each (`server`, `agent-models`, `workspaces`, `runs`, `members`, `env-t
 `sessions`, `tiles`, `ui`). A new feature adds a slice file and one spread in
 `createRootStore`. Slices are typed against the whole root state, so a slice
 may read another's data. Only view preferences and local progress (theme,
-text size, sidebar width and collapse state, dock height, Details open,
-terminal zoom, single-key shortcuts, diff wrap, `activeWorkspace`, the
-owner filter (`ownerFilter`), each member's launch defaults and
+text size, sidebar width and collapse state, dock height, Details open and
+its folded sections, terminal zoom, single-key shortcuts, diff wrap,
+`activeWorkspace`, the owner filter (`ownerFilter`), each member's launch defaults and
 [tile layout](#session-tiles) (how the session page is split into panes),
 dismissed update versions, onboarding
 progress) are persisted under the `aether.ui` key; `persistedUi` in
@@ -7402,7 +7402,17 @@ sets its width from 320px to 560px by drag or arrow keys, 320px until then
 (`runDetailsWidth`, persisted). One width serves the inline panel and the
 sheet. Inline it is drawn no wider than leaves 560px for the view, less the
 320px Session tree rail when that is open beside it; the saved width is kept
-and applies again once there is room. Sections (`details.tsx`):
+and applies again once there is room.
+
+Every section but **Needs you**, **Last interruption** and the facts
+(**Details**) is a `FoldSection` (**Done** folds with **Notes**, which holds
+it): its title folds the body away, which unmounts it, and `detailsFolded`
+(persisted, keyed by the section's element id) keeps the folded ones for every
+session on the device. Every jump into Details (`nav.reveal`, **Leave a
+comment…**, a capture's **Answer**) goes through `showDetails` in
+`routes/run/index.tsx`, which unfolds the section it lands on. `pinned` holds what stays in sight while a section is folded: a
+failed read with its **Retry**, a note that was not sent, and the live region
+that announces a teammate's note. Sections (`details.tsx`), in order:
 
 - **Needs you**: `RequestCard`s for pending native inputs, teammate messages
   awaiting the controller with **Deny** / **Approve** through
@@ -7423,6 +7433,131 @@ and applies again once there is room. Sections (`details.tsx`):
   these, one card with the needs-you reason and the header's action as a
   secondary button, or "Nothing is waiting on you." When nothing else is
   waiting, a merged session or one showing **Checkout kept** omits this section.
+- **Details**: the task, Owner, Agent account (when it is someone else's),
+  Login (an added one, or "default" for a default login billed per use, with the **Billed per use** badge whose tooltip names
+  the account and login that pay, since a session does not know the
+  login's organisation), Agent and mode, **Permission prompts** (on a server
+  with `auto-allow`, while `auto_allow` is set or the session is a running
+  Enhanced one: "Always allow on · set on this session", "inherited from its
+  parent session", "from your setting" or "from *name*'s setting", "· turned
+  on by *name*" and when for an explicit choice, or "Auto-allow · Cloudfield default" with no time
+  for implicit allow, with **Turn off in this session**, which sends
+  `run.auto_allow.set` `off`, and a line that the setting or the parent
+  stays on for other sessions. When the server ended a choice because its
+  member could no longer steer the session (`auto_allow_lost_by`), "Always
+  allow was turned off: *name* could no longer steer this session." stands
+  in for "Asks you", with **Allow in this session** (`run.auto_allow.set` `on`), which replaces
+  Ask choices in attached subsessions, on a
+  running Enhanced session for a viewer who may steer it by the same check
+  as other steer controls (owner, protection and the workspace's
+  steer-others rule, which the steer-others note reads again), and no
+  follow control,
+  since the server refuses `inherit` there; no header badge shows.
+  Otherwise "Asks you". When the session's own
+  `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner
+  gets a control that sends `inherit` (`followTarget`): on a subsession whose
+  running Enhanced parent shows a choice of its own or inherited, **Follow
+  its parent session**, beside "its parent session has Always allow on,
+  turned on by *name* *when*; this session does not follow it"; else, when
+  the viewer launched it and their setting covers it, **Follow my setting**.
+  A line under it says what the click does: following the setting stops
+  the session asking; following the parent takes the parent's choice,
+  which ends at once if its chooser may not steer this session, so it
+  promises no end to asking.
+  While another member holds the session's control, Turn on and the
+  follow controls give way to "*name* controls this session, so Always
+  allow can be turned on only once they release it."; Turn off stays. The
+  follow controls also need a viewer who may steer the session. Nothing is
+  offered when what it would follow also asks, or when the
+  parent's record carries no state (not loaded, not running, or not
+  Enhanced), since the result is unknown. Each
+  call carries `was`, the session's own choice as last read (`ownChoice`); a
+  refusal reads the session and the launch defaults again), Created, Changed, In control,
+  Watching, Sandbox ("Starting", "Running", "Closing" while the session's
+  end runs, or "Removed"; an open session with no sandbox reads "Starting" while its
+  new sandbox is built, "Did not start" after a failed start and "None"
+  otherwise), Held back (the `lines` of `run.held` verbatim in plain
+  text, one per line, with a warning icon in the needs-you colour by the
+  label when there is at least one; shown only when there are lines or a
+  read failed, on a server that offers `run.held`, for a session that has
+  not finished. It is read when Details opens and 10 s after each answer
+  while it stays open; closing Details cancels a read in flight, and each
+  read gives up after 10 s where the browser has `AbortSignal.any`. The web
+  gateway lists every method, so a method-not-found answer from an older
+  server hides the row and ends the reads. Any other failed read keeps the
+  last lines and shows its error under them in muted text, led by "Could
+  not refresh: " when there are lines; an error that names no call, such as
+  a timeout, is shown as `run.held: <message>`. Past and current lines look
+  alike: the answer does not say which line is which), Sandbox size (the
+  session's `sandbox.disk` while the sandbox is awake or asleep: the size
+  against its limit, in the needs-you colour with a warning icon from 80
+  percent of it and in the failed colour with an alert icon at
+  `bound_bytes`, which the server sends only where the sandbox's writes
+  fail. Under it, at `bound_bytes`, a line in the text colour says "Writes
+  fail with "No space left on device" until files are deleted. The session
+  keeps running.", the quoted error never broken across lines; short of it,
+  with `bound_bytes` set, a muted line says "Started over its limit and may
+  keep that size: writes fail once it grows." for a sandbox over its limit
+  with an allowance, or from 80 percent "At the limit, writes fail until
+  files are deleted." Then each part on its own line, largest first, then
+  saved memory and the checkout base, each with a muted "not counted" kept
+  on its size's line, then when it was measured on a muted line.
+  Every size of the disk limit, here, in Storage and in the Activity line,
+  is in GB to one decimal, as the server writes them), Archived, and **Last
+  reason**, the server's `run.reason`, so a parked error or stall detail the
+  reason line leaves out is never hidden; it is left out when it repeats the
+  Needs you card above word for word.
+- **Notes**: a thread (`note-thread.tsx`) of teammates' `question` messages,
+  human to human on the session, plus open `comment` messages too, unless
+  Chat is the active view and its pane is 1248px or over (however Details or
+  its tile narrowed it) - there, the rail already shows open
+  comments, so the thread here holds only questions.
+  Each note is a row: the author's `Avatar` ringed in their member colour, the name
+  (then an **Assistant** badge when the member's Assistant posted it, or "(ChatGPT connector)" when a connector did; the name the message
+  carried when the member is gone), a **question** badge, the time, and the
+  body indented under the name, clamped to eight lines with **Show more**.
+  A reply to a question nests under it behind an L connector. A teammate
+  question nobody has answered also has **Reply**, which scrolls to its
+  Needs you card; the owner's own question has none. The thread is
+  chronological and shows the newest five loaded notes with
+  **Show N earlier notes** above them; once every loaded note shows and
+  history remains, **Show older** (also shown when the loaded pages hold no
+  notes) pages `run.room.list` back 100 room messages at a time and expands
+  the thread, and a failed read shows the server's error with **Retry**, as
+  does Chat's "Messages could not be read" callout, which shares the read. The
+  session's first `run.room.list` read that gets no answer at all, as when the
+  browser drops a request because a network interface changed, is retried
+  three times with backoff before its error shows. The count beside the title
+  is the loaded notes, not a total.
+  A note that arrives after the thread settled, yours or a teammate's,
+  fades in and rises 4px once, its body 100ms behind its header;
+  the first page, **Show earlier** and older pages appear at once, and a
+  sent note saved under its server id does not replay it. A teammate's note
+  is also announced politely ("Bob added a note: <text>"), folded or not. The field **Add a note**
+  and the round **Add note** control (an up arrow) follow
+  [Actions](#actions): the field empties and the note shows muted with
+  "Sending…" in place of its time, under its idempotency key as its id, until `run.room.post` or
+  the `workspace.room_message` refetch brings the server's copy with that
+  key. A refusal, the deadline or a failure with no answer removes it and
+  shows the note's text and the error as a row marked "Not sent" under the
+  thread, or under the title while **Notes** is folded, one row per failed
+  note; the text goes back into the field when the field is empty.
+  Every failure except a refusal adds **Retry**. Until a saved copy arrives, resending the same text by
+  **Retry**, **Add note**, or after **Dismiss** reuses its key, so a late answer
+  never shows twice. A refusal keeps the key too: `run.room.post` can save
+  the note and then fail, so the key is dropped only when a saved copy with
+  it arrives or the signed-in member changes. The field, pending keys and failures live in the store
+  per session, so they survive closing Details, and are dropped, with any note
+  still reading "Sending…", when the signed-in member changes; an answer or failure that arrives after the
+  change is dropped too. Adding a note never disables **Reply**,
+  **Approve** / **Deny** or the composer.
+- **Done**: completed comments, newest first, five shown with **Show all**
+  for the rest; each row is the same as a thread row with a done badge, timed
+  by when it was completed rather than posted. Deleted comments show nowhere:
+  not in Details, the rail, the strip, or the Chat transcript. A delete tombstones
+  its id client-side, so a `run.room.list` page already in flight when it lands
+  cannot re-add the row, and a retried send that turns out to target an
+  already-deleted note drops its own sticky too, rather than leaving an orphan.
 - **Waiting until**, when the session carries `wait_conditions`: what its
   agent reported waiting `--until` ([session waits](../docs/watches.md#session-waits)),
   pending first, then the last resolved list under "Nothing is pending. The
@@ -7535,56 +7670,6 @@ and applies again once there is room. Sections (`details.tsx`):
   shares no message with the list (over a page of mail missed at once)
   replaces the list, waiting or not. A failed read shows the
   server's error with **Retry**, also when no message has been read yet.
-- **Notes**: a thread (`note-thread.tsx`) of teammates' `question` messages,
-  human to human on the session, plus open `comment` messages too, unless
-  Chat is the active view and its pane is 1248px or over (however Details or
-  its tile narrowed it) - there, the rail already shows open
-  comments, so the thread here holds only questions.
-  Each note is a row: the author's `Avatar` ringed in their member colour, the name
-  (then an **Assistant** badge when the member's Assistant posted it, or "(ChatGPT connector)" when a connector did; the name the message
-  carried when the member is gone), a **question** badge, the time, and the
-  body indented under the name, clamped to eight lines with **Show more**.
-  A reply to a question nests under it behind an L connector. A teammate
-  question nobody has answered also has **Reply**, which scrolls to its
-  Needs you card; the owner's own question has none. The thread is
-  chronological and shows the newest five loaded notes with
-  **Show N earlier notes** above them; once every loaded note shows and
-  history remains, **Show older** (also shown when the loaded pages hold no
-  notes) pages `run.room.list` back 100 room messages at a time and expands
-  the thread, and a failed read shows the server's error with **Retry**, as
-  does Chat's "Messages could not be read" callout, which shares the read. The
-  session's first `run.room.list` read that gets no answer at all, as when the
-  browser drops a request because a network interface changed, is retried
-  three times with backoff before its error shows. The count beside the title
-  is the loaded notes, not a total.
-  A note that arrives after the thread settled, yours or a teammate's,
-  fades in and rises 4px once, its body 100ms behind its header;
-  the first page, **Show earlier** and older pages appear at once, and a
-  sent note saved under its server id does not replay it. A teammate's note
-  is also announced politely ("Bob added a note: <text>"). The field **Add a note**
-  and the round **Add note** control (an up arrow) follow
-  [Actions](#actions): the field empties and the note shows muted with
-  "Sending…" in place of its time, under its idempotency key as its id, until `run.room.post` or
-  the `workspace.room_message` refetch brings the server's copy with that
-  key. A refusal, the deadline or a failure with no answer removes it and
-  shows the note's text and the error as a row marked "Not sent" under the
-  thread, one row per failed note; the text goes back into the field when the field is empty.
-  Every failure except a refusal adds **Retry**. Until a saved copy arrives, resending the same text by
-  **Retry**, **Add note**, or after **Dismiss** reuses its key, so a late answer
-  never shows twice. A refusal keeps the key too: `run.room.post` can save
-  the note and then fail, so the key is dropped only when a saved copy with
-  it arrives or the signed-in member changes. The field, pending keys and failures live in the store
-  per session, so they survive closing Details, and are dropped, with any note
-  still reading "Sending…", when the signed-in member changes; an answer or failure that arrives after the
-  change is dropped too. Adding a note never disables **Reply**,
-  **Approve** / **Deny** or the composer.
-- **Done**: completed comments, newest first, five shown with **Show all**
-  for the rest; each row is the same as a thread row with a done badge, timed
-  by when it was completed rather than posted. Deleted comments show nowhere:
-  not in Details, the rail, the strip, or the Chat transcript. A delete tombstones
-  its id client-side, so a `run.room.list` page already in flight when it lands
-  cannot re-add the row, and a retried send that turns out to target an
-  already-deleted note drops its own sticky too, rather than leaving an orphan.
 - **Context**: only where the session's workspace has its knowledge switch
   on ([knowledge.md](knowledge.md#the-context-section)): the newest context
   pack the session was given, read from `knowledge.delivery` when Details
@@ -7621,80 +7706,6 @@ and applies again once there is room. Sections (`details.tsx`):
   brief instead. A method-not-found answer from an older server or
   gateway hides the section; any other failed read shows the error with
   **Retry**.
-- **Details**: the task, Owner, Agent account (when it is someone else's),
-  Login (an added one, or "default" for a default login billed per use, with the **Billed per use** badge whose tooltip names
-  the account and login that pay, since a session does not know the
-  login's organisation), Agent and mode, **Permission prompts** (on a server
-  with `auto-allow`, while `auto_allow` is set or the session is a running
-  Enhanced one: "Always allow on · set on this session", "inherited from its
-  parent session", "from your setting" or "from *name*'s setting", "· turned
-  on by *name*" and when for an explicit choice, or "Auto-allow · Cloudfield default" with no time
-  for implicit allow, with **Turn off in this session**, which sends
-  `run.auto_allow.set` `off`, and a line that the setting or the parent
-  stays on for other sessions. When the server ended a choice because its
-  member could no longer steer the session (`auto_allow_lost_by`), "Always
-  allow was turned off: *name* could no longer steer this session." stands
-  in for "Asks you", with **Allow in this session** (`run.auto_allow.set` `on`), which replaces
-  Ask choices in attached subsessions, on a
-  running Enhanced session for a viewer who may steer it by the same check
-  as other steer controls (owner, protection and the workspace's
-  steer-others rule, which the steer-others note reads again), and no
-  follow control,
-  since the server refuses `inherit` there; no header badge shows.
-  Otherwise "Asks you". When the session's own
-  `off` (`auto_allow_off: "session"`) is all that keeps it asking, its owner
-  gets a control that sends `inherit` (`followTarget`): on a subsession whose
-  running Enhanced parent shows a choice of its own or inherited, **Follow
-  its parent session**, beside "its parent session has Always allow on,
-  turned on by *name* *when*; this session does not follow it"; else, when
-  the viewer launched it and their setting covers it, **Follow my setting**.
-  A line under it says what the click does: following the setting stops
-  the session asking; following the parent takes the parent's choice,
-  which ends at once if its chooser may not steer this session, so it
-  promises no end to asking.
-  While another member holds the session's control, Turn on and the
-  follow controls give way to "*name* controls this session, so Always
-  allow can be turned on only once they release it."; Turn off stays. The
-  follow controls also need a viewer who may steer the session. Nothing is
-  offered when what it would follow also asks, or when the
-  parent's record carries no state (not loaded, not running, or not
-  Enhanced), since the result is unknown. Each
-  call carries `was`, the session's own choice as last read (`ownChoice`); a
-  refusal reads the session and the launch defaults again), Created, Changed, In control,
-  Watching, Sandbox ("Starting", "Running", "Closing" while the session's
-  end runs, or "Removed"; an open session with no sandbox reads "Starting" while its
-  new sandbox is built, "Did not start" after a failed start and "None"
-  otherwise), Held back (the `lines` of `run.held` verbatim in plain
-  text, one per line, with a warning icon in the needs-you colour by the
-  label when there is at least one; shown only when there are lines or a
-  read failed, on a server that offers `run.held`, for a session that has
-  not finished. It is read when Details opens and 10 s after each answer
-  while it stays open; closing Details cancels a read in flight, and each
-  read gives up after 10 s where the browser has `AbortSignal.any`. The web
-  gateway lists every method, so a method-not-found answer from an older
-  server hides the row and ends the reads. Any other failed read keeps the
-  last lines and shows its error under them in muted text, led by "Could
-  not refresh: " when there are lines; an error that names no call, such as
-  a timeout, is shown as `run.held: <message>`. Past and current lines look
-  alike: the answer does not say which line is which), Sandbox size (the
-  session's `sandbox.disk` while the sandbox is awake or asleep: the size
-  against its limit, in the needs-you colour with a warning icon from 80
-  percent of it and in the failed colour with an alert icon at
-  `bound_bytes`, which the server sends only where the sandbox's writes
-  fail. Under it, at `bound_bytes`, a line in the text colour says "Writes
-  fail with "No space left on device" until files are deleted. The session
-  keeps running.", the quoted error never broken across lines; short of it,
-  with `bound_bytes` set, a muted line says "Started over its limit and may
-  keep that size: writes fail once it grows." for a sandbox over its limit
-  with an allowance, or from 80 percent "At the limit, writes fail until
-  files are deleted." Then each part on its own line, largest first, then
-  saved memory and the checkout base, each with a muted "not counted" kept
-  on its size's line, then when it was measured on a muted line.
-  Every size of the disk limit, here, in Storage and in the Activity line,
-  is in GB to one decimal, as the server writes them), Archived, and **Last
-  reason**, the server's `run.reason`, so a parked error or stall detail the
-  reason line leaves out is never hidden; it is left out when it repeats the
-  Needs you card above word for word.
 
 A refused `run.room.decide` shows its error on the message's card and under
 its Chat row (`roomActionError` by message id). Any other failed room action

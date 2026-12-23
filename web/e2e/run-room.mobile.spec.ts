@@ -114,6 +114,12 @@ test('a phone opens Run details as a sheet without resizing the run PTY', async 
       body: await page.screenshot(),
       contentType: 'image/png',
     })
+    const notes = details.getByRole('button', { name: /^Notes/ })
+    expect((await notes.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    await notes.tap()
+    await expect(details.getByRole('textbox', { name: 'Add a note' })).toHaveCount(0)
+    await notes.tap()
+    await expect(details.getByRole('textbox', { name: 'Add a note' })).toBeVisible()
     for (let step = 0; step < 6; step++) {
       await page.keyboard.press(step === 5 ? 'Shift+Tab' : 'Tab')
       await expect.poll(() => details.evaluate((element) => element.contains(document.activeElement))).toBe(true)
