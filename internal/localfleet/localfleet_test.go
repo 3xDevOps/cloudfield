@@ -1,0 +1,663 @@
+//go:build linux
+
+package localfleet
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/hostprobe"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerinventory"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+const (
+	testMachine = "host-abc"
+	testAddress = "server.example:2222"
+	gib         = int64(1 << 30)
+)
+
+// site is a server with its issuer, its own controller and its placer.
+type site struct {
+	t      *testing.T
+	dir    string
+	host   ed25519.PrivateKey
+	build  string
+	issuer *Issuer
+
+	mu       sync.Mutex
+	now      time.Time // zero reads the real clock
+	machines []Machine
+	placed   map[string]string
+	measured Measure
+	here     Load
+
+	control *workeradmission.Control[*conn]
+	placer  *workerplacement.Placer
+}
+
+func (s *site) clock() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.now.IsZero() {
+		return time.Now()
+	}
+	return s.now
+}
+
+func (s *site) set(change func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change()
+}
+
+func newSite(t *testing.T) *site {
+	t.Helper()
+	_, host, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, err := fleetlink.BinarySHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &site{
+		t: t, dir: t.TempDir(), host: host, build: build, placed: map[string]string{},
+		machines: []Machine{{ID: testMachine, Name: "studio", Mode: modeJoined}},
+		measured: Measure{MemoryAvailable: 1 << 40, MemoryFloor: 1 << 30, DiskFree: 1 << 40, DiskFloor: 1 << 30},
+		here:     Load{Full: "not in this test"},
+	}
+	s.open()
+	return s
+}
+
+// open starts the server's side, as a restart does.
+func (s *site) open() {
+	s.t.Helper()
+	var err error
+	if s.issuer, err = Open(Config{Dir: filepath.Join(s.dir, "issuer"), HostKey: s.host, Build: s.build, Now: s.clock, Machines: Machines{
+		List: func(context.Context) ([]Machine, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return append([]Machine(nil), s.machines...), nil
+		},
+		Placed: func(_ context.Context, session string) (string, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.placed[session], nil
+		},
+		Measured: func(string) (Measure, bool) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.measured, true
+		},
+		Linked: func(machine string) error {
+			_, linkErr := s.control.Assigned(s.issuer.Scope(), machine)
+			return linkErr
+		},
+		Here: func(context.Context) (Load, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.here, nil
+		},
+	}}); err != nil {
+		s.t.Fatal(err)
+	}
+	scope := s.issuer.Scope()
+	if s.control, err = workeradmission.NewControl[*conn](workeradmission.ControlConfig{
+		Anchor: s.issuer.Anchor(), Scope: scope, HostKey: s.host.Public().(ed25519.PublicKey), Reader: Reader, Dir: s.admission(),
+		Source: s.issuer.Source, Failed: func(readErr error) { s.t.Logf("read the view: %v", readErr) },
+		Every: 50 * time.Millisecond, Timeout: 10 * time.Second, Rand: rand.Reader, Now: s.clock,
+	}); err != nil {
+		s.t.Fatal(err)
+	}
+	s.issuer.OnRenewed(func(machine, certificate string) { _ = s.control.Renew(machine, certificate) })
+	if s.placer, err = workerplacement.Compose(workerplacement.Parts[*conn]{
+		On:    true,
+		Scope: workerplacement.Scope{Operator: scope.Operator, Cell: scope.Cell, Team: scope.Team, Controller: scope.ControllerKey, Epoch: int64(scope.Epoch)},
+		Key:   s.host, Selector: s.issuer, Holder: s.issuer, Reservations: workerplacement.Dir(filepath.Join(s.dir, "reservations")), Links: s.control.Links,
+		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error { return nil },
+		Unused: func(context.Context, workerplacement.Scope, string, int64) error { return nil },
+		Called: func(context.Context, workerplacement.Scope, string, int64) (int64, error) { return 0, nil },
+		Now:    s.clock,
+	}); err != nil {
+		s.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.control.Run(ctx)
+	}()
+	s.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
+func (s *site) admission() string {
+	dir := filepath.Join(s.dir, "admission")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		s.t.Fatal(err)
+	}
+	return dir
+}
+
+func (s *site) mode(mode string) { s.set(func() { s.machines[0].Mode = mode }) }
+
+func eventually(t *testing.T, what string, check func() error) {
+	t.Helper()
+	var err error
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if err = check(); err == nil {
+			return
+		}
+	}
+	t.Fatalf("%s: %v", what, err)
+}
+
+// conn is the machine's end of its worker link: its checks take each
+// create, and no VM is made.
+type conn struct {
+	worker *workercheck.Worker
+	link   *workercheck.Link
+}
+
+func (c *conn) Create(_ context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	st, err := placementv1.OpenStatement(statement, c.key())
+	if err != nil {
+		return nil, err
+	}
+	if _, err = c.worker.CreateUnderOrder(c.link, statement, workercheck.Request{
+		Session: req.GetRunId(), Kind: st.Kind, Class: st.Class, Shape: st.Shape, EndsAt: st.EndBy.Time,
+	}, time.Now()); err != nil {
+		return nil, err
+	}
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+}
+
+func (c *conn) key() ed25519.PublicKey {
+	key, _ := base64.RawURLEncoding.DecodeString(c.link.Controller)
+	return key
+}
+
+func (c *conn) FirstBoot(context.Context, *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	return nil, errors.New("this machine starts no VM")
+}
+
+// machineEnd is a joined machine: its data directory and its key.
+type machineEnd struct {
+	s   *site
+	dir string
+	key ed25519.PrivateKey
+}
+
+func (s *site) machine() *machineEnd {
+	s.t.Helper()
+	m := &machineEnd{s: s, dir: s.t.TempDir()}
+	link, err := json.Marshal(hostlink.Link{Primary: testAddress, ServerID: "sid", HostID: testMachine})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if _, m.key, err = ed25519.GenerateKey(rand.Reader); err != nil {
+		s.t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(m.key, "")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for path, raw := range map[string][]byte{hostlink.LinkPath(m.dir): link, hostlink.KeyPath(m.dir): pem.EncodeToMemory(block)} {
+		if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			s.t.Fatal(err)
+		}
+		if err = os.WriteFile(path, raw, 0o600); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	return m
+}
+
+// DialContext opens one channel of the machine's host connection.
+func (m *machineEnd) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	near, far := net.Pipe()
+	go m.s.issuer.ServeConn(context.WithoutCancel(ctx), Caller{Machine: testMachine, Key: m.key.Public().(ed25519.PublicKey)}, far)
+	return near, nil
+}
+
+type noSlices struct{}
+
+func (noSlices) TeamLimits(context.Context, teamkey.Key, operator.Limits) error { return nil }
+func (noSlices) CellSettings(context.Context, workercheck.Settings) error       { return nil }
+func (noSlices) TeamRemoved(context.Context, teamkey.Key) error                 { return nil }
+
+// serve enrols the machine and reports it until stop, with the checks its
+// documents go to.
+func (m *machineEnd) serve() (worker *workercheck.Worker, stop func()) {
+	t := m.s.t
+	t.Helper()
+	joined, err := fleetlink.Enrol(t.Context(), m.dir, testAddress, m.s.host.Public().(ed25519.PublicKey), m, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := &fleetlink.LiveKeys{}
+	worker, err = workercheck.New(workercheck.Config{
+		Operator: joined.Operator, Cell: joined.CellID, Worker: joined.WorkerID, Store: workercheck.FileStore{Path: filepath.Join(m.dir, "checks.json")},
+		Enforcer: noSlices{}, StatementCreates: true, Identity: keys.Identity, Placement: keys.Placement, InventoryClock: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- fleetlink.Serve(ctx, m.dir, fleetlink.Options{
+			Dialer: m, Keys: keys, ApplyPolicy: worker.ApplyPolicy, ApplyAssignment: worker.ApplyAssignment, RemoveTeam: worker.RemoveTeam, ApplyDenyList: worker.ApplyDenyList,
+			Machine: fleetlink.Machine{
+				DataDir: m.dir, Host: hostprobe.Host{}, KVM: func() error { return nil }, Clock: func() error { return nil }, Build: fleetlink.BinarySHA256,
+				Dial: func(context.Context, string) (time.Duration, error) { return 0, errors.New("there is no target") },
+			},
+			VMs: func(context.Context) (int, error) { return 0, nil }, Released: func() error { return nil },
+			Capacity: func() (int, uint64, uint64) { return 192, uint64(768 * gib), uint64(4096 * gib) },
+		})
+	}()
+	stop = sync.OnceFunc(func() {
+		cancel()
+		if serveErr := <-done; serveErr != nil {
+			t.Errorf("the machine stopped reporting: %v", serveErr)
+		}
+	})
+	t.Cleanup(stop)
+	return worker, stop
+}
+
+// link has the server's controller admit the machine under the order its
+// checks hold, and the checks admit the controller.
+func (m *machineEnd) link(worker *workercheck.Worker) (*conn, func() bool) {
+	t := m.s.t
+	t.Helper()
+	c, shut := &conn{worker: worker}, make(chan struct{})
+	eventually(t, "the machine's link was not admitted", func() error {
+		targets := worker.DialTargets()
+		if len(targets) != 1 {
+			return errors.New("the machine holds no order to serve")
+		}
+		if targets[0].Address != testAddress {
+			t.Fatalf("the machine is to dial %q, not the address it joined with", targets[0].Address)
+		}
+		_, joined, _, err := fleetlink.Enrolment(m.dir, time.Now())
+		if err != nil {
+			return err
+		}
+		if _, err = m.s.control.Open(workeradmission.Presented{
+			PeerKey: m.key.Public().(ed25519.PublicKey), MachineCertificate: joined.MachineCertificate,
+			OrderAction: workeradmission.Assign, OrderRef: targets[0].Ref, OrderEpoch: uint64(targets[0].Epoch), OrderSeq: uint64(targets[0].Seq),
+		}, c, sync.OnceFunc(func() { close(shut) })); err != nil {
+			return err
+		}
+		team, err := m.s.control.TeamCertificate(time.Now())
+		if err != nil {
+			return err
+		}
+		c.link, _, err = worker.OpenLinkFor(targets[0], team, m.s.host.Public().(ed25519.PublicKey), time.Now())
+		return err
+	})
+	return c, func() bool {
+		select {
+		case <-shut:
+			return true
+		case <-time.After(time.Second):
+			return false
+		}
+	}
+}
+
+func (m *machineEnd) publish(worker *workercheck.Worker) {
+	t := m.s.t
+	t.Helper()
+	key, joined, certificate, err := fleetlink.Enrolment(m.dir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := joined.Endpoint
+	e.Dialer = m
+	shown, err := selfSigned(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange, err := e.InventoryAs(tls.Certificate{Certificate: shown.Certificate, PrivateKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = workerinventory.New(worker, exchange, time.Now).Publish(t.Context(), workerinventory.Enrolment{
+		Enrolment: inventoryv1.Enrolment{
+			Operator: joined.Operator, Cell: joined.CellID, Worker: joined.WorkerID, Certificate: inventoryv1.CertificateDigest(joined.MachineCertificate),
+		},
+		Key: key, NotAfter: certificate.NotAfter.Time,
+	}); err != nil {
+		t.Fatalf("publish what the machine holds: %v", err)
+	}
+	if err = exchange.HeldSnapshot(t.Context(), fleetlink.HeldWorker{
+		Operator: joined.Operator, CellID: joined.CellID, WorkerID: joined.WorkerID, MachineCertificate: joined.MachineCertificate,
+	}, func(context.Context) ([]fleetlink.HeldRecord, error) { return nil, nil }); err != nil {
+		t.Fatalf("send the held status: %v", err)
+	}
+}
+
+func (s *site) room() Load {
+	return s.issuer.loadOf(s.machines[0], "", s.clock())
+}
+
+// A machine the server knows only by its host connection enrols, gets no
+// order until a person turned it on, and then takes a session: the machine
+// stored at its launch, a create the server's own controller sends on the
+// admitted link, and room that is held until the machine shows the VM gone.
+// Once the machine is withdrawn its link is cut and nothing assigns it
+// again, also after a restart of the server.
+func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
+	s := newSite(t)
+	m := s.machine()
+	worker, stop := m.serve()
+	eventually(t, "the machine did not report", func() error {
+		_, err := s.issuer.Report(testMachine)
+		return err
+	})
+	need := Need{CPUMillis: 8000, MemoryBytes: 32 * gib, Among: []string{testMachine}}
+	if targets := worker.DialTargets(); len(targets) != 0 {
+		t.Fatalf("a machine nobody turned on is to serve %v", targets)
+	}
+	if at, err := s.issuer.Pick(t.Context(), need); err != nil || at != "" {
+		t.Fatalf("Pick = %q, %v before the machine was turned on", at, err)
+	}
+
+	s.mode(modeAny)
+	// The next report carries the order; a real machine sends one in 15 s.
+	stop()
+	worker, stop = m.serve()
+	c, cut := m.link(worker)
+	at, err := s.issuer.Pick(t.Context(), need)
+	if err != nil || at != testMachine {
+		t.Fatalf("Pick = %q, %v; want the machine, the server being full", at, err)
+	}
+	if l := s.room(); l.UsedCPUMillis != 8000 || l.UsedMemoryBytes != 33*gib {
+		t.Fatalf("a picked session holds %+v on the machine", l)
+	}
+
+	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: Class, EndBy: time.Now().Add(10 * 365 * 24 * time.Hour)}
+	spec := &hostpb.HostSpec{Image: "standard:1", CpuLimit: 8, MemoryLimitBytes: 32 * gib}
+	if _, err = s.placer.Select(t.Context(), want, spec); !errors.Is(err, workerplacement.ErrUnavailable) {
+		t.Fatalf("Select of a session stored on this server = %v", err)
+	}
+	s.set(func() { s.placed["run-1"] = testMachine })
+	// Off keeps what was given to the machine, and gives it nothing new.
+	s.mode("off")
+	r, err := s.placer.Select(t.Context(), want, spec)
+	if err != nil || r.Worker != testMachine {
+		t.Fatalf("Select = %+v, %v", r, err)
+	}
+	var refused pinRefused
+	if _, err = s.issuer.Pick(t.Context(), Need{CPUMillis: 1000, MemoryBytes: gib, Pin: testMachine}); !errors.Is(err, ErrPinned) || !errors.As(err, &refused) || refused.name != "studio" {
+		t.Fatalf("a pin to a machine that is off = %v", err)
+	}
+	s.mode(modeAny)
+	if reply, createErr := s.placer.Create(t.Context(), want, spec); createErr != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("Create = %v, %v", reply, createErr)
+	}
+	if l := s.room(); l.UsedCPUMillis != 8000 || l.UsedMemoryBytes != 33*gib {
+		t.Fatalf("one session, picked and created, holds %+v", l)
+	}
+	m.publish(worker)
+	if l := s.room(); l.UsedCPUMillis != 8000 {
+		t.Fatalf("a session the machine holds has %+v there", l)
+	}
+	if err = worker.Destroy(c.link, "run-1", 1); err != nil {
+		t.Fatal(err)
+	}
+	m.publish(worker)
+	if l := s.room(); l.UsedCPUMillis != 0 {
+		t.Fatalf("a session that ended still holds %+v", l)
+	}
+
+	first := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	if err = s.issuer.Withdraw(t.Context(), testMachine, first); err != nil {
+		t.Fatal(err)
+	}
+	if !cut() {
+		t.Fatal("the link of a withdrawn machine is still open")
+	}
+	if err = s.issuer.Withdraw(t.Context(), testMachine, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	s.open()
+	if gone, ok, readErr := s.issuer.Withdrawn(testMachine); readErr != nil || !ok || !gone.Equal(first) {
+		t.Fatalf("after a restart the machine is withdrawn at %v, %v, %v; want %v", gone, ok, readErr, first)
+	}
+	if assigned := s.issuer.Assigned(); len(assigned) != 0 {
+		t.Fatalf("a withdrawn machine is assigned: %v", assigned)
+	}
+	if _, err = s.issuer.enrolled(s.machines[0], call{Caller{testMachine, m.key.Public().(ed25519.PublicKey)}, testAddress}); err == nil {
+		t.Fatal("a withdrawn machine was enrolled again")
+	}
+}
+
+// byHand is a machine whose clock is the test's: it signs its calls itself.
+type byHand struct {
+	s           *site
+	key         ed25519.PrivateKey
+	certificate string
+	seq         uint64
+}
+
+func (b *byHand) call() call {
+	return call{Caller{testMachine, b.key.Public().(ed25519.PublicKey)}, testAddress}
+}
+
+func sealed(t *testing.T, key ed25519.PrivateKey, kind signed.Kind, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := signed.Seal(key, kind, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func (b *byHand) report() (fleetv1.ReportReply, error) {
+	b.seq++
+	reply, err := b.s.issuer.report(b.s.t.Context(), b.call(), fleetv1.ReportRequest{WorkerID: testMachine, Report: sealed(b.s.t, b.key, signed.WorkerReport, fleetv1.Report{
+		Version: 1, WorkerID: testMachine, MachineCertificate: b.certificate, Seq: b.seq, IssuedAt: signed.At(b.s.clock()), State: fleetv1.StateReady,
+		Cores: 8, MemoryBytes: uint64(64 * gib), BuildSHA256: b.s.build,
+	})})
+	if err == nil {
+		b.certificate = reply.MachineCertificate
+	}
+	return reply, err
+}
+
+// A link outlives the machine certificate it opened with: the renewed one
+// is put on it, and creates go on. A machine that was away until its
+// certificate ran out still reports and is given another, and one that
+// shows a certificate of nobody's is refused.
+func TestCertificatesAreRenewedUnderAnOpenLinkAndAfterAnAbsence(t *testing.T) {
+	s := newSite(t)
+	start := time.Now()
+	s.set(func() { s.now, s.machines[0].Mode = start, modeAny })
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &byHand{s: s, key: key}
+	st, err := s.issuer.enrolled(s.machines[0], b.call())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.certificate = st.Machines[testMachine].Certificate.Envelope
+	brought, order := b.certificate, st.Machines[testMachine]
+	eventually(t, "the link was not admitted", func() error {
+		_, openErr := s.control.Open(workeradmission.Presented{
+			PeerKey: key.Public().(ed25519.PublicKey), MachineCertificate: brought,
+			OrderAction: workeradmission.Assign, OrderRef: order.OrderRef, OrderEpoch: epoch, OrderSeq: uint64(order.OrderSeq),
+		}, &conn{}, func() { t.Error("the link was cut") })
+		return openErr
+	})
+	for hours := 13; hours <= 26; hours += 13 {
+		s.set(func() { s.now = start.Add(time.Duration(hours) * time.Hour) })
+		if _, err = b.report(); err != nil {
+			t.Fatalf("report after %d hours: %v", hours, err)
+		}
+		eventually(t, fmt.Sprintf("a create after %d hours", hours), func() error {
+			_, assignErr := s.control.Assigned(s.issuer.Scope(), testMachine)
+			return assignErr
+		})
+	}
+	if b.certificate == brought {
+		t.Fatal("the certificate was never renewed")
+	}
+
+	s.set(func() { s.now = start.Add(30 * 24 * time.Hour) })
+	away := b.certificate
+	if _, err = b.report(); err != nil || b.certificate == away {
+		t.Fatalf("a machine that was away for a month is answered %v", err)
+	}
+	b.certificate = strings.Replace(brought, ".", "A.", 1)
+	var refused *refusal
+	if _, err = b.report(); !errors.As(err, &refused) || refused.code != "denied" {
+		t.Fatalf("a report with a certificate nobody issued = %v", err)
+	}
+}
+
+// Launches at once spread over the places with room, by the share each
+// place would give the session, the server among them.
+func TestPicksSpreadOverThePlacesWithRoom(t *testing.T) {
+	s := newSite(t)
+	s.set(func() {
+		s.machines = []Machine{{ID: testMachine, Name: "studio", Mode: modeAny}, {ID: "host-off", Name: "attic", Mode: "off"}}
+		s.here = Load{CPUMillis: 32000, MemoryBytes: 256 * gib}
+	})
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &byHand{s: s, key: key}
+	st, err := s.issuer.enrolled(s.machines[0], b.call())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.certificate = st.Machines[testMachine].Certificate.Envelope
+	if _, err = b.report(); err != nil {
+		t.Fatal(err)
+	}
+	s.issuer.cfg.Machines.Linked = func(string) error { return nil }
+	s.issuer.mu.Lock()
+	l := s.issuer.live[testMachine]
+	l.report.Cores, l.report.MemoryBytes = 192, uint64(768*gib)
+	s.issuer.live[testMachine] = l
+	s.issuer.mu.Unlock()
+	need := Need{CPUMillis: 8000, MemoryBytes: 16 * gib, Among: []string{testMachine, "host-off"}}
+	count := func(n int) map[string]int {
+		got := map[string]int{}
+		for range n {
+			at, pickErr := s.issuer.Pick(t.Context(), need)
+			if pickErr != nil {
+				t.Fatal(pickErr)
+			}
+			got[at]++
+		}
+		return got
+	}
+	// 192 CPUs beside 32: the sixth of the CPUs gets about a sixth.
+	if got := count(14); got[testMachine] != 12 || got[""] != 2 {
+		t.Fatalf("14 launches went to %v", got)
+	}
+	s.set(func() { s.machines[0].SessionCap = 12 })
+	if got := count(1); got[""] != 1 {
+		t.Fatalf("a launch past the machine's limit went to %v", got)
+	}
+	_, err = s.issuer.Pick(t.Context(), Need{CPUMillis: 1000, MemoryBytes: gib, Pin: testMachine})
+	if err == nil || err.Error() != "studio cannot take this session: it holds 12 sessions, its limit" {
+		t.Fatalf("a pin past the limit = %v", err)
+	}
+	if at, serverErr := s.issuer.Pick(t.Context(), Need{Pin: "server", Among: []string{testMachine}}); serverErr != nil || at != "" {
+		t.Fatalf("a pin to the server = %q, %v", at, serverErr)
+	}
+	s.set(func() { s.machines[0].SessionCap, s.measured.DiskFree = 0, 0 })
+	if got := count(1); got[""] != 1 {
+		t.Fatalf("a launch went to a machine with a full disk: %v", got)
+	}
+}
+
+// A server whose host key was replaced starts while no machine was ever
+// enrolled, and does not where its machines know it by the old one. Its
+// private keys are for its own user only.
+func TestTheKeysStayWithTheServerThatMadeThem(t *testing.T) {
+	s := newSite(t)
+	dir := filepath.Join(s.dir, "issuer")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0o700 || len(entries) != 5 {
+		t.Fatalf("the issuer's directory is %v with %d files, %v", info.Mode(), len(entries), err)
+	}
+	for _, e := range entries {
+		if info, err = e.Info(); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s is %v, %v", e.Name(), info.Mode(), err)
+		}
+	}
+	cfg := s.issuer.cfg
+	if _, cfg.HostKey, err = ed25519.GenerateKey(rand.Reader); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(cfg)
+	if err != nil {
+		t.Fatalf("a server with no machine and a new host key: %v", err)
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = again.enrolled(s.machines[0], (&byHand{s: s, key: key}).call()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Open(s.issuer.cfg); err == nil {
+		t.Fatal("a server opened the machines of another host key")
+	}
+	if err = os.Remove(filepath.Join(dir, "identity.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Open(cfg); err == nil {
+		t.Fatal("a missing key was made anew under documents the old one signed")
+	}
+}

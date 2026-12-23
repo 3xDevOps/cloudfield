@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -37,24 +36,21 @@ const (
 	joinedAdmitWait = 5 * time.Second
 )
 
-// joinedOff is why this server makes no session on a joined machine, naming
-// each setting that is missing, and empty when none is.
-func joinedOff(cfg Config) string {
+// joinedMissing names the settings without which no session runs on a
+// joined machine: its disks come from the VM runtime, and what it saves is
+// kept by the two others.
+func joinedMissing(cfg Config) []string {
 	var missing []string
 	if cfg.SessionRuntime != SessionRuntimeVM {
-		missing = append(missing, "session-runtime vm")
+		missing = append(missing, "session-runtime")
 	}
 	if !cfg.DurableCommits {
-		missing = append(missing, "durable-commits true")
+		missing = append(missing, "durable-commits")
 	}
 	if !cfg.CarryGitWork {
-		missing = append(missing, "carry-git-work true")
+		missing = append(missing, "carry-git-work")
 	}
-	if len(missing) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("this server runs no session on a joined machine until it has these settings: %s. Set each with `sudo %s config set <name> <value>` and restart the server",
-		strings.Join(missing, ", "), selfupdate.ServerCommand())
+	return missing
 }
 
 // openJoined opens the server's own fleet service for the machines joined
@@ -126,8 +122,10 @@ func joinedSessions(issuer *localfleet.Issuer, build string, policy *operator.Po
 		Selector: issuer, Holder: issuer, AdmitWait: joinedAdmitWait, MachineCertificate: issuer.Certificate,
 		// The team's ceilings are applied to every session at its launch;
 		// a pause must hold here too, for one that was launched before.
-		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error { return policy.CheckStart() },
-		Mark:   workerrelease.LocalDisk, StateDir: hostproto.StateDir, StateTarget: hostproto.StateTarget,
+		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error {
+			return policy.CheckStart()
+		},
+		Mark: workerrelease.LocalDisk, StateDir: hostproto.StateDir, StateTarget: hostproto.StateTarget,
 		Class: localfleet.Class, Lifetime: joinedLifetime,
 		Build: &WorkerBuild{
 			Artifact: build, Fleet: func(context.Context) (string, error) { return build, nil }, Current: issuer.Assigned,
