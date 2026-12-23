@@ -188,7 +188,7 @@ func (s *Scheduler) setReviewLocked(ctx context.Context, run domain.RunID, actor
 		// The member withdrew the success, so the agent's next turn no
 		// longer runs under it.
 		entry.answeredAt = time.Now().UTC()
-		if err := s.writeSidecar(entry.sidecar()); err != nil {
+		if err = s.writeSidecar(entry.sidecar()); err != nil {
 			slog.Warn("scheduler: record the withdrawn success", "run", run, "error", err)
 		}
 	}

@@ -87,7 +87,7 @@ func (s *Scheduler) applyHeldStop(entry *supervised, started, heldAt time.Time) 
 // held stop as a new turn. The caller must hold s.mu.
 func (e *supervised) reportOwed() bool {
 	return e.coordDir != "" && e.launchMode.Interactive() && !e.turnStartedAt.IsZero() && !e.reportAsked.Equal(e.turnStartedAt) && !e.stopHeld &&
-		!(e.idleShown && e.idleReason == reportedSuccessReason) &&
+		(!e.idleShown || e.idleReason != reportedSuccessReason) &&
 		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention) && e.reported == "" && !e.atPrompt() &&
 		!e.killRequested && !e.finalizing && !e.destroyPending && !e.exitObserved
 }
