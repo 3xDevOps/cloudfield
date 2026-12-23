@@ -49,7 +49,7 @@ describe('MachineCallout', () => {
     expect(screen.getByText(/big-1 is unreachable since/)).toBeDefined()
     expect(screen.getByText('Not saved to the main server yet.')).toBeDefined()
     expect(screen.getByText('the disk is full')).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Start again on the main server' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull()
   })
 
   it('starts a lost session again on the main server, keeping the real error of a try that failed', async () => {
