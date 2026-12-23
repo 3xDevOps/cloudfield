@@ -431,6 +431,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	residents.BindRemovals(kept)
 	residents.BindAccounts(accounts)
 	residents.BindClaims(staged)
+	if parts.Own {
+		residents.DiscardUnstarted()
+	}
 	// What a stop of this service left admitted and not known to be up is
 	// settled from the VMs as they are, before any controller is served.
 	if err = residents.SettleAccounts(ctx, engine.List); err != nil {
