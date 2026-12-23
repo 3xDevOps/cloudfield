@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -627,7 +628,12 @@ func (s *Server) runMachine(ctx context.Context, run *domain.Run) *protocol.RunM
 	id := run.ChosenMachine
 	link := s.links().State(id)
 	out := &protocol.RunMachine{ID: string(id), State: protocol.RunMachineUnreachable, Since: timePtr(link.Since)}
-	if link.Link == protocol.HostLinkConnected {
+	switch {
+	case link.Link != protocol.HostLinkConnected:
+	case s.cfg.MachineReached != nil && !s.cfg.MachineReached(ctx, id):
+		// It is online, and the link its sessions are served on is not.
+		out.Since = nil
+	default:
 		out.State = protocol.RunMachineConnected
 	}
 	if h, err := s.cfg.Store.GetHost(ctx, id); err == nil {
@@ -680,6 +686,12 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	}
 	if run.ChosenMachine != "" {
 		out.Machine = s.runMachine(ctx, run)
+		// Nothing here knows what an agent does on a machine out of reach.
+		if out.Machine.State != protocol.RunMachineConnected && slices.Contains([]domain.RunActivity{
+			domain.ActivityWorking, domain.ActivityWaitingTools, domain.ActivityWaitingAgents, domain.ActivityWaitingCI,
+		}, domain.RunActivity(out.Activity)) {
+			out.Activity = string(domain.ActivityDisconnected)
+		}
 	}
 	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {

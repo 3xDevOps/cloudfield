@@ -94,6 +94,7 @@ type workers[C workerConn] struct {
 	// MachineCertificate.
 	admitWait   time.Duration
 	certificate func(worker string) string
+	heard       lastHeard
 }
 
 // newWorkers composes the admission and placement of cfg under dataDir.
@@ -110,6 +111,7 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	public := hostKey.Public().(ed25519.PublicKey)
 	name := placementv1.ControllerName(public)
 	w := &workers[C]{
+		heard:   lastHeard{began: time.Now()},
 		scope:   workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
 		placing: workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
 
@@ -252,10 +254,50 @@ func (w *workers[C]) admit(p workeradmission.Presented, conn C) (teamCertificate
 			w.opened(k.Worker)
 		}
 	}()
+	w.heard.opened(k.Worker)
 	return teamCertificate, func() {
 		cancel()
 		w.control.Close(k)
+		w.heard.ended(k.Worker, time.Now())
 	}, nil
+}
+
+// lastHeard is when each worker's link was last open, since this process
+// began: a link of an earlier one ended with that at the latest.
+type lastHeard struct {
+	mu    sync.Mutex
+	began time.Time
+	open  map[string]int
+	last  map[string]time.Time
+}
+
+func (h *lastHeard) opened(worker string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.open == nil {
+		h.open, h.last = map[string]int{}, map[string]time.Time{}
+	}
+	h.open[worker]++
+}
+
+func (h *lastHeard) ended(worker string, now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.open[worker]--
+	h.last[worker] = now
+}
+
+// at is the latest time worker can have been answered.
+func (h *lastHeard) at(worker string, now time.Time) time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.open[worker] > 0 {
+		return now
+	}
+	if last, ok := h.last[worker]; ok {
+		return last
+	}
+	return h.began
 }
 
 // thaw lifts worker's hold on the team's VMs once conn carries calls: a
@@ -577,7 +619,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			if engine == nil {
 				return nil, errors.New("the git engine is not started")
 			}
-			return engine.SaveRunning(ctx, run, c, gitengine.SavedState{Point: state, Keep: func(points ...artifact.Digest) error {
+			return engine.SaveRunning(ctx, run, c, gitengine.SavedState{Point: state, Conversation: run.HarnessSessionID, Keep: func(points ...artifact.Digest) error {
 				return db.KeepStatePoints(ctx, run.ID, points...)
 			}})
 		},

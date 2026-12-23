@@ -111,6 +111,14 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			}
 		}
 	}
+	if s.moves != nil {
+		unpublished, movesErr := s.moves.UnpublishedRunTransfers(ctx)
+		if movesErr != nil {
+			return fmt.Errorf("scheduler: recovery: %w", movesErr)
+		}
+		active = slices.DeleteFunc(active, func(r *domain.Run) bool { return unpublished[r.ID] == store.TransferLeaving })
+		defer s.finishMoves(unpublished)
+	}
 	all := active
 	active = slices.DeleteFunc(slices.Clone(active), elsewhere)
 	if len(active) > 0 {

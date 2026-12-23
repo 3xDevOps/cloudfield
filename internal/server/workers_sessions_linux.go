@@ -19,6 +19,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -148,6 +149,18 @@ func (s *workerSessions) eligible(ctx context.Context, worker string) error {
 // was stored with. A boot is checked in routed, on the worker the
 // session's record names.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if req.GetOp() == "destroy" && h.s.joined {
+		// The VM of a session that left a removed machine is that machine's
+		// to discard, and nothing is asked of it. Only the recorded move of
+		// that very sandbox says so.
+		t, err := h.s.db.RunTransfer(ctx, domain.RunID(req.GetRunId()))
+		if err == nil && t.Generation == req.GetGeneration() {
+			return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
 	if req.GetOp() != "create" {
 		return h.Hosts.Call(ctx, host, req)
 	}

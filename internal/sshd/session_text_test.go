@@ -22,6 +22,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunSeen:               "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunResume:             "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunRelaunch:           "runSnapshot: WireRun, Inputs",
+	protocol.MethodRunStartElsewhere:     "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunModeSwitch:         "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunUnwind:             "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunSubscriptionSwitch: "runSnapshot: WireRun, Inputs",

@@ -271,6 +271,9 @@ func (s *Scheduler) persistEndLocked(entry *supervised, change func(*endIntent))
 // removal it cannot confirm leaves the record ending, for the job to run
 // again; every step is safe to repeat.
 func (s *Scheduler) endJob(entry *supervised, done chan struct{}) {
+	if s.endLeft(entry, done) {
+		return
+	}
 	entry.lifecycleMu.Lock()
 	s.runJob(entry, done)
 }
@@ -298,6 +301,9 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 			s.runEnd(entry)
 		case startAfter:
 			s.startAfterRelease(entry)
+		case !waits && s.moves != nil:
+			// One that ended as its first build after a removed machine ran.
+			s.finishMoves(map[domain.RunID]string{entry.runID: store.TransferPublishing})
 		}
 	}()
 	defer entry.lifecycleMu.Unlock()

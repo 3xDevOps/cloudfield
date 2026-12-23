@@ -175,6 +175,8 @@ type workerLinks interface {
 	run(ctx context.Context)
 	lastSave(ctx context.Context, run *domain.Run) (at *time.Time, failed string)
 	machineGone(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) error
+	// reached is whether the link of host its sessions are served on is open.
+	reached(ctx context.Context, host domain.HostID) bool
 	// linked is nil while worker's admitted link takes a new create, and
 	// renew puts a renewed certificate on it.
 	linked(worker string) error

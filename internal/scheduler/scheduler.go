@@ -355,6 +355,7 @@ type Scheduler struct {
 	images    checkoutImages
 	parks     checkoutParks
 	capture   workCapturer
+	saves     savedPublisher
 	captures  captureStore
 	parkIndex parkIndex
 
@@ -503,6 +504,12 @@ type Scheduler struct {
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
+	// moves records the moves of sessions here from joined machines. It is
+	// read whatever this server can do now (canMove).
+	moves transferStore
+	// deleteAnyway is the sessions whose delete was refused once because
+	// their saved files are not on their branch.
+	deleteAnyway map[domain.RunID]bool
 	// guestsNeeded counts, by VM, the recoveries that need its guest to
 	// answer, which keeps the memory brake off it.
 	guestsNeeded map[runtime.ID]int
@@ -1465,9 +1472,11 @@ func New(cfg Config) (*Scheduler, error) {
 		s.images, _ = cfg.Git.(checkoutImages)
 		s.parks, _ = cfg.StatePoints.(checkoutParks)
 		s.capture, _ = cfg.Git.(workCapturer)
+		s.saves, _ = cfg.Git.(savedPublisher)
 		s.captures, _ = cfg.StatePoints.(captureStore)
 	}
 	s.parkIndex, _ = cfg.Store.(parkIndex)
+	s.moves, _ = cfg.Store.(transferStore)
 	if cfg.WorkProof == nil && cfg.StateObjects != nil {
 		if verifier, ok := cfg.Git.(releaseVerifier); ok {
 			s.cfg.WorkProof = releaseWork{git: verifier, parks: s.parks, db: cfg.Store, budget: cfg.uncarriedCheck}

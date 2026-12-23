@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -40,6 +41,8 @@ type captureManifest struct {
 	// the work in the checkout that it does not hold.
 	State   artifact.Digest `json:"state,omitzero"`
 	LeftOut []string        `json:"left_out,omitempty"`
+	// Conversation is the agent's conversation that State's disk holds.
+	Conversation string `json:"conversation,omitempty"`
 }
 
 const (
@@ -135,6 +138,8 @@ func (e *Engine) CaptureWork(ctx context.Context, run *domain.Run, c artifact.Ca
 type SavedState struct {
 	Point artifact.Digest
 	Keep  func(points ...artifact.Digest) error
+	// Conversation is the agent's conversation the disk holds.
+	Conversation string
 }
 
 // SaveRunning is CaptureWork for a session that goes on running: what its
@@ -310,6 +315,105 @@ func (e *Engine) LastSave(_ context.Context, run *domain.Run) (time.Time, error)
 	return m.At, nil
 }
 
+// SavedWork is a save a session whose machine is gone can go on from. Digest
+// names it, and is empty for none. State is the point of the state disk it
+// goes with, where it names one, Conversation the agent's conversation in
+// that disk, and LeftOut the work the save does not hold.
+type SavedWork struct {
+	Digest       string
+	Generation   int64
+	At           time.Time
+	State        artifact.Digest
+	Conversation string
+	LeftOut      []string
+}
+
+// LastSaved is the last whole save of run, and one that left work out where
+// there is no other.
+func (e *Engine) LastSaved(run *domain.Run) (SavedWork, error) {
+	repo, err := e.existingRepoPath(run.WorkspaceID)
+	if err != nil {
+		return SavedWork{}, err
+	}
+	digests, finished, err := finishedCaptures(savedRepo(repo, run.ID), run.ID)
+	if err != nil || len(digests) == 0 {
+		return SavedWork{}, err
+	}
+	m := finished[0]
+	return SavedWork{Digest: digests[0], Generation: m.Generation, At: m.At, State: m.State, Conversation: m.Conversation, LeftOut: m.LeftOut}, nil
+}
+
+// PublishedSave is where the files of a save are. Commit holds them, and is
+// the commit run's branch is at for no save. Beside is empty while the
+// branch is at Commit, and else the ref of the session's next checkout that
+// holds it, since the branch has commits of its own.
+type PublishedSave struct{ Commit, Beside string }
+
+// PublishSaved makes run's branch what the save digest, one LastSaved gave,
+// holds, as PublishCaptured does for a proof, for a session whose machine is
+// gone: a commit of the saved files on the saved HEAD, in message's name.
+// The git work saved with the files is what the session's next checkout
+// gets. It moves the branch only forward from where the save found it.
+// Asked again it answers the same.
+func (e *Engine) PublishSaved(ctx context.Context, run *domain.Run, digest, message string, author domain.GitIdentity, signingKey []byte) (PublishedSave, error) {
+	fail := func(err error) (PublishedSave, error) {
+		return PublishedSave{}, fmt.Errorf("gitengine: publish the last save of session %s: %w", run.ID, err)
+	}
+	c := captured{key: run.ID, digest: digest}
+	var err error
+	c.meta, err = e.readRunMeta(run.ID)
+	if errors.Is(err, ErrRunMetadataNotFound) {
+		// A start that failed removed the checkout and its identity. Its row
+		// has what a reopen makes it from again.
+		c.meta, err = runMeta{Base: run.BaseCommit, Branch: run.Branch, WorkingBranch: run.WorkingBranch, BaseBranch: run.BaseBranch, Workspace: run.WorkspaceID, VM: true}, nil
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if c.meta.Workspace != run.WorkspaceID || c.meta.Spare || c.meta.Branch == "" || len(run.Extras) != 0 {
+		return fail(errors.New("its record is not of the session's one checkout"))
+	}
+	if c.repo, err = e.existingRepoPath(run.WorkspaceID); err != nil {
+		return fail(err)
+	}
+	c.archive = savedRepo(c.repo, run.ID)
+	_, ref, err := publishRefs(run.ID, c.meta)
+	if err != nil {
+		return fail(err)
+	}
+	if digest == "" {
+		tip, tipErr := e.refTip(ctx, c.repo, ref)
+		if tipErr != nil {
+			return fail(tipErr)
+		}
+		return PublishedSave{Commit: cmp.Or(tip, c.meta.Base)}, ctx.Err()
+	}
+	if c.m, err = e.verifiedCapture(ctx, run.ID, c.archive, digest); err != nil {
+		return fail(err)
+	}
+	if c.m.Workspace != run.WorkspaceID || c.m.Base != c.meta.Base {
+		return fail(errors.New("it is of another checkout"))
+	}
+	if err = writeDurable(filepath.Join(carryDir(c.archive, run.ID), carryLatest), []byte(c.m.Carry)); err != nil {
+		return fail(err)
+	}
+	commit, err := e.capturedCommit(ctx, c, message, author, signingKey)
+	if err == nil {
+		err = e.publishCapturedCommit(ctx, c, commit)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	tip, err := e.refTip(ctx, c.repo, ref)
+	if err != nil {
+		return fail(err)
+	}
+	if tip == commit {
+		return PublishedSave{Commit: commit}, ctx.Err()
+	}
+	return PublishedSave{Commit: commit, Beside: carriedRoot + c.m.Carry[:12] + "/HEAD"}, ctx.Err()
+}
+
 // stageCapture stages key's checkout as a commit of its files would, over a
 // copy of its index, and installs nothing.
 func (e *Engine) stageCapture(ctx context.Context, key domain.RunID, meta runMeta) (guest.CommitStage, error) {
@@ -439,7 +543,7 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	}
 	m := captureManifest{Capture: c, Checkout: key, Checkouts: keys, Workspace: ws, Base: meta.Base, Head: work.Head, Tree: stage.Tree, Carry: carry.Digest, Ref: ref, Tip: tip, LeftOut: leftOut}
 	if state != nil {
-		m.State = state.Point
+		m.State, m.Conversation = state.Point, state.Conversation
 	}
 	data, err := json.Marshal(m)
 	if err != nil {

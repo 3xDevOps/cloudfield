@@ -86,8 +86,11 @@ func (l *Lifecycle) savePaused(ctx context.Context, run domain.RunID, p store.Wo
 // Hold pauses run's session, unless it is paused, stores both halves of it
 // as Save does, and keeps every other operation on it out until let is
 // called: nothing wakes, resumes or releases it meanwhile. Pausing is told
-// the pause before it is sent, and its error sends none. Let with again resumes a session Hold paused. After an error the
-// session is held no longer, and is resumed if Hold paused it.
+// the pause before it is sent, and its error sends none. Let with again resumes a session Hold paused.
+//
+// After an error let is nil and the session is held no longer, and is
+// resumed if Hold paused it, unless the session stands still as it should
+// and only its save failed: let is then given with that error.
 func (l *Lifecycle) Hold(ctx context.Context, run domain.RunID, pausing func(Pause) error, work Copy) (let func(ctx context.Context, again bool) error, err error) {
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
@@ -129,13 +132,10 @@ func (l *Lifecycle) Hold(ctx context.Context, run domain.RunID, pausing func(Pau
 			}
 		}
 	}
-	if err == nil {
-		err = l.savePaused(ctx, run, p, work)
-	}
 	if err != nil {
 		return nil, errors.Join(err, let(context.WithoutCancel(ctx), true))
 	}
-	return let, nil
+	return let, l.savePaused(ctx, run, p, work)
 }
 
 // ResumeFrom resumes run's session where held, the pause a Hold sent and
