@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -28,6 +29,42 @@ type RoomMentionStore interface {
 	// SeeMentions marks member's mentions in messages seen, and reports
 	// whether any was not.
 	SeeMentions(ctx context.Context, member domain.MemberID, messages []string, at time.Time) (bool, error)
+}
+
+// roomMentionsJSON is the mentions of the room_messages row id, as
+// json.Marshal writes a []RoomMention in body order.
+const roomMentionsJSON = `(SELECT json_group_array(json_object('member_id', member_id, 'start', start, 'length', length) ORDER BY start)
+	FROM room_mentions WHERE message_id = id)`
+
+// saveMentions stores the mentions of m, whose new row is id. A steer that
+// repeats one of its author's that was not sent takes over that message's
+// mentions, seen or not: who it mentions was told already.
+func saveMentions(ctx context.Context, tx *sql.Tx, id string, m *RoomMessage) error {
+	if len(m.Mentions) == 0 {
+		return nil
+	}
+	if m.Kind == RoomMessageSteerRequest {
+		mentions, err := json.Marshal(m.Mentions)
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE room_mentions SET message_id = ? WHERE message_id = (
+			SELECT id FROM room_messages WHERE run_id = ? AND kind = ? AND actor_id = ? AND state = ? AND body = ? AND `+roomMentionsJSON+` = ?
+			ORDER BY created_at DESC, rowid DESC LIMIT 1)`, id, m.RunID, m.Kind, m.ActorID, RoomMessageNotSent, m.Body, string(mentions))
+		if err != nil {
+			return err
+		}
+		if taken, err := affected(res); err != nil || taken {
+			return err
+		}
+	}
+	for _, mention := range m.Mentions {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO room_mentions (message_id, member_id, start, length) VALUES (?, ?, ?, ?)`,
+			id, mention.MemberID, mention.Start, mention.Length); err != nil {
+			return mapConstraint(err, ErrNotFound)
+		}
+	}
+	return nil
 }
 
 // ListUnseenMentions tells a message its author took back from one another

@@ -24,6 +24,11 @@ func (s *Service) deliverResult(ctx context.Context, msg *store.RoomMessage, act
 	if msg.Via == domain.ViaAgentMail {
 		return s.deliverWake(ctx, msg, approver, claimAdmission)
 	}
+	if left, err := s.leftToWake(ctx, msg.ID, approver); err != nil {
+		return Result{}, err
+	} else if left {
+		return s.stored(ctx, msg.ID)
+	}
 	admission := claimAdmission
 	if admission == nil {
 		admission = s.deliveryAdmission(run.ID)
@@ -475,12 +480,13 @@ func (s *Service) TakeBack(ctx context.Context, workspace domain.WorkspaceID, ru
 	if err != nil {
 		return nil, err
 	}
+	_, waking := s.waking.Load(id)
 	switch {
 	case msg.RunID != run || msg.WorkspaceID != workspace:
 		return nil, fmt.Errorf("collab: take back message %s: %w", id, store.ErrNotFound)
 	case msg.ActorID != by:
 		return nil, fmt.Errorf("collab: take back message %s: only its author may: %w", id, store.ErrConflict)
-	case msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == "" || !s.cfg.TakeBackHeld(run, id):
+	case msg.State != store.RoomMessageSent || msg.AgentDelivery != store.AgentQueued || msg.Cause == "" || !waking && !s.cfg.TakeBackHeld(run, id):
 		return nil, fmt.Errorf("collab: take back message %s: it no longer waits for the agent: %w", id, store.ErrConflict)
 	}
 	// The session no longer holds it, so the row must say so whether or not

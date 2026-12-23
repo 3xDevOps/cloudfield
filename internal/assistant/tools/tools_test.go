@@ -163,10 +163,15 @@ func TestSocketRefusesAMention(t *testing.T) {
 		cards.Add(1)
 		return nil
 	})
-	err := coordtransport.Call(t.Context(), sock, protocol.MethodRunRoomPost, protocol.RunRoomPostParams{WorkspaceID: "ws-1", RunID: "run-1",
-		Kind: protocol.RoomMessageComment, Body: "Ada, look", Mentions: []protocol.RoomMention{{MemberID: "m2", Length: 3}}, IdempotencyKey: "k"}, nil)
-	if rpcCode(t, err) != protocol.CodeDenied || !strings.Contains(err.Error(), "only from a person's own client") {
-		t.Fatalf("a mention from the Assistant = %v, want it denied", err)
+	mentions := []protocol.RoomMention{{MemberID: "m2", Length: 3}}
+	for method, params := range map[string]any{
+		protocol.MethodRunRoomPost: protocol.RunRoomPostParams{WorkspaceID: "ws-1", RunID: "run-1", Kind: protocol.RoomMessageComment, Body: "Ada, look", Mentions: mentions, IdempotencyKey: "k"},
+		protocol.MethodRunInject:   protocol.RunInjectParams{RunID: "run-1", Message: "Ada, look", Mentions: mentions, IdempotencyKey: "k"},
+	} {
+		err := coordtransport.Call(t.Context(), sock, method, params, nil)
+		if rpcCode(t, err) != protocol.CodeDenied || !strings.Contains(err.Error(), "only from a person's own client") {
+			t.Fatalf("%s: a mention from the Assistant = %v, want it denied", method, err)
+		}
 	}
 	if got := fc.called(); len(got) != 0 || cards.Load() != 0 {
 		t.Fatalf("a mention reached the caller %v and showed %d cards", got, cards.Load())

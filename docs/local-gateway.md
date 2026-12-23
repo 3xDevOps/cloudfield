@@ -1771,7 +1771,8 @@ failed part-way; or a server that stopped after it claimed the message.
 Nothing settles an `uncertain` message later, so a failure the server sees
 before the write does not leave one: it is stored `not_sent` with the error.
 A sleeping session that cannot be woken fails a `run.inject` that delivers
-at once, with the error and no stored message; a message delivered after
+at once, with the error and no stored message, unless the message
+[mentions a teammate](#mention-a-teammate); a message delivered after
 its delay is stored `not_sent` for it, as above.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
@@ -1825,9 +1826,10 @@ that was deleted answers without its text, mentions and attachments.
 
 #### Mention a teammate
 
-A message posted with `run.room.post` can mention teammates. Each one is told
-at once, whether or not the message has reached the agent, and finds it in
-`attention.list`. `mentions` says which part of `body` names which member:
+A message posted with `run.room.post` or `run.inject` can mention teammates.
+Each one is told at once, whether or not the message has reached the agent, and
+finds it in `attention.list`. `mentions` says which part of `body`, for
+`run.inject` of `message`, names which member:
 
 ```json
 {"workspace_id":"ws_...","run_id":"run_...","kind":"comment",
@@ -1840,6 +1842,14 @@ at once, whether or not the message has reached the agent, and finds it in
 `body` holds the name without an `@`, which the dashboard draws in front of
 it. Every result that returns the message returns its `mentions`, in the order
 of `body`.
+
+A `run.inject` with mentions to a sleeping session is stored before the session
+wakes, and delivered after. Until then it reads `sent` with
+`agent_delivery: "queued"` and `cause: "sandbox"`, or `queued` when it is held
+for the member in control. If the session does not wake, the result is the
+stored message, `not_sent` with the wake's error. When its author sends the
+same text with the same mentions again, under a new `idempotency_key`, the new
+message takes over the mentions, seen or not, and the one not sent has none.
 
 | Method | Params | Result |
 | --- | --- | --- |

@@ -172,6 +172,10 @@ type MessageInput struct {
 	ControllerGeneration uint64
 	// A steer held for moderation is delivered as an ordinary next prompt.
 	Steer bool
+	// Wake wakes the session of a steer. Set, the steer is stored and the
+	// people it mentions are told before it is called, and it is delivered
+	// after.
+	Wake func(context.Context) error
 }
 
 // Result contains the persisted message and, for steering, the delivery
@@ -231,6 +235,9 @@ type Service struct {
 	// heldMu orders each read of why the session holds a message with the
 	// write of it, so the last write follows the session's last change.
 	heldMu sync.Mutex
+	// waking holds, by message id, a channel closed once the wake wakeFirst
+	// makes for the message ends.
+	waking sync.Map
 }
 
 // OverdueDeliveryError reports the latest overdue worker failure, kept after
@@ -461,6 +468,7 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		msg              *store.RoomMessage
 		immediate        *Result
 		immediateFailure *store.RoomMessageFailure
+		wakes            bool
 	)
 	createSteer := func(current control.Snapshot, hasController bool) error {
 		freshRun, freshActor, freshWS, err := s.scope(ctx, in.WorkspaceID, in.RunID, in.ActorID)
@@ -484,6 +492,9 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 			if err != nil || !created {
 				return err
 			}
+			if wakes = in.Wake != nil; wakes {
+				return nil
+			}
 			s.publishMentions(ctx, msg.Mentions)
 			receipt, outcome, failure := s.deliver(ctx, msg, actor, run, func(fn func() error) error { return fn() }, in.Steer)
 			immediate, immediateFailure = &Result{Receipt: receipt, Outcome: outcome}, failure
@@ -491,7 +502,11 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		}
 		due := s.now().Add(SteeringDelay)
 		msg.DeliverAfter = &due
-		return s.cfg.Store.CreateRoomMessage(ctx, msg)
+		if err := s.cfg.Store.CreateRoomMessage(ctx, msg); err != nil {
+			return err
+		}
+		wakes = in.Wake != nil && msg.State == store.RoomMessageQueued
+		return nil
 	}
 	if s.cfg.Control != nil {
 		if err := s.cfg.Control.AdmitSnapshot(string(run.ID), createSteer); err != nil {
@@ -499,6 +514,9 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		}
 	} else if err := createSteer(control.Snapshot{}, false); err != nil {
 		return Result{}, err
+	}
+	if wakes {
+		return s.wakeFirst(ctx, in, msg, actor, run)
 	}
 	if immediate != nil {
 		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentDeliveryTimeout)
