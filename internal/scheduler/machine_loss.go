@@ -457,14 +457,14 @@ const (
 // numbered them for the machine.
 func (s *Scheduler) bringState(ctx context.Context, r *domain.Run, saved artifact.Digest) (bool, error) {
 	dir := s.vmStateDir(r.ID, false)
-	fresh := func() (bool, error) {
+	fresh := func() error {
 		if err := os.RemoveAll(dir); err != nil {
-			return false, fmt.Errorf("scheduler: start the session with an empty state disk: %w", err)
+			return fmt.Errorf("scheduler: start the session with an empty state disk: %w", err)
 		}
-		return false, s.moves.KeepOnlyStatePoint(ctx, r.ID, artifact.Digest{})
+		return s.moves.KeepOnlyStatePoint(ctx, r.ID, artifact.Digest{})
 	}
 	if s.cfg.StateObjects == nil || saved == (artifact.Digest{}) {
-		return fresh()
+		return false, fresh()
 	}
 	disk := filepath.Join(dir, "disk.img")
 	if _, err := os.Lstat(disk); err == nil {
@@ -474,7 +474,7 @@ func (s *Scheduler) bringState(ctx context.Context, r *domain.Run, saved artifac
 	}
 	dirs, err := readStateDirs(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fresh()
+		return false, fresh()
 	}
 	if err != nil {
 		return false, err
@@ -491,7 +491,7 @@ func (s *Scheduler) bringState(ctx context.Context, r *domain.Run, saved artifac
 	}
 	at := slices.IndexFunc(points, func(p artifact.Point) bool { return p.Manifest == saved })
 	if at < 0 {
-		return fresh()
+		return false, fresh()
 	}
 	scratch, err := os.MkdirTemp(s.vmDatabasesRoot(), ".bring-")
 	if err != nil {
@@ -502,7 +502,7 @@ func (s *Scheduler) bringState(ctx context.Context, r *domain.Run, saved artifac
 	err = s.cfg.StateObjects.RestoreState(ctx, points[at], from)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, artifact.ErrCorrupt) {
 		slog.Warn("scheduler: a saved state disk is lost", "run", r.ID, "saved", points[at].At, "error", err)
-		return fresh()
+		return false, fresh()
 	}
 	// The list goes first: a disk is there only once it can be read.
 	if err == nil {
