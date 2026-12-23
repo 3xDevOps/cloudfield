@@ -144,3 +144,30 @@ func TestShowServerPublicKeyIsAStatusFlag(t *testing.T) {
 		t.Errorf("claim-code: exit %d, want 2; stderr:\n%s", code, stderr)
 	}
 }
+
+func TestShowServerPublicKeyIsNotAConfigOption(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		value string
+		args  []string
+	}{
+		{"true", "true", nil},
+		{"false", "false", nil},
+		{"not a boolean", "maybe", nil},
+		{"with the flag", "true", []string{"--show-server-public-key"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			config := filepath.Join(t.TempDir(), "server.conf")
+			if err := serversetup.WriteConfig(config, map[string]string{
+				"data-dir": t.TempDir(), "edge-url": edgeagent.DefaultURL, "show-server-public-key": tt.value,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			stdout, stderr, code := runEdgeCommand(t, append([]string{"status", "--config", config}, tt.args...)...)
+			const want = `serversetup: unknown option "show-server-public-key"` + "\n"
+			if code != 1 || stdout != "" || !strings.HasSuffix(stderr, want) {
+				t.Errorf("exit %d, want 1; stdout %q, want none; stderr %q, want suffix %q", code, stdout, stderr, want)
+			}
+		})
+	}
+}
