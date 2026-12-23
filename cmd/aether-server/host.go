@@ -375,6 +375,8 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr, 
 	if err != nil {
 		return err
 	}
+	// The service enrols this machine under the same lock.
+	unlock()
 	switch {
 	case bareVMs && joined.Pinned():
 		_, _ = fmt.Fprintf(w, "this machine also runs bare VMs for the server, for team %s: each needs a placement grant signed with the key the server showed, which this machine keeps in %s and takes from no later connection\n", joined.Team, hostlink.LinkPath(dataDir))
