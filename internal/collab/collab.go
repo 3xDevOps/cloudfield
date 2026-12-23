@@ -161,6 +161,7 @@ type MessageInput struct {
 	ActorID        domain.MemberID
 	Kind           store.RoomMessageKind
 	Body           string
+	Mentions       []store.RoomMention
 	Attachments    []string
 	Anchor         *store.RoomAnchor
 	CorrelationID  string
@@ -433,10 +434,13 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 			return s.observeExisting(ctx, prior)
 		}
 	}
+	if err := s.checkMentions(ctx, &in, run); err != nil {
+		return Result{}, err
+	}
 	if in.Kind != store.RoomMessageSteerRequest {
 		msg := &store.RoomMessage{
 			WorkspaceID: ws.ID, RunID: run.ID, ActorID: actor.ID, Kind: in.Kind,
-			Body: in.Body, Attachments: append([]string(nil), in.Attachments...),
+			Body: in.Body, Mentions: in.Mentions, Attachments: append([]string(nil), in.Attachments...),
 			Anchor: cloneAnchor(in.Anchor), CorrelationID: in.CorrelationID,
 			IdempotencyKey: in.IdempotencyKey, Via: domain.ViaFrom(ctx),
 		}
@@ -446,6 +450,7 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		if err := s.cfg.Store.CreateRoomMessage(ctx, msg); err != nil {
 			return Result{}, err
 		}
+		s.publishMentions(ctx, msg.Mentions)
 		if err := s.publishMessage(ctx, msg); err != nil {
 			return Result{}, err
 		}
@@ -468,7 +473,7 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		run, actor, ws = freshRun, freshActor, freshWS
 		msg = &store.RoomMessage{
 			WorkspaceID: ws.ID, RunID: run.ID, ActorID: actor.ID, Kind: in.Kind,
-			Body: in.Body, Attachments: append([]string(nil), in.Attachments...),
+			Body: in.Body, Mentions: in.Mentions, Attachments: append([]string(nil), in.Attachments...),
 			Anchor: cloneAnchor(in.Anchor), CorrelationID: in.CorrelationID,
 			IdempotencyKey: in.IdempotencyKey, Via: domain.ViaFrom(ctx),
 		}
@@ -479,6 +484,7 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 			if err != nil || !created {
 				return err
 			}
+			s.publishMentions(ctx, msg.Mentions)
 			receipt, outcome, failure := s.deliver(ctx, msg, actor, run, func(fn func() error) error { return fn() }, in.Steer)
 			immediate, immediateFailure = &Result{Receipt: receipt, Outcome: outcome}, failure
 			return nil
@@ -499,6 +505,7 @@ func (s *Service) Post(ctx context.Context, in MessageInput) (Result, error) {
 		defer cancel()
 		return s.settleResult(settleCtx, msg, immediate.Receipt, immediate.Outcome, immediateFailure)
 	}
+	s.publishMentions(ctx, msg.Mentions)
 	if err := s.publishMessage(ctx, msg); err != nil {
 		return Result{}, err
 	}
