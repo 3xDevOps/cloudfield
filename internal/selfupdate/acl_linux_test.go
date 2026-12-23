@@ -26,7 +26,7 @@ func TestCheckSoleOwnerReadsAccessLists(t *testing.T) {
 	}{
 		"group reads":              {access, reads, "", ""},
 		"group writes":             {access, writes, "the access list on ", " grants write to group 12345"},
-		"only root in a wide mask": {access, rootWrites,"the mask of the access list on ", " allows write; `chmod g-w` clears it"},
+		"only root in a wide mask": {access, rootWrites, "the mask of the access list on ", " allows write; `chmod g-w` clears it"},
 		"new files, group reads":   {byDefault, reads, "", ""},
 		"new files, group writes":  {byDefault, writes, "the default access list on ", " grants write to group 12345"},
 	} {
