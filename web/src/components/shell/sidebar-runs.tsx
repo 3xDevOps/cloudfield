@@ -489,7 +489,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       )}
     >
       {run.protected && <ProtectedMark />}
-      <MachineLabel run={run} mark={!mobile} className="max-w-36" />
+      {!mobile && <MachineLabel run={run} mark />}
       {childCount !== undefined && (
         <span className="flex items-center gap-0.5" title={counts}>
           <Network aria-hidden className="size-3" />
@@ -548,7 +548,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
             </Button>
           </span>
         )}
-        trailing={meta}
+        // A phone's quick action takes the meta's place, never the machine's.
+        trailing={mobile ? <span className="flex items-center gap-1.75 text-muted"><MachineLabel run={run} className="max-w-44" />{meta}</span> : meta}
         hoverAction={actions && (
           <>
             {resumes && <ResumeAction run={run} />}
