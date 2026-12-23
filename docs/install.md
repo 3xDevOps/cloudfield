@@ -2132,7 +2132,12 @@ cfd: updated v0.11.0-nightly.226 to v0.11.0-nightly.227
 It does so only for a CLI file you own, in a directory you own, when only you
 and root can write that directory and every one above it; on Windows, for one under `%LOCALAPPDATA%`.
 Where new directories are group-writable (umask 002), run `chmod go-w ~/.local/bin`,
-and the same for `~/.local` if the reason names it. On a Mac, the access list
+and the same for `~/.local` if the reason names it. On Linux, an access list
+(`getfacl ~/.local` shows it) that gives others read or traverse only, as many
+desktops set on home folders, does not stop the update while the list's mask
+does not allow write; the folder's owner clears a mask that does with
+`chmod g-w <folder>`. A list that gives anyone but you and root write stops it,
+as does a default list that would on new files, or a list the CLI cannot read. On a Mac, the access list
 home folders carry by default (`group:everyone deny delete`) does not stop the update, nor does another list of plain
 `deny` entries; an `allow` or `inherited` entry does (`ls -lde ~` shows them). A folder
 with extended attributes (the `@` mark in `ls -l`), for example one with a Finder tag, keeps the prompt for now. The server's release must also be

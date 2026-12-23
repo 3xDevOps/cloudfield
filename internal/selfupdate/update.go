@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/macinstall"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 // adminInstaller installs one staged file through the platform's
@@ -71,12 +72,12 @@ func ownedOnlyBy(dir string, uid uint32, top string) bool {
 	return firstShared(dir, top, hasACL, uid) == ""
 }
 
-// firstShared is the first directory from dir up to top, inclusive, that
-// dirOwnedOnlyBy refuses for uids, empty when there is none.
-func firstShared(dir, top string, acl func(string) bool, uids ...uint32) string {
+// firstShared is sharedReason of the first directory from dir up to top,
+// inclusive, that has one.
+func firstShared(dir, top string, acl func(string) string, uids ...uint32) string {
 	for p := dir; ; p = filepath.Dir(p) {
-		if !dirOwnedOnlyBy(p, acl, uids...) {
-			return p
+		if why := sharedReason(p, acl, uids...); why != "" {
+			return why
 		}
 		if p == top || p == filepath.Dir(p) {
 			return ""
@@ -84,28 +85,75 @@ func firstShared(dir, top string, acl func(string) bool, uids ...uint32) string 
 	}
 }
 
-func dirOwnedOnlyBy(p string, acl func(string) bool, uids ...uint32) bool {
+// sharedReason says why p does not count as a directory that only uids can
+// write, empty when it does. acl reads p's access control list in the same
+// way. It runs before the mode test because the mode's group bits show a
+// Linux list's mask, and after the owner test because it takes the owner for
+// one of uids.
+func sharedReason(p string, acl func(string) string, uids ...uint32) string {
 	info, err := os.Lstat(p)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
-		return false
+	if err != nil {
+		return fmt.Sprintf("%s cannot be examined: %v", p, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return p + " is a link"
+	}
+	if !info.IsDir() {
+		return p + " is not a folder"
 	}
 	owner, ok := fileOwner(info)
-	return ok && slices.Contains(uids, owner) && !acl(p)
+	if !ok {
+		return "the owner of " + p + " cannot be read"
+	}
+	if !slices.Contains(uids, owner) {
+		if len(uids) > 1 {
+			return fmt.Sprintf("%s belongs to user %d, not to you or root", p, owner)
+		}
+		return fmt.Sprintf("%s belongs to user %d, not to you", p, owner)
+	}
+	if why := acl(p); why != "" {
+		return why
+	}
+	switch perm := info.Mode().Perm(); {
+	case perm&0o022 == 0o022:
+		return fmt.Sprintf("the mode of %s lets its group and others write; %s", p, writeRemedy(p, "go-w"))
+	case perm&0o020 != 0:
+		return fmt.Sprintf("the mode of %s lets its group write; %s", p, writeRemedy(p, "g-w"))
+	case perm&0o002 != 0:
+		return fmt.Sprintf("the mode of %s lets others write; %s", p, writeRemedy(p, "o-w"))
+	}
+	return ""
 }
 
-// hasACL reports whether p carries an access control list, which can
-// grant another account write access that the mode bits do not show. Go
-// has no ACL API; `ls -ld` marks such an entry with a trailing "+" in the
-// mode column on macOS and on Linux alike. An ls that fails counts as an
-// ACL: the answer decides whether root may write here, and a guess in
+// writeRemedy is what to do about p, a folder whose mode change would close.
+// A folder with the sticky bit, such as /tmp, is shared on purpose and must
+// stay writable.
+func writeRemedy(p, change string) string {
+	if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSticky != 0 {
+		return "its sticky bit does not change that, so keep the client in a folder of your own, such as ~/.local/bin"
+	}
+	return fmt.Sprintf("its owner can clear that with `chmod %s %s`", change, shellquote.Quote(p))
+}
+
+// hasACL says that p carries an access control list, which can grant another
+// account write access that the mode bits do not show, and is empty when it
+// does not. Go has no ACL API; `ls -ld` marks such an entry with a trailing
+// "+" in the mode column on macOS and on Linux alike. An ls that fails counts
+// as an ACL: the answer decides whether root may write here, and a guess in
 // the permissive direction is the wrong guess.
-func hasACL(p string) bool {
+func hasACL(p string) string {
 	out, err := exec.Command("/bin/ls", "-ld", p).Output()
 	if err != nil {
-		return true
+		return fmt.Sprintf("`ls -ld %s` failed: %v", shellquote.Quote(p), err)
 	}
 	fields := strings.Fields(string(out))
-	return len(fields) == 0 || strings.HasSuffix(fields[0], "+")
+	if len(fields) == 0 {
+		return fmt.Sprintf("`ls -ld %s` printed nothing", shellquote.Quote(p))
+	}
+	if strings.HasSuffix(fields[0], "+") {
+		return p + " has an access list"
+	}
+	return ""
 }
 
 // Update replaces the running binary - and aether-server beside it on a
@@ -521,11 +569,11 @@ func CheckSoleOwner(self string) error {
 		return fmt.Errorf("%s belongs to another user", self)
 	}
 	dir := filepath.Dir(self)
-	if !dirOwnedOnlyBy(dir, carriesACL, currentUID()) {
-		return fmt.Errorf("%s is not yours alone to write; `ls -ld` shows its owner and who else can write it", dir)
+	if why := sharedReason(dir, aclReason, currentUID()); why != "" {
+		return errors.New(why)
 	}
-	if shared := firstShared(dir, soleOwnerTop, carriesACL, currentUID(), 0); shared != "" {
-		return fmt.Errorf("users other than you and root may write %s, which holds %s; a sticky bit, as on /tmp, does not change that", shared, self)
+	if why := firstShared(dir, soleOwnerTop, aclReason, currentUID(), 0); why != "" {
+		return fmt.Errorf("%s; that folder holds %s", why, self)
 	}
 	return nil
 }

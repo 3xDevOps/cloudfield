@@ -2,4 +2,4 @@
 
 package selfupdate
 
-func carriesACL(p string) bool { return hasACL(p) }
+func aclReason(p string) string { return hasACL(p) }
