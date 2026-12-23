@@ -63,6 +63,7 @@ func (s *Server) hostList(ctx context.Context, member domain.MemberID, _ json.Ra
 	if perr != nil {
 		return nil, perr
 	}
+	result.ServerName = "Main server"
 	for _, h := range hosts {
 		result.Hosts = append(result.Hosts, view.wire(h, s.links().State(h.ID)))
 	}

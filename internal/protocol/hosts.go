@@ -149,6 +149,9 @@ type HostReport struct {
 // HostListResult is the result of host.list.
 type HostListResult struct {
 	Hosts []Host `json:"hosts"`
+	// ServerName is what a person calls this server beside its hosts. A
+	// server with no host leaves it out.
+	ServerName string `json:"server_name,omitempty"`
 }
 
 // HostSetParams are the params of host.set; an absent field stays. Mode is
