@@ -41,13 +41,14 @@ export function useCloseCheck(runID: string | null, outcome?: CloseOutcome): Run
   return check
 }
 
-const order: CloseWarningKind[] = ['pull_request', 'unmerged_work', 'unpublished', 'messages', 'awaited', 'subsessions', 'protected']
+const order: CloseWarningKind[] = ['pull_request', 'unmerged_work', 'unpublished', 'messages', 'awaited', 'subsessions', 'kept_subsessions', 'protected']
 
 const icons: Record<CloseWarningKind, typeof Lock> = {
   pull_request: GitPullRequest,
   unmerged_work: GitBranch,
   awaited: Hourglass,
   subsessions: Network,
+  kept_subsessions: Network,
   messages: MessageSquare,
   protected: Lock,
   unpublished: CloudOff,
@@ -209,6 +210,9 @@ function Explain({ warning, run, onLeave, closed }: { warning: CloseWarning; run
     case 'awaited':
       if (sessions === 0) break
       return <>{named} {sessions === 1 ? 'is' : 'are'} waiting for it to finish.{!closed && ` Closing wakes ${sessions === 1 ? 'it' : 'them'} with its outcome.`}</>
+    case 'kept_subsessions':
+      if (sessions === 0) break
+      return <>{named} {sessions === 1 ? 'stays' : 'stay'} open{!closed && ' after this close'}. {sessions === 1 ? 'Its page says' : 'Their pages say'} why.</>
     case 'protected':
       if (run && self.id === run.member_id) return 'Protected. You can still close it as its owner.'
       if (run && isAdminRole(self.role)) return 'Protected. You can still close it as an admin.'

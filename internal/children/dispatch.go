@@ -432,6 +432,17 @@ func (s *Service) settle(ctx context.Context) error {
 		closed := !gone && (parent.Status == domain.RunMerged ||
 			(parent.Status == domain.RunAbandoned && parent.Reason != "killed") ||
 			(parent.Status == domain.RunCompleted && parent.Review == domain.ReviewAccepted))
+		if !c.Detached && parentEnded && childLive {
+			// Its end would commit and publish work that keeps it open, or
+			// that nobody has checked yet: only a person ends it now.
+			stands, err := s.cfg.Store.ChildReturnStands(ctx, c.RunID)
+			if err != nil {
+				return err
+			}
+			if stands {
+				continue
+			}
+		}
 		if !c.Detached && parentEnded && closed && childErr == nil {
 			// A child still provisioning cannot be closed; stop it first.
 			if child.Status == domain.RunQueued || child.Status == domain.RunProvisioning {

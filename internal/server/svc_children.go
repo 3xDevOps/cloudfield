@@ -47,6 +47,14 @@ func init() {
 				return admission.Account.ID, nil
 			},
 			AuthorizationMu: d.SSH.AuthorizationMu,
+			Controlled:      controlled(d.Control),
+			Reopen: func(ctx context.Context, child *domain.Run, parent domain.RunID, check bool) error {
+				srv := d.SSHServer()
+				if srv == nil {
+					return errors.New("the server is still starting")
+				}
+				return srv.ReopenReturned(ctx, child, parent, check)
+			},
 		})
 		if err != nil {
 			return nil, err

@@ -13,6 +13,9 @@ const (
 	CloseWarningMessages     = "messages"
 	CloseWarningAwaited      = "awaited"
 	CloseWarningSubsessions  = "subsessions"
+	// CloseWarningKeptSubsessions names the subsessions that stay open after
+	// the close.
+	CloseWarningKeptSubsessions = "kept_subsessions"
 )
 
 // RunCloseCheckParams.Outcome is the close the caller means: "merged",

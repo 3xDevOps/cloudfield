@@ -47,6 +47,29 @@ func WithStepObserver(ctx context.Context, observe func(name string)) context.Co
 	return context.WithValue(ctx, observerKey{}, observe)
 }
 
+type setupEndKey struct{}
+
+// WithSetupEnd returns a context in which a container's setup script calls
+// end once it succeeded, before the main command starts. An error of end
+// fails the start. A VM's helper does its own.
+func WithSetupEnd(ctx context.Context, end func(context.Context) error) context.Context {
+	return context.WithValue(ctx, setupEndKey{}, end)
+}
+
+type ignoredMovedKey struct{}
+
+// WithIgnoredMoved returns a context in which the start of a VM tells moved
+// where the ignored files a setup script displaced are now, in words.
+func WithIgnoredMoved(ctx context.Context, moved func([]string)) context.Context {
+	return context.WithValue(ctx, ignoredMovedKey{}, moved)
+}
+
+// IgnoredMoved is the function of WithIgnoredMoved, or nil.
+func IgnoredMoved(ctx context.Context) func([]string) {
+	moved, _ := ctx.Value(ignoredMovedKey{}).(func([]string))
+	return moved
+}
+
 // Step records name as everything done since the step before it ended. It
 // records nothing in a context WithSteps did not make.
 func Step(ctx context.Context, name string) {

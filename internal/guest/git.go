@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"google.golang.org/grpc"
@@ -130,6 +131,10 @@ type Checkout struct {
 	// ResetAgent is the harness of the session's agent, which decides what
 	// that reset sets aside (gitengine.FreshSettings).
 	ResetAgent string `json:"-"`
+	// Ignored are the ignored paths the checkout was kept for, joined by
+	// NULs: the helper has them outside the session's reach while its setup
+	// script runs.
+	Ignored string `json:"-"`
 }
 
 // Reset is what the reset of a checkout's git directory removed, by key
@@ -148,11 +153,17 @@ func (g *Git) Setup(ctx context.Context, checkouts []Checkout) (map[string]Reset
 		req.Checkouts = append(req.Checkouts, &guestpb.Checkout{
 			Key: c.Key, Workspace: c.Workspace, Branch: c.Branch, Base: c.Base, BaseBranch: c.BaseBranch, Origin: c.Origin,
 			Uid: uint32(c.UID), Gid: uint32(c.GID), Spare: c.Spare, Head: c.Head, Settings: []byte(c.Settings), Exclude: []byte(c.Exclude), ResetToken: c.ResetToken, ResetAgent: c.ResetAgent,
+			Ignored: strings.FieldsFunc(c.Ignored, func(r rune) bool { return r == 0 }),
 		})
 	}
 	reply, err := retry(ctx, func() (*guestpb.SetupReply, error) { return g.api.Setup(ctx, req) })
 	if err != nil {
 		return nil, fmt.Errorf("guest: set up checkouts: %w", err)
+	}
+	for _, c := range checkouts {
+		if c.Ignored != "" && !reply.GetIgnoredAside() {
+			return nil, errors.New("guest: set up checkouts: this session's VM runs a helper older than the Cloudfield server, which cannot keep the setup script from the ignored files its checkout holds")
+		}
 	}
 	resets := map[string]Reset{}
 	for _, r := range reply.GetResets() {
@@ -697,7 +708,19 @@ type UncarriedWork struct{ Kind, Name, Commit string }
 
 // Uncarried lists what the checkout holds that a commit of it cannot carry.
 func (g *Git) Uncarried(ctx context.Context, key string) ([]UncarriedWork, error) {
-	reply, err := g.api.Uncarried(ctx, &guestpb.UncarriedRequest{Key: key})
+	return g.uncarried(ctx, &guestpb.UncarriedRequest{Key: key})
+}
+
+// Unsaved is Uncarried with what a checkout that goes with no commit made of
+// it would lose too. A guest that does not say it looked answers
+// ErrGuestCheckOutdated.
+func (g *Git) Unsaved(ctx context.Context, key string) ([]UncarriedWork, error) {
+	return g.uncarried(ctx, &guestpb.UncarriedRequest{Key: key, Unsaved: true})
+}
+
+func (g *Git) uncarried(ctx context.Context, req *guestpb.UncarriedRequest) ([]UncarriedWork, error) {
+	key := req.GetKey()
+	reply, err := g.api.Uncarried(ctx, req)
 	// A call cut at its deadline ends as either side saw it first: the
 	// caller reads both as the deadline.
 	if status.Code(err) == codes.DeadlineExceeded || err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -705,6 +728,9 @@ func (g *Git) Uncarried(ctx context.Context, key string) ([]UncarriedWork, error
 	}
 	if err != nil {
 		return nil, newerCallErr("uncarried", key, err, ErrGuestCheckOutdated)
+	}
+	if req.GetUnsaved() && !reply.GetUnsaved() {
+		return nil, fmt.Errorf("guest: uncarried %s: %w", key, ErrGuestCheckOutdated)
 	}
 	out := make([]UncarriedWork, len(reply.GetWork()))
 	for i, w := range reply.GetWork() {

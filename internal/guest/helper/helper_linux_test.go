@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -859,5 +860,39 @@ func TestTheBootCheckReportsWhyGitCannotStartInAView(t *testing.T) {
 	}
 	if entries, readErr := os.ReadDir(parent); readErr != nil || len(entries) != 1 {
 		t.Fatalf("the check left %v behind (%v)", entries, readErr)
+	}
+}
+
+func TestBootSaysWhereKeptFilesWentAfterTheSetupScript(t *testing.T) {
+	for _, script := range []string{"true", "exit 7"} {
+		t.Run(script, func(t *testing.T) {
+			startReaper.Do(func() { go reapForever(testProcs) })
+			forgetBoot(t)
+			socket := filepath.Join(t.TempDir(), "vsock.sock")
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			svc := newService(testProcs, nil, "boot-"+t.Name(), "")
+			svc.setupEnded = func() ([]string, error) {
+				_, statErr := os.Stat(filepath.Join(dir, "main-ran"))
+				if statErr == nil {
+					t.Error("the session's command started before the files were back")
+				}
+				return []string{"moved"}, nil
+			}
+			server := newServer(svc)
+			go func() { _ = server.Serve(hybridVsock{listener}) }()
+			var told []string
+			_, err = dial(t, socket).Boot(testContext(t), guest.BootSpec{
+				Main:        guest.ProcessSpec{User: self, Argv: []string{"touch", filepath.Join(dir, "main-ran")}, Env: []string{"PATH=" + os.Getenv("PATH")}},
+				SetupScript: script, IgnoredMoved: func(moved []string) { told = moved },
+			})
+			server.Stop()
+			if (err != nil) != (script != "true") || !slices.Equal(told, []string{"moved"}) {
+				t.Fatalf("boot with setup %q = %v, told %q", script, err, told)
+			}
+		})
 	}
 }

@@ -368,6 +368,7 @@ func TestInteractiveRunReportsAgainWithoutRelaunch(t *testing.T) {
 	if _, err := e.sched.Seen(ctx, run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
+	e.pty.submit(run.ID)
 	if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Working}); err != nil {
 		t.Fatal(err)
 	}
@@ -850,6 +851,7 @@ func TestReportAfterTheTurnEndedParksAtOnce(t *testing.T) {
 	if p.From != domain.RunNeedsAttention || p.Reason != reportedSuccessReason || !p.OutcomeUnseen {
 		t.Fatalf("settled outcome = %+v", p)
 	}
+	e.pty.submit(run.ID)
 	if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Working}); err != nil {
 		t.Fatal(err)
 	}
@@ -1116,6 +1118,7 @@ func TestClearedInteractiveOutcomeStaysClearedAfterRecovery(t *testing.T) {
 	if err := e.sched.ReportAgentState(ctx, run.ID, waitingForInput); err != nil {
 		t.Fatal(err)
 	}
+	e.pty.submit(run.ID)
 	if err := e.sched.ReportAgentState(ctx, run.ID, agentstatus.Report{State: agentstatus.Working}); err != nil {
 		t.Fatal(err)
 	}

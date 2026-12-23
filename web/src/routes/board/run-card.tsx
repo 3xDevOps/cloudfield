@@ -19,7 +19,7 @@ import { CardActionButton, homeAction, ReplyComposer, ResumeButton, setReplying,
 import type { BoardCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine } from '@/store/diff'
-import { childRunCount, childRunsText, type TreeSummary } from '@/store/selectors'
+import { childRunCount, childRunsText, keptOpenText, type TreeSummary } from '@/store/selectors'
 
 /** Indents a wide card's description and footer under its title, past the 14px glyph and 12px gap. */
 export const wideIndent = '@min-[365px]:pl-6.5'
@@ -46,6 +46,7 @@ export function useSessionFacts(card: BoardCard) {
     mark: markOf({ state, cause: card.cause }),
     description: detail && detail !== label ? detail : undefined,
     live: state === 'working',
+    kept: keptOpenText(card),
     since,
     sentence: stateTitle({ state, reason, next: card.next, cause: card.cause, wait }, since, now),
     action: homeAction(card, resumes),
@@ -135,6 +136,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
           {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
             <p className={cn('pl-5.25 text-ui-sm break-words', needsYou ? 'line-clamp-2 text-text' : 'truncate text-muted')}>{facts.description}</p>
           ))}
+          {facts.kept && <p className="line-clamp-2 pl-5.25 text-ui-sm break-words text-muted" title={facts.kept}>{facts.kept}</p>}
           <CardFooter
             title={facts.sentence}
             className="mt-0.5 pl-5.25"

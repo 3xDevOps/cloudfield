@@ -172,6 +172,7 @@ type Checkout = Pick<PublishRefusal, 'branch' | 'error' | 'note'>
 function checkoutSummary(checkouts: Checkout[]) {
   if (checkouts.length > 1) return `${checkouts.length} repositories`
   const reason = keptReason(checkouts[0]!.error ?? '')
+  if (reason.startsWith('it holds files git ignores, which are on no branch: ')) return 'ignored files'
   if (reason.includes('; ')) return 'check local work'
   const local = /^it holds work a commit cannot carry: local branch "[^"\\]+" at ([0-9a-f]{40}|[0-9a-f]{64}), which no branch or tag of the workspace holds/.exec(reason)
   if (local) return `local commit ${local[1]!.slice(0, 8)}`

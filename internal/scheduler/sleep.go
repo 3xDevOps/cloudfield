@@ -950,7 +950,7 @@ func (s *Scheduler) factsLocked(e *supervised, holds int) idleFacts {
 	}
 	switch {
 	case busy != "":
-	case e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools:
+	case e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools || s.worksUnderSuccessLocked(e):
 		busy = "working"
 	case e.betweenTurns:
 		busy = "background tasks run"

@@ -311,7 +311,7 @@ func (s *Scheduler) reclaimRelease(ctx context.Context, level diskLevel, rank ma
 	}
 	sandboxes = slices.DeleteFunc(sandboxes, func(a asleep) bool {
 		_, vm := s.saver(a.cid)
-		return vm && !level.vms || !vm && !level.containers || s.releaseHold(a.entry) != ""
+		return vm && !level.vms || !vm && !level.containers || s.releaseHold(a.entry) != "" || s.keptForParent(ctx, a.entry.runID) != nil
 	})
 	slices.SortFunc(sandboxes, func(a, b asleep) int {
 		return cmp.Or(cmp.Compare(size[b.cid].Total(), size[a.cid].Total()), a.since.Compare(b.since))

@@ -43,6 +43,9 @@ type service struct {
 	// freeFrames lists the page frames the kernel holds free.
 	freeFrames func() ([]byte, error)
 	freezer    *freezer
+	// setupEnded runs once the setup script has ended, before the session's
+	// command starts, and says what it moved; nil outside PID 1.
+	setupEnded func() (moved []string, err error)
 	// freezing holds the FreezeSession call that runs.
 	freezing  chan struct{}
 	companion *browser

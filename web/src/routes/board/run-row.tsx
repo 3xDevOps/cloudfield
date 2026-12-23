@@ -80,6 +80,7 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
               {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} className="@3xl:hidden" />}
               <SessionChanges runId={run.id} className="tabular-nums @lg:hidden" />
             </div>
+            {facts.kept && <p className="line-clamp-2 text-ui-sm break-words text-muted" title={facts.kept}>{facts.kept}</p>}
           </div>
           <span className={cn('flex min-w-0 items-center gap-1.5 text-ui-sm text-muted', listColumns.agent)}>
             <SessionAgent card={card} agentName={agentName} />

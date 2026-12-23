@@ -191,6 +191,28 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 	return protocol.RunResult{Run: s.runSnapshot(ctx, member, reopened)}, nil
 }
 
+// ReopenReturned opens ended subsession child again for a message of its
+// parent, under every check a Resume by the subsession's owner passes; with
+// check it only answers whether they pass.
+func (s *Server) ReopenReturned(ctx context.Context, child *domain.Run, parent domain.RunID, check bool) error {
+	const method = protocol.MethodCoordSend
+	if err := s.authorizationMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.authorizationMu.Unlock()
+	allowed := func(ended *domain.Run) error {
+		if ended.MemberID != child.MemberID {
+			return &protocol.Error{Code: protocol.CodeDenied, Message: "the subsession has another owner now"}
+		}
+		return s.reopenAllowed(ctx, ended.MemberID, ended, method, nil, false)
+	}
+	if check {
+		return allowed(child)
+	}
+	_, err := s.cfg.Runs.ResumeSession(ctx, child.ID, child.MemberID, scheduler.ResumeOptions{Allowed: allowed, ForParent: parent})
+	return err
+}
+
 // reopenAllowed refuses member's resume of ended session ended: they steer
 // it and may launch in each of its workspaces, the member whose home its
 // sandbox mounts still reaches them, and the login it starts on, chosen or

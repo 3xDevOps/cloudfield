@@ -97,6 +97,8 @@ func (s *operatorService) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /v1/sessions/{run}/release", s.releaseSession)
 	mux.HandleFunc("GET /v1/sessions/holds", s.listHolds)
 	mux.HandleFunc("POST /v1/sessions/{run}/pause-unattended", s.pauseUnattended)
+	mux.HandleFunc("GET /v1/subsessions/returns", s.planReturns)
+	mux.HandleFunc("POST /v1/subsessions/returns", s.applyReturns)
 	if s.d.Config.OperatorMembership {
 		mux.HandleFunc("POST /v1/membership", s.membership)
 	}

@@ -389,10 +389,12 @@ type CoordSendParams struct {
 }
 
 // CoordSendResult is the result of coord.send. RecipientStatus is the
-// recipient run's lifecycle status when the receipt was issued, or held.
+// recipient run's lifecycle status when the receipt was issued, or held. Hint
+// is advice for the sender: how to ask a session this message leaves done.
 type CoordSendResult struct {
 	MessageID       string `json:"message_id"`
 	RecipientStatus string `json:"recipient_status,omitempty"`
+	Hint            string `json:"hint,omitempty"`
 }
 
 // CoordAskParams are the params of coord.ask.
@@ -418,6 +420,7 @@ type CoordAskResult struct {
 	QuestionID      string `json:"question_id"`
 	Version         int    `json:"version,omitempty"`
 	RecipientStatus string `json:"recipient_status,omitempty"`
+	Hint            string `json:"hint,omitempty"`
 }
 
 // CoordWithdrawParams are the params of coord.withdraw: one of the

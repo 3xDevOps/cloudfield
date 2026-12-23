@@ -414,7 +414,10 @@ recorded in your name. After the close the row becomes a strip with
 **Archive**, which hides the session from the sidebar and lists until
 **Restore**, or with the reason the server would refuse to archive it.
 
-Any new turn clears the review, and a later success report asks again.
+What [reopens the session](coordination.md#a-reported-success-stands) clears
+the review, and the next success report asks again. A turn that fails in a
+finished session shows its failure. Once a later turn ends well, the success is
+back, as put off if you had chosen **Review later**.
 
 #### Mark all complete
 
@@ -438,8 +441,8 @@ runs out of time, **Check again** repeats it; your choices clear when the new an
 server first reads the open pull requests of the listed sessions' subsessions
 again from GitHub, and checks each session
 again as it closes it, against what the dialog showed you; one that changed
-since, such as one that gained a warning, reported again, was paused or was
-reopened, is not closed, and the dialog lists it with the server's error
+since, such as one that gained a warning, reported again, was paused, was
+reopened or whose agent works again, is not closed, and the dialog lists it with the server's error
 under `Marked 44 complete. 2 were not closed:`. Each close returns before
 the session's end finishes; the result counts those still ending, as in
 `Marked 44 complete. 2 are still closing.`, and each session's page shows
@@ -547,6 +550,13 @@ the session shows in **Finished: review**, its own group with its own
 count below Needs you, and the label `Finished: review` in the dashboard and
 `cfd sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
+
+A reported success stays until a person's message, another session's question
+or a message from its parent session reopens it. What else reaches the
+session leaves the success and your review choice as they are
+([A reported success stands](coordination.md#a-reported-success-stands)). A
+message that leaves the session finished stays unread, so closing the session
+can still warn about unread mail.
 
 A reported success with an open attached subsession (queued, starting, or
 live in any state, including one that reported) is not Finished: review
@@ -2901,6 +2911,9 @@ in its own sandbox gets 15 minutes from when its parent's agent received
 the report, or from later use or work. A failure report counts too. Until
 delivery, the server uses `--finished-release-after` from the report.
 A new message to the subsession cancels this timer until it reports again.
+A subsession that reported success [ends once its work is on a
+branch](coordination.md#after-a-subsession-reports-success) instead: neither
+timer takes the sandbox of one that is being checked or is kept open.
 
 Bytes on a forwarded port and a busy session VM count as work. The server
 counts a VM as busy when it asks for more than half a CPU over the last
@@ -3733,6 +3746,16 @@ capture that fails, keeps them all:
   commit, so the changes it made after its last publish are on its disk
   alone`. The session's reason then gains `work could not be captured: the
   session VM stopped before its final commit and is gone`.
+- **Files git ignores, in a returned subsession.** They keep the checkout of
+  a subsession Cloudfield ended [after its
+  success](coordination.md#after-a-subsession-reports-success), with the
+  reason `it holds files git ignores, which are on no branch: "<path>",
+  ...`. No other end keeps a checkout for them. Their paths are in
+  `checkouts/<run-id>.diffsnap/ignored-kept` until the subsession opens
+  again or the checkout is discarded. While the setup script of its next
+  sandbox runs, the files are in `checkouts/<run-id>.diffsnap/ignored-aside`,
+  or on the VM's checkout disk outside `/workspace`; a start that was cut
+  off leaves them there, and the next one puts them back first.
 
 **Working copies.** Before the final commit, the end commits the files of
 each [working copy](coordination.md#working-copies) that no commit holds on
@@ -4120,7 +4143,11 @@ conversation`. The start has 5 minutes, excluding time spent running a
   checkout of the session's branch at its tip. A branch that was deleted is made again at the last
   commit the session published, or at its fork point once that commit is
   gone too.
-- **The environment** is set up as for a launch, setup script included.
+- **The environment** is set up as for a launch, setup script included. In
+  a checkout kept for [the files git ignores in a returned
+  subsession](coordination.md#after-a-subsession-reports-success), the
+  script cannot reach those files. In any other kept checkout it can
+  overwrite them.
   Running processes, `/tmp`, installed packages and, in a new checkout,
   files git ignores are gone.
 - **A line** says the session runs in a new sandbox, where each checkout

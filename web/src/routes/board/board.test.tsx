@@ -191,6 +191,13 @@ describe('board columns', () => {
     expect(merge.getByRole('img', { name: 'Merged' }).closest('article')!.querySelector('p')).toBeNull()
   })
 
+  it('names a finished subsession that stays open on its parent card, with the reason', () => {
+    const kept = run({ id: 'run_kept', parent_run_id: working.id, child_purpose: 'Write the notes', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', kept_open: 'it has work that is on no branch: "notes.txt"' })
+    seed([working, kept])
+    renderBoard()
+    expect(cardOf('still going').getByText('Write the notes stays open: it has work that is on no branch: "notes.txt"')).toBeDefined()
+  })
+
   it('shows a session whose end is under way as Closing in Finished, with the step and no action', () => {
     seed([run({ id: 'run_closing', task: 'wrapping up', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', sandbox: { state: 'ending', step: 'Saving work' } })])
     renderBoard()

@@ -225,6 +225,13 @@ describe('run presentation', () => {
     expect(groupLabel.review).toBe('Finished: review')
   })
 
+  it('says why a subsession that reported success stays open', () => {
+    const kept = { parent_run_id: 'lead', status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' } as const
+    expect(shown({ ...kept }).reason).toBe('Finished: reported to its parent')
+    expect(stateWords(shown({ ...kept, kept_open: '"notes.txt" is ignored by git and on no branch' })))
+      .toEqual({ label: 'Finished: reported to its parent', detail: 'Stays open: "notes.txt" is ignored by git and on no branch' })
+  })
+
   it('reads a reported success with an open subsession as waiting for it, and Finished: review once none is open', () => {
     const reported = { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' } as const
     const waiting = shown({ ...reported, open_subsessions: 2 })

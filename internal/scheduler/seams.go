@@ -121,6 +121,22 @@ type GitEngine interface {
 	RemoveRunCheckout(ctx context.Context, run domain.RunID) error
 	CheckUncarried(ctx context.Context, run domain.RunID) error
 	DiscardRunCheckout(ctx context.Context, run domain.RunID) error
+	// ProveSaved answers with the HEAD of each of run's checkouts once
+	// branches hold all of their work, and saves nothing; PinSaved keeps
+	// those commits, and CheckSaved reports whether run's branches still
+	// hold them (gitengine.Engine.ProveSaved).
+	ProveSaved(ctx context.Context, run, parent *domain.Run) ([]domain.SavedCheckout, error)
+	PinSaved(ctx context.Context, saved []domain.SavedCheckout) error
+	// KeepIgnored has cleanup keep the checkouts of saved that hold
+	// ignored files, and ForgetIgnored takes that back
+	// (gitengine.Engine.KeepIgnored).
+	KeepIgnored(saved []domain.SavedCheckout) error
+	ForgetIgnored(saved []domain.SavedCheckout) error
+	// SetIgnoredAside moves those files out of a setup script's reach, and
+	// ReturnIgnored puts them back (gitengine.Engine.SetIgnoredAside).
+	SetIgnoredAside(ctx context.Context, key domain.RunID) error
+	ReturnIgnored(ctx context.Context, key domain.RunID) (moved []string, err error)
+	CheckSaved(ctx context.Context, run *domain.Run, saved []domain.SavedCheckout) error
 	RemoveRunHistory(ctx context.Context, run domain.RunID) error
 	StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error
 	// ForgetFinalTrees stops taking run's last commit for what its VM
@@ -153,6 +169,8 @@ type PTYHost interface {
 	LastOutput(key ptyhost.SessionKey) (time.Time, bool)
 	LastInput(key ptyhost.SessionKey) (time.Time, bool)
 	Drafting(key ptyhost.SessionKey) time.Time
+	Submitted(key ptyhost.SessionKey) time.Time
+	SealInput(keys []ptyhost.SessionKey, fn func() error) (ran bool, err error)
 	LastLine(ctx context.Context, run domain.RunID, wait time.Duration) (string, error)
 	Inject(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error
 	InjectPasted(ctx context.Context, key ptyhost.SessionKey, actorName, actorColor, message, submit string) error

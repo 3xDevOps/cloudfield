@@ -606,7 +606,10 @@ type BootReply struct {
 	SetupOutputCut bool `protobuf:"varint,3,opt,name=setup_output_cut,json=setupOutputCut,proto3" json:"setup_output_cut,omitempty"`
 	// boot_steps are what the helper did as PID 1, in the order each ended,
 	// with how long each took. A helper from before the field sends none.
-	BootSteps     []*Step `protobuf:"bytes,4,rep,name=boot_steps,json=bootSteps,proto3" json:"boot_steps,omitempty"`
+	BootSteps []*Step `protobuf:"bytes,4,rep,name=boot_steps,json=bootSteps,proto3" json:"boot_steps,omitempty"`
+	// ignored_moved says where each ignored path is that did not come back to
+	// its own place after the setup script (Checkout.ignored), in words.
+	IgnoredMoved  []string `protobuf:"bytes,5,rep,name=ignored_moved,json=ignoredMoved,proto3" json:"ignored_moved,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -665,6 +668,13 @@ func (x *BootReply) GetSetupOutputCut() bool {
 func (x *BootReply) GetBootSteps() []*Step {
 	if x != nil {
 		return x.BootSteps
+	}
+	return nil
+}
+
+func (x *BootReply) GetIgnoredMoved() []string {
+	if x != nil {
+		return x.IgnoredMoved
 	}
 	return nil
 }
@@ -4016,13 +4026,14 @@ const file_guest_proto_rawDesc = "" +
 	"\fsetup_script\x18\x02 \x01(\tR\vsetupScript\x12#\n" +
 	"\rnested_docker\x18\x03 \x01(\bR\fnestedDocker\x12\x1d\n" +
 	"\n" +
-	"pids_limit\x18\x04 \x01(\x03R\tpidsLimit\"\xb6\x01\n" +
+	"pids_limit\x18\x04 \x01(\x03R\tpidsLimit\"\xdb\x01\n" +
 	"\tBootReply\x12&\n" +
 	"\x0fsetup_exit_code\x18\x01 \x01(\x05R\rsetupExitCode\x12!\n" +
 	"\fsetup_output\x18\x02 \x01(\fR\vsetupOutput\x12(\n" +
 	"\x10setup_output_cut\x18\x03 \x01(\bR\x0esetupOutputCut\x124\n" +
 	"\n" +
-	"boot_steps\x18\x04 \x03(\v2\x15.aether.guest.v1.StepR\tbootSteps\"2\n" +
+	"boot_steps\x18\x04 \x03(\v2\x15.aether.guest.v1.StepR\tbootSteps\x12#\n" +
+	"\rignored_moved\x18\x05 \x03(\tR\fignoredMoved\"2\n" +
 	"\x04Step\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06micros\x18\x02 \x01(\x04R\x06micros\"B\n" +

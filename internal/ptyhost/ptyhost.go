@@ -781,6 +781,17 @@ func (h *Host) LastInput(key SessionKey) (time.Time, bool) {
 	return s.lastInput()
 }
 
+// Submitted reports when a person last pressed Enter on an attach, which
+// hands the agent what is in its input box. It is the zero time when none
+// did, or when the key has no session.
+func (h *Host) Submitted(key SessionKey) time.Time {
+	s := h.lookup(key)
+	if s == nil {
+		return time.Time{}
+	}
+	return s.glance.submitAt.load()
+}
+
 // Drafting reports when a person last typed on an attach without pressing
 // Enter since. It is the zero time once they did, once Inject submitted a
 // line, which takes their draft with it, or when the key has no session.
@@ -790,6 +801,37 @@ func (h *Host) Drafting(key SessionKey) time.Time {
 		return time.Time{}
 	}
 	return s.glance.draftAt.load()
+}
+
+// SealInput runs fn while no input reaches the sessions of keys. What was
+// accepted before is already in Submitted, Drafting and LastInput; what
+// comes meanwhile waits. Once fn succeeds the sessions take no more input:
+// each write answers ErrSessionEnded. ran is false, with fn not called,
+// while a write to one of them runs. fn must not write to a session.
+func (h *Host) SealInput(keys []SessionKey, fn func() error) (ran bool, err error) {
+	var held []*session
+	defer func() {
+		for _, s := range held {
+			s.stdinMu.Unlock()
+		}
+	}()
+	for _, key := range keys {
+		s := h.lookup(key)
+		if s == nil {
+			continue
+		}
+		if !s.stdinMu.TryLock() {
+			return false, nil
+		}
+		held = append(held, s)
+	}
+	if err = fn(); err != nil {
+		return true, err
+	}
+	for _, s := range held {
+		s.sealed = true
+	}
+	return true, nil
 }
 
 // Replay opens the retained raw terminal output and its metadata at one

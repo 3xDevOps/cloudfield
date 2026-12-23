@@ -192,10 +192,15 @@ message Checkout {
   // reset_agent is the harness of the session's agent, which decides what
   // that reset sets aside.
   string reset_agent = 14;
+  // ignored are paths of the checkout that the helper moves out of the
+  // session's reach until its setup script has ended.
+  repeated string ignored = 15;
 }
 
 message SetupReply {
   repeated CheckoutReset resets = 1;
+  // ignored_aside is set by a helper that knows Checkout.ignored.
+  bool ignored_aside = 2;
 }
 
 // CheckoutReset names what the boot removed from the git settings of the
@@ -505,6 +510,9 @@ message PatchReply {
 
 message UncarriedRequest {
   string key = 1;
+  // unsaved asks for what a checkout that goes with no commit made of it
+  // would lose too, such as ignored files.
+  bool unsaved = 2;
 }
 
 // UncarriedWork is one thing Uncarried found: its kind, its name, such as a
@@ -517,6 +525,9 @@ message UncarriedWork {
 
 message UncarriedReply {
   repeated UncarriedWork work = 1;
+  // unsaved says the guest listed what the request's unsaved asks for. A
+  // guest older than the field leaves it false.
+  bool unsaved = 2;
 }
 
 message CutRequest {

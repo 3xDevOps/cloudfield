@@ -271,7 +271,7 @@ interface WaitObserved {
   run_status?: string
 }
 
-export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'unpublished'
+export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'kept_subsessions' | 'unpublished'
 
 export type CloseOutcome = 'merged' | 'abandoned' | 'completed'
 
@@ -548,8 +548,10 @@ export interface Run {
   child_purpose?: string
   /** A detached child keeps its lineage but no longer counts toward its parent. */
   detached?: boolean
-  /** Attached subsessions not ended yet: queued, starting or live in any state. A reported success waits for them before it reads Finished: review. */
+  /** Attached subsessions that owe this session a result: queued, starting, or open with no success or failure reported. A reported success waits for them before it reads Finished: review. */
   open_subsessions?: number
+  /** Why a subsession that reported success stays open. */
+  kept_open?: string
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string

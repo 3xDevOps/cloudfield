@@ -68,6 +68,13 @@ func Main(args []string) int {
 		slog.Error("guest: the git service stopped", "error", err)
 		return 1
 	}
+	if len(args) == 1 && args[0] == returnIgnoredArg {
+		if err := returnIgnored(); err != nil {
+			fmt.Fprintln(os.Stderr, "aether-internal guest:", err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) > 6 && args[0] == enterRootArg {
 		return execInRoot(args[1], args[2], args[3], args[4], args[5], args[6:])
 	}
@@ -278,6 +285,7 @@ func serve() error {
 	}
 	svc := newService(procs, cgroup, rand.Text(), bootError)
 	svc.mounts = cfg.Mounts
+	svc.setupEnded = func() ([]string, error) { return runReturnIgnored(procs, cfg.Checkouts) }
 	svc.steps = boot
 	// Nothing the host does before Boot needs swap, so the swap file is
 	// made beside that, and Boot waits for it.

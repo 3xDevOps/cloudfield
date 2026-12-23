@@ -225,6 +225,7 @@ func TestRunActivityFollowsWhatTheRunWaitsOn(t *testing.T) {
 			report(idle)
 		}, domain.RunNeedsAttention, domain.ActivityFinished, reportedSuccessReason},
 		{"session disconnected", func() {
+			e.pty.submit(run.ID)
 			report(working)
 			nextActivity(t, sub, run.ID, &seq)
 			report(agentstatus.Report{State: agentstatus.Idle, Reason: acpEndedReason + "exit code 1"})

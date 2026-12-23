@@ -67,6 +67,16 @@ type Runs interface {
 	FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, permission domain.Permission) (bool, error)
 	AgentModels(ctx context.Context, member, account domain.MemberID, name string, refresh bool) (protocol.AgentModelsResult, error)
 	Paused(run domain.RunID) bool
+	// ReturnToParent ends run, a subsession of parent whose success report
+	// stands, once all its work is proven to be on a branch; still is asked
+	// of the commits it is proven at, last as the end is written. adopt is
+	// for a success with no return recorded. domain.KeptOpenError is why it stays open and
+	// domain.ErrReturnLater asks for another try.
+	ReturnToParent(ctx context.Context, run, parent domain.RunID, report string, adopt bool, still func(saved []domain.SavedCheckout) error) error
+	// ReturnReport is what ReturnToParent would find, changing nothing.
+	ReturnReport(ctx context.Context, run, parent domain.RunID, report string) ([]domain.SavedCheckout, error)
+	// CheckSaved reports whether run's branches still hold saved.
+	CheckSaved(ctx context.Context, run *domain.Run, saved []domain.SavedCheckout) error
 	// CapacityRefused reports whether a launch failed only because the
 	// server had no room for it.
 	CapacityRefused(err error) bool
@@ -89,6 +99,9 @@ type Git interface {
 	// holds commits it cannot publish.
 	PublishKeptBranch(ctx context.Context, run domain.RunID) error
 	FetchRunBranch(ctx context.Context, ws domain.WorkspaceID, branch string, into domain.RunID, ref string) (string, error)
+	// FetchSaved copies the commit a returned subsession was proven at, which
+	// outlives its branch.
+	FetchSaved(ctx context.Context, saved domain.SavedCheckout, into domain.RunID, ref string) (string, error)
 	FetchCaptured(ctx context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error)
 }
 
@@ -116,6 +129,7 @@ type Store interface {
 	store.Store
 	store.ChildStore
 	ReleasedTree(ctx context.Context, run domain.RunID) (artifact.Receipt, bool, error)
+	store.ChildReturnStore
 	KeptUntoldParents(ctx context.Context) ([]domain.PublishRefusal, error)
 	TellKeptParent(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
@@ -133,8 +147,14 @@ type Config struct {
 	Agents func() Agents
 	Cost   func() Admitter
 	Usage  fallback.QuotaReader
-	// Bus carries the run status changes that wake the reconcile loop.
+	// Bus carries the session changes that wake the reconcile loop.
 	Bus events.Bus
+	// Controlled reports whether a member holds a session's control.
+	Controlled func(domain.RunID) bool
+	// Reopen opens ended subsession child again as its owner may, for a
+	// message of parent; with check it only answers whether it would be
+	// allowed.
+	Reopen func(ctx context.Context, child *domain.Run, parent domain.RunID, check bool) error
 	// Authorize is sshd.AuthorizeLaunch; AuthorizationMu the mutex callers
 	// hold across it and the launch's durable boundary.
 	Authorize       func(ctx context.Context, st store.Store, actor domain.MemberID, account string, workspaces []domain.WorkspaceID) (domain.MemberID, error)
@@ -165,6 +185,13 @@ type Service struct {
 	// changed without an event: a handoff's detach, a reservation that
 	// ended unlaunched, a deleted run or an event the bus dropped.
 	waiting map[domain.RunID]int
+	// kept are the finished subsessions that stay open, returning is set
+	// while a pass over returns runs, and resumeTries counts the refusals of
+	// each resume under way.
+	kept        map[domain.RunID]bool
+	returning   bool
+	resumeTries map[domain.RunID]int
+	passes      sync.WaitGroup
 	// settingsMu serializes read-modify-write of member settings and
 	// workspace limits.
 	settingsMu sync.Mutex
@@ -185,7 +212,8 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 3 * time.Second
 	}
-	return &Service{cfg: cfg, kick: make(chan struct{}, 1), inFlight: map[domain.RunID]bool{}, waiting: map[domain.RunID]int{}}, nil
+	return &Service{cfg: cfg, kick: make(chan struct{}, 1), inFlight: map[domain.RunID]bool{}, waiting: map[domain.RunID]int{},
+		kept: map[domain.RunID]bool{}, resumeTries: map[domain.RunID]int{}}, nil
 }
 
 // Start recovers reservations a restart interrupted, then reconciles until
@@ -201,19 +229,22 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := s.recover(ctx); err != nil {
 		return fmt.Errorf("subsessions: recover reservations: %w", err)
 	}
+	if err := s.loadKept(ctx); err != nil {
+		return fmt.Errorf("subsessions: read the finished subsessions that stay open: %w", err)
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	s.mu.Lock()
 	s.cancel, s.done = cancel, done
 	s.mu.Unlock()
-	var statuses <-chan events.Event
+	var changes <-chan events.Event
 	if s.cfg.Bus != nil {
-		sub, err := s.cfg.Bus.Subscribe(runCtx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunStatus}}})
+		sub, err := s.cfg.Bus.Subscribe(runCtx, events.SubscribeOptions{Filter: events.Filter{Types: []events.Type{events.TypeRunStatus, events.TypeRunController, events.TypeRunDiff, events.TypeGitBranch}}})
 		if err != nil {
 			cancel()
-			return fmt.Errorf("subsessions: subscribe to session status: %w", err)
+			return fmt.Errorf("subsessions: subscribe to session changes: %w", err)
 		}
-		statuses = sub.Events()
+		changes = sub.Events()
 	}
 	go func() {
 		defer close(done)
@@ -228,17 +259,24 @@ func (s *Service) Start(ctx context.Context) error {
 		defer ticker.Stop()
 		for {
 			s.reconcile(runCtx)
-			select {
-			case <-runCtx.Done():
-				return
-			case <-ticker.C:
-			case <-s.kick:
-			case ev, ok := <-statuses:
-				if !ok {
-					statuses = nil
-					continue
+			for due := false; !due; {
+				due = true
+				select {
+				case <-runCtx.Done():
+					return
+				case <-ticker.C:
+				case <-s.kick:
+				case ev, ok := <-changes:
+					if !ok {
+						changes = nil
+						continue
+					}
+					if _, moved := ev.Payload.(events.RunStatusPayload); !moved {
+						due = s.recheck(runCtx, ev)
+						continue
+					}
+					s.statusMoved(runCtx, ev)
 				}
-				s.statusMoved(runCtx, ev)
 			}
 		}
 	}()
@@ -253,6 +291,7 @@ func (s *Service) Close() error {
 	if cancel != nil {
 		cancel()
 		<-done
+		s.passes.Wait()
 	}
 	return nil
 }
@@ -342,6 +381,7 @@ func (s *Service) reconcile(ctx context.Context) {
 	if err := s.noticeKept(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("subsessions: kept checkout notices failed", "error", err)
 	}
+	s.goReturns(ctx)
 	if err := s.publishWaiting(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("subsessions: publish waiting sessions", "error", err)
 	}
