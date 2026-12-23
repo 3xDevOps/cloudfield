@@ -987,6 +987,13 @@ text with its chips from the stored ranges.
 - **The message box** of an Enhanced session offers people beside files
   ([Chat view](#chat-view)). A message with a mention goes to the agent and the
   teammate alike.
+- **Notifications.** `internal/push/mentions.go` pushes each unseen mention
+  under a tag of its own, by the rules of an Assistant card
+  (`internal/push/cards.go`), and links to the address `openMention` goes to.
+  The tag is `mention:` and the id of the message the mention was made in
+  (`first_message_id`), so a message that takes over a mention does not notify
+  again. The desktop shell shows its own; see
+  [Push notifications](#push-notifications).
 
 ### Phone session
 
@@ -11230,6 +11237,11 @@ review `ready` gets one silent, low-urgency notice per entry into `ready`,
 counted in the badge; an unseen failure of a session that already ended gets
 one outside it.
 It also shows watch notices; see [Watches](#watches).
+On `room.mention`, and when it connects, it reads the member's
+[mentions](#mentions) from `attention.list` and shows each unseen one once, in
+push's words. They count toward the badge, close when seen anywhere, and stay
+through a lost connection, so a reconnect alerts only for new ones. As for
+Assistant cards, a focused window does not hold them back.
 `cd desktop && node --test` runs `desktop/notify.test.js`; `make
 test-scripts` includes it.
 Clicking it pushes `?run=<id>` onto the page's history and dispatches

@@ -60,11 +60,14 @@ const runs = new Map()
 let readFails = false
 const watches = new Map()
 let cards = []
+let mentions = []
 let useAssistant = true
 const decided = []
 globalThis.fetch = async (url, init) => {
   if (url.endsWith('/server.info')) return { ok: true, json: async () => ({ member: { id: 'me' } }) }
   if (url.endsWith('/assistant.status')) return { ok: true, json: async () => ({ confirmations: cards, use_assistant: useAssistant }) }
+  if (url.endsWith('/attention.list')) return { ok: true, json: async () => ({ items: [], mentions }) }
+  if (url.endsWith('/member.list')) return { ok: true, json: async () => ({ members: [{ id: 'me', display_name: 'Me' }, { id: 'ada', display_name: 'Ada' }] }) }
   if (url.endsWith('/assistant.confirm')) {
     const params = JSON.parse(init.body)
     decided.push(params)
@@ -112,6 +115,7 @@ let linked = []
 beforeEach(() => {
   linked = []
   cards = []
+  mentions = []
   useAssistant = true
   decided.length = 0
   watches.clear()
@@ -652,5 +656,73 @@ test('a card decided on another device closes here, and another member’s cards
   assert.equal(shown.length, 1)
   cards = []
   await cardsChanged()
+  assert.ok(shown[0].closed)
+})
+
+function mention(id, fields) {
+  return { message_id: id, kind: 'comment', run_id: 'run-1', workspace_id: 'ws', title: 'Fix the login redirect', from: 'ada', body: 'Me is this\nthe right table?', ...fields }
+}
+
+async function mentionsChanged(member = 'me') {
+  socket.onmessage({ data: JSON.stringify({ type: 'room.mention', payload: { member_id: member } }) })
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve))
+}
+
+test('a mention shows once, opens the session at its message, and closes when it is seen anywhere', async () => {
+  mentions = [mention('m1')]
+  await mentionsChanged('someone-else')
+  assert.equal(shown.length, 0, "another member's mention never shows")
+  await mentionsChanged()
+  assert.deepEqual(shown[0].options, { title: 'Ada mentioned you', body: 'Fix the login redirect: Me is this the right table?' })
+  assert.equal(badge, 1)
+  mentions = [...mentions, mention('m2', { kind: 'steer_request', from: 'gone' })]
+  await mentionsChanged()
+  assert.equal(shown.length, 2, 'one already shown is not shown again')
+  assert.equal(shown[1].options.title, 'A teammate mentioned you')
+  assert.equal(badge, 2)
+  shown[0].handlers.click()
+  shown[1].handlers.click()
+  assert.deepEqual(linked, ['/?run=run-1&message=m1&kind=comment', '/?run=run-1&message=m2&kind=steer_request&view=session'])
+
+  mentions = [mentions[1]]
+  await mentionsChanged()
+  assert.ok(shown[0].closed)
+  assert.ok(!shown[1].closed)
+  assert.equal(badge, 1)
+})
+
+test('a mention made while the app was away shows when it connects, and a reconnect does not alert again', async () => {
+  mentions = [mention('m1'), mention('m2', { body: 'Me too' })]
+  const connected = async () => {
+    socket.onmessage({ data: JSON.stringify({ ok: true }) })
+    await mentionsChanged()
+  }
+  await connected()
+  assert.equal(shown.length, 2)
+
+  socket.onclose()
+  assert.ok(!shown[0].closed)
+  mentions = [mentions[1]]
+  await connected()
+  assert.equal(shown.length, 2)
+  assert.ok(shown[0].closed, 'one seen meanwhile closes')
+  assert.ok(!shown[1].closed)
+
+  notify.stop()
+  assert.ok(shown[1].closed)
+  assert.equal(badge, 0)
+})
+
+test('a message sent again after it failed keeps the notification of the first', async () => {
+  mentions = [mention('m1', { kind: 'steer_request' })]
+  await mentionsChanged()
+  mentions = [mention('m2', { kind: 'steer_request' })]
+  await mentionsChanged()
+  assert.equal(shown.length, 1)
+  assert.ok(!shown[0].closed)
+  shown[0].handlers.click()
+  assert.deepEqual(linked, ['/?run=run-1&message=m2&kind=steer_request&view=session'])
+  mentions = []
+  await mentionsChanged()
   assert.ok(shown[0].closed)
 })

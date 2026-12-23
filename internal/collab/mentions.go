@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 	"unicode/utf16"
@@ -60,6 +61,51 @@ func (s *Service) checkMentions(ctx context.Context, in *MessageInput, run *doma
 		}
 	}
 	return nil
+}
+
+// UnseenMention is a message that mentions a member who has not seen it, and
+// its session.
+type UnseenMention struct {
+	Message *store.RoomMessage
+	Run     *domain.Run
+}
+
+// UnseenMentions are member's newest limit unseen mentions in the sessions
+// they can open now and that are not archived, in workspace alone when it is
+// set, oldest first.
+func UnseenMentions(ctx context.Context, st interface {
+	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
+	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
+	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
+	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*store.RoomMessage, error)
+}, member domain.MemberID, workspace domain.WorkspaceID, limit int) ([]UnseenMention, error) {
+	ids, err := st.UnseenMentionRuns(ctx, member)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	reader, err := st.GetMember(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := st.ListRunsByID(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	runs := map[domain.RunID]*domain.Run{}
+	for _, run := range listed {
+		if run.ArchivedAt == nil && CanOpen(reader, run) && (workspace == "" || run.WorkspaceID == workspace) {
+			runs[run.ID] = run
+		}
+	}
+	messages, err := st.ListUnseenMentions(ctx, member, slices.Collect(maps.Keys(runs)), limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UnseenMention, len(messages))
+	for i, m := range messages {
+		out[i] = UnseenMention{Message: m, Run: runs[m.RunID]}
+	}
+	return out, nil
 }
 
 // SeeMentions marks member's own mentions in messages seen. An id that

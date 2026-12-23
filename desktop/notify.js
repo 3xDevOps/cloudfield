@@ -9,8 +9,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { app, BrowserWindow, Notification } = require('electron')
 
-// Runs that need the member now, with the need's key and notification; its
-// size is the dock/taskbar badge.
+// Runs that need the member now, with the need's key and notification; the
+// dock/taskbar badge counts them and the mentions shown.
 const standing = new Map()
 // Watch notices shown for a run's need, with when, so resolve() closes them
 // with the need whichever path announced it first.
@@ -51,6 +51,12 @@ let cardsSync = Promise.resolve()
 // What a private card that saves or forgets a preference shows in its
 // place; internal/assistant uses the same words.
 const preferenceCards = { 'assistant.remember': 'Save a preference', 'assistant.forget': 'Forget a saved preference' }
+
+// Messages that mention the member and that they have not seen, by id, each
+// with its notification and its attention.list entry, and the sync of them
+// in flight.
+const mentionsShown = new Map()
+let mentionsSync = Promise.resolve()
 
 // When each run last raised a needs-you notification, by any path, and
 // under `<run> done` a finished one. The same transition can reach us as
@@ -123,8 +129,9 @@ function connect(wsURL) {
     if (ev.ok === true) {
       // Subscribe ack: the gateway accepted us, so the backoff can reset.
       attempt = 0
-      // Cards raised while the app was away show now.
+      // Cards raised and mentions made while the app was away show now.
       queueCards()
+      queueMentions()
       return
     }
     if (ev.type === 'assistant.notice') {
@@ -135,10 +142,11 @@ function connect(wsURL) {
       void showWatchNotice(ev.payload || {})
       return
     }
-    if (ev.type === 'assistant.cards') {
+    if (ev.type === 'assistant.cards' || ev.type === 'room.mention') {
+      const queue = ev.type === 'room.mention' ? queueMentions : queueCards
       void (async () => {
         try {
-          if ((ev.payload || {}).member_id === (await memberID())) queueCards()
+          if ((ev.payload || {}).member_id === (await memberID())) queue()
         } catch (err) {
           console.log(`notify: cannot tell who this member is: ${err.message}`)
         }
@@ -356,6 +364,59 @@ async function decline(card) {
   notification.show()
 }
 
+function queueMentions() {
+  mentionsSync = mentionsSync.then(syncMentions, syncMentions)
+}
+
+// syncMentions shows each message that mentions the member and that they have
+// not seen, worded as internal/push/mentions.go does, and closes one seen
+// anywhere. They stay while the socket is down, so a reconnect does not alert
+// again: the read after it closes those seen meanwhile.
+async function syncMentions() {
+  if (!Notification.isSupported()) return
+  const from = gateway
+  let mentions
+  let members = []
+  try {
+    mentions = (await gatewayCall('attention.list', {})).mentions || []
+    if (mentions.some((m) => !mentionsShown.has(m.message_id))) members = (await gatewayCall('member.list', {})).members
+  } catch (err) {
+    console.log(`notify: mentions: ${err.message}`)
+    return
+  }
+  if (stopped || gateway !== from) return
+  for (const [id, entry] of mentionsShown) {
+    if (mentions.some((m) => m.message_id === id)) continue
+    mentionsShown.delete(id)
+    // A message sent again after it failed takes over the mention of the first.
+    const again = mentions.find((m) => !mentionsShown.has(m.message_id) && ['run_id', 'from', 'body'].every((key) => m[key] === entry.mention[key]))
+    if (again) {
+      entry.mention = again
+      mentionsShown.set(again.message_id, entry)
+    } else {
+      entry.notification.close()
+    }
+  }
+  for (const mention of mentions) {
+    if (mentionsShown.has(mention.message_id)) continue
+    const sender = members.find((m) => m.id === mention.from)?.display_name || 'A teammate'
+    const notification = new Notification({
+      title: clip(`${sender} mentioned you`, 120),
+      body: clip(`${clip(plain(mention.title), 40)}: ${plain(mention.body)}`, 240),
+    })
+    const entry = { mention, notification }
+    notification.on('click', () => openLink(mentionLink(entry.mention)))
+    mentionsShown.set(mention.message_id, entry)
+    notification.show()
+  }
+  updateBadge()
+}
+
+function mentionLink({ run_id, message_id, kind }) {
+  const query = new URLSearchParams({ run: run_id, message: message_id, kind, ...(kind === 'steer_request' ? { view: 'session' } : {}) })
+  return `/?${query}`
+}
+
 // assistantOff is whether the member has the assistant off. A failed read
 // counts as off, so an adopted watch's notice shows rather than vanishes.
 async function assistantOff() {
@@ -551,6 +612,11 @@ function clip(text, limit) {
   return chars.length <= limit ? text : chars.slice(0, limit).join('').trimEnd() + '…'
 }
 
+// plain is text on one line, without control or format characters.
+function plain(text) {
+  return text.replace(/\p{Cf}/gu, '').split(/[\s\p{Cc}]+/u).filter(Boolean).join(' ')
+}
+
 // An empty body means the run gets no notification.
 function bodyOf(run) {
   return clip(statusBody(run), 240)
@@ -590,7 +656,7 @@ function statusBody(run) {
 function updateBadge() {
   // No-op where the platform has no badge (Windows, some Linux DEs).
   try {
-    app.setBadgeCount(standing.size)
+    app.setBadgeCount(standing.size + mentionsShown.size)
   } catch {
     // unsupported; ignore
   }
@@ -659,6 +725,8 @@ function stop() {
   }
   standing.clear()
   closeShown()
+  for (const { notification } of mentionsShown.values()) notification.close()
+  mentionsShown.clear()
   reading.clear()
   updateBadge()
 }

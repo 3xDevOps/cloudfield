@@ -29,18 +29,6 @@ func (f *fakeCards) CardState(_ context.Context, _ domain.MemberID, id string) (
 	return protocol.AssistantCardDeclined, "card " + id, nil
 }
 
-func (f *fakeCards) CardMembers(context.Context) ([]domain.MemberID, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var members []domain.MemberID
-	for member, cards := range f.pending {
-		if len(cards) > 0 {
-			members = append(members, member)
-		}
-	}
-	return members, nil
-}
-
 func (f *fakeCards) set(member domain.MemberID, cards ...Card) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -229,14 +217,14 @@ func TestAFailedCardPushIsTriedAgainOnItsOwn(t *testing.T) {
 	phone := h.subscribe(h.ada)
 	phone.answer.Store(http.StatusServiceUnavailable)
 	cards.set(h.ada.ID, Card{ID: "c1", Summary: "Stop run-8x2", CreatedAt: h.clock.now()})
-	h.svc.cardsChanged(h.ctx, h.ada.ID)
-	lock, known := h.svc.knownCards(h.ada.ID)
+	h.svc.waitingChanged(h.ctx, h.ada.ID)
+	lock, known := h.svc.knownWaiting(h.ada.ID)
 	lock.Lock()
 	_, recorded := known["c1"]
 	lock.Unlock()
-	h.svc.cardPushes.mu.Lock()
-	scheduled := h.svc.cardPushes.held[h.ada.ID]
-	h.svc.cardPushes.mu.Unlock()
+	h.svc.waitingPushes.mu.Lock()
+	scheduled := h.svc.waitingPushes.held[h.ada.ID]
+	h.svc.waitingPushes.mu.Unlock()
 	if recorded || !scheduled {
 		t.Fatalf("after a failed push: recorded %v, retry scheduled %v; want it unrecorded and retried", recorded, scheduled)
 	}

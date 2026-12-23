@@ -1835,9 +1835,10 @@ that was deleted answers without its text, mentions and attachments.
 #### Mention a teammate
 
 A message posted with `run.room.post` or `run.inject` can mention teammates.
-Each one is told at once, whether or not the message has reached the agent, and
-finds it in `attention.list`. `mentions` says which part of `body`, for
-`run.inject` of `message`, names which member:
+Each one is told at once, whether or not the message has reached the agent, by
+a [notification](networking.md#notifications) on their devices, and finds it in
+`attention.list`. `mentions` says which part of `body`, for `run.inject` of
+`message`, names which member:
 
 ```json
 {"workspace_id":"ws_...","run_id":"run_...","kind":"comment",

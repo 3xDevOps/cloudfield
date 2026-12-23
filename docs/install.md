@@ -709,7 +709,8 @@ To build from source, see [CONTRIBUTING.md](../CONTRIBUTING.md#build-from-source
 
 The desktop app is a window around the dashboard. It starts `cfd gui`, the
 dashboard server built into the CLI, with the same access the CLI has. While
-open, it notifies you when a session needs attention and opens
+open, it notifies you when a session needs attention or a message mentions
+you, and opens
 `cloudfield://run/<id>` and edge join and claim links
 ([edge.md](edge.md#the-dashboard)); links spelled `aether://` open the same
 way. Both install scripts can install it; to install or rebuild it yourself:

@@ -308,8 +308,8 @@ func (s *Service) source(item *store.DigestItem) DigestSource {
 	switch item.Source {
 	case runSource:
 		return runItems{s}
-	case cardSource:
-		return cardItems{s}
+	case cardSource, mentionSource:
+		return waitingDigest{s}
 	}
 	if source, ok := s.sources[item.Source]; ok {
 		return source

@@ -1,6 +1,7 @@
 package push
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -44,16 +45,26 @@ type Card struct {
 // CardState is a card's state and its summary as a push may show it.
 type Cards interface {
 	PendingCards(ctx context.Context, member domain.MemberID) ([]Card, error)
-	// CardMembers lists the members with a card that waits for a decision.
-	CardMembers(ctx context.Context) ([]domain.MemberID, error)
 	CardState(ctx context.Context, member domain.MemberID, id string) (state, summary string, err error)
 }
 
-// announced is a card a push told a member of: pushed when it has a
-// notification of its own, and the summary that showed.
+// waitingItem is what a member's devices are told of once and have withdrawn
+// when it ends: an assistant card, or a message that mentions them. id is
+// the card's own, or the mention's topic.
+type waitingItem struct {
+	id    string
+	since time.Time
+	push  Message
+	// source, kind and line are its digest item's Source, Kind and Body.
+	source, kind, line string
+}
+
+// announced is what a push told a member of: pushed when it has a
+// notification of its own, and what that showed, which only the server that
+// sent it knows.
 type announced struct {
-	pushed  bool
-	summary string
+	pushed bool
+	shown  Message
 }
 
 var outcomes = map[string]string{
@@ -84,13 +95,13 @@ func cardBody(c Card) string {
 	return string(cut) + rest
 }
 
-// cardPushes is, per member, the cards announced, and a lock that keeps
-// that member's card pushes in order without holding up other members'.
-// held marks a member whose cards are read again on a timer. mu guards
-// the maps themselves.
-type cardPushes struct {
+// waitingPushes is, per member, what was announced, and a lock that keeps
+// those pushes in order without holding up other members'. held marks a
+// member for whom what waits is read again on a timer. mu guards the maps
+// themselves.
+type waitingPushes struct {
 	mu      sync.Mutex
-	cards   map[domain.MemberID]map[string]announced
+	known   map[domain.MemberID]map[string]announced
 	held    map[domain.MemberID]bool
 	members map[domain.MemberID]*sync.Mutex
 }
@@ -101,203 +112,221 @@ func (s *Service) UseCards(cards Cards) { s.cards = cards }
 
 func cardTopic(id string) string { return "card:" + id }
 
-// restoreCards takes up the cards a server before this one pushed, before
-// any event can announce one, and returns the members whose pushes may need
-// withdrawing and those with a card waiting, which no server may have
-// told of yet.
-func (s *Service) restoreCards(ctx context.Context) []domain.MemberID {
-	if s.cards == nil {
-		return nil
+func waitingTopic(id string) string {
+	if isMention(id) {
+		return id
 	}
+	return cardTopic(id)
+}
+
+// waitingFor is what member's devices are to be told of now: their cards to
+// decide, and the mentions they have not seen.
+func (s *Service) waitingFor(ctx context.Context, member domain.MemberID) ([]waitingItem, error) {
+	out, err := s.mentions(ctx, member)
+	if err != nil || s.cards == nil {
+		return out, err
+	}
+	cards, err := s.cards.PendingCards(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cards {
+		// The push offers Review and Decline only when it shows the whole
+		// summary; a private or long one opens the card instead. Approving
+		// is always done on the card itself.
+		m := Message{Title: cardTitle, Body: cardBody(c), URL: cardLink(c.ID), Topic: cardTopic(c.ID), Urgent: true}
+		if !c.Private && utf8.RuneCountInString(c.Summary) <= maxBodyRunes {
+			m.Card = c.ID
+		}
+		out = append(out, waitingItem{id: c.ID, since: c.CreatedAt, push: m, source: cardSource, kind: KindCard, line: c.Summary})
+	}
+	return out, nil
+}
+
+// restoreWaiting takes up what a server before this one announced, before
+// any event can announce it again, and returns every member: their pushes
+// may need withdrawing, or something may wait that no server told them of.
+func (s *Service) restoreWaiting(ctx context.Context) []domain.MemberID {
 	pushed, err := s.store.PushedCards(ctx)
 	if err != nil {
-		slog.Warn("push: list the pushed cards", "error", err)
+		slog.Warn("push: list the announced cards and mentions", "error", err)
 		return nil
 	}
-	members := make([]domain.MemberID, 0, len(pushed))
 	for member, ids := range pushed {
-		_, known := s.knownCards(member)
+		_, known := s.knownWaiting(member)
 		for id, own := range ids {
-			known[id] = announced{pushed: own}
+			// Without the assistant nothing says how a card ended.
+			if s.cards != nil || isMention(id) {
+				known[id] = announced{pushed: own}
+			}
 		}
-		members = append(members, member)
 	}
-	waiting, err := s.cards.CardMembers(ctx)
+	all, err := s.store.ListMembers(ctx)
 	if err != nil {
-		slog.Warn("push: list the members with a waiting card", "error", err)
+		slog.Warn("push: list the members something may wait for", "error", err)
+		return nil
 	}
-	for _, member := range waiting {
-		if _, ok := pushed[member]; !ok {
-			members = append(members, member)
-		}
+	members := make([]domain.MemberID, len(all))
+	for i, m := range all {
+		members[i] = m.ID
 	}
 	return members
 }
 
-// knownCards is member's lock and announced cards, which only its holder
-// reads or changes.
-func (s *Service) knownCards(member domain.MemberID) (*sync.Mutex, map[string]announced) {
-	s.cardPushes.mu.Lock()
-	defer s.cardPushes.mu.Unlock()
-	if s.cardPushes.members[member] == nil {
-		s.cardPushes.members[member] = &sync.Mutex{}
-		s.cardPushes.cards[member] = map[string]announced{}
+// knownWaiting is member's lock and what was announced to them, which only
+// its holder reads or changes.
+func (s *Service) knownWaiting(member domain.MemberID) (*sync.Mutex, map[string]announced) {
+	s.waitingPushes.mu.Lock()
+	defer s.waitingPushes.mu.Unlock()
+	if s.waitingPushes.members[member] == nil {
+		s.waitingPushes.members[member] = &sync.Mutex{}
+		s.waitingPushes.known[member] = map[string]announced{}
 	}
-	return s.cardPushes.members[member], s.cardPushes.cards[member]
+	return s.waitingPushes.members[member], s.waitingPushes.known[member]
 }
 
-// cardsChanged withdraws the pushes of member's cards decided, expired or
-// withdrawn, and pushes their new pending cards once they have left every
-// dashboard alone, as needs wait. A card a server before this one told of
-// is not told of again.
-func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
-	if s.cards == nil {
-		return
-	}
-	lock, known := s.knownCards(member)
+// waitingChanged withdraws the pushes of what no longer waits for member,
+// and pushes what is new once they have left every dashboard alone, as needs
+// wait. What a server before this one told of is not told of again.
+func (s *Service) waitingChanged(ctx context.Context, member domain.MemberID) {
+	lock, known := s.knownWaiting(member)
 	lock.Lock()
 	defer lock.Unlock()
-	pending, err := s.cards.PendingCards(ctx, member)
+	pending, err := s.waitingFor(ctx, member)
 	if err != nil {
-		slog.Warn("push: read the assistant's cards", "member", member, "error", err)
+		slog.Warn("push: read a member's cards and mentions; trying again later", "member", member, "in", retry, "error", err)
+		s.waitingAgain(ctx, member, retry)
 		return
 	}
 	for id, a := range known {
-		if slices.ContainsFunc(pending, func(c Card) bool { return c.ID == id }) {
+		if slices.ContainsFunc(pending, func(w waitingItem) bool { return w.id == id }) {
 			continue
 		}
-		s.unjoin(ctx, cardTopic(id), "")
-		// A summary that took over the card's notification was updated
-		// by unjoin; a clear would hide the rest of it.
-		if a.pushed && !s.Summarizes(member, cardTopic(id)) {
-			if err := s.withdrawCard(ctx, member, id, a); err != nil {
-				slog.Warn("push: withdraw a decided card's notification; trying again later", "member", member, "card", id, "in", retry, "error", err)
-				s.cardsAgain(ctx, member, retry)
+		topic := waitingTopic(id)
+		s.unjoin(ctx, topic, member)
+		// A summary that took over the notification was updated by unjoin; a
+		// clear would hide the rest of it.
+		if a.pushed && !s.Summarizes(member, topic) {
+			if err := s.withdrawWaiting(ctx, member, id, a.shown); err != nil {
+				slog.Warn("push: withdraw the notification of a card or mention; trying again later", "member", member, "id", id, "in", retry, "error", err)
+				s.waitingAgain(ctx, member, retry)
 				continue
 			}
 		}
 		if err := s.store.DeletePushedCard(ctx, member, id); err != nil {
-			slog.Warn("push: forget a pushed card", "member", member, "card", id, "error", err)
+			slog.Warn("push: forget an announced card or mention", "member", member, "id", id, "error", err)
 		}
 		delete(known, id)
 	}
 	if wait := s.freeAt(member).Sub(s.now()); wait > 0 {
-		s.cardsAgain(ctx, member, wait)
+		s.waitingAgain(ctx, member, wait)
 		return
 	}
-	for _, c := range pending {
-		if _, ok := known[c.ID]; ok {
+	for _, w := range pending {
+		if _, ok := known[w.id]; ok {
 			continue
 		}
-		pushed, err := s.announceCard(ctx, member, c)
+		pushed, err := s.announce(ctx, member, w)
 		if err != nil {
-			slog.Warn("push: announce a card; trying again later", "member", member, "card", c.ID, "in", retry, "error", err)
-			s.cardsAgain(ctx, member, retry)
+			slog.Warn("push: announce a card or mention; trying again later", "member", member, "id", w.id, "in", retry, "error", err)
+			s.waitingAgain(ctx, member, retry)
 			continue
 		}
-		known[c.ID] = announced{pushed: pushed, summary: cardBody(c)}
-		// A card told of is recorded even when the server is stopping, so
-		// the next start withdraws its push and tells of it no more.
-		if err := s.store.AddPushedCard(context.WithoutCancel(ctx), member, c.ID, pushed); err != nil {
-			slog.Warn("push: record an announced card", "member", member, "card", c.ID, "error", err)
+		known[w.id] = announced{pushed: pushed, shown: w.push}
+		// What was told is recorded even when the server is stopping, so the
+		// next start withdraws its push and tells of it no more.
+		if err := s.store.AddPushedCard(context.WithoutCancel(ctx), member, w.id, pushed); err != nil {
+			slog.Warn("push: record an announced card or mention", "member", member, "id", w.id, "error", err)
 		}
 	}
 }
 
-// cardsAgain has member's cards read again after wait, once however often
-// it is asked meanwhile: they wait for the member to leave the dashboard,
-// or a push or withdrawal failed.
-func (s *Service) cardsAgain(ctx context.Context, member domain.MemberID, wait time.Duration) {
-	s.cardPushes.mu.Lock()
-	defer s.cardPushes.mu.Unlock()
-	if s.cardPushes.held[member] {
+// waitingAgain has what waits for member read again after wait, once however
+// often it is asked meanwhile: it waits for the member to leave the
+// dashboard, or a read, push or withdrawal failed.
+func (s *Service) waitingAgain(ctx context.Context, member domain.MemberID, wait time.Duration) {
+	s.waitingPushes.mu.Lock()
+	defer s.waitingPushes.mu.Unlock()
+	if s.waitingPushes.held[member] {
 		return
 	}
-	s.cardPushes.held[member] = true
+	s.waitingPushes.held[member] = true
 	time.AfterFunc(wait, func() {
-		s.cardPushes.mu.Lock()
-		delete(s.cardPushes.held, member)
-		s.cardPushes.mu.Unlock()
+		s.waitingPushes.mu.Lock()
+		delete(s.waitingPushes.held, member)
+		s.waitingPushes.mu.Unlock()
 		if ctx.Err() == nil {
-			s.cardsChanged(ctx, member)
+			s.waitingChanged(ctx, member)
 		}
 	})
 }
 
-// withdrawCard replaces the notification of card id, decided anywhere,
-// with how it ended and the summary its push showed.
-func (s *Service) withdrawCard(ctx context.Context, member domain.MemberID, id string, a announced) error {
-	state, summary, err := s.cards.CardState(ctx, member, id)
-	if err != nil {
-		return err
+// withdrawWaiting quietly replaces the notification of what ended, which
+// showed shown: a mention's as a need's that ended, a card's with how it was
+// decided and its summary.
+func (s *Service) withdrawWaiting(ctx context.Context, member domain.MemberID, id string, shown Message) error {
+	m := Message{Title: cmp.Or(shown.Title, "Mention"), URL: shown.URL, Topic: id, Clear: true}
+	if !isMention(id) {
+		state, summary, err := s.cards.CardState(ctx, member, id)
+		if err != nil {
+			return err
+		}
+		m = Message{Title: cardDecidedTitle, Body: cmp.Or(outcomes[state], "Withdrawn") + ": " + cmp.Or(shown.Body, summary), URL: cardLink(id), Topic: cardTopic(id), Clear: true}
 	}
-	if a.summary != "" {
-		summary = a.summary
-	}
-	outcome := outcomes[state]
-	if outcome == "" {
-		outcome = "Withdrawn"
-	}
-	results, err := s.Deliver(ctx, member, Message{Title: cardDecidedTitle, Body: outcome + ": " + summary, URL: cardLink(id), Topic: cardTopic(id), Clear: true})
+	results, err := s.Deliver(ctx, member, m)
 	if failed(results, err) {
 		return errors.Join(err, deviceErrors(results))
 	}
 	return nil
 }
 
-// announceCard pushes card c, or queues it for the digest quiet hours
-// send, and reports whether it has a notification of its own: one joined
-// to a burst's summary has none to withdraw. The push offers Review and
-// Decline only when it shows the whole summary; a private or long one
-// opens the card instead. Approving is always done on the card itself.
-func (s *Service) announceCard(ctx context.Context, member domain.MemberID, c Card) (bool, error) {
+// announce pushes w, or queues it for the digest quiet hours send, and
+// reports whether it has a notification of its own: one joined to a burst's
+// summary has none to withdraw.
+func (s *Service) announce(ctx context.Context, member domain.MemberID, w waitingItem) (bool, error) {
 	prefs, err := s.store.GetNotifyPrefs(ctx, member)
 	if err != nil {
 		return false, err
 	}
-	// As for a session's need: routed as of when the card was raised and as
-	// of now, the later route winning.
+	// As for a session's need: routed as of when it was raised and as of
+	// now, the later route winning.
 	now := s.now()
-	route := RouteOf(prefs, KindCard, now)
-	if c.CreatedAt.Before(now) {
-		route = max(route, RouteOf(prefs, KindCard, c.CreatedAt))
+	route := RouteOf(prefs, w.kind, now)
+	if w.since.Before(now) {
+		route = max(route, RouteOf(prefs, w.kind, w.since))
 	}
 	if route != RouteNow {
 		return false, s.Queue(ctx, &store.DigestItem{
-			MemberID: member, Source: cardSource, Key: c.ID, Kind: KindCard, Title: cardTitle, Body: c.Summary,
-			URL: cardLink(c.ID), Overnight: route == RouteOvernight, CreatedAt: s.now(),
+			MemberID: member, Source: w.source, Key: w.id, Kind: w.kind, Title: w.push.Title, Body: w.line,
+			URL: w.push.URL, Overnight: route == RouteOvernight, CreatedAt: s.now(),
 		})
 	}
-	m := Message{Title: cardTitle, Body: cardBody(c), URL: cardLink(c.ID), Topic: cardTopic(c.ID), Urgent: true}
-	if !c.Private && utf8.RuneCountInString(c.Summary) <= maxBodyRunes {
-		m.Card = c.ID
-	}
-	results, joined, err := s.Push(ctx, member, m, true)
+	results, joined, err := s.Push(ctx, member, w.push, true)
 	if failed(results, err) {
 		return !joined, errors.Join(err, deviceErrors(results))
 	}
 	return !joined, nil
 }
 
-// cardItems settles cards queued for a digest: one is worth telling while
-// it still waits for a decision.
-type cardItems struct{ s *Service }
+// waitingDigest settles cards and mentions queued for a digest: one is worth
+// telling while it still waits.
+type waitingDigest struct{ s *Service }
 
-func (c cardItems) Stale(ctx context.Context, item *store.DigestItem) (string, error) {
-	if c.s.cards == nil {
+func (w waitingDigest) Stale(ctx context.Context, item *store.DigestItem) (string, error) {
+	if item.Source == cardSource && w.s.cards == nil {
 		return "", nil
 	}
-	pending, err := c.s.cards.PendingCards(ctx, item.MemberID)
+	pending, err := w.s.waitingFor(ctx, item.MemberID)
 	if err != nil {
 		return "", err
 	}
-	if slices.ContainsFunc(pending, func(card Card) bool { return card.ID == item.Key }) {
+	if slices.ContainsFunc(pending, func(p waitingItem) bool { return p.id == item.Key }) {
 		return "", nil
 	}
-	return "Decided before the digest was sent", nil
+	return "Decided or seen before the digest was sent", nil
 }
 
-func (cardItems) Sent(context.Context, *store.DigestItem, []DeviceResult, error, bool) error {
+func (waitingDigest) Sent(context.Context, *store.DigestItem, []DeviceResult, error, bool) error {
 	return nil
 }
-func (cardItems) Dropped(context.Context, *store.DigestItem, string) error { return nil }
+func (waitingDigest) Dropped(context.Context, *store.DigestItem, string) error { return nil }

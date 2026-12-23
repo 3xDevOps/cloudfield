@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -51,22 +50,6 @@ func (s *Service) PendingCards(ctx context.Context, member domain.MemberID) ([]p
 		out = append(out, card)
 	}
 	return out, nil
-}
-
-// CardMembers lists the members with a card that waits for a decision and
-// has not expired.
-func (s *Service) CardMembers(ctx context.Context) ([]domain.MemberID, error) {
-	rows, err := s.cfg.Store.AssistantCards(ctx, "", protocol.AssistantCardPending)
-	if err != nil {
-		return nil, fmt.Errorf("assistant: list the pending cards: %w", err)
-	}
-	var members []domain.MemberID
-	for _, row := range rows {
-		if !expired(row) && !slices.Contains(members, row.MemberID) {
-			members = append(members, row.MemberID)
-		}
-	}
-	return members, nil
 }
 
 // expired reports whether waiting card row is past its expiry, which a
