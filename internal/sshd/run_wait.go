@@ -155,14 +155,14 @@ func (s *Server) storedWait(ctx context.Context, id string) (cond protocol.WaitC
 // redactWait leaves out of w what only the run's owner and admins read:
 // what its reads found with the owner's GitHub login and the free text of
 // how it ended and how its wake failed. Its condition, state, outcome and
-// a member's cancel stay.
+// a member's cancel stay, and a commit the condition itself names.
 func redactWait(w *protocol.WaitCondition) {
 	w.Observed, w.Summary, w.Detail, w.LastError, w.LastErrorAt = protocol.WaitObserved{}, "", "", "", ""
 	w.LastDeliveryError = ""
 	if w.EndedCause != protocol.WaitCancelled {
 		w.EndedCause = ""
 	}
-	if !strings.Contains(w.Spec, "@") {
+	if w.Kind == protocol.WaitKindCommitChecks || !strings.Contains(w.Spec, "@") {
 		w.HeadSHA = ""
 	}
 }
