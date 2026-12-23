@@ -10,6 +10,7 @@ import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
 import { LoginPicker, loginNotes, modelLimited, MoveChoice, useOwnLogins, usePayer } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
+import { launchMachines, MachinePicker } from '@/components/launch/machine-picker'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { note, NotesDrawer, quickAction, type Note } from '@/components/launch/launch-note'
 import { PermissionTrack, permissionFeature, permissionLabel, permissionTone } from '@/components/launch/permission-control'
@@ -36,7 +37,7 @@ import { offersAgents, SubsessionAgents } from '@/components/launch/subsession-a
 import { Kbd } from '@/components/ui/kbd'
 import { ViewHeader } from '@/components/view-header'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
-import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
+import { launchWaitFeature, machinesFeature, type PermissionPrompts } from '@/lib/types'
 import { sendLaunchImages } from '@/routes/run/launch-images'
 import { autoAllowFeature, permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
 import { useClock } from '@/lib/clock'
@@ -125,6 +126,12 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const limitsOffered = cap.hasMethod('server.run_limits')
   const serverLimits = useServerRunLimits(api, limitsOffered)
   const [limits, setLimits] = useState(restored?.limits ?? emptyLimits)
+  const joined = useStore((s) => s.machines)
+  const mainName = useStore((s) => s.mainServerName)
+  const [machine, setMachine] = useState(restored?.machine ?? '')
+  const machinesOff = useStore((s) => s.machinesOff)
+  const pickable = machinesOff ? [] : launchMachines(joined)
+  const machineOffered = (features?.includes(machinesFeature) ?? false) && (pickable.length > 0 || machine !== '')
   const permissionOffered = features?.includes(permissionFeature) ?? false
   const launchWaits = features?.includes(launchWaitFeature) ?? false
   const [permission, setPermission] = useState<Permission>(restored?.permission ?? 'default')
@@ -330,6 +337,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     permission, childRuns, limits, harness, mode, model, effort, task,
     ...(link ? { linear: link } : {}),
     ...(branch ? { branch } : {}),
+    ...(machine ? { machine } : {}),
     ...(selectedStart && { start: selectedStart }),
     ...(login ? { login } : {}),
     ...(codex.pick && { codexLogin: codex.pick }),
@@ -343,7 +351,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, selectedStart, link, login, codex.pick, followUp, reopened, launchDraftError])
+  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, machine, selectedStart, link, login, codex.pick, followUp, reopened, launchDraftError])
 
   /** Keeps the form as the draft New session opens with. */
   const collapse = () => {
@@ -483,6 +491,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
         ? { login: codex.pick.id, no_fallback: true }
         : { ...(pickedLogin && { login: pickedLogin }), ...fallbackParams(fallback, accounts, account, ownForm) }),
       ...extraRepos,
+      ...(machineOffered && machine ? { machine_id: machine } : {}),
       ...(childRunsOffered && childRuns && mode !== 'headless' ? { children: childRuns } : {}),
       ...(Object.keys(parsedLimits.limits).length ? { limits: parsedLimits.limits } : {}),
     }
@@ -636,6 +645,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const branchChoice = !continuing && <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={start && 'name' in start ? start.name : defaultBranch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
+  const machineChoice = machineOffered && <MachinePicker machines={pickable} mainName={mainName} value={machine} onChange={(next) => { setError(null); setMachine(next) }} disabled={launching} />
   const retryLogins = () => setLoginAttempt((n) => n + 1)
   const savedIssues = (saved?.invalid ?? []).filter((issue) => !issue.field.startsWith('agents.') || issue.field.split('.')[1] === harness)
   const branchNote = useBranchNote({ workspaceID, defaultBranch, start, branch: branch.trim() })
@@ -843,6 +853,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                 workspace={workspace}
                 where={{
                   workspace: allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} disabled={launching} />,
+                  machine: machineChoice,
                   branch: branchStart,
                   name: branchChoice,
                   repos: reposChoice,
@@ -859,7 +870,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                   subsessions: childRunsChoice, limits: limitsChoice,
                   agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
                 }}
-                choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
+                choices={[JSON.stringify([workspaceID, selectedStart, extras, machine]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
                 onKeyDownCapture={optionKeyDown}
               >
                 <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />

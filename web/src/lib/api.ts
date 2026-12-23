@@ -166,6 +166,8 @@ import type {
   RunLimits,
   ServerCapacity,
   Host,
+  HostJoinCode,
+  HostList,
   HostMode,
   ServerLiveSessionLimit,
   AwakeSettings,
@@ -654,6 +656,8 @@ export interface RunLaunchParams {
   extra_workspace_ids?: string[]
   /** The run's own child-run setting; absent follows the owner's. */
   children?: 'on' | 'off'
+  /** A joined machine, or `server` for the main one; absent lets the server pick. */
+  machine_id?: string
   /** Overrides the server's run limits for this run. */
   limits?: RunLimits
   /** The same launch sent again under the same key is that launch, not a second. */
@@ -1105,12 +1109,16 @@ export const api = {
    * session VMs and what it did for want of memory or disk. */
   serverCapacity: (signal?: AbortSignal) => call<ServerCapacity>('server.capacity', undefined, signal),
   /** Every host not removed. A super admin also gets each host's allowed workspaces. */
-  hostList: (signal?: AbortSignal) => call<{ hosts: Host[] }>('host.list', undefined, signal),
-  /** Super admin: a host's mode or session cap. */
-  hostSet: (hostID: string, change: { mode?: Exclude<HostMode, 'joined'>; session_cap?: number }) =>
+  hostList: (signal?: AbortSignal) => call<HostList>('host.list', undefined, signal),
+  /** Super admin: a host's name, mode or session cap. */
+  hostSet: (hostID: string, change: { name?: string; mode?: Exclude<HostMode, 'joined'>; session_cap?: number }) =>
     call<Host>('host.set', { host_id: hostID, ...change }),
-  /** Super admin: revokes a host's key and closes its connections. */
-  hostRemove: (hostID: string) => call<unknown>('host.remove', { host_id: hostID }),
+  /** Super admin: a code a new machine joins with, replacing any earlier one. */
+  hostJoinCode: (address?: string) => call<HostJoinCode>('host.join_code', address ? { address } : {}),
+  /** Super admin: saves the host's sessions, revokes its key and closes its connections. `force` also drops what could not be saved. */
+  hostRemove: (hostID: string, force = false) => call<unknown>('host.remove', { host_id: hostID, ...(force ? { force } : {}) }),
+  /** Starts a session whose machine was removed again on the main server, from its last save. */
+  runStartElsewhere: (runID: string) => call<{ run: Run }>('run.start_elsewhere', { run_id: runID }).then((r) => r.run),
   /** Super admin: lets a host run one workspace's sessions, or stops that. */
   hostWorkspaceSet: (hostID: string, workspaceID: string, allowed: boolean) =>
     call<unknown>('host.workspace.set', { host_id: hostID, workspace_id: workspaceID, allowed }),

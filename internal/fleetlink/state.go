@@ -1,7 +1,7 @@
 // Package fleetlink is the worker side of the link between a worker, a
 // machine that runs session VMs, and the fleet service that admits workers
 // to a pool: the join, the self-test, the reports and the drain.
-// docs/machines.md describes them.
+// engineering/joined-machines.md describes them.
 package fleetlink
 
 import (

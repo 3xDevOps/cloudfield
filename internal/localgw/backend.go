@@ -616,8 +616,10 @@ var noReplay = map[string]bool{
 	protocol.MethodWorkspaceMirrorAdopt:     true,
 	protocol.MethodWorkspaceMirrorDisable:   true,
 
-	protocol.MethodMemberRemove:           true,
-	protocol.MethodHostRemove:             true,
+	protocol.MethodMemberRemove: true,
+	protocol.MethodHostRemove:   true,
+	// A replay would replace the code its first answer gave.
+	protocol.MethodHostJoinCode:           true,
 	protocol.MethodMemberDeviceRevoke:     true,
 	protocol.MethodMemberInvitationCreate: true,
 	protocol.MethodMemberInvitationRevoke: true,

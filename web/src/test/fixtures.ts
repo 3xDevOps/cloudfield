@@ -922,6 +922,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     preferenceUpdate: vi.fn<Api['preferenceUpdate']>(async () => needsOverride('preferenceUpdate')),
     preferenceDelete: vi.fn<Api['preferenceDelete']>(async () => needsOverride('preferenceDelete')),
     ...(Object.fromEntries(Object.entries(memoryMethods(async (method) => needsOverride(method))).map(([name, method]) => [name, vi.fn(method)])) as unknown as ReturnType<typeof memoryMethods>),
+    hostJoinCode: vi.fn<Api['hostJoinCode']>(async () => needsOverride('hostJoinCode')),
+    runStartElsewhere: vi.fn<Api['runStartElsewhere']>(async () => needsOverride('runStartElsewhere')),
     memberExport: vi.fn<Api['memberExport']>(async () => needsOverride('memberExport')),
     memberImport: vi.fn<Api['memberImport']>(async () => needsOverride('memberImport')),
     memberSignInsExport: vi.fn<Api['memberSignInsExport']>(async () => needsOverride('memberSignInsExport')),

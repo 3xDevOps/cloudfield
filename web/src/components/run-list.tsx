@@ -1,5 +1,6 @@
 import { type ComponentProps, useMemo, useState } from 'react'
 import { ChevronRight, LayoutGrid } from '@/components/icons'
+import { MachineLabel } from '@/components/machine-label'
 import { RunInputIndicator } from '@/components/run-input-indicator'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
@@ -192,6 +193,7 @@ function Row({
             <CardControls className={cn('block shrink truncate', branch && 'font-code select-text')} title={branch || undefined} data-run-navigation-exempt={branch ? '' : undefined}>
               {branch || 'No branch assigned'}
             </CardControls>
+            <MachineLabel run={run} className="shrink-0" />
           </span>
           {words.detail && <CardControls className="block w-fit max-w-full text-ui-sm break-words text-muted" title={title}>{words.detail}</CardControls>}
         </div>

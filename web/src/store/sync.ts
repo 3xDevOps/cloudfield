@@ -52,6 +52,7 @@ import { readServerStatus, serverStatusPending } from '@/store/updates'
 import { loadMergeProposals } from '@/store/members'
 import { loadEdge } from '@/store/edge'
 import { loadLinear } from '@/store/linear'
+import { loadMachines } from '@/store/machines'
 import { pausedFromTimeline } from '@/store/board'
 import { interruptionPrefix } from '@/store/sessions'
 import { isReread } from '@/lib/events'
@@ -303,6 +304,7 @@ export async function hydrate(
       store.getState().resetNotes()
       store.getState().resetAssistant()
       store.getState().setLinear(null)
+      store.setState({ machines: [], mainServerName: '', machinesOff: '' })
       store.setState({ invitations: null, revokingInvitations: [], agentModels: {}, mergedInto: {}, deletingRuns: {}, laneHistory: {}, laneBudget: historyBudget, watches: {}, watchNotices: {}, watchesFor: null, closeConfirmation: null, waitingLaunches: {}, ownLaunches: [] })
     }
     s.setCapabilities(capabilities)
@@ -346,6 +348,7 @@ export async function hydrate(
     ])
     // Only the nav entry and the header link follow it, so a slow Linear must not hold hydration.
     void loadLinear(store, client).catch(ignore)
+    void loadMachines(store, client).catch(ignore)
     if (signal?.aborted) return false
     // A tab or a link may name a launch waiting for room, which is no session
     // yet: read before the tabs of unknown sessions are closed.

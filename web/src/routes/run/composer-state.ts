@@ -191,6 +191,8 @@ export function composerBlock(run: RunRecord, maySteer: boolean, canResume: bool
 interface EnhancedGate {
   reason: string
   interrupt?: boolean
+  /** The session's machine was removed: Start again lifts the gate. */
+  restart?: boolean
 }
 
 /** The gates that hold whatever the stream is doing: the caller keeps the box through a reconnect. */
@@ -202,6 +204,7 @@ export function enhancedBlock({ run, maySteer, canResume, refused, pending, hasL
   pending: number
   hasLease: boolean
 }): EnhancedGate | null {
+  if (run.machine?.state === 'lost') return { reason: `${run.machine.name} is gone. ${maySteer ? 'Start again to go on.' : 'A member who may steer the session can start it again.'}`, restart: maySteer }
   if (run.switching) return { reason: `Switching to ${modeLabel[run.switching] ?? run.switching}…` }
   if (run.mode === 'headless' && !isTerminal(run.status)) return { reason: 'Background sessions take no input.' }
   const base = composerBlock(run, maySteer, canResume)

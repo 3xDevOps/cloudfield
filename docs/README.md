@@ -78,7 +78,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   on a machine people share.
 - [Review isolation and permissions](security.md), [read the privacy policy](privacy.md)
   and [check open source notices](notices.md).
-- **Developer nightly builds for rapid iteration** - [Register another machine](machines.md).
+- **Developer nightly builds for rapid iteration** - [Run sessions on more machines](machines.md).
   This requires a newer build than v0.10.0.
 - **Developer nightly builds for rapid iteration** - [Stop an idle server and start it again on a connection](server-sleep.md).
   This requires a newer build than v0.10.0.

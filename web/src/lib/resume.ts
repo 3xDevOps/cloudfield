@@ -38,6 +38,7 @@ export function resumeWaitNotice(cause: unknown): string | undefined {
  */
 export function canResume(run: RunRecord, viewer: { maySteer: boolean; sandbox: boolean }, cap: Capability): boolean {
   if (!viewer.maySteer || run.resume_waiting) return false
+  if (run.machine?.state === 'lost') return true
   return isTerminal(run.status) ? canResumeEnded(run, cap) : viewer.sandbox && canResumeOpen(run)
 }
 
@@ -49,8 +50,9 @@ export function useCanResume(run: RunRecord): boolean {
   return canResume(run, { maySteer: allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }), sandbox }, cap)
 }
 
-/** What Resume is named on a session: Retry after a failed start. */
-export function resumeLabel(run: RunRecord): 'Resume' | 'Retry' {
+/** What Resume is named on a session: Retry after a failed start, Start again for one whose machine was removed. */
+export function resumeLabel(run: RunRecord): 'Resume' | 'Retry' | 'Start again' {
+  if (run.machine?.state === 'lost') return 'Start again'
   return !isTerminal(run.status) && run.sandbox?.state === 'none' && run.sandbox.error ? 'Retry' : 'Resume'
 }
 

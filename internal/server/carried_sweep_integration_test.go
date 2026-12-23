@@ -129,6 +129,7 @@ var sweepParams = map[string]any{
 	protocol.MethodHomeTree:                 sweepIDs{},
 	protocol.MethodHomeUpload:               sweepIDs{},
 	protocol.MethodHomeWrite:                sweepIDs{},
+	protocol.MethodHostJoinCode:             protocol.HostJoinCodeParams{},
 	protocol.MethodHostList:                 sweepIDs{},
 	protocol.MethodHostMemberSet:            protocol.HostMemberSetParams{HostID: "zebu-host", Allowed: true},
 	protocol.MethodHostRemove:               protocol.HostRemoveParams{},

@@ -56,6 +56,8 @@ function badgeOf(item: AttentionItem, stalled: boolean, reply: boolean): { tone:
       return stalled ? { tone: 'waiting', mark: 'stall', word: 'Stalled' } : { tone: 'needs-you', word: reply ? 'Reply' : 'Needs you' }
     case 'conversation':
       return { tone: 'disconnected', word: item.reason.startsWith('Agent not running') ? 'Agent not running' : 'Disconnected' }
+    case 'machine-gone':
+      return { tone: 'failed', word: 'Machine gone' }
     case 'disconnected':
       return { tone: 'disconnected', word: 'Disconnected' }
     case 'blocked':

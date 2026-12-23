@@ -1,7 +1,7 @@
 // Package hostlink is the host side of the link between a host, a machine
 // that runs session VMs for a Cloudfield server, and that server, its
 // primary: the join, and the connections the host keeps to the primary.
-// docs/machines.md describes both.
+// engineering/joined-machines.md describes both.
 package hostlink
 
 import (

@@ -91,6 +91,7 @@ var auditedMethods = map[string]bool{
 	protocol.MethodHostRemove:       true,
 	protocol.MethodHostWorkspaceSet: true,
 	protocol.MethodHostMemberSet:    true,
+	protocol.MethodHostJoinCode:     true,
 
 	protocol.MethodAgentLoginAPIKey: true,
 	protocol.MethodAgentLoginRename: true,

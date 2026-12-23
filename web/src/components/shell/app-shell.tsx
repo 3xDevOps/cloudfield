@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { SignInDialog } from '@/components/agents/sign-in-dialog'
 import { AssistantPanel } from '@/components/assistant/panel'
 import { useSharedPrompt } from '@/components/launch/shared-prompt'
@@ -23,11 +24,19 @@ import { cn } from '@/lib/utils'
 import { useAttentionFeed, useKeptRefresh, useQuestionRefresh } from '@/routes/needs-you/attention'
 import { ProfileDialog } from '@/routes/members/personal'
 import { useTeamRefresh } from '@/routes/team'
+import { api } from '@/lib/api'
+import { refreshAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
+import { useMachinesPoll } from '@/store/machines'
 
 export function AppShell() {
   useNavShortcuts()
   useTeamRefresh()
+  useMachinesPoll(useStore, api)
+  const moves = useStore((s) => s.machineMoves)
+  useEffect(() => {
+    if (moves) void refreshAttention()
+  }, [moves])
   useSharedPrompt()
   const profileOpen = useStore((s) => s.profileOpen)
   const setProfileOpen = useStore((s) => s.setProfileOpen)

@@ -3,6 +3,8 @@ import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { CopyableCommand } from '@/components/copyable-command'
 import { ArrowUp, CircleAlert, TriangleAlert } from '@/components/icons'
+import { placementText, usePlacement } from '@/components/machine-label'
+import { machineAway } from '@/routes/run/machine-callout'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -272,6 +274,8 @@ export function Row({ label, children, below }: { label: React.ReactNode; childr
 
 /** The Sandbox row. `parks`: what the session's own member read of its parked checkouts, as in `headerStateName`. */
 export function container(run: RunRecord, parks?: RunParks): string {
+  if (run.machine?.state === 'unreachable') return 'Paused with its machine'
+  if (run.machine?.state === 'lost') return 'Gone with its machine'
   if (run.status === 'queued' || run.status === 'provisioning') return 'Starting'
   if (run.sandbox?.state === 'ending') return 'Closing'
   if (run.sandbox?.state === 'releasing') return parks?.incomplete ? 'Checkout not parked yet' : 'Freeing'
@@ -696,6 +700,7 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
   const login = runLoginName(run)
   const payer = useRunPayer(run)
   const autoAllow = autoAllowShown(run, useAutoAllowSupported())
+  const placement = usePlacement(run)
   return (
     <Section id="details-people" title="Details" inset={inset} bare>
       <dl className="text-ui">
@@ -709,9 +714,9 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
         </Row>
         {autoAllow && <AutoAllowStatus run={run} />}
         <Row label="Sandbox">{container(run, parks)}</Row>
-        <Held run={run} />
-        <SandboxUse run={run} active={!covered} />
-        {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
+        {placement && <Row label="Machine">{placementText(placement)}</Row>}
+        {!machineAway(run) && <><Held run={run} /><SandboxUse run={run} active={!covered} /></>}
+        {!machineAway(run) && run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
         <Row label="In control">

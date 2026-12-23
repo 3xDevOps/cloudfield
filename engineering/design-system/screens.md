@@ -481,7 +481,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   repos, and the starting point's "from" or "on" before its branch name; Subsessions and Limits keep their words in
   columns. New | Continue, sandbox access and permission prompts fold to their selects, and the agent rail holds fewer
   logos. Each choice takes the control for its kind ([controls.md](controls.md#match-the-control-to-the-choice)).
-  - **Where:** the workspace's name as a pill, its picture as the line's icon (plain text with one workspace); New |
+  - **Where:** the workspace's name as a pill, its picture as the line's icon (plain text with one workspace), with the machine as
+    a pill at the line's end on a server with a joined machine; New |
     Continue, then the starting point as a pill ("from main", "on orders", "Continue #42") that opens Branches and
     pull requests, a sheet on a phone, the whole starting point in its tooltip; in New, the branch name field,
     "auto-named" until typed in and as wide as its code-font text, with Add repos and its count at the line's end.
@@ -782,7 +783,7 @@ Many small choices, grouped by whose they are: You, This computer, Server.
 - **Controls by job:** a setting that applies at once is a [switch](forms.md#switches); one of a few short options is
   a [segmented control](controls.md#segmented-controls) (Theme with its icons, Text size); options that each need a
   sentence are [choice cards](forms.md#radios-and-choice-cards) (How often, Automatic updates, Release channel, a
-  host's Mode, the Assistant's level). A choice that widens what runs without you (Let the assistant act without
+  machine's New sessions, the Assistant's level). A choice that widens what runs without you (Let the assistant act without
   asking, As soon as released, Nightly) confirms in a dialog first; Clear defaults, Revoke, Lift restriction and
   Remove machine confirm too.
 - **States:** a read in progress says so in the row's help; a failed read shows the server's error where it happened,

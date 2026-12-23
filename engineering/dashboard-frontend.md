@@ -10549,7 +10549,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
 | This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Updates: Update automatically (`client-auto-update`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Awake sessions (`awake-sessions`), Docker inside sessions (`docker`) |
-| Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
+| Server | Machines (`machines`) | The server's machine (`machine`), titled Main server once a machine has joined; one section per machine; More machines (`add-machine`); Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
 
 **Export and import** (`memory-portable.tsx`), at the end of Memory, has
@@ -10922,52 +10922,85 @@ Categories:
     connected, it says so and **Refresh** is disabled. A failed read shows the error verbatim with **Try again**
     and keeps the last figures, saying they are from the last good read.
 
-  - **Hosts.** A host is a machine that joined the server with
-    `cfd-server host join` to run its session VMs. When the server
-    answers `host.list` (`hosts.tsx`), the page reads it on the same
-    schedule as `server.capacity`. With no host, and no failed read of
-    them, the page is exactly the one above; so is it when `host.list`
-    answers `method not found`. Above the hosts: `A host runs no sessions in this
-    release. Turning one on does not start sessions there yet.` With one, the first section is
-    titled **This server (primary)**, and each host follows it as its own
-    section, titled with its name, its mode as a badge (`Joined, not taking
-    sessions`, `Off`, `Only when named`, `On`):
-    - **Link**: `Connected` with the round trip, `Unreachable` since when,
-      or `Not connected` since the server started; the server's last
-      refusal of the host's key (`refusal`) verbatim; and, when
+  - **Joined machines** (`hosts.tsx`), when the server answers `host.list`,
+    read on the same schedule as `server.capacity`; each read also fills
+    `store/machines.ts`, which every session's label reads. With no machine,
+    and no failed read of them, a member's page is exactly the one above; so
+    is it when `host.list` answers `method not found`. With one, the
+    machines come first, then **More machines**, then the server under its own
+    name (`server_name`, **Main server**). Each machine is a fold. Its header
+    holds its name, what it takes (`Not turned on yet`, `On`, `On, disk full`
+    while `takes_none` is set, `Only when picked`, `Off`, or `Off, N sessions
+    left` while it drains), the count of its sessions, and one state: `Not
+    checked yet`, `Unreachable`, `Not connected`, `No new sessions` or
+    `Connected`. All but the last are problems: those machines come first and
+    start open, and a new problem opens its machine. A fold holds:
+    - **Connection**: `Connected` with the round trip, `Unreachable` since
+      when, or `Not connected` since the server started; the server's last
+      refusal of the machine's key (`refusal`) verbatim; and, when
       `second_connection_at` is set, that another machine connected with
-      the host's key while it was connected and the server closed it.
+      the key while it was connected and the server closed it.
+    - **Fingerprint** of the machine's key, with a copy button. It comes
+      second on a machine nobody turned on, with `Not checked yet` for a
+      super admin, and near the end otherwise.
+    - **New sessions**, for a super admin: **On**, **Only when picked** and
+      **Off** (`host.set`). The first pick on a `joined` machine opens **Is this
+      <name>?** with the fingerprint, **Remove machine…** for one that differs, and, unless the
+      pick is Off, that the machine's administrator can read the logins of
+      the sessions it runs. Later picks save at once.
+    - **Sessions**: a link for each session the store holds on it, then how
+      many are in workspaces the caller does not reach.
+    - **CPU**, **Memory** and **Disk** from the last report; the last two as
+      meters marked at what the machine keeps free. With no current report
+      the page says when the last one arrived, or that none has, and shows
+      no figure. **Session VMs** shows only while it cannot run them, with
+      `vm_host_error` verbatim.
+    - **Name**, with **Rename**, and **Session limit** (0 is no limit), for
+      a super admin; the limit as text for anyone else.
+    - **Run my sessions on this machine**, every member's own switch
+      (`host.member.set`), on unless they turn it off.
+    - **Workspaces**, for a super admin: every one ticked unless unticked
+      (`host.workspace.set`). One the super admin does not reach shows by
+      its id.
     - **Release**, with `Needs update` when `needs_update` is set.
-    - **Fingerprint** of the host's key, with a copy button. A `joined`
-      host says a super admin compares it with the one the join command
-      printed, then turns the machine on; a super admin's card also
-      carries `Not checked yet`.
-    - **Mode**, for a super admin: **Off**, **Only when named** and **On**
-      as pills, each with one line on what it means. A `joined` host has
-      none chosen; picking one opens **Is this the machine you joined?**
-      with the fingerprint, and **They match** saves it. Later picks save
-      at once (`host.set`).
-    - **Let this machine serve my home**, every member's own switch
-      (`host.member.set`): a machine that serves your home can read and
-      write all of it: your agent logins, your gh token, and files your
-      sessions on every machine use.
-    - **Session cap**: a number and **Save** for a super admin
-      (`host.set`), the number for anyone else.
-    - **Workspaces**, for a super admin: one checkbox per workspace,
-      saved on click (`host.workspace.set`). A workspace the super admin
-      does not reach shows by its id.
-    - **Memory** and **Disk** from the host's last report, as meters marked
-      at what the host keeps free, and **Session VMs** with
-      `vm_host_error` verbatim. With no current report the page says when
-      the last one arrived, or that none has, and shows no figure.
-    - **Remove this machine**, for a super admin, behind a confirmation
-      that says what removing does not erase (`host.remove`).
+    - **Remove…**, for a super admin, behind a dialog that says what happens
+      to its sessions. A refusal with `data.reason` `unsaved_sessions` keeps
+      the dialog open with the server's words and **Remove anyway**, which
+      sends `force`.
 
-    Not connected to the server, the page says the hosts are as last read.
-    A failed read of an empty list leaves the page hostless.
-    On a `joined` host the switch, the cap and the workspaces are disabled
-    until a super admin picks a mode. A failed change shows the server's
-    error under its control.
+    Not connected to the server, the page says the machines are as last
+    read. A failed read of an empty list leaves the page as it was. On a
+    `joined` machine the switch, the limit and the workspaces are disabled.
+    A failed change shows the server's error under its control.
+  - **More machines** (`add-machine.tsx`), for a super admin when the server
+    answers `host.join_code`, also with no machine: **Add machine…** opens a
+    dialog that asks for this server's address, makes a code and shows the
+    one command to run and the code. While a setting is missing
+    (`machines_off`), that comes first, with every command and the restart as
+    one block to copy. Closing it drops the code.
+  - **Where a session is** (`components/machine-label.tsx`): on a server
+    with a joined machine, a small label with the machine's name on Home's
+    cards and rows, the phone's session list and session tables, and a
+    **Machine** row in a session's details and the sidebar's hover card.
+    A session waiting for its place has no label. An unreachable machine's
+    label is in the warning colour, a removed one's in the failed colour with
+    `gone`. The desktop sidebar shows the icon alone on every row, with the
+    name on hover and in the row's accessible name.
+    `routes/run/machine-callout.tsx` replaces the sleep row for both: why the
+    session stands still and when it was last saved, and for a removed machine
+    what is lost. Details then shows no memory, CPU or disk, and the tray no
+    meters.
+  - **Start again.** For a session whose machine was removed, Resume is
+    **Start again** (`run.start_elsewhere`) wherever Resume shows
+    (`lib/resume.ts`). On an Enhanced session's page the message box gives way
+    to a line that says so and holds the button. Its owner has it in Needs
+    you, first among its conditions (`machine-gone`, mirrored in
+    `internal/sshd/attention.go`), one row per session and with no push
+    notification. One on an unreachable machine stays under Working.
+  - **Staying current.** The server sends no event when a machine drops out
+    or is removed, so the shell reads `host.list` every 30 seconds while a
+    machine is joined and the page is on screen (`store/machines.ts`), and
+    each read brings its sessions' state up to date.
   [failure-handling.md](../docs/failure-handling.md#what-the-server-did-for-want-of-memory-or-disk)
   defines the counters.
 - **Live sessions per member**, a row in **Server › Admin**, for super admins

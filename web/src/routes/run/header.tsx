@@ -147,6 +147,8 @@ export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentT
   const docked = !useIsMobile() && run.acp === true && agent.steerable && dockViews.includes(shown[0])
   const resume = useResumeAction(run, shown.includes('session') || docked || (!run.acp && shown.includes('terminal')))
   const typed = useDraftTyped(run.id) && (shown.includes('session') || docked)
+  // Only Start again helps a session whose machine was removed; in the message box's place, or over the terminal, it is the page's one main button.
+  if (run.machine?.state === 'lost') return { primary: (run.acp ? shown.includes('session') || docked : shown.includes('terminal')) ? null : resume.action, beside: null }
   const plain = Boolean(needed) || typed
   return { primary: needed ?? (plain ? null : resume.action), beside: plain ? resume.action : null }
 }

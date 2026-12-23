@@ -45,4 +45,6 @@ Keep these references in the user guides. Contributors use the same pages.
   describes a proposed change.
 - [The certified worker link](certified-worker-link.md) records what
   crosses the link of a worker with no host record.
+- [How a joined machine works](joined-machines.md) records the link of a
+  joined host, when its VMs freeze, and the preview worker commands.
 - [Knowledge](knowledge.md) describes an experimental store.

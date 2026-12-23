@@ -26,6 +26,8 @@ export interface LaunchDraft {
   /** The branch name typed for the launch; absent for none. */
   branch?: string
   start?: BranchStart
+  /** The machine picked for the launch; absent for Automatic. */
+  machine?: string
   /** The Linear issue the launch will link; absent for none. */
   linear?: LinearLink
   /** The login picked for the launch, with its name to show while the list is read; absent for Automatic. */
@@ -85,6 +87,7 @@ function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
     !(draft.reopened === undefined || draft.reopened === true) ||
     !['root', 'default', 'isolated'].includes(draft.permission) || !['', 'on', 'off'].includes(draft.childRuns) ||
     !(draft.branch === undefined || typeof draft.branch === 'string') ||
+    !(draft.machine === undefined || typeof draft.machine === 'string') ||
     !validStart(draft.start) ||
     !(draft.linear === undefined || (typeof draft.linear?.identifier === 'string' && typeof draft.linear.url === 'string')) ||
     !(draft.login === undefined || (typeof draft.login?.id === 'string' && typeof draft.login.name === 'string')) ||

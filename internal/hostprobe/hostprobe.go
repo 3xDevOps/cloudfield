@@ -2,7 +2,7 @@
 // may run session VMs: simultaneous multithreading, nested virtualization,
 // page merging, swap, the kernel's mitigations, the CPU's microcode and the
 // encryption under the data directory. A worker probes itself before it
-// reports ready and before it starts a VM. docs/machines.md lists what each
+// reports ready and before it starts a VM. engineering/joined-machines.md lists what each
 // profile refuses.
 package hostprobe
 

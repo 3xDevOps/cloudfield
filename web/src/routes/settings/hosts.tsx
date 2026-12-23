@@ -1,42 +1,50 @@
-import { type ReactNode, useId, useRef, useState } from 'react'
+import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
 import { Trash2 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Code } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { RelativeTime } from '@/components/ui/relative-time'
+import type { NoticeTone } from '@/components/ui/status-dot'
 import { Switch } from '@/components/ui/switch'
 import { verbatim } from '@/components/update-banner-shared'
-import type { Api } from '@/lib/api'
+import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
+import { runLabel } from '@/lib/status'
 import type { Host, HostMode } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
+import { lostWithMachine } from '@/routes/run/machine-callout'
+import { MachinesOff } from '@/routes/settings/add-machine'
+import { SettingRow, settingsCard, TryAgain } from '@/routes/settings/layout'
 import { gib, Room } from '@/routes/settings/room'
 import { useStore } from '@/store'
 import { useIsSuperAdmin } from '@/store/hooks'
+import { takesNoneShort } from '@/store/machines'
 
 export type HostsClient = Pick<Api, 'hostList' | 'hostSet' | 'hostRemove' | 'hostWorkspaceSet' | 'hostMemberSet'>
 
 type Chosen = Exclude<HostMode, 'joined'>
 
-const modes: Chosen[] = ['off', 'named', 'on']
+const modes: Chosen[] = ['on', 'named', 'off']
 
-const modeLabel: Record<HostMode, string> = { joined: 'Joined, not taking sessions', off: 'Off', named: 'Only when named', on: 'On' }
+const modeLabel: Record<HostMode, string> = { joined: 'Not turned on yet', off: 'Off', named: 'Only when picked', on: 'On' }
 
 const modeMeaning: Record<Chosen, string> = {
-  off: 'Takes no new session.',
-  named: 'Will take a session only when its launch names this machine.',
-  on: 'Will take a session when its launch names this machine, and later also when Cloudfield picks it.',
+  on: 'New sessions start here when it has the most room.',
+  named: 'Takes a session only when its launch picks this machine.',
+  off: 'Takes no new session. The ones on it stay until they end.',
 }
 
-/** Shown above the hosts until they run sessions; the pull request that makes it false removes it. */
-export const noSessionsYet = 'A host runs no sessions in this release. Turning one on does not start sessions there yet.'
+/** What a super admin accepts by turning a machine on. */
+const loginsReadable = 'The administrator of that machine can read the logins of the sessions it runs.'
+
+const sessionCount = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`
 
 const failure = cn(verbatim, 'max-h-48')
 
@@ -44,19 +52,23 @@ const failure = cn(verbatim, 'max-h-48')
 function useChange() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // The server named sessions it could not save, and removed nothing.
+  const [unsaved, setUnsaved] = useState(false)
   const run = async (call: () => Promise<unknown>, done: () => void) => {
     setBusy(true)
     setError('')
+    setUnsaved(false)
     try {
       await call()
       done()
     } catch (err) {
       setError(message(err))
+      setUnsaved(err instanceof ApiError && err.data?.reason === 'unsaved_sessions')
     } finally {
       setBusy(false)
     }
   }
-  return { busy, error, run }
+  return { busy, error, unsaved, run }
 }
 
 export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
@@ -69,42 +81,87 @@ export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
   /** Applies a saved change to the list before the next read; null drops the host. */
   patch: (id: string, change: Partial<Host> | null) => void
 }) {
+  const off = useStore((s) => s.machinesOff)
   return (
     <>
       <p className="text-ui-sm text-muted">
-        A host is a machine that joined this server with <Code>cloudfield-server host join</Code> to run its session VMs.
+        The machines below run sessions for the main server. Each new session goes to the machine with the most room, the main server included.
       </p>
       {error && (
-        <Callout tone="failed" role="alert" title={hosts ? 'Could not read the hosts; what is below is from the last good read' : 'Could not read the hosts'} actions={<TryAgain onClick={refresh} />}>
+        <Callout tone="failed" role="alert" title={hosts ? 'Could not read the machines; what is below is from the last good read' : 'Could not read the machines'} actions={<TryAgain onClick={refresh} />}>
           <p className="font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{error}</p>
         </Callout>
       )}
-      {!live && readAt && <p role="status" className="text-ui-sm text-muted">Not connected to the server, so the hosts below are as read <RelativeTime at={readAt} />.</p>}
-      <p className="text-ui-sm text-muted">{noSessionsYet}</p>
-      {hosts?.map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
+      {!live && readAt && <p role="status" className="text-ui-sm text-muted">Not connected to the main server, so the machines below are as read <RelativeTime at={readAt} />.</p>}
+      {off && <MachinesOff title="No session runs on these machines yet" text={off} />}
+      {hosts && [...hosts].sort((a, b) => Number(stateOf(b).problem) - Number(stateOf(a).problem)).map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
     </>
   )
 }
 
+/** The one state a machine's header shows, and whether a person should look. */
+function stateOf(h: Host): { tone: NoticeTone; word: string; problem: boolean } {
+  if (h.mode === 'joined') return { tone: 'warning', word: 'Not checked yet', problem: true }
+  if (h.link === 'unreachable') return { tone: 'warning', word: 'Unreachable', problem: true }
+  if (h.link === 'never') return { tone: 'neutral', word: 'Not connected', problem: true }
+  if (h.takes_none) return { tone: 'warning', word: 'No new sessions', problem: true }
+  return { tone: 'done', word: 'Connected', problem: false }
+}
+
+/** "On", "On, disk full" while it takes no session, "Off, 2 sessions left" while it drains, and the sessions on it. */
+function heading(h: Host): string {
+  const sessions = h.sessions ? sessionCount(h.sessions) : ''
+  if (h.mode === 'off') return sessions ? `Off, ${sessions} left` : 'Off'
+  const mode = h.takes_none ? `${modeLabel[h.mode]}, ${takesNoneShort(h.takes_none).toLowerCase()}` : modeLabel[h.mode]
+  return sessions ? `${mode} / ${sessions}` : mode
+}
+
 function HostSection({ host: h, client, refresh, patch }: { host: Host; client: HostsClient; refresh: () => void; patch: (change: Partial<Host> | null) => void }) {
   const superAdmin = useIsSuperAdmin()
+  const id = useId()
   const joined = h.mode === 'joined'
+  const { tone, word, problem } = stateOf(h)
+  const [open, setOpen] = useState(problem)
+  const [had, setHad] = useState(problem)
+  const [removing, setRemoving] = useState(false)
+  // A new problem opens its machine; one that ends leaves it as the person has it.
+  if (had !== problem) {
+    setHad(problem)
+    if (problem) setOpen(true)
+  }
   const saved = (change: Partial<Host> | null) => {
     patch(change)
     refresh()
   }
   return (
-    <SettingsSection title={h.name} scope={modeLabel[h.mode]}>
-      <LinkRow host={h} />
-      <ReleaseRow host={h} />
-      <FingerprintRow host={h} superAdmin={superAdmin} />
-      {superAdmin ? <ModeRow host={h} client={client} saved={saved} /> : null}
-      <HomeRow host={h} client={client} saved={saved} />
-      <CapRow host={h} client={client} saved={saved} superAdmin={superAdmin} />
-      {superAdmin && <WorkspacesRow host={h} client={client} saved={saved} />}
-      <ReportRows host={h} />
-      {superAdmin && <RemoveRow host={h} client={client} saved={saved} joined={joined} />}
-    </SettingsSection>
+    <Collapsible asChild open={open} onOpenChange={setOpen}>
+      <section aria-labelledby={id} className={settingsCard}>
+        <h3>
+          <CollapsibleTrigger className="min-h-12 gap-2 rounded-none px-3.5 py-2">
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
+              <span id={id} className="min-w-0 truncate text-title text-text">{h.name}</span>
+              <span className="text-ui-sm text-muted">{heading(h)}</span>
+            </span>
+            <Badge tone={tone}>{word}</Badge>
+          </CollapsibleTrigger>
+        </h3>
+        <CollapsibleContent className="flex min-w-0 flex-col divide-y divide-seam overflow-hidden">
+          <LinkRow host={h} />
+          {joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
+          {h.takes_none && <SettingRow label="Right now" help={h.takes_none} />}
+          {superAdmin && <ModeRow host={h} client={client} saved={saved} onRemove={() => setRemoving(true)} />}
+          <SessionsRow host={h} />
+          <ReportRows host={h} />
+          {superAdmin && <NameRow host={h} client={client} saved={saved} />}
+          <CapRow host={h} client={client} saved={saved} superAdmin={superAdmin} />
+          <HomeRow host={h} client={client} saved={saved} />
+          {superAdmin && <WorkspacesRow host={h} client={client} saved={saved} />}
+          <ReleaseRow host={h} />
+          {!joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
+          {superAdmin && <RemoveRow host={h} client={client} saved={saved} joined={joined} asking={removing} setAsking={setRemoving} />}
+        </CollapsibleContent>
+      </section>
+    </Collapsible>
   )
 }
 
@@ -118,23 +175,23 @@ function When({ at }: { at: string }) {
 }
 
 function LinkRow({ host: h }: { host: Host }) {
-  const badge = h.link === 'connected' ? <Badge tone="done">Connected</Badge> : h.link === 'unreachable' ? <Badge tone="failed">Unreachable</Badge> : <Badge>Not connected</Badge>
+  const badge = h.link === 'connected' ? <Badge tone="done">Connected</Badge> : h.link === 'unreachable' ? <Badge tone="warning">Unreachable</Badge> : <Badge>Not connected</Badge>
   const help: ReactNode = h.link === 'connected'
     ? <>Round trip {h.round_trip_ms === undefined ? 'not measured yet' : `${h.round_trip_ms < 10 ? h.round_trip_ms.toFixed(1) : Math.round(h.round_trip_ms)} ms`}.</>
     : h.link === 'unreachable'
       ? (h.link_since ? <>Unreachable since <When at={h.link_since} />.</> : 'Unreachable.')
-      : 'Has not connected since this server started.'
+      : 'Has not connected since the main server started.'
   return (
-    <SettingRow label="Link" help={help} control={badge}>
+    <SettingRow label="Connection" help={help} control={badge}>
       {h.refusal && (
         <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-ui-sm text-muted">This server refused its last connection{h.refusal_at && <>, <RelativeTime at={h.refusal_at} /></>}:</p>
+          <p className="text-ui-sm text-muted">The main server refused its last connection{h.refusal_at && <>, <RelativeTime at={h.refusal_at} /></>}:</p>
           <p role="alert" className={failure}>{h.refusal}</p>
         </div>
       )}
       {h.second_connection_at && (
         <p role="alert" className="text-ui-sm text-state-failed">
-          Another machine connected with this host&apos;s key <RelativeTime at={h.second_connection_at} />, while this one was connected; this server closed it.
+          Another machine connected with this machine&apos;s key <RelativeTime at={h.second_connection_at} />, while this one was connected; the main server closed it.
         </p>
       )}
     </SettingRow>
@@ -148,9 +205,9 @@ function FingerprintRow({ host: h, superAdmin }: { host: Host; superAdmin: boole
       label="Fingerprint"
       help={h.mode === 'joined'
         ? superAdmin
-          ? 'Joined, not taking sessions. Compare this fingerprint with the one the command printed, then turn the machine on.'
-          : 'Joined, not taking sessions. A super admin compares this fingerprint with the one the command printed, then turns the machine on.'
-        : <>Of this machine&apos;s key, as <Code>cloudfield-server host join</Code> printed it.</>}
+          ? 'Compare it with the one the join command printed, then turn the machine on.'
+          : 'A super admin compares it with the one the join command printed, then turns the machine on.'
+        : <>Of this machine&apos;s key, as the join command printed it.</>}
       control={(
         <>
           {h.mode === 'joined' && superAdmin && <Badge tone="warning">Not checked yet</Badge>}
@@ -158,12 +215,12 @@ function FingerprintRow({ host: h, superAdmin }: { host: Host; superAdmin: boole
         </>
       )}
     >
-      <Code ref={text} className="self-start text-ui-sm [overflow-wrap:anywhere]">{h.fingerprint}</Code>
+      <Code ref={text} className="max-w-full self-start text-ui-sm break-all">{h.fingerprint}</Code>
     </SettingRow>
   )
 }
 
-function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; saved: (change: Partial<Host>) => void }) {
+function ModeRow({ host: h, client, saved, onRemove }: { host: Host; client: HostsClient; saved: (change: Partial<Host>) => void; onRemove: () => void }) {
   const change = useChange()
   const [asking, setAsking] = useState<Chosen | null>(null)
   const set = (mode: Chosen) => void change.run(() => client.hostSet(h.id, { mode }), () => saved({ mode }))
@@ -173,9 +230,9 @@ function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
     else set(mode)
   }
   return (
-    <SettingRow label="Mode" help={h.mode === 'joined' ? 'Pick one once the fingerprint matches.' : undefined}>
+    <SettingRow label="New sessions" help={h.mode === 'joined' ? 'Pick one once the fingerprint matches.' : undefined}>
       <div className="@container">
-        <RadioGroup aria-label={`Mode of ${h.name}`} value={h.mode === 'joined' ? '' : h.mode} aria-busy={change.busy} className="@min-[34rem]:grid-cols-3" onValueChange={(v) => choose(v as Chosen)}>
+        <RadioGroup aria-label={`New sessions on ${h.name}`} value={h.mode === 'joined' ? '' : h.mode} aria-busy={change.busy} className="@min-[34rem]:grid-cols-3" onValueChange={(v) => choose(v as Chosen)}>
           {modes.map((m) => (
             <ChoiceCard
               key={m}
@@ -192,21 +249,31 @@ function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
       <Dialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Is this the machine you joined?</DialogTitle>
+            <DialogTitle>Is this {h.name}?</DialogTitle>
             <DialogDescription>
-              Compare this fingerprint with the one <Code>cloudfield-server host join</Code> printed on that machine. If they differ, another machine holds this place: remove it instead.
+              Compare this fingerprint with the one the join command printed on that machine. If they differ, remove this machine instead.
             </DialogDescription>
           </DialogHeader>
-          <Code className="self-start text-ui [overflow-wrap:anywhere]">{h.fingerprint}</Code>
+          <Code className="max-w-full self-start text-ui break-all">{h.fingerprint}</Code>
+          {asking !== 'off' && <p className="text-ui text-text">{loginsReadable}</p>}
           <DialogFooter>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setAsking(null)
+                onRemove()
+              }}
+            >
+              Remove machine…
+            </Button>
             <Button
               onClick={() => {
                 if (asking) set(asking)
                 setAsking(null)
               }}
             >
-              They match: set to {asking ? modeLabel[asking] : ''}
+              {asking === 'off' ? 'They match: keep it off' : 'They match: turn on'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -221,11 +288,9 @@ function HomeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
   const joined = h.mode === 'joined'
   return (
     <SettingRow
-      label="Let this machine serve my home"
+      label="Run my sessions on this machine"
       labelFor={id}
-      help={joined
-        ? 'A machine that serves your home can read and write all of it: your agent logins, your gh token, and files your sessions on every machine use. You can allow it once a super admin picks its mode.'
-        : 'A machine that serves your home can read and write all of it: your agent logins, your gh token, and files your sessions on every machine use.'}
+      help={h.home_allowed ? loginsReadable : 'Off: new sessions on your logins stay off this machine. Ones already on it keep running there.'}
       control={(
         <Switch
           id={id}
@@ -244,8 +309,8 @@ function CapRow({ host: h, client, saved, superAdmin }: { host: Host; client: Ho
   const change = useChange()
   const [draft, setDraft] = useState<string | null>(null)
   const id = useId()
-  const help = 'The most sessions this machine may hold at once. 0 means none.'
-  if (!superAdmin) return <SettingRow label="Session cap" help={help} control={<span className="text-ui tabular-nums">{h.session_cap}</span>} />
+  const help = 'The most sessions this machine may hold at once. 0 is no limit.'
+  if (!superAdmin) return <SettingRow label="Session limit" help={help} control={<span className="text-ui tabular-nums">{h.session_cap || 'No limit'}</span>} />
   const value = draft ?? String(h.session_cap)
   const cap = Number(value)
   const valid = value.trim() !== '' && Number.isInteger(cap) && cap >= 0
@@ -255,9 +320,9 @@ function CapRow({ host: h, client, saved, superAdmin }: { host: Host; client: Ho
   })
   return (
     <SettingRow
-      label="Session cap"
+      label="Session limit"
       labelFor={id}
-      help={h.mode === 'joined' ? `${help} You can set it once a mode is picked.` : help}
+      help={h.mode === 'joined' ? `${help} You can set it once the machine is on.` : help}
       control={(
         <form
           className="flex items-center gap-2"
@@ -292,11 +357,11 @@ function WorkspacesRow({ host: h, client, saved }: { host: Host; client: HostsCl
     <SettingRow
       label="Workspaces"
       help={joined
-        ? 'Sessions of a ticked workspace may run on this machine. You can tick them once a mode is picked.'
-        : `Sessions of a ticked workspace may run on this machine. ${allowed.length === 0 ? 'None is ticked, so none may.' : `${allowed.length} of ${rows.length} ticked.`}`}
+        ? 'Every workspace may use this machine. You can change that once it is on.'
+        : `Untick a workspace to keep its new sessions off this machine. ${allowed.length} of ${rows.length} ticked.`}
     >
       {rows.length === 0
-        ? <p className="text-ui-sm text-muted">This server has no workspace yet.</p>
+        ? <p className="text-ui-sm text-muted">The main server has no workspace yet.</p>
         : (
             <ul className="flex max-h-60 flex-col gap-2 overflow-y-auto">
               {rows.map((w) => (
@@ -320,7 +385,7 @@ function ReportRows({ host: h }: { host: Host }) {
     return (
       <SettingRow
         label="Memory and disk"
-        help={h.report_at ? <>Not current: the last report arrived <When at={h.report_at} />.</> : 'This machine has not reported since this server started.'}
+        help={h.report_at ? <>Not current: the last report arrived <When at={h.report_at} />.</> : 'This machine has not reported since the main server started.'}
         control={<Badge>No report</Badge>}
       />
     )
@@ -328,19 +393,22 @@ function ReportRows({ host: h }: { host: Host }) {
   const reported = h.report_at && <> Reported <RelativeTime at={h.report_at} />.</>
   return (
     <>
+      <SettingRow label="CPU" help={`${r.cpu_count} CPUs. Load ${r.load1.toFixed(1)} over the last minute.`} />
       <SettingRow label="Memory" help={<>{gib(r.mem_available_bytes)} available of {gib(r.mem_total_bytes)}.{reported}</>}>
         <Room label={`Memory available on ${h.name}`} free={r.mem_available_bytes} total={r.mem_total_bytes} keep={r.mem_floor_bytes} />
       </SettingRow>
       <SettingRow label="Disk" help={`${gib(r.disk_free_bytes)} free of ${gib(r.disk_total_bytes)}.`}>
         <Room label={`Disk free on ${h.name}`} free={r.disk_free_bytes} total={r.disk_total_bytes} keep={r.disk_floor_bytes} />
       </SettingRow>
-      <SettingRow
-        label="Session VMs"
-        help={r.vm_host_error ? 'This machine cannot run session VMs:' : r.kvm ? 'This machine has what session VMs need.' : 'This machine has no KVM, so it cannot run session VMs.'}
-        control={r.vm_host_error || !r.kvm ? <Badge tone="failed">Cannot run VMs</Badge> : null}
-      >
-        {r.vm_host_error && <p className={failure}>{r.vm_host_error}</p>}
-      </SettingRow>
+      {(r.vm_host_error || !r.kvm) && (
+        <SettingRow
+          label="Session VMs"
+          help={r.vm_host_error ? 'This machine cannot run sessions:' : 'This machine has no KVM, so it cannot run sessions.'}
+          control={<Badge tone="failed">Cannot run sessions</Badge>}
+        >
+          {r.vm_host_error && <p className={failure}>{r.vm_host_error}</p>}
+        </SettingRow>
+      )}
     </>
   )
 }
@@ -350,7 +418,7 @@ function ReleaseRow({ host: h }: { host: Host }) {
   return (
     <SettingRow
       label="Release"
-      help={h.needs_update ? "Older than this server's release." : undefined}
+      help={h.needs_update ? "Older than the main server's release." : undefined}
       control={h.needs_update ? <Badge tone="warning">Needs update</Badge> : null}
     >
       <Code className="self-start">{h.release}</Code>
@@ -358,29 +426,95 @@ function ReleaseRow({ host: h }: { host: Host }) {
   )
 }
 
-function RemoveRow({ host: h, client, saved, joined }: { host: Host; client: HostsClient; saved: (change: null) => void; joined: boolean }) {
+function SessionsRow({ host: h }: { host: Host }) {
+  const runs = useStore((s) => s.runs)
+  const navigate = useStore((s) => s.navigate)
+  const shown = useMemo(() => Object.values(runs).filter((run) => run.machine?.id === h.id), [runs, h.id])
+  const unseen = Math.max(0, (h.sessions ?? 0) - shown.length)
+  return (
+    <SettingRow label="Sessions" help={shown.length + unseen === 0 ? 'None on this machine.' : `${sessionCount(shown.length + unseen)} on this machine.`}>
+      {shown.length > 0 && (
+        <ul className="flex max-h-60 flex-col items-start gap-1 overflow-y-auto">
+          {shown.map((run) => (
+            <li key={run.id} className="max-w-full">
+              <Button variant="link" size="sm" className="max-w-full min-w-0" onClick={() => navigate('run', { runId: run.id })}>
+                <span className="truncate">{runLabel(run)}</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {unseen > 0 && <p className="text-ui-sm text-muted">{shown.length > 0 ? `And ${unseen}` : sessionCount(unseen)} in workspaces you do not reach.</p>}
+    </SettingRow>
+  )
+}
+
+function NameRow({ host: h, client, saved }: { host: Host; client: HostsClient; saved: (change: Partial<Host>) => void }) {
   const change = useChange()
-  const [asking, setAsking] = useState(false)
+  const [draft, setDraft] = useState<string | null>(null)
+  const id = useId()
+  const name = (draft ?? h.name).trim()
+  const save = () => void change.run(() => client.hostSet(h.id, { name }), () => {
+    setDraft(null)
+    saved({ name })
+  })
+  return (
+    <SettingRow
+      label="Name"
+      labelFor={id}
+      help="Shown on every session this machine runs."
+      control={(
+        <form
+          className="flex max-w-full items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (name && name !== h.name) save()
+          }}
+        >
+          <Input id={id} maxLength={64} autoComplete="off" spellCheck={false} className="w-48 min-w-0" value={draft ?? h.name} disabled={change.busy} onChange={(e) => setDraft(e.target.value)} />
+          <Button type="submit" size="sm" variant="secondary" disabled={!name || name === h.name || change.busy}>Rename</Button>
+        </form>
+      )}
+    >
+      {change.error && <p role="alert" className={failure}>{change.error}</p>}
+    </SettingRow>
+  )
+}
+
+function RemoveRow({ host: h, client, saved, joined, asking, setAsking }: { host: Host; client: HostsClient; saved: (change: null) => void; joined: boolean; asking: boolean; setAsking: (asking: boolean) => void }) {
+  const change = useChange()
+  const sessions = h.sessions ?? 0
+  const remove = (force: boolean) => void change.run(() => client.hostRemove(h.id, force), () => saved(null))
   return (
     <SettingRow
       label="Remove this machine"
-      help={joined ? 'If the fingerprint does not match, remove it.' : 'Revokes its key and closes its connections.'}
-      control={<Button size="sm" variant="secondary" onClick={() => setAsking(true)}><Trash2 />Remove</Button>}
+      help={joined ? 'If the fingerprint does not match, remove it.' : 'For a machine that is gone or that you no longer want. To empty it first, turn it off.'}
+      control={<Button size="sm" variant="secondary" onClick={() => setAsking(true)}><Trash2 />Remove…</Button>}
     >
       <Dialog open={asking} onOpenChange={(open) => !change.busy && setAsking(open)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Remove {h.name}?</DialogTitle>
-            <DialogDescription>This server refuses its key from now on and closes its connections.</DialogDescription>
+            <DialogDescription>
+              {sessions === 0
+                ? 'No session is on it. The main server refuses its key from now on.'
+                : h.link === 'connected'
+                  ? `The ${sessionCount(sessions)} on it stop. The main server saves each one first. Lost: ${lostWithMachine}.`
+                  : `It is not connected, so the ${sessionCount(sessions)} on it cannot be saved now. Lost: work after each one's last save, ${lostWithMachine}.`}
+            </DialogDescription>
           </DialogHeader>
           <ul className="list-disc space-y-1.5 pl-5 text-ui text-muted">
-            <li>Hosts run no sessions in this release, so this server sent it no session, home, login or secret.</li>
-            <li>Nothing on that machine is erased: the <Code>aether-host</Code> service, its data directory and its key stay there until you remove them on that machine.</li>
+            {sessions > 0 && <li>Each session goes to its owner's Needs you. <b className="font-medium text-text">Start again</b> there goes on from its last save, on the main server.</li>}
+            {sessions > 0 && h.link === 'connected' && <li>To lose nothing, turn the machine off instead and remove it once its sessions have ended.</li>}
+            <li>Nothing on that machine is erased. To use it again, join it with a new code.</li>
           </ul>
           {change.error && <p role="alert" className={failure}>{change.error}</p>}
+          {change.unsaved && <p className="text-ui text-text">Remove anyway gives up what could not be saved. That cannot be undone.</p>}
           <DialogFooter>
             <Button variant="secondary" disabled={change.busy} onClick={() => setAsking(false)}>Cancel</Button>
-            <Button variant="danger" disabled={change.busy} onClick={() => void change.run(() => client.hostRemove(h.id), () => saved(null))}>Remove machine</Button>
+            {change.unsaved
+              ? <Button variant="danger" busy={change.busy} onClick={() => remove(true)}>Remove anyway</Button>
+              : <Button variant="danger" busy={change.busy} onClick={() => remove(false)}>Remove machine</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -16,6 +16,8 @@ import { notFinishedYet } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { reopenGraceMs, useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { AttachmentChips } from '@/routes/run/composer-attachments'
+import { Button } from '@/components/ui/button'
+import { useResumeAction } from '@/routes/run/resume-action'
 import { Closed, ComposerBox, ComposerFrame, ComposerHint, DraftFailure, ErrorLine, pillLook, SendActions, StopButton } from '@/routes/run/composer-box'
 import { AttachButton, dropRoom, useComposerDrop, type ComposerDropStatus } from '@/routes/run/composer-dropzone'
 import { toolSquare } from '@/routes/run/composer-fold'
@@ -400,6 +402,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const kept = keptCheckout(run)
   const starting = session?.starting || run.sandbox?.state === 'starting'
   const resume = useDraftResume(run)
+  const restart = useResumeAction(run).action
   const gate = enhancedBlock({
     run,
     maySteer,
@@ -562,10 +565,10 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
         <Closed
           runID={run.id}
           reason={gate.reason}
-          failure={gate.interrupt ? error : undefined}
+          failure={gate.interrupt || gate.restart ? error : undefined}
           shelf={shelf}
           tray={tray}
-          action={gate.interrupt && turnRunning && <StopButton pill="interrupt" label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting)} onClick={() => act('interrupt')} />}
+          action={gate.restart ? restart && <Button size="sm" busy={restart.disabled} onClick={restart.act}>{restart.label}</Button> : gate.interrupt && turnRunning && <StopButton pill="interrupt" label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting)} onClick={() => act('interrupt')} />}
         />
         {gate.interrupt && <p role="status" className="sr-only">{connecting}</p>}
       </ComposerFrame>

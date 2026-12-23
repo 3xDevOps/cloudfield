@@ -1,4 +1,5 @@
 import { memo, useRef } from 'react'
+import { MachineLabel, usePlacement } from '@/components/machine-label'
 import { ProtectedMark } from '@/components/protected-mark'
 import { Slot } from '@/components/slots'
 import { Avatar } from '@/components/ui/avatar'
@@ -47,6 +48,7 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
   const replying = useReply((s) => s.reply?.runId === run.id)
   const rowRef = useRef<HTMLElement>(null)
   const facts = useSessionFacts(card)
+  const placed = usePlacement(run)
   const needsYou = card.group === 'needs-you'
 
   return (
@@ -70,12 +72,13 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
             {/* The badge and what the session does take only the room left, so they truncate in place; a fact that still does not fit flows to the next line. */}
             <div data-flow title={facts.sentence} className="flex min-h-4.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm">
               <SessionAgent card={card} agentName={agentName} className="@5xl:hidden" />
-              {addsToGroup(card, facts.label) && <StateBadge tone={facts.tone} mark={facts.mark} className={givesWay}>{facts.label}</StateBadge>}
+              {addsToGroup(card, facts.label) && <StateBadge tone={facts.tone} mark={facts.mark} className={placed ? 'max-w-full shrink-0' : givesWay}>{facts.label}</StateBadge>}
               <RelativeTime compact at={facts.since} className="shrink-0 text-muted tabular-nums @lg:hidden" />
               {facts.description && (facts.live ? <Shimmer text={facts.description} className="block min-w-0 max-w-max grow basis-0 truncate" /> : (
                 <span className={cn('min-w-0 max-w-max grow basis-0 truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
               ))}
               {card.workspaceName && <span className="max-w-1/3 shrink-0 truncate text-muted">{card.workspaceName}</span>}
+              <MachineLabel run={run} className="max-w-max shrink grow basis-28 text-muted" />
               {card.childRuns && <span className="shrink-0 text-muted"><ChildRunCounts summary={card.childRuns} /></span>}
               {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} className="@3xl:hidden" />}
               <SessionChanges runId={run.id} className="tabular-nums @lg:hidden" />

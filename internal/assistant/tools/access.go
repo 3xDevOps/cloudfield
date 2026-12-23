@@ -130,7 +130,7 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodServerDisk: {Fields: []string{"used_bytes", "total_bytes", "free_bytes", "worktree_bytes", "transcript_bytes",
 		"database_bytes", "repo_bytes", "home_bytes", "cache_bytes", "evidence_bytes", "scratch_bytes", "other_bytes", "snapshot_bytes",
 		"vm_bytes", "vm_state_bytes", "warnings", "docker", "containers", "containers_measured_at", "containers_error", "sessions"}},
-	protocol.MethodServerCapacity: {Fields: []string{"memory_total_bytes", "memory_available_bytes", "memory_floor_bytes",
+	protocol.MethodServerCapacity: {Fields: []string{"cpu_count", "memory_total_bytes", "memory_available_bytes", "memory_floor_bytes",
 		"start_memory_bytes", "memory_error", "server_stall", "server_stall_limit", "host_stall", "host_stall_limit", "stall_error", "disks",
 		"start_disk_bytes", "disk_error", "disk_unchecked", "vms", "last_launch_refusal", "last_wake_refusal", "day", "fortnight",
 		"awake_vm_seconds_day", "awake_vm_seconds_fortnight"}},

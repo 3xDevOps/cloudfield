@@ -56,6 +56,7 @@ export function CardControls({ className, ...props }: React.ComponentProps<'span
 /**
  * On a fact that gives way first, such as a card's state badge: it counts as its 40px least when the line is laid out
  * and grows back to its full words only into room left over, so its words truncate before another fact moves.
+ * On a card that names its machine, the machine's name gives way instead and the state keeps its words.
  */
 export const givesWay = 'min-w-10 max-w-max shrink grow basis-10'
 

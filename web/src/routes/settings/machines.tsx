@@ -13,17 +13,18 @@ import { formatDuration, message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
 import type { Host, ServerCapacity, ServerCapacityCount, ServerCapacityDisk, ServerCapacityRefusal } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { AddMachine } from '@/routes/settings/add-machine'
 import { Hosts, type HostsClient } from '@/routes/settings/hosts'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { gib, Room } from '@/routes/settings/room'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import { useKept } from '@/store/kept'
 
 /** The same pace as Insights › System, which polls system.stats every 5 seconds. */
 const readEveryMs = 5000
 
-type CapacityClient = Pick<Api, 'serverCapacity'> & Partial<HostsClient>
+type CapacityClient = Pick<Api, 'serverCapacity'> & Partial<HostsClient & Pick<Api, 'hostJoinCode'>>
 
 /** Reads with `read` while the page is visible and connected, less often after a failure; null reads nothing. */
 function usePolled<T>(key: string, read: ((signal: AbortSignal) => Promise<T>) | null) {
@@ -97,17 +98,25 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   const { result, readAt, error, reading, refresh, live } = usePolled('machines:capacity', readCapacity)
   const offered = useCapability().hasMethod('host.list')
   const hosting = offered ? hostsClient(client) : null
+  const superAdmin = useIsSuperAdmin()
+  const mainName = useStore((s) => s.mainServerName)
+  const mayAdd = useCapability().hasMethod('host.join_code') && superAdmin
   const listHosts = hosting?.hostList
-  const readHosts = useMemo(() => (listHosts ? (signal: AbortSignal) => listHosts(signal).then((r) => r.hosts) : null), [listHosts])
+  const readHosts = useMemo(() => (listHosts ? (signal: AbortSignal) => listHosts(signal).then((list) => {
+    useStore.getState().setMachines(list)
+    return list.hosts
+  }) : null), [listHosts])
   const hosts = usePolled<Host[]>('machines:hosts', readHosts)
   // With no host, nor a failed read of them, the page is the one machine it always was. A server without hosts
   // answers method not found, also when the gateway lists every method.
   const unknown = hosts.error.includes('method not found')
   // A failed read after an empty list keeps the page hostless; one before any list shows the error.
   const listed = hosting !== null && !unknown && ((hosts.result?.length ?? 0) > 0 || (hosts.error !== '' && hosts.result === null))
-  const title = listed ? 'This server (primary)' : "The server's machine"
+  const title = listed ? mainName || 'Main server' : "The server's machine"
+  const joinCode = client.hostJoinCode
   const hostList = listed && hosting && (
     <Hosts
+      key="hosts"
       hosts={hosts.result}
       error={hosts.error}
       client={hosting}
@@ -122,20 +131,16 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
       <p className="font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{error}</p>
     </Callout>
   )
-  // One fragment in every state, so the hosts keep their place, and an open dialog or a draft, when the machine is read.
-  return (
-    <>
-      {result
-        ? <Machine title={title} result={result} readAt={readAt} failed={failed} reading={reading} refresh={refresh} live={live} />
-        : (
-            <SettingsSection title={title} id="machine">
-              <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
-            </SettingsSection>
-          )}
-      {hostList}
-      {result && <History r={result} />}
-    </>
-  )
+  const machine = result
+    ? <Machine key="machine" title={title} result={result} readAt={readAt} failed={failed} reading={reading} refresh={refresh} live={live} />
+    : (
+        <SettingsSection key="machine" title={title} id="machine">
+          <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
+        </SettingsSection>
+      )
+  const add = mayAdd && !unknown && joinCode && <AddMachine key="add" client={{ hostJoinCode: joinCode }} />
+  // Keyed, so an open dialog or a draft stays when the first machine joins and the order changes.
+  return <>{listed ? [hostList, add, machine] : [machine, add]}{result && <History r={result} />}</>
 }
 
 function Machine({ title, result: r, readAt, failed, reading, refresh, live }: { title: string; result: ServerCapacity; readAt: string; failed: ReactNode; reading: boolean; refresh: () => void; live: boolean }) {
