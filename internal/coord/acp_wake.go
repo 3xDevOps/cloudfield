@@ -232,7 +232,7 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	// Mail left to a reader stays owed: the reader may leave without it.
 	// So does quiet mail whose turn ended while admission waited: the next
 	// turn takes it.
-	reading, quietHeld := false, false
+	reading, quietHeld, clears := false, false, uint64(0)
 	err = admit(ctx, run, func() error {
 		// An agent waiting in aether-internal inbox takes the mail from that
 		// call; the admission lock orders this against the wait's start.
@@ -240,7 +240,7 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		admission.Lock()
 		defer admission.Unlock()
 		s.mu.Lock()
-		reading = s.inboxConsumers[run] > 0
+		reading, clears = s.inboxConsumers[run] > 0, s.enhancedClears[run]
 		s.mu.Unlock()
 		var prompt strings.Builder
 		// The turn may have ended while admission waited, and a success
@@ -299,7 +299,9 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 	if _, refused := s.enhancedRefusals[run]; err != nil && !refused {
 		s.enhancedRefusals[run] = wakeRefusal{opens: opens}
 	}
-	if !reading && !quietHeld {
+	// Refusals that ended since the prompt may have refused its turn too, so
+	// its mail stays owed, at worst to be announced twice.
+	if !reading && !quietHeld && s.enhancedClears[run] == clears {
 		s.markWokenLocked(run, ids)
 	}
 	if overlapSent {
@@ -414,11 +416,14 @@ func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 }
 
 // MailOwedAgain forgets which unread mail run was woken for: the model
-// provider refused the turns those wakes started.
+// provider refused the turns those wakes started. It takes no
+// enhancedWakeLock, which a wake holds while it waits for locks the caller
+// may have; the count it moves keeps such a wake from marking its mail.
 func (s *Service) MailOwedAgain(run domain.RunID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.enhancedWoken, run)
+	s.enhancedClears[run]++
 }
 
 // TellRefusedSenders tells each session whose mail run has not read that the

@@ -43,6 +43,8 @@ const steps = {
   SendAppend: "another session's message is stored",
   SendWakeInbox: "the send offers a wake",
   TurnStarts: "a turn starts",
+  RefusalsEnd: "the count of refused turns starts again",
+  MailOwedAgain: "the server forgets which mail it marked woken",
   InboxBegins: "the agent runs inbox --wait",
   InboxRegister: "the inbox call registers",
   InboxWaitEnds: "the wait ends on mail or its timer",
@@ -56,7 +58,6 @@ const steps = {
   WakeRefused: "admission refuses the wake",
   WakeAdmitted: "admission runs the wake",
   WakePromptFails: "the prompt fails",
-  WakeMark: "the wake marks the mail woken",
   Done: null,
 };
 
@@ -77,7 +78,9 @@ export const step = (action, from, to) => {
     if (to.readIds.length === 0) return "the agent gets the response after its turn changed";
     return to.readTurn === 0 ? "the agent gets the response, with no turn in flight" : "the agent gets the response in the turn it began in";
   }
+  if (action === "TurnEnds" && (to.refusing && !from.refusing || to.refusedMail.length > from.refusedMail.length)) return "the model provider refuses the turn";
   if (action === "TurnEnds") return to.normal.includes(from.turn) ? "the turn ends with end_turn" : "the turn is cancelled or fails";
+  if (action === "WakeMark") return from.cleared ? "the wake leaves the mail unmarked: the refusals ended meanwhile" : "the wake marks the mail woken";
   if (action === "WakeList") return `the wake lists ${count(to.ids.length)} unread`;
   if (action === "WakePrompt") {
     return from.reading ? "the wake sees the inbox call and writes no mail prompt" : "the wake writes its mail prompt";
