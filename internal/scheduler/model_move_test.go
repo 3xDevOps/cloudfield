@@ -135,20 +135,42 @@ func TestClaudeFirstTurnLimitMovesAndRemembersOnlyTheModel(t *testing.T) {
 		row, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && row.Account() == left && row.Model == "opus" && len(notes.all()) == 1
 	})
-	for _, model := range []string{"opus", "sonnet"} {
-		asked := fallback.ModelLaunch{Model: model, Payer: func() (string, error) { return "", nil }}
-		measured, err := asked.Measure(t.Context(), e.db, usage, owner, first, "claude", domain.AccountFallback{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, excluded, refusal := asked.Select(t.Context(), e.db, measured, owner, first, "claude", []domain.WorkspaceID{e.ws.ID}, domain.AccountFallback{}, nil)
-		want := first
-		if model == "opus" {
-			want = left
-		}
-		if got != want || excluded != nil || refusal != nil {
-			t.Fatalf("%s chose %s, excluded %v, refused %v; want %s", model, got, excluded, refusal, want)
-		}
+	e.checkNextLaunch(t, usage, "opus", left)
+	e.checkNextLaunch(t, usage, "sonnet", first)
+}
+
+func TestClaudeSonnetSkipsTheRefusingLoginAt58PercentWeeklyUsage(t *testing.T) {
+	e, _, notes, _, second := newLoginMoveEnv(t, enhancedClaude)
+	owner := e.member.ID
+	first := domain.AccountOf(owner)
+	t.Cleanup(func() { fallback.ForgetRunOuts(owner, "claude") })
+	usage := modelMoveUsage{
+		first:  {{ID: "five_hour", UsedPercent: 20}, {ID: "seven_day", UsedPercent: 58}},
+		second: {{ID: "seven_day", UsedPercent: 30}},
+	}
+	e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, owner, owner, acpmock.PromptUsageLimit, "claude", domain.LaunchACP, domain.LaunchOptions{Model: "sonnet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.checkMovedToSubscription(t, run.ID, notes, second)
+	fallback.NoteUsage(first, []quota.Provider{{Provider: "claude", Status: "ok", CheckedAt: time.Now().Add(time.Minute), Windows: usage[first]}})
+	e.checkNextLaunch(t, usage, "sonnet", second)
+	e.checkNextLaunch(t, usage, "opus", first)
+}
+
+func (e *loginShareEnv) checkNextLaunch(t *testing.T, usage modelMoveUsage, model string, want domain.Account) {
+	t.Helper()
+	owner := e.member.ID
+	first := domain.AccountOf(owner)
+	asked := fallback.ModelLaunch{Model: model, Payer: func() (string, error) { return "", nil }}
+	measured, err := asked.Measure(t.Context(), e.db, usage, owner, first, "claude", domain.AccountFallback{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, excluded, refusal := asked.Select(t.Context(), e.db, measured, owner, first, "claude", []domain.WorkspaceID{e.ws.ID}, domain.AccountFallback{}, nil)
+	if got != want || excluded != nil || refusal != nil {
+		t.Fatalf("%s chose %s, excluded %v, refused %v; want %s", model, got, excluded, refusal, want)
 	}
 }
 

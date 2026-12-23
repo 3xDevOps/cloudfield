@@ -42,8 +42,8 @@ func remember(key runOut, model string, refusal ModelRefusal, at time.Time) {
 }
 
 // activeHoldsLocked is the single expiry check for routing and display.
-// A cached answer from before the refusal cannot release it. A later
-// reading must actually report room in a window relevant to this model.
+// A cached answer from before the refusal cannot release it. For a model
+// refusal, a later reading must show room in that model's own windows.
 func activeHoldsLocked(key runOut, now time.Time, reading *quota.Provider) map[string]usageHold {
 	held := runOuts.holds[key]
 	maps.DeleteFunc(held, func(model string, h usageHold) bool {
@@ -71,7 +71,7 @@ func activeHoldsLocked(key runOut, now time.Time, reading *quota.Provider) map[s
 				return false
 			}
 		}
-		return len(own) != 0 || reported && !h.KnownReset
+		return len(own) != 0
 	})
 	if len(held) == 0 {
 		delete(runOuts.holds, key)

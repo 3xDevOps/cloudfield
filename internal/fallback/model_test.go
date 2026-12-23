@@ -387,6 +387,32 @@ func TestClaudeHoldAloneNeverChoosesPerUse(t *testing.T) {
 	}
 }
 
+func TestClaudeModelRefusalSurvivesFreshGeneralUsage(t *testing.T) {
+	w := newLoginWorld(t, "Lena/work")
+	first := w.logins["Lena/default"]
+	t.Cleanup(func() { ForgetRunOuts(first.Member, "claude") })
+	at := time.Now()
+	p := quota.Provider{Provider: "claude", Status: "ok", CheckedAt: at, Windows: []quota.Window{
+		{ID: "five_hour", UsedPercent: 20}, {ID: "seven_day", UsedPercent: 58},
+	}}
+	NoteModelRunOut(first, "sonnet", []quota.Provider{p}, at)
+	p.CheckedAt = at.Add(time.Minute)
+	NoteUsage(first, []quota.Provider{p})
+	if hold := ModelRefusals(first)["sonnet"]; hold.KnownReset || !hold.Until.Equal(at.Add(runOutFor)) {
+		t.Fatalf("Sonnet refusal after fresh general usage = %+v, want the original 30-minute hold", hold)
+	}
+	launch := modelLaunch{model: "sonnet", usage: figures{"Lena/default": {"": 20}, "Lena/work": {"": 30}}}
+	if got, err := w.launch(t, launch); got != "Lena/work" || err != nil {
+		t.Fatalf("Sonnet chose %s, %v; want Lena/work", got, err)
+	}
+	p.CheckedAt = at.Add(2 * time.Minute)
+	p.Windows = append(p.Windows, quota.Window{ID: "seven_day_sonnet", Model: "Sonnet", UsedPercent: 94})
+	NoteUsage(first, []quota.Provider{p})
+	if holds := ModelRefusals(first); len(holds) != 0 {
+		t.Fatalf("fresh room for Sonnet kept %v", holds)
+	}
+}
+
 func TestClaudeFreshRoomReleasesOnlyRelevantHolds(t *testing.T) {
 	a := domain.AccountOf("test-fresh")
 	t.Cleanup(func() { ForgetRunOuts(a.Member, "claude") })
@@ -396,6 +422,12 @@ func TestClaudeFreshRoomReleasesOnlyRelevantHolds(t *testing.T) {
 	NoteModelRunOut(a, "fable", []quota.Provider{p}, at)
 	NoteModelRunOut(a, "opus", nil, at)
 	p.CheckedAt = at.Add(time.Minute)
+	NoteUsage(a, []quota.Provider{p})
+	if holds := ModelRefusals(a); len(holds) != 2 {
+		t.Fatalf("no Opus figure and Fable at its limit: want both holds, got %v", holds)
+	}
+	p.CheckedAt = at.Add(2 * time.Minute)
+	p.Windows = append(p.Windows, quota.Window{Model: "Opus", UsedPercent: 10})
 	NoteUsage(a, []quota.Provider{p})
 	if holds := ModelRefusals(a); len(holds) != 1 || !holds["fable"].KnownReset {
 		t.Fatalf("fresh room for Opus: %v", holds)
