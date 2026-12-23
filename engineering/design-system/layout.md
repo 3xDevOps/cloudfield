@@ -109,6 +109,10 @@ failed and interrupted sessions first, then the rest.
 - A group header is a 28px disclosure button in `text-ui-sm` `--icon-faint`, `--text-muted` under the pointer, with its
   count at the right in tabular figures. The Needs you group's count is the [Needs you
   count](status-identity.md#needs-you-count), its plain number in `text-state-needs-you`.
+- Needs you ends with **Mentions**, a 26px head with an `AtSign` icon in the marks' 14px box, over a row per message that
+  mentions you: the writer's avatar at 14px, their name (at most 45% of the row), "/ session title" in `text-muted` and
+  the age, which gives way to **Mark as read** (`Check`) under the pointer and sits beside it on touch. The row opens the
+  session at the message.
 - The chevron shows under the pointer, with focus, and while the group is folded; open, it points down. Groups are 6px
   apart.
 - A group with no rows is not drawn. **Finished** ends with "Show older (12)", a 26px quiet row.

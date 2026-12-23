@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -217,6 +216,11 @@ func (r *Runtime) onHost(id runtime.ID) (*remoteVM, bool) {
 // errNotHere is a call that does not reach a VM on another machine yet.
 var errNotHere = errors.New("this server does not reach a VM on another machine for that yet")
 
+// ErrGivenUp is the create of a generation that Hosts gave up before it
+// left, since it was reserved for another VM than the one now asked for. The
+// session's record names the generation to make in its place.
+var ErrGivenUp = errors.New("the generation was reserved for another VM, and is given up")
+
 // errRefused is a host's definitive refusal of a call (a clean StatusRefused,
 // not the never-received variant). A create it refuses made no VM.
 var errRefused = errors.New("the host refused the call")
@@ -408,21 +412,6 @@ func (m *remote) attach(ctx context.Context, v *remoteVM) (runtime.Attachment, e
 	v.fresh = false
 	m.mu.Unlock()
 	return h.Process(guest.MainID).Attach(fromStart), nil
-}
-
-// signal is engine.signal for v's VM.
-func (m *remote) signal(ctx context.Context, v *remoteVM, sig syscall.Signal) error {
-	if _, err := m.running(ctx, v, "signal"); err != nil {
-		return err
-	}
-	h, err := m.helperOf(v)
-	if err != nil {
-		return err
-	}
-	if err = h.Process(guest.MainID).Signal(ctx, sig); err != nil {
-		return fmt.Errorf("vm runtime: signal the main process of VM %s on machine %s: %w", v.run, v.host, err)
-	}
-	return nil
 }
 
 // gitClient is the git service of v's VM while it is up, also after Main has

@@ -68,21 +68,21 @@ func (i *Issuer) ready(m Machine, now time.Time) string {
 	case l.at.IsZero() || now.Sub(l.at) > reportLife:
 		return "it is not connected"
 	case !strings.EqualFold(l.report.BuildSHA256, i.cfg.Build):
-		return "it runs another build than this server and is to be updated first"
+		return "it runs another build than the main server and is to be updated first"
 	case l.report.State == fleetv1.StateDraining || l.report.State == fleetv1.StateDrained:
-		return "it is draining"
+		return "it is turned off"
 	case l.report.State == fleetv1.StateTesting && l.report.Reason == fleetv1.ReasonSessionImage:
 		return "it is still copying the image its sessions start from"
 	case l.report.State == fleetv1.StateTesting:
 		return "its own checks have not ended yet"
 	case l.report.State != fleetv1.StateReady:
-		return "its own check failed (" + l.report.State + " " + l.report.Reason + "): run `cfd-server host status` on it"
+		return "one of its own checks failed: run `sudo cfd-server host status` on it"
 	case !assigned:
 		return "it is not turned on yet"
 	}
 	if err := i.cfg.Machines.Linked(m.ID); err != nil {
 		slog.Debug("localfleet: a machine takes no create now", "machine", m.ID, "error", err)
-		return "its link to this server is not ready"
+		return "its link to the main server is not ready"
 	}
 	return ""
 }
@@ -168,7 +168,7 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 	if n.Pin != "" {
 		at := slices.IndexFunc(machines, func(m Machine) bool { return m.ID == n.Pin })
 		if at < 0 {
-			return "", pinRefused{n.Pin, "no such machine is joined to this server"}
+			return "", pinRefused{n.Pin, "no such machine is joined to the main server"}
 		}
 		m := machines[at]
 		switch m.Mode {
@@ -176,7 +176,7 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 		case modeJoined:
 			return "", pinRefused{m.Name, "it is not turned on yet"}
 		default:
-			return "", pinRefused{m.Name, "it is turned off and takes no new session"}
+			return "", pinRefused{m.Name, "it is turned off"}
 		}
 		if why := i.loadOf(m, "", now).room(n); why != "" {
 			return "", pinRefused{m.Name, why}

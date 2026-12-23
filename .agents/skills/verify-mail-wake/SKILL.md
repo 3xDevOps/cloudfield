@@ -81,8 +81,10 @@ model must cover it.
   server's own notices ... never start one"). Peer mail from
   `sendMessage` is never marked that way.
 - `acp_wake.go` `wakeEnhanced`: quiet mail (`quietMail`: `RunMessage.Quiet`
-  from `children.go` `NotifyQuiet`, and a subsession's mail to its parent
-  while `Config.SuccessStands` says the parent's success stands) counts as
+  from `children.go` `NotifyQuiet`, and, while `Config.SuccessStands` says
+  the session's success stands, all mail but its own waits' notices and what
+  reopens it, `reopeningMail` in `internal/store/coord_observer.go`; in a
+  full inbox only the session's own `NotifyQuiet` notices stay quiet) counts as
   unwoken only for a session in a turn that takes a steer. When that turn ends before the steer is
   written, nothing is written and nothing is marked. Admission asks again
   for mail that was loud, so mail a success reported while admission

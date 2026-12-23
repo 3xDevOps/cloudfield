@@ -25,7 +25,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// buildTimeout excludes time running or waiting on a workspace setup script.
+// buildTimeout excludes time running or waiting on a workspace setup script,
+// and time a session's saved disks are on their way to another machine.
 // The build belongs to all its waiters, so only the scheduler or a
 // kill, close or delete can cancel it during setup.
 const buildTimeout = usageMoveTimeout
@@ -350,7 +351,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	}
 	released := entry.endedBefore == nil && !entry.releasedAt.IsZero()
 	build := &sandboxBuild{run: entry.runID, began: time.Now()}
-	buildCtx = context.WithValue(buildCtx, buildKey{}, build)
+	buildCtx = runtime.WithUntimed(context.WithValue(buildCtx, buildKey{}, build), build.pause)
 	entry.startStop = stop
 	err := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()

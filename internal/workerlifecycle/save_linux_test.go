@@ -17,18 +17,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
-// heldPoint keeps one point, holds back a running sandbox's and takes a
-// paused one's.
+// heldPoint keeps one point and takes another, but that of a running
+// sandbox where soon is set.
 type heldPoint struct {
 	noPoints
 	point artifact.Point
+	soon  bool
 }
 
 func (p heldPoint) SaveState(_ context.Context, _ workerrecovery.Session, state workerrecovery.State) (artifact.Point, error) {
-	if state.Capture.Live {
+	if state.Capture.Live && p.soon {
 		return artifact.Point{}, workerrecovery.ErrTooSoon
 	}
-	return artifact.Point{Capture: state.Capture}, nil
+	return artifact.Point{Capture: state.Capture, Manifest: artifact.Digest{7}}, nil
 }
 
 func (p heldPoint) StatePoints(context.Context, domain.RunID) ([]artifact.Point, error) {
@@ -85,36 +86,35 @@ func TestACallEndsASaveThatIsUnderWay(t *testing.T) {
 	}
 }
 
-// A save whose state disk is held back still copies the checkout, under the
-// time of the disk that is kept, and says which half is the older. That of
-// a paused session keeps both as they are, and names the pause.
+// A save copies the checkout to go with the state disk it kept, and nothing
+// where it kept none. That of a paused session names the pause.
 func TestASaveCopiesTheCheckoutOfARunningAndOfAPausedSession(t *testing.T) {
 	t.Parallel()
 	f, w, kept := newSaving(t)
 	var copied []artifact.Capture
-	work := func(_ context.Context, c artifact.Capture) error {
+	work := func(_ context.Context, c artifact.Capture, state artifact.Digest) error {
+		if state != (artifact.Digest{7}) {
+			t.Errorf("the checkout goes with the state disk %v; want the one this save kept", state)
+		}
 		copied = append(copied, c)
 		return nil
 	}
-	if pause, err := f.life.Save(t.Context(), testRun, work); pause != (Pause{}) || !errors.Is(err, workerrecovery.ErrTooSoon) {
-		t.Fatalf("Save = %+v, %v; want ErrTooSoon", pause, err)
+	hold := func(soon bool) {
+		kept.soon = soon
+		f.life.cfg.Points, f.life.points.Recovery, f.life.points.Records = kept, kept, kept
 	}
-	if len(copied) != 1 || copied[0] != kept.point.Capture {
-		t.Fatalf("the checkout was copied under %+v; want once under %+v", copied, kept.point.Capture)
+	hold(true)
+	if pause, err := f.life.Save(t.Context(), testRun, work); pause != (Pause{}) || !errors.Is(err, workerrecovery.ErrTooSoon) || len(copied) != 0 {
+		t.Fatalf("Save = %+v, %v after %d copies; want ErrTooSoon and none", pause, err, len(copied))
+	}
+	hold(false)
+	if pause, err := f.life.Save(t.Context(), testRun, work); pause != (Pause{}) || err != nil || len(copied) != 1 {
+		t.Fatalf("Save = %+v, %v after %d copies; want both halves", pause, err, len(copied))
 	}
 	failed := errors.New("no copy")
-	if _, err := f.life.Save(t.Context(), testRun, func(context.Context, artifact.Capture) error { return failed }); !errors.Is(err, failed) || errors.Is(err, workerrecovery.ErrTooSoon) {
+	if _, err := f.life.Save(t.Context(), testRun, func(context.Context, artifact.Capture, artifact.Digest) error { return failed }); !errors.Is(err, failed) {
 		t.Fatalf("Save with no copy = %v; want that error", err)
 	}
-
-	// With no point to go with it nothing is copied, which is no save that
-	// came too soon.
-	none := heldPoint{point: artifact.Point{Capture: artifact.Capture{Run: testRun, Generation: 9}}}
-	f.life.cfg.Points = none
-	if _, err := f.life.Save(t.Context(), testRun, work); err == nil || errors.Is(err, workerrecovery.ErrTooSoon) || len(copied) != 1 {
-		t.Fatalf("Save with no point = %v after %d copies; want an error of its own", err, len(copied))
-	}
-	f.life.cfg.Points = kept
 
 	w.vms[0].Paused = true
 	if pause, err := f.life.Save(t.Context(), testRun, work); pause != (Pause{1, 3}) || err != nil {
@@ -146,7 +146,7 @@ func TestAHeldSessionStandsStillUntilItIsLetGo(t *testing.T) {
 		told = append(told, p)
 		return nil
 	}
-	copyAll := func(context.Context, artifact.Capture) error {
+	copyAll := func(context.Context, artifact.Capture, artifact.Digest) error {
 		if !w.vms[0].GetPaused() {
 			t.Error("the checkout was copied while the session ran")
 		}
@@ -180,7 +180,7 @@ func TestAHeldSessionStandsStillUntilItIsLetGo(t *testing.T) {
 	}
 	w.onCall, w.status = func(op string) { w.vms[0].Paused = op == "pause" }, hostcall.StatusDone
 	failed := errors.New("no copy")
-	if _, err = f.life.Hold(t.Context(), testRun, pausing, func(context.Context, artifact.Capture) error { return failed }); !errors.Is(err, failed) || w.vms[0].GetPaused() || f.life.Busy(testRun) {
+	if _, err = f.life.Hold(t.Context(), testRun, pausing, func(context.Context, artifact.Capture, artifact.Digest) error { return failed }); !errors.Is(err, failed) || w.vms[0].GetPaused() || f.life.Busy(testRun) {
 		t.Fatalf("Hold with no copy = %v, paused %v, busy %v", err, w.vms[0].GetPaused(), f.life.Busy(testRun))
 	}
 }

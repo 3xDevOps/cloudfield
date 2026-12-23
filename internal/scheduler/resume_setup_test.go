@@ -137,6 +137,29 @@ func TestReleasedResumeStopsDuringSetup(t *testing.T) {
 	}
 }
 
+// The time a session's disks are on their way is not the build's, and what
+// was left of its time before is what is left after.
+func TestABuildsTimeStopsWhileDisksAreOnTheirWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancelCause(t.Context())
+		defer stop(nil)
+		b := &sandboxBuild{began: time.Now(), timer: time.AfterFunc(buildTimeout, func() { stop(context.DeadlineExceeded) })}
+		time.Sleep(time.Minute)
+		resume := runtime.Untimed(runtime.WithUntimed(ctx, b.pause))
+		time.Sleep(3 * buildTimeout)
+		resume()
+		time.Sleep(buildTimeout - 2*time.Minute)
+		if ctx.Err() != nil {
+			t.Fatal("the way of the disks used the build's time")
+		}
+		time.Sleep(90 * time.Second)
+		synctest.Wait()
+		if !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+			t.Fatal("the build's time did not go on")
+		}
+	})
+}
+
 func TestResumeSetupBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rt := &resumeSetupRuntime{sudoRuntime: &sudoRuntime{fakeRuntime: newFakeRuntime()}}

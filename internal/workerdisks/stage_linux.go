@@ -21,8 +21,11 @@ import (
 )
 
 // Image is one disk image as a controller sends it: its bytes, and the
-// length and SHA-256 they must have.
+// length and SHA-256 they must have. File is the file on this machine that
+// Data reads, where the caller has checked its bytes and gives it away: it
+// is moved and not read again.
 type Image struct {
+	File   string
 	Data   io.Reader
 	Size   int64
 	Digest [sha256.Size]byte
@@ -47,6 +50,10 @@ func (p *Provider) receive(dir string, b hostvm.Binding, image Image) (path stri
 			remove()
 		}
 	}()
+	if image.File != "" && os.Rename(image.File, tmp.Name()) == nil {
+		return tmp.Name(), remove, tmp.Close()
+	}
+	// Not on one filesystem.
 	sum := sha256.New()
 	// One byte more than the image has is read, so a longer one is seen.
 	n, copyErr := copySparse(tmp, sum, io.LimitReader(image.Data, image.Size+1))

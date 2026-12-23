@@ -32,12 +32,18 @@ const (
 // nowhere a create looks, and after the controller's line Commit one
 // more, when they are where a create of exactly the header's session,
 // generation and create finds them.
+//
+// Where the header's Blocks is artifact.BlockSize, the state and park images
+// come as SendBlocks writes them. Only a server sends so, to a machine
+// joined to it, and only that machine answers NoRoom, before the images' end
+// too: its disk has not the room for what they hold.
 const (
 	StageStream = `{"stage":1}`
 	HeaderMax   = 4096
 	Commit      = "commit"
 	Taken       = "ok"
 	Refused     = "refused"
+	NoRoom      = "no room"
 )
 
 // The steps a Header names.
@@ -79,6 +85,7 @@ type Header struct {
 	State      *Image   `json:"state,omitempty"`
 	Park       *Image   `json:"park,omitempty"`
 	Pack       *Image   `json:"pack,omitempty"`
+	Blocks     int64    `json:"blocks,omitempty"`
 }
 
 // Check is nil for a header whose step takes exactly the images it names:

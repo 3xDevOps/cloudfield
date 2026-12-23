@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -40,7 +41,7 @@ func supervisorCommand(nextFile, stateFile, reporter, notice string, argv []stri
 	if notice != "" {
 		script += "notice=" + shellquote.Quote(notice) + "\n"
 	}
-	return append([]string{"/bin/sh", "-c", script + supervisorScript, "aether-run-supervisor"}, argv...)
+	return append([]string{"/bin/sh", "-c", script + supervisorScript, coordtransport.SupervisorName}, argv...)
 }
 
 // supervisorScript contract: SIGUSR1 and SIGUSR2 end the container with 0
@@ -142,6 +143,11 @@ fi
 run_child() {
 	child_signal=$1
 	shift
+	if [ "$child_signal" = TERM ]; then
+		export ` + agentChildEnv + `=1
+	else
+		unset ` + agentChildEnv + `
+	fi
 	child_signaled=
 	if [ -n "$pending_signal" ]; then
 		exit "$pending_status"
@@ -250,6 +256,10 @@ done`
 // typed for the agent. A staged binary without it just runs the command.
 const discardInputEnv = "CLOUDFIELD_TERMINAL_DISCARD_INPUT"
 
+// agentChildEnv, set for the agent and not for a login shell, has
+// TerminalChild enter the agent's cgroup.
+const agentChildEnv = "CLOUDFIELD_TERMINAL_AGENT"
+
 // endingEnv names the file where the supervisor writes the process id of a
 // child it is about to signal. A signal that reaches the child between its
 // fork and its exec meets the supervisor's own trap and is lost, so
@@ -290,6 +300,11 @@ func TerminalChild(argv []string) error {
 		if pid, err := os.ReadFile(ending); err == nil && strings.TrimSpace(string(pid)) == strconv.Itoa(os.Getpid()) {
 			os.Exit(1)
 		}
+	}
+	if os.Getenv(agentChildEnv) != "" {
+		_ = os.Unsetenv(agentChildEnv)
+		// A container has no such cgroup.
+		_ = acpkeeper.EnterAgentCgroup(os.Getpid())
 	}
 	file, err := exec.LookPath(argv[0])
 	if err != nil {
@@ -349,7 +364,7 @@ supervises() {
 	}
 	printf '%s\n' "$args" | {
 		IFS= read -r _ && IFS= read -r c && IFS= read -r script && IFS= read -r name || exit 1
-		[ "$c" = -c ] && [ "$name" = aether-run-supervisor ] || exit 1
+		[ "$c" = -c ] && [ "$name" = ` + coordtransport.SupervisorName + ` ] || exit 1
 		case $soh$script$soh in
 		*"$soh$want$soh"*) exit 0 ;;
 		esac

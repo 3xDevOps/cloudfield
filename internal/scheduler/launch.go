@@ -645,6 +645,8 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		cancel()
 		if getErr == nil && r.Status == domain.RunQueued {
 			s.failProvisioning(run, actor.ID, err)
+		} else {
+			s.unpick(run)
 		}
 		return err
 	}
@@ -1523,6 +1525,7 @@ func (s *Scheduler) lockRunCaches(ctx context.Context, home, account domain.Memb
 // a consistent state.
 func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cause error) {
 	slog.Error("scheduler: provisioning failed", "run", run.ID, "error", cause)
+	s.unpick(run)
 	s.mu.Lock()
 	entry := s.runs[run.ID]
 	s.dropHeldPlaceLocked(entry)

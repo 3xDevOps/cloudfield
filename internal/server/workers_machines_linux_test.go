@@ -32,7 +32,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
@@ -142,7 +141,9 @@ func newRemoving(t *testing.T) *removing {
 			return fmt.Sprintf("conversation %d", exports)
 		})
 	})
-	r.s.saveFiles = func(context.Context, *domain.Run, artifact.Capture) ([]string, error) { return r.files() }
+	r.s.saveFiles = func(context.Context, *domain.Run, artifact.Capture, artifact.Digest) ([]string, error) {
+		return r.files()
+	}
 	return r
 }
 
@@ -261,6 +262,38 @@ func TestARemovalReadsItsSubjectsAgainBeforeItWithdraws(t *testing.T) {
 		t.Fatalf("with a session that came meanwhile: %v; want it named", err)
 	}
 	r.asItWas("a session that came meanwhile")
+}
+
+// A session whose resume never reached its machine is resumed when it is
+// asked again, and a machine that was never turned on is still that after a
+// removal that was refused.
+func TestARefusedRemovalPutsBackWhatItFound(t *testing.T) {
+	r := newRemoving(t)
+	r.files = func() ([]string, error) { return nil, errors.New("no copy") }
+	r.lost.set(func(l *linkEnd) { l.loseAnswer = "resume" })
+	if err := r.s.machineGone(r.ctx, "w0", "", false); !unsavedNames(err, r.id) {
+		t.Fatalf("the removal answered %v; want the session named as unsaved", err)
+	}
+	r.asItWas("a resume that did not arrive")
+
+	raw, err := sql.Open("sqlite", StorePath(r.e.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err = raw.Exec(`UPDATE hosts SET mode = 'joined' WHERE id = 'w0'`); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.s.machineGone(r.ctx, "w0", "", false); !unsavedNames(err, r.id) {
+		t.Fatalf("the removal answered %v; want the session named as unsaved", err)
+	}
+	h, err := r.s.db.GetHost(r.ctx, "w0")
+	if err != nil || h.Mode != domain.HostJoined || h.EnabledAt != nil || r.paused() {
+		t.Fatalf("the machine is %+v, %v, its session paused %v; want it never turned on", h, err, r.paused())
+	}
+	if _, err = os.Stat(r.s.removalPath("w0")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the note of the removal: %v; want none", err)
+	}
 }
 
 func (r *removing) workspace() domain.WorkspaceID {
@@ -406,7 +439,7 @@ func TestSessionsAreSavedAsTheirMachineShowsThem(t *testing.T) {
 		t.Fatalf("awake again: %v, %d to save; want the session", err, due())
 	}
 	r.files = func() ([]string, error) { return []string{"changes in a submodule"}, nil }
-	if err = r.s.save(r.ctx, r.run); err != nil && !errors.Is(err, workerrecovery.ErrTooSoon) {
+	if err = errors.Join(r.call("pause", 1, nil), r.s.save(r.ctx, r.run)); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.s.saved.of(r.run); !strings.Contains(got, "of a kind a save cannot hold") {
