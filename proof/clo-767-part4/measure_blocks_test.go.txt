@@ -1,0 +1,31 @@
+package linkwire
+
+import (
+	"crypto/sha256"
+	"io"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestZZMeasure(t *testing.T) {
+	f, err := os.Open(os.Getenv("MEASURE_IMAGE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _ := f.Stat()
+	for name, disk := range map[string]io.Reader{"holes passed over": io.NewSectionReader(f, 0, info.Size()), "all read": struct{ io.Reader }{io.NewSectionReader(f, 0, info.Size())}} {
+		begun := time.Now()
+		n := 0
+		err := SendBlocks(writerFunc(func(p []byte) (int, error) { n += len(p); return len(p), nil }), disk, info.Size(), nil)
+		t.Logf("send, %s: %d of %d bytes in %s, %v", name, n, info.Size(), time.Since(begun), err)
+	}
+	begun := time.Now()
+	h := sha256.New()
+	_, err = io.Copy(h, io.NewSectionReader(f, 0, info.Size()))
+	t.Logf("digest of the whole image: %s, %v", time.Since(begun), err)
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (w writerFunc) Write(p []byte) (int, error) { return w(p) }

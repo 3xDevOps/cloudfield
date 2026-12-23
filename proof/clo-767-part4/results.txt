@@ -1,0 +1,60 @@
+# Sending a 128 GiB checkout image with an 8 MB repository
+    zz2_test.go:21: send, holes passed over: 3758052 of 137438953472 bytes in 470.785748ms, <nil>
+    zz2_test.go:21: send, all read: 3758052 of 137438953472 bytes in 40.038673604s, <nil>
+    zz2_test.go:26: digest of the whole image: 1m48.124395633s, <nil>
+
+# Each fix taken out: the test that then fails
+== r4-mut1.log
+--- FAIL: TestARefusedRemovalPutsBackWhatItFound (4.35s)
+    workers_machines_linux_test.go:277: a resume that did not arrive: paused true, busy false, being removed false
+== r4-mut3.log
+--- FAIL: TestOnlyAWholeSaveReplacesTheLastWholeOne (2.91s)
+    worker_recovery_linux_test.go:638: with nothing whole: last saved 2023-11-14 22:13:21 +0000 UTC, <nil>; want that of save 0
+== r4-mut4.log
+--- FAIL: TestAPointThatIsKeptOutlivesLaterOnes (3.48s)
+    state_points_linux_test.go:154: the points are [{Capture:{Run:run-1wseajkbz0 Generation:0 Wake:0 At:1970-01-01 00:00:04 +0000 UTC Live:false Clean:false} Manifest:[114 12 54 56 96 255 139 207 249 119 81 16 124 76 6 1
+== r4-mut4b.log
+--- FAIL: TestASavedCheckoutGoesWithItsOwnStateDisk (1.58s)
+    controller_linux_test.go:333: restored "newer", <nil>; want its own
+== r4-mut8.log
+--- FAIL: TestARefusedRemovalPutsBackWhatItFound (7.64s)
+    workers_machines_linux_test.go:292: the machine is &{ID:w0 Name:big-1 PublicKey:k0 Mode:off SessionCap:0 JoinedAt:1970-01-01 00:00:00.000000001 +0000 UTC JoinedAddr: EnabledBy: EnabledAt:2026-12-23 12:51:09.207189324
+== f7-mut1.log
+--- FAIL: TestASessionOfARemovedMachineStartsHereByItsCall (10.65s)
+    workers_start_elsewhere_linux_test.go:86: the start was answered <nil>; want "is on the main server already"
+== f7-mut10.log
+--- FAIL: TestASessionGoesOnFromOneCheckoutAndItsOwnStateDisk (6.37s)
+    machine_loss_linux_test.go:306: it takes up "conversation-b", <nil>; want the conversation on its disk
+== f7-mut15.log
+--- FAIL: TestASessionsMachineIsReachedOnTheLinkItsSessionsUse (0.00s)
+    run_machine_test.go:28: with its sessions' link open false it reads as &{ID:host-a Name:big-1 State:connected Since:2026-12-23 13:22:12.074672917 +0000 UTC m=+0.049499317 SavedAt:<nil> SaveError:}; want unreachable
+== f7-mut2.log
+--- FAIL: TestAHeldSessionStandsStillUntilItIsLetGo (0.00s)
+    save_linux_test.go:185: Hold with no copy = no copy, paused false, busy false; want it still held
+== f7-mut2b.log
+--- FAIL: TestASessionThatMayRunOnARemovedMachineWaits (5.61s)
+    workers_machine_gone_linux_test.go:109: right after the removal: <nil>; want a time to wait for
+== f7-mut3.log
+FAIL	github.com/3xDevOps/cloudfield/internal/scheduler [build failed]
+== f7-mut5.log
+FAIL	github.com/3xDevOps/cloudfield/internal/server [build failed]
+== f7-mut6.log
+--- FAIL: TestTheLastSaveIsPublishedWithItsOwnGitWork (5.20s)
+    --- FAIL: TestTheLastSaveIsPublishedWithItsOwnGitWork/branch_moved_false (2.60s)
+        worker_recovery_linux_test.go:729: the next checkout gets abababababababababababababababababababababababababababababababab, gitengine: verify the carry abababababababababababababababababababababababababababababab
+== f7-mut7.log
+--- FAIL: TestASessionLeavesARemovedMachineWhole (1.10s)
+    run_transfers_linux_test.go:61: the parked checkouts to restore are map[], store: parked checkout does not match selection; want none
+== f7-mut7b.log
+--- FAIL: TestASessionGoesOnFromOneCheckoutAndItsOwnStateDisk (1.10s)
+    machine_loss_linux_test.go:286: with a checkout parked at generation 1 it goes on from {Machine:big-1 Save: Park:true At:0001-01-01 00:00:00 +0000 UTC LeftOut:[] Database:true State:[3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+== f7-mut8.log
+--- FAIL: TestTheLastSaveIsPublishedWithItsOwnGitWork (3.42s)
+    --- FAIL: TestTheLastSaveIsPublishedWithItsOwnGitWork/branch_moved_false (1.62s)
+        worker_recovery_linux_test.go:713: gitengine: publish the last save of session run1: gitengine: session metadata not found: open /tmp/TestTheLastSaveIsPublishedWithItsOwnGitWorkbranch_moved_false3332289456/001/ch
+== f7-mut9.log
+--- FAIL: TestALostStateDiskIsToldFromOneThatFailsForNow (1.35s)
+    machine_loss_linux_test.go:422: a read that was stopped = false, <nil>, with [[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]] kept; want its error
+== cmp-mine.log
+    full_disk_test.go:958: day 1: 259755343872 free bytes, 75 launches of which 0 refused for disk, 0 ladder passes and 0 more asked of a spent one, 0 guard holds, 0 writes below the reserve to 0 free bytes
+    full_disk_test.go:958: day 2: 52791607296 free bytes, 150 launches of which 0 refused for disk, 16 ladder passes and 0 more asked of a spent one, 0 guard holds, 0 writes below the reserve to 0 free bytes
