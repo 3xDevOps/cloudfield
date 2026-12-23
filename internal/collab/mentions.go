@@ -54,6 +54,10 @@ func (s *Service) checkMentions(ctx context.Context, in *MessageInput, run *doma
 		if err != nil || !CanOpen(member, run) {
 			return fmt.Errorf("%w: one of the people mentioned can no longer open this session", ErrInvalidMention)
 		}
+		// The dashboard draws the range as the member's name.
+		if !slices.Equal(units[m.Start:end], utf16.Encode([]rune(member.DisplayName))) {
+			return fmt.Errorf("%w: one of the people mentioned was renamed; pick them again", ErrInvalidMention)
+		}
 	}
 	return nil
 }

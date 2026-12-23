@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -164,6 +165,59 @@ func TestAPersonIsShownTheirMentionsUntilTheySeeThem(t *testing.T) {
 		if told != want.events {
 			t.Errorf("%s is streamed %d room.mention events, want %d", who, told, want.events)
 		}
+	}
+}
+
+// Each mention carries its message's whole text, so one read holds the
+// newest alone, counted among the sessions the member can open.
+func TestAttentionHoldsTheNewestMentions(t *testing.T) {
+	t.Parallel()
+	w, _ := mentionWorld(t)
+	forA := protocol.RoomMention{MemberID: w.a.ID, Length: 1}
+	grant := func() {
+		t.Helper()
+		if err := w.e.db.GrantWorkspace(t.Context(), w.wsB.ID, w.a.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant()
+	first := w.mention(t, "S", w.runUA, protocol.RoomMessageComment, "A: first", forA)
+	var newer []string
+	for i := range protocol.AttentionMaxMentions {
+		newer = append(newer, w.mention(t, "S", w.runA, protocol.RoomMessageComment, fmt.Sprintf("A: %d", i), forA).ID)
+	}
+	expect := func(when string, want ...string) {
+		t.Helper()
+		var ids []string
+		for _, m := range w.mentioned(t, "A", protocol.AttentionListParams{}) {
+			ids = append(ids, m.MessageID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("%s A is shown %d mentions %v, want %d %v", when, len(ids), ids, len(want), want)
+		}
+	}
+	expect("with every session open,", newer...)
+	if err := w.e.db.RevokeWorkspaceGrant(t.Context(), w.wsB.ID, w.a.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	expect("without the session that holds the newer ones,", first.ID)
+	grant()
+	if err := w.call(t, "A", protocol.MethodRunRoomMentionSeen, protocol.RunRoomMentionSeenParams{MessageIDs: newer[:1]}, nil); err != nil {
+		t.Fatal(err)
+	}
+	expect("once one is seen,", append([]string{first.ID}, newer[1:]...)...)
+}
+
+// A session does not exist for a member who misses one of its repositories:
+// they post no note there, and the answer names nobody who can open it.
+func TestPostingNeedsEveryRepositoryOfTheSession(t *testing.T) {
+	t.Parallel()
+	w, _ := mentionWorld(t)
+	for _, mentions := range [][]protocol.RoomMention{nil, {{MemberID: w.e.member.ID, Length: 1}}, {{MemberID: w.a.ID, Length: 1}}} {
+		post := func(workspace, run string) protocol.RunRoomPostParams {
+			return protocol.RunRoomPostParams{WorkspaceID: workspace, RunID: run, Kind: protocol.RoomMessageComment, Body: "A, look", Mentions: mentions, IdempotencyKey: "k"}
+		}
+		w.sameAsMissing(t, "U", protocol.MethodRunRoomPost, post(string(w.runA.WorkspaceID), string(w.runA.ID)), post(noWorkspace, noRun))
 	}
 }
 

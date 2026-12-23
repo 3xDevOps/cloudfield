@@ -105,10 +105,16 @@ describe('sentMessage and draftOf', () => {
     ['mentions side by side', '[Sam][Sam] [Sam]'],
     ['emoji around and in names', '😀 [Sam 😀] 👩‍💻 [Zoë]😁'],
     ['hyphens and apostrophes', "for [Jean-Luc O'Brien]'s review"],
+    ['odd spaces within a name', '[Zoë\u00a0 Ång]'],
   ])('comes back as it was written, trimmed: %s', (_, text) => {
     const { body, mentions } = draft(text)
     const { body: trimmed, mentions: moved } = draft(text.trim())
     expect(draftOf(sentMessage(body, mentions))).toEqual({ body: trimmed, mentions: moved })
+  })
+
+  it('sends a name whole that ends in a space, at the end of the text too', () => {
+    const { body, mentions } = draft('ask [Bob ] ', 'b1')
+    expect(sentMessage(body, mentions)).toEqual({ body: 'ask Bob ', mentions: [{ member_id: 'b1', start: 4, length: 4 }] })
   })
 
   it('reads a message from a server that sends no mentions', () => {

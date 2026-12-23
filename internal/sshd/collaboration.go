@@ -360,7 +360,7 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	}
 	role, reached := actor.RoleIn(target.Workspace)
 	switch {
-	case !reached:
+	case !reached || permissions.Check(permissions.View, actor, target) != nil:
 		return nil, rpcError(permissions.ErrNoAccess)
 	case p.Kind == protocol.RoomMessageSteerRequest:
 		if checkErr := permissions.Check(permissions.Steer, actor, target); checkErr != nil {

@@ -143,6 +143,15 @@ describe('mentions', () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
   })
 
+  it('leaves an ordinary desktop window when the viewer loses access to its session', async () => {
+    const { unmount } = renderHook(() => useQuestionRefresh())
+    onTestFinished(unmount)
+    list.mockClear().mockResolvedValue({ items: [], mentions: [second] })
+    await act(async () => useStore.getState().noteAccessChange())
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(shown()).toEqual(['m2'])
+  })
+
   it('opens a note in the view the session has, and a chat message in Chat clear of the panels', () => {
     openMention({ run_id: 'run_1', message_id: 'm1', kind: 'comment' })
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1', message: 'm1', kind: 'comment' } })

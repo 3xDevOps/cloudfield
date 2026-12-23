@@ -492,7 +492,7 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	if got, gerr := db.GetWatch(ctx, watchB.ID); gerr != nil || got.MemberID != a.ID || got.Version == watchB.Version {
 		t.Fatalf("absorbed member's watch = %+v, %v; want it moved with a new version", got, gerr)
 	}
-	if m, gerr := db.ListUnseenMentions(ctx, a.ID); gerr != nil || len(m) != 1 || m[0].ID != "rm-c" ||
+	if m, gerr := db.ListUnseenMentions(ctx, a.ID, []domain.RunID{runC.ID}, 10); gerr != nil || len(m) != 1 || m[0].ID != "rm-c" ||
 		!slices.Equal(m[0].Mentions, []RoomMention{{MemberID: a.ID, Length: 3}, {MemberID: a.ID, Start: 8, Length: 2}}) {
 		t.Fatalf("survivor's unseen mentions = %+v, %v; want Cy's message, naming them for the absorbed member too", m, gerr)
 	}

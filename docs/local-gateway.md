@@ -1856,12 +1856,15 @@ A new message is refused with `-32602`, and not stored, when it has more than
 20 mentions, or when one of them is empty, lies outside `body`, overlaps
 another, splits a character, or names the sender or a member who cannot open
 the session (`invalid mentions: one of the people mentioned can no longer open
-this session`). Repeating a stored post under its `idempotency_key` returns the
+this session`). The text a mention covers must be the member's `display_name`
+as it is now, else `invalid mentions: one of the people mentioned was renamed;
+pick them again`. Repeating a stored post under its `idempotency_key` returns the
 stored message without these checks. Only a person's own client may mention:
 `mentions` from the Assistant or a connector is `-32001`.
 
 `attention.list` returns the caller's unseen mentions in `mentions`, oldest
-first and apart from `items`: `{message_id, kind, run_id, workspace_id, title,
+first and apart from `items`. It holds the newest 100, and older ones as those
+are seen. Each is `{message_id, kind, run_id, workspace_id, title,
 harness, from, body, mentions, since, ended}`. `title` and `harness` are the
 session's, `from` is the author's member id, and `ended` says that the session
 has ended. The Assistant and connectors get no `mentions`. A mention is listed

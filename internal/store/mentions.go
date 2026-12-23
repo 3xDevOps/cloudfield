@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -21,26 +22,46 @@ type RoomMention struct {
 // RoomMentionStore keeps which members room messages mention, and which of
 // those mentions their member has seen.
 type RoomMentionStore interface {
-	// ListUnseenMentions returns the messages that mention member and that
-	// they have not seen, oldest first, without the notes since completed or
-	// deleted and the messages their author took back. It checks no access.
-	ListUnseenMentions(ctx context.Context, member domain.MemberID) ([]*RoomMessage, error)
+	// ListUnseenMentions returns the newest limit messages in runs that
+	// mention member and that they have not seen, oldest first, without the
+	// notes since completed or deleted and the messages their author took
+	// back. It checks no access.
+	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*RoomMessage, error)
+	// UnseenMentionRuns returns the runs that hold those messages.
+	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
 	// SeeMentions marks member's mentions in messages seen, and reports
 	// whether any was not.
 	SeeMentions(ctx context.Context, member domain.MemberID, messages []string, at time.Time) (bool, error)
 }
 
-// ListUnseenMentions tells a message its author took back from one another
-// cancellation ended by agent_delivery, which only TakeBackRoomMessage keeps.
-func (d *DB) ListUnseenMentions(ctx context.Context, member domain.MemberID) ([]*RoomMessage, error) {
+// unseenMention takes a member, RoomMessageCancelled and AgentQueued. It
+// tells a message its author took back from one another cancellation ended
+// by agent_delivery, which only TakeBackRoomMessage keeps.
+const unseenMention = `id IN (SELECT message_id FROM room_mentions WHERE member_id = ? AND seen_at IS NULL)
+	AND resolution = '' AND NOT (state = ? AND agent_delivery = ?)`
+
+func (d *DB) ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*RoomMessage, error) {
+	within, err := json.Marshal(runs)
+	if err != nil {
+		return nil, fmt.Errorf("store: list unseen mentions: %w", err)
+	}
 	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageSelect+` FROM room_messages
-		WHERE id IN (SELECT message_id FROM room_mentions WHERE member_id = ? AND seen_at IS NULL)
-		  AND resolution = '' AND NOT (state = ? AND agent_delivery = ?)
-		ORDER BY created_at, rowid`, member, RoomMessageCancelled, AgentQueued)
+		WHERE `+unseenMention+` AND run_id IN (SELECT value FROM json_each(?))
+		ORDER BY created_at DESC, rowid DESC LIMIT ?`, member, RoomMessageCancelled, AgentQueued, string(within), limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list unseen mentions of %s: %w", member, err)
 	}
-	return collect(rows, scanRoomMessage)
+	messages, err := collect(rows, scanRoomMessage)
+	slices.Reverse(messages)
+	return messages, err
+}
+
+func (d *DB) UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error) {
+	ids, err := d.runIDs(ctx, `SELECT DISTINCT run_id FROM room_messages WHERE `+unseenMention, member, RoomMessageCancelled, AgentQueued)
+	if err != nil {
+		return nil, fmt.Errorf("store: list sessions with unseen mentions of %s: %w", member, err)
+	}
+	return ids, nil
 }
 
 func (d *DB) SeeMentions(ctx context.Context, member domain.MemberID, messages []string, at time.Time) (bool, error) {

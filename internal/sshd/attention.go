@@ -210,9 +210,11 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
 	}
 	if person {
-		if result.Mentions, err = s.unseenMentions(ctx, actor, domain.WorkspaceID(p.WorkspaceID)); err != nil {
-			return nil, rpcError(err)
+		mentions, mentionErr := s.unseenMentions(ctx, actor, domain.WorkspaceID(p.WorkspaceID))
+		if mentionErr != nil {
+			return nil, rpcError(mentionErr)
 		}
+		result.Mentions = mentions
 	}
 	return result, nil
 }

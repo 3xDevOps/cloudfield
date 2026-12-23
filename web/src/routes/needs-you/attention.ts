@@ -322,7 +322,7 @@ export async function freshAttention(): Promise<boolean> {
 // the store does not hold changes only by its events, and a pull request changes an ended
 // session's words. A reconnect retries a failed read.
 const changeKey = (s: ReturnType<typeof useStore.getState>) => {
-  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}|${s.cardEvents}|${s.mentionEvents}`
+  let key = `${s.identityKey}|${s.connection}|${s.roomEvents}|${s.questionEvents}|${s.cardEvents}|${s.mentionEvents}|${s.accessChanges}`
   for (const item of useAttention.getState().items ?? []) key += `|${item.run_id}:${s.openedSeq[item.run_id]}:${s.prSeq[item.run_id]}`
   for (const run of Object.values(s.runs)) {
     const messages = s.roomMessages[run.id]
@@ -356,11 +356,12 @@ export function useAttentionSupported(): boolean {
 
 /**
  * Reads the list again on each `run.question`, `assistant.cards` and `room.mention` event, which move no session, so the
- * board and a session's header offer a new question's Answer and the Needs you count holds a raised card and a mention.
+ * board and a session's header offer a new question's Answer and the Needs you count holds a raised card and a mention;
+ * and when access changes, which takes the mentions in a session along.
  */
 export function useQuestionRefresh() {
   const supported = useAttentionSupported()
-  const events = useStore((s) => s.questionEvents + s.cardEvents + s.mentionEvents)
+  const events = useStore((s) => s.questionEvents + s.cardEvents + s.mentionEvents + s.accessChanges)
   useEffect(() => {
     if (supported && events > 0) void refreshAttention()
   }, [supported, events])

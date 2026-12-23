@@ -934,7 +934,7 @@ text with its chips from the stored ranges.
   `mentionEvents`, on which a phone's feed and an ordinary desktop window
   (`useQuestionRefresh`) both read the list again. A session deleted, archived
   or back from the archive takes its mentions along without that event, so
-  those bump it too.
+  those bump it too, and both read again when access changes.
 - **Seen.** Landing on the message and **Mark as read** mark it, and so does
   reading it where it is. `MessageText` (`src/components/mentions/message-text.tsx`)
   draws the text of a note, a question or a reply everywhere but in a list of
@@ -967,7 +967,8 @@ text with its chips from the stored ranges.
   the Memory page). The person's own wheel, touch, press or key gives a
   pending jump up. Once every page is read without it, or when it was deleted,
   **Notes** says "This note is no longer here." until **Dismiss** or the next
-  landing, and the mention is marked seen.
+  landing. That marks nothing seen: a link can name another session's message,
+  and the server lists no mention of a deleted one.
 
 ### Phone session
 
