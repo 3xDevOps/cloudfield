@@ -164,9 +164,10 @@ has, with a new conversation.
 
 ### After you restore the main server from a backup
 
-A backup does not hold the keys the main server uses for its machines, so each
-machine must join again. The sessions that were on them do not come back by
-themselves.
+`cfd-server backup` does not save the keys the main server uses for its
+machines. After you restore a backup, or a full copy of the data directory,
+remove each machine and join it again. The sessions that were on them do not
+come back by themselves.
 
 1. [Remove the machine](#remove-a-machine) on the restored server.
 2. On the machine, delete its old sessions, with any work that was not saved:
