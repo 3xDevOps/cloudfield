@@ -447,7 +447,7 @@ describe('Machines with hosts', () => {
     expect(gone.getByText('Needs update')).toBeDefined()
     expect(gone.getByRole('alert').textContent).toBe('host protocol 0 is below this server\'s minimum 1')
     const twin = within(screen.getByRole('region', { name: 'twin-box' }))
-    expect(twin.getByRole('alert').textContent).toMatch(/^Another machine connected with this host's key .*; this server closed it\.$/)
+    expect(twin.getByRole('alert').textContent).toMatch(/^Another machine connected with this machine's key .*; the main server closed it\.$/)
     expect(twin.getByText('open /dev/kvm: no such file or directory')).toBeDefined()
     expect(twin.getByText('Round trip 2.4 ms.')).toBeDefined()
     expect(twin.getByRole('meter', { name: 'Memory available on twin-box' }).getAttribute('aria-valuetext')).toBe('48.0\u00a0GiB free of 64.0\u00a0GiB; kept free 4.0\u00a0GiB')
@@ -479,7 +479,7 @@ describe('Machines with hosts', () => {
   test('says the hosts are as last read when the server is not connected', async () => {
     await showHosts(hostsClient([host({ mode: 'on' })]))
     await act(async () => useStore.setState({ connection: 'offline' }))
-    expect(screen.getByRole('status').textContent).toMatch(/^Not connected to the server, so the machines below are as read /)
+    expect(screen.getByRole('status').textContent).toMatch(/^Not connected to the main server, so the machines below are as read /)
     expect(screen.getByRole('region', { name: 'build-box' })).toBeDefined()
   })
 
@@ -523,7 +523,7 @@ describe('Machines with hosts', () => {
     cleanup()
     await showHosts(client, alice, methods)
     fireEvent.click(screen.getByRole('button', { name: 'Add machine…' }))
-    fireEvent.change(screen.getByLabelText('Address of this server'), { target: { value: 'server.example:2222' } })
+    fireEvent.change(screen.getByLabelText('Address of the main server'), { target: { value: 'server.example:2222' } })
     fireEvent.click(screen.getByRole('button', { name: 'Make a join code' }))
     await act(async () => {})
     expect(client.hostJoinCode).toHaveBeenCalledWith('server.example:2222')

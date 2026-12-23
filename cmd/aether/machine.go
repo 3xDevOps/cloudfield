@@ -23,7 +23,7 @@ import (
 func init() {
 	register(command{
 		name:  "machine",
-		short: "list the machines that run sessions for the server, or add, drain, resume, rename or remove one",
+		short: "list the machines that run sessions for the main server, or add, drain, resume, rename or remove one",
 		usage: "cloudfield machine list\n" +
 			"cloudfield machine add [--address <host:port>]\n" +
 			"cloudfield machine drain <machine>\n" +
@@ -62,7 +62,7 @@ func runMachine(args []string) error {
 		return withControl(func(c *protocol.Client) error { return machineList(c, os.Stdout) })
 	case "add":
 		fs := newFlagSet("machine add")
-		address := fs.String("address", "", "the server's SSH `host:port` as the new machine reaches it (default: the address this computer uses)")
+		address := fs.String("address", "", "the main server's SSH `host:port` as the new machine reaches it (default: the address this computer uses)")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -185,7 +185,7 @@ func machineList(c *protocol.Client, w io.Writer) error {
 	}
 	machines := list.Hosts
 	if len(machines) == 0 {
-		_, err = fmt.Fprintln(w, named("no other machine runs sessions for this server; add one with: cloudfield machine add"))
+		_, err = fmt.Fprintln(w, named("only the main server runs sessions; add a machine with: cloudfield machine add"))
 		return err
 	}
 	const gib = 1 << 30
@@ -211,7 +211,7 @@ func machineList(c *protocol.Client, w io.Writer) error {
 			_, _ = fmt.Fprintf(w, "%s: %s\n", printable(h.Name), printable(h.TakesNone))
 		}
 		if h.Refusal != "" {
-			_, _ = fmt.Fprintf(w, "%s: the server refused its last connection: %s\n", printable(h.Name), printable(h.Refusal))
+			_, _ = fmt.Fprintf(w, "%s: the main server refused its last connection: %s\n", printable(h.Name), printable(h.Refusal))
 		}
 		if h.Report != nil && h.Report.VMHostError != "" {
 			_, _ = fmt.Fprintf(w, "%s cannot run sessions: %s\n", printable(h.Name), printable(h.Report.VMHostError))
@@ -328,14 +328,14 @@ func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, y
 		what := "No session is on it."
 		switch {
 		case h.Sessions > 0 && h.Link == protocol.HostLinkConnected:
-			what = fmt.Sprintf(named("The %s on it stop. The server saves each one first, and running processes are lost.\nTo lose nothing: cloudfield machine drain %s, then remove it once they have ended."), sessionCount(h.Sessions), h.ID)
+			what = fmt.Sprintf(named("The %s on it stop. The main server saves each one first, and running processes are lost.\nTo lose nothing: cloudfield machine drain %s, then remove it once they have ended."), sessionCount(h.Sessions), h.ID)
 		case h.Sessions > 0:
 			what = fmt.Sprintf("It is not connected, so the %s on it cannot be saved now. Work after each one's last save is lost.", sessionCount(h.Sessions))
 		}
 		if !interactive {
 			return fmt.Errorf(named("--yes is required to remove %s. %s\nThen: cloudfield machine remove %s --yes"), h.Name, what, h.ID)
 		}
-		_, _ = fmt.Fprintf(w, "%s\nThe server refuses %s from now on; to use it again, join it with a new code.\nRemove %s? [y/N]: ", what, printable(h.Name), printable(h.Name))
+		_, _ = fmt.Fprintf(w, "%s\nThe main server refuses %s from now on; to use it again, join it with a new code.\nRemove %s? [y/N]: ", what, printable(h.Name), printable(h.Name))
 		if !yesAnswer(answers) {
 			return fmt.Errorf("%s was not removed", h.Name)
 		}

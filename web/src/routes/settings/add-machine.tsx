@@ -62,7 +62,7 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
     <SettingsSection id="add-machine" title="More machines" scope="Super admins only">
       <SettingRow
         label="Add a machine"
-        help="Runs sessions on another Linux machine with KVM. It connects to this server, so it needs no open port."
+        help="Runs sessions on another Linux machine with KVM. It connects to the main server, so it needs no open port."
         control={<Button size="sm" variant="secondary" onClick={() => change(true)}><Plus />Add machine…</Button>}
       />
       <Dialog open={open} onOpenChange={change}>
@@ -82,7 +82,7 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
             </ol>
           ) : (
             <form id="join-code" className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void make() }}>
-              <FormField label="Address of this server" optional help="The SSH address and port the new machine can reach. Empty uses this server's own name.">
+              <FormField label="Address of the main server" optional help="The SSH address and port the new machine can reach. Empty uses the main server's own name.">
                 <Input className="font-code" placeholder="server.example:2222" autoComplete="off" autoCapitalize="off" spellCheck={false} value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
               </FormField>
             </form>

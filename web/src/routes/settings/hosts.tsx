@@ -80,14 +80,14 @@ export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
   return (
     <>
       <p className="text-ui-sm text-muted">
-        The machines below run sessions for this server too. Each new session goes to the one with the most room, this server included.
+        The machines below run sessions for the main server. Each new session goes to the machine with the most room, the main server included.
       </p>
       {error && (
         <Callout tone="failed" role="alert" title={hosts ? 'Could not read the machines; what is below is from the last good read' : 'Could not read the machines'} actions={<TryAgain onClick={refresh} />}>
           <p className="font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{error}</p>
         </Callout>
       )}
-      {!live && readAt && <p role="status" className="text-ui-sm text-muted">Not connected to the server, so the machines below are as read <RelativeTime at={readAt} />.</p>}
+      {!live && readAt && <p role="status" className="text-ui-sm text-muted">Not connected to the main server, so the machines below are as read <RelativeTime at={readAt} />.</p>}
       {off && <Callout tone="warning" title="No session runs on these machines yet"><p className="[overflow-wrap:anywhere]">{off}</p></Callout>}
       {hosts?.map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
     </>
@@ -135,18 +135,18 @@ function LinkRow({ host: h }: { host: Host }) {
     ? <>Round trip {h.round_trip_ms === undefined ? 'not measured yet' : `${h.round_trip_ms < 10 ? h.round_trip_ms.toFixed(1) : Math.round(h.round_trip_ms)} ms`}.</>
     : h.link === 'unreachable'
       ? (h.link_since ? <>Unreachable since <When at={h.link_since} />.</> : 'Unreachable.')
-      : 'Has not connected since this server started.'
+      : 'Has not connected since the main server started.'
   return (
     <SettingRow label="Connection" help={help} control={badge}>
       {h.refusal && (
         <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-ui-sm text-muted">This server refused its last connection{h.refusal_at && <>, <RelativeTime at={h.refusal_at} /></>}:</p>
+          <p className="text-ui-sm text-muted">The main server refused its last connection{h.refusal_at && <>, <RelativeTime at={h.refusal_at} /></>}:</p>
           <p role="alert" className={failure}>{h.refusal}</p>
         </div>
       )}
       {h.second_connection_at && (
         <p role="alert" className="text-ui-sm text-state-failed">
-          Another machine connected with this host&apos;s key <RelativeTime at={h.second_connection_at} />, while this one was connected; this server closed it.
+          Another machine connected with this machine&apos;s key <RelativeTime at={h.second_connection_at} />, while this one was connected; the main server closed it.
         </p>
       )}
     </SettingRow>
@@ -307,7 +307,7 @@ function WorkspacesRow({ host: h, client, saved }: { host: Host; client: HostsCl
         : `Untick a workspace to keep its new sessions off this machine. ${allowed.length} of ${rows.length} ticked.`}
     >
       {rows.length === 0
-        ? <p className="text-ui-sm text-muted">This server has no workspace yet.</p>
+        ? <p className="text-ui-sm text-muted">The main server has no workspace yet.</p>
         : (
             <ul className="flex max-h-60 flex-col gap-2 overflow-y-auto">
               {rows.map((w) => (
@@ -331,7 +331,7 @@ function ReportRows({ host: h }: { host: Host }) {
     return (
       <SettingRow
         label="Memory and disk"
-        help={h.report_at ? <>Not current: the last report arrived <When at={h.report_at} />.</> : 'This machine has not reported since this server started.'}
+        help={h.report_at ? <>Not current: the last report arrived <When at={h.report_at} />.</> : 'This machine has not reported since the main server started.'}
         control={<Badge>No report</Badge>}
       />
     )
@@ -364,7 +364,7 @@ function ReleaseRow({ host: h }: { host: Host }) {
   return (
     <SettingRow
       label="Release"
-      help={h.needs_update ? "Older than this server's release." : undefined}
+      help={h.needs_update ? "Older than the main server's release." : undefined}
       control={h.needs_update ? <Badge tone="warning">Needs update</Badge> : null}
     >
       <Code className="self-start">{h.release}</Code>
@@ -444,9 +444,9 @@ function RemoveRow({ host: h, client, saved, joined }: { host: Host; client: Hos
             <DialogTitle>Remove {h.name}?</DialogTitle>
             <DialogDescription>
               {sessions === 0
-                ? 'No session is on it. This server refuses its key from now on.'
+                ? 'No session is on it. The main server refuses its key from now on.'
                 : h.link === 'connected'
-                  ? `The ${sessionCount(sessions)} on it stop. This server saves each one first, and its running processes are lost.`
+                  ? `The ${sessionCount(sessions)} on it stop. The main server saves each one first, and its running processes are lost.`
                   : `It is not connected, so the ${sessionCount(sessions)} on it cannot be saved now. Work after each one's last save is lost.`}
             </DialogDescription>
           </DialogHeader>

@@ -36,7 +36,7 @@ The new machine needs:
 The join checks KVM and the disk before it uses the code, and prints the
 commands that fix either. You also need the super admin role in Cloudfield.
 The new machine must reach the main server's SSH port, 2222 unless you set `addr`.
-Over a tailnet it must be a [tagged node](networking.md#hosts-on-a-tailnet).
+Over a tailnet it must be a [tagged node](networking.md#joined-machines-on-a-tailnet).
 
 ## Add a machine
 
@@ -202,4 +202,4 @@ for one is refused with the reason:
 - a session with no CPU or memory limit;
 - a subsession that runs beside its parent.
 
-[Security](security.md#hosts) lists what a joined machine can and cannot do.
+[Security](security.md#joined-machines) lists what a joined machine can and cannot do.

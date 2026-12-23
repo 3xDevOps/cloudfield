@@ -45,7 +45,7 @@ describe('MachineCallout', () => {
     joined()
     render(<MachineCallout run={on({ state: 'unreachable', since: '2026-11-11T09:00:00Z', save_error: 'the disk is full' })} />)
     expect(screen.getByText(/big-1 is unreachable since/)).toBeDefined()
-    expect(screen.getByText('Not saved to this server yet.')).toBeDefined()
+    expect(screen.getByText('Not saved to the main server yet.')).toBeDefined()
     expect(screen.getByText('the disk is full')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Start again on the main server' })).toBeNull()
   })

@@ -32,7 +32,7 @@ journal (`journalctl -u aether-host`):
 | --- | --- |
 | `this machine is not a host of this server` | The key is not a host's, or a super admin removed the host. Run `host join` with a new code: it asks the server, forgets the old join and makes a new key. If the machine still holds sessions, it says to run `sudo cfd-server host discard-sessions` first, which deletes them. |
 | `another machine is connected with this host's key` | A second machine holds a copy of this key and is connected. The primary records when. |
-| `a host on a tailnet must be a tagged node` | The connection came over a tailnet from a node without a tag ([networking.md](../docs/networking.md#hosts-on-a-tailnet)). |
+| `a host on a tailnet must be a tagged node` | The connection came over a tailnet from a node without a tag ([networking.md](../docs/networking.md#joined-machines-on-a-tailnet)). |
 | `this machine speaks host protocol ... update it` | The primary needs a newer host protocol: update this machine's binary. |
 | `the machine at ... is not the Cloudfield server the join code named` | The primary's SSH host key changed, or the address now reaches another machine. |
 
@@ -477,4 +477,4 @@ ends it`.
   good. A host removed while connected is disconnected within a few
   seconds.
 
-[security.md](../docs/security.md#hosts) lists what a joined host can and cannot do.
+[security.md](../docs/security.md#joined-machines) lists what a joined host can and cannot do.

@@ -37,7 +37,7 @@ export function MachineCallout({ run, opensUp = false }: { run: RunRecord; opens
         actions={null}
       >
         <p>This session is paused on {placement.name} and goes on when the machine is back. A message sent now waits.</p>
-        <p className="mt-1 text-muted">{saved ? <>Last saved to this server at {at(saved)}.</> : 'Not saved to this server yet.'}</p>
+        <p className="mt-1 text-muted">{saved ? <>Last saved to the main server at {at(saved)}.</> : 'Not saved to the main server yet.'}</p>
         {run.machine?.save_error && <p className="mt-1 font-code break-words">{run.machine.save_error}</p>}
       </CalloutRow>
     )
@@ -76,7 +76,7 @@ export function MachineCallout({ run, opensUp = false }: { run: RunRecord; opens
           <p className="mt-1">Lost: later file changes, files Git ignores such as .env and node_modules, installed packages, /tmp and running processes.</p>
         </>
       ) : (
-        <p>Nothing was saved from {placement.name}. The session starts again from the last commit this server has{run.last_commit && <> (<span className="font-code">{run.last_commit.slice(0, 9)}</span>)</>}, with a new conversation.</p>
+        <p>Nothing was saved from {placement.name}. The session starts again from the last commit the main server has{run.last_commit && <> (<span className="font-code">{run.last_commit.slice(0, 9)}</span>)</>}, with a new conversation.</p>
       )}
       {run.machine?.save_error && <p className="mt-1 font-code break-words">{run.machine.save_error}</p>}
       {!maySteer && <p className="mt-1 text-muted">A member who may steer the session can start it again.</p>}
