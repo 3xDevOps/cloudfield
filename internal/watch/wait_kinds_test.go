@@ -563,6 +563,8 @@ func TestARetriedReportAsksGitHubNothingItJustRead(t *testing.T) {
 			if _, err := h.report(owner, "same", until...); err != nil {
 				t.Fatal(err)
 			}
+			// The background's own first read may still be on its way.
+			h.settle()
 			// Past the reuse of a read, a failed one still waits for its
 			// own retry, which a report does not put off.
 			if refuse != nil {
