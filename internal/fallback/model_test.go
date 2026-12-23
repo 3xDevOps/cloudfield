@@ -360,6 +360,53 @@ func TestClaudeSharedSubscriptionBeforeSharedConsole(t *testing.T) {
 	}
 }
 
+func TestClaudePerUseAfterCreditsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		general, opus float64
+		refused       bool
+		work          bool
+		want          string
+		settled       float64
+	}{
+		{"model limit", 10, 100, true, false, "Lena/console", 100},
+		{"general limit", 100, 10, true, false, "Lena/console", 100},
+		{"credits still available", 10, 100, false, false, "Lena/default", OnCredits},
+		{"held subscription with room", 10, 100, true, true, "Lena/work", 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			added := []string{"Lena/console"}
+			if tc.work {
+				added = append(added, "Lena/work")
+			}
+			w := newLoginWorld(t, added...)
+			first := w.logins["Lena/default"]
+			t.Cleanup(func() { ForgetRunOuts(first.Member, "claude") })
+			w.spendCredits(t, "Lena/default")
+			if tc.refused {
+				NoteRunOut(first, "claude", time.Now())
+			}
+			usage := figures{"Lena/default": {"": tc.general, "Opus": tc.opus}}
+			if tc.work {
+				NoteModelRunOut(w.logins["Lena/work"], "opus", nil, time.Now())
+				usage["Lena/work"] = map[string]float64{"": 35, "Opus": 20}
+			}
+			got, refusal := w.launch(t, modelLaunch{
+				model: "opus", usage: usage, perUse: []string{"Lena/console"},
+				policy: domain.AccountFallback{Order: []domain.MemberID{first.Member}},
+				settled: func(measured Measured) {
+					if used := measured[first]; used != tc.settled {
+						t.Errorf("the default login settled at %v; want %v", used, tc.settled)
+					}
+				},
+			})
+			if got != tc.want || refusal != nil {
+				t.Fatalf("chose %s, refusal %v; want %s", got, refusal, tc.want)
+			}
+		})
+	}
+}
+
 func TestClaudeHoldAloneNeverChoosesPerUse(t *testing.T) {
 	w := newLoginWorld(t, "Lena/console", "Lena/work")
 	first, work := w.logins["Lena/default"], w.logins["Lena/work"]
