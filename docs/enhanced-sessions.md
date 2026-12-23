@@ -1372,6 +1372,7 @@ buttons, Needs you lists the session, and `run.get` carries the error as
   the new conversation starts:
   `1 earlier message is not carried into this conversation because the model provider refused it.`
   or `2 earlier messages are not carried into this conversation because the model provider refused them.`
+  If the session's log cannot be read, nothing is left out.
   The earlier conversation stays above it in the Chat view. The task is never sent again, also when the
   agent ran it in Standard before a switch to Enhanced.
 

@@ -1625,9 +1625,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			}
 		},
 		OnTurnEnd: func(stop string) {
-			// A turn the driver cut off by closing its session says nothing
-			// of the provider.
-			if !oneShot && !d.stopping(r) {
+			if !oneShot {
 				d.turnEnded(entry, stop)
 			}
 		},

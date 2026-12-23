@@ -210,7 +210,10 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	// saving is the end of the kept sandbox, held from the drain for the
 	// build; undo gives it back after a refusal.
 	var saving chan struct{}
-	undo := func() error { return os.Remove(s.sidecarPath(run)) }
+	undo := func() error {
+		s.refused.Delete(run)
+		return os.Remove(s.sidecarPath(run))
+	}
 	if entry != nil {
 		saving = s.claimEndLocked(entry)
 		startedAt, relaunchedAt, end := entry.startedAt, entry.relaunchedAt, entry.end
@@ -464,6 +467,7 @@ func (s *Scheduler) closeAsBefore(ctx context.Context, entry *supervised, spec c
 	}
 	entry.endedBefore = nil
 	delete(s.runs, run)
+	s.refused.Delete(run)
 	s.mu.Unlock()
 	s.acp.ended(run)
 	s.removeSidecar(run)

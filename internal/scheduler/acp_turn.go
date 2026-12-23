@@ -66,15 +66,12 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		d.s.turnWorked(ctx, entry.runID)
 		cancel()
 	}
-	// A child run's ended turn hands its last message to its parent, but for
-	// one its provider keeps refusing, of which the parent has a notice.
+	// A child run's ended turn hands its last message to its parent, which
+	// has a notice instead of a child its provider keeps refusing.
 	forward, message := false, ""
-	switch stop := acp.StopReason(st.Reason); stop {
+	switch acp.StopReason(st.Reason) {
 	case acp.StopReasonEndTurn, acp.StopReasonMaxTokens, acp.StopReasonMaxTurnRequests, acp.StopReasonRefusal, "error":
-		if refusedStop && stop == acp.StopReasonRefusal {
-			break
-		}
-		if sess := d.session(entry.runID); sess != nil && d.s.hasParent(entry.runID) {
+		if sess := d.session(entry.runID); !refusedStop && sess != nil && d.s.hasParent(entry.runID) {
 			forward, message = true, acphost.LastMessage(sess.Log())
 		}
 	}
@@ -127,7 +124,7 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		report = agentstatus.Report{State: agentstatus.Idle, Reason: acpIdleReason(st.Reason)}
 	}
 	d.report(entry.runID, report)
-	if report.Reason == refusals {
+	if refusals != "" && report.Reason == refusals {
 		// A change that ended the refusals before this report found nothing
 		// to replace.
 		d.reportIf(entry.runID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}, func(e *supervised) bool {
