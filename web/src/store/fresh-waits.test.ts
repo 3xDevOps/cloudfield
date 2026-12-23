@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import type { Api } from '@/lib/api'
 import type { WaitCondition } from '@/lib/types'
 import { useStore } from '@/store'
@@ -10,6 +10,27 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 const wait = (over: Partial<WaitCondition> = {}): WaitCondition => ({
   id: 'wat-1', revision: 1, spec: 'pr:acme/app#7:merged', kind: 'pr_merged', repo: 'acme/app', number: 7, state: 'pending', observed: {}, summary: '',
   created_at: ago(60), last_checked_at: ago(10), next_check_at: ago(5), consecutive_failures: 0, delivery_attempts: 0, expires_at: ago(-600), ...over,
+})
+
+it('asks once for a check it misses, and never while the page is hidden', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  try {
+    const late = run({ id: 'late', state: 'answered', wait_conditions: [wait()] })
+    useStore.setState({ ...useStore.getInitialState(), runs: { late: toRecord(late) } }, true)
+    // The server has not made the check yet either.
+    const runGet = vi.fn<Api['runGet']>(async () => late)
+    const client = fakeApi({ runGet })
+    renderHook(() => useFreshWaits(undefined, client))
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(runGet).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))
+    expect(runGet).toHaveBeenCalledTimes(1)
+  } finally {
+    hidden.mockRestore()
+    vi.useRealTimers()
+  }
 })
 
 it('reads again only the sessions whose check time the server says nothing newer about', async () => {

@@ -2738,8 +2738,9 @@ it with its clock.
 The server publishes no event for a check that changed nothing. The check time shown
 is the newer of the condition's `last_checked_at` and `wait.verified_at`, which
 `run.status` moves. `useFreshWaits` (`web/src/store/fresh-waits.ts`) rereads the
-sessions no such event reaches, in one `run.list` by id each half minute, once a
-condition's `next_check_at` has passed and its copy is over 2 minutes old.
+sessions no such event reaches in one `run.list` by id, once for each
+`next_check_at` that has passed by half a minute while the copy is over 2 minutes
+old, and never while the page is hidden.
 
 `toneOf` picks the mark's colour, and the tooltip gives the exact time of the last
 read. Only the server's `needs-you` state lists a broken wait in Needs you;
