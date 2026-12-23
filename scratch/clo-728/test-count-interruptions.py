@@ -142,7 +142,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # An overlay lets the program import internal/store without a file in the checkout.
     with open(overlay, "w") as f:
         json.dump({"Replace": {f"{REPO}/internal/store/cmd/count-test/main.go": source}}, f)
-    subprocess.run(["flock", "/tmp/build.lock", "go", "run", "-overlay", overlay, "./internal/store/cmd/count-test", path],
+    subprocess.run(["go", "run", "-p", "2", "-overlay", overlay, "./internal/store/cmd/count-test", path],
                    cwd=REPO, check=True)
     server = fill(path)  # held open, as the running server holds it
 
