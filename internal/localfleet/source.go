@@ -82,14 +82,16 @@ func (x *exchange) Channel() string { return x.channel }
 func (x *exchange) Peer() string    { return Reader }
 func (x *exchange) Close() error    { return nil }
 
-func (x *exchange) Current(_ context.Context, q workeradmission.Query) (workeradmission.Answer, error) {
+func (x *exchange) Current(ctx context.Context, q workeradmission.Query) (workeradmission.Answer, error) {
 	i := x.source.issuer
-	i.mu.Lock()
-	evidence, issued, settled := i.st.evidence(), i.st.Snapshot, i.settled
-	i.mu.Unlock()
-	if !settled {
-		return workeradmission.Answer{}, errors.New("this server has not read yet which of its machines are still joined")
+	select {
+	case <-i.settled:
+	case <-ctx.Done():
+		return workeradmission.Answer{}, fmt.Errorf("this server has not read yet which of its machines are still joined: %w", ctx.Err())
 	}
+	i.mu.Lock()
+	evidence, issued := i.st.evidence(), i.st.Snapshot
+	i.mu.Unlock()
 	if _, err := x.source.reports.Snapshot(evidence); err != nil {
 		return workeradmission.Answer{}, err
 	}

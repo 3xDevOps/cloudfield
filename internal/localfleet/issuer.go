@@ -62,10 +62,12 @@ type Issuer struct {
 	// picked before it.
 	picking sync.Mutex
 
-	mu sync.Mutex
-	// settled is set once this process compared what it assigns with the
+	// settled is closed once this process compared what it assigns with the
 	// server's own record. Until then no controller is told of it.
-	settled bool
+	settled chan struct{}
+	first   sync.Once
+
+	mu sync.Mutex
 	// st is what the file holds: it is replaced whole, once the file was.
 	st *state
 	// live, claims and uploads are of this process only.
@@ -84,7 +86,7 @@ func Open(cfg Config) (*Issuer, error) {
 		m.List == nil || m.Remove == nil || m.Placed == nil || m.Measured == nil || m.Linked == nil || m.Here == nil {
 		return nil, errors.New("sessions on joined machines: incomplete config")
 	}
-	i := &Issuer{cfg: cfg, path: filepath.Join(cfg.Dir, "state.json"), live: map[string]live{}, uploads: map[string]*upload{}}
+	i := &Issuer{cfg: cfg, path: filepath.Join(cfg.Dir, "state.json"), settled: make(chan struct{}), live: map[string]live{}, uploads: map[string]*upload{}}
 	var err error
 	if i.st, err = readState(i.path); err != nil {
 		return nil, fmt.Errorf("sessions on joined machines: %w", err)
@@ -280,15 +282,7 @@ func (i *Issuer) Settle(ctx context.Context) error {
 	if failed != nil {
 		return failed
 	}
-	i.mu.Lock()
-	first, sources := !i.settled, i.sources
-	i.settled = true
-	i.mu.Unlock()
-	if first {
-		for _, s := range sources {
-			s.reports.Changed()
-		}
-	}
+	i.first.Do(func() { close(i.settled) })
 	return nil
 }
 
@@ -300,11 +294,10 @@ func (i *Issuer) Run(ctx context.Context) {
 		if err := errors.Join(i.Settle(ctx), i.commit(func(*state) error { return nil })); err != nil && ctx.Err() == nil {
 			slog.Warn("localfleet: what this server issues to its joined machines is not up to date", "error", err)
 		}
-		i.mu.Lock()
-		settled := i.settled
-		i.mu.Unlock()
 		var again <-chan time.Time
-		if !settled {
+		select {
+		case <-i.settled:
+		default:
 			again = time.After(settleRetry)
 		}
 		select {

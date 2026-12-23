@@ -1014,14 +1014,7 @@ func TestNothingIsAssignedBeforeTheMachinesAreRead(t *testing.T) {
 // record is not taken for one that was removed.
 func TestAMachineThatJoinsMeanwhileIsKept(t *testing.T) {
 	s := newSite(t)
-	eventually(t, "the first comparison did not end", func() error {
-		s.issuer.mu.Lock()
-		defer s.issuer.mu.Unlock()
-		if !s.issuer.settled {
-			return errors.New("not settled")
-		}
-		return nil
-	})
+	<-s.issuer.settled
 	joining := s.machines[0]
 	s.set(func() {
 		s.machines = nil
