@@ -100,6 +100,6 @@ describe('useFreshWaits', () => {
     expect(runGet).toHaveBeenCalledTimes(1)
     hidden.mockReturnValue(false)
     await pass(2)
-    expect(runGet.mock.calls.slice(1)).toEqual([['one'], ['two']])
+    expect(runGet.mock.calls.slice(1)).toEqual([['two'], ['one']])
   })
 })
