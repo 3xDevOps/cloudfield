@@ -60,6 +60,17 @@ func (h Hosts) SleepSession(ctx context.Context, at vm.HostRun) (int64, error) {
 	}
 	defer release()
 	l, run := h.Life, domain.RunID(at.Run)
+	// A lost resume reply can leave the guest running. Settle that
+	// numbered call before issuing the pause under the same hold.
+	last, state, err := l.cfg.DB.WorkerCallStatus(ctx, run, at.Generation)
+	if err != nil {
+		return 0, err
+	}
+	if last.Op == "resume" && (state == store.HostOpSent || state == store.HostOpInterrupted) {
+		if _, err = l.call(ctx, run, "resume"); err != nil && !errors.Is(err, ErrRefused) {
+			return 0, errors.Join(runtime.ErrHaltPending, err)
+		}
+	}
 	p, err := l.call(ctx, run, "pause")
 	if errors.Is(err, ErrRefused) {
 		if paused, check := h.observedPause(ctx, at); check != nil || paused {

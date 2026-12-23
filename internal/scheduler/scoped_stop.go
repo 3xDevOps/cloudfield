@@ -166,7 +166,7 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 	}
 	keep := working || s.staysPausedLocked(e)
 	if keep && (asleep || s.rebooting.Load()) {
-		running := asleep && e.asleepRunning && !e.asleepHalted
+		running := asleep && !e.asleepHalted && (e.asleepRunning || s.warmWakeOnly(cid))
 		s.mu.Unlock()
 		if s.rebooting.Load() {
 			return errScopedReboot
@@ -174,21 +174,7 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 		if !running {
 			return nil
 		}
-		// A failed wake or a restart whose halt failed left it running: it
-		// holds an awake session until it is halted as it stands.
-		vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
-		if !ok {
-			return errors.New("runtime cannot pause a session VM in memory")
-		}
-		if !vms.Halted(ctx, cid) {
-			if err := vms.Halt(ctx, cid); err != nil {
-				return fmt.Errorf("pause the VM of a sleeping session, which still runs: %w", err)
-			}
-		}
-		s.mu.Lock()
-		e.asleepHalted = true
-		s.mu.Unlock()
-		return nil
+		return s.haltSleepingVM(ctx, e, cid)
 	}
 	if !asleep {
 		e.sleeping = true
@@ -208,6 +194,24 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 		return s.stopVMKeepingDisks(ctx, e, "which the operator paused", stoppedForOperatorNote)
 	}
 	return s.haltForOperator(ctx, e, cid)
+}
+
+// A lost reply or recovery before a worker reconnects can leave an
+// asleep session running. Caller holds e.lifecycleMu.
+func (s *Scheduler) haltSleepingVM(ctx context.Context, e *supervised, cid runtime.ID) error {
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	if !ok {
+		return errors.New("runtime cannot pause a session VM in memory")
+	}
+	if !vms.Halted(ctx, cid) {
+		if err := vms.Halt(ctx, cid); err != nil {
+			return fmt.Errorf("pause the VM of a sleeping session, which still runs: %w", err)
+		}
+	}
+	s.mu.Lock()
+	e.asleepRunning, e.asleepHalted = true, true
+	s.mu.Unlock()
+	return nil
 }
 
 // leaveHeld is stopForOperator for a session the operator holds, whose VM

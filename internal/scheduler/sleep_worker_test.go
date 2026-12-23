@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 type residentVM struct {
@@ -57,6 +58,7 @@ func newResidentVM(t *testing.T, task string, paused *atomic.Bool) (*testEnv, *r
 		vm = &residentVM{scopedVMs: scopedVMs{&haltRuntime{memoryRuntime: m}}}
 		return vm
 	}, func(cfg *Config) {
+		withHolds(cfg)
 		cfg.ScopedSessions, cfg.VMSleepAfter, cfg.VMUnloadAfter = true, time.Nanosecond, time.Hour
 		if paused != nil {
 			cfg.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return paused.Load(), false }}
@@ -201,4 +203,55 @@ func TestWorkerSleepPendingTakeUpPause(t *testing.T) {
 		agent := s.acp.session(run)
 		return vm.unhalts.Load() >= 2 && s.Sleep(run).AsleepSince == nil && !vm.Halted(t.Context(), cid) && agent != nil && agent.State().TurnInFlight
 	})
+}
+
+func TestWorkerSleepOperatorHold(t *testing.T) {
+	for _, name := range []string{"pause", "resume", "restart", "unheld"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			e, vm, cid := newResidentVM(t, "say pong", nil)
+			run := e.runOf(t, cid)
+			s := e.sched
+			recovered(s)
+			vm.beforeHalt = func() error {
+				if vm.offline.Load() {
+					return runtime.ErrHaltPending
+				}
+				return nil
+			}
+			if name == "resume" || name == "unheld" {
+				e.sleepRun(t, run)
+				if name == "unheld" {
+					s = e.restartAfter(t, func() { vm.loseResume.Store(true) })
+					waitFor(t, "the take-up to attempt a resume", func() bool { return !vm.loseResume.Load() })
+				}
+				vm.loseReply.Store(true)
+				if err := s.WakeRun(ctx, run, e.member.ID); !errors.Is(err, runtime.ErrHaltPending) {
+					t.Fatalf("lost resume: %v", err)
+				}
+				vm.offline.Store(true)
+			} else {
+				vm.offline.Store(true)
+				e.sleepRun(t, run)
+				if name == "restart" {
+					s = e.restartACP(t)
+				}
+			}
+			if vm.Halted(ctx, cid) {
+				t.Fatal("expected a running guest before the hold")
+			}
+			if err := s.HoldForOperator(ctx, run, store.HoldProvider, "test hold"); !errors.Is(err, ErrHoldNotFrozen) {
+				t.Errorf("hold while disconnected: %v", err)
+			}
+			vm.offline.Store(false)
+			s.enforceOperatorHolds(ctx)
+			if !vm.Halted(ctx, cid) {
+				t.Fatal("hold did not pause the worker on reconnect")
+			}
+			if err := s.FreezeHeld(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }

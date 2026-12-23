@@ -32,6 +32,7 @@ func TestAWorkerSessionSleepsWithItsStateAndWakesInPlace(t *testing.T) {
 		{"interrupted export", "", "create boot pause resume", 3},
 		{"lost pause answer", "pause", "create boot pause pause resume", 1},
 		{"lost resume answer", "resume", "create boot pause resume resume", 1},
+		{"pause after lost resume", "resume", "create boot pause resume resume pause resume", 2},
 		{"recovered pause", "", "create boot pause resume", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,10 +130,17 @@ func TestAWorkerSessionSleepsWithItsStateAndWakesInPlace(t *testing.T) {
 			if tc.lose == "resume" && h.WakeSession(ctx, at, saved) == nil {
 				t.Fatal("a lost answer was accepted")
 			}
+			wantCalls := 2
+			if tc.name == "pause after lost resume" {
+				if saved, err = h.SleepSession(ctx, at); err != nil || saved == 0 {
+					t.Fatalf("pause after lost resume: %d, %v", saved, err)
+				}
+				wantCalls = 4
+			}
 			if err = h.WakeSession(ctx, at, saved); err != nil {
 				t.Fatal(err)
 			}
-			if count, countErr := s.db.WorkerCallCount(ctx, c.run, 1); countErr != nil || count != 2 {
+			if count, countErr := s.db.WorkerCallCount(ctx, c.run, 1); countErr != nil || count != wantCalls {
 				t.Fatalf("worker call records: %d, %v", count, countErr)
 			}
 			points, err := s.db.StatePoints(ctx, c.run)

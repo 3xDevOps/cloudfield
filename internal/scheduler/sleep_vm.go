@@ -459,6 +459,11 @@ func (s *Scheduler) restoreAsleep(ctx context.Context, entry *supervised, saver 
 	// seen paused may owe a numbered call or a frozen disk export.
 	if s.warmWakeOnly(cid) {
 		if err := s.cfg.Runtime.(runtime.HaltRuntime).Unhalt(ctx, cid); err != nil {
+			// A lost resume reply invalidates the pause seen at recovery.
+			paused := s.runHalted(ctx, entry.runID)
+			s.mu.Lock()
+			entry.asleepRunning, entry.asleepHalted = true, paused
+			s.mu.Unlock()
 			return woke{}, err
 		}
 		s.superviseWoken(entry)
