@@ -82,7 +82,7 @@ func TestClassifyWaitByItsConditions(t *testing.T) {
 		verified   bool
 	}{
 		{name: "no condition", kind: domain.WaitUnverified},
-		{name: "only cancelled", conditions: []WaitCondition{cancelled}, kind: domain.WaitUnverified},
+		{name: "only cancelled", conditions: []WaitCondition{cancelled}, kind: domain.WaitUnverified, detail: allWaitsEnded},
 		{name: "fresh", conditions: []WaitCondition{fresh}, kind: domain.WaitCondition, detail: checksSpec + ": open, 3 checks running", verified: true},
 		{name: "stale read claims nothing live", conditions: []WaitCondition{stale}, kind: domain.WaitSourceUnknown,
 			detail: checksSpec + ": status unknown", verified: true},
@@ -96,8 +96,8 @@ func TestClassifyWaitByItsConditions(t *testing.T) {
 			detail: checksSpec + ": resolved, waking the agent (merged)", verified: true},
 		{name: "errored, waking", conditions: []WaitCondition{errored}, kind: domain.WaitFault,
 			detail: checksSpec + ": error, waking the agent (merged)", err: "gh: pull request 582 not found", verified: true},
-		{name: "delivered", conditions: []WaitCondition{delivered}, kind: domain.WaitUnverified},
-		{name: "expired and told", conditions: []WaitCondition{expired}, kind: domain.WaitUnverified},
+		{name: "delivered", conditions: []WaitCondition{delivered}, kind: domain.WaitUnverified, detail: allWaitsEnded},
+		{name: "expired and told", conditions: []WaitCondition{expired}, kind: domain.WaitUnverified, detail: allWaitsEnded},
 		{name: "wake undelivered", conditions: []WaitCondition{undelivered}, kind: domain.WaitFault,
 			detail:   checksSpec + " resolved, but the agent was not woken (merged)",
 			err:      "coord: inbox write: disk full",

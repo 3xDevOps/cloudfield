@@ -87,8 +87,8 @@ func TestAHeldMessageGoesToTheEnhancedAgentAfterASwitch(t *testing.T) {
 	if err, _ := d.got("held for the agent"); err != nil {
 		t.Fatalf("the held message: %v", err)
 	}
-	if got := waits.ended(); !slices.Contains(got, run) {
-		t.Fatalf("the held message ended the waits of %v, want those of %s", got, run)
+	if got := waits.prompted(); !slices.Contains(got, run) || len(waits.ended()) != 0 {
+		t.Fatalf("the held message asked for the waits of %v and ended those of %v, want %s asked and none ended", got, waits.ended(), run)
 	}
 	waitItems(t, e.sched, run, "the held message in the Enhanced conversation", func(items []acphost.Item) bool {
 		return slices.ContainsFunc(items, func(item acphost.Item) bool {

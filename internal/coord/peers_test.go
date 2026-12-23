@@ -365,6 +365,8 @@ func (f familyOf) ValidateReport(context.Context, domain.RunID, store.CoordOutco
 
 func (f familyOf) NeedsInput(context.Context, domain.RunID, string) {}
 
+func (f familyOf) Unfinished(context.Context, domain.RunID) (int, error) { return 0, nil }
+
 func TestStatusListsATasklessPeerByItsTitle(t *testing.T) {
 	h := newHarness(t, 2)
 	ctx := context.Background()
