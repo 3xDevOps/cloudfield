@@ -16,7 +16,9 @@ import (
 // consecutive failed reads, the last error and the last read; WaitState is
 // the state the run is told about: registered until its report is
 // applied. The conditions of one report share a Revision. HeadSHA is the
-// commit a checks condition resolves on, Observation what it resolved on,
+// commit a checks condition resolves on, Observation what it resolved on
+// or, while a terminal or reported condition is pending, what it was
+// registered against,
 // and Detail text from GitHub or another agent. DeliveryNextAt is set while
 // the wake is due to the run's inbox.
 type RunWait struct {
@@ -229,10 +231,10 @@ func insertRunWait(ctx context.Context, tx *sql.Tx, w *RunWait) error {
 		`INSERT INTO watches (id, member_id, workspace_id, target_kind, repo, pr_number, created_at,
 		   target_title, conditions, label, state, error, failures, observed, fired, updated_at, expires_at,
 		   last_check_at, next_check_at, ended_at, source, relay_to, adopted,
-		   owner_run_id, wait_revision, wait_report_key, wait_spec, wait_kind, wait_target_run, wait_state, wait_head_sha)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   owner_run_id, wait_revision, wait_report_key, wait_spec, wait_kind, wait_target_run, wait_state, wait_head_sha, wait_observation)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		append(append([]any{id, w.MemberID, w.WorkspaceID, w.TargetKind, w.Repo, w.Number, created}, args...),
-			w.OwnerRunID, w.Revision, w.ReportKey, w.Spec, w.Kind, w.TargetRun, w.WaitState, w.HeadSHA)...); err != nil {
+			w.OwnerRunID, w.Revision, w.ReportKey, w.Spec, w.Kind, w.TargetRun, w.WaitState, w.HeadSHA, w.Observation)...); err != nil {
 		return fmt.Errorf("store: record wait: %w", mapConstraint(err, ErrNotFound))
 	}
 	w.ID, w.Version = id, 1

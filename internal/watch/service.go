@@ -64,6 +64,7 @@ type Store interface {
 	PullRequestRuns(ctx context.Context, repository string, number int) ([]domain.RunID, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
+	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (store.LatestReport, error)
 	RunResumedSince(ctx context.Context, id domain.RunID, at time.Time) (bool, error)
 	RunStatusActor(ctx context.Context, run domain.RunID, status domain.RunStatus) (domain.MemberID, error)
 	HoldWatch(ctx context.Context, id string) error
@@ -149,9 +150,11 @@ type Service struct {
 	now      func() time.Time
 	pr       PRSource
 	notifier RunNotifier
-	grants   *grant.Decider
-	events   Events
-	carried  *carry.Service
+	// terminals reads the terminals runs wait on; nil refuses such waits.
+	terminals Terminals
+	grants    *grant.Decider
+	events    Events
+	carried   *carry.Service
 
 	assistant Assistant
 	amu       sync.Mutex
@@ -177,6 +180,8 @@ type Service struct {
 	// unsaved holds watches whose startup check failed and whose retry
 	// could not be saved; housekeep retries them until one is.
 	unsaved map[string]bool
+	// exited holds the runs TerminalExited named since the last pass.
+	exited map[domain.RunID]bool
 	// swept is when housekeep last swept for needs with no event; only
 	// housekeep reads or writes it.
 	swept time.Time
@@ -205,7 +210,7 @@ func New(cfg Config) (*Service, error) {
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
 		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
 		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events, carried: cfg.Carried,
-		stalls: map[domain.RunID]stallEntry{},
+		stalls: map[domain.RunID]stallEntry{}, exited: map[domain.RunID]bool{},
 	}, nil
 }
 
@@ -537,6 +542,7 @@ func (s *Service) housekeep(ctx context.Context) {
 	for _, id := range unsaved {
 		s.recheck(ctx, id)
 	}
+	s.readExited(ctx)
 	s.deliverDue(ctx)
 	s.deliverAssistant(ctx)
 	s.deliverWaits(ctx)

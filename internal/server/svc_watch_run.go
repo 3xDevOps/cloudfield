@@ -36,6 +36,7 @@ func init() {
 				watches.UseRunNotifier(n)
 			}
 		}
+		watches.UseTerminals(d.Runs)
 		d.Runs.UseRunWaits(watches)
 		return &waitRefresher{bus: d.Bus, runs: d.Runs, db: d.Store}, nil
 	})
@@ -56,7 +57,7 @@ func (w storeWaitConditions) RunWaits(ctx context.Context, run domain.RunID) ([]
 	out := make([]scheduler.WaitCondition, 0, len(waits))
 	for _, c := range waits {
 		condition := scheduler.WaitCondition{
-			Spec: c.Spec, CreatedAt: c.CreatedAt, State: c.WaitState,
+			Spec: c.Spec, Kind: c.Kind, CreatedAt: c.CreatedAt, State: c.WaitState,
 			LastCheckedAt: timeOf(c.LastCheckAt), SourceCheckedAt: timeOf(c.SourceCheckedAt), NextCheckAt: timeOf(c.NextCheckAt),
 			ConsecutiveFailures: c.Failures, ResolvedAt: timeOf(c.ResolvedAt), DeliveredAt: timeOf(c.DeliveredAt),
 			LastDeliveryError: c.DeliveryError,

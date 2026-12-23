@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +27,11 @@ const (
 	// waitRunPoll reads a run target again when no event arrived, so a
 	// deleted run is noticed.
 	waitRunPoll = 10 * time.Minute
+	// waitTerminalPoll reads a terminal target again when no exit was
+	// announced, as after a restart, and waitTerminalBound bounds one read,
+	// which can wait for a sandbox that does not answer.
+	waitTerminalPoll  = time.Minute
+	waitTerminalBound = 10 * time.Second
 	// registeredRetention keeps the conditions of a report not yet applied
 	// for its retry.
 	registeredRetention = 24 * time.Hour
@@ -36,6 +43,56 @@ const (
 // *coord.Service.
 type RunNotifier interface {
 	NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (written bool, err error)
+}
+
+// Terminals reads the terminals runs wait on. Satisfied by
+// *scheduler.Scheduler.
+type Terminals interface {
+	// WaitTerminal is run's terminal name, or store.ErrNotFound. It never
+	// wakes the run: held is true while the run is paused or asleep, when
+	// the terminal reads as it was last known.
+	WaitTerminal(ctx context.Context, run domain.RunID, name string) (t protocol.DevTerminal, held bool, err error)
+}
+
+// UseTerminals enables the terminal conditions of waits. Call it before
+// Start.
+func (s *Service) UseTerminals(t Terminals) { s.terminals = t }
+
+// TerminalExited has the background read run's terminal conditions now: a
+// command of one of its terminals exited. It does not block.
+func (s *Service) TerminalExited(run domain.RunID) {
+	s.mu.Lock()
+	s.exited[run] = true
+	s.mu.Unlock()
+	s.wake()
+}
+
+// readExited reads the terminal conditions of the runs TerminalExited named.
+func (s *Service) readExited(ctx context.Context) {
+	s.mu.Lock()
+	runs := slices.Collect(maps.Keys(s.exited))
+	clear(s.exited)
+	s.mu.Unlock()
+	if len(runs) == 0 {
+		return
+	}
+	byRun, err := s.store.RunWaitConditionsOf(ctx, runs)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("watch: list the waits on terminals that exited; their next poll reads them", "error", err)
+		}
+		return
+	}
+	for _, waits := range byRun {
+		for _, w := range waits {
+			if w.Kind != protocol.WaitKindTerminalExited {
+				continue
+			}
+			if err := s.evaluateWait(ctx, w.ID, readNow); err != nil && ctx.Err() == nil {
+				slog.Warn("watch: read a wait on a terminal that exited; its next poll reads it", "wait", w.ID, "error", err)
+			}
+		}
+	}
 }
 
 // UseRunNotifier delivers the wakes of runs' waits. Call it before Start.
@@ -66,14 +123,31 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 			},
 			Spec: spec.Spec, Kind: spec.Kind, TargetRun: domain.RunID(spec.RunID), HeadSHA: spec.HeadSHA,
 		}
-		w.TargetKind = protocol.WatchTargetPR
-		if spec.Kind == protocol.WaitKindRunFinished {
-			w.TargetKind = protocol.WatchTargetRun
-			if err := s.waitTargetVisible(ctx, owner, w.TargetRun); err != nil {
-				return false, err
+		w.TargetKind = protocol.WatchTargetRun
+		var err error
+		switch spec.Kind {
+		case protocol.WaitKindRunFinished:
+			err = s.waitTargetVisible(ctx, owner, w)
+		case protocol.WaitKindRunReported:
+			if err = s.waitTargetVisible(ctx, owner, w); err == nil {
+				w.Observation, _, err = s.lastReport(ctx, w.TargetRun)
 			}
-		} else if _, ok := s.pr.(prSnapshots); !ok {
-			return false, invalid("until %q: this server does not read pull requests", spec.Spec)
+		case protocol.WaitKindTime:
+			var due time.Time
+			if due, err = spec.Due(now); err != nil {
+				return false, invalid("%v", err)
+			}
+			w.Observed, err = json.Marshal(protocol.WaitObserved{DueAt: due.Format(time.RFC3339Nano)})
+		case protocol.WaitKindTerminalExited:
+			w.Observation, err = s.pinTerminal(ctx, owner.ID, spec)
+		default:
+			w.TargetKind = protocol.WatchTargetPR
+			if _, ok := s.pr.(prSnapshots); !ok {
+				return false, invalid("until %q: this server does not read pull requests", spec.Spec)
+			}
+		}
+		if err != nil {
+			return false, err
 		}
 		waits = append(waits, w)
 	}
@@ -112,7 +186,7 @@ func (s *Service) SettleRunWaits(ctx context.Context, run domain.RunID) ([]proto
 		if w.WaitState != protocol.WaitPending {
 			continue
 		}
-		if err = s.evaluateWait(ctx, w.ID, true); err != nil {
+		if err = s.evaluateWait(ctx, w.ID, readInReport); err != nil {
 			if ctx.Err() != nil {
 				s.wake()
 				break
@@ -158,13 +232,16 @@ func (s *Service) SettleRunWaits(ctx context.Context, run domain.RunID) ([]proto
 	return out, nil
 }
 
-func (s *Service) waitTargetVisible(ctx context.Context, owner *domain.Run, target domain.RunID) error {
-	if target == owner.ID {
-		return invalid("until run:%s:finished: a run cannot wait for itself", target)
+// waitTargetVisible refuses w's target run when owner may not wait on it, in
+// the same words when it does not exist and when owner's member cannot view
+// it.
+func (s *Service) waitTargetVisible(ctx context.Context, owner *domain.Run, w *store.RunWait) error {
+	if w.TargetRun == owner.ID {
+		return invalid("until %s: a run cannot wait for itself", w.Spec)
 	}
-	run, err := s.store.GetRun(ctx, target)
+	run, err := s.store.GetRun(ctx, w.TargetRun)
 	if errors.Is(err, store.ErrNotFound) || err == nil && run.WorkspaceID != owner.WorkspaceID {
-		return invalid("until run:%s:finished: no such run", target)
+		return invalid("until %s: no such run", w.Spec)
 	}
 	if err != nil {
 		return err
@@ -175,12 +252,43 @@ func (s *Service) waitTargetVisible(ctx context.Context, owner *domain.Run, targ
 	}
 	err = permissions.Check(permissions.View, permissions.ActorOf(m), permissions.Target{Workspace: run.WorkspaceID, Extra: run.ExtraWorkspaces()})
 	if errors.Is(err, permissions.ErrNoAccess) {
-		return invalid("until run:%s:finished: no such run", target)
+		return invalid("until %s: no such run", w.Spec)
 	}
 	if err != nil {
-		return invalid("until run:%s:finished: %v", target, err)
+		return invalid("until %s: %v", w.Spec, err)
 	}
 	return nil
+}
+
+// lastReport is run's latest report of any outcome, keyed by when it was
+// filed; an empty key when it filed none.
+func (s *Service) lastReport(ctx context.Context, run domain.RunID) (key string, report store.LatestReport, err error) {
+	report, err = s.store.LatestReportOfAnyOutcome(ctx, run)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", report, nil
+	}
+	if err != nil {
+		return "", report, err
+	}
+	return strconv.FormatInt(report.CreatedAt.UnixNano(), 10), report, nil
+}
+
+// pinTerminal is the incarnation of run's terminal spec names, which a
+// later terminal of the same name does not have.
+func (s *Service) pinTerminal(ctx context.Context, run domain.RunID, spec protocol.WaitSpec) (string, error) {
+	if s.terminals == nil {
+		return "", invalid("until %q: this server keeps no terminals", spec.Spec)
+	}
+	ctx, cancel := context.WithTimeout(ctx, waitTerminalBound)
+	defer cancel()
+	t, _, err := s.terminals.WaitTerminal(ctx, run, spec.Terminal)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", invalid("until %q: this session has no such terminal", spec.Spec)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read terminal %s: %w", spec.Terminal, err)
+	}
+	return t.Incarnation, nil
 }
 
 // waitReading is what one read of a wait's target found. done resolves
@@ -205,12 +313,23 @@ type waitReading struct {
 // resolves it in the error state.
 var errWaitUnreadable = errors.New("unreadable")
 
-// evaluateWait reads wait id unless it is not due: a pull request wait in
+// waitRead is why a wait is read.
+type waitRead int
+
+const (
+	// readDue leaves a wait that is not due.
+	readDue waitRead = iota
+	// readNow reads it whether due or not.
+	readNow
+	// readInReport is the read of the report that registered it, which
+	// returns a resolution to the agent itself and reads GitHub afresh.
+	readInReport
+)
+
+// evaluateWait reads wait id unless why leaves it: a pull request wait in
 // backoff or between polls is left to its next check, as events about the
-// owner run say nothing about it. A run target is read on its every event. inline marks the read of the report
-// that registered it, which returns a resolution to the agent itself and
-// reads GitHub afresh.
-func (s *Service) evaluateWait(ctx context.Context, id string, inline bool) error {
+// owner run say nothing about it. A run target is read on its every event.
+func (s *Service) evaluateWait(ctx context.Context, id string, why waitRead) error {
 	for range 4 {
 		w, err := s.store.GetRunWait(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
@@ -222,7 +341,7 @@ func (s *Service) evaluateWait(ctx context.Context, id string, inline bool) erro
 		if w.WaitState != protocol.WaitPending {
 			return nil
 		}
-		err = s.commitWait(ctx, w, inline)
+		err = s.commitWait(ctx, w, why)
 		if errors.Is(err, store.ErrConflict) {
 			continue
 		}
@@ -231,8 +350,8 @@ func (s *Service) evaluateWait(ctx context.Context, id string, inline bool) erro
 	return fmt.Errorf("wait %s: changed by every concurrent evaluation", id)
 }
 
-func (s *Service) commitWait(ctx context.Context, w *store.RunWait, inline bool) error {
-	now := s.now()
+func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead) error {
+	now, inline := s.now(), why == readInReport
 	owner, err := s.store.GetRun(ctx, w.OwnerRunID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -245,7 +364,7 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, inline bool)
 	}
 	expired := !w.ExpiresAt.After(now)
 	notDue := w.NextCheckAt != nil && now.Before(*w.NextCheckAt)
-	if !inline && !expired && notDue && w.Kind != protocol.WaitKindRunFinished {
+	if why == readDue && !expired && notDue && w.TargetRun == "" {
 		return nil
 	}
 	if err = s.allowed(ctx, &w.Watch); errors.Is(err, errRevoked) {
@@ -378,8 +497,17 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func (s *Service) readWait(ctx context.Context, w *store.RunWait, owner *domain.Run, now time.Time, fresh bool) (waitReading, error) {
-	if w.Kind == protocol.WaitKindRunFinished {
+	switch w.Kind {
+	case protocol.WaitKindRunFinished:
 		return s.readWaitRun(ctx, w, now)
+	case protocol.WaitKindRunReported:
+		return s.readWaitReport(ctx, w, owner, now)
+	case protocol.WaitKindTerminalExited:
+		return s.readWaitTerminal(ctx, w, now)
+	case protocol.WaitKindTime:
+		return readWaitTime(w, now)
+	case protocol.WaitKindCommitChecks:
+		return s.readWaitCommit(ctx, w, owner.HomeMember(), now, fresh)
 	}
 	return s.readWaitPR(ctx, w, owner.HomeMember(), now, fresh)
 }
@@ -424,6 +552,109 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 	r.observation = outcome
 	if run.StatusChangedAt != nil {
 		r.observation += "@" + strconv.FormatInt(run.StatusChangedAt.UnixNano(), 10)
+	}
+	return r, nil
+}
+
+func readWaitTime(w *store.RunWait, now time.Time) (waitReading, error) {
+	r := waitReading{observed: protocol.WaitObserved{DueAt: lastObserved(w).DueAt}}
+	due, err := time.Parse(time.RFC3339Nano, r.observed.DueAt)
+	if err != nil {
+		return r, fmt.Errorf("%w: the wait's time was not kept: %w", errWaitUnreadable, err)
+	}
+	r.next, r.summary = due, "due at "+due.Format("15:04:05Z on 2006-01-02")
+	if !now.Before(due) {
+		r.done, r.state, r.outcome, r.observation = true, protocol.WaitResolved, "reached", "reached"
+	}
+	return r, nil
+}
+
+// readWaitTerminal reads a terminal_exited wait against the incarnation its
+// report pinned, which stays its observation while it is pending.
+func (s *Service) readWaitTerminal(ctx context.Context, w *store.RunWait, now time.Time) (waitReading, error) {
+	r := waitReading{link: RunLink(w.OwnerRunID), next: now.Add(jitter(waitTerminalPoll)), observation: w.Observation}
+	if s.terminals == nil {
+		return r, fmt.Errorf("%w: exit status unavailable: this server keeps no terminals", errWaitUnreadable)
+	}
+	spec, err := protocol.ParseWaitSpec(w.Spec)
+	if err != nil {
+		return r, fmt.Errorf("%w: %w", errWaitUnreadable, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, waitTerminalBound)
+	defer cancel()
+	t, held, err := s.terminals.WaitTerminal(ctx, w.OwnerRunID, spec.Terminal)
+	if errors.Is(err, store.ErrNotFound) {
+		return r, fmt.Errorf("%w: exit status unavailable: the terminal's record is gone", errWaitUnreadable)
+	}
+	if err != nil {
+		return r, fmt.Errorf("read terminal %s: %w", spec.Terminal, err)
+	}
+	name := "terminal " + spec.Terminal
+	if t.Incarnation != w.Observation {
+		r.done, r.state, r.outcome = true, protocol.WaitResolved, "superseded"
+		r.summary = name + " was replaced by a newer terminal of that name; the exit status of the one waited on is unavailable"
+		return r, nil
+	}
+	switch p := t.Process; {
+	case p.ExitCode != nil:
+		r.done, r.state, r.outcome, r.observed.ExitCode = true, protocol.WaitResolved, "exited", p.ExitCode
+		r.summary = fmt.Sprintf("the command in %s %s with exit status %d", name, p.State, *p.ExitCode)
+		if p.State == "stopped" {
+			r.summary = fmt.Sprintf("the command in %s was stopped, exit status %d", name, *p.ExitCode)
+		}
+	case p.State == "exited":
+		return r, fmt.Errorf("%w: exit status unavailable: %s", errWaitUnreadable, p.Reason)
+	case held:
+		r.summary = name + " is held while the session is paused or asleep"
+	case p.State != "running":
+		return r, fmt.Errorf("read terminal %s: %s", spec.Terminal, p.Reason)
+	default:
+		r.summary = "the command in " + name + " is running"
+	}
+	return r, nil
+}
+
+// reportedOutcome starts the outcome of a run_reported wait its target's
+// report resolved, before that report's own outcome.
+const reportedOutcome = "reported-"
+
+// readWaitReport reads a run_reported wait: its target filed a report after
+// the one its observation keys, or ended. Its owner's access to the target
+// is checked again, as the wake quotes the report.
+func (s *Service) readWaitReport(ctx context.Context, w *store.RunWait, owner *domain.Run, now time.Time) (waitReading, error) {
+	r := waitReading{link: RunLink(w.TargetRun), next: now.Add(jitter(waitRunPoll)), observation: w.Observation}
+	if err := s.waitTargetVisible(ctx, owner, w); errors.Is(err, ErrInvalid) {
+		return waitReading{}, fmt.Errorf("%w: no such run", errWaitUnreadable)
+	} else if err != nil {
+		return r, fmt.Errorf("read run %s: %w", w.TargetRun, err)
+	}
+	key, report, err := s.lastReport(ctx, w.TargetRun)
+	if err != nil {
+		return r, fmt.Errorf("read the reports of run %s: %w", w.TargetRun, err)
+	}
+	// A report withdrawn since leaves an older one as the latest.
+	var pinned int64
+	if w.Observation != "" {
+		if pinned, err = strconv.ParseInt(w.Observation, 10, 64); err != nil {
+			return r, fmt.Errorf("%w: the wait's last report was not kept: %w", errWaitUnreadable, err)
+		}
+	}
+	if key == "" || report.CreatedAt.UnixNano() <= pinned {
+		ended, readErr := s.readWaitRun(ctx, w, now)
+		// A live session that reported before the wait began is still to
+		// report again.
+		if readErr != nil || ended.done && domain.RunStatus(ended.observed.RunStatus).Terminal() {
+			return ended, readErr
+		}
+		r.observed = ended.observed
+		r.summary = "run " + string(w.TargetRun) + " is " + ended.observed.RunStatus + " and has not reported since the wait began"
+		return r, nil
+	}
+	r.done, r.state, r.outcome, r.observation = true, protocol.WaitResolved, reportedOutcome+report.Outcome, key
+	r.summary = "run " + string(w.TargetRun) + " reported " + report.Outcome
+	r.detail = report.Summary
+	if runes := []rune(r.detail); len(runes) > maxUntrusted {
+		r.detail = string(runes[:maxUntrusted]) + "…"
 	}
 	return r, nil
 }
@@ -647,8 +878,8 @@ func (s *Service) waitChanged(ctx context.Context, w *store.RunWait) {
 }
 
 // waitSource is the session whose text the wake of w quotes, by which its
-// reader reads it: the detail of a run_finished wait is the waited-on
-// session's reason, and of a pull request wait check names from workflow
+// reader reads it: the detail of a wait on a run is the waited-on session's
+// reason or report, and of a pull request wait check names from workflow
 // files the session the pull request reads as written by (carry
 // PullRequestWriter) can write. A wake that quotes no detail, or a failed
 // read's, has none.
@@ -656,7 +887,7 @@ func (s *Service) waitSource(ctx context.Context, w *store.RunWait) (domain.RunI
 	switch {
 	case w.Detail == "" || w.WaitState == protocol.WaitError:
 		return "", nil
-	case w.Kind == protocol.WaitKindRunFinished:
+	case w.TargetRun != "":
 		return w.TargetRun, nil
 	}
 	runs, err := s.store.PullRequestRuns(ctx, w.Repo, w.Number)

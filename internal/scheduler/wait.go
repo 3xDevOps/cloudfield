@@ -15,7 +15,9 @@ import (
 type WaitCondition struct {
 	// Spec is the condition as the agent wrote it, such as
 	// pr:owner/repo#12:checks.
-	Spec      string
+	Spec string
+	// Kind is a protocol.WaitKind* value.
+	Kind      string
 	CreatedAt time.Time
 	// State is pending, resolved, cancelled, superseded, expired or error.
 	State string

@@ -81,6 +81,7 @@ func (f *fakeInbox) messages(run domain.RunID) []notifyCall {
 type waitHarness struct {
 	*harness
 	inbox *fakeInbox
+	terms fakeTerminals
 	keys  atomic.Int64
 }
 
@@ -113,6 +114,7 @@ func (h *waitHarness) restart() {
 		svc.UseAssistant(h.assistant)
 	}
 	svc.UseRunNotifier(h.inbox)
+	svc.UseTerminals(&h.terms)
 	if err = svc.Start(h.ctx); err != nil {
 		h.t.Fatalf("Start: %v", err)
 	}
@@ -1438,6 +1440,10 @@ func (mergedPR) Evaluate(context.Context, PRCheck) (PRResult, error) { return PR
 func (mergedPR) Snapshot(_ context.Context, _ domain.MemberID, repo string, number int, _, _ bool) (github.Snapshot, error) {
 	at := time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)
 	return github.Snapshot{Repo: repo, Number: number, State: "closed", MergedAt: &at, HeadSHA: shaOne, URL: "https://github.com/acme/app/pull/7"}, nil
+}
+
+func (mergedPR) CommitSnapshot(context.Context, domain.MemberID, string, string, string, bool) (github.Snapshot, error) {
+	return github.Snapshot{}, errors.New("no commit")
 }
 
 func (mergedPR) MergeQueue(context.Context, domain.MemberID, string, int) (github.MergeQueue, error) {

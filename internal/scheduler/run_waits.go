@@ -3,19 +3,29 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"slices"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// RunWaits cancels the conditions a run waits on. Satisfied by
+// RunWaits keeps the conditions a run waits on. Satisfied by
 // *watch.Service.
 type RunWaits interface {
 	EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error
+	// TerminalExited is told that the command of one of run's terminals
+	// exited. It does not block.
+	TerminalExited(run domain.RunID)
 }
 
 // UseRunWaits has a person's prompt and a relaunch cancel the run's wait
-// conditions: the run is no longer waiting on them.
+// conditions, as the run is no longer waiting on them, and a terminal's
+// exit read the ones on it.
 func (s *Scheduler) UseRunWaits(w RunWaits) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -35,4 +45,81 @@ func (s *Scheduler) endRunWaits(ctx context.Context, run domain.RunID, cause str
 		return fmt.Errorf("scheduler: cancel run %s's wait conditions: %w", run, err)
 	}
 	return nil
+}
+
+// WaitTerminal is run's terminal name as a wait on its exit reads it, or
+// store.ErrNotFound. A paused or sleeping run is left alone: held is then
+// true and the terminal reads as it was last known.
+func (s *Scheduler) WaitTerminal(ctx context.Context, run domain.RunID, name string) (t protocol.DevTerminal, held bool, err error) {
+	lock := s.lockForShell(run)
+	for !lock.TryLock() {
+		select {
+		case <-ctx.Done():
+			return t, false, fmt.Errorf("scheduler: wait for run %s's terminals: %w", run, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	defer lock.Unlock()
+	s.mu.Lock()
+	entry := s.runs[run]
+	held = entry != nil && (entry.paused || entry.sleeping || !entry.asleepSince.IsZero())
+	s.mu.Unlock()
+	set, err := s.loadRunTerminalsLocked(ctx, run)
+	if err != nil {
+		return t, held, fmt.Errorf("scheduler: read run %s's terminals: %w", run, err)
+	}
+	terminal := set.Terminals[name]
+	if terminal == nil {
+		return t, held, fmt.Errorf("scheduler: run %s's terminal %s: %w", run, name, store.ErrNotFound)
+	}
+	if !held {
+		if err = s.refreshRunTerminalLocked(ctx, run, set, terminal); err != nil {
+			return t, held, fmt.Errorf("scheduler: read run %s's terminal %s: %w", run, name, err)
+		}
+	}
+	return terminalDescription(terminal), held, nil
+}
+
+// exitRecordWait is how long announceTerminalExit waits for a terminal's
+// exec to end after its keeper reported the command's exit.
+const exitRecordWait = 10 * time.Second
+
+// announceTerminalExit tells the run's waits once client's command exited
+// and exec has the exit status. It returns when the attachment ends.
+func (s *Scheduler) announceTerminalExit(run domain.RunID, client *acpkeeper.TermClient, exec runtime.ManagedExec) {
+	<-client.Done()
+	if client.Exit() == nil {
+		return
+	}
+	s.mu.Lock()
+	w := s.waits
+	s.mu.Unlock()
+	if w == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.superCtx, exitRecordWait)
+	defer cancel()
+	if _, err := exec.Wait(ctx); err != nil {
+		slog.Warn("scheduler: read the exit of a terminal; a wait on it reads it again within a minute", "run", run, "error", err)
+		return
+	}
+	w.TerminalExited(run)
+}
+
+// waitsOnTerminal reports whether run waits on the exit of a command in one
+// of its terminals: a sleep would stop or freeze what it waits for. A wait
+// whose terminal could not be read for unreadBound holds nothing awake.
+func (s *Scheduler) waitsOnTerminal(run domain.RunID) bool {
+	if s.cfg.WaitConditions == nil {
+		return false
+	}
+	conditions, err := s.cfg.WaitConditions.RunWaits(s.superCtx, run)
+	if err != nil {
+		slog.Warn("scheduler: keep a session awake whose wait conditions could not be read", "run", run, "error", err)
+		return true
+	}
+	now := time.Now().UTC()
+	return slices.ContainsFunc(conditions, func(c WaitCondition) bool {
+		return c.Kind == protocol.WaitKindTerminalExited && c.State == waitPending && !unreadable(c, now)
+	})
 }

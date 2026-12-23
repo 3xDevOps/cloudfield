@@ -29,7 +29,10 @@ type QueueRemoval struct {
 // CanMerge is then false and means nothing.
 type MergeQueue struct {
 	// Head is the head commit the answers are about.
-	Head      string
+	Head string
+	// EntryHead is the commit the queue tests the pull request as, empty
+	// while it is not queued or the queue has not made it.
+	EntryHead string
 	Removal   *QueueRemoval
 	Queued    bool
 	CanMerge  bool
@@ -43,6 +46,7 @@ const lastQueueEventQuery = `query($owner: String!, $name: String!, $number: Int
     pullRequest(number: $number) {
       state isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision headRefOid baseRefName
       autoMergeRequest { enabledAt }
+      mergeQueueEntry { headCommit { oid } }
       reviewRequests { totalCount }
       timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
         nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason } }
@@ -97,6 +101,11 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 					AutoMergeRequest *struct {
 						EnabledAt time.Time `json:"enabledAt"`
 					} `json:"autoMergeRequest"`
+					MergeQueueEntry *struct {
+						HeadCommit *struct {
+							OID string `json:"oid"`
+						} `json:"headCommit"`
+					} `json:"mergeQueueEntry"`
 					TimelineItems struct {
 						Nodes []struct {
 							Type      string    `json:"__typename"`
@@ -143,6 +152,9 @@ func (s *Service) mergeQueueState(ctx context.Context, token, repo string, numbe
 		CanMerge: eligible && pr.Mergeable == "MERGEABLE" && pr.MergeStateStatus == "CLEAN",
 	}
 	state.Computing = eligible && !state.CanMerge
+	if entry := pr.MergeQueueEntry; entry != nil && entry.HeadCommit != nil && validSHA(entry.HeadCommit.OID) {
+		state.EntryHead = entry.HeadCommit.OID
+	}
 	if nodes := pr.TimelineItems.Nodes; len(nodes) == 1 && nodes[0].Type == "RemovedFromMergeQueueEvent" && nodes[0].Reason != "merged" {
 		state.Removal = &QueueRemoval{At: nodes[0].CreatedAt, Reason: truncate(nodes[0].Reason, errorMessageMax)}
 	}

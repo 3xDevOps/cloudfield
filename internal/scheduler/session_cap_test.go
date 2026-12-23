@@ -126,8 +126,15 @@ func refusedChangedNothing(t *testing.T, e *testEnv, run domain.RunID) {
 }
 
 type recordedWaits struct {
-	mu   sync.Mutex
-	runs []domain.RunID
+	mu     sync.Mutex
+	runs   []domain.RunID
+	exited []domain.RunID
+}
+
+func (w *recordedWaits) TerminalExited(run domain.RunID) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.exited = append(w.exited, run)
 }
 
 func (w *recordedWaits) EndRunWaits(_ context.Context, run domain.RunID, _ string, _ time.Time) error {

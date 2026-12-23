@@ -80,6 +80,12 @@ type fakeGitHub struct {
 	// conflict is the REST answer for a head that conflicts with its base;
 	// computing answers mergeable null over REST too.
 	conflict bool
+	// entryHead is the commit the merge queue tests it as, and commitChecks
+	// the check runs on it and on the other commits that are not the head.
+	entryHead    string
+	commitChecks map[string][]fakeCheck
+	// branches are the commits of the branches other than main.
+	branches map[string]string
 	// queueHead, when set, is the head GraphQL answers about: a push
 	// between the two reads of one poll.
 	queueHead string
@@ -151,6 +157,13 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var body any
+	head, checks := f.head, f.checks[f.head]
+	for sha, runs := range f.commitChecks {
+		if strings.HasPrefix(path, "/repos/acme/app/commits/"+sha) {
+			head, checks = sha, runs
+		}
+	}
+	branch, isBranch := strings.CutPrefix(path, "/repos/acme/app/branches/")
 	switch {
 	case f.gone && path != "/user":
 		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
@@ -175,9 +188,9 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			pull["mergeable"], pull["mergeable_state"] = false, "dirty"
 		}
 		body = pull
-	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-runs?"):
+	case strings.HasPrefix(path, "/repos/acme/app/commits/"+head+"/check-runs?"):
 		runs := []map[string]any{}
-		for _, c := range f.checks[f.head] {
+		for _, c := range checks {
 			suite := c.Suite
 			if suite == 0 {
 				suite = 9
@@ -190,10 +203,15 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			runs = append(runs, run)
 		}
 		body = map[string]any{"total_count": len(runs), "check_runs": runs}
-	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/check-suites?"):
+	case strings.HasPrefix(path, "/repos/acme/app/commits/"+head+"/check-suites?"):
 		body = map[string]any{"total_count": len(f.suites), "check_suites": append([]map[string]any{}, f.suites...)}
-	case strings.HasPrefix(path, "/repos/acme/app/commits/"+f.head+"/status?"):
+	case strings.HasPrefix(path, "/repos/acme/app/commits/"+head+"/status?"):
 		body = map[string]any{"state": "success", "statuses": append([]map[string]any{}, f.statuses...)}
+	case isBranch && f.branches[branch] != "":
+		body = map[string]any{"name": branch, "commit": map[string]any{"sha": f.branches[branch]}}
+	case strings.HasPrefix(path, "/repos/acme/app/commits/") && strings.HasSuffix(path, "?per_page=1") &&
+		strings.HasPrefix(head, strings.TrimSuffix(strings.TrimPrefix(path, "/repos/acme/app/commits/"), "?per_page=1")):
+		body = map[string]any{"sha": head}
 	case path == "/repos/acme/app/branches/main":
 		checks := []map[string]any{}
 		for _, name := range f.required {
@@ -208,7 +226,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		if f.queued != nil {
 			nodes = append(nodes, f.queued)
 		}
-		pull := map[string]any{"state": "OPEN", "isDraft": false, "isInMergeQueue": f.inQueue, "mergeable": "MERGEABLE", "headRefOid": cmp.Or(f.queueHead, f.head),
+		pull := map[string]any{"state": "OPEN", "isDraft": false, "isInMergeQueue": f.inQueue, "mergeQueueEntry": map[string]any{"headCommit": map[string]any{"oid": f.entryHead}}, "mergeable": "MERGEABLE", "headRefOid": cmp.Or(f.queueHead, f.head),
 			"mergeStateStatus": "BLOCKED", "reviewDecision": nil, "timelineItems": map[string]any{"nodes": nodes}}
 		if f.canMerge {
 			pull["mergeStateStatus"] = "CLEAN"
