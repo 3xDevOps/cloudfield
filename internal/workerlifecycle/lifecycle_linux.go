@@ -64,6 +64,7 @@ type Records interface {
 	PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error
 	BeginWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	UnplaceRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
+	ReturnRunToServer(ctx context.Context, run domain.RunID, now time.Time) error
 	UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
 	NextWorkerCall(ctx context.Context, run domain.RunID, generation, after int64, op string, now time.Time) (store.WorkerCall, error)
 	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error
@@ -73,6 +74,7 @@ type Records interface {
 	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
 	WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error)
 	LastWorkerCall(ctx context.Context, run domain.RunID, generation int64) (int64, error)
+	WorkerCallStatus(ctx context.Context, run domain.RunID, generation int64) (store.WorkerCall, string, error)
 	CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	// GetHost is the joined machine of that ID, and store.ErrNotFound
 	// where there is none.
@@ -122,6 +124,7 @@ type Placer interface {
 	Reservation(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Superseded(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Close(session string, generation int64) (workerplacement.Reservation, error)
+	Abandon(ctx context.Context, session string, generation int64) (workerplacement.Reservation, error)
 	Settle(session string, generation int64) (workerplacement.Reservation, error)
 }
 
@@ -202,6 +205,8 @@ type Config struct {
 	Recovery workerpoint.Recovery
 	Points   workerpoint.Records
 	State    workerpoint.Mapping
+	// KeepLive is workerpoint.Points.KeepLive. It is not required.
+	KeepLive bool
 
 	// Admitted is what the controller kept of the create of generation
 	// of run when its worker first admitted it.
@@ -274,7 +279,7 @@ func New(cfg Config) (*Lifecycle, error) {
 	}
 	l := &Lifecycle{cfg: cfg, busy: map[domain.RunID]*holding{}}
 	l.points = workerpoint.Points{
-		Recovery: cfg.Recovery, Records: cfg.Points, State: cfg.State, Now: cfg.Now,
+		Recovery: cfg.Recovery, Records: cfg.Points, State: cfg.State, Now: cfg.Now, KeepLive: cfg.KeepLive,
 		Reach: func(ctx context.Context, worker string) (workerpoint.Worker, error) { return l.reach(ctx, worker) },
 		Hold:  l.kept,
 	}
@@ -1043,29 +1048,4 @@ func (l *Lifecycle) Point(ctx context.Context, run domain.RunID, take func(worke
 		return artifact.Point{}, err
 	}
 	return take(l.points, ctx, s)
-}
-
-// Save stores what run's sandbox holds while it runs: the optional point
-// of its state disk (workerpoint.Points.Live), and then its checkout, which
-// work copies under the capture it is given. It is refused while another
-// operation holds the session, and any other operation ends it: a person
-// who pauses or stops the session never waits for a save to cross the link.
-func (l *Lifecycle) Save(ctx context.Context, run domain.RunID, work func(context.Context, artifact.Capture) error) error {
-	ctx, giveUp := context.WithCancel(ctx)
-	defer giveUp()
-	held, release := l.take(run, giveUp)
-	if held != nil {
-		return fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
-	}
-	defer release()
-	p, err := l.placed(ctx, run)
-	if err != nil {
-		return err
-	}
-	at := l.cfg.Now()
-	point, err := l.takePoint(context.WithValue(ctx, heldKey{}, run), run, p, l.points.Live)
-	if err != nil {
-		return err
-	}
-	return work(ctx, artifact.Capture{Run: run, Generation: p.Generation, Wake: point.Wake, At: at, Live: true})
 }

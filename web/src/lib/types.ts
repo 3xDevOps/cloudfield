@@ -3080,6 +3080,8 @@ export interface Host {
   sessions?: number
   /** 0 is no limit. */
   session_cap: number
+  /** Why it takes no new session now though it is turned on, a sentence shown as it is. */
+  takes_none?: string
   release?: string
   protocol?: number
   link: 'connected' | 'unreachable' | 'never'

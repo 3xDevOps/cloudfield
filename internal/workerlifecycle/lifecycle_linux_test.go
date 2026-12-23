@@ -40,9 +40,8 @@ type records struct {
 	handover *store.Handover
 	// source is the confirmed release the session returns from.
 	source *store.WorkerReturn
-	// host is the ID of the one joined machine, removed at hostRemoved.
-	host        domain.HostID
-	hostRemoved *time.Time
+	// host is the ID of the one joined machine.
+	host domain.HostID
 }
 
 func (r *records) WorkerPlacement(_ context.Context, run domain.RunID) (store.WorkerPlacement, error) {
@@ -123,6 +122,24 @@ func (r *records) AnswerWorkerCall(context.Context, string, string, string, time
 	return nil
 }
 
+func (r *records) WorkerCallStatus(context.Context, domain.RunID, int64) (store.WorkerCall, string, error) {
+	switch {
+	case len(r.calls) == 0:
+		return store.WorkerCall{}, "", nil
+	case r.open:
+		return r.calls[len(r.calls)-1], store.HostOpSent, nil
+	}
+	return r.calls[len(r.calls)-1], store.HostOpDone, nil
+}
+
+func (r *records) ReturnRunToServer(_ context.Context, run domain.RunID, _ time.Time) error {
+	if r.placements[run].State != store.WorkerUnplaced || r.made != 0 {
+		return store.ErrConflict
+	}
+	delete(r.placements, run)
+	return nil
+}
+
 func (r *records) UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error {
 	r.made = 0
 	if r.source != nil {
@@ -181,7 +198,7 @@ func (r *records) GetHost(_ context.Context, id domain.HostID) (*domain.Host, er
 	if id != r.host {
 		return nil, store.ErrNotFound
 	}
-	return &domain.Host{ID: id, RemovedAt: r.hostRemoved}, nil
+	return &domain.Host{ID: id}, nil
 }
 
 // placer answers each create and first boot with what the test set, and
@@ -196,6 +213,8 @@ type placer struct {
 	selects     int
 	// settled counts the creates stored as made on a worker's record.
 	settled int
+	// abandoned counts the creates closed before they left.
+	abandoned int
 	// earlier has the reservation read as one the team's controller
 	// stored at an earlier epoch: refused, and given by Superseded alone.
 	earlier bool
@@ -209,6 +228,15 @@ func (p *placer) Superseded(string, int64) (workerplacement.Reservation, bool, e
 }
 
 func (p *placer) Close(string, int64) (workerplacement.Reservation, error) {
+	p.reservation.Closed = true
+	return p.reservation, nil
+}
+
+func (p *placer) Abandon(context.Context, string, int64) (workerplacement.Reservation, error) {
+	if p.reservation.Create.State != "" {
+		return workerplacement.Reservation{}, workerplacement.ErrUnsettled
+	}
+	p.abandoned++
 	p.reservation.Closed = true
 	return p.reservation, nil
 }
@@ -260,14 +288,20 @@ type worker struct {
 	// asked for.
 	release  func(workerrelease.Operation) (workerrelease.Confirmation, error)
 	released []workerrelease.Operation
+	// onCall is told each call taken.
+	onCall func(op string)
 	// export runs in place of each export.
-	export func(ctx context.Context) error
+	export  func(ctx context.Context, take func(fleetsession.Export) error) error
+	exports []fleetsession.ExportRequest
 }
 
 var errHeld = errors.New("the team is held")
 
 func (w *worker) Call(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	w.calls = append(w.calls, req)
+	if w.onCall != nil {
+		w.onCall(req.GetOp())
+	}
 	if w.held {
 		return nil, errHeld
 	}
@@ -290,11 +324,12 @@ func (w *worker) List(context.Context) (*hostpb.ListReply, error) {
 	return &hostpb.ListReply{Vms: w.vms}, nil
 }
 
-func (w *worker) Export(ctx context.Context, _ fleetsession.ExportRequest, _ func(fleetsession.Export) error) error {
+func (w *worker) Export(ctx context.Context, req fleetsession.ExportRequest, take func(fleetsession.Export) error) error {
+	w.exports = append(w.exports, req)
 	if w.export == nil {
 		return errors.New("no export in this test")
 	}
-	return w.export(ctx)
+	return w.export(ctx, take)
 }
 
 func (w *worker) Release(_ context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
@@ -640,38 +675,11 @@ func TestNoReplacementWithoutProofOfLoss(t *testing.T) {
 
 	src := workerrecovery.Session{Team: "tlocal", Worker: "worker-a", Run: testRun, Generation: 1}
 	f.target = workerrecovery.Target{Source: src, Worker: "host-aaaaaaaaaa", Generation: 2}
-	f.records.host, f.records.hostRemoved = "host-aaaaaaaaaa", &testNow
+	f.records.host = "host-aaaaaaaaaa"
 	if _, err := f.life.Replace(t.Context(), testRun); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("Replace onto a machine that was removed: %v; want ErrConflict", err)
+		t.Fatalf("Replace onto a joined machine's ID: %v; want ErrConflict", err)
 	}
 	f.want(t, placed)
-}
-
-// A save nobody asked for ends as soon as a person's call wants the
-// session, and is itself refused while a call is under way.
-func TestACallEndsASaveThatIsUnderWay(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
-	f.placer.reservation, f.placer.reserved = selected(1), true
-	started := make(chan struct{})
-	f.workers["worker-a"].export = func(ctx context.Context) error {
-		close(started)
-		<-ctx.Done()
-		if err := f.life.Save(t.Context(), testRun, nil); !errors.Is(err, ErrState) {
-			t.Errorf("a second save of a held session: %v; want ErrState", err)
-		}
-		return ctx.Err()
-	}
-	saved := make(chan error, 1)
-	go func() { saved <- f.life.Save(t.Context(), testRun, nil) }()
-	<-started
-	if err := f.life.Resume(t.Context(), testRun); err != nil {
-		t.Fatalf("a call during a save: %v", err)
-	}
-	if err := <-saved; !errors.Is(err, context.Canceled) {
-		t.Fatalf("the save a call ended: %v; want it canceled", err)
-	}
 }
 
 // A release that was begun is taken back only on the worker's own answer

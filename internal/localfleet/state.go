@@ -53,6 +53,7 @@ type state struct {
 	LimitsSeq       int64             `json:"limits_seq"`
 	DenyList        string            `json:"deny_list"`
 	DenySeq         int64             `json:"deny_seq"`
+	DenyIssuedAt    time.Time         `json:"deny_issued_at"`
 	// Denied is the gone machines DenyList names.
 	Denied []string `json:"denied"`
 
@@ -84,16 +85,20 @@ type machine struct {
 	Order    string `json:"order"`
 	OrderSeq int64  `json:"order_seq"`
 	OrderRef string `json:"order_ref"`
-	// Ordered is the address Order assigns.
-	Ordered string `json:"ordered"`
+	// Ordered is the address Order assigns, and OrderedAt when it was
+	// signed.
+	Ordered   string    `json:"ordered"`
+	OrderedAt time.Time `json:"ordered_at"`
 	// WithdrawnAt is when the machine was first declared gone. Nothing is
 	// ever assigned to it again.
 	WithdrawnAt *time.Time `json:"withdrawn_at,omitempty"`
 
-	Applied  inventoryv1.Applied   `json:"applied"`
-	Staged   inventoryv1.Staged    `json:"staged"`
-	Events   []inventoryv1.Event   `json:"events,omitempty"`
-	Holdings []inventoryv1.Holding `json:"holdings,omitempty"`
+	Applied inventoryv1.Applied `json:"applied"`
+	Staged  inventoryv1.Staged  `json:"staged"`
+	Events  []inventoryv1.Event `json:"events,omitempty"`
+	// StagedBytes is the length of the batches Events came in.
+	StagedBytes int                   `json:"staged_bytes,omitempty"`
+	Holdings    []inventoryv1.Holding `json:"holdings,omitempty"`
 }
 
 func (m *machine) assigned() bool { return m != nil && m.WithdrawnAt == nil && m.Order != "" }
@@ -249,7 +254,8 @@ func (s *state) issueDenyList(k keys, now time.Time) error {
 			denied = append(denied, id)
 		}
 	}
-	if s.DenyList != "" && slices.Equal(denied, s.Denied) {
+	// One dated ahead of a clock that was set back is refused everywhere.
+	if s.DenyList != "" && slices.Equal(denied, s.Denied) && !now.Before(s.DenyIssuedAt) {
 		return nil
 	}
 	seq := next(s.DenySeq, now)
@@ -260,7 +266,7 @@ func (s *state) issueDenyList(k keys, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	s.DenyList, s.DenySeq, s.Denied = doc, seq, denied
+	s.DenyList, s.DenySeq, s.DenyIssuedAt, s.Denied = doc, seq, signed.At(now).Time, denied
 	return nil
 }
 
@@ -341,7 +347,7 @@ func (s *state) order(k keys, id string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	m.Order, m.OrderSeq, m.OrderRef, m.Ordered = doc, o.Seq, workercheck.Reference(doc), o.Address
+	m.Order, m.OrderSeq, m.OrderRef, m.Ordered, m.OrderedAt = doc, o.Seq, workercheck.Reference(doc), o.Address, o.IssuedAt.Time
 	return nil
 }
 

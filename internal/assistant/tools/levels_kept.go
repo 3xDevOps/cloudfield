@@ -332,6 +332,7 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	account_login_per_use task_bytes subsessions.finished subsessions.failed open_subsessions acp status_seq no_fallback paused resume_waiting
 	asleep_saved asleep_in_memory waking conversation_resumable protected outcome_unseen finish_unopened
 	unanswered_questions unacked_messages detached repos[].primary
+	machine.id machine.state machine.since machine.saved_at
 	sandbox.disk.bytes sandbox.disk.limit_bytes sandbox.disk.allowance_bytes sandbox.disk.bound_bytes sandbox.disk.parts.root
 	sandbox.disk.parts.data sandbox.disk.parts.cache sandbox.disk.parts.state sandbox.disk.parts.checkouts
 	sandbox.disk.parts.memory sandbox.disk.parts.base

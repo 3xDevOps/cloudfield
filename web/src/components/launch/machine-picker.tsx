@@ -11,6 +11,7 @@ const automatic = 'automatic'
 function machineState(machine: Host): { free?: string; refused?: string } {
   if (machine.link !== 'connected') return { refused: 'Unreachable' }
   if (!machine.home_allowed) return { refused: 'Off for your sessions' }
+  if (machine.takes_none) return { refused: 'Takes none now' }
   const report = machine.report
   return { free: report && `${report.cpu_count} CPUs, ${gib(report.mem_available_bytes)} free` }
 }

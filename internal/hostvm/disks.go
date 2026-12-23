@@ -89,13 +89,23 @@ func (t *Teams) BindDisks(d Disks) {
 	t.disks = d
 }
 
+// BindStateDirs has the machine take a VM that sees directories of its state
+// disk at paths of its home (HostSpec.state_dirs). A machine joined to one
+// team's own server calls it, before the machine takes a call; every other
+// refuses such a VM.
+func (t *Teams) BindStateDirs() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stateDirs = true
+}
+
 // Takes is Takes for this machine: where disks are bound it also takes a
 // VM with one checkout and a state disk, of which it checks the shape and
 // leaves the binding to the create. Such a VM may have a home and sockets
 // where streams are bound too.
 func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	t.mu.Lock()
-	bound, streams := t.disks != nil, t.streams != nil
+	bound, streams, dirs := t.disks != nil, t.streams != nil, t.stateDirs
 	t.mu.Unlock()
 	if !bound || !onDisks(h) {
 		return Takes(run, generation, h)
@@ -106,7 +116,7 @@ func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	if _, _, err := streamMounts("/", h); err != nil {
 		return err
 	}
-	return Takes(run, generation, withoutDisks(h, streams))
+	return Takes(run, generation, withoutDisks(h, streams, dirs))
 }
 
 // Streams carries, on this machine, the connections a session VM makes to
@@ -369,9 +379,12 @@ func (b Bound) withStateDirs(h *hostpb.HostSpec) []runtime.Mount {
 // withoutDisks is h with no checkout, no state disk and no cache, as the
 // checks of every other VM read it, and with no home and no sockets where streams
 // carry them: a machine that binds none still refuses both.
-func withoutDisks(h *hostpb.HostSpec, streams bool) *hostpb.HostSpec {
+func withoutDisks(h *hostpb.HostSpec, streams, dirs bool) *hostpb.HostSpec {
 	h = proto.CloneOf(h)
-	h.Checkouts, h.StateDisk, h.StateDirs, h.Cache = nil, false, nil, false
+	h.Checkouts, h.StateDisk, h.Cache = nil, false, false
+	if dirs {
+		h.StateDirs = nil
+	}
 	if streams {
 		h.Home, h.Sockets = nil, nil
 	}
@@ -388,7 +401,7 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 	if err := diskShape(h); err != nil {
 		return runtime.Spec{}, err
 	}
-	spec, err := asked(run, generation, withoutDisks(h, s.unlisten != nil))
+	spec, err := asked(run, generation, withoutDisks(h, s.unlisten != nil, s.stateDirs))
 	if err != nil {
 		return runtime.Spec{}, err
 	}

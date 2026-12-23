@@ -58,7 +58,7 @@ type Session struct {
 	Epoch int64
 }
 
-// Points takes recovery points. Every field is set.
+// Points takes recovery points. Every field but KeepLive is set.
 type Points struct {
 	Recovery Recovery
 	Records  Records
@@ -71,15 +71,18 @@ type Points struct {
 	// State is the state disk's directory for every session given.
 	State Mapping
 	Now   func() time.Time
+	// KeepLive has Live return the newest point where the running
+	// sandbox's disk is still the one it holds, and store nothing.
+	KeepLive bool
 }
 
 // Live stores a point from a clone of the state disk of s's running
 // sandbox. It is an optional point: workerrecovery.ErrTooSoon says one was
-// kept less than two minutes before, and nothing was stored. A disk that
-// has not changed since the newest point is not sent: the worker's header
-// names its digest, and the kept point is returned at its own time.
+// kept less than two minutes before, and nothing was stored. With KeepLive a
+// disk that has not changed since the newest point is not sent: the worker's
+// header names its digest, and the kept point is returned at its own time.
 func (p Points) Live(ctx context.Context, s Session) (artifact.Point, error) {
-	return p.take(ctx, s, fleetsession.ExportLive)
+	return p.take(ctx, s, fleetsession.ExportLive, 0)
 }
 
 // Paused stores the point a pause of s's session is owed: a clone taken
@@ -87,7 +90,7 @@ func (p Points) Live(ctx context.Context, s Session) (artifact.Point, error) {
 // data. It is never held back for a point kept shortly before, and is not
 // clean: the sandbox did not shut down.
 func (p Points) Paused(ctx context.Context, s Session) (artifact.Point, error) {
-	return p.take(ctx, s, fleetsession.ExportFrozen)
+	return p.take(ctx, s, fleetsession.ExportFrozen, 0)
 }
 
 // Stopped stores the state disk of s's stopped sandbox as a point, and
@@ -97,7 +100,17 @@ func (p Points) Paused(ctx context.Context, s Session) (artifact.Point, error) {
 // goes through workercapture.Capture with what Parked gives, not through
 // here as well.
 func (p Points) Stopped(ctx context.Context, s Session) (artifact.Point, error) {
-	return p.take(ctx, s, fleetsession.ExportStopped)
+	return p.take(ctx, s, fleetsession.ExportStopped, 0)
+}
+
+// Finished is Stopped for a sandbox whose main process exited at wake, with
+// nothing more to do on its checkout: a unit that still stays up for that
+// is powered off first. A sandbox at another wake is not touched.
+func (p Points) Finished(ctx context.Context, s Session, wake uint64) (artifact.Point, error) {
+	if wake == 0 {
+		return artifact.Point{}, errors.New("workerpoint: a finished sandbox has a wake")
+	}
+	return p.take(ctx, s, fleetsession.ExportStopped, wake)
 }
 
 // take stores the point of one export. The point's time is taken before
@@ -114,7 +127,7 @@ func (p Points) Stopped(ctx context.Context, s Session) (artifact.Point, error) 
 // damaged object never reads back again, so the disk is stored as a new
 // point and the damaged one gives up its place. A stopped or paused disk is
 // owed a point of its own, so a live point never stands for it.
-func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKind) (point artifact.Point, err error) {
+func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKind, finish uint64) (point artifact.Point, err error) {
 	if err = p.usable(); err != nil {
 		return artifact.Point{}, err
 	}
@@ -129,7 +142,7 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 	}
 	at := p.Now().UTC()
 	asked := false
-	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: kind}
+	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: kind, Finish: finish}
 	err = worker.Export(ctx, req, func(e fleetsession.Export) error {
 		if asked {
 			return errors.New("workerpoint: the worker answered an export twice")
@@ -138,15 +151,21 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 		if refusal := p.answers(s, kind, e); refusal != nil {
 			return refusal
 		}
+		if finish != 0 && e.Inventory.Wake != finish {
+			return errors.New("workerpoint: the sandbox is not at the wake it was finished at")
+		}
 		live := kind == fleetsession.ExportLive
 		capture := artifact.Capture{
 			Run: s.Run, Generation: s.Generation, Wake: e.Inventory.Wake, At: at, Live: live,
 			Clean: kind == fleetsession.ExportStopped && e.Clean,
 		}
 		lost := false
-		points, readErr := p.Records.StatePoints(ctx, s.Run)
-		if readErr != nil {
-			return readErr
+		var points []artifact.Point
+		if !live || p.KeepLive {
+			var readErr error
+			if points, readErr = p.Records.StatePoints(ctx, s.Run); readErr != nil {
+				return readErr
+			}
 		}
 		if len(points) > 0 {
 			if last := points[0]; (live || !last.Live) && last.Generation == s.Generation && last.Wake == e.Inventory.Wake &&

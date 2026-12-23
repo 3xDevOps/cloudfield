@@ -577,8 +577,15 @@ func TestRemoteGitSurfacesATransientListFailure(t *testing.T) {
 	if _, err := r.Git(t.Context(), "run-a"); err == nil || errors.Is(err, guest.ErrVMNotRunning) {
 		t.Fatalf("git on a transient List failure = %v; want a surfaced error, not ErrVMNotRunning", err)
 	}
-	// Once the VM has definitively ended, git reports it not running.
+	// Once Main has exited the VM stays up for the work on its checkout, and
+	// its git answers. Once it is off, git reports it not running.
 	hosts.exit(0)
+	if _, err := r.Git(t.Context(), "run-a"); err != nil {
+		t.Errorf("git of a VM whose Main exited = %v; want it to answer", err)
+	}
+	hosts.mu.Lock()
+	hosts.vms["run-a"].UnitActive = false
+	hosts.mu.Unlock()
 	if _, err := r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
 		t.Errorf("git of an ended VM = %v; want ErrVMNotRunning", err)
 	}

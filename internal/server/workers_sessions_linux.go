@@ -132,6 +132,9 @@ func (s *workerSessions) shown(ctx context.Context, worker string) error {
 // eligible is nil only while a create may be staged on worker now: the
 // one build stands and worker is shown to run it.
 func (s *workerSessions) eligible(ctx context.Context, worker string) error {
+	if s.removing.of(worker) {
+		return fmt.Errorf("server: machine %s is being removed", worker)
+	}
 	if err := s.oneBuild(ctx); err != nil {
 		return err
 	}
@@ -146,15 +149,7 @@ func (s *workerSessions) eligible(ctx context.Context, worker string) error {
 // was stored with. A boot is checked in routed, on the worker the
 // session's record names.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	switch op := req.GetOp(); {
-	case op == "pause" && h.s.joined:
-		var reply *hostpb.CallReply
-		err := h.s.saveThenPause(ctx, domain.RunID(req.GetRunId()), func() (callErr error) {
-			reply, callErr = h.Hosts.Call(ctx, host, req)
-			return callErr
-		})
-		return reply, err
-	case op == "destroy" && h.s.joined:
+	if req.GetOp() == "destroy" && h.s.joined {
 		// The VM of a session whose machine was removed is that machine's
 		// to discard: nothing is asked of it, and the session is here.
 		run := domain.RunID(req.GetRunId())
@@ -163,10 +158,8 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 				return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
 			}
 		}
-		h.s.saved.pause(run, false)
-		return h.Hosts.Call(ctx, host, req)
-	case op != "create":
-		h.s.saved.pause(domain.RunID(req.GetRunId()), false)
+	}
+	if req.GetOp() != "create" {
 		return h.Hosts.Call(ctx, host, req)
 	}
 	checkouts := req.GetSpec().GetCheckouts()
@@ -300,6 +293,19 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 	return store.WorkersNone, nil
 }
 
+// BackToServer is scheduler.MachineReturns: run, which a launch gave to a
+// joined machine that made nothing for it, is this server's own from here.
+func (s *workerSessions) BackToServer(ctx context.Context, run domain.RunID) error {
+	p, err := s.db.WorkerPlacement(ctx, run)
+	if err != nil {
+		return err
+	}
+	if err = s.lifecycle.GiveBack(ctx, run); err != nil {
+		return err
+	}
+	return s.packs.forget(string(run), p.Generation)
+}
+
 // Placed is the worker that holds run's sandbox now and that sandbox's
 // generation, and no worker for a session on workers that none holds. It
 // reads the session's record and changes nothing. A session that is not
@@ -395,6 +401,9 @@ func (s *workerSessions) reconcile(worker string) {
 	}
 	for _, f := range findings {
 		slog.Info("server: a session on workers is not simply placed", "session", f.Run, "was", f.Was.State, "now", f.Now.State, "note", f.Note)
+	}
+	if s.joined {
+		s.settleRemovals(ctx, worker)
 	}
 }
 

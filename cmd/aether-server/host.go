@@ -375,6 +375,8 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr, 
 	if err != nil {
 		return err
 	}
+	// The service enrols this machine under the same lock.
+	unlock()
 	switch {
 	case bareVMs && joined.Pinned():
 		_, _ = fmt.Fprintf(w, "this machine also runs bare VMs for the server, for team %s: each needs a placement grant signed with the key the server showed, which this machine keeps in %s and takes from no later connection\n", joined.Team, hostlink.LinkPath(dataDir))
@@ -545,7 +547,7 @@ func awaitSessionHost(ctx context.Context, w io.Writer, dataDir string) error {
 		}
 	}
 	_, _ = fmt.Fprintf(w, "joined, but this machine cannot run sessions yet. It keeps trying; see how it goes with: sudo %s host status\n", selfupdate.ServerCommand())
-	return ownStatus(w, dataDir)
+	return ownStatus(w, dataDir, true)
 }
 
 // removedStatus says what is left on a machine its server removed, and
@@ -647,7 +649,8 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 		_, _ = fmt.Fprintf(w, ", mode %s", st.Mode)
 	}
 	_, _ = fmt.Fprintln(w)
-	report := ownStatus
+	linked := st.State == hostlink.StateConnected && now.Sub(st.UpdatedAt) <= 3*hostproto.ReportInterval
+	report := func(w io.Writer, dataDir string) error { return ownStatus(w, dataDir, linked) }
 	if st.State == hostlink.StateRefused && st.Error == sshd.BannerNotAHost {
 		report = removedStatus
 	}
@@ -657,7 +660,7 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 	if u := hostfreeze.Unconfirmed(dataDir); u != "" {
 		_, _ = fmt.Fprintf(w, "session VMs: freeze not confirmed, %s\n", u)
 	}
-	if st.State != hostlink.StateConnected || now.Sub(st.UpdatedAt) > 3*hostproto.ReportInterval {
+	if !linked {
 		return errHostNotLinked
 	}
 	return nil

@@ -322,6 +322,14 @@ func TestHostWireShapesTheLinkState(t *testing.T) {
 	}
 }
 
+func TestAHostShowsHowManySessionsItHolds(t *testing.T) {
+	t.Parallel()
+	v := hostView{sessions: map[domain.HostID]int{"host-a": 5}}
+	if a, b := v.wire(&domain.Host{ID: "host-a"}, HostLinkState{}), v.wire(&domain.Host{ID: "host-b"}, HostLinkState{}); a.Sessions != 5 || b.Sessions != 0 {
+		t.Fatalf("sessions = %d and %d; want 5 and 0", a.Sessions, b.Sessions)
+	}
+}
+
 // A code the dashboard made joins a machine as one the console printed
 // does, a second code replaces the first, and neither reaches the audit
 // history.

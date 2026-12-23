@@ -28,7 +28,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
@@ -80,11 +79,12 @@ func hostOwnServe(ctx context.Context, dir string, freezer *hostfreeze.Freezer) 
 		return err
 	}
 	files := newOwnVMFiles()
+	parts.Fetched = files.fetched
 	install := installServerRelease(selfupdate.DefaultChecker().BaseURL(), notes.state.Joined)
 	beside.Go(func() { files.keep(serving) })
-	beside.Go(func() { followServer(serving, dir, notes, install, stop) })
+	beside.Go(func() { followServer(serving, dir, notes, joined.Settings, install, stop) })
 	opts := fleetOptions(dir)
-	opts.Dialer = link
+	opts.Dialer, opts.Preparing = link, files.preparing
 	opts.Machine.KVM = func() error {
 		if kvmErr := serversetup.CheckKVM(kvmDevice); kvmErr != nil {
 			return kvmErr
@@ -120,8 +120,12 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 	if err != nil {
 		return workerParts{}, err
 	}
+	var images []string
+	if joined.Settings.SessionImage != "" {
+		images = append(images, joined.Settings.SessionImage)
+	}
 	return workerParts{
-		Slices: &settings,
+		Slices: &settings, Images: images,
 		Basis: func() (fleetsession.Basis, error) {
 			cores, _ := scheduler.HostCores()
 			usage, usageErr := disk.Filesystem(dir)
@@ -148,7 +152,7 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 		},
 		Inventory: inventory,
 		StateName: hostproto.StateDir, StateTarget: hostproto.StateTarget,
-		Own: true, BrowserImage: server.DefaultBrowserImage,
+		Own: true, BrowserImage: browserImageOf(joined.Settings),
 	}, nil
 }
 
@@ -267,6 +271,9 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 	if err != nil {
 		return err
 	}
+	if err = hostlink.RefuseServerDataDir(dir); err != nil {
+		return err
+	}
 	removed, err := hostlink.Removed(ctx, dir)
 	if err != nil {
 		return fmt.Errorf("the server at %s cannot be asked whether it removed this machine, so nothing was deleted: %w", link.Primary, err)
@@ -293,6 +300,11 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 		} else if !yes {
 			return errors.New("nothing was deleted")
 		}
+	}
+	// On a machine that runs a server too, the slice holds that server's
+	// sessions.
+	if _, err = hostfreeze.New(dir); err != nil {
+		return fmt.Errorf("nothing was deleted: %w", err)
 	}
 	if err = stopHostService(ctx); err != nil {
 		return err

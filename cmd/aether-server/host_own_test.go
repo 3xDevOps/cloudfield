@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -127,6 +128,21 @@ func TestARemovedMachineSaysWhatIsLeft(t *testing.T) {
 	}
 }
 
+// Sessions on a machine that does not reach its server are frozen, and it
+// never says that it is ready.
+func TestAMachineWithNoLinkDoesNotSayReady(t *testing.T) {
+	t.Parallel()
+	dir, now := hostOf(t), time.Now()
+	writeHostFile(t, dir, "fleet-status.json", fleetlink.Status{State: fleet.StateReady, VMs: 2, Accepted: true, AcceptedAt: now, UpdatedAt: now})
+	for state, want := range map[string]string{hostlink.StateConnected: "sessions: ready, 2 here", hostlink.StateUnreachable: "sessions: 2 here, stopped where they are"} {
+		writeHostFile(t, dir, "status.json", hostlink.Status{State: state, Since: now, UpdatedAt: now})
+		var out bytes.Buffer
+		if _ = hostStatus(&out, dir, now); !strings.Contains(out.String(), want) {
+			t.Errorf("status of a link that is %s does not say %q:\n%s", state, want, out.String())
+		}
+	}
+}
+
 // What cannot be shown to be removed is never deleted or joined over.
 func TestAMachineWhoseServerCannotBeAskedIsLeftAsItIs(t *testing.T) {
 	t.Parallel()
@@ -144,5 +160,58 @@ func TestAMachineWhoseServerCannotBeAskedIsLeftAsItIs(t *testing.T) {
 	}
 	if _, err = fleetlink.ReadJoined(dir); err != nil {
 		t.Errorf("the enrolment is gone: %v", err)
+	}
+}
+
+// On a machine that holds a server's data nothing is asked, ended or
+// deleted, whatever it joined before.
+func TestSessionsAreNotDiscardedOnAServer(t *testing.T) {
+	t.Parallel()
+	dir := hostOf(t)
+	if err := os.WriteFile(filepath.Join(dir, "aether.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := discardSessions(t.Context(), &bytes.Buffer{}, dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "a Cloudfield server's data directory") {
+		t.Errorf("discard-sessions on a server = %v", err)
+	}
+	if held, heldErr := heldSessions(dir); heldErr != nil || len(held) != 1 {
+		t.Errorf("the machine holds %v, %v; want its session still", held, heldErr)
+	}
+}
+
+// A machine whose server names another browser or session image than its
+// service began with starts again for it, and otherwise goes on.
+func TestAMachineStartsAgainForItsServersImages(t *testing.T) {
+	t.Parallel()
+	running, err := fleetlink.BinarySHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		session, browser string
+		restarts         bool
+	}{
+		"the same images":       {"session:1", "browser:1", false},
+		"another session image": {"session:2", "browser:1", true},
+		"another browser":       {"session:1", "browser:2", true},
+	} {
+		dir := hostOf(t)
+		writeHostFile(t, dir, "fleet.json", map[string]any{
+			"url": "https://" + noServer, "pin": "sha256:test", "worker_id": "host-1", "cell_id": "cell-1", "of_server": true,
+			"settings": map[string]any{"profile": "own", "build_sha256": running, "session_image": c.session, "browser_image": c.browser},
+		})
+		notes, err := openOwnNotes(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		restarted := false
+		followServer(ctx, dir, notes, fleet.Settings{SessionImage: "session:1", BrowserImage: "browser:1"},
+			func(context.Context, fleet.Settings) error { return errors.New("no install is due") }, func() { restarted = true })
+		cancel()
+		if restarted != c.restarts {
+			t.Errorf("%s: started again %v, want %v", name, restarted, c.restarts)
+		}
 	}
 }

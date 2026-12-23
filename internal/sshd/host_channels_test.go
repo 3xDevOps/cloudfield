@@ -19,9 +19,11 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 )
 
 type fakeHostCalls struct {
@@ -341,5 +343,62 @@ func TestAHostReachesTheFleetEndpointsOnItsLink(t *testing.T) {
 	hello(t, pc)
 	if _, err = openRaw(t, client, hostproto.ChannelFleet, nil); !errors.As(err, &refused) || refused.Reason != ssh.UnknownChannelType || refused.Message != "turn on durable-commits" {
 		t.Fatalf("a fleet channel to a server with no endpoints = %v", err)
+	}
+}
+
+// Where every worker is a joined host, a key signs in as a worker only
+// while it is one's: a stranger's key and a removed host's are refused
+// before they hold a connection.
+func TestOnlyAJoinedHostSignsInAsAWorker(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) {
+		c.WorkersAreHosts = true
+		c.WorkerAdmit = func(context.Context, *HostConn, workeradmission.Presented) (string, func(), error) {
+			return "", nil, errors.New("not in this test")
+		}
+	})
+	signsIn := func(signer ssh.Signer) bool {
+		t.Helper()
+		client, _, err := e.dialHost(linkwire.UserWorker, signer)
+		if err == nil {
+			_ = client.Close()
+		}
+		return err == nil
+	}
+	if signsIn(newSigner(t)) {
+		t.Fatal("a key of no host signed in as a worker")
+	}
+	signer, h := e.joinHost(t)
+	if !signsIn(signer) {
+		t.Fatal("a joined host's key does not sign in as a worker")
+	}
+	asSuperAdmin(t, e)
+	if err := e.db.RemoveHost(t.Context(), h.ID, e.member.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if signsIn(signer) {
+		t.Fatal("a removed host's key signed in as a worker")
+	}
+}
+
+// A stream asked of a machine whose link is cut before it answers fails as
+// one of a machine that does not answer.
+func TestAStreamToACutMachineSaysItDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	signer, h := e.joinHost(t)
+	client := e.linkHost(t, signer)
+	asked := client.HandleChannelOpen(hostproto.ChannelGuest)
+	pc, err := openControl(t, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello(t, pc)
+	go func() {
+		<-asked
+		_ = client.Close()
+	}()
+	if _, err = e.srv.OpenHostGuest(t.Context(), h.ID, nil); !errors.Is(err, ErrHostNotLinked) || !strings.Contains(err.Error(), "the machine does not answer") {
+		t.Fatalf("a stream on a link that was cut = %v", err)
 	}
 }

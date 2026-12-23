@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -138,16 +139,31 @@ func enrolHost(ctx context.Context, dir string, link *hostlink.Fleet, notes *own
 
 // ownVMFiles puts the Cloud Hypervisor and the guest kernel of this
 // binary's release in place, and says until then that no session VM may
-// start. The sessions already here are served meanwhile.
+// start, and until the session image is here that the machine is still
+// getting ready. The sessions already here are served meanwhile.
 type ownVMFiles struct {
-	mu  sync.Mutex
-	err error
+	mu         sync.Mutex
+	err, image error
 }
 
 func (f *ownVMFiles) ready() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.err
+}
+
+// preparing is fleetlink.Options.Preparing.
+func (f *ownVMFiles) preparing() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.image
+}
+
+// fetched is workerParts.Fetched.
+func (f *ownVMFiles) fetched(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.image = err
 }
 
 func (f *ownVMFiles) set(err error) {
@@ -157,7 +173,10 @@ func (f *ownVMFiles) set(err error) {
 }
 
 func newOwnVMFiles() *ownVMFiles {
-	return &ownVMFiles{err: errors.New("the files session VMs need are being checked")}
+	return &ownVMFiles{
+		err:   errors.New("the files session VMs need are being checked"),
+		image: errors.New("the session image is being fetched"),
+	}
 }
 
 func (f *ownVMFiles) keep(ctx context.Context) {
@@ -186,10 +205,17 @@ const (
 	followMost  = 10 * time.Minute
 )
 
+// browserImageOf is the image of the browser beside each session here: the
+// server's, or this build's where the server names none.
+func browserImageOf(s fleet.Settings) string {
+	return cmp.Or(s.BrowserImage, server.DefaultBrowserImage)
+}
+
 // followServer installs the release the server runs whenever this machine
 // runs another build, and then calls restart and returns. It says in notes
-// why it cannot.
-func followServer(ctx context.Context, dir string, notes *ownNotes, install func(context.Context, fleet.Settings) error, restart func()) {
+// why it cannot. It also restarts for other images than those of started,
+// the settings this service began with: the VMs run on through it.
+func followServer(ctx context.Context, dir string, notes *ownNotes, started fleet.Settings, install func(context.Context, fleet.Settings) error, restart func()) {
 	running, err := fleetlink.BinarySHA256()
 	if err != nil {
 		notes.set(func(s *ownState) { s.Update = fmt.Sprintf("this machine cannot read its own binary: %v", err) })
@@ -208,6 +234,10 @@ func followServer(ctx context.Context, dir string, notes *ownNotes, install func
 		case readErr != nil:
 		case strings.EqualFold(joined.Settings.BuildSHA256, running):
 			notes.set(func(s *ownState) { s.Update = "" })
+			if joined.Settings.SessionImage != started.SessionImage || browserImageOf(joined.Settings) != browserImageOf(started) {
+				restart()
+				return
+			}
 		case joined.Settings.BuildSHA256 != tried || !time.Now().Before(next):
 			if joined.Settings.BuildSHA256 != tried {
 				tried, wait = joined.Settings.BuildSHA256, 0
@@ -284,8 +314,9 @@ func installRelease(ctx context.Context, baseURL, self string, want fleet.Settin
 }
 
 // ownStatus prints, on a machine that joined a server, whether it can run
-// that server's sessions and what holds it back.
-func ownStatus(w io.Writer, dataDir string) error {
+// that server's sessions and what holds it back. linked says the link to
+// the server is up: without it no session here runs.
+func ownStatus(w io.Writer, dataDir string, linked bool) error {
 	state, err := readOwnState(dataDir)
 	if err != nil {
 		return err
@@ -309,6 +340,8 @@ func ownStatus(w io.Writer, dataDir string) error {
 		_, _ = fmt.Fprintln(w, "sessions: this machine has not finished its checks")
 	case err != nil:
 		return err
+	case !linked:
+		_, _ = fmt.Fprintf(w, "sessions: %d here, stopped where they are until the server is reached again; they go on by themselves then\n", st.VMs)
 	default:
 		_, _ = fmt.Fprintln(w, "sessions: "+readiness(st))
 		for _, f := range st.Failures {
@@ -334,6 +367,9 @@ func readiness(st fleetlink.Status) string {
 	case fleet.StateReady:
 		return "ready, " + here
 	case fleet.StateTesting:
+		if st.Reason == fleet.ReasonSessionImage {
+			return "getting the session image, " + here
+		}
 		return "checking this machine, " + here
 	case fleet.StateDraining, fleet.StateDrained:
 		return "takes no new one, " + here

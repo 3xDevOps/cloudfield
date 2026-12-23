@@ -3,6 +3,7 @@ package hostlink
 import (
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
@@ -28,7 +29,7 @@ func echoed(t *testing.T, f *Fleet, text string) error {
 		return err
 	}
 	if string(got) != text {
-		t.Fatalf("the fleet channel echoed %q, want %q", got, text)
+		return fmt.Errorf("the fleet channel echoed %q, want %q", got, text)
 	}
 	return nil
 }
@@ -43,11 +44,16 @@ func TestTheFleetIsReachedOnTheLinkThatIsUp(t *testing.T) {
 	if _, err := f.DialContext(t.Context(), "tcp", ""); !errors.Is(err, errLinkDown) {
 		t.Fatalf("a dial with no link = %v, want errLinkDown", err)
 	}
+	early := make(chan error, 1)
+	go func() { early <- echoed(t, f, "sent before the link was up") }()
 	l := startLinkWith(t, proxy.Addr(), edgeproto.ServerID(p.key.PublicKey()), ServeOptions{Fleet: f})
 	first := waitStatus(t, l, "connected", func(s Status) bool { return s.State == StateConnected })
 	waitFleet := func(what string) {
 		t.Helper()
 		waitStatus(t, l, what, func(Status) bool { return echoed(t, f, what) == nil })
+	}
+	if err := <-early; err != nil {
+		t.Errorf("a dial a moment before the link = %v, want it carried", err)
 	}
 	waitFleet("reachable")
 	key, err := f.PrimaryKey()

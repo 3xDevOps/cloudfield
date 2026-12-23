@@ -8,18 +8,20 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // savedPublisher is the git engine as a session whose machine is gone needs
 // it (gitengine.Engine.PublishSaved).
 type savedPublisher interface {
-	PublishSaved(ctx context.Context, run *domain.Run, message string, author domain.GitIdentity, signingKey []byte) (commit string, at time.Time, err error)
+	PublishSaved(ctx context.Context, run *domain.Run, message string, author domain.GitIdentity, signingKey []byte) (gitengine.LastWork, error)
 }
 
 // machineLeaver is a WorkerSessions whose sessions can leave a machine a
@@ -61,7 +63,7 @@ func (s *Scheduler) BringFromLostMachine(ctx context.Context, id domain.RunID, a
 		return fmt.Errorf("%w: machine %s was not removed, so session %s may still run there; remove the machine first", ErrInvalidTransition, host.Name, id)
 	}
 	// With no room for it here it stays where it is, to be asked again.
-	room, err := s.tryReserveCapacity(ctx, &memoryClaim{bytes: startupMemoryBytes, op: opLaunch})
+	room, err := s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: opLaunch, run: id})
 	if err != nil {
 		return err
 	}
@@ -74,15 +76,15 @@ func (s *Scheduler) BringFromLostMachine(ctx context.Context, id domain.RunID, a
 
 	message, author, key := s.commitIdentity(ctx, r, commitPrefix(domain.RunInterrupted)+taskLine(r.Task))
 	publishCtx, cancel := context.WithTimeout(ctx, finalCommitTimeout+finalPublishTimeout)
-	commit, savedAt, err := s.saves.PublishSaved(publishCtx, r, message, author, key)
+	last, err := s.saves.PublishSaved(publishCtx, r, message, author, key)
 	cancel()
 	if err != nil {
 		return err
 	}
-	if !savedAt.IsZero() {
-		s.recordFinal(ctx, id, finalResult{committed: commit, published: commit})
+	if !last.At.IsZero() {
+		s.recordFinal(ctx, id, finalResult{committed: last.Commit, published: last.Commit})
 	}
-	conversation, err := s.bringState(ctx, r)
+	conversation, err := s.bringState(ctx, r, last.State)
 	if err != nil {
 		return err
 	}
@@ -99,18 +101,31 @@ func (s *Scheduler) BringFromLostMachine(ctx context.Context, id domain.RunID, a
 	if err = s.endOnMachine(ctx, id, "machine "+host.Name+" was removed"); err != nil {
 		return err
 	}
-	s.publishTimeline(ctx, r.WorkspaceID, id, actor, events.TimelineNote, movedHere(host.Name, commit, savedAt, conversation))
+	s.publishTimeline(ctx, r.WorkspaceID, id, actor, events.TimelineNote, movedHere(host.Name, last, conversation))
 	return nil
 }
 
 // movedHere says what a session has left once it is the main server's.
-func movedHere(machine, commit string, savedAt time.Time, conversation bool) string {
+func movedHere(machine string, last gitengine.LastWork, conversation bool) string {
 	var text string
-	if savedAt.IsZero() {
-		text = fmt.Sprintf("This session is now on the main server. No files were saved from %s, so it has the last commit the main server has (%s).", machine, commit[:min(len(commit), 10)])
+	if last.At.IsZero() {
+		text = fmt.Sprintf("This session is now on the main server. No files were saved from %s, so it has the last commit the main server has (%s).", machine, last.Commit[:min(len(last.Commit), 10)])
 	} else {
 		text = fmt.Sprintf("This session is now on the main server, with its last save on %s, made %s. Later changes to its files are lost, and so is what was running.",
-			machine, savedAt.UTC().Format("2006-01-02 15:04 UTC"))
+			machine, last.At.UTC().Format("2006-01-02 15:04 UTC"))
+		if n := len(last.LeftOut); n > 0 {
+			told := make([]string, 0, maxLeftOutTold)
+			for _, work := range last.LeftOut[:min(n, maxLeftOutTold)] {
+				// What follows is how to keep it in a session that has it.
+				what, _, _ := strings.Cut(work, ": ")
+				told = append(told, what)
+			}
+			text += " That save left out: " + strings.Join(told, "; ")
+			if n > maxLeftOutTold {
+				text += fmt.Sprintf(" and %d more", n-maxLeftOutTold)
+			}
+			text += "."
+		}
 	}
 	if !conversation {
 		text += " Its conversation was not saved, so it starts a new one."
@@ -177,6 +192,9 @@ func (s *Scheduler) endOnMachine(ctx context.Context, id domain.RunID, reason st
 }
 
 const (
+	// maxLeftOutTold bounds what the timeline names of the work a save did
+	// not hold.
+	maxLeftOutTold = 5
 	// machineStateDir is the one directory a joined machine keeps on a
 	// session's state disk, which holds the numbered ones.
 	machineStateDir = "0"
@@ -186,11 +204,12 @@ const (
 	machineStatePrefix = "0:"
 )
 
-// bringState puts the newest saved state disk of r, whose machine is gone,
-// where a sandbox of this server takes it from, and reports whether there
-// was one. The list of its directories is this server's own already: it
+// bringState puts the saved state disk of r, whose machine is gone, where a
+// sandbox of this server takes it from, and reports whether there was one:
+// the disk of the point saved, no other where that is lost, and the newest
+// one where the checkout names none. The list of its directories is this server's own already: it
 // numbered them for the machine.
-func (s *Scheduler) bringState(ctx context.Context, r *domain.Run) (bool, error) {
+func (s *Scheduler) bringState(ctx context.Context, r *domain.Run, saved artifact.Digest) (bool, error) {
 	if s.cfg.StateObjects == nil {
 		return false, nil
 	}
@@ -219,6 +238,9 @@ func (s *Scheduler) bringState(ctx context.Context, r *domain.Run) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	if saved != (artifact.Digest{}) {
+		points = slices.DeleteFunc(points, func(p artifact.Point) bool { return p.Manifest != saved })
+	}
 	scratch, err := os.MkdirTemp(s.vmDatabasesRoot(), ".bring-")
 	if err != nil {
 		return false, fmt.Errorf("scheduler: bring the session's state disk here: %w", err)
@@ -227,7 +249,7 @@ func (s *Scheduler) bringState(ctx context.Context, r *domain.Run) (bool, error)
 	for _, p := range points {
 		from := filepath.Join(scratch, "state")
 		if err = s.cfg.StateObjects.RestoreState(ctx, p, from); err != nil {
-			slog.Warn("scheduler: a saved state disk does not read back; trying the one before", "run", r.ID, "saved", p.At, "error", err)
+			slog.Warn("scheduler: a saved state disk does not read back", "run", r.ID, "saved", p.At, "error", err)
 			continue
 		}
 		// The list goes first: a disk is there only once it can be read.

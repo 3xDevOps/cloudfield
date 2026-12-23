@@ -77,6 +77,12 @@ type workerParts struct {
 	Own bool
 	// BrowserImage is vm.Config's. Without it no session here has a browser.
 	BrowserImage string
+	// Images are fetched and built ahead of the first session that asks for
+	// one, which would otherwise wait for it.
+	Images []string
+	// Fetched, when set, is told why one of Images is not here yet, and nil
+	// once all are.
+	Fetched func(error)
 }
 
 func (p workerParts) check() error {
@@ -435,6 +441,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	residents.BindClaims(staged)
 	if parts.Own {
 		residents.DiscardUnstarted()
+		teams.BindStateDirs()
 	}
 	// What a stop of this service left admitted and not known to be up is
 	// settled from the VMs as they are, before any controller is served.
@@ -503,7 +510,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 				return &hoststage.Stager{Dir: staged}, nil
 			},
 		},
-		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets},
+		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets, Blocks: parts.Own},
 		Admitted: residents.Admitted,
 		Made:     residents.Made,
 		Vsock:    engine.VsockPath,
@@ -518,6 +525,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		var running sync.WaitGroup
 		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
 		running.Go(func() { sendInventory(background, dir, sender) })
+		running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
 		defer func() {
 			stop()
 			running.Wait()
@@ -633,6 +641,36 @@ func workerNeverHeld(dataDir string) error {
 		return fmt.Errorf("this machine has taken VM calls for %d teams (%s), and this release cannot check that each VM's work was received before the VM left", len(journals), journals[0])
 	}
 	return nil
+}
+
+// imageRetry is how long after a failure an image is asked for again.
+const imageRetry = time.Minute
+
+// fetchImages has the image store hold each of refs, one after another, and
+// tells fetched how it goes.
+func fetchImages(ctx context.Context, images *vmimage.Store, refs []string, fetched func(error)) {
+	if fetched == nil {
+		fetched = func(error) {}
+	}
+	for _, ref := range refs {
+		for {
+			_, err := images.BaseDisk(ctx, ref)
+			if err == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Warn("host serve: a session image is not here yet", "image", ref, "error", err)
+			fetched(fmt.Errorf("fetch the session image %s: %w", ref, err))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(imageRetry):
+			}
+		}
+	}
+	fetched(nil)
 }
 
 // sendInventory publishes what this machine holds every inventoryEvery,

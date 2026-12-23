@@ -28,8 +28,9 @@ const (
 )
 
 // claim is the room of a session that was picked for a place and holds
-// none there yet. A create of the same size there takes its place.
+// none there yet. The session's create there takes its place.
 type claim struct {
+	session string
 	machine string
 	cpu     int64
 	memory  int64
@@ -37,19 +38,20 @@ type claim struct {
 }
 
 // used is what the sessions of id hold on it: each one's ceilings, once,
-// from its reservation or else from its pick. But is left out. mu is held.
-func (i *Issuer) used(id, but string, now time.Time) (cpu, memory int64, sessions int) {
+// from its reservation or else from its pick, and no more CPUs than the
+// place has. But is left out. mu is held.
+func (i *Issuer) used(id, but string, cpus int64, now time.Time) (cpu, memory int64, sessions int) {
 	counted := map[string]bool{but: true}
 	for _, r := range i.st.Reservations {
 		if r.Machine == id && !counted[r.Ask.Session] {
 			counted[r.Ask.Session] = true
-			cpu, memory, sessions = cpu+r.Ask.Shape.CPUMillis, memory+r.Ask.Shape.MemoryBytes, sessions+1
+			cpu, memory, sessions = cpu+min(r.Ask.Shape.CPUMillis, cpus), memory+r.Ask.Shape.MemoryBytes, sessions+1
 		}
 	}
 	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return !now.Before(c.until) })
 	for _, c := range i.claims {
 		if c.machine == id {
-			cpu, memory, sessions = cpu+c.cpu, memory+c.memory, sessions+1
+			cpu, memory, sessions = cpu+min(c.cpu, cpus), memory+c.memory, sessions+1
 		}
 	}
 	return cpu, memory, sessions
@@ -69,6 +71,10 @@ func (i *Issuer) ready(m Machine, now time.Time) string {
 		return "it runs another build than this server and is to be updated first"
 	case l.report.State == fleetv1.StateDraining || l.report.State == fleetv1.StateDrained:
 		return "it is draining"
+	case l.report.State == fleetv1.StateTesting && l.report.Reason == fleetv1.ReasonSessionImage:
+		return "it is still copying the image its sessions start from"
+	case l.report.State == fleetv1.StateTesting:
+		return "its own checks have not ended yet"
 	case l.report.State != fleetv1.StateReady:
 		return "its own check failed (" + l.report.State + " " + l.report.Reason + "): run `cfd-server host status` on it"
 	case !assigned:
@@ -88,7 +94,7 @@ func (i *Issuer) loadOf(m Machine, but string, now time.Time) Load {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	r := i.live[m.ID].report
-	cpu, memory, sessions := i.used(m.ID, but, now)
+	cpu, memory, sessions := i.used(m.ID, but, int64(r.Cores)*1000, now)
 	l := Load{CPUMillis: int64(r.Cores) * 1000, MemoryBytes: int64(r.MemoryBytes), UsedCPUMillis: cpu, UsedMemoryBytes: memory, Full: full}
 	switch {
 	case full != "":
@@ -108,14 +114,13 @@ func (i *Issuer) loadOf(m Machine, but string, now time.Time) Load {
 	return l
 }
 
-// room is why l cannot take n, or empty. A CPU is shared: a session needs
-// a place with as many as its ceiling, and not that many idle.
+// room is why l cannot take n, or empty. CPUs refuse nothing: they are
+// shared, and a VM that asks for more than its machine has is made with
+// what it has.
 func (l Load) room(n Need) string {
 	switch {
 	case l.Full != "":
 		return l.Full
-	case n.CPUMillis > l.CPUMillis:
-		return fmt.Sprintf("it has %d CPUs and the session asks for %g", l.CPUMillis/1000, float64(n.CPUMillis)/1000)
 	case l.UsedMemoryBytes+n.MemoryBytes > l.MemoryBytes:
 		return "it has not enough free memory"
 	}
@@ -126,7 +131,21 @@ func (l Load) room(n Need) string {
 // the scarcer of CPU and memory. The higher, the more of the place the
 // session gets.
 func (l Load) share(n Need) float64 {
-	return min(float64(l.CPUMillis)/float64(max(l.UsedCPUMillis+n.CPUMillis, 1)), float64(l.MemoryBytes)/float64(max(l.UsedMemoryBytes+n.MemoryBytes, 1)))
+	return min(float64(l.CPUMillis)/float64(max(l.UsedCPUMillis+min(n.CPUMillis, l.CPUMillis), 1)), float64(l.MemoryBytes)/float64(max(l.UsedMemoryBytes+n.MemoryBytes, 1)))
+}
+
+// TakesNone is why a machine that is turned on takes no new session now,
+// in a sentence for a person, and empty while it does or is not turned on.
+func (i *Issuer) TakesNone(ctx context.Context, id string) string {
+	m, err := i.member(ctx, id)
+	if err != nil || m.Mode != modeAny && m.Mode != modePinned {
+		return ""
+	}
+	why := i.loadOf(m, "", i.cfg.Now()).room(Need{MemoryBytes: 1})
+	if why == "" {
+		return ""
+	}
+	return "Takes no new session: " + why + "."
 }
 
 // Pick is where a new session goes: a machine's id, or empty for this
@@ -139,6 +158,8 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 	if n.Pin == protocol.RunMachineServer || n.Pin == "" && len(n.Among) == 0 {
 		return "", nil
 	}
+	i.picking.Lock()
+	defer i.picking.Unlock()
 	machines, err := i.cfg.Machines.List(ctx)
 	if err != nil {
 		return "", fmt.Errorf("read the joined machines: %w", err)
@@ -169,7 +190,7 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 		here = Load{Full: "its load is not known"}
 	}
 	i.mu.Lock()
-	cpu, memory, _ := i.used("", "", now)
+	cpu, memory, _ := i.used("", "", here.CPUMillis, now)
 	i.mu.Unlock()
 	here.UsedCPUMillis, here.UsedMemoryBytes = here.UsedCPUMillis+cpu, here.UsedMemoryBytes+memory
 	best, share := "", 0.0
@@ -192,10 +213,25 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 	return best, nil
 }
 
+// Unpick gives back the room Pick counted for session, whose launch ended
+// before the choice was stored or went on elsewhere.
+func (i *Issuer) Unpick(session string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return c.session == session })
+}
+
+// claimed is the index of n's claim on id, or -1. mu is held.
+func (i *Issuer) claimed(id string, n Need) int {
+	return slices.IndexFunc(i.claims, func(c claim) bool {
+		return c.machine == id && c.session == n.Session
+	})
+}
+
 func (i *Issuer) claim(id string, n Need, until time.Time) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.claims = append(i.claims, claim{machine: id, cpu: n.CPUMillis, memory: n.MemoryBytes, until: until})
+	i.claims = append(i.claims, claim{session: n.Session, machine: id, cpu: n.CPUMillis, memory: n.MemoryBytes, until: until})
 }
 
 // Hold is workerplacement.Holder: room for a create on the machine the
@@ -203,6 +239,17 @@ func (i *Issuer) claim(id string, n Need, until time.Time) {
 func (i *Issuer) Hold(ctx context.Context, ask workerplacement.HoldRequest) (workerplacement.Hold, error) {
 	r, err := i.reserve(ctx, ask, signed.Time{}, signed.Time{})
 	return r.Hold, err
+}
+
+// Release is workerplacement.Releaser: the room of a create that never left
+// and never will.
+func (i *Issuer) Release(_ context.Context, ask workerplacement.HoldRequest) error {
+	return i.commit(func(s *state) error {
+		if r := s.Reservations[ask.CreateID]; r != nil && r.Ask.Session == ask.Session && r.Ask.Generation == ask.Generation {
+			delete(s.Reservations, ask.CreateID)
+		}
+		return nil
+	})
 }
 
 // Select is workerplacement.Selector: a Hold whose window is open already.
@@ -251,7 +298,8 @@ func (r reservation) reply() workerplacement.Reply {
 }
 
 // reserve holds room for one create, once however often it is asked. The
-// room is what the machine reported less what other sessions hold there.
+// room is what the machine reported less what other sessions hold there,
+// and is not asked again for a session that was just picked for it.
 // The host's mode is not asked: it says where new sessions go, and this one
 // was given its machine when it was launched.
 func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, issuedAt, createBy signed.Time) (reservation, error) {
@@ -271,9 +319,18 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 	if err != nil {
 		return none, fmt.Errorf("%w: machine %s: %w", workerplacement.ErrUnavailable, id, err)
 	}
-	need := Need{CPUMillis: ask.Shape.CPUMillis, MemoryBytes: ask.Shape.MemoryBytes}
+	need := Need{Session: ask.Session, CPUMillis: ask.Shape.CPUMillis, MemoryBytes: ask.Shape.MemoryBytes}
 	m.SessionCap = 0
-	why := i.loadOf(m, ask.Session, i.cfg.Now()).room(need)
+	load := i.loadOf(m, ask.Session, i.cfg.Now())
+	why := load.Full
+	i.mu.Lock()
+	// The room of a session that was picked is counted since its pick, and
+	// nobody was given it meanwhile.
+	picked := i.claimed(id, need) >= 0
+	i.mu.Unlock()
+	if !picked {
+		why = load.room(need)
+	}
 	hold, err := randomHex()
 	if err != nil {
 		return none, err
@@ -311,9 +368,7 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 	if fresh {
 		i.mu.Lock()
 		defer i.mu.Unlock()
-		if at := slices.IndexFunc(i.claims, func(c claim) bool {
-			return c.machine == id && c.cpu == need.CPUMillis && c.memory == need.MemoryBytes
-		}); at >= 0 {
+		if at := i.claimed(id, need); at >= 0 {
 			i.claims = slices.Delete(i.claims, at, at+1)
 		}
 	}

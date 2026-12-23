@@ -105,6 +105,7 @@ function HostSection({ host: h, client, refresh, patch }: { host: Host; client: 
     <SettingsSection title={h.name} scope={h.mode === 'off' && h.sessions ? `Off, ${sessionCount(h.sessions)} left` : modeLabel[h.mode]}>
       <LinkRow host={h} />
       {joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
+      {h.takes_none && <SettingRow label="Right now" help={h.takes_none} control={<Badge tone="warning">No new sessions</Badge>} />}
       {superAdmin && <ModeRow host={h} client={client} saved={saved} />}
       <SessionsRow host={h} />
       <ReportRows host={h} />

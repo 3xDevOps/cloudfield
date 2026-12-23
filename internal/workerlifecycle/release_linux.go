@@ -45,12 +45,17 @@ type Work struct {
 // with its answer lost, has removed the sandbox and keeps no record of
 // that create, and answers the same operation with its confirmation.
 func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (workerrelease.Confirmation, error) {
-	none := workerrelease.Confirmation{}
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
-		return none, err
+		return workerrelease.Confirmation{}, err
 	}
 	defer release()
+	return l.release(ctx, run, work)
+}
+
+// release is Release for a caller that holds run.
+func (l *Lifecycle) release(ctx context.Context, run domain.RunID, work Work) (workerrelease.Confirmation, error) {
+	none := workerrelease.Confirmation{}
 	p, err := l.cfg.Records.WorkerPlacement(ctx, run)
 	if err != nil {
 		return none, err
@@ -205,13 +210,12 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 	if dst.Source != src {
 		return artifact.Point{}, fmt.Errorf("worker lifecycle: the replacement given for session %s is of another sandbox", run)
 	}
-	// A joined machine takes a session only while it is joined.
-	host, err := l.cfg.Records.GetHost(ctx, domain.HostID(dst.Worker))
-	if err == nil && (host.RemovedAt != nil || host.LostAt != nil) {
-		err = fmt.Errorf("that machine was removed: %w", store.ErrConflict)
-	}
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return artifact.Point{}, fmt.Errorf("worker lifecycle: replace session %s on %s: %w", run, dst.Worker, err)
+	// A session's row never names a worker by a joined machine's ID.
+	if _, err = l.cfg.Records.GetHost(ctx, domain.HostID(dst.Worker)); !errors.Is(err, store.ErrNotFound) {
+		if err == nil {
+			err = store.ErrConflict
+		}
+		return artifact.Point{}, fmt.Errorf("worker lifecycle: replace session %s on %s: a joined machine has that name as its ID: %w", run, dst.Worker, err)
 	}
 	// The loss the replacement goes on is the one it began on: a later
 	// answer with another time is not that loss.

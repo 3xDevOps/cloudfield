@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -168,6 +169,8 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 			}
 			return runtime.ID(idPrefix + name), nil
 		}
+		// What a create that made nothing left known of another machine.
+		r.remote.forget(name)
 	}
 	if err := r.vms.cfg.HostCheck(); err != nil {
 		return "", err
@@ -504,7 +507,8 @@ func (r *Runtime) InitPID(ctx context.Context, id runtime.ID) (int, error) {
 
 func (r *Runtime) MemoryEvents(ctx context.Context, id runtime.ID) (runtime.MemoryEvents, bool, error) {
 	if v, ok := r.onHost(id); ok {
-		return runtime.MemoryEvents{}, true, v.notHere("read the memory events of")
+		// Its machine counts them: there is no counter here to read.
+		return runtime.MemoryEvents{}, true, fmt.Errorf("%w: %w", v.notHere("read the memory events of"), fs.ErrNotExist)
 	}
 	key, ok := vmKey(id)
 	if !ok {

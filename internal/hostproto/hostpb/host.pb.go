@@ -905,8 +905,11 @@ type VMState struct {
 	Booting bool   `protobuf:"varint,19,opt,name=booting,proto3" json:"booting,omitempty"`
 	Image   string `protobuf:"bytes,20,opt,name=image,proto3" json:"image,omitempty"`
 	// HostSpec.fingerprint the VM was created with.
-	Fingerprint   string   `protobuf:"bytes,21,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
-	MountTargets  []string `protobuf:"bytes,22,rep,name=mount_targets,json=mountTargets,proto3" json:"mount_targets,omitempty"`
+	Fingerprint  string   `protobuf:"bytes,21,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	MountTargets []string `protobuf:"bytes,22,rep,name=mount_targets,json=mountTargets,proto3" json:"mount_targets,omitempty"`
+	// How often the VM was woken: the number its next export and release name.
+	// Set only by a machine joined to one team's own server.
+	Wake          uint64 `protobuf:"varint,23,opt,name=wake,proto3" json:"wake,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1093,6 +1096,13 @@ func (x *VMState) GetMountTargets() []string {
 		return x.MountTargets
 	}
 	return nil
+}
+
+func (x *VMState) GetWake() uint64 {
+	if x != nil {
+		return x.Wake
+	}
+	return 0
 }
 
 type ListRequest struct {
@@ -2140,7 +2150,7 @@ const file_host_proto_rawDesc = "" +
 	"\x05state\x18\x05 \x01(\v2\x1b.cloudfield.host.v1.VMStateR\x05state\x12 \n" +
 	"\vreservation\x18\x06 \x01(\fR\vreservation\x128\n" +
 	"\x18reservation_expires_unix\x18\a \x01(\x03R\x16reservationExpiresUnix\x12#\n" +
-	"\rrefused_class\x18\b \x01(\tR\frefusedClass\"\xba\x04\n" +
+	"\rrefused_class\x18\b \x01(\tR\frefusedClass\"\xce\x04\n" +
 	"\aVMState\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1e\n" +
 	"\n" +
@@ -2168,7 +2178,8 @@ const file_host_proto_rawDesc = "" +
 	"\abooting\x18\x13 \x01(\bR\abooting\x12\x14\n" +
 	"\x05image\x18\x14 \x01(\tR\x05image\x12 \n" +
 	"\vfingerprint\x18\x15 \x01(\tR\vfingerprint\x12#\n" +
-	"\rmount_targets\x18\x16 \x03(\tR\fmountTargets\"\r\n" +
+	"\rmount_targets\x18\x16 \x03(\tR\fmountTargets\x12\x12\n" +
+	"\x04wake\x18\x17 \x01(\x04R\x04wake\"\r\n" +
 	"\vListRequest\"u\n" +
 	"\tListReply\x12-\n" +
 	"\x03vms\x18\x01 \x03(\v2\x1b.cloudfield.host.v1.VMStateR\x03vms\x12!\n" +

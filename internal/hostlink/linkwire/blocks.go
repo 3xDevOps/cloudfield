@@ -2,20 +2,25 @@ package linkwire
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 )
 
 // Before each block of artifact.BlockSize bytes, the last one shorter, a
 // worker writes one byte: the block is the one the controller named at that
-// place, it is all zero, or its bytes follow.
+// place, it is all zero, its bytes follow, or they follow as one zstd frame
+// behind the frame's length as four bytes, big-endian.
 const (
 	blockKept byte = iota + 1
 	blockZero
 	blockSent
+	blockPacked
 )
 
 // ExportMaxBlocks is the most blocks a state disk has, and the most
@@ -28,7 +33,13 @@ var zeroBlock [artifact.BlockSize]byte
 // bytes of a block that is all zero or whose digest is have's at the same
 // place.
 func SendBlocks(w io.Writer, disk io.Reader, size int64, have []artifact.Digest) error {
+	pack, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = pack.Close() }()
 	buf := make([]byte, artifact.BlockSize)
+	var packed []byte
 	for i := 0; size > 0; i++ {
 		block := buf[:min(size, artifact.BlockSize)]
 		if _, err := io.ReadFull(disk, block); err != nil {
@@ -42,11 +53,17 @@ func SendBlocks(w io.Writer, disk io.Reader, size int64, have []artifact.Digest)
 			kind = blockKept
 		case sum == sha256.Sum256(zeroBlock[:len(block)]):
 			kind = blockZero
+		default:
+			// The length is before the frame, in the room kept for it.
+			if packed = pack.EncodeAll(block, append(packed[:0], blockPacked, 0, 0, 0, 0)); len(packed) < len(block) {
+				kind, block = blockPacked, packed[1:]
+				binary.BigEndian.PutUint32(block, uint32(len(block)-4))
+			}
 		}
 		if _, err := w.Write([]byte{kind}); err != nil {
 			return err
 		}
-		if kind == blockSent {
+		if kind == blockSent || kind == blockPacked {
 			if _, err := w.Write(block); err != nil {
 				return err
 			}
@@ -69,6 +86,8 @@ type Blocks struct {
 	// what is still to be read from r of one that was sent.
 	rest []byte
 	sent int64
+	// unpack reads the packed blocks, once there is one.
+	unpack *zstd.Decoder
 }
 
 func NewBlocks(r io.Reader, size int64, have []artifact.Digest, kept func(artifact.Digest) ([]byte, error)) *Blocks {
@@ -123,10 +142,43 @@ func (b *Blocks) open() error {
 		b.rest = zeroBlock[:size]
 	case blockSent:
 		b.sent = size
+	case blockPacked:
+		block, err := b.packed(size)
+		if err != nil {
+			return fmt.Errorf("unpack block %d: %w", i, err)
+		}
+		b.rest = block
 	default:
 		return fmt.Errorf("the worker sent a block of an unknown kind %d", kind[0])
 	}
 	b.next++
 	b.left -= size
 	return nil
+}
+
+// packed is the next block, of size bytes, from its frame. A frame is
+// never longer than a block, and unpacks to no more than one.
+func (b *Blocks) packed(size int64) ([]byte, error) {
+	var length uint32
+	if err := binary.Read(b.r, binary.BigEndian, &length); err != nil {
+		return nil, err
+	}
+	if length == 0 || int64(length) >= size {
+		return nil, fmt.Errorf("a frame of %d bytes is not one of a block of %d", length, size)
+	}
+	frame := make([]byte, length)
+	if _, err := io.ReadFull(b.r, frame); err != nil {
+		return nil, err
+	}
+	if b.unpack == nil {
+		var err error
+		if b.unpack, err = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(artifact.BlockSize)); err != nil {
+			return nil, err
+		}
+	}
+	block, err := b.unpack.DecodeAll(frame, make([]byte, 0, size))
+	if err == nil && int64(len(block)) != size {
+		err = fmt.Errorf("it has %d bytes, not %d", len(block), size)
+	}
+	return block, err
 }

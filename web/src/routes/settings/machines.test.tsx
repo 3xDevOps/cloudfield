@@ -494,13 +494,14 @@ describe('Machines with hosts', () => {
   })
 
   test('a machine with sessions names them, and gives up unsaved work only after a second answer', async () => {
-    const client = hostsClient([host({ mode: 'off', sessions: 3, link: 'unreachable', link_since: '2026-11-27T09:30:00Z' })])
+    const client = hostsClient([host({ mode: 'off', sessions: 3, takes_none: 'Takes no new session: it has no free disk.', link: 'unreachable', link_since: '2026-11-27T09:30:00Z' })])
     client.hostRemove.mockRejectedValueOnce(new ApiError(409, '3 sessions could not be saved', -32002, { reason: 'unsaved_sessions' }))
     await showHosts(client)
     const here = run({ id: 'run_1', title: 'Fix the login page', machine: { id: 'host-0123456789', name: 'build-box', state: 'unreachable' } })
     act(() => useStore.setState({ runs: { run_1: toRecord(here) } }))
     const card = within(screen.getByRole('region', { name: 'build-box' }))
     expect(card.getByText('Off, 3 sessions left')).toBeDefined()
+    expect(card.getByText('Takes no new session: it has no free disk.')).toBeDefined()
     expect(card.getByText('And 2 in workspaces you do not reach.')).toBeDefined()
     fireEvent.click(card.getByRole('button', { name: 'Remove…' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Remove build-box?' }))

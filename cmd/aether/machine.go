@@ -207,6 +207,9 @@ func machineList(c *protocol.Client, w io.Writer) error {
 		_, _ = fmt.Fprintln(w, printable(list.MachinesOff))
 	}
 	for _, h := range machines {
+		if h.TakesNone != "" {
+			_, _ = fmt.Fprintf(w, "%s: %s\n", printable(h.Name), printable(h.TakesNone))
+		}
 		if h.Refusal != "" {
 			_, _ = fmt.Fprintf(w, "%s: the server refused its last connection: %s\n", printable(h.Name), printable(h.Refusal))
 		}

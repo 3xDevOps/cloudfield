@@ -418,6 +418,43 @@ func (p *Placer) Close(session string, generation int64) (Reservation, error) {
 	return r, nil
 }
 
+// Abandon closes the reservation of generation of session, whose create
+// never left, whether or not its time to start has passed or was opened,
+// and gives the room held for it back. No create leaves under it from then
+// on. One that left, or may have, is ErrUnsettled and is not touched. Asked
+// again it gives the room back again.
+func (p *Placer) Abandon(ctx context.Context, session string, generation int64) (Reservation, error) {
+	r, err := p.abandon(session, generation)
+	if err != nil {
+		return Reservation{}, err
+	}
+	if releaser, ok := p.cfg.Holder.(Releaser); ok {
+		if err = releaser.Release(ctx, r.holdRequest()); err != nil {
+			return Reservation{}, err
+		}
+	}
+	return r, nil
+}
+
+func (p *Placer) abandon(session string, generation int64) (Reservation, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok, err := p.Reservation(session, generation)
+	switch {
+	case err != nil:
+		return Reservation{}, err
+	case !ok:
+		return Reservation{}, ErrNoSelection
+	case r.Create.State != "":
+		return Reservation{}, fmt.Errorf("%w: it left, and what is stored of its answer is %q", ErrUnsettled, r.Create.State)
+	case r.Closed:
+		return r, nil
+	}
+	r.Closed = true
+	r.Revision++
+	return r, p.cfg.Reservations.Save(r)
+}
+
 // Settle stores that the create of generation of session made its VM, and
 // returns the reservation as it is stored. It is for a create that left
 // and whose answer was lost: the caller read, from the selected worker's

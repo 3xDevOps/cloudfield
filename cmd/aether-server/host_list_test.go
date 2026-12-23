@@ -54,8 +54,9 @@ func TestHostListAndRemoveCommands(t *testing.T) {
 	if err = db.JoinHost(ctx, "hash", h, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	// A machine names itself in its hello.
-	if err = db.SetHostHello(ctx, h.ID, "box\x1b[2J", "", 0, ""); err != nil {
+	// Nobody can type such a name. A machine with none is named by its own
+	// hostname, which may hold anything.
+	if err = db.SetHostHello(ctx, h.ID, "box\x1b[2J", "v1.0.0", 1, "192.0.2.7:4022"); err != nil {
 		t.Fatal(err)
 	}
 	got := list()

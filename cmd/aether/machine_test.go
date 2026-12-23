@@ -38,13 +38,13 @@ func TestMachineListAndAdd(t *testing.T) {
 	since := time.Date(2027, 1, 15, 8, 0, 0, 0, time.Local)
 	err := machineList(fakeControlMethods(t, fakeMachines(
 		protocol.Host{ID: "host-1", Name: "big-1", Mode: "off", Sessions: 3, Link: "connected", Report: &protocol.HostReport{CPUCount: 192, MemAvailableBytes: 700 << 30, MemTotalBytes: 768 << 30}},
-		protocol.Host{ID: "host-2", Name: "far", Mode: "on", Link: "unreachable", LinkSince: &since},
+		protocol.Host{ID: "host-2", Name: "far", Mode: "on", Link: "unreachable", LinkSince: &since, TakesNone: "Takes no new session: it does not answer."},
 		protocol.Host{ID: "host-3", Name: "new", Mode: "joined", Link: "connected", Fingerprint: "SHA256:abc"},
 	)), &out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"off, 3 sessions left", "192", "700.0 of 768.0 GiB", "unreachable since 2027-01-15 08:00", "SHA256:abc", "machine resume host-3"} {
+	for _, want := range []string{"off, 3 sessions left", "192", "700.0 of 768.0 GiB", "unreachable since 2027-01-15 08:00", "far: Takes no new session: it does not answer.", "SHA256:abc", "machine resume host-3"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("list lacks %q:\n%s", want, out.String())
 		}

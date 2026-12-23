@@ -95,7 +95,7 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	t.Cleanup(func() { _ = bus.Close() })
 	if s.ssh, err = sshd.New(sshd.Config{
 		Addr: "127.0.0.1:0", HostKeyPath: HostKeyPath(dir), Store: db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: noRuns{},
-		HostFleet: s.serveFleet, WorkerAdmit: s.workers.admit, WorkerStreams: s.workers.streamsOf,
+		HostFleet: s.serveFleet, WorkersAreHosts: true, WorkerAdmit: s.workers.admit, WorkerStreams: s.workers.streamsOf,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,10 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	}
 
 	// It dials its worker link while the server has not read a view yet.
-	early := time.AfterFunc(500*time.Millisecond, func() { s.workers.run(serving) })
+	early := time.AfterFunc(500*time.Millisecond, func() {
+		go s.issuer.Run(serving)
+		s.workers.run(serving)
+	})
 	defer early.Stop()
 	worker := dial(linkwire.UserWorker)
 	claim, err := json.Marshal(linkwire.Claim{Certificate: reply.MachineCertificate, Ref: workercheck.Reference(envelope), Epoch: uint64(order.Epoch), Seq: uint64(order.Seq)})

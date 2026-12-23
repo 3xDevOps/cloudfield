@@ -64,6 +64,11 @@ Over a tailnet it must be a [tagged node](networking.md#hosts-on-a-tailnet).
    cfd machine resume <machine>
    ```
 
+If the join is interrupted, or says that the server did not answer, run
+`sudo cfd-server host join` with the same address again. It finishes the join
+and asks for no other code. A machine belongs to one main server: it joins
+another only after the first one removed it.
+
 If you have no dashboard, root on the main server can print a code with
 `sudo cfd-server host join-code --address server.example:2222`.
 
@@ -87,6 +92,9 @@ cfd session "print the hostname" --agent claude --machine big-1
 The session shows `big-1` in the session list and in its Details. If the
 machine is not connected, run `sudo cfd-server host status` on it. It
 prints the link's state and the last error.
+
+If a machine that is on takes no new session, `cfd machine list` and
+**Settings > Machines** say why.
 
 A joined machine installs each release the main server runs by itself. Its
 sessions pause while it restarts.

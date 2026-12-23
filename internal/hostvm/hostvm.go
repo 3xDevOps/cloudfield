@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -92,6 +93,8 @@ type Service struct {
 	// disks finds the disks bound to a create of a VM on disks; nil where
 	// the machine binds none, and every such VM is refused.
 	disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)
+	// stateDirs is what BindStateDirs set as the service was made.
+	stateDirs bool
 	// unlisten ends the streams of a VM that is removed; nil where the
 	// machine carries none, and then a VM with a home or sockets is
 	// refused.
@@ -333,6 +336,7 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: s.words(err), RefusedClass: string(hostcall.ClassOf(err))}
 	case err != nil:
 		reply.Status, reply.Error = hostcall.StatusFailed, err.Error()
+		slog.Warn("a call on a session VM failed", "session", run, "generation", req.GetGeneration(), "op", req.GetOp(), "error", err)
 	}
 	if req.GetOp() == "destroy" && err == nil {
 		return reply
@@ -631,6 +635,9 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 		UnitActive: v.UnitActive, Frozen: v.Frozen, Boots: int32(v.Boots), ExitCode: int32(v.ExitCode), Paused: v.Paused,
 		Booting: v.Booting, Image: v.Image, Fingerprint: v.Fingerprint, MountTargets: v.MountTargets,
 	}
+	if s.stateDirs {
+		st.Wake = v.WakeCount
+	}
 	st.Holds = s.held(v.Key)
 	return st
 }
@@ -680,7 +687,8 @@ func sessionSpec(run string, h *hostpb.HostSpec) (runtime.Spec, error) {
 		{"a home", len(h.GetHome()) > 0},
 		{"checkouts", len(h.GetCheckouts()) > 0},
 		{"a cache", h.GetCache()},
-		{"a state disk", h.GetStateDisk() || len(h.GetStateDirs()) > 0},
+		{"a state disk", h.GetStateDisk()},
+		{"directories of a state disk", len(h.GetStateDirs()) > 0},
 		{"program disks", len(h.GetPrograms()) > 0},
 	} {
 		if k.set {

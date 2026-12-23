@@ -22,6 +22,13 @@ const Reader = "this-server"
 // renewEvery is how often Run looks for documents that are due.
 const renewEvery = time.Minute
 
+// settleRetry is how soon a first Settle that failed is made again.
+const settleRetry = time.Second
+
+// removalGrace is how long a withdrawal is left to whoever is removing the
+// machine before Settle finishes the removal.
+const removalGrace = time.Minute
+
 type Config struct {
 	// Dir is where the keys and the state are kept. Only the server's user
 	// reads it.
@@ -33,8 +40,14 @@ type Config struct {
 	// every machine must run too, and Release the tag it was released
 	// under, empty where it was not.
 	Build, Release string
-	Machines       Machines
-	Now            func() time.Time
+	// BrowserImage is the headless browser's image on every machine, empty
+	// for the one the machine's own build names.
+	BrowserImage string
+	// SessionImage is the image a session starts from, which a machine
+	// holds before it says that it is ready.
+	SessionImage string
+	Machines     Machines
+	Now          func() time.Time
 }
 
 // Issuer is the fleet service of one server. Its methods are safe for
@@ -44,6 +57,15 @@ type Issuer struct {
 	path string
 	keys keys
 	tls  tls.Certificate
+
+	// picking is held for a whole Pick, so that each sees every session
+	// picked before it.
+	picking sync.Mutex
+
+	// settled is closed once this process compared what it assigns with the
+	// server's own record. Until then no controller is told of it.
+	settled chan struct{}
+	first   sync.Once
 
 	mu sync.Mutex
 	// st is what the file holds: it is replaced whole, once the file was.
@@ -61,10 +83,10 @@ type Issuer struct {
 func Open(cfg Config) (*Issuer, error) {
 	m := cfg.Machines
 	if cfg.Dir == "" || len(cfg.HostKey) != ed25519.PrivateKeySize || cfg.Build == "" || cfg.Now == nil ||
-		m.List == nil || m.Placed == nil || m.Measured == nil || m.Linked == nil || m.Here == nil {
+		m.List == nil || m.Remove == nil || m.Placed == nil || m.Measured == nil || m.Linked == nil || m.Here == nil {
 		return nil, errors.New("sessions on joined machines: incomplete config")
 	}
-	i := &Issuer{cfg: cfg, path: filepath.Join(cfg.Dir, "state.json"), live: map[string]live{}, uploads: map[string]*upload{}}
+	i := &Issuer{cfg: cfg, path: filepath.Join(cfg.Dir, "state.json"), settled: make(chan struct{}), live: map[string]live{}, uploads: map[string]*upload{}}
 	var err error
 	if i.st, err = readState(i.path); err != nil {
 		return nil, fmt.Errorf("sessions on joined machines: %w", err)
@@ -222,33 +244,46 @@ func (i *Issuer) Withdrawn(machineID string) (at time.Time, ok bool, err error) 
 }
 
 // Settle withdraws every machine this issuer still assigns and the server's
-// own record says is gone, or no longer lists: a removal that was cut short,
-// or made by another process, is finished.
+// own record says is gone, or no longer lists, and records the removal of
+// one that was withdrawn and is still listed: a removal that was cut short,
+// or made by another process, is finished. The first that succeeds lets the
+// server's controller read what this issuer assigns.
 func (i *Issuer) Settle(ctx context.Context) error {
-	machines, err := i.cfg.Machines.List(ctx)
-	if err != nil {
-		return err
-	}
-	gone := map[string]time.Time{}
+	gone, withdrawn := map[string]time.Time{}, map[string]time.Time{}
+	// Before the list is read: a machine that joins and enrols meanwhile is
+	// in neither, and is no machine the list lacks.
 	i.mu.Lock()
 	for id, m := range i.st.Machines {
 		if m.WithdrawnAt == nil {
 			gone[id] = i.cfg.Now()
+		} else {
+			withdrawn[id] = *m.WithdrawnAt
 		}
 	}
 	i.mu.Unlock()
+	machines, err := i.cfg.Machines.List(ctx)
+	if err != nil {
+		return err
+	}
+	var failed error
 	for _, m := range machines {
 		if m.Gone == nil {
 			delete(gone, m.ID)
+			if at, ours := withdrawn[m.ID]; ours && i.cfg.Now().Sub(at) >= removalGrace {
+				failed = errors.Join(failed, i.cfg.Machines.Remove(ctx, m.ID))
+			}
 		} else if _, ours := gone[m.ID]; ours {
 			gone[m.ID] = *m.Gone
 		}
 	}
-	var failed error
 	for id, at := range gone {
 		failed = errors.Join(failed, i.Withdraw(ctx, id, at))
 	}
-	return failed
+	if failed != nil {
+		return failed
+	}
+	i.first.Do(func() { close(i.settled) })
+	return nil
 }
 
 // Run keeps the documents current until ctx ends.
@@ -259,9 +294,16 @@ func (i *Issuer) Run(ctx context.Context) {
 		if err := errors.Join(i.Settle(ctx), i.commit(func(*state) error { return nil })); err != nil && ctx.Err() == nil {
 			slog.Warn("localfleet: what this server issues to its joined machines is not up to date", "error", err)
 		}
+		var again <-chan time.Time
+		select {
+		case <-i.settled:
+		default:
+			again = time.After(settleRetry)
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-again:
 		case <-tick.C:
 		}
 	}

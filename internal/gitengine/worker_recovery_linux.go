@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -65,66 +64,85 @@ type workerWork struct {
 	archive, digest  string
 }
 
-// workerWork is the newest work of run held here as one whole: the last
-// file snapshot its watch recorded, where that is current and was taken at
-// the commit staged here, and else the last save (SaveRunning). After an
-// error head is still the staged commit, where there is one.
+// workerWork is the newest work of run held here as one whole: its last
+// save where it was saved while it ran (SaveRunning), and else the last file
+// snapshot its watch recorded, which has to be of the commit staged here.
+// Nothing orders a snapshot after a save, so the save is taken: it is whole,
+// and its time is the one its members are told. After an error head is
+// still the staged commit, where there is one.
 func (e *Engine) workerWork(ctx context.Context, run *domain.Run) (workerWork, error) {
-	published, current, err := e.publishedWork(ctx, run)
-	if err == nil && current {
-		return published, nil
+	saved, err := e.savedWork(ctx, run)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return saved, err
 	}
-	saved, savedErr := e.savedWork(ctx, run)
-	switch {
-	case savedErr == nil:
-		return saved, nil
-	case errors.Is(savedErr, fs.ErrNotExist):
-		return published, err
-	}
-	return published, errors.Join(err, savedErr)
+	return e.publishedWork(ctx, run)
 }
 
-// publishedWork is run's work as its watch recorded it. current is false
-// where the watch could not record the newest files.
-func (e *Engine) publishedWork(ctx context.Context, run *domain.Run) (w workerWork, current bool, err error) {
+// publishedWork is run's work as its watch recorded it.
+func (e *Engine) publishedWork(ctx context.Context, run *domain.Run) (w workerWork, err error) {
 	if w.meta, w.repo, w.head, err = e.workerHead(ctx, run); err != nil {
-		return w, false, err
+		return w, err
 	}
 	if w.tree, err = e.refTip(ctx, w.repo, snapshotPublishedRef); err != nil {
-		return w, false, err
+		return w, err
 	}
 	if !validObjectID(w.tree) {
-		return w, false, errors.New("gitengine: missing published file snapshot")
+		return w, errors.New("gitengine: missing published file snapshot")
 	}
 	observed, err := e.refTip(ctx, w.repo, snapshotPublishedHeadRef)
 	if err != nil {
-		return w, false, err
+		return w, err
 	}
 	if observed != w.head {
-		return w, false, errors.New("gitengine: published files do not match the staged session head")
+		return w, errors.New("gitengine: published files do not match the staged session head")
 	}
 	if err = e.requireSnapshotTree(ctx, w.repo, w.tree); err != nil {
-		return w, false, err
+		return w, err
 	}
 	repo, err := e.existingRepoPath(w.meta.Workspace)
 	if err != nil {
-		return w, false, err
+		return w, err
 	}
 	if w.carry, w.archive, w.digest, err = e.latestCarry(ctx, run.ID, repo); err != nil {
-		return w, false, err
+		return w, err
 	}
 	if w.digest == "" || w.carry.Base != w.meta.Base {
-		return w, false, errors.New("gitengine: missing carry for the session's fork point")
+		return w, errors.New("gitengine: missing carry for the session's fork point")
 	}
-	_, err = os.Stat(filepath.Join(w.repo, notCurrentFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return w, true, nil
-	}
-	return w, false, err
+	return w, nil
 }
 
-// savedWork is run's work as its last save holds it, and wraps
-// fs.ErrNotExist where it has none.
+// savedCapture is the save of run its work is taken from: the last whole one
+// made while its sandbox of this generation ran, and else the last one that
+// left work out. It wraps fs.ErrNotExist where run has none.
+func savedCapture(archive string, run *domain.Run) (digest string, m captureManifest, err error) {
+	digests, finished, err := finishedCaptures(archive, run.ID)
+	if err != nil {
+		return "", m, err
+	}
+	for i, c := range finished {
+		if c.Live && c.Generation == run.VMGeneration {
+			return digests[i], c, nil
+		}
+	}
+	return "", m, fmt.Errorf("gitengine: session %s was not saved while its sandbox ran: %w", run.ID, fs.ErrNotExist)
+}
+
+// SavedState is the point of the state disk that goes with the checkout
+// RestoreWorkerGit restores, and the zero digest where that is of no save.
+func (e *Engine) SavedState(run *domain.Run) (artifact.Digest, error) {
+	repo, err := e.existingRepoPath(run.WorkspaceID)
+	if err != nil {
+		return artifact.Digest{}, err
+	}
+	_, m, err := savedCapture(savedRepo(repo, run.ID), run)
+	if errors.Is(err, fs.ErrNotExist) {
+		return artifact.Digest{}, nil
+	}
+	return m.State, err
+}
+
+// savedWork is run's work as savedCapture holds it.
 func (e *Engine) savedWork(ctx context.Context, run *domain.Run) (w workerWork, err error) {
 	if w.meta, err = e.workerMeta(run); err != nil {
 		return w, err
@@ -134,15 +152,15 @@ func (e *Engine) savedWork(ctx context.Context, run *domain.Run) (w workerWork, 
 		return w, err
 	}
 	w.archive = savedRepo(repo, run.ID)
-	latest, err := os.ReadFile(filepath.Join(captureDir(w.archive, run.ID), carryLatest))
-	if err != nil {
-		return w, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
-	}
-	m, err := e.verifiedCapture(ctx, run.ID, w.archive, string(latest))
+	digest, _, err := savedCapture(w.archive, run)
 	if err != nil {
 		return w, err
 	}
-	if m.Workspace != run.WorkspaceID || m.Base != w.meta.Base || m.Generation > run.VMGeneration {
+	m, err := e.verifiedCapture(ctx, run.ID, w.archive, digest)
+	if err != nil {
+		return w, fmt.Errorf("gitengine: read back the last save of session %s: %w", run.ID, err)
+	}
+	if m.Workspace != run.WorkspaceID || m.Base != w.meta.Base {
 		return w, fmt.Errorf("gitengine: the last save of session %s is of another checkout", run.ID)
 	}
 	w.repo, w.head, w.tree, w.digest = w.archive, m.Head.ID, m.Tree, m.Carry

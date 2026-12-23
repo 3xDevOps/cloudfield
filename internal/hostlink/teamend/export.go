@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 
 	"golang.org/x/crypto/ssh"
 
@@ -20,10 +21,13 @@ import (
 )
 
 // Export is this machine's end of the export streams of its teams'
-// controllers. Every field is set.
+// controllers. Every field but Blocks is set.
 type Export struct {
 	Source  *fleetsession.Exports
 	Budgets linkwire.ExportBudgets
+	// Blocks offers every export in blocks. It is set on a machine that runs
+	// its own team's sessions alone.
+	Blocks bool
 }
 
 // exportAsk is the export a guest stream's payload asks for, if it asks
@@ -48,7 +52,7 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 	}
 	go ssh.DiscardRequests(reqs)
 	defer func() { _ = raw.Close() }()
-	_ = x.Source.Export(ctx, fleetsession.ExportRequest{
+	err = x.Source.Export(ctx, fleetsession.ExportRequest{
 		Run: domain.RunID(ask.Run), Generation: ask.Generation, CreateID: ask.Create, Epoch: ask.Epoch,
 		Kind: fleetsession.ExportKind(ask.Kind), Finish: ask.Finish,
 	}, func(e fleetsession.Export) error {
@@ -56,6 +60,9 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 		defer ch.Stop()
 		return x.send(ch, e)
 	})
+	if err != nil {
+		slog.Warn("teamend: an export is refused or was cut", "session", ask.Run, "kind", ask.Kind, "error", err)
+	}
 }
 
 // send is the take of fleetsession.Exports.Export: it returns nil only
@@ -63,7 +70,7 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 // sent the controller has Budgets.Answer to say so.
 func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
 	var blocks int64
-	if e.Kind == fleetsession.ExportLive {
+	if x.Blocks {
 		blocks = artifact.BlockSize
 	}
 	head, err := json.Marshal(linkwire.ExportHeader{
@@ -96,6 +103,11 @@ func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
 		}
 		if err = linkwire.SendBlocks(ch, e.State, e.Size, have); err != nil {
 			return fmt.Errorf("send the export's blocks: %w", err)
+		}
+		if e.CheckoutSize > 0 {
+			if err = linkwire.SendBlocks(ch, e.Checkout, e.CheckoutSize, nil); err != nil {
+				return fmt.Errorf("send the checkout's blocks: %w", err)
+			}
 		}
 		ch.Bound(x.Budgets.Answer)
 		line, err = linkwire.ReadExportLine(lines)

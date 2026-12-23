@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/version"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
@@ -90,10 +91,20 @@ func (s *Server) openJoined(cfg Config) (*WorkerSessions, error) {
 	if selfupdate.ValidTag(version.Version) {
 		release = version.Version
 	}
+	browser := cfg.BrowserImage
+	if browser == DefaultBrowserImage {
+		browser = ""
+	}
 	issuer, err := localfleet.Open(localfleet.Config{
-		Dir: filepath.Join(cfg.DataDir, "workers", "issuer"), HostKey: *key, Build: build, Release: release,
+		Dir: filepath.Join(cfg.DataDir, "workers", "issuer"), HostKey: *key, Build: build, Release: release, BrowserImage: browser, SessionImage: cfg.StandardImage,
 		Machines: localfleet.Machines{
 			List: s.joinedMachines,
+			Remove: func(ctx context.Context, machine string) error {
+				if removeErr := s.db.RemoveHost(ctx, domain.HostID(machine), "", time.Now()); !errors.Is(removeErr, store.ErrNotFound) {
+					return removeErr
+				}
+				return nil
+			},
 			Placed: func(ctx context.Context, session string) (string, error) {
 				return s.db.PlacedMachine(ctx, domain.RunID(session))
 			},
@@ -189,3 +200,5 @@ type joinedPicker struct{ issuer *localfleet.Issuer }
 func (p joinedPicker) Pick(ctx context.Context, need scheduler.MachineNeed) (string, error) {
 	return p.issuer.Pick(ctx, localfleet.Need(need))
 }
+
+func (p joinedPicker) Unpick(session string) { p.issuer.Unpick(session) }

@@ -12,6 +12,9 @@ const Class = "standard"
 
 // Need is what a new session asks of the place it is to run.
 type Need struct {
+	// Session is the whole run ID: Unpick and the session's create name
+	// the pick by it.
+	Session string
 	// CPUMillis and MemoryBytes are the ceilings of the session's VM.
 	CPUMillis, MemoryBytes int64
 	// Pin is what the person asked for: a machine's id,
@@ -64,6 +67,9 @@ type Machine struct {
 type Machines struct {
 	// List is every joined machine. One that was removed may be left out.
 	List func(ctx context.Context) ([]Machine, error)
+	// Remove records that a machine was removed, by the server itself. It
+	// is nil for one that already was.
+	Remove func(ctx context.Context, machine string) error
 	// Placed is the machine the server stored for session at its launch,
 	// and empty for a session on the server.
 	Placed func(ctx context.Context, session string) (string, error)

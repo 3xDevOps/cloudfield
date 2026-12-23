@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 
@@ -97,8 +98,13 @@ func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, e
 	done := make(chan opened, 1)
 	go func() {
 		ch, reqs, err := conn.OpenChannel(hostproto.ChannelGuest, extra)
-		if err == nil {
+		var refused *ssh.OpenChannelError
+		switch {
+		case err == nil:
 			go ssh.DiscardRequests(reqs)
+		case !errors.As(err, &refused):
+			// The connection ended before the machine said yes or no.
+			err = fmt.Errorf("%w: the machine does not answer, its connection was cut: %w", ErrHostNotLinked, err)
 		}
 		done <- opened{ch, err}
 	}()

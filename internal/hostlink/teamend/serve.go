@@ -132,6 +132,10 @@ func Serve(ctx context.Context, c Conn) error {
 	hostpb.RegisterHostServer(calls, Calls(c.Streams.Residents, link))
 	go func() { _ = calls.Serve(chanconn.Listen(down)) }()
 	defer calls.Stop()
+	// The connection closes first: a stop, and the end of the heartbeat's
+	// calls, wait for the controller, which a stalled connection never
+	// hears from.
+	defer func() { _ = raw.Close() }()
 	if err = guard.Up(); err != nil {
 		return err
 	}

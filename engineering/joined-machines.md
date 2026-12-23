@@ -25,12 +25,12 @@ primary calls it unreachable then too, and closes the connection within 3
 seconds more. When the primary cannot be reached (a refused dial, a timeout, a reset, no answer
 for 30 seconds), `host serve` dials again after a wait that grows from 1
 to 30 seconds. When the primary refuses this machine, it keeps the
-primary's words, tries again every 5 minutes and logs each refusal in the
+primary's words, tries again every 15 seconds and logs each refusal in the
 journal (`journalctl -u aether-host`):
 
 | What the host shows | What happened |
 | --- | --- |
-| `this machine is not a host of this server` | The key is not a host's, or a super admin removed the host. A removed host's key stays refused: delete `<data-dir>/ssh/host_ed25519_key` so `host join` makes a new one, then join with a new code. |
+| `this machine is not a host of this server` | The key is not a host's, or a super admin removed the host. Run `host join` with a new code: it asks the server, forgets the old join and makes a new key. If the machine still holds sessions, it says to run `sudo cfd-server host discard-sessions` first, which deletes them. |
 | `another machine is connected with this host's key` | A second machine holds a copy of this key and is connected. The primary records when. |
 | `a host on a tailnet must be a tagged node` | The connection came over a tailnet from a node without a tag ([networking.md](../docs/networking.md#hosts-on-a-tailnet)). |
 | `this machine speaks host protocol ... update it` | The primary needs a newer host protocol: update this machine's binary. |
@@ -43,6 +43,10 @@ connected and 3 when not:
 sudo cfd-server host status
 ```
 
+Without a link it also counts the sessions on the machine: `sessions: 3
+here`, and `2 of them stopped where they are until the server is reached
+again` once they are held. They go on by themselves then.
+
 ## When a host loses its primary
 
 A host's session VMs run only while its primary can see them. Every VM unit
@@ -50,9 +54,7 @@ runs in the systemd slice `aether.slice`, and a host freezes that whole
 slice (writes `1` to `/sys/fs/cgroup/aether.slice/cgroup.freeze`) when:
 
 - `host serve` starts: the VMs stay frozen until the primary thaws them
-  over the link. This release's primary does not send that thaw yet, so
-  `aether.slice` stays frozen on a joined host; the thaw arrives with the
-  primary's `Group` call, before the first VM launch on a host;
+  over the new link, one team's VMs at a time;
 - no heartbeat was answered for 30 seconds while the slice runs:
   `aether-host.service` has a systemd watchdog (`WatchdogSec=30s`), which
   `host serve` feeds at every answer. When the link is down or stalled, or
@@ -74,6 +76,8 @@ slice (writes `1` to `/sys/fs/cgroup/aether.slice/cgroup.freeze`) when:
 - the machine is about to sleep: `/usr/lib/systemd/system-sleep/aether-host`
   runs `host freeze-group --reason sleep`, because the watchdog does not
   count time asleep.
+  About 5 seconds after the machine wakes, `host serve` starts again and
+  the sessions go on by themselves.
 
 After a watchdog kill or a crash, `Restart=always` starts `host serve`
 again 5 seconds later, and it dials the primary again; after `systemctl

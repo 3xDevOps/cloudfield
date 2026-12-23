@@ -121,6 +121,9 @@ func (s *Scheduler) checkSubscriptionLogin(ctx context.Context, run *domain.Run,
 	if run.Harness == "codex" && (run.AccountLogin.Added() || account.Login.Added()) {
 		return errors.New("select a named Codex login only on a new session")
 	}
+	if err := s.machineAccount(ctx, run, account.Member); err != nil {
+		return err
+	}
 	workspaces := runWorkspaces(run)
 	members := slices.Compact([]domain.MemberID{run.MemberID, run.HomeMember(), runLauncher(run)})
 	for _, member := range members {
