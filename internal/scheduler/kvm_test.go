@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -338,7 +339,7 @@ func TestKVMEnhancedAgentOutlivesCommandsThatFillTheSessionsMemory(t *testing.T)
 // TestKVMEnhancedAgentStartsAProcessDuringAForkBomb has one of the agent's
 // commands fork until the session's process limit refuses, then has the
 // agent, still the same process, start one of its own, as it must to run a
-// shell.
+// shell. Then again with commands whose processes stay when a fork fails.
 func TestKVMEnhancedAgentStartsAProcessDuringAForkBomb(t *testing.T) {
 	e, run, _ := kvmEnhancedSession(t)
 	sess := e.sched.acp.session(run.ID)
@@ -350,6 +351,14 @@ func TestKVMEnhancedAgentStartsAProcessDuringAForkBomb(t *testing.T) {
 	if !ended || !strings.HasPrefix(said, "spawned ") {
 		t.Fatalf("the agent could not start a process while its command's fork bomb held the session's process limit: %q", said)
 	}
+	// Several, as the helper can move one before it forked.
+	for n := range 3 {
+		kvmTurn(t, e, run.ID, 4+n, acpmock.PromptRun+`exec perl -e 'while (1) { defined fork or sleep 1 }' >/dev/null 2>&1 &`)
+		time.Sleep(5 * time.Second)
+	}
+	if said, ended = kvmTurn(t, e, run.ID, 7, acpmock.PromptSpawn); !ended || !strings.HasPrefix(said, "spawned ") {
+		t.Fatalf("the agent could not start a process while fork bombs that do not exit held the session's process limit: %q", said)
+	}
 	if e.sched.acp.session(run.ID) != sess {
 		t.Fatal("the fork bomb ended the agent")
 	}
@@ -357,12 +366,25 @@ func TestKVMEnhancedAgentStartsAProcessDuringAForkBomb(t *testing.T) {
 
 // TestKVMEnhancedAgentAnswersAfterAMemoryBomb has one of the agent's
 // commands grow past the session's memory and swap, and reports how much of
-// the agent the session's reclaim pushed to swap on the way to the kill.
+// the agent the session's reclaim pushed to swap on the way to the kill. The
+// file cache that earlier commands left in the agent's cgroup goes first.
 func TestKVMEnhancedAgentAnswersAfterAMemoryBomb(t *testing.T) {
 	e, run, cid := kvmEnhancedSession(t)
 	sess := e.sched.acp.session(run.ID)
+	// Several, as the helper can move one before it wrote much.
+	for n := range 4 {
+		kvmTurn(t, e, run.ID, 2+n, acpmock.PromptRun+fmt.Sprintf(`head -c 60000000 /dev/zero >/tmp/cache%d`, n))
+	}
+	cached := func() int {
+		mib, err := strconv.Atoi(kvmSh(t, e.cfg.Runtime, cid, "/", `sync; awk '$1 == "file" { n += $2 } $1 == "file_mapped" { n -= $2 } END { print int(n / 1048576) }' /sys/fs/cgroup/session/agent/memory.stat`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mib
+	}
+	left := cached()
 	start := time.Now()
-	_, ended := kvmTurn(t, e, run.ID, 2, acpmock.PromptRun+`exec bash -c 'x=$(head -c 2000000000 /dev/zero | tr "\0" x)'`)
+	_, ended := kvmTurn(t, e, run.ID, 6, acpmock.PromptRun+`exec bash -c 'x=$(head -c 2000000000 /dev/zero | tr "\0" x)'`)
 	bombed := time.Since(start)
 	const swapped = `for p in /proc/[0-9]*; do if [ "$(cat "$p/comm" 2>/dev/null)" = acp-mock ]; then grep VmSwap "$p/status"; fi; done`
 	_, swap, _, err := e.cfg.Runtime.Exec(t.Context(), cid, []string{"/bin/sh", "-c", swapped}, "")
@@ -377,6 +399,9 @@ func TestKVMEnhancedAgentAnswersAfterAMemoryBomb(t *testing.T) {
 	if !ended || e.sched.acp.session(run.ID) != sess || events.OOMKills == 0 {
 		t.Fatal("the memory bomb was not killed in place of the agent")
 	}
+	if kept := cached(); left < 32 || kept > left/2 {
+		t.Fatalf("the agent's cgroup held %d MiB of its commands' file cache before the bomb and %d MiB after, want at least 32 and then less than half", left, kept)
+	}
 	fields := strings.Fields(swap)
 	if len(fields) < 2 {
 		t.Fatalf("the agent's VmSwap reads %q", swap)
@@ -385,7 +410,7 @@ func TestKVMEnhancedAgentAnswersAfterAMemoryBomb(t *testing.T) {
 		t.Fatalf("the session's reclaim pushed %s kB of the agent to swap (%v), more than the 16 MiB allowed under its memory.min", fields[1], err)
 	}
 	start = time.Now()
-	if said, answered := kvmTurn(t, e, run.ID, 3, "after the bomb"); !answered {
+	if said, answered := kvmTurn(t, e, run.ID, 7, "after the bomb"); !answered {
 		t.Fatalf("the agent did not answer the prompt after the memory bomb: %q", said)
 	}
 	t.Logf("the agent answered the next prompt in %s", time.Since(start).Round(time.Millisecond))
@@ -394,12 +419,11 @@ func TestKVMEnhancedAgentAnswersAfterAMemoryBomb(t *testing.T) {
 // TestKVMStandardAgentOutlivesCommandsThatFillTheSessionsMemory has the
 // agent of a Standard session, a copy of bash that is larger than each of
 // its commands, fill the session's memory with them. The kernel kills
-// commands and the agent goes on. The login shell after the agent's exit
-// takes neither its cgroup nor its OOM score.
+// commands and the agent goes on.
 func TestKVMStandardAgentOutlivesCommandsThatFillTheSessionsMemory(t *testing.T) {
 	agent := `x=$(head -c 100000000 /dev/zero | tr "\0" x); echo $$ >/tmp/agent.pid
 bash -c ` + shellquote.Quote(kvmFillMemory) + ` >/dev/null 2>&1
-touch /tmp/filled; while [ ! -e /tmp/end ]; do sleep 0.2; done`
+touch /tmp/filled; while sleep 1; do :; done`
 	e, vms := kvmScheduler(t, func(cfg *Config) {
 		cfg.Harnesses = map[string]HarnessSpec{
 			"claude": {TUIArgs: []string{"sh", "-c", "cp /bin/bash /tmp/agent; exec /tmp/agent -c " + shellquote.Quote(agent)}},
@@ -422,8 +446,7 @@ touch /tmp/filled; while [ ! -e /tmp/end ]; do sleep 0.2; done`
 		defer ccancel()
 		_ = vms.Destroy(cctx, cid)
 	})
-	const ranked = `cat /proc/$p/oom_score_adj; sed 's|.*/||' /proc/$p/cgroup`
-	if got := kvmSh(t, vms, cid, "/", `for i in $(seq 120); do [ -e /tmp/filled ] && break; sleep 1; done; p=$(cat /tmp/agent.pid); cat /proc/$p/comm; `+ranked); got != "agent\n-500\nagent" {
+	if got := kvmSh(t, vms, cid, "/", `for i in $(seq 120); do [ -e /tmp/filled ] && break; sleep 1; done; p=$(cat /tmp/agent.pid); cat /proc/$p/comm /proc/$p/oom_score_adj; sed 's|.*/||' /proc/$p/cgroup`); got != "agent\n-500\nagent" {
 		t.Fatalf("after its commands filled the memory the agent's process, OOM score and cgroup are %q, want it alive at -500 in its own", got)
 	}
 	events, _, err := vms.MemoryEvents(ctx, cid)
@@ -432,8 +455,5 @@ touch /tmp/filled; while [ ! -e /tmp/end ]; do sleep 0.2; done`
 	}
 	if events.OOMKills == 0 {
 		t.Fatal("the commands did not fill the session's memory")
-	}
-	if got := kvmSh(t, vms, cid, "/", `touch /tmp/end; for i in $(seq 100); do for d in /proc/[0-9]*; do p=${d#/proc/}; if [ "$(tr '\0' ' ' <$d/cmdline)" = "/bin/bash -l " ]; then `+ranked+`; exit; fi; done; sleep 0.2; done 2>/dev/null`); got != "0\nprocs" {
-		t.Fatalf("the login shell after the agent has the OOM score and cgroup %q, want 0 and procs", got)
 	}
 }

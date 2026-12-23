@@ -1325,11 +1325,12 @@ itself stays outside.
 
 The helper also creates `/sys/fs/cgroup/session/agent`, a leaf beside
 `procs` for the agent's own processes, whichever agent it is and in both
-modes. It has a `memory.min` of 512 MiB: reclaim at the session's memory
-limit leaves that much of the agent's memory alone, so a command that fills
-the session pushes the session's other processes to swap, not the agent.
-`memory.min` protects only memory the agent uses, so a small agent takes
-nothing from the session.
+modes. Its `memory.min` is what the agent holds, at most 512 MiB: reclaim at
+the session's memory limit leaves that alone, so a command that fills the
+session pushes the session's other processes to swap, not the agent. The
+helper sets it every 250 ms to the cgroup's anonymous, mapped file and kernel
+memory. The rest is file cache, which stays charged to this cgroup after the
+command that read it left or ended, and which the session can reclaim.
 
 At the session's memory limit the kernel kills the process with the highest
 OOM score in the session, which is the largest one unless scores are
@@ -1367,7 +1368,10 @@ holds at most 1024 processes and threads. The session's limit allows those
 and 256 more above the limit of `procs`. While a command forks without end,
 the agent can be refused a process or thread for about a second, until the
 helper has moved the command's processes to `procs`; from then on `procs`
-refuses the command and the agent has room. Nested containers and the browser
+refuses the command. The kernel lets the helper move them into a full `procs`,
+where they would hold the agent's room for as long as they live, so once no
+command is left in the agent's cgroup the helper raises the session cgroup's
+limit by what `procs` holds above its own. Nested containers and the browser
 sit beside `procs` and count against the session cgroup only, so a fork bomb
 inside a nested container can still use that room.
 

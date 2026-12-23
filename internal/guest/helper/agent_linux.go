@@ -2,7 +2,6 @@ package helper
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,13 +25,22 @@ const agentOOMScoreAdj = -500
 
 // rankAgent keeps the agent leaf of the session cgroup dir to the agent's
 // own processes, at agentOOMScoreAdj, until ctx ends. What the agent starts
-// inherits both, and goes to procs at the default score.
-func rankAgent(ctx context.Context, dir string) {
+// inherits both, and goes to procs at the default score. It calls settled
+// after each pass that found the agent alone.
+func rankAgent(ctx context.Context, dir string, settled func()) {
 	for {
+		alone := true
 		members, _ := os.ReadFile(filepath.Join(dir, "agent", "cgroup.procs"))
 		for _, pid := range strings.Fields(string(members)) {
-			// It fails for a process that ended, which needs no rank.
-			_ = rankMember(dir, pid)
+			// It fails for a process that ended, which needs no rank but
+			// may have left a child after the list was read.
+			agents, err := rankMember(dir, pid)
+			alone = alone && agents && err == nil
+		}
+		// Without the agent's figures its last protection stays.
+		_ = protectAgentMemory(filepath.Join(dir, "agent"))
+		if alone {
+			settled()
 		}
 		select {
 		case <-ctx.Done():
@@ -42,33 +50,31 @@ func rankAgent(ctx context.Context, dir string) {
 	}
 }
 
-func rankMember(dir, pid string) error {
+// rankMember reports whether process pid is the agent's.
+func rankMember(dir, pid string) (bool, error) {
 	agents, err := isAgents("/proc", pid)
 	if err != nil {
-		return err
+		return false, err
 	}
 	file := filepath.Join("/proc", pid, "oom_score_adj")
+	if agents {
+		return true, os.WriteFile(file, []byte(strconv.Itoa(agentOOMScoreAdj)), 0)
+	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return err
+		return false, err
 	}
 	score, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil {
-		return err
-	}
-	if agents {
-		if score == agentOOMScoreAdj {
-			return nil
-		}
-		return os.WriteFile(file, []byte(strconv.Itoa(agentOOMScoreAdj)), 0)
+		return false, err
 	}
 	// An agent may raise the score of its commands itself.
 	if score < 0 {
 		if err = os.WriteFile(file, []byte("0"), 0); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return os.WriteFile(filepath.Join(dir, "procs", "cgroup.procs"), []byte(pid), 0)
+	return false, os.WriteFile(filepath.Join(dir, "procs", "cgroup.procs"), []byte(pid), 0)
 }
 
 var shells = []string{"sh", "bash", "dash", "zsh", "fish"}
@@ -117,9 +123,6 @@ func readAgentProcess(proc, pid string) (agentProcess, error) {
 	}
 	// The command name may itself contain ")", so parse after the last.
 	fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
-	if len(fields) < 4 {
-		return agentProcess{}, fmt.Errorf("parse %s/stat: %q", dir, stat)
-	}
 	exe, err := os.Readlink(filepath.Join(dir, "exe"))
 	if err != nil {
 		return agentProcess{}, err
