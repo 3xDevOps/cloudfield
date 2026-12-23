@@ -49,6 +49,10 @@ func (p *pullRequest) Snapshot(_ context.Context, _ domain.MemberID, repo string
 		URL: "https://github.com/acme/app/pull/7", CheckRuns: []github.CheckRun{run}}, nil
 }
 
+func (*pullRequest) CommitSnapshot(context.Context, domain.MemberID, string, string, string, bool) (github.Snapshot, error) {
+	return github.Snapshot{}, errors.New("no commit")
+}
+
 func (*pullRequest) MergeQueue(context.Context, domain.MemberID, string, int) (github.MergeQueue, error) {
 	return github.MergeQueue{}, nil
 }

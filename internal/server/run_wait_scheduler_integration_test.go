@@ -24,8 +24,7 @@ import (
 // run.wait.changed tells it: a pending pull request checks condition keeps
 // the wait past any stall, a newer report's conditions replace it, another
 // report cancels them so they back nothing, and a resolved one whose wake
-// cannot be written breaks the wait. When one condition resolves the
-// report's others are cancelled, so no second one is left to wake the run. The server's pull request source and
+// cannot be written breaks the wait. The server's pull request source and
 // run inboxes are stand-ins, set before it starts.
 func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	requireBinary(t, "git")
