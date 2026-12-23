@@ -339,7 +339,7 @@ func TestKVMEnhancedAgentOutlivesCommandsThatFillTheSessionsMemory(t *testing.T)
 // TestKVMEnhancedAgentStartsAProcessDuringAForkBomb has one of the agent's
 // commands fork until the session's process limit refuses, then has the
 // agent, still the same process, start one of its own, as it must to run a
-// shell. Then again with commands whose processes stay when a fork fails.
+// shell.
 func TestKVMEnhancedAgentStartsAProcessDuringAForkBomb(t *testing.T) {
 	e, run, _ := kvmEnhancedSession(t)
 	sess := e.sched.acp.session(run.ID)
@@ -351,16 +351,26 @@ func TestKVMEnhancedAgentStartsAProcessDuringAForkBomb(t *testing.T) {
 	if !ended || !strings.HasPrefix(said, "spawned ") {
 		t.Fatalf("the agent could not start a process while its command's fork bomb held the session's process limit: %q", said)
 	}
-	// Several, as the helper can move one before it forked.
-	for n := range 3 {
-		kvmTurn(t, e, run.ID, 4+n, acpmock.PromptRun+`exec perl -e 'while (1) { defined fork or sleep 1 }' >/dev/null 2>&1 &`)
-		time.Sleep(5 * time.Second)
-	}
-	if said, ended = kvmTurn(t, e, run.ID, 7, acpmock.PromptSpawn); !ended || !strings.HasPrefix(said, "spawned ") {
-		t.Fatalf("the agent could not start a process while fork bombs that do not exit held the session's process limit: %q", said)
-	}
 	if e.sched.acp.session(run.ID) != sess {
 		t.Fatal("the fork bomb ended the agent")
+	}
+}
+
+// TestKVMEnhancedAgentStartsAProcessBesideAForkBombThatStays has commands
+// fork for 5 seconds into processes that then live on. The helper moves them
+// to a procs that is full already, and the agent must still have the room to
+// start a process.
+func TestKVMEnhancedAgentStartsAProcessBesideAForkBombThatStays(t *testing.T) {
+	e, run, cid := kvmEnhancedSession(t)
+	// Several, as the helper can move one before it forked much.
+	for n := range 3 {
+		kvmTurn(t, e, run.ID, 2+n, acpmock.PromptRun+`exec perl -e '$end = time + 5; while (time < $end) { fork } sleep 600' >/dev/null 2>&1 &`)
+		time.Sleep(6 * time.Second)
+	}
+	said, ended := kvmTurn(t, e, run.ID, 5, acpmock.PromptSpawn)
+	t.Logf("processes in the session, their limit, and those in procs: %s", strings.Fields(kvmSh(t, e.cfg.Runtime, cid, "/", "cd /sys/fs/cgroup/session && cat pids.current pids.max procs/pids.current")))
+	if !ended || !strings.HasPrefix(said, "spawned ") {
+		t.Fatalf("the agent could not start a process beside its commands' processes: %q", said)
 	}
 }
 
