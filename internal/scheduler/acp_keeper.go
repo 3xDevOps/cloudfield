@@ -393,17 +393,11 @@ func keeperAnswered(ctx context.Context, exec runtime.ManagedExec, err error) bo
 	return statusErr == nil && !state.Running
 }
 
-// lostWorker reports whether r's connection failed with nothing to say that
-// its agent ended: the stream was cut, or the worker does not answer.
-func (s *Scheduler) lostWorker(ctx context.Context, run domain.RunID, r *acpRun) bool {
-	if r.keeper == nil || r.exit() != nil || !s.onWorker(ctx, run) {
-		return false
-	}
-	if errors.Is(r.keeper.Err(), acpkeeper.ErrLost) {
-		return true
-	}
-	_, err := r.exec.Status(ctx)
-	return err != nil
+// lostWorker reports whether r's connection, which failed, may have failed
+// alone: its agent runs on a worker, and its keeper reported no exit and no
+// other attacher.
+func (s *Scheduler) lostWorker(run domain.RunID, r *acpRun) bool {
+	return r.keeper != nil && r.exit() == nil && !errors.Is(r.keeper.Err(), acpkeeper.ErrPreempted) && s.onWorker(context.Background(), run)
 }
 
 // unproved reports whether err, from RecoverExec, leaves open that the

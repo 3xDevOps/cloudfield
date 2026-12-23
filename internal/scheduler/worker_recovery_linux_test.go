@@ -108,11 +108,32 @@ func (r *linkedRuntime) Destroy(ctx context.Context, id runtime.ID) error {
 // and starts a new server over rt and workers.
 func restartOnWorkers(t *testing.T, link *linkedRuntime, workers *recoveringWorkers, change func(*Config, *sidecar)) (s *Scheduler, run domain.RunID, agents int) {
 	t.Helper()
-	e, rt := newACPEnv(t)
-	launched := e.launchACP(t, acpmock.PromptAskPermission)
-	waitFor(t, "permission request", func() bool { return len(e.sched.PendingInputs(launched.ID)) == 1 })
-	e.waitAgentWorking(t, launched.ID)
-	if err := e.sched.Close(); err != nil {
+	return restartTaskOnWorkers(t, link, workers, change, acpmock.PromptAskPermission, domain.LaunchACP)
+}
+
+// restartTaskOnWorkers is restartOnWorkers for a session launched on task in
+// mode, whose turn is in flight when the server stops.
+func restartTaskOnWorkers(t *testing.T, link *linkedRuntime, workers *recoveringWorkers, change func(*Config, *sidecar), task string, mode domain.LaunchMode) (s *Scheduler, run domain.RunID, agents int) {
+	t.Helper()
+	var e *testEnv
+	var rt *acpRuntime
+	agent := "fake"
+	if mode == domain.LaunchHeadless {
+		agent = enhancedAgent
+		e, rt = newBackgroundEnv(t, agent, true)
+	} else {
+		e, rt = newACPEnv(t)
+	}
+	launched, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, agent, mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the task's turn", func() bool { return inFlight(e.sched, launched.ID) })
+	if task == acpmock.PromptAskPermission {
+		waitFor(t, "permission request", func() bool { return len(e.sched.PendingInputs(launched.ID)) == 1 })
+		e.waitAgentWorking(t, launched.ID)
+	}
+	if err = e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
 	// A placement is kept only by a store that syncs every commit.
@@ -229,15 +250,7 @@ func TestACutConnectionKeepsTheAgentOnItsWorker(t *testing.T) {
 	link := &linkedRuntime{}
 	s, run, agents := restartOnWorkers(t, link, &recoveringWorkers{}, nil)
 	waitFor(t, "the session's conversation", func() bool { return s.acp.session(run) != nil })
-	link.calls.Lock()
-	link.down = true
-	asked := link.asked
-	link.calls.Unlock()
-	link.mu.Lock()
-	for _, b := range link.attached {
-		_ = b.conn.Close()
-	}
-	link.mu.Unlock()
+	asked := link.cut()
 	waitFor(t, "the lost connection", func() bool { return errors.Is(s.acp.openError(run), errKeeperUnreached) })
 	waitFor(t, "tries with the worker away", func() bool { return link.count(&link.asked) >= asked+3 })
 	recorded := func() bool {
@@ -247,15 +260,113 @@ func TestACutConnectionKeepsTheAgentOnItsWorker(t *testing.T) {
 	if !recorded() || s.acp.session(run) != nil {
 		t.Error("the server forgot an agent that may still run")
 	}
-	link.calls.Lock()
-	link.down = false
-	link.calls.Unlock()
+	link.restore()
 	waitFor(t, "the conversation again", func() bool { return s.acp.session(run) != nil })
 	if all := link.all(); len(all) != agents || all[agents-1].exited() {
 		t.Errorf("%d agents were started, want %d, and the first still running", len(all), agents)
 	}
 	if n := link.count(&link.destroys); n != 0 {
 		t.Errorf("the sandbox was destroyed %d times", n)
+	}
+}
+
+// inFlight reports whether run's conversation is open with a turn running.
+func inFlight(s *Scheduler, run domain.RunID) bool {
+	sess := s.acp.session(run)
+	return sess != nil && sess.State().TurnInFlight
+}
+
+// cut ends every connection to an agent and keeps its worker out of reach.
+// It answers how often the worker was asked about its agent before.
+func (r *linkedRuntime) cut() int {
+	r.calls.Lock()
+	r.down = true
+	asked := r.asked
+	r.calls.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, b := range r.attached {
+		_ = b.conn.Close()
+	}
+	return asked
+}
+
+func (r *linkedRuntime) restore() {
+	r.calls.Lock()
+	defer r.calls.Unlock()
+	r.down = false
+}
+
+// A turn runs on through a cut connection: once the worker answers the
+// session has the same turn in flight and the request it asked, the agent
+// was sent nothing more, and the turn ends as the agent ends it.
+func TestATurnRunsOnThroughACutConnection(t *testing.T) {
+	t.Parallel()
+	link := &linkedRuntime{}
+	s, run, agents := restartOnWorkers(t, link, &recoveringWorkers{}, nil)
+	var asked []domain.RunInputRequest
+	waitFor(t, "the request after the restart", func() bool {
+		asked = s.PendingInputs(run)
+		return inFlight(s, run) && len(asked) == 1
+	})
+	link.cut()
+	waitFor(t, "the lost connection", func() bool { return errors.Is(s.acp.openError(run), errKeeperUnreached) })
+	link.restore()
+	waitFor(t, "the conversation again", func() bool { return s.acp.session(run) != nil })
+	if !inFlight(s, run) {
+		t.Fatal("the turn the agent still runs is recorded as over")
+	}
+	var again []domain.RunInputRequest
+	waitFor(t, "the request again", func() bool {
+		again = s.PendingInputs(run)
+		return len(again) == 1
+	})
+	if again[0].ID != asked[0].ID {
+		t.Errorf("the request is %q after the cut, want %q", again[0].ID, asked[0].ID)
+	}
+	if err := s.ACPAnswer(run, again[0].ID, "allow", nil); err != nil {
+		t.Fatal(err)
+	}
+	items := waitItems(t, s, run, "the turn's own end", turnEnded("end_turn", 1))
+	if interrupted(items) || !assistantSaid("permission: allow")(items) {
+		t.Errorf("the cut interrupted the turn, or its answer was lost: %+v", items)
+	}
+	all := link.all()
+	if len(all) != agents {
+		t.Fatalf("%d agents were started, want %d", len(all), agents)
+	}
+	if prompts := all[agents-1].wire.prompts(t); len(prompts) != 1 {
+		t.Errorf("the agent got %d prompts, want the one the member sent", len(prompts))
+	}
+}
+
+// A Background session's only turn runs on through a cut connection, and
+// its agent is not told to carry on beside it.
+func TestABackgroundTurnRunsOnThroughACutConnection(t *testing.T) {
+	t.Parallel()
+	link := &linkedRuntime{}
+	s, run, agents := restartTaskOnWorkers(t, link, &recoveringWorkers{}, nil, acpmock.PromptWait, domain.LaunchHeadless)
+	waitFor(t, "the turn after the restart", func() bool { return inFlight(s, run) })
+	link.cut()
+	waitFor(t, "the lost connection", func() bool { return errors.Is(s.acp.openError(run), errKeeperUnreached) })
+	link.restore()
+	waitFor(t, "the conversation again", func() bool { return s.acp.session(run) != nil })
+	if !inFlight(s, run) {
+		t.Fatal("the turn the agent still runs is recorded as over")
+	}
+	if err := s.ACPCancel(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	items := waitItems(t, s, run, "the turn's own end", turnEnded("cancelled", 1))
+	if interrupted(items) {
+		t.Errorf("the cut interrupted the turn: %+v", items)
+	}
+	all := link.all()
+	if len(all) != agents {
+		t.Fatalf("%d agents were started, want %d", len(all), agents)
+	}
+	if prompts := all[agents-1].wire.prompts(t); len(prompts) != 1 {
+		t.Errorf("the agent got %d prompts, want its task alone", len(prompts))
 	}
 }
 

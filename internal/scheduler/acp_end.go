@@ -163,7 +163,8 @@ func (d *acpDriver) restoreHome(ctx context.Context, entry *supervised) error {
 }
 
 func (d *acpDriver) watch(entry *supervised, r *acpRun) {
-	<-r.session.Done()
+	sess := r.session
+	<-sess.Done()
 	d.mu.Lock()
 	stopping := r.stopping
 	if d.runs[entry.runID] == r {
@@ -171,6 +172,7 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	}
 	d.mu.Unlock()
 	if stopping {
+		unsent(sess.Detach())
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), acpStopGrace+10*time.Second)
@@ -182,12 +184,12 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	}
 	var cause error
 	exit := r.exit()
-	if exit == nil && r.keeper != nil && d.s.onWorker(ctx, entry.runID) {
+	if sess.Lost() {
 		// The worker's link is all that is known to have ended. The agent
 		// runs on under its keeper, so it is neither stopped nor forgotten.
 		r.release()
 		_ = r.exec.Detach()
-		d.unreached(entry, r)
+		d.unreached(entry, r, sess)
 		return
 	}
 	ended := true
@@ -284,17 +286,31 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	d.report(entry.runID, idle)
 }
 
+// unsent tells the senders of queued that no agent takes their messages.
+func unsent(queued []acphost.Queued) {
+	for _, q := range queued {
+		q.Unsent()
+	}
+}
+
 // unreached records that lost's connection to its agent ended with no word
-// of the agent's exit. The run keeps its keeper's record, and disconnected
-// has the conversation taken up again once the worker answers.
-func (d *acpDriver) unreached(entry *supervised, lost *acpRun) {
+// of the agent's exit. The run keeps its keeper's record and its turn, and
+// disconnected has the conversation taken up again once the worker answers.
+// It tells the senders of messages that waited for the turn's end that they
+// were not delivered.
+func (d *acpDriver) unreached(entry *supervised, lost *acpRun, sess *acphost.Session) {
 	defer d.lockOp(entry.runID)()
 	d.mu.Lock()
 	current := d.runs[entry.runID] == lost && !lost.stopping && !lost.ended
 	d.mu.Unlock()
+	queued := sess.Detach()
 	if !current {
+		unsent(queued)
 		return
 	}
+	d.mu.Lock()
+	d.behind[entry.runID] = append(d.behind[entry.runID], queued...)
+	d.mu.Unlock()
 	d.disconnected(entry, fmt.Errorf("%w: the connection to the session's worker ended: %w", errKeeperUnreached, errors.Join(lost.keeper.Err(), errors.New("the agent may still be running"))))
 }
 

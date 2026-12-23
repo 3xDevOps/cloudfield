@@ -1460,6 +1460,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			}
 			return d.s.autoAnswer(runID, req, cancelled)
 		},
+		Lost:            func() bool { return !d.stopping(r) && d.s.lostWorker(runID, r) },
 		SystemPrompt:    systemPrompt,
 		ClaudeCode:      profile.Capabilities.BackgroundTasks,
 		ChildUpdates:    profile.Capabilities.ChildUpdates,
@@ -1606,7 +1607,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				err = fmt.Errorf("%s %w", failureText(failure), err)
 			}
 		}
-		lost := adopt != nil && d.s.lostWorker(ctx, runID, r)
+		lost := adopt != nil && d.s.lostWorker(runID, r)
 		r.release()
 		if how == openTakeUp {
 			return fmt.Errorf("adopt the agent's session: %w", err)
