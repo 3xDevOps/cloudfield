@@ -240,13 +240,15 @@ func (e *engine) powerOffExited(ctx context.Context, key string) error {
 	return e.shutDown(ctx, rec, true)
 }
 
-// endLinger powers the VM off after d unless a new boot started.
+// endLinger powers the VM off after d unless a new boot started or it went
+// down clean before: a power-off of a VM that is down reports it as not
+// clean, and what was stored of its disks says it was.
 func (e *engine) endLinger(key string, boot int, d time.Duration) {
 	time.AfterFunc(d, func() {
 		unlock := e.lock(key)
 		defer unlock()
 		rec, err := e.load(key)
-		if err != nil || !rec.Exited || rec.Boots != boot {
+		if err != nil || !rec.Exited || rec.Boots != boot || rec.CacheSynced {
 			return
 		}
 		if err = e.shutDown(context.Background(), rec, true); err != nil {

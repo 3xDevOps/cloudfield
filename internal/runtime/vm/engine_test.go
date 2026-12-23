@@ -1033,4 +1033,26 @@ func TestAVMWithACheckoutDiskLingersAfterMainExits(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The end of the linger of a VM that is already off changes nothing of
+	// what is stored of its disks.
+	clean := func() bool {
+		t.Helper()
+		off, err := h.engine.load("run-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return off.CacheSynced
+	}
+	for !clean() {
+		if time.Now().After(deadline) {
+			t.Fatal("a VM that powered itself off is not stored as clean")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.engine.endLinger("run-a", rec.Boots, 0)
+	for stop := time.Now().Add(300 * time.Millisecond); time.Now().Before(stop); time.Sleep(10 * time.Millisecond) {
+		if !clean() {
+			t.Fatal("the end of its linger marked a VM that went down clean as not clean")
+		}
+	}
 }
