@@ -54,6 +54,14 @@ const (
 	ChannelFleet   = "cloudfield-fleet@1"
 )
 
+// StateDir is the one directory a session's state disk holds on a joined
+// machine, and StateTarget where the session's VM sees it. Both sides name
+// them alike, or no session is made there.
+const (
+	StateDir    = "var/lib/state"
+	StateTarget = "/var/lib/state"
+)
+
 // UserLink is the SSH user name of a host's link connections, and
 // joinUserPrefix starts the one that carries a join code. A connection
 // under either name is a host's and never a member's.
