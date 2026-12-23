@@ -19,6 +19,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linktest"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
@@ -28,6 +29,8 @@ import (
 // serveBed is one controller that admits certified workers and one
 // worker's end, with what each was asked in the order it was asked.
 type serveBed struct {
+	// answer, when set, is what Answered does.
+	answer  func() error
 	addr    string
 	hostKey ssh.PublicKey
 	public  ed25519.PublicKey
@@ -81,6 +84,9 @@ func (b *serveBed) admit(_ context.Context, conn *sshd.HostConn, p workeradmissi
 // its one link.
 func (b *serveBed) Up() error { b.note("up"); return nil }
 func (b *serveBed) Answered() error {
+	if b.answer != nil {
+		return b.answer()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.events) == 0 || b.events[len(b.events)-1] != "answered" {
@@ -182,6 +188,35 @@ func TestAWorkerServesTheControllerThatAdmittedIt(t *testing.T) {
 		"open:team-certificate up answered down controller-ended closed")
 	if err := conn.Linked(wait); !errors.Is(err, sshd.ErrHostNotLinked) {
 		t.Fatalf("the controller's connection after the worker stopped: %v", err)
+	}
+}
+
+// A worker whose link ends while its connection has gone quiet lets go of
+// it at once, so that it dials again: it waits for no last word from a
+// controller it does not hear.
+func TestAWorkerLeavesAConnectionThatWentQuiet(t *testing.T) {
+	t.Parallel()
+	b := newServeBed(t)
+	proxy := linktest.New(t, b.addr)
+	lost := errors.New("the link is lost")
+	quiet := make(chan struct{})
+	b.answer = func() error {
+		proxy.SetDrop(true)
+		close(quiet)
+		return lost
+	}
+	conn := b.conn()
+	conn.Target.Address = proxy.Addr()
+	served := make(chan error, 1)
+	go func() { served <- teamend.Serve(context.Background(), conn) }()
+	<-quiet
+	select {
+	case err := <-served:
+		if !errors.Is(err, lost) {
+			t.Fatalf("serve = %v, want the guard's error", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the worker still holds a connection that went quiet 20 seconds ago")
 	}
 }
 
