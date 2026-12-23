@@ -60,7 +60,7 @@ func (e *reportRepeatEnv) launch(task string) domain.RunID {
 func (e *reportRepeatEnv) family(script string) (parent, child domain.RunID) {
 	e.t.Helper()
 	e.n++
-	ready := acpmock.PromptRun + coordtransport.CLIPath + " report --outcome waiting --summary ready --idempotency-key ready"
+	ready := acpmock.PromptRun + coordtransport.CLIPath + " report --outcome waiting --until time:1h --summary ready --idempotency-key ready"
 	parent = e.launch(fmt.Sprintf("%s%s subsession start --harness fake --mode enhanced --purpose 'report twice' --task '%s' --idempotency-key child-%d",
 		acpmock.PromptRun, coordtransport.CLIPath, ready, e.n))
 	items := waitTurns(e.ctx, e.t, e.srv, parent, 1)
