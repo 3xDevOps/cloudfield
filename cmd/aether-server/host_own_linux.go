@@ -79,6 +79,7 @@ func hostOwnServe(ctx context.Context, dir string, freezer *hostfreeze.Freezer) 
 		return err
 	}
 	files := newOwnVMFiles()
+	parts.Fetched = files.fetched
 	install := installServerRelease(selfupdate.DefaultChecker().BaseURL(), notes.state.Joined)
 	beside.Go(func() { files.keep(serving) })
 	beside.Go(func() { followServer(serving, dir, notes, joined.Settings, install, stop) })

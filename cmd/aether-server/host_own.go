@@ -138,17 +138,25 @@ func enrolHost(ctx context.Context, dir string, link *hostlink.Fleet, notes *own
 }
 
 // ownVMFiles puts the Cloud Hypervisor and the guest kernel of this
-// binary's release in place, and says until then that no session VM may
-// start. The sessions already here are served meanwhile.
+// binary's release in place, and says until then, and until the session
+// image is here, that no session VM may start. The sessions already here
+// are served meanwhile.
 type ownVMFiles struct {
-	mu  sync.Mutex
-	err error
+	mu         sync.Mutex
+	err, image error
 }
 
 func (f *ownVMFiles) ready() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.err
+	return cmp.Or(f.err, f.image)
+}
+
+// fetched is workerParts.Fetched.
+func (f *ownVMFiles) fetched(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.image = err
 }
 
 func (f *ownVMFiles) set(err error) {
@@ -158,7 +166,10 @@ func (f *ownVMFiles) set(err error) {
 }
 
 func newOwnVMFiles() *ownVMFiles {
-	return &ownVMFiles{err: errors.New("the files session VMs need are being checked")}
+	return &ownVMFiles{
+		err:   errors.New("the files session VMs need are being checked"),
+		image: errors.New("the session image is being fetched"),
+	}
 }
 
 func (f *ownVMFiles) keep(ctx context.Context) {

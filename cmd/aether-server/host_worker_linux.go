@@ -80,6 +80,9 @@ type workerParts struct {
 	// Images are fetched and built ahead of the first session that asks for
 	// one, which would otherwise wait for it.
 	Images []string
+	// Fetched, when set, is told why one of Images is not here yet, and nil
+	// once all are.
+	Fetched func(error)
 }
 
 func (p workerParts) check() error {
@@ -521,7 +524,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		var running sync.WaitGroup
 		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
 		running.Go(func() { sendInventory(background, dir, sender) })
-		running.Go(func() { fetchImages(background, images, parts.Images) })
+		running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
 		defer func() {
 			stop()
 			running.Wait()
@@ -642,9 +645,12 @@ func workerNeverHeld(dataDir string) error {
 // imageRetry is how long after a failure an image is asked for again.
 const imageRetry = time.Minute
 
-// fetchImages has the image store hold each of refs, one after another. It
-// holds no session back: one that needs an image not here yet fetches it.
-func fetchImages(ctx context.Context, images *vmimage.Store, refs []string) {
+// fetchImages has the image store hold each of refs, one after another, and
+// tells fetched how it goes.
+func fetchImages(ctx context.Context, images *vmimage.Store, refs []string, fetched func(error)) {
+	if fetched == nil {
+		fetched = func(error) {}
+	}
 	for _, ref := range refs {
 		for {
 			_, err := images.BaseDisk(ctx, ref)
@@ -655,6 +661,7 @@ func fetchImages(ctx context.Context, images *vmimage.Store, refs []string) {
 				return
 			}
 			slog.Warn("host serve: a session image is not here yet", "image", ref, "error", err)
+			fetched(fmt.Errorf("fetch the session image %s: %w", ref, err))
 			select {
 			case <-ctx.Done():
 				return
@@ -662,6 +669,7 @@ func fetchImages(ctx context.Context, images *vmimage.Store, refs []string) {
 			}
 		}
 	}
+	fetched(nil)
 }
 
 // sendInventory publishes what this machine holds every inventoryEvery,
