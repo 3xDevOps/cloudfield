@@ -199,6 +199,7 @@ for one is refused with the reason:
 - a session with limited network access: workspace egress control or the
   Isolated permission;
 - a session that starts from your saved Environment (`cfd env save`);
+- a session with no CPU or memory limit;
 - a subsession that runs beside its parent.
 
 [Security](security.md#hosts) lists what a joined machine can and cannot do.
