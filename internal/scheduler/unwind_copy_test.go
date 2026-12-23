@@ -156,16 +156,16 @@ func TestUnwindCopiesWithTheAgentsCLI(t *testing.T) {
 			side.mu.Lock()
 			side.serve = func(in io.Reader, out, stderr io.Writer) { tc.serve(store, in, out, stderr) }
 			side.mu.Unlock()
-			if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("again")), false, admitNow); err != nil {
+			if err = e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("again")), false, admitNow); err != nil {
 				t.Fatal(err)
 			}
 			if got := e.sched.acp.session(run).SessionID(); got != copiedConversation {
 				t.Fatalf("the session is on %q, want the copy", got)
 			}
-			if cost, _, err := e.db.RunAgentCost(t.Context(), run); err != nil || cost != tc.cost {
-				t.Fatalf("the copy counts on from %v, %v, want %v", cost, err, tc.cost)
+			if cost, _, costErr := e.db.RunAgentCost(t.Context(), run); costErr != nil || cost != tc.cost {
+				t.Fatalf("the copy counts on from %v, %v, want %v", cost, costErr, tc.cost)
 			}
-			if _, err := os.Stat(stray); !os.IsNotExist(err) {
+			if _, err = os.Stat(stray); !os.IsNotExist(err) {
 				t.Fatalf("the conversation omp left: %v", err)
 			}
 			page, err := e.sched.ACPHistory(run, 0, 0)
@@ -182,7 +182,7 @@ func TestUnwindCopiesWithTheAgentsCLI(t *testing.T) {
 			if spec.WorkingDir != "/workspace" || !exec.exited() {
 				t.Fatalf("the copier ran in %q and exited %v", spec.WorkingDir, exec.exited())
 			}
-			if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err != nil {
+			if err = e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err != nil {
 				t.Fatal(err)
 			}
 			if got := e.sched.acp.session(run).SessionID(); got != original {
