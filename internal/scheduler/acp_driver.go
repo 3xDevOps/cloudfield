@@ -1717,9 +1717,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// with the first prompt it answers, whatever restarts before that.
 	var brief string
 	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) && (chosen && unwound == nil || acphost.EarlierTurn(sess.Log())) {
-		var left int
-		if brief, left = d.s.conversationBrief(ctx, run); started && left > 0 {
-			if err := sess.Notice("info", "Started a new agent conversation", notCarried(left)); err != nil {
+		var notCarried string
+		if brief, notCarried = d.s.conversationBrief(ctx, run); started && notCarried != "" {
+			if err := sess.Notice("info", "Started a new agent conversation", notCarried); err != nil {
 				slog.Warn("scheduler: record what the new conversation leaves out", "run", runID, "error", err)
 			}
 		}

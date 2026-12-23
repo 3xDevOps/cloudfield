@@ -1304,9 +1304,12 @@ buttons, Needs you lists the session, and `run.get` carries the error as
   the new conversation starts:
   `1 earlier message is not carried into this conversation because the model provider refused it.`
   or `2 earlier messages are not carried into this conversation because the model provider refused them.`
-  A log from before Cloudfield recorded which message each prompt was knows
-  prompts by their text: every message with the text of a refused one is left
-  out and counted. If the session's log cannot be read, nothing is left out.
+  The task, and prompts in a log from before Cloudfield recorded which message
+  each was, are known by their text: every message with the text of a refused
+  one is left out and counted. The line is then
+  `1 earlier message is not carried into this conversation. The model provider refused a message with the same words.`
+  or `2 earlier messages are not carried into this conversation. The model provider refused a message with the same words.`
+  If the session's log cannot be read, nothing is left out.
   The earlier conversation stays above it in the Chat view. The task is never sent again, also when the
   agent ran it in Standard before a switch to Enhanced.
 

@@ -404,7 +404,7 @@ func TestTheBriefLeavesOutOnlyPromptsOfRefusedTurns(t *testing.T) {
 	run := e.launchACP(t, "review the parser").ID
 	waitItems(t, e.sched, run, "the refused task", turnEnded("refusal", 1))
 	waitRefusalReason(t, e, e.sched, run, "turn ended: refusal")
-	const one = "\n1 earlier message is not carried into this conversation because the model provider refused it.\n"
+	const one = "1 earlier message is not carried into this conversation. The model provider refused a message with the same words."
 	check := func(id, what string, carried int) {
 		t.Helper()
 		waitFor(t, "the message recorded as sent", func() bool {
@@ -415,8 +415,8 @@ func TestTheBriefLeavesOutOnlyPromptsOfRefusedTurns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if text, left := e.sched.conversationBrief(t.Context(), row); left != 1 || !strings.Contains(text, one) || strings.Count(text, "    review the parser\n") != carried {
-			t.Fatalf("%s: the brief leaves out %d, want 1 left out and the text carried %d times:\n%s", what, left, carried, text)
+		if text, left := e.sched.conversationBrief(t.Context(), row); left != one || !strings.Contains(text, "\n"+one+"\n") || strings.Count(text, "    review the parser\n") != carried {
+			t.Fatalf("%s: the brief says %q, want one message left out and the text carried %d times:\n%s", what, left, carried, text)
 		}
 	}
 	check("", "the refused task", 0)
@@ -826,10 +826,11 @@ func TestTheBriefLeavesOutRefusedPromptsTheLogDoesNotName(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, left := e.sched.conversationBrief(t.Context(), row)
-	if left != 3 || !strings.Contains(text, "    continue with the parser\n") || strings.Contains(text, "    continue\n") ||
+	const line = "3 earlier messages are not carried into this conversation. The model provider refused a message with the same words."
+	if left != line || !strings.Contains(text, "    continue with the parser\n") || strings.Contains(text, "    continue\n") ||
 		strings.Contains(text, "    check the tests\n") ||
-		!strings.Contains(text, "\n3 earlier messages are not carried into this conversation because the model provider refused them.\n") {
-		t.Fatalf("the brief leaves out %d, want the messages of the two refused texts and nothing else:\n%s", left, text)
+		!strings.Contains(text, "\n"+line+"\n") {
+		t.Fatalf("the brief says %q, want the messages of the two refused texts and nothing else:\n%s", left, text)
 	}
 }
 
@@ -871,8 +872,27 @@ func TestTheBriefCarriesNoRefusedPromptOfAnAmbiguousText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text, left := e.sched.conversationBrief(t.Context(), row); left != 2 || strings.Contains(text, "    "+acpmock.PromptProviderRefusal) ||
-		!strings.Contains(text, "\n2 earlier messages are not carried into this conversation because the model provider refused them.\n") {
-		t.Fatalf("the brief leaves out %d, want both messages of the text:\n%s", left, text)
+	const line = "2 earlier messages are not carried into this conversation. The model provider refused a message with the same words."
+	if text, left := e.sched.conversationBrief(t.Context(), row); left != line || strings.Contains(text, "    "+acpmock.PromptProviderRefusal) ||
+		!strings.Contains(text, "\n"+line+"\n") {
+		t.Fatalf("the brief says %q, want both messages of the text:\n%s", left, text)
+	}
+}
+
+func TestTheLineOfWhatABriefLeavesOut(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		n      int
+		byText bool
+		want   string
+	}{
+		{1, false, "1 earlier message is not carried into this conversation because the model provider refused it."},
+		{2, false, "2 earlier messages are not carried into this conversation because the model provider refused them."},
+		{1, true, "1 earlier message is not carried into this conversation. The model provider refused a message with the same words."},
+		{2, true, "2 earlier messages are not carried into this conversation. The model provider refused a message with the same words."},
+	} {
+		if got := notCarriedLine(tc.n, tc.byText); got != tc.want {
+			t.Errorf("%d left out, by text %t: %q, want %q", tc.n, tc.byText, got, tc.want)
+		}
 	}
 }
