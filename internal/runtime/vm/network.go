@@ -201,6 +201,9 @@ func (e *engine) egressKey(ip netip.Addr) (string, error) {
 // on to them. Its input and forward chains run just before iptables', whose
 // INPUT and FORWARD take only what they marked.
 //
+// On a machine with a primary, input lets a VM open nothing of the machine
+// itself but the DNS relay and, under egress control, the proxy.
+//
 // Forward lets an open VM out only by the host's own links, which uplinks
 // lists. It clamps the MSS of a VM's SYNs to the route's MTU, as the host's
 // own TCP sizes its segments: the guest sees only its tap's 1500 bytes, so
@@ -246,6 +249,9 @@ table inet {{.Table}} {
 		iifname "{{.Taps}}*" ip daddr {{.Proxy}} tcp dport {{.DNSTCP}} meta mark set meta mark | {{.Mark}} accept
 		ip daddr {{.Proxy}} udp dport {{.DNSUDP}} drop
 		ip daddr {{.Proxy}} tcp dport {{.DNSTCP}} drop
+{{- if .Primary}}
+		iifname "{{.Taps}}*" ct state new fib daddr type local reject with icmpx admin-prohibited
+{{- end}}
 	}
 	chain forward {
 		type filter hook forward priority filter - 1; policy accept;
