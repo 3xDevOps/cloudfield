@@ -74,6 +74,7 @@ type Records interface {
 	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
 	WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error)
 	LastWorkerCall(ctx context.Context, run domain.RunID, generation int64) (int64, error)
+	WorkerCallStatus(ctx context.Context, run domain.RunID, generation int64) (store.WorkerCall, string, error)
 	CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	// GetHost is the joined machine of that ID, and store.ErrNotFound
 	// where there is none.

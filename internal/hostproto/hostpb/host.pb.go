@@ -908,6 +908,7 @@ type VMState struct {
 	Fingerprint  string   `protobuf:"bytes,21,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	MountTargets []string `protobuf:"bytes,22,rep,name=mount_targets,json=mountTargets,proto3" json:"mount_targets,omitempty"`
 	// How often the VM was woken: the number its next export and release name.
+	// Set only by a machine joined to one team's own server.
 	Wake          uint64 `protobuf:"varint,23,opt,name=wake,proto3" json:"wake,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

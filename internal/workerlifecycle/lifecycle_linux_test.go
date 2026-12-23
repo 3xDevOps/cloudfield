@@ -122,6 +122,16 @@ func (r *records) AnswerWorkerCall(context.Context, string, string, string, time
 	return nil
 }
 
+func (r *records) WorkerCallStatus(context.Context, domain.RunID, int64) (store.WorkerCall, string, error) {
+	switch {
+	case len(r.calls) == 0:
+		return store.WorkerCall{}, "", nil
+	case r.open:
+		return r.calls[len(r.calls)-1], store.HostOpSent, nil
+	}
+	return r.calls[len(r.calls)-1], store.HostOpDone, nil
+}
+
 func (r *records) ReturnRunToServer(_ context.Context, run domain.RunID, _ time.Time) error {
 	if r.placements[run].State != store.WorkerUnplaced || r.made != 0 {
 		return store.ErrConflict

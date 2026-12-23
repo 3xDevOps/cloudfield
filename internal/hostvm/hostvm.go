@@ -631,7 +631,10 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 	st := &hostpb.VMState{
 		RunId: v.Key, Partial: v.Partial, Booted: v.Booted, Exited: v.Exited, Saved: v.Saved, Snapshot: v.Snapshot,
 		UnitActive: v.UnitActive, Frozen: v.Frozen, Boots: int32(v.Boots), ExitCode: int32(v.ExitCode), Paused: v.Paused,
-		Booting: v.Booting, Image: v.Image, Fingerprint: v.Fingerprint, MountTargets: v.MountTargets, Wake: v.WakeCount,
+		Booting: v.Booting, Image: v.Image, Fingerprint: v.Fingerprint, MountTargets: v.MountTargets,
+	}
+	if s.stateDirs {
+		st.Wake = v.WakeCount
 	}
 	st.Holds = s.held(v.Key)
 	return st

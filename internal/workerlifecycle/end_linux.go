@@ -116,12 +116,23 @@ func (l *Lifecycle) GiveBack(ctx context.Context, run domain.RunID) error {
 // is the one its worker lists afterwards, never one known before.
 func (l *Lifecycle) finish(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (artifact.Point, error) {
 	none := artifact.Point{}
+	// Until a call with no answer is answered, the session's record takes
+	// that call alone: it is asked again, whatever it was, before the stop.
+	last, state, err := l.cfg.Records.WorkerCallStatus(ctx, run, p.Generation)
+	if err != nil {
+		return none, err
+	}
+	if last.Op != "stop" && (state == store.HostOpSent || state == store.HostOpInterrupted) {
+		if _, err = l.call(ctx, run, last.Op); err != nil && !errors.Is(err, ErrRefused) {
+			return none, err
+		}
+	}
 	// A worker that refuses the stop, of a sandbox that is off, still lists it.
 	_, stopErr := l.call(ctx, run, "stop")
 	if stopErr != nil && !errors.Is(stopErr, ErrRefused) {
 		return none, stopErr
 	}
-	if err := l.cfg.Ended(ctx, run, p.Generation); err != nil {
+	if err = l.cfg.Ended(ctx, run, p.Generation); err != nil {
 		return none, fmt.Errorf("%w: stop the streams of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
 	}
 	worker, err := l.reach(ctx, p.Worker)

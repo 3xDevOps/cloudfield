@@ -8,6 +8,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 )
 
 func stateDirSpec(run string) *hostpb.HostSpec {
@@ -111,5 +112,16 @@ func TestStateDirectoriesAreRefusedWhereNotBound(t *testing.T) {
 	spec.StateDirs = nil
 	if err := f.teams.Takes(run, 1, spec); err != nil {
 		t.Errorf("the same VM without the list: %v", err)
+	}
+}
+
+// How often a VM was woken is told only by a machine that takes the list.
+func TestOnlyAJoinedMachineTellsAVMsWake(t *testing.T) {
+	t.Parallel()
+	for _, joined := range []bool{false, true} {
+		s := &Service{stateDirs: joined}
+		if got, want := s.vmState(vm.VM{Key: "run-a", WakeCount: 4}).GetWake(), map[bool]uint64{true: 4}[joined]; got != want {
+			t.Errorf("joined %v: wake %d; want %d", joined, got, want)
+		}
 	}
 }

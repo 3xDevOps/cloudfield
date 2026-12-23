@@ -185,6 +185,7 @@ message VMState {
   string fingerprint = 21;
   repeated string mount_targets = 22;
   // How often the VM was woken: the number its next export and release name.
+  // Set only by a machine joined to one team's own server.
   uint64 wake = 23;
 }
 

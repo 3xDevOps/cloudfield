@@ -138,3 +138,23 @@ func TestASessionIsGivenBackOnlyBeforeItsCreateLeft(t *testing.T) {
 		t.Fatalf("placements %+v, discards %d; want none left and one discard", f.records.placements, len(f.unstaged))
 	}
 }
+
+// A pause or a resume whose answer was lost is asked again before the stop,
+// which the session's record takes only after it.
+func TestAnEndFirstSettlesACallWithNoAnswer(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"pause", "resume", "boot"} {
+		f := newFixture(t)
+		f.records.placements[testRun], f.records.made = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}, 1
+		f.placer.reservation, f.placer.reserved = selected(1), true
+		f.placer.reservation.Create.State, f.placer.reservation.Boot.State = hostcall.StatusDone, hostcall.StatusDone
+		f.records.calls, f.records.open = []store.WorkerCall{{ID: "call-lost", Seq: 4, Op: op}}, true
+		w := f.workers["worker-a"]
+		w.vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true, Exited: true, Wake: 3}}
+		// The fixture's machine sends no disk: the end gets as far as asking.
+		_ = f.life.End(t.Context(), testRun)
+		if len(w.calls) != 2 || w.calls[0].GetOpId() != "call-lost" || w.calls[0].GetOp() != op || w.calls[1].GetOp() != "stop" || len(w.exports) != 1 {
+			t.Fatalf("%s: calls %v, exports %+v; want the same call again, then the stop, then the disk", op, w.calls, w.exports)
+		}
+	}
+}
