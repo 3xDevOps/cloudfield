@@ -107,7 +107,7 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 		return false, fmt.Errorf("store: record coord state report: %w", err)
 	}
 	if inserted == 1 {
-		if err := checkWaiting(ctx, db, report); err != nil {
+		if err = checkWaiting(ctx, db, report); err != nil {
 			return false, err
 		}
 		report.CreatedAt, report.Stopped = ts, timer == timerStopped

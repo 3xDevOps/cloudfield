@@ -499,7 +499,7 @@ func tellHandedOver(ctx context.Context, tx *sql.Tx, run domain.RunID, waits []*
 	for _, w := range waits {
 		named := w.Repo == "" || repos[w.Repo]
 		if w.TargetRun != "" {
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs t WHERE t.id = ?2 AND t.workspace_id IN `+reach+`
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs t WHERE t.id = ?2 AND t.workspace_id IN `+reach+`
 				AND NOT EXISTS (SELECT 1 FROM run_repos WHERE run_id = t.id AND workspace_id NOT IN `+reach+`))`, run, w.TargetRun).Scan(&named); err != nil {
 				return err
 			}
