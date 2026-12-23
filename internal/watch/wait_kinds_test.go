@@ -563,10 +563,21 @@ func TestARetriedReportAsksGitHubNothingItJustRead(t *testing.T) {
 			if _, err := h.report(owner, "same", until...); err != nil {
 				t.Fatal(err)
 			}
+			// Past the reuse of a read, a failed one still waits for its
+			// own retry, which a report does not put off.
+			if refuse != nil {
+				h.clock.advance(prReuse + time.Second)
+			}
+			before := h.waits(owner.ID)
 			gh.set(func(f *fakeGitHub) { f.requests = nil })
 			for range 3 {
 				if _, err := h.report(owner, "same", until...); err != nil {
 					t.Fatal(err)
+				}
+			}
+			for i, w := range h.waits(owner.ID) {
+				if w.NextCheckAt != before[i].NextCheckAt || w.ConsecutiveFailures != before[i].ConsecutiveFailures {
+					t.Fatalf("wait = %+v, want its next check and failures as before %+v", w, before[i])
 				}
 			}
 			gh.mu.Lock()
