@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -144,5 +145,41 @@ func TestAMachineWhoseServerCannotBeAskedIsLeftAsItIs(t *testing.T) {
 	}
 	if _, err = fleetlink.ReadJoined(dir); err != nil {
 		t.Errorf("the enrolment is gone: %v", err)
+	}
+}
+
+// A machine whose server names another browser or session image than its
+// service began with starts again for it, and otherwise goes on.
+func TestAMachineStartsAgainForItsServersImages(t *testing.T) {
+	t.Parallel()
+	running, err := fleetlink.BinarySHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		session, browser string
+		restarts         bool
+	}{
+		"the same images":       {"session:1", "browser:1", false},
+		"another session image": {"session:2", "browser:1", true},
+		"another browser":       {"session:1", "browser:2", true},
+	} {
+		dir := hostOf(t)
+		writeHostFile(t, dir, "fleet.json", map[string]any{
+			"url": "https://" + noServer, "pin": "sha256:test", "worker_id": "host-1", "cell_id": "cell-1", "of_server": true,
+			"settings": map[string]any{"profile": "own", "build_sha256": running, "session_image": c.session, "browser_image": c.browser},
+		})
+		notes, err := openOwnNotes(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		restarted := false
+		followServer(ctx, dir, notes, fleet.Settings{SessionImage: "session:1", BrowserImage: "browser:1"},
+			func(context.Context, fleet.Settings) error { return errors.New("no install is due") }, func() { restarted = true })
+		cancel()
+		if restarted != c.restarts {
+			t.Errorf("%s: started again %v, want %v", name, restarted, c.restarts)
+		}
 	}
 }

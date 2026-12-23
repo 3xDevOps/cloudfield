@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -186,10 +187,17 @@ const (
 	followMost  = 10 * time.Minute
 )
 
+// browserImageOf is the image of the browser beside each session here: the
+// server's, or this build's where the server names none.
+func browserImageOf(s fleet.Settings) string {
+	return cmp.Or(s.BrowserImage, server.DefaultBrowserImage)
+}
+
 // followServer installs the release the server runs whenever this machine
 // runs another build, and then calls restart and returns. It says in notes
-// why it cannot.
-func followServer(ctx context.Context, dir string, notes *ownNotes, install func(context.Context, fleet.Settings) error, restart func()) {
+// why it cannot. It also restarts for other images than those of started,
+// the settings this service began with: the VMs run on through it.
+func followServer(ctx context.Context, dir string, notes *ownNotes, started fleet.Settings, install func(context.Context, fleet.Settings) error, restart func()) {
 	running, err := fleetlink.BinarySHA256()
 	if err != nil {
 		notes.set(func(s *ownState) { s.Update = fmt.Sprintf("this machine cannot read its own binary: %v", err) })
@@ -208,6 +216,10 @@ func followServer(ctx context.Context, dir string, notes *ownNotes, install func
 		case readErr != nil:
 		case strings.EqualFold(joined.Settings.BuildSHA256, running):
 			notes.set(func(s *ownState) { s.Update = "" })
+			if joined.Settings.SessionImage != started.SessionImage || browserImageOf(joined.Settings) != browserImageOf(started) {
+				restart()
+				return
+			}
 		case joined.Settings.BuildSHA256 != tried || !time.Now().Before(next):
 			if joined.Settings.BuildSHA256 != tried {
 				tried, wait = joined.Settings.BuildSHA256, 0

@@ -28,7 +28,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
-	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
@@ -82,7 +81,7 @@ func hostOwnServe(ctx context.Context, dir string, freezer *hostfreeze.Freezer) 
 	files := newOwnVMFiles()
 	install := installServerRelease(selfupdate.DefaultChecker().BaseURL(), notes.state.Joined)
 	beside.Go(func() { files.keep(serving) })
-	beside.Go(func() { followServer(serving, dir, notes, install, stop) })
+	beside.Go(func() { followServer(serving, dir, notes, joined.Settings, install, stop) })
 	opts := fleetOptions(dir)
 	opts.Dialer = link
 	opts.Machine.KVM = func() error {
@@ -120,8 +119,12 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 	if err != nil {
 		return workerParts{}, err
 	}
+	var images []string
+	if joined.Settings.SessionImage != "" {
+		images = append(images, joined.Settings.SessionImage)
+	}
 	return workerParts{
-		Slices: &settings,
+		Slices: &settings, Images: images,
 		Basis: func() (fleetsession.Basis, error) {
 			cores, _ := scheduler.HostCores()
 			usage, usageErr := disk.Filesystem(dir)
@@ -148,7 +151,7 @@ func ownParts(dir string, joined *fleetlink.Joined, link fleetlink.Dialer) (work
 		},
 		Inventory: inventory,
 		StateName: hostproto.StateDir, StateTarget: hostproto.StateTarget,
-		Own: true, BrowserImage: server.DefaultBrowserImage,
+		Own: true, BrowserImage: browserImageOf(joined.Settings),
 	}, nil
 }
 
