@@ -186,7 +186,7 @@ func (p Profile) Label() string {
 }
 
 func (i *ACPInstall) installLine() string {
-	return `npm install -g --prefix "$HOME/.local" ` + i.Package + "@" + i.Version
+	return `npm install -g --force --prefix "$HOME/.local" ` + i.Package + "@" + i.Version
 }
 
 // withAdapterUpdate runs the agent's own update, then brings an adapter the
