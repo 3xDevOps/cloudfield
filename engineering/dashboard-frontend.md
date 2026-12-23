@@ -7410,9 +7410,12 @@ it): its title folds the body away, which unmounts it, and `detailsFolded`
 (persisted, keyed by the section's element id) keeps the folded ones for every
 session on the device. Every jump into Details (`nav.reveal`, **Leave a
 comment…**, a capture's **Answer**) goes through `showDetails` in
-`routes/run/index.tsx`, which unfolds the section it lands on. `pinned` holds what stays in sight while a section is folded: a
-failed read with its **Retry**, a note that was not sent, and the live region
-that announces a teammate's note. Sections (`details.tsx`), in order:
+`routes/run/index.tsx`, which unfolds the section it lands on. A press that
+opens a section scrolls it into view (`nearest`). `pinned` holds what stays in
+sight while a section is folded: a failed read with its **Retry**, a note that
+was not sent, a saved branch that was not restored, and the live region that
+announces a teammate's note. `foldedBadge` shows after the count only while
+folded. Sections (`details.tsx`), in order:
 
 - **Needs you**: `RequestCard`s for pending native inputs, teammate messages
   awaiting the controller with **Deny** / **Approve** through
@@ -7602,8 +7605,9 @@ that announces a teammate's note. Sections (`details.tsx`), in order:
 - **Branch and pull requests** (`branches.tsx`): **Branch** copies the
   checkout name. The header links here. **Backup** is shown
   separately if different. **Saved branches** lets the owner restore a
-  private tip to a new workspace branch. Under them, the session's PRs: those
-  `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
+  private tip to a new workspace branch; the list is read, and a restore
+  goes on, while the section is folded (`useSavedBranches`). Under them, the
+  session's PRs: those `run.get` lists in `pull_requests`, from **Publish**, the CLI or the
   agent's own `gh` ([coordination.md](../docs/coordination.md#native-git-and-pull-requests)),
   joined on repository and number with the pull request the
   [header](#header) tracks for the checkout's branch, whose fields win; a

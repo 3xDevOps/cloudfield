@@ -105,6 +105,28 @@ describe('child run usage', () => {
     expect(screen.queryByRole('list')).toBeNull()
   })
 
+  it.each([
+    [['needs-you', 'failed', 'working'], 'Subsessions 3 1 needs you'],
+    [['needs-you', 'needs-you', 'failed'], 'Subsessions 3 2 need you'],
+    [['failed', 'working', 'finished'], 'Subsessions 3 1 failed'],
+    [['working', 'finished'], 'Subsessions 2'],
+  ] as const)('says beside the count what a folded list of %s hides, and only while folded', async (states, name) => {
+    const parent = run()
+    setUp([parent])
+    useStore.setState({ detailsFolded: { 'details-subsessions': true } })
+    const client = fakeApi({
+      runChildren: vi.fn(async () => ({
+        root_run_id: 'run_1',
+        children: states.map((state, i) => child({ run_id: `run_c${i}`, state })),
+        limits: { max_live: 8 },
+        usage: { runs: 4, metered_runs: 0, unmetered_runs: 4, input_tokens: 0, output_tokens: 0, cost_usd: 0, by_account: [] },
+      })),
+    })
+    render(<ChildRuns run={toRecord(parent)} inset={false} client={client} />)
+    fireEvent.click(await screen.findByRole('button', { name }))
+    expect(screen.getByRole('button', { name: `Subsessions ${states.length}` })).toBeDefined()
+  })
+
   it('shows a failed read with the server message and reads again on Retry', async () => {
     const parent = run()
     setUp([parent, run({ id: 'run_c1', parent_run_id: 'run_1' })])

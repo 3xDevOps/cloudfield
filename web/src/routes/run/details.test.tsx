@@ -59,6 +59,25 @@ it('folds a section to its title, count, action and what it pins, and stays fold
   expect(useStore.getState().detailsFolded).toEqual({})
 })
 
+it('scrolls a section a press opens into view, and not one a jump, the device or another tile opens', () => {
+  useStore.setState({ detailsFolded: { 'details-branches': true } })
+  const scroll = vi.mocked(Element.prototype.scrollIntoView)
+  scroll.mockClear()
+  const seen: (string | null)[] = []
+  scroll.mockImplementation(function (this: Element) { seen.push(this.textContent) })
+  const section = <FoldSection id="details-branches" title="Branch" inset={false}>the body</FoldSection>
+  render(<>{section}{section}</>)
+  const press = () => fireEvent.click(screen.getAllByRole('button', { name: 'Branch' })[1]!)
+  act(() => useStore.getState().setDetailsFolded('details-branches', false))
+  press()
+  expect(scroll).not.toHaveBeenCalled()
+  press()
+  expect(scroll.mock.calls).toEqual([[{ block: 'nearest' }]])
+  expect(scroll.mock.contexts).toEqual([screen.getAllByRole('region', { name: 'Branch' })[1]])
+  expect(seen[0]).toContain('the body')
+  scroll.mockReset()
+})
+
 it('shows private evidence on opening a listed session and replaces it when a recovered agent has no new status', async () => {
   const at = '2026-08-14T11:00:00Z'
   const last = { at, reason: 'Kernel panic', evidence: '<panic> not syncing', console_until: '2099-08-21T11:00:00Z' }

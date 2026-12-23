@@ -134,7 +134,7 @@ for (const { where, width, height, phone } of [
 }
 
 test('folded sections of Details stay folded across a reload, and Leave a comment opens Notes for good', async ({ page, aether }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.setViewportSize({ width: 1440, height: 700 })
   await setUp(page, aether, 12)
   const messages = await openMessages(page)
   const notes = page.locator('#run-details').getByRole('region', { name: 'Notes', exact: true })
@@ -157,4 +157,8 @@ test('folded sections of Details stay folded across a reload, and Leave a commen
   await page.reload()
   await expect(field).toBeVisible()
   await expect(messages.getByRole('article')).toHaveCount(0)
+
+  // Opened at the bottom of the panel, the section scrolls up to show what it opened.
+  await messages.getByRole('button', { name: 'Agent messages 12', exact: true }).click()
+  await expect(messages.getByRole('article').first()).toBeInViewport({ ratio: 1 })
 })

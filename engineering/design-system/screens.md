@@ -269,8 +269,10 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
   truncate with their whole names on hover, the delivery word and a compact time ("22m") keep their size.
 - Each of those sections is a [fold](surfaces.md#folds), open until someone shuts it; the device remembers which are
   shut, for every session. The title, its count and the heading's own action (Changes) stay, and so does an error: a
-  failed read with its Retry, a note that was not sent. A jump to a section, such as Leave a comment, opens it. The body
-  keeps the panel's whole width instead of a fold's indent, and fades in ([motion.md](motion.md#folds)).
+  failed read with its Retry, a note that was not sent, a saved branch that was not restored. While shut, Subsessions
+  adds a state badge after its count for what it hides: "1 needs you" or "2 need you", else "1 failed". A jump to a
+  section, such as Leave a comment, opens it; a press that opens one scrolls the panel only as far as showing it takes.
+  The body keeps the panel's whole width instead of a fold's indent, and fades in ([motion.md](motion.md#folds)).
 
 ### Changes
 
