@@ -1297,8 +1297,12 @@ buttons, Needs you lists the session, and `run.get` carries the error as
   prompt carries a brief, not shown in the Chat view: the task as work
   already given, the last report, the newest 10 messages people sent the
   agent, the branch and its last published commit. The brief asks for
-  nothing and says what it cut. It leaves out a task or message the model
-  provider refused. The task is never sent again, also when the
+  nothing and says what it cut. It leaves out the task and each message
+  whose turn ended with `refusal`, and says so, as the Chat view does where
+  the new conversation starts:
+  `1 earlier message is not carried into this conversation because the model provider refused it.`
+  or `2 earlier messages are not carried into this conversation because the model provider refused them.`
+  The earlier conversation stays above it in the Chat view. The task is never sent again, also when the
   agent ran it in Standard before a switch to Enhanced.
 
 From a terminal, `cfd resume <session-id>` and `cfd sessions <session-id>`

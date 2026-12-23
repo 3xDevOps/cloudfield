@@ -265,9 +265,28 @@ func TestWhatEndsTheRefusedTurns(t *testing.T) {
 			if _, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true); err == nil {
 				t.Fatal("a new conversation replaced one the provider does not refuse")
 			}
-			e.wrote(t, run, "keep the tests green", time.Now())
-			e.wrote(t, run, "refused prompt 2", time.Now())
-			refuseTurns(t, e, rt, run)
+			sendMessage := func(text string) {
+				t.Helper()
+				if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: text, MessageID: e.sending(t, run, text)}, false, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sendMessage("keep the tests green")
+			waitItems(t, e.sched, run, "the carried message's turn", turnEnded("end_turn", 2))
+			e.waitStoreStatus(t, run, domain.RunNeedsAttention)
+			rt.fixture.ProviderRefuses.Store(true)
+			for i, text := range []string{"refused prompt", "refused prompt too"} {
+				sendMessage(text)
+				waitItems(t, e.sched, run, "the refused message's turn", turnEnded("refusal", i+1))
+				waitRefusalReason(t, e, e.sched, run, "turn ended: refusal")
+			}
+			// A refused wake is no message, and is not counted.
+			waitFor(t, "the session idle", func() bool { return e.sched.IdleEnhanced(run) })
+			if err := e.sched.Wake(t.Context(), run, "mail"); err != nil {
+				t.Fatal(err)
+			}
+			waitRefusalReason(t, e, e.sched, run, "The model provider refused 3 turns in a row")
+			rt.fixture.ProviderRefuses.Store(false)
 			if asleep {
 				e.sleepRun(t, run)
 			}
@@ -293,7 +312,63 @@ func TestWhatEndsTheRefusedTurns(t *testing.T) {
 			if !strings.Contains(sent, "keep the tests green") || !strings.Contains(sent, "already worked on:\n    say pong") || strings.Contains(sent, "refused prompt") {
 				t.Fatalf("the brief must keep what was not refused and leave out what was:\n%s", sent)
 			}
-			waitItems(t, e.sched, run, "the new conversation's turn", turnEnded("end_turn", 2))
+			const line = "2 earlier messages are not carried into this conversation because the model provider refused them."
+			if !strings.Contains(sent, "\n"+line+"\n") {
+				t.Fatalf("the brief lacks %q:\n%s", line, sent)
+			}
+			items := waitItems(t, e.sched, run, "the new conversation's turn", turnEnded("end_turn", 3))
+			reset := slices.IndexFunc(items, func(it acphost.Item) bool { return it.Kind == acphost.KindReset })
+			told := slices.IndexFunc(items, func(it acphost.Item) bool { return it.Kind == acphost.KindNotice && it.Notice.Description == line })
+			prompted := slices.IndexFunc(items, func(it acphost.Item) bool { return it.Kind == acphost.KindMessage && it.Message.Text == "unread mail" })
+			if reset < 0 || told < reset || prompted < told {
+				t.Fatalf("the notice is item %d, want it between the new conversation's start %d and its first prompt %d", told, reset, prompted)
+			}
+			waitFor(t, "the new conversation idle", func() bool { return e.sched.IdleEnhanced(run) })
+			// Its own refusals count from zero.
+			rt.fixture.ProviderRefuses.Store(true)
+			for i, want := range []string{"turn ended: refusal", "turn ended: refusal", "The model provider refused 3 turns in a row"} {
+				say(t, e, e.sched, run, "again")
+				waitItems(t, e.sched, run, "the refused turn", turnEnded("refusal", 4+i))
+				waitRefusalReason(t, e, e.sched, run, want)
+			}
+			if e.sched.Wakeable(run) {
+				t.Fatal("mail still wakes the new conversation after 3 refusals")
+			}
 		})
 	}
+}
+
+// Only the turn a prompt was sent in decides whether the brief carries it:
+// the same text sent again in a turn that was answered is carried.
+func TestTheBriefLeavesOutOnlyPromptsOfRefusedTurns(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t)
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	rt.fixture.ProviderRefuses.Store(true)
+	run := e.launchACP(t, "review the parser").ID
+	waitItems(t, e.sched, run, "the refused task", turnEnded("refusal", 1))
+	waitRefusalReason(t, e, e.sched, run, "turn ended: refusal")
+	const one = "\n1 earlier message is not carried into this conversation because the model provider refused it.\n"
+	check := func(id, what string, carried int) {
+		t.Helper()
+		waitFor(t, "the message recorded as sent", func() bool {
+			m, err := e.db.GetRoomMessage(t.Context(), id)
+			return id == "" || err == nil && m.State == store.RoomMessageSent && m.AgentDelivery != store.AgentQueued
+		})
+		row, err := e.db.GetRun(t.Context(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, left := e.sched.conversationBrief(t.Context(), row); left != 1 || !strings.Contains(text, one) || strings.Count(text, "    review the parser\n") != carried {
+			t.Fatalf("%s: the brief leaves out %d, want 1 left out and the text carried %d times:\n%s", what, left, carried, text)
+		}
+	}
+	check("", "the refused task", 0)
+	rt.fixture.ProviderRefuses.Store(false)
+	id := e.sending(t, run, "review the parser")
+	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "review the parser", MessageID: id}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run, "the answered message", turnEnded("end_turn", 1))
+	check(id, "the same text answered later", 1)
 }
