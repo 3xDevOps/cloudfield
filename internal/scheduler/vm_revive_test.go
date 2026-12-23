@@ -302,7 +302,7 @@ func TestAVMThatDiedWithNoNoticeStoredEndsTheSession(t *testing.T) {
 	r := newReviveEnv(t)
 	run := r.runOf(t, r.launchVM(t, r.mr, "say pong", 1<<30))
 	r.sched.mu.Lock()
-	r.sched.coordination.enabled = false
+	r.sched.coordination = nil
 	r.sched.mu.Unlock()
 	r.kill(t, run)
 	if row := r.waitStoreStatus(t, run, domain.RunFailed); !strings.Contains(row.Reason, lostVMReason) {
