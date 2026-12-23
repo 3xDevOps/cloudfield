@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -287,11 +288,17 @@ func (d *acpDriver) reattach(ctx context.Context, entry *supervised, managed run
 	exec, err := managed.RecoverExec(ctx, *identity)
 	runtime.Part(ctx, "keeper_recover")
 	if err != nil {
+		if unproved(err) && d.s.onWorker(ctx, entry.runID) {
+			err = fmt.Errorf("%w: %w", errKeeperUnreached, err)
+		}
 		return nil, nil, nil, fmt.Errorf("recover the keeper exec: %w", err)
 	}
 	client, bridge, err := d.attachKeeper(ctx, entry, managed, cid, protect)
 	runtime.Part(ctx, "bridge")
 	if err != nil {
+		if d.s.onWorker(ctx, entry.runID) && !keeperAnswered(ctx, exec, err) {
+			err = fmt.Errorf("%w: %w", errKeeperUnreached, err)
+		}
 		return nil, nil, nil, err
 	}
 	state := client.State()
@@ -359,9 +366,12 @@ func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) error 
 	if managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime); ok {
 		if exec, err := managed.RecoverExec(ctx, *stale); err == nil {
 			if stopErr := d.stopExec(exec); stopErr != nil {
+				if d.s.onWorker(ctx, entry.runID) {
+					return fmt.Errorf("%w: stop the earlier ACP server: %w", errKeeperUnreached, stopErr)
+				}
 				slog.Warn("scheduler: stop the earlier ACP server", "run", entry.runID, "error", stopErr)
 			}
-		} else if ctx.Err() != nil {
+		} else if ctx.Err() != nil || unproved(err) && d.s.onWorker(ctx, entry.runID) {
 			return fmt.Errorf("%w: find the earlier ACP server to stop it: %w", errKeeperUnreached, err)
 		} else {
 			slog.Info("scheduler: earlier ACP server is gone", "run", entry.runID, "error", err)
@@ -369,6 +379,41 @@ func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) error 
 	}
 	d.record(entry, func() { entry.agentExec, entry.agentKeeper = nil, nil })
 	return nil
+}
+
+// keeperAnswered reports whether err, from attaching to the keeper exec
+// runs, came from the sandbox: the keeper refused or does not listen, or it
+// ended. Any other failure may be the worker's link alone.
+func keeperAnswered(ctx context.Context, exec runtime.ManagedExec, err error) bool {
+	var refused *acpkeeper.RefusedError
+	if errors.As(err, &refused) || errors.Is(err, guest.ErrNoSocket) {
+		return true
+	}
+	state, statusErr := exec.Status(ctx)
+	return statusErr == nil && !state.Running
+}
+
+// lostWorker reports whether r's connection, which failed, may have failed
+// alone: its agent runs on a worker, and its keeper reported no exit and no
+// other attacher.
+func (s *Scheduler) lostWorker(run domain.RunID, r *acpRun) bool {
+	return r.keeper != nil && r.exit() == nil && !errors.Is(r.keeper.Err(), acpkeeper.ErrPreempted) && s.onWorker(context.Background(), run)
+}
+
+// unproved reports whether err, from RecoverExec, leaves open that the
+// command still runs, as a worker out of reach does.
+func unproved(err error) bool {
+	return errors.Is(err, runtime.ErrExecUnavailable) && !errors.Is(err, runtime.ErrNotFound)
+}
+
+// onWorker reports whether run's sandbox is a worker's, whose silence says
+// nothing about what runs there. A row that cannot be read may be one.
+func (s *Scheduler) onWorker(ctx context.Context, run domain.RunID) bool {
+	if s.cfg.WorkerSessions == nil {
+		return false
+	}
+	r, err := s.cfg.Store.GetRun(context.WithoutCancel(ctx), run)
+	return err != nil || elsewhere(r)
 }
 
 func (d *acpDriver) stopBridge(run domain.RunID, bridge runtime.ManagedExec) {

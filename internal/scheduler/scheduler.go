@@ -298,12 +298,13 @@ type Config struct {
 	// called when Wake's wait for a wake under way ends,
 	// reattachTimeout of acpReattachTimeout, spareDepth of how many
 	// spares of a kind a member keeps, uncarriedCheck of
-	// uncarriedCheckTimeout, and cachesSwept, called when Start's first
-	// cache sweep ends.
+	// uncarriedCheckTimeout, workerRetry of workerRetryInitial, and
+	// cachesSwept, called when Start's first cache sweep ends.
 	sleepAnyAgent        bool
 	agentSettle          time.Duration
 	spareDepth           int
 	reattachTimeout      time.Duration
+	workerRetry          time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
 	conversationCopy     time.Duration
@@ -1106,6 +1107,14 @@ type supervised struct {
 	asleepHeld    bool
 	asleepHalted  bool
 	asleepCard    bool
+	// asleepOnWorker is a session on a worker that recovery took up asleep.
+	asleepOnWorker bool
+	// workerReopening is set while reopenOnWorker tries to open the
+	// conversation again, workerReopened is when it last did, and
+	// workerReopenWait what it waits first after a loss soon after that.
+	workerReopening  bool
+	workerReopened   time.Time
+	workerReopenWait time.Duration
 	// asleepUnstopped is set while a sleeping container's stop failed and
 	// it is not yet seen exited: its processes may run on, so it still
 	// holds its awake session.

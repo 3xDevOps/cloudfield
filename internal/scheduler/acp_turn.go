@@ -161,7 +161,9 @@ func (d *acpDriver) startOneShot(ctx context.Context, entry *supervised, r *acpR
 		}
 	}
 	// The turn's own end reports a usage limit and a refused sign-in.
-	if _, err := sess.Prompt(ctx, prompt, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) {
+	// A prompt lost with its worker ends nothing: the agent may have it, and
+	// the open that follows finds out.
+	if _, err := sess.Prompt(ctx, prompt, false, nil); err != nil && !usageLimited(err) && !acphost.AuthRequired(err) && !sess.WaitLost(ctx) {
 		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "send the task to the agent: " + err.Error()})
 	}
 }

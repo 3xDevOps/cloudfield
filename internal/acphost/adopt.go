@@ -98,9 +98,9 @@ func (s *Session) adopt(openTurn bool) error {
 		s.stateLocked(TurnState{Working: true, Reason: "prompt"})
 		go s.runTurn(nil, &turnAck{done: make(chan struct{}), mailWake: started.Origin == mailOrigin}, func() {})
 	case openTurn:
-		// The server went away before the turn's prompt reached the keeper,
+		// The connection went away before the turn's prompt reached the keeper,
 		// whose prompt, if any, is an earlier turn's.
-		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "Cloudfield's server restarted before this turn's prompt reached the agent. Send it again."}})
+		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "Cloudfield lost the connection to the agent before this turn's prompt reached it. Send it again."}})
 		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
 		s.stateLocked(TurnState{Reason: "interrupted"})
 	default:
@@ -132,7 +132,8 @@ func (s *Session) restoreStateLocked() {
 // Detach makes the end of the connection silent: no item, state, input or
 // delivery callback records it, because the agent keeps running under its
 // keeper and the next server process adopts the session. No turn starts after
-// it. Call it before the connection ends. It returns the prompts that waited
+// it. Call it before the connection ends, or after it for a session that
+// Lost, whose end was as silent. It returns the prompts that waited
 // for a turn to end, which the session no longer holds: the caller hands them
 // to the session that adopts this one, or tells their senders.
 func (s *Session) Detach() []Queued {

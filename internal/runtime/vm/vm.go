@@ -500,9 +500,6 @@ func (r *Runtime) MemoryEvents(ctx context.Context, id runtime.ID) (runtime.Memo
 }
 
 func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
-	if v, ok := r.onHost(id); ok {
-		return nil, v.notHere("run a command in")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, true)
 	}
@@ -513,9 +510,6 @@ func (r *Runtime) StartExecTTY(ctx context.Context, id runtime.ID, spec runtime.
 }
 
 func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime.ExecSpec) (runtime.ManagedExec, error) {
-	if v, ok := r.onHost(id); ok {
-		return nil, v.notHere("run a command in")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.startManagedExec(ctx, key, spec, false)
 	}
@@ -526,9 +520,6 @@ func (r *Runtime) StartExecPipe(ctx context.Context, id runtime.ID, spec runtime
 }
 
 func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity) (runtime.ManagedExec, error) {
-	if v, ok := r.onHost(identity.ContainerID); ok {
-		return nil, v.notHere("recover a command in")
-	}
 	if key, ok := vmKey(identity.ContainerID); ok {
 		return r.vms.recoverExec(ctx, key, identity)
 	}
@@ -539,9 +530,6 @@ func (r *Runtime) RecoverExec(ctx context.Context, identity runtime.ExecIdentity
 }
 
 func (r *Runtime) DialSocket(ctx context.Context, id runtime.ID, path string) (io.ReadWriteCloser, error) {
-	if v, ok := r.onHost(id); ok {
-		return nil, v.notHere("dial the socket of")
-	}
 	if key, ok := vmKey(id); ok {
 		return r.vms.dialSocket(ctx, execPlace{key: key}, path)
 	}

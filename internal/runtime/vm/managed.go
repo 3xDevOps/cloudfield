@@ -45,7 +45,7 @@ func (e *engine) startExecIn(ctx context.Context, place execPlace, spec runtime.
 	if tty && (spec.Cols == 0 || spec.Rows == 0 || spec.Cols > 65535 || spec.Rows > 65535) {
 		return nil, errors.New("runtime: execution terminal dimensions must be between 1 and 65535")
 	}
-	rec, err := e.load(key)
+	rec, err := e.managedRecord(ctx, place)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (e *engine) startExecIn(ctx context.Context, place execPlace, spec runtime.
 	if !tty {
 		att = newPipeAttachment(e, key, p, att, spec.Lossless)
 	}
-	m := &managedExec{engine: e, key: key, helper: place.helper, tty: tty, proc: p, attachment: att, identity: runtime.ExecIdentity{
+	m := &managedExec{engine: e, key: key, on: rec.remote, helper: place.helper, tty: tty, proc: p, attachment: att, identity: runtime.ExecIdentity{
 		ContainerID: place.id, ExecID: execID, CreationKey: spec.CreationKey, ClaimToken: claim, User: spec.User,
 	}}
 	published := false
@@ -110,6 +110,73 @@ func (e *engine) startExecIn(ctx context.Context, place execPlace, spec runtime.
 	return m, nil
 }
 
+// managedRecord is what a managed command of place runs as. A VM on another
+// machine must be running and still have the value of each secret here: the
+// command never runs without one.
+func (e *engine) managedRecord(ctx context.Context, place execPlace) (*record, error) {
+	if e.remoteGuest != nil {
+		if _, rec, ok, err := e.remoteGuest(ctx, place.key); ok {
+			if err != nil {
+				return nil, err
+			}
+			if err = rec.refuseHelper(place); err != nil {
+				return nil, err
+			}
+			for _, pair := range rec.Env {
+				if !strings.Contains(pair, "=") {
+					return nil, fmt.Errorf("%w: this server no longer has the value of %s, which VM %s on machine %s was made with", runtime.ErrExecUnavailable, pair, rec.Key, rec.remote.host)
+				}
+			}
+			return rec, nil
+		}
+	}
+	return e.load(place.key)
+}
+
+// refuseHelper refuses a helper beside a session on another machine, where
+// none is placed.
+func (r *record) refuseHelper(place execPlace) error {
+	if r.remote != nil && place.helper.Run != "" {
+		return r.remote.notHere("reach a helper of")
+	}
+	return nil
+}
+
+// recoverGuest is the guest of the VM that ran a command place names, for
+// its recovery. ErrNotFound says the VM does not run, and so the command
+// neither; a machine that does not answer proves nothing.
+func (e *engine) recoverGuest(ctx context.Context, place execPlace) (helper, *remoteVM, error) {
+	if e.remoteGuest != nil {
+		if h, rec, ok, err := e.remoteGuest(ctx, place.key); ok {
+			if err == nil {
+				err = rec.refuseHelper(place)
+			}
+			switch {
+			case errors.Is(err, guest.ErrVMNotRunning):
+				return nil, nil, fmt.Errorf("%w: %w: %w", runtime.ErrExecUnavailable, runtime.ErrNotFound, err)
+			case err != nil:
+				return nil, nil, fmt.Errorf("%w: %v", runtime.ErrExecUnavailable, err)
+			}
+			return h, rec.remote, nil
+		}
+	}
+	if _, err := e.load(place.key); err != nil {
+		return nil, nil, err
+	}
+	up, err := e.running(ctx, place.key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", runtime.ErrExecUnavailable, err)
+	}
+	if !up {
+		return nil, nil, fmt.Errorf("%w: %w: VM %s is not running", runtime.ErrExecUnavailable, runtime.ErrNotFound, place.key)
+	}
+	h, err := e.helper(place.key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", runtime.ErrExecUnavailable, err)
+	}
+	return h, nil, nil
+}
+
 // recoverExec proves the helper's claim. Like Docker's, the recovered
 // execution has no attachment: callers reach a recovered command through its
 // keeper.
@@ -122,22 +189,12 @@ func (e *engine) recoverExecIn(ctx context.Context, place execPlace, identity ru
 	if identity.ExecID == "" || identity.CreationKey == "" || identity.ClaimToken == "" {
 		return nil, fmt.Errorf("%w: incomplete identity", runtime.ErrExecUnavailable)
 	}
-	if _, err := e.load(key); err != nil {
+	h, on, err := e.recoverGuest(ctx, place)
+	if err != nil {
 		return nil, err
 	}
-	up, err := e.running(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", runtime.ErrExecUnavailable, err)
-	}
-	if !up {
-		return nil, fmt.Errorf("%w: %w: VM %s is not running", runtime.ErrExecUnavailable, runtime.ErrNotFound, key)
-	}
-	h, err := e.helper(key)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", runtime.ErrExecUnavailable, err)
-	}
 	p := h.Process(identity.ExecID)
-	m := &managedExec{engine: e, key: key, helper: place.helper, proc: p, identity: identity}
+	m := &managedExec{engine: e, key: key, on: on, helper: place.helper, proc: p, identity: identity}
 	_, err = p.Status(ctx)
 	if errors.Is(err, guest.ErrNotFound) {
 		if _, err = m.final(ctx); err != nil {
@@ -157,6 +214,8 @@ func (e *engine) recoverExecIn(ctx context.Context, place execPlace, identity ru
 type managedExec struct {
 	engine *engine
 	key    string
+	// on is the VM the command runs in when that is on another machine.
+	on *remoteVM
 	// helper, when its Run is set, is the helper beside key's session the
 	// command runs in.
 	helper   guest.HelperRef
@@ -176,6 +235,19 @@ func (m *managedExec) Attachment() runtime.Attachment {
 	return m.attachment
 }
 
+// guest is the helper of the VM the command runs in, and an error once its
+// session has another one: no command is looked for or started there.
+func (m *managedExec) guest(ctx context.Context) (helper, error) {
+	h, rec, err := m.engine.guestFor(ctx, m.key)
+	if err != nil {
+		return nil, err
+	}
+	if rec.remote != m.on {
+		return nil, fmt.Errorf("vm runtime: VM %s: %w", m.key, errReplaced)
+	}
+	return h, nil
+}
+
 // errControlProcess says only a control process can answer: the VM's helper
 // predates Connect, or the supervisor ended, and its final record is a file.
 var errControlProcess = errors.New("the supervisor's socket does not answer")
@@ -191,7 +263,7 @@ var errControlProcess = errors.New("the supervisor's socket does not answer")
 func (m *managedExec) controlSocket(ctx context.Context, action string, grace time.Duration) (devexec.State, error) {
 	_, bounded := ctx.Deadline()
 	for {
-		h, _, err := m.engine.reach(ctx, m.key)
+		h, err := m.guest(ctx)
 		if err != nil {
 			return devexec.State{}, fmt.Errorf("%w: helper %s: %w", runtime.ErrExecUnavailable, action, err)
 		}

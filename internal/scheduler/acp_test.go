@@ -787,6 +787,45 @@ func TestEnhancedRunInputAfterAgentExitIsNotSent(t *testing.T) {
 	}
 }
 
+// unprovedRuntime cannot say whether an earlier command still runs.
+type unprovedRuntime struct{ *acpRuntime }
+
+func (unprovedRuntime) RecoverExec(context.Context, runtime.ExecIdentity) (runtime.ManagedExec, error) {
+	return nil, fmt.Errorf("%w: the machine is out of reach", runtime.ErrExecUnavailable)
+}
+
+// After a restart a session of this server whose agent cannot be found gets
+// its agent started again, also on a server that has sessions on workers.
+func TestARestartStartsAnAgentOfThisServerAgain(t *testing.T) {
+	t.Parallel()
+	for _, workers := range []bool{false, true} {
+		e, rt := newACPEnv(t, func(cfg *Config) {
+			if workers {
+				cfg.WorkerSessions = &fakeWorkerSessions{}
+			}
+		})
+		run := e.launchACP(t, acpmock.PromptAskPermission)
+		waitFor(t, "permission request", func() bool { return len(e.sched.PendingInputs(run.ID)) == 1 })
+		e.waitAgentWorking(t, run.ID)
+		before := len(rt.all())
+		if err := e.sched.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg := e.cfg
+		cfg.Runtime = unprovedRuntime{rt}
+		cfg.PTY = newFakePTY()
+		cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+		s2, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s2.Close() })
+		startScheduler(t, s2)
+		waitFor(t, "an agent started again", func() bool { return len(rt.all()) == before+1 })
+	}
+}
+
 func TestEnhancedRunResumesAfterRestart(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t)
