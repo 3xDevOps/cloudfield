@@ -73,7 +73,7 @@ type RefresherConfig struct {
 	Timeout time.Duration
 }
 
-// Refresher keeps the Reader's view current. Nothing starts one yet.
+// Refresher keeps the Reader's view current. A Control runs one.
 type Refresher struct {
 	cfg    RefresherConfig
 	change chan struct{}

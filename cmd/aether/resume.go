@@ -134,7 +134,11 @@ func printSandbox(w io.Writer, r protocol.Run) (said bool, err error) {
 		if s.Step != "" {
 			line += ": " + s.Step
 		}
-		_, err = fmt.Fprintln(w, line+"; a message sent now is delivered once it is up")
+		// A launch refuses a message until its session runs.
+		if domain.RunStatus(r.Status) != domain.RunProvisioning {
+			line += "; a message sent now is delivered once it is up"
+		}
+		_, err = fmt.Fprintln(w, line)
 		return true, err
 	case s.State == protocol.SandboxReleasing:
 		_, err = fmt.Fprintln(w, "its sandbox is being released, and a new one starts once that is done; a message sent now is delivered once it is up")

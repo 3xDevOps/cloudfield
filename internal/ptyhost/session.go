@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/attribution"
@@ -48,6 +49,24 @@ const maxPendingEcho = 8 << 10
 
 var errSlowClient = errors.New("ptyhost: client too slow, detached")
 
+// glance is what the server's loops over all sessions read of one. It is
+// written under session.mu and read without it: rendering holds that lock.
+type glance struct {
+	lastOut, lastIn, draftAt atomicTime
+	ended, stopped           atomic.Bool
+}
+
+type atomicTime struct{ at atomic.Pointer[time.Time] }
+
+func (t *atomicTime) store(at time.Time) { t.at.Store(&at) }
+
+func (t *atomicTime) load() time.Time {
+	if at := t.at.Load(); at != nil {
+		return *at
+	}
+	return time.Time{}
+}
+
 type pendingOutputEvent struct {
 	end     int
 	visible bool
@@ -77,7 +96,7 @@ type session struct {
 	stdinMu         sync.Mutex
 	stdin           io.WriteCloser
 
-	mu                 sync.Mutex
+	mu                 sessionLock
 	clients            map[*client]struct{}
 	ring               *ring
 	cols               uint // desired effective geometry
@@ -90,9 +109,7 @@ type session struct {
 	geoTold            [2]uint // last size the clients were told about
 	ended              bool
 	stopped            bool
-	lastOut            time.Time
-	lastIn             time.Time
-	draftAt            time.Time
+	glance             glance
 	paintQuietUntil    time.Time
 	done               chan struct{}
 	title              titleScanner
@@ -112,6 +129,10 @@ type session struct {
 	// answered: a resumed terminal replays output whose queries were.
 	quiet           TerminalSequence
 	protocolPending []byte
+	// rendered is the output position through which the screen queued a
+	// reply to every query it answers, and replies how many it queued.
+	rendered TerminalSequence
+	replies  int
 	// answering is set while respond writes replies it took from
 	// protocolPending.
 	answering    bool
@@ -209,7 +230,7 @@ func (s *session) deliver(p []byte) (ok bool) {
 			}()
 		}
 		if now.After(s.paintQuietUntil) {
-			s.lastOut = now
+			s.glance.lastOut.store(now)
 		}
 	}
 	if s.tr == nil || !s.tr.durable {
@@ -315,9 +336,7 @@ func (s *session) commitOutputLocked(p []byte, marker string) error {
 			}
 		}
 	}
-	if s.screen != nil {
-		s.screen.write(p)
-	}
+	s.renderLocked(p)
 	s.modes.scan(p)
 	if s.ring != nil {
 		s.ring.write(p)
@@ -339,9 +358,7 @@ func (s *session) commitPendingOutputLocked(p []byte) {
 		return
 	}
 	defer s.maintainTranscriptLocked()
-	if s.screen != nil {
-		s.screen.write(p)
-	}
+	s.renderLocked(p)
 	s.modes.scan(p)
 	s.changedLocked()
 	if len(s.pendingEvents) == 0 {
@@ -402,6 +419,7 @@ func (s *session) end() {
 		return
 	}
 	s.ended = true
+	s.glance.ended.Store(true)
 	s.exited = true
 	s.changedLocked()
 	s.finishDone = make(chan struct{})
@@ -446,6 +464,10 @@ func (s *session) finishLocked() (*checkpointCapture, *castWriter) {
 		} else {
 			s.finalSnapshot = s.screenSnapshotLocked()
 		}
+		// Host.Snapshot serves only a run's agent terminal; the others need the position alone.
+		if _, isRun := s.run.Run(); !isRun {
+			s.finalSnapshot = ScreenSnapshot{Position: s.finalSnapshot.Position}
+		}
 		if !s.development || s.stopped {
 			s.screen.dispose()
 			s.screen = nil
@@ -484,6 +506,7 @@ func (s *session) stop() error {
 			continue
 		}
 		s.stopped = true
+		s.glance.stopped.Store(true)
 		s.changedLocked()
 		s.finishDone = make(chan struct{})
 		capture, tr := s.finishLocked()
@@ -526,27 +549,21 @@ func (s *session) stop() error {
 }
 
 func (s *session) isActive() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return !s.stopped && !s.ended
+	return !s.glance.stopped.Load() && !s.glance.ended.Load()
 }
 
 func (s *session) lastOutput() (time.Time, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopped {
+	if s.glance.stopped.Load() {
 		return time.Time{}, false
 	}
-	return s.lastOut, true
+	return s.glance.lastOut.load(), true
 }
 
 func (s *session) lastInput() (time.Time, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopped {
+	if s.glance.stopped.Load() {
 		return time.Time{}, false
 	}
-	return s.lastIn, true
+	return s.glance.lastIn.load(), true
 }
 
 func (s *session) addClient(c *client) error {
@@ -700,7 +717,7 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 		s.mu.Unlock()
 		return ErrWriteDenied
 	}
-	s.lastIn = time.Now()
+	s.glance.lastIn.store(time.Now())
 	s.mu.Unlock()
 	if err := s.writeStdinContextLocked(ctx, p); err != nil || !typed {
 		return err
@@ -716,9 +733,9 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 func (s *session) noteTyped(p []byte) {
 	s.mu.Lock()
 	if p[len(p)-1] == '\r' && !bytes.HasSuffix(p, []byte("\x1b\r")) {
-		s.draftAt = time.Time{}
+		s.glance.draftAt.store(time.Time{})
 	} else {
-		s.draftAt = time.Now()
+		s.glance.draftAt.store(time.Now())
 	}
 	s.mu.Unlock()
 }
@@ -1111,7 +1128,7 @@ func (s *session) inject(ctx context.Context, actorName, actorColor, message, su
 		return fmt.Errorf("ptyhost: inject: %w", err)
 	}
 	s.mu.Lock()
-	s.draftAt = time.Time{}
+	s.glance.draftAt.store(time.Time{})
 	s.mu.Unlock()
 	return s.annotateDelivered(ctx, tr, actorName, actorColor, message)
 }

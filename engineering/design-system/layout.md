@@ -219,7 +219,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Board | Everything at a glance, by state | The full panel width; views in the toolbar's view switch | Home |
 | Settings | Many small choices | A 236px nav column, then a centred 658px column of sections | Settings |
 | Form in a dialog | A short task that returns you to where you were | A dialog over the page ([surfaces.md](surfaces.md#dialogs)) | Hand off, Close session, Forward a port |
-| Prompt | Starting work from one message | A centred column as wide as a session's chat: a heading, the composer near the middle of the page and the choices under it | New session |
+| Prompt | Starting work from one message | A centred column up to 1000px wide: a heading, the composer near the middle of the page and the choices under it | New session |
 | Dashboard of tiles | Numbers and charts | The page column, tiles 16px apart; the time range as a segmented control at the toolbar's right | Insights |
 | Full-bleed tool | A terminal, a browser, a diff, a file tree | The tool fills its panel edge to edge; its own toolbar is the 34px panel head, or one 34px row under it where the controls do not fit there; no page padding | Environment, Files, [workbench](workbench.md) panels |
 
@@ -257,7 +257,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Single list with a view switch (Needs you) | The view switch 12px below the toolbar; no title |
 | List and detail with the item beside the list (Review) | The list and the open item start at the toolbar; no title |
 | Full-bleed tool | Nothing: the tool starts at the toolbar |
-| Prompt | The heading half the window's height less 192px below the toolbar, 48px at least |
+| Prompt | The heading 40% of the window's height less 160px below the toolbar, 20px at least; 20px on a phone |
 
 - **Title.** `text-page-title`, the same words as the toolbar's last crumb. One line under it, 6px below, in `text-ui`
   `text-muted`, at most 580px, says what the page is for; most pages need none.
@@ -322,12 +322,12 @@ row, a toolbar. Nothing in it breaks onto a second line by its length.
    own parts, a count the badge states, a word the icon's tooltip gives.
 4. **Stack on purpose, never by luck.** A row that cannot fit stacks as a whole at a width of its own container: the
    control under its label, the actions under the line, for every row of the card or list at once.
-5. **Only peers flow.** A group of equal items with no action inside it (filter chips, a legend, the New session
-   choices, and a card's or summary row's facts beside their pinned actions once rule 1 has cut and folded what it
-   can) may wrap like text. So may the few layouts that wrap as a whole by their own rule: a callout's actions under
-   its text, a phone page's view switch under its title, a table's rows stacked by the table's width, Home's summary
-   row whose controls move as one under its facts, and the Finish actions on a touch screen. Mark each `data-flow`;
-   the check still fails it on an overlap or a spill. Nothing else wraps.
+5. **Only peers flow.** A group of equal items with no action inside it (filter chips, a legend, and a card's or summary
+   row's facts beside their pinned actions once rule 1 has cut and folded what it can) may wrap like text. So may the
+   few layouts that wrap as a whole by their own rule: a callout's actions under its text, a phone page's view switch
+   under its title, a table's rows stacked by the table's width, Home's summary row whose controls move as one under its
+   facts, and the Finish actions on a touch screen. Mark each `data-flow`; the check still fails it on an overlap or a
+   spill. Nothing else wraps.
 6. **Measure the container, not the window.** Folds and stacks follow the row's own container (a container query, or
    `useOverflowFold` where only the content can tell), because the sidebar, the side panel, the Assistant and the
    workbench change a row's width at any window width. Window breakpoints are for the phone layout only.

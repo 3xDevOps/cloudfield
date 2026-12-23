@@ -172,8 +172,8 @@ func (e *testEnv) waitNoSpares(t *testing.T) {
 }
 
 // launchTrail collects what sub receives about run, but for its agent's cost
-// and title, until its first turn has ended and the run is parked for its
-// member.
+// and title and what history leaves out, until its first turn has ended and
+// the run is parked for its member.
 func launchTrail(t *testing.T, sub events.Subscription, run domain.RunID) []string {
 	t.Helper()
 	var got []string
@@ -196,6 +196,11 @@ func launchTrail(t *testing.T, sub events.Subscription, run domain.RunID) []stri
 					got = append(got, "note: "+p.Message)
 				case events.RunCostPayload, events.RunTitlePayload:
 					// The agent's, whenever it sends them.
+				case events.RunSleepPayload:
+					// A claim has none of the steps a cold launch tells live.
+					if !p.Reread {
+						got = append(got, string(ev.Type))
+					}
 				default:
 					got = append(got, string(ev.Type))
 				}
@@ -393,6 +398,11 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 		t.Parallel()
 		e, _ := newSpareEnv(t)
 		settled(t, e, e.launchClaude(t, "say pong", domain.LaunchOptions{Scheduled: true}).ID)
+	})
+	t.Run("a server whose workers may take a session", func(t *testing.T) {
+		t.Parallel()
+		e, _ := newSpareEnv(t, func(cfg *Config) { cfg.WorkerSessions = &fakeWorkerSessions{} })
+		settled(t, e, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	})
 	t.Run("a runtime that publishes every cache", func(t *testing.T) {
 		t.Parallel()

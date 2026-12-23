@@ -42,6 +42,11 @@ export function review(runID: string): Review {
   return useReviews.getState()[runID] ?? noReview
 }
 
+/** Whether any session holds comments not sent yet, or a send of them. */
+export function anyReview(): boolean {
+  return Object.values(useReviews.getState()).some((held) => held.sending || held.comments.some(text))
+}
+
 export function useReview(runID: string): Review {
   return useReviews((reviews) => reviews[runID] ?? noReview)
 }

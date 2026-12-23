@@ -164,7 +164,7 @@ func runAnswer(args []string) error {
 		}
 	}
 	return withControl(func(c *protocol.Client) error {
-		return answer(c, os.Stdout, os.Stdin, a.run, a.id, a.reply, a.version, form, a.always)
+		return answer(c, os.Stdout, stdin, a.run, a.id, a.reply, a.version, form, a.always)
 	})
 }
 

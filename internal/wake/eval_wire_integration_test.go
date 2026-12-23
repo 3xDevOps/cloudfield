@@ -693,6 +693,10 @@ func (evalOutcomes) ReportAnswered(context.Context, domain.RunID, string, string
 // paused, asleep, stalled or waiting on input.
 type evalRuns struct{ sshd.RunController }
 
+func (evalRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
+	return false, nil
+}
+
 func (evalRuns) InputState(domain.RunID) ([]domain.RunInputRequest, bool)               { return nil, false }
 func (evalRuns) Paused(domain.RunID) bool                                               { return false }
 func (evalRuns) ACPPending(domain.RunID) []acphost.Request                              { return nil }

@@ -35,7 +35,7 @@ func init() {
 }
 
 func runMessage(args []string) error {
-	send, err := parseMessage(args, os.Stdin)
+	send, err := parseMessage(args, stdin)
 	if err != nil {
 		return err
 	}

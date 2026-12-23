@@ -717,6 +717,7 @@ func (d *Docker) runSetup(ctx context.Context, id ID, script, sentinel, workDir 
 	if code == 0 {
 		return nil // setup already completed for this container
 	}
+	Step(ctx, "guest_setup")
 	// Docker delivers stdout and stderr without keeping their order, so the
 	// script's stderr joins its stdout inside the container: the end of the
 	// transcript is then where the script failed. SettingUp holds only until

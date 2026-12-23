@@ -16,10 +16,11 @@ import { TopBar } from '@/components/shell/top-bar'
 import { ServerTooOld } from '@/components/server-too-old-banner'
 import { ShortcutsDialog } from '@/components/shortcuts'
 import { UpdateCenter } from '@/components/update-banner'
+import { UpdateCallout } from '@/components/update-callout'
 import { AppBadge, useBadging } from '@/lib/app-badge'
 import { useIsMobile } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import { useAttentionFeed, useQuestionRefresh } from '@/routes/needs-you/attention'
+import { useAttentionFeed, useKeptRefresh, useQuestionRefresh } from '@/routes/needs-you/attention'
 import { ProfileDialog } from '@/routes/members/personal'
 import { useTeamRefresh } from '@/routes/team'
 import { useStore } from '@/store'
@@ -53,6 +54,7 @@ export function AppShell() {
       <StaleBanner />
       <SignedOutAlert />
       <ServerTooOld />
+      <UpdateCallout />
       <div className={cn('relative flex min-h-0 flex-1 overflow-clip', !mobile && 'pr-[calc(var(--panel-gap)+env(safe-area-inset-right))] pb-[calc(var(--panel-gap)+env(safe-area-inset-bottom))]', !mobile && collapsed && 'pl-(--panel-gap)')}>
         <Sidebar />
         <main
@@ -91,8 +93,9 @@ function AttentionFeed() {
   return null
 }
 
-/** Without the feed, a desktop still reads the list on each question or card event, which moves no session. */
+/** Without the feed, a desktop still reads the list on each question or card event, which moves no session, and as sessions end. */
 function QuestionFeed() {
   useQuestionRefresh()
+  useKeptRefresh()
   return null
 }

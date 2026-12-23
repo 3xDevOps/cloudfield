@@ -113,7 +113,8 @@ const AttentionDefaultedFor = 24 * time.Hour
 // field matching Kind carries what answering needs: Request for permission
 // and question, Message for room-question and
 // queued-message, Question for ask. Stalled names the fact behind a stalled session's item
-// (domain.Stall).
+// (domain.Stall). On a checkout-kept item, Kept are the checkouts the server
+// keeps of the run's subsessions, the oldest subsession first.
 type AttentionItem struct {
 	Kind        string             `json:"kind"`
 	RunID       string             `json:"run_id"`
@@ -128,6 +129,19 @@ type AttentionItem struct {
 	Question    *AttentionQuestion `json:"question,omitempty"`
 	Hold        *AttentionHold     `json:"hold,omitempty"`
 	Card        *AttentionCard     `json:"card,omitempty"`
+	Kept        []AttentionKept    `json:"kept,omitempty"`
+}
+
+// AttentionKept is a checkout the server keeps of subsession RunID, for the
+// Reason its record's publish_refusals give: run.resume of RunID takes it
+// up and run.discard deletes it. Repository is the name of the checkout's
+// repository, as RunRepo.Name, empty for a run of one repository.
+type AttentionKept struct {
+	RunID      string `json:"run_id"`
+	Title      string `json:"title"`
+	Repository string `json:"repository,omitempty"`
+	Branch     string `json:"branch"`
+	Reason     string `json:"reason"`
 }
 
 // AttentionHold is the push of the caller's own item while it waits on

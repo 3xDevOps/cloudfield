@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/testhome"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -42,11 +43,20 @@ func pinVersion(t *testing.T) {
 	version.Version = runningTag
 }
 
-// stubApply replaces the binary-swapping call for one test.
+// stubApply replaces the binary-swapping call for one test, and keeps the
+// update record it leaves out of the developer's config directory.
 func stubApply(t *testing.T, fn func(context.Context, string, string) ([]string, error)) {
 	t.Helper()
+	testhome.Isolate(t)
 	old, oldLink, oldUnit := applyUpdate, linkBinaries, restartUnit
-	t.Cleanup(func() { applyUpdate, linkBinaries, restartUnit = old, oldLink, oldUnit })
+	oldLock, oldTry, oldReported, oldBehind := lockBinary, tryLockBinary, reportedVersion, installedBehind
+	t.Cleanup(func() {
+		applyUpdate, linkBinaries, restartUnit = old, oldLink, oldUnit
+		lockBinary, tryLockBinary, reportedVersion, installedBehind = oldLock, oldTry, oldReported, oldBehind
+	})
+	lockBinary = func(string, time.Duration) (func(), error) { return func() {}, nil }
+	tryLockBinary = func(string) (func(), error) { return func() {}, nil }
+	reportedVersion = func(string) (string, error) { return version.Version, nil }
 	applyUpdate = fn
 	linkBinaries = func([]string) error { return nil }
 	restartUnit = func() string { return "aether-server" }

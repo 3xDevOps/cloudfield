@@ -31,6 +31,7 @@ func (s *Scheduler) SetRunTitle(run domain.RunID, title string) {
 
 func (s *Scheduler) setRunTitle(runID domain.RunID, title string) {
 	s.titleMu.Lock()
+	defer s.titleMu.Unlock()
 	if s.titleUpdates == nil {
 		s.titleUpdates = make(map[domain.RunID]*pendingRunTitle)
 	}
@@ -40,7 +41,6 @@ func (s *Scheduler) setRunTitle(runID domain.RunID, title string) {
 		s.titleUpdates[runID] = pending
 	}
 	if pending.title == title && pending.timer != nil {
-		s.titleMu.Unlock()
 		return
 	}
 	pending.title, pending.provisional = title, false
@@ -49,7 +49,6 @@ func (s *Scheduler) setRunTitle(runID domain.RunID, title string) {
 			s.flushRunTitle(runID)
 		})
 	}
-	s.titleMu.Unlock()
 }
 
 // setProvisionalRunTitle titles a run that has no title with the first line

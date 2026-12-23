@@ -729,10 +729,12 @@ func truncateSummary(summary string) string {
 // changes between them. lead gives the parent the launch runs under, after
 // the usage of c's account was read.
 func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReservation, lead func() (*domain.Run, error)) (domain.MemberID, domain.LaunchOptions, error) {
-	// The parent's login is checked again here: its owner may have turned
-	// it off for shares, or it may have stopped signing in, since the
-	// subsession was queued.
-	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, p.parent.Permission)
+	// Login order and availability can change while a subsession is queued.
+	inherited := c.AccountLogin
+	if c.Harness == "claude" && !c.Fallback.Disabled {
+		inherited = "" // Includes reservations queued under the old order.
+	}
+	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, inherited, c.Harness, c.Mode, p.parent.Permission)
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
 	}
@@ -754,7 +756,8 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 		}
 		unknown = paidBy == ""
 	}
-	measured, err := fallback.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness, c.Fallback, unknown)
+	asked := &fallback.ModelLaunch{Model: c.Model, Payer: payer, UsageUnknown: s.cfg.Runs.LoginUsageUnknown}
+	measured, err := asked.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness, c.Fallback, unknown)
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
 	}
@@ -767,7 +770,7 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
 	}
-	chosen, excluded := fallback.Select(ctx, s.cfg.Store, measured, c.OwnerID, domain.Account{Member: requested, Login: login}, c.Harness, workspaces, c.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
+	chosen, excluded, refusal := asked.Select(ctx, s.cfg.Store, measured, c.OwnerID, domain.Account{Member: requested, Login: login}, c.Harness, workspaces, c.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
 		if p.settings.Off.Covers(c.Harness, account.Member) {
 			return false, nil
 		}
@@ -780,6 +783,9 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 	})
 	if excluded != nil {
 		slog.Warn("subsessions: fallback accounts left out of a subsession launch", "child", c.RunID, "error", excluded)
+	}
+	if refusal != nil {
+		return "", domain.LaunchOptions{}, refusal
 	}
 	return chosen.Member, domain.LaunchOptions{
 		Model: c.Model, Permission: parent.Permission, PromptParent: parent.ID, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: c.Fallback,

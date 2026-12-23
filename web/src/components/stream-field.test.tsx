@@ -127,6 +127,20 @@ describe('the stream field', () => {
     }
   })
 
+  it('is centred on the box as it lies unscrolled', async () => {
+    render(
+      <div>
+        <StreamField around={() => document.querySelector<HTMLElement>('[data-box]')} strength="full" />
+        <div data-scroller ref={(el) => { if (el) el.scrollTop = 120 }}><div data-box /></div>
+      </div>,
+    )
+    await waitFor(() => expect(document.querySelector<HTMLElement>('[data-slot=stream-field]')!.dataset.ready).toBeDefined(), { timeout: 10_000 })
+    // The worker rehearses once after its first field rests, and needs the canvas until then.
+    await act(() => new Promise((resolve) => setTimeout(resolve)))
+    const laid = FakeWorker.sent.find((m) => m.type === 'layout')!
+    expect(laid).toMatchObject({ layout: { cy: docked.top + docked.height / 2 + 120 } })
+  })
+
   it('passes a mouse pointer on to the worker, in its own pixels', async () => {
     const { field } = await rested(() => {})
     act(() => field.parentElement!.dispatchEvent(Object.assign(new MouseEvent('pointermove', { clientX: 300, clientY: 200 }), { pointerType: 'mouse' })))

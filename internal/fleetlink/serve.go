@@ -54,6 +54,16 @@ type Options struct {
 	ApplyPolicy     Check
 	ApplyAssignment Check
 	RemoveTeam      Check
+	// RetireHeldVM, when set, takes each machine order to retire one VM
+	// this machine holds (RetireHeldVMOrder), under the conditions of
+	// RemoveTeam. It checks the order's dates and everything the order
+	// claims of the team, the VM and the controller: this package checks
+	// only that the order is whole and names this worker. With none, such
+	// an order is refused and nothing of it is kept.
+	RetireHeldVM Check
+	// ReportHeld sends a fresh observation just before a worker report.
+	// A failed observation must not stop the report or acknowledge an order.
+	ReportHeld func(context.Context, HeldWorker) error
 	// ApplyDenyList, when set, takes each deny list newer than the one
 	// this worker holds, once the worker checked it and wrote it to disk,
 	// with the identity keys. It takes the list held again at each start.
@@ -340,6 +350,12 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	if w.opts.StaleLimits != nil {
 		stale = slices.Compact(slices.Sorted(slices.Values(w.opts.StaleLimits(time.Now()))))
 	}
+	if w.opts.ReportHeld != nil && j.AckSeq != 0 && !unsettled && !w.pending {
+		worker := HeldWorker{Operator: j.Operator, CellID: j.CellID, WorkerID: j.WorkerID, MachineCertificate: j.MachineCertificate}
+		if captureErr := w.opts.ReportHeld(ctx, worker); captureErr != nil {
+			slog.Warn("fleet report: held status unavailable", "error", captureErr)
+		}
+	}
 	// The drain is read last, after every check that takes time, and
 	// with nothing between it and the signature but the signing: a
 	// machine that began to drain during a check never signs that it is
@@ -549,6 +565,10 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 				err = w.hand(ctx, w.opts.RemoveTeam, fleet.PurposePlacement, signed.MachineOrder, token, now)
 			}
 			keep(err)
+			continue
+		}
+		if action == ActionRetireHeldVM {
+			keep(w.retire(ctx, payload, token, first == nil, now))
 			continue
 		}
 		if action != fleet.ActionDrain {

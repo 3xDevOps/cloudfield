@@ -71,7 +71,7 @@ func runImport(args []string) error {
 			return err
 		}
 		return withControl(func(c *protocol.Client) error {
-			return importSignIns(c, content, *dryRun, *yes, os.Stdin, os.Stdout)
+			return importSignIns(c, content, *dryRun, *yes, stdin, os.Stdout)
 		})
 	}
 	sections, err := onlySections(fs, *only)
@@ -85,7 +85,7 @@ func runImport(args []string) error {
 	p := protocol.MemberImportParams{Content: content, Only: sections, Workspaces: workspaces, LeaveOut: leaveOut,
 		AgentFiles: *agentFiles, AgentMemory: *agentMemory, Overwrite: *overwrite, Recipe: true}
 	return withControl(func(c *protocol.Client) error {
-		return importFile(c, p, *dryRun, *yes, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout)
+		return importFile(c, p, *dryRun, *yes, term.IsTerminal(int(os.Stdin.Fd())), stdin, os.Stdout)
 	})
 }
 

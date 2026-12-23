@@ -50,8 +50,9 @@ const DefaultVMKernel = "/usr/local/lib/aether/vmlinux"
 // vm-monitor subcommand and whose in-VM helper is this binary too. Their
 // checkouts live on disks of their own, which checkouts makes. members are
 // this server's: their containers left in Docker are retired. ledger is the
-// data filesystem's, in which the image store books what it writes.
-func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, minFreeDisk int64, ledger *disk.Ledger, members []string, docker *runtime.Docker, checkouts vm.CheckoutDisks, aliases []runtime.ImageAlias, helpers bool) (*vm.Runtime, *vmimage.Store, error) {
+// data filesystem's, in which the image store books what it writes. hosts,
+// when set, is the machines that run the VMs of the sessions it names.
+func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, minFreeDisk int64, ledger *disk.Ledger, members []string, docker *runtime.Docker, checkouts vm.CheckoutDisks, aliases []runtime.ImageAlias, helpers bool, hosts vm.Hosts) (*vm.Runtime, *vmimage.Store, error) {
 	if os.Geteuid() != 0 {
 		return nil, nil, errors.New("server: session-runtime vm needs the server to run as root: it starts each VM in a systemd unit and sets up its network")
 	}
@@ -78,6 +79,7 @@ func newVMRuntime(ctx context.Context, dataDir, kernel, browserImage string, min
 		HostCheck:   func() error { return serversetup.CheckReflink(dataDir) },
 		PinnedLogin: scheduler.PinnedLogin(filepath.Join(dataDir, "homes"), filepath.Join(dataDir, "logins")),
 		Helpers:     helpers,
+		Hosts:       hosts,
 	})
 	if err != nil {
 		return nil, nil, err

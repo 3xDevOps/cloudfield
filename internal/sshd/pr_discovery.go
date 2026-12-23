@@ -34,11 +34,10 @@ const (
 	// fills them over its next searches.
 	prBranchReadsPerSearch = 10
 	// prRefreshReads bounds the pull requests one run.close_check reads
-	// again, prRefreshAtOnce how many at a time and prRefreshWait how long
-	// it waits for them; one is read at most every prRefreshEvery.
+	// again and prRefreshAtOnce how many at a time; one is read at most
+	// every prRefreshEvery.
 	prRefreshReads  = 20
 	prRefreshAtOnce = 5
-	prRefreshWait   = 3 * time.Second
 	prRefreshEvery  = 30 * time.Second
 	prTriedLimit    = 1024
 	// prReadsAtOnce and prReadsPerMinute are the close check reads of a
@@ -234,12 +233,12 @@ func (s *Server) claimPRRead(pr *store.RunPullRequest, home domain.MemberID) boo
 }
 
 // refreshPullRequests reads again from GitHub the recorded pull requests of
-// the runs ids and their subsessions that actor reaches and that were neither
+// the runs ids, when own is set, and of their subsessions that actor reaches and that were neither
 // merged nor closed, longest untried first, each with the login of its run's
 // home, as claimPRRead allows. One it does not read in time, or at all,
 // stays as last observed; a write still running then ends behind the caller.
 // An error reading a run is left to the check, which reads it again.
-func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Actor, ids []string) {
+func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Actor, ids []string, own bool) {
 	if s.cfg.Services.GitHub == nil {
 		return
 	}
@@ -269,7 +268,9 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 		if perr != nil {
 			continue
 		}
-		add(run)
+		if own {
+			add(run)
+		}
 		for _, childID := range deps.Children {
 			if child, err := s.cfg.Store.GetRun(ctx, childID); err == nil && reachesRun(actor, child) {
 				add(child)
@@ -277,7 +278,7 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 		}
 	}
 	slices.SortStableFunc(open, func(a, b read) int { return a.tried.Compare(b.tried) })
-	bounded, cancel := context.WithTimeout(ctx, prRefreshWait)
+	bounded, cancel := context.WithTimeout(ctx, s.cfg.closeLimits.pullRequests)
 	defer cancel()
 	if len(open) == 0 || !s.beginHandler() {
 		return

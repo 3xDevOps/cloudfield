@@ -89,6 +89,21 @@ A control nobody can see is a control nobody uses.
 - A destructive action may sit on its row as a ghost icon button; it asks first as [surfaces.md](surfaces.md#dialogs)
   says.
 
+## Match the control to the choice
+
+Show a choice's options where one press changes them; a menu is only for a list too long to show.
+
+| Choice | Control |
+| --- | --- |
+| One of two or three short options | [Segmented control](#segmented-controls) |
+| Options that each need a sentence | [Choice cards](forms.md#radios-and-choice-cards) |
+| Yes or no, sent with the form's button | [Checkbox](forms.md#checkboxes) |
+| On or off, applied at once | [Switch](forms.md#switches) |
+| A level on a scale | [Level](#levels) |
+| One of a long or growing list | [Select or picker](forms.md#selects-and-comboboxes) |
+
+New session's options follow it ([screens.md](screens.md#new-session)).
+
 ## Buttons
 
 `Button` (`button.tsx`). A label is a verb and an object in sentence case ([wording.md](wording.md#buttons)).
@@ -214,11 +229,38 @@ confirmed by a button, where it is a draft like every field ([forms.md](forms.md
   to a new choice over `--duration-glide` (300ms) on `--ease-glide`, through `SlidingIndicator`
   ([On, chosen and current](#on-chosen-and-current)).
 - A segment may carry a [count](#counts-and-tags). The chosen option's help sits under the control in `text-ui-sm`.
+- Where room is short, a segment may be its icon or agent logo alone, named by `aria-label` and its tooltip; the chosen
+  one adds its word in a place as wide as the longest, so a new choice never moves what follows (New session's agents
+  and mode).
 - One tab stop (`role="radiogroup"`): arrow keys move and choose, Home and End choose the ends; the highlight can be
   dragged across. In the composer a choice is a request to the agent, so arrows only move focus there and Space, Enter
   or a click chooses.
 
 Do not: use it for options that need a sentence each, or for more than fit at the narrowest width.
+
+## Levels
+
+A level on a short, ordered scale is drawn as the scale, filled from its lowest step up to the chosen one, so one press
+changes it and its place on the scale shows. It is a radio group: one tab stop, arrows move the choice. Never use one
+for a number, which stays a number field ([Sliders](#sliders)).
+
+- **Bars** (`LevelBars`, `level-bars.tsx`) when the steps need no printed names, such as effort: the scale's `icon`
+  first, then one 6px bar a step in a 12px target, rising in height, `--text` up to the chosen one and `--icon-faint`
+  after it (`--text` under the pointer). The chosen step's name follows the bars in a place as wide as the longest and
+  changes by [content swap](motion.md#content-swap); each bar's tooltip is its name. Pressing the chosen bar again
+  clears the choice and prints the empty label, such as Default. A value that is not a step on the scale, such as
+  auto, sits after the bars as a chip. Where the bars do not fit on their line, and always on a coarse pointer, they
+  fold to a select pill: the bars drawn small to the chosen step, then its name, which a `fold` container query can
+  hide; its tooltip says the level.
+- **Track** (`LevelTrack`, `level-track.tsx`) when each step has a name, such as sandbox access: a
+  [segmented control](#segmented-controls) whose stops rise from the start, its track filled from its start up to the
+  chosen stop, which takes the chosen look and meets the fill square, so the two read as one band. Each stop has a
+  tone for how much it lets an agent do: `safe` (`--state-done`), `plain` or `warning` (`--state-warning`). Chosen, a
+  toned stop draws its icon in its tone, and its name too in the dark theme; the light theme's tones are under 4.5:1
+  on the chosen fill, so there the name keeps `--text`. The fill is the tone's soft fill (`bg-chosen` for plain), so
+  the band turns with the level. `levelTones` holds the classes for a control that is not a track, such as a
+  segmented choice with the same meaning. Each stop's tooltip is its meaning in one line.
+  Where the stops do not fit it folds to a select, each meaning under its choice.
 
 ## Tabs
 
@@ -412,6 +454,22 @@ A hover card explains a term or previews what a name points to: a branch, a file
 
 ## Sliders
 
-There is no general slider: a number is a number field. Where a person scrubs through a sequence, such as the edits in
-a session's playback, the track is `role="slider"`. Its value text names the step ("Edit 3 of 9, src/api/router.ts"),
-← and → step, Home and End jump to the ends, and a pointer drags.
+A number is a number field. `Slider` (`slider.tsx`) sets a share of a whole in coarse steps, where the end points say
+what the ends do: Use only up to, 5% to 100% by 5. It follows the percent sliders of
+[ui-dsn](https://github.com/3xDevOps/ui-dsn)'s Spend Planner (`screens/ai-chat-spend`; `.ws31-levers` in
+`src/collections/workspace/styles.css`) in this system's tokens.
+
+- A native range input. The track is 4px with an 8px radius, `--text` at `--slider-track`, filled to the value with
+  `--accent-mark`. The thumb is a 16px `--text` circle with `shadow-thumb`, and the focus ring goes round it. Forced
+  colours bring the browser's own drawing back, with the ring inside the input.
+- The input is 28px tall, and 44px on a coarse pointer, so a finger can hit the 4px track.
+- The label sits above. The value (`60%`, `text-ui-sm` `--text`, `tabular-nums`) sits 20px after the track in a
+  fixed width, so the track keeps its length; it is also the `aria-valuetext`. Help goes under the track, since it
+  changes with the value and must not move the thumb ([forms.md](forms.md#fields)).
+- The value and the help follow the drag. It saves once, when the pointer that drags or the key is let go or the focus
+  leaves; another finger changes nothing. When the browser takes the pointer to scroll, the stored value comes back.
+  While it saves it fades and "Saving…" takes the help's place, so nothing below moves.
+
+Where a person scrubs through a sequence, such as the edits in a session's playback, the track is `role="slider"`. Its
+value text names the step ("Edit 3 of 9, src/api/router.ts"), ← and → step, Home and End jump to the ends, and a
+pointer drags.

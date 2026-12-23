@@ -54,12 +54,13 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     for (const name of [...pages.slice(1), pages[0]]) await press(`top tab ${name}`, tabs.getByRole('button', { name: new RegExp(`^${name}`) }))
     for (const view of ['List', 'Map', 'Lanes', 'Overlaps', 'Board']) await press(`Home's ${view}`, page.getByRole('main').getByRole('tab', { name: view, exact: true }))
 
-    // New session's page settles its own pieces, and its fold glides open.
+    // New session's page settles its own pieces, and its sandbox track glides to the stop pressed.
     const launchMotion = { moving: ['section[aria-label="New session"]'] }
     await press('New session', page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }), launchMotion)
     const launch = page.getByRole('region', { name: 'New session' })
-    await press('Sandbox', launch.getByRole('button', { name: /^Sandbox:/ }), launchMotion)
-    await page.keyboard.press('Escape')
+    // The first round's pick is saved as the default, so the recorded round presses another stop.
+    const stop = round === 'first' ? 'Isolated' : 'Default'
+    await press('Sandbox', launch.getByRole('radiogroup', { name: 'Sandbox access' }).getByRole('radio', { name: stop, exact: true }), launchMotion)
     await press('Cancel', launch.getByRole('button', { name: 'Cancel' }), launchMotion)
     await expect(launch).toBeHidden()
   }

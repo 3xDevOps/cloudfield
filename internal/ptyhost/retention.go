@@ -59,7 +59,7 @@ func (s *session) maintainTranscriptLocked() {
 		return
 	}
 	s.tr.mu.Lock()
-	rotate := s.tr.logicalBytes >= castSegmentBytes
+	rotate := s.tr.fullLocked()
 	s.tr.mu.Unlock()
 	if !rotate {
 		return
@@ -67,6 +67,12 @@ func (s *session) maintainTranscriptLocked() {
 	if err := s.tr.rotate(s.screenSnapshotLocked()); err != nil {
 		s.checkpointErr = err
 	}
+}
+
+// fullLocked reports whether the segment recorded castSegmentBytes after its
+// opening snapshot, which can itself be larger than that.
+func (w *castWriter) fullLocked() bool {
+	return w.logicalBytes-w.openingBytes >= castSegmentBytes
 }
 
 func (w *castWriter) rotate(snap ScreenSnapshot) error {
@@ -78,7 +84,7 @@ func (w *castWriter) rotate(snap ScreenSnapshot) error {
 	}()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed || w.logicalBytes < castSegmentBytes {
+	if w.closed || !w.fullLocked() {
 		return nil
 	}
 	if err := w.loadPrefixLocked(); err != nil {
@@ -152,6 +158,7 @@ func (w *castWriter) rotate(snap ScreenSnapshot) error {
 	w.f, w.bw = tmp, bufio.NewWriterSize(tmp, 32*1024)
 	w.start, w.incarnation = now, incarnation
 	w.logicalBytes, w.outputBytes = int64(len(line)+len(seed)), 0
+	w.openingBytes = w.logicalBytes
 	w.prefixOutputBytes += uint64(old.outputBytes)
 	w.prefixSegments++
 	return w.persistRotatedCheckpointLocked(snap)

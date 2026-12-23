@@ -191,8 +191,11 @@ type site struct {
 	mu sync.Mutex
 	// numbered counts the times Unused was asked.
 	numbered int
-	limited  []Request
-	linked   []Assignment
+	// last and unknown are the answer of Called.
+	last    int64
+	unknown error
+	limited []Request
+	linked  []Assignment
 }
 
 func newSite(t *testing.T) *site {
@@ -245,6 +248,12 @@ func (s *site) placer(team string) *Placer {
 			defer s.mu.Unlock()
 			s.numbered++
 			return s.used
+		},
+		Called: func(_ context.Context, scope Scope, session string, generation int64) (int64, error) {
+			if scope != s.scope(team) || session != "run-1" || generation != 1 {
+				s.t.Errorf("the numbers of generation %d of %q were asked for %+v", generation, session, scope)
+			}
+			return s.last, s.unknown
 		},
 		Worker: func(_ context.Context, scope Scope, a Assignment) (Calls, error) {
 			if scope != s.scope(team) {
@@ -520,8 +529,9 @@ func TestCreateIsNotStartedLateNorAsAnotherVM(t *testing.T) {
 }
 
 // A create asked for past its time to start closes its reservation for
-// good: with the clock back inside the window, and after a create that
-// made its VM, nothing more is asked, sent or first started under it.
+// good: with the clock back inside the window nothing more is asked or
+// sent under it. The VM its create was answered as made is still first
+// started, once.
 func TestALateCreateClosesItsReservation(t *testing.T) {
 	s := newSite(t)
 	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); err != nil {
@@ -535,11 +545,11 @@ func TestALateCreateClosesItsReservation(t *testing.T) {
 	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrExpired) {
 		t.Fatalf("Create under a closed reservation: %v", err)
 	}
-	if _, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, ErrExpired) {
-		t.Fatalf("FirstBoot under a closed reservation: %v", err)
+	if _, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1); err != nil {
+		t.Fatalf("FirstBoot of a made VM under a closed reservation: %v", err)
 	}
 	kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
-	if !kept.Closed || kept.Worker != workerX || len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 0 || s.store.saves != 5 {
+	if !kept.Closed || kept.Worker != workerX || len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 1 || s.store.saves != 7 {
 		t.Fatalf("after %d saves the reservation is %+v; the service was asked %d times and the worker %d", s.store.saves, kept, len(s.service.asked), len(s.machine.stated))
 	}
 }
@@ -675,6 +685,7 @@ func TestNewRefusesAPlacerThatLacksAPart(t *testing.T) {
 		"no assignments":       func(c *Config) { c.Authorized = nil },
 		"no limits":            func(c *Config) { c.Limits = nil },
 		"no record of calls":   func(c *Config) { c.Unused = nil },
+		"no numbers of calls":  func(c *Config) { c.Called = nil },
 		"no workers":           func(c *Config) { c.Worker = nil },
 		"no clock":             func(c *Config) { c.Now = nil },
 		"no operator":          func(c *Config) { c.Scope.Operator = "" },
@@ -688,5 +699,89 @@ func TestNewRefusesAPlacerThatLacksAPart(t *testing.T) {
 		if _, err := New(cfg); err == nil {
 			t.Errorf("New with %s made a placer", name)
 		}
+	}
+}
+
+// What a Placer gives of a create is what it stored of it: nothing before
+// the create was asked for, a request with no statement while no worker
+// is selected, then the very statement the worker was sent. A controller
+// at another epoch is given none of it.
+func TestAReservationIsReadAsItWasStored(t *testing.T) {
+	s := newSite(t)
+	p := s.placer(teamA)
+	if _, ok, err := p.Reservation("run-1", 1); ok || err != nil {
+		t.Fatalf("Reservation before any create = %v, %v", ok, err)
+	}
+	s.service.down = ErrUnavailable
+	if _, err := p.Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Create with no worker to give: %v", err)
+	}
+	r, ok, err := p.Reservation("run-1", 1)
+	if err != nil || !ok || r != s.kept() {
+		t.Fatalf("Reservation with no worker selected = %+v, %v, %v", r, ok, err)
+	}
+	if st, selected := r.Statement(); selected {
+		t.Fatalf("a reservation with no worker selected states %+v", st)
+	}
+	s.heal()
+	if _, err = p.Create(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok, err = p.Reservation("run-1", 1); err != nil || !ok || r != s.kept() || r.Create.State != statusDone {
+		t.Fatalf("Reservation after the create = %+v, %v, %v", r, ok, err)
+	}
+	if st, selected := r.Statement(); !selected || len(s.machine.stated) != 1 || st != s.machine.stated[0] {
+		t.Fatalf("the reservation states %+v, %v, and the worker was sent %+v", st, selected, s.machine.stated)
+	}
+	if _, ok, err = p.Reservation("run-1", 2); ok || err != nil {
+		t.Fatalf("Reservation of a generation never asked for = %v, %v", ok, err)
+	}
+	later := p.cfg
+	later.Scope.Epoch++
+	if p, err = New(later); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err = p.Reservation("run-1", 1); ok || !errors.Is(err, ErrReserved) {
+		t.Fatalf("Reservation at a later epoch = %v, %v", ok, err)
+	}
+}
+
+// Select stores a selection after every check a create makes before it is
+// signed, and sends no worker anything. The create that follows asks the
+// service the same request and is sent that selection.
+func TestSelectStoresASelectionAndSendsNoWorkerAnything(t *testing.T) {
+	s := newSite(t)
+	p := s.placer(teamA)
+	r, err := p.Select(t.Context(), wanted(), vmSpec())
+	if err != nil || r != s.kept() || r.Worker != workerX || r.Seq != 4 || r.OrderRef != refX || r.Create.State != "" {
+		t.Fatalf("Select = %+v, %v", r, err)
+	}
+	if again, againErr := p.Select(t.Context(), wanted(), vmSpec()); againErr != nil || again != r {
+		t.Fatalf("Select asked again = %+v, %v", again, againErr)
+	}
+	s.over = errors.New("over the team's limits")
+	if _, err = p.Select(t.Context(), wanted(), vmSpec()); err == nil || len(s.service.asked) != 2 {
+		t.Fatalf("Select over the limits = %v, and the service was asked %d times", err, len(s.service.asked))
+	}
+	s.heal()
+	s.unverified = errors.New("no current view")
+	if _, err = p.Select(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrNotAssigned) {
+		t.Fatalf("Select with no current assignment = %v", err)
+	}
+	s.heal()
+	if len(s.machine.stated) != 0 || len(s.linked) != 0 || s.kept() != r {
+		t.Fatalf("selecting sent the worker %d creates, asked for %d links, and stored %+v", len(s.machine.stated), len(s.linked), s.kept())
+	}
+
+	if _, err = p.Create(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	for i, asked := range s.service.asked {
+		if asked != r.Request {
+			t.Errorf("request %d to the service was %+v", i, asked)
+		}
+	}
+	if st, _ := r.Statement(); len(s.machine.stated) != 1 || s.machine.stated[0] != st {
+		t.Fatalf("the worker was sent %+v", s.machine.stated)
 	}
 }

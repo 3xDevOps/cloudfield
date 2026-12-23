@@ -92,7 +92,8 @@ func serveFakeControl(server io.ReadWriteCloser, replies map[string]*fakeReply) 
 }
 
 // fakeLinkedServer links the CLI to an SSH server that serves replies on
-// the control subsystem, refuses every other subsystem, and returns the
+// the control subsystem, refuses every other subsystem, an events stream
+// with the error replies holds for it if any, and returns the
 // subsystems commands asked it for.
 func fakeLinkedServer(t *testing.T, replies map[string]*fakeReply) func() []string {
 	t.Helper()
@@ -157,6 +158,11 @@ func fakeLinkedTerminal(t *testing.T, replies map[string]*fakeReply, terminal fu
 								go answerTerminal(ch, terminal)
 								continue
 							}
+							if events := replies[sub.Subsystem]; sub.Subsystem == protocol.SubsystemEvents && events != nil {
+								_ = req.Reply(true, nil)
+								go refuseEvents(ch, events.err)
+								continue
+							}
 							_ = req.Reply(sub.Subsystem == protocol.SubsystemControl, nil)
 							if sub.Subsystem == protocol.SubsystemControl {
 								go serveFakeControl(ch, replies)
@@ -175,6 +181,15 @@ func fakeLinkedTerminal(t *testing.T, replies map[string]*fakeReply, terminal fu
 		defer mu.Unlock()
 		return slices.Clone(asked)
 	}
+}
+
+func refuseEvents(ch ssh.Channel, refused *protocol.Error) {
+	defer ch.Close() //nolint:errcheck
+	if _, err := protocol.ReadLine(bufio.NewReader(ch)); err != nil {
+		return
+	}
+	ack, _ := json.Marshal(protocol.SubscribeResponse{Code: refused.Code, Error: refused.Message, Data: refused.Data})
+	_, _ = ch.Write(append(ack, '\n'))
 }
 
 func answerTerminal(ch ssh.Channel, terminal func(protocol.TerminalRequest) protocol.TerminalResponse) {

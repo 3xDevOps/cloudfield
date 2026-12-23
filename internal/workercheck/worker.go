@@ -76,6 +76,32 @@ type Worker struct {
 	// for each team. It is not stored: after a restart nothing is in
 	// force until Reconcile.
 	inForce map[string]uint64
+	// retiring is each team an order to retire a held VM is being
+	// checked for, before State.Retiring holds it: no link of it opens
+	// meanwhile.
+	retiring map[teamkey.Key]struct{}
+	// rose is what onRise gave.
+	rose func(team teamkey.Key, displaced bool, now time.Time)
+}
+
+// onRise has rose told of each rise of a team's epoch once it is stored,
+// with whether it left a VM record of the team displaced. It is told with
+// the checks' lock held, so nothing else is stored or opened before it
+// returns, and it must not ask the checks anything.
+func (w *Worker) onRise(rose func(team teamkey.Key, displaced bool, now time.Time)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.rose = rose
+}
+
+// risen tells of the rise of team's epoch that was just stored. mu is
+// held.
+func (w *Worker) risen(team teamkey.Key, now time.Time) {
+	if w.rose == nil {
+		return
+	}
+	id := team.String()
+	w.rose(team, slices.ContainsFunc(w.state.VMs, func(r VMRecord) bool { return r.Team == id && displaced(&w.state, r) }), now)
 }
 
 // Link is one live, checked connection to a team's controller.
@@ -114,7 +140,7 @@ func (w *Worker) update(change func(*State)) error {
 	next := w.state
 	next.Epochs, next.Serve, next.ServeRefs = maps.Clone(next.Epochs), maps.Clone(next.Serve), maps.Clone(next.ServeRefs)
 	next.Removed, next.Grants, next.Orders = maps.Clone(next.Removed), maps.Clone(next.Grants), maps.Clone(next.Orders)
-	next.Routes = maps.Clone(next.Routes)
+	next.Routes, next.Retiring = maps.Clone(next.Routes), maps.Clone(next.Retiring)
 	next.VMs, next.Ended = slices.Clone(next.VMs), slices.Clone(next.Ended)
 	next.Leases, next.Limits, next.Generations = maps.Clone(next.Leases), maps.Clone(next.Limits), maps.Clone(next.Generations)
 	next.Inventory = next.Inventory.clone()
@@ -229,6 +255,9 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 	if w.denied(l) {
 		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
 	}
+	if w.gated(l.Team) {
+		return nil, nil, fmt.Errorf("%w: %s", ErrRetiring, l.Team)
+	}
 	if _, served := w.held(id); !served {
 		return nil, nil, fmt.Errorf("%w: %s", ErrNotServed, l.Team)
 	}
@@ -237,20 +266,28 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 		return nil, nil, fmt.Errorf("%w: certificate at epoch %d, team %s is at %d", ErrStaleEpoch, l.Epoch, l.Team, highest)
 	}
 	raised, unseen := l.Epoch > highest, w.unseen(l)
-	if raised || unseen {
+	// Only a controller that finds a VM of its own below the team's epoch
+	// has that written: every other link stores nothing more.
+	arrived := owes(&w.state, id, l.Controller, l.Epoch)
+	if raised || unseen || arrived {
 		if err := w.update(func(s *State) {
 			if raised {
 				put(&s.Epochs, id, l.Epoch)
 				delete(s.Routes, id)
+				outrun(s, id, highest, now)
 			}
 			if unseen {
 				saw(s, l)
+			}
+			if arrived {
+				own(s, id, l.Controller, l.Epoch)
 			}
 		}); err != nil {
 			return nil, nil, err
 		}
 	}
 	if raised {
+		w.risen(l.Team, now)
 		cut = w.cut(func(o *Link) bool { return o.Team == l.Team })
 	}
 	w.links[l] = struct{}{}
@@ -316,7 +353,7 @@ func (w *Worker) ApplyAssignment(ctx context.Context, operator, cellID, kind, en
 	}
 	w.policy.Lock()
 	defer w.policy.Unlock()
-	cut, err := w.assign(o, team, Reference(envelope))
+	cut, err := w.assign(o, team, Reference(envelope), now)
 	for _, l := range cut {
 		w.closed(l)
 	}
@@ -326,7 +363,7 @@ func (w *Worker) ApplyAssignment(ctx context.Context, operator, cellID, kind, en
 	return w.enforce(ctx, o.TeamID)
 }
 
-func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link, err error) {
+func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string, now time.Time) (cut []*Link, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	highest := w.state.Epochs[o.TeamID]
@@ -348,6 +385,11 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link
 			return nil, fmt.Errorf("%w: serve order %d for %s, holding %d", ErrStale, o.Seq, team, held.Seq)
 		}
 	}
+	// The withdrawal an order to retire a held VM began under stands
+	// until that order has ended.
+	if _, retiring := w.state.Retiring[o.TeamID]; retiring {
+		return nil, fmt.Errorf("%w: %s takes no other serve order until then", ErrRetiring, team)
+	}
 	if o.Epoch < highest {
 		return nil, fmt.Errorf("%w: serve order at epoch %d, team %s is at %d", ErrStaleEpoch, o.Epoch, team, highest)
 	}
@@ -360,11 +402,17 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link
 		put(&s.Serve, o.TeamID, o)
 		put(&s.ServeRefs, o.TeamID, ref)
 		put(&s.Epochs, o.TeamID, o.Epoch)
+		if o.Epoch > highest {
+			outrun(s, o.TeamID, highest, now)
+		}
 		if o.Action == ActionAssign {
 			delete(s.Removed, o.TeamID)
 		}
 	}); err != nil {
 		return nil, err
+	}
+	if o.Epoch > highest {
+		w.risen(team, now)
 	}
 	// A link dialed under a withdrawal is to what the team had here then,
 	// so an assignment ends it at any epoch.

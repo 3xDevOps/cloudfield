@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
 
@@ -81,7 +82,7 @@ func (w *fakeWorker) sampler(t *testing.T) *Sampler {
 			}
 			return *slice, nil
 		},
-		Disk: func(_ context.Context, key teamkey.Key) (uint64, error) {
+		Disk: func(_ context.Context, key teamkey.Key, _ *disk.FileSet) (uint64, error) {
 			w.reads++
 			return w.disks[key], w.diskErr
 		},
@@ -222,9 +223,9 @@ func TestObserveCarriesOnlyAssignedTeams(t *testing.T) {
 	if len(first.Teams) != 1 || first.Teams[0].TeamID != teamA.String() || first.Teams[0].VMs == nil || len(first.Teams[0].VMs) != 0 {
 		t.Fatalf("sample = %s, want team A alone with an empty list of VMs", encode(t, first))
 	}
-	// The inventory, assignments, the machine, and team A's slice and disk.
-	if w.reads != 5 {
-		t.Errorf("%d reads, want 5: nothing of team B is read", w.reads)
+	// The inventory, two assignment snapshots, the machine and team A's slice and disk.
+	if w.reads != 6 {
+		t.Errorf("%d reads, want 6: nothing of team B is read", w.reads)
 	}
 	slice := watch(t, w, s, Window).Teams[0].Slice
 	if slice.CPUMillicores == nil || *slice.CPUMillicores != 1600 || slice.MemoryBytes == nil || *slice.MemoryBytes != 3<<30 || slice.DiskBytes == nil || *slice.DiskBytes != 7<<30 {
@@ -233,6 +234,70 @@ func TestObserveCarriesOnlyAssignedTeams(t *testing.T) {
 	w.assigned = nil
 	if got := encode(t, watch(t, w, s, Interval)); !strings.HasSuffix(got, `"teams":[]}`) {
 		t.Errorf("sample with no assignment = %s, want an empty teams list", got)
+	}
+}
+
+func TestObserveDropsWithdrawalDuringReserve(t *testing.T) {
+	for _, name := range []string{"empty", "retained"} {
+		t.Run(name, func(t *testing.T) {
+			w := twoTeams()
+			if name == "empty" {
+				w.vms = w.vms[1:]
+			}
+			s := w.sampler(t)
+			s.src.Reserve = func(context.Context, []teamkey.Key, *disk.FileSet) (ReserveReading, error) {
+				w.assigned = []teamkey.Key{teamA}
+				return ReserveReading{}, nil
+			}
+			if sample, err := s.Observe(t.Context()); err == nil || sample.Teams != nil {
+				t.Fatalf("returned a sample across withdrawal: %s, %v", encode(t, sample), err)
+			}
+			if next, _ := observe(t, s); len(next.Teams) != 1 || next.Teams[0].TeamID != teamA.String() {
+				t.Fatalf("after withdrawal = %s", encode(t, next))
+			}
+		})
+	}
+}
+
+func TestObserveSharesDiskBudget(t *testing.T) {
+	for _, slow := range []string{"reserve", "team"} {
+		t.Run(slow, func(t *testing.T) {
+			w := twoTeams()
+			w.machine.DiskHeldBackBytes = u64(0)
+			s := w.sampler(t)
+			stall := false
+			s.src.Reserve = func(ctx context.Context, _ []teamkey.Key, _ *disk.FileSet) (ReserveReading, error) {
+				r := ReserveReading{CPUUsec: u64(10), MemoryBytes: u64(12)}
+				if stall && slow == "reserve" {
+					<-ctx.Done()
+					return r, ctx.Err()
+				}
+				r.DiskBytes = u64(42)
+				return r, nil
+			}
+			s.src.Disk = func(ctx context.Context, key teamkey.Key, _ *disk.FileSet) (uint64, error) {
+				if stall && slow == "team" && key == teamA {
+					<-ctx.Done()
+				}
+				return w.disks[key], ctx.Err()
+			}
+			observe(t, s)
+			watch(t, w, s, Window-Interval)
+			w.step(Interval)
+			stall = true
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			sample, gaps, err := s.ObserveWithGaps(ctx)
+			if err != nil || ctx.Err() != nil || len(sample.Teams) != 2 {
+				t.Fatalf("slow %s lost the challenge: %v, %v", slow, err, ctx.Err())
+			}
+			if sample.Reserve.MemoryBytes == nil || sample.Reserve.CPUMillicores == nil || sample.Free.CPUMillicores == nil ||
+				(sample.Reserve.DiskBytes == nil) != (slow == "reserve") || sample.Teams[0].VMs[0].Helpers == nil ||
+				sample.Teams[0].Slice.DiskBytes != nil || sample.Teams[1].Slice.DiskBytes != nil ||
+				sample.Teams[1].Slice.CPUMillicores == nil || len(gaps) < 2 {
+				t.Fatalf("after slow %s = %s, gaps %+v", slow, encode(t, sample), gaps)
+			}
+		})
 	}
 }
 
@@ -276,9 +341,9 @@ func TestSamplerReadsOnlyInsideObserve(t *testing.T) {
 	if w.reads != 0 {
 		t.Fatalf("%d reads before the first Observe", w.reads)
 	}
-	// The inventory, assignments, the machine, a slice and a disk for each of two
+	// The inventory, two assignment snapshots, the machine, a slice and a disk for each of two
 	// teams, and three VMs.
-	const perObserve = 1 + 1 + 1 + 2*2 + 3
+	const perObserve = 1 + 2 + 1 + 2*2 + 3
 	observe(t, s)
 	if w.reads != perObserve {
 		t.Errorf("%d reads in one Observe, want %d", w.reads, perObserve)
@@ -318,6 +383,10 @@ func TestCPUStartsOver(t *testing.T) {
 		},
 		"a VM was replaced under its id": {
 			disturb: func(w *fakeWorker, _ *Sampler) { w.vms[2].generation++ },
+			lost:    1,
+		},
+		"a VM restarted with a higher CPU counter": {
+			disturb: func(w *fakeWorker, _ *Sampler) { w.vms[2].usage.UnitInode++ },
 			lost:    1,
 		},
 		"a slice's counter went back": {
@@ -432,8 +501,8 @@ func TestUnreadSourcesAreAbsentAndNamed(t *testing.T) {
 	}
 	wantNamed := []string{
 		"reserve", "machine cpu", "machine memory", "machine disk",
-		"team disk taaaaaaaaaaaa", "session vm taaaaaaaaaaaa a1",
-		"team slice tbbbbbbbbbbbb", "team disk tbbbbbbbbbbbb",
+		"team disk taaaaaaaaaaaa", "team slice tbbbbbbbbbbbb",
+		"team disk tbbbbbbbbbbbb", "session vm taaaaaaaaaaaa a1",
 	}
 	if !slices.Equal(named, wantNamed) {
 		t.Errorf("gaps = %q, want %q", named, wantNamed)

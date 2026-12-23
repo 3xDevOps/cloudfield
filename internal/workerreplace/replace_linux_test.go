@@ -121,6 +121,8 @@ func (t *trial) Stage(_ context.Context, _ workerrecovery.Target, disks workerre
 
 func (t *trial) Fresh(context.Context, workerrecovery.Target) error { return t.step("fresh") }
 
+func (t *trial) Make(context.Context, workerrecovery.Target) error { return t.step("make") }
+
 func (t *trial) Guest(context.Context, workerrecovery.Target) (Guest, error) {
 	return held{t}, t.step("guest")
 }
@@ -193,7 +195,7 @@ func (t *trial) replace(ctx context.Context) (artifact.Point, error) {
 }
 
 var (
-	parkedSteps = []string{"fenced", "reserved", "restore", "stage", "fenced", "reserved", "hand over"}
+	parkedSteps = []string{"fenced", "reserved", "restore", "stage", "make", "fenced", "reserved", "hand over"}
 	freshSteps  = []string{"fenced", "reserved", "restore", "stage", "fresh", "guest", "prepare git", "setup head-1", "restore git",
 		"apply run-1 head-1 tree-1", "close", "fenced", "reserved", "hand over"}
 )

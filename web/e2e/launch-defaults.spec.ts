@@ -66,7 +66,7 @@ test('saved launch choices follow a member to every device, and each member keep
   dialog = await openLaunch(bobPhone, true)
   await dialog.getByRole('button', { name: /^Account:/ }).click()
   await expect(dialog.page().getByRole('combobox', { name: 'Account' })).toContainText(aliceName)
-  await expect(dialog.getByRole('button', { name: /^Account:/ })).toContainText(aliceName)
+  await expect(dialog.getByRole('button', { name: /^Account:/ })).toHaveAccessibleName(`Account: ${aliceName}`)
   await expect(dialog.page().getByRole('button', { name: /^Fallback/ })).toContainText('Off')
   await dialog.page().getByRole('button', { name: /^Fallback/ }).scrollIntoViewIfNeeded()
   if (shots) await bobPhone.screenshot({ path: `${shots}/dialog-phone.png` })
@@ -84,6 +84,7 @@ test('saved launch choices follow a member to every device, and each member keep
 
   await bobDesktop.reload()
   dialog = await openLaunch(bobDesktop, false)
+  await dialog.getByRole('button', { name: /^Notes: / }).click()
   await expect(dialog.getByText('Saved defaults not used')).toBeVisible()
   await expect(dialog.getByText(new RegExp(reason))).toBeVisible()
   await dialog.getByText('Saved defaults not used').scrollIntoViewIfNeeded()

@@ -34,7 +34,7 @@ func runEnv(args []string) error {
 	case len(args) == 1 && args[0] == "save":
 		return envSave()
 	case len(args) == 1 && args[0] == "reset":
-		return envReset(false, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout)
+		return envReset(false, term.IsTerminal(int(os.Stdin.Fd())), stdin, os.Stdout)
 	case len(args) == 2 && args[0] == "reset" && args[1] == "--yes":
 		return envReset(true, false, nil, os.Stdout)
 	case slices.Equal(args, []string{"draft"}), slices.Equal(args, []string{"draft", "--overwrite"}):

@@ -32,13 +32,13 @@ func workspaceEnv(args []string) error {
 	case "list":
 		return workspaceEnvList(args[1:])
 	case "set":
-		return workspaceEnvSet(args[1:], os.Stdin)
+		return workspaceEnvSet(args[1:], stdin)
 	case "unset":
 		return workspaceEnvUnset(args[1:])
 	case "import":
-		return workspaceEnvImport(args[1:], os.Stdin)
+		return workspaceEnvImport(args[1:], stdin)
 	case "script":
-		return workspaceEnvScript(args[1:], os.Stdin)
+		return workspaceEnvScript(args[1:], stdin)
 	case "egress":
 		return workspaceEnvEgress(args[1:])
 	default:
@@ -123,9 +123,9 @@ func parseWorkspaceEnvSet(args []string) (workspace string, plain []protocol.Wor
 func readSecretValue(name string, stdin io.Reader) (string, error) {
 	var raw []byte
 	var err error
-	if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+	if file, ok := stdin.(fdReader); ok && term.IsTerminal(int(file.Fd())) {
 		fmt.Fprintf(os.Stderr, "Value for %s (input hidden): ", name)
-		raw, err = term.ReadPassword(int(file.Fd()))
+		raw, err = readHidden(int(file.Fd()))
 		fmt.Fprintln(os.Stderr)
 	} else {
 		raw, err = io.ReadAll(stdin)
@@ -281,7 +281,7 @@ func readFileOrStdin(path string, stdin io.Reader) (string, error) {
 		}
 		return string(data), nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := readNamedFile(path)
 	if err != nil {
 		return "", err
 	}

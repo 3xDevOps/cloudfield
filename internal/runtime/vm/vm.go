@@ -259,7 +259,7 @@ func memberKind(key string, members []string) bool {
 
 func (r *Runtime) Start(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
-		return r.remote.call(ctx, v, "boot")
+		return r.remote.boot(ctx, v)
 	}
 	if key, ok := browserKey(id); ok {
 		return r.vms.startBrowser(ctx, key)

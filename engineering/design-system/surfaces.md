@@ -308,10 +308,11 @@ and it may show in two places only: behind an empty Enhanced conversation
 - **Light.** One layer, still at rest: an ellipse pooled at the box, `--accent-mark` at `--tone-soft` in the dark theme and a
   lift toward white in the light one, so dark text near it gains contrast; and a faint `--series-7` wash at
   `--tone-wash` in the far top left. This and the launch splash are the only gradients and glows in the dashboard.
+  New session's route line and the [checkpoints of a start](chat.md#a-start) are lines drawn in the same run.
 - **Words.** No line passes behind a word: text over the field sits on an oval plate of the surface's fill, spread
   52px past the text's box and soft over 40px more (`field-plate`). It is a shadow, so it never makes a scroller scroll.
-  On New session the heading and the options row sit inside the calm ellipse around the box, which no line crosses;
-  its notes and options sit on a rounded plate spread 16px and soft over 24px more
+  On New session the heading and the options row sit inside the calm ellipse around the box, which no line crosses
+  while the page is at its top; its notes and options sit on a rounded plate spread 16px and soft over 24px more
   (`field-plate-block`).
 - **The still.** At rest, and always under reduced motion, the field is the rest drawing alone: plain continuous lines.
 - It takes no pointer events, never changes layout, and draws behind everything else in its positioned parent, which

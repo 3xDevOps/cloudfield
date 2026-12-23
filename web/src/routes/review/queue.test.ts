@@ -28,6 +28,7 @@ function context(...runs: Run[]): StateContext {
     startingRuns: {},
     endedItems: {},
     askItems: {},
+    keptItems: {},
     serverOffset: 0,
     now: Date.parse('2026-08-14T12:00:00Z'),
   }

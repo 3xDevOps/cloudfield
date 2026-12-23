@@ -77,7 +77,7 @@ func TestNeedsYouReadsNoSessionWhileNothingIsCarried(t *testing.T) {
 	ada := e.member.ID
 	agent := context.WithValue(t.Context(), assistantCallKey{}, true)
 	items := []protocol.AttentionItem{{RunID: "run-not-stored", Kind: protocol.AttentionKindBlocked}}
-	if err := e.srv.attentionReads(agent, ada, items); err != nil {
+	if err := e.srv.attentionReads(agent, ada, nil, items); err != nil {
 		t.Fatalf("with nothing carried: %v", err)
 	}
 	run := newCarryRun(t, e, ada)
@@ -85,7 +85,7 @@ func TestNeedsYouReadsNoSessionWhileNothingIsCarried(t *testing.T) {
 		Source: store.CarrySourcePerson, Device: "dev-laptop", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.srv.attentionReads(agent, ada, items); err == nil {
+	if err := e.srv.attentionReads(agent, ada, nil, items); err == nil {
 		t.Fatal("with a session carried, the list did not read the item's session")
 	}
 }

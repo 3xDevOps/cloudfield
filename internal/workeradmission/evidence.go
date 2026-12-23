@@ -38,6 +38,8 @@ type TrustState struct {
 	DenyList        *fleetv1.DenyList `json:"deny_list"`
 	// DenyListEnvelope is DenyList as it was signed.
 	DenyListEnvelope string `json:"deny_list_envelope"`
+	// Restrictions is set once a controller snapshot was taken.
+	Restrictions *Restrictions `json:"restrictions,omitempty"`
 }
 
 // TrustStore keeps one TrustState. Save is atomic and durable before it
@@ -294,12 +296,32 @@ func (t *Trust) Controller(now time.Time) (Scope, Validity, error) {
 	return t.team(t.st.TeamCertificate, t.usable(now))
 }
 
+// TeamCertificate is the team certificate held, as it was signed, while it
+// verifies under the identity key in force at now: what a worker's end of
+// a link is shown. Like Controller it checks no date of the certificate.
+func (t *Trust) TeamCertificate(now time.Time) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, _, err := t.team(t.st.TeamCertificate, t.usable(now)); err != nil {
+		return "", err
+	}
+	return t.st.TeamCertificate, nil
+}
+
 // Denied is Config.Denied. The deny list names workers, and a list that
-// names this controller or its team denies it every worker.
+// names this controller or its team denies it every worker. So do the
+// restrictions of the controller snapshots taken. A Trust that holds
+// neither denies every worker.
 func (t *Trust) Denied(worker string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	d := t.st.DenyList
-	return t.unsaved || d == nil || slices.Contains(d.Workers, worker) ||
-		slices.Contains(d.Controllers, t.cfg.Scope.ControllerKey) || slices.Contains(d.Teams, t.cfg.Scope.Team)
+	d, r := t.st.DenyList, t.st.Restrictions
+	switch {
+	case t.unsaved || d == nil && r == nil:
+		return true
+	case d != nil && (slices.Contains(d.Workers, worker) ||
+		slices.Contains(d.Controllers, t.cfg.Scope.ControllerKey) || slices.Contains(d.Teams, t.cfg.Scope.Team)):
+		return true
+	}
+	return r != nil && r.denies(worker)
 }

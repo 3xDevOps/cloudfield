@@ -523,7 +523,7 @@ func (s *Server) deleteCard(ctx context.Context, a *adminCard, _ protocol.Worksp
 	if len(runs) >= protocol.DailyTableMaxRows {
 		return protocol.DailyCard{}, overCard
 	}
-	landed := context.WithValue(context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget)), fetchlessKey{}, true)
+	landed := context.WithValue(context.WithValue(ctx, landedByKey{}, time.Now().Add(s.cfg.closeLimits.request)), fetchlessKey{}, true)
 	rows := [][]string{{"Session", "Title", "Unmerged work"}}
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, a.actor.ID))
 	unmerged := 0

@@ -360,8 +360,9 @@ inside a VM too, and the checkout is kept
 
 ## Permission tiers
 
-Every session has a permission tier. Pick it under **Permission** in the
-launch form, which remembers your last choice, or with
+Every session has a permission tier. Pick it under **Guardrails** in **New
+session** (**Isolated**, **Default** or **Root access**), which remembers your
+last choice, or with
 `cfd session --permission root|default|isolated`. The assistant and
 connectors launch at the tier they pass as `permission`, or else at your saved
 tier, as the launch form preselects it. Everything else launches at Default:
@@ -616,8 +617,8 @@ subscription. Turn on their switch under **Uses my logins** in **Members**
 (**Can use my agent logins** in a narrow window), or run `cfd account share
 <member-id>`; turn it off again, or run `cfd
 account revoke <member-id>`, to revoke. The other member picks your account in
-**New session** under **Account**, or with `cfd session --account
-<your-member-id>`. They stay the session's owner; usage and cost count against your
+**New session** under **Account**, the avatar after the agent logos, or with
+`cfd session --account <your-member-id>`. They stay the session's owner; usage and cost count against your
 account. Their agents can use it too: a subsession running the same agent as a
 session they launched on your account starts on it, up to the workspace's
 subsession limit (8 busy at once by default), and their agents may pick it for
@@ -938,7 +939,8 @@ a session's owner, or the member whose home it mounts, is not the owner of
 the login it runs on, and that owner keeps added logins, Cloudfield reads the
 login's usage afresh before it moves the session, counting a report the vendor
 sent in the last 10 seconds as fresh. It moves the session only when a current
-window, of any kind, reads 95% or more; otherwise the session stops with `the
+window, of any kind, reads 95% or more, whatever [usage
+limit](agents.md#use-only-part-of-a-plan) the owner set; otherwise the session stops with `the
 agent reported a usage limit that Ada (work)'s usage does not show`. A
 teammate therefore cannot walk a session through the owner's logins, or off
 one billed per use, on its own word. The owner's own sessions move on the
@@ -1325,16 +1327,42 @@ member's session, Assistant or connector, reads this line instead: "Only
 <your name> and this session's own sessions' agents can read what a
 carried session writes." A title the session set reads as "<your
 name>'s carried session". The rule covers its reports, status, titles,
-subsession tasks, questions, requests, mail and transcripts. It also
-covers what the session wrote before its tree was carried, except team
-memory and knowledge, which stay as they were written. It holds
-after the tree stops being carried. After a handoff, the new owner reads
-the text in person, but only the first owner's agents read it. An agent
-that uses your teammate's signed-in CLI on their own machine reads as
-that teammate. In the API, the field holds the line and a
-`<field>_redacted` flag beside it is `true`. That agent's search skips
-the words, and its live streams are refused. A carried session writes no
-team memory note or knowledge item.
+subsession tasks, questions, requests, mail and transcripts, and why its
+conversation is not open, in its record, on Needs you and in the answer
+to a retry. It also covers what the session wrote before its tree was
+carried, except team memory and knowledge, which stay as they were
+written. It holds after the tree stops being carried. After a handoff,
+the new owner reads the text in person, but only the first owner's agents
+read it. An agent that uses your teammate's signed-in CLI on their own
+machine reads as that teammate. That agent's search skips the words, and
+its live streams are refused. A carried session writes no team memory note
+or knowledge item.
+
+In the API, these fields have a `<field>_redacted` flag, `true` when the
+field holds the line or the replacement title, or, for a branch, when it is
+empty:
+
+- a session record's `title`, `reason`, `task` and `branch`;
+  `task_redacted` also covers `child_purpose`, and `branch_redacted` every
+  `repos[].branch`
+- a subsession's `purpose`, `error` and `branch`, and its report's `summary`
+- a stored report's `summary`
+- a message's `body`, marked by `summary_redacted`, and its `summary` when
+  it is a report
+- a coordination peer's `task` and `reason`
+- a running container's `title`
+- a recent session's `title` and `reason` in insights
+- a change entry's `summary` and `reason`
+- in event payloads, a title event's `title`, a status event's `reason` and
+  a report entry's `summary`
+
+Other fields have no flag. For such an agent:
+
+- `conversation_error` holds the line, or the server's own words as written,
+  such as `the agent exited with code 1`.
+- A Needs you item's fields hold the line where it applies. Its request's
+  `tool_kind` and its options' `kind` are left out when the Agent Client
+  Protocol (ACP) does not define them.
 
 ## Workspace secrets
 
@@ -2304,6 +2332,11 @@ shell on the host. That adds no power, since a super admin can already run any c
 on the server's Docker daemon. The version must be a `v` semver tag from the
 `3xDevOps/cloudfield` releases; a client never supplies a URL. Both binaries are
 verified before either is replaced.
+
+A CLI its server refuses as too old installs the server's release without
+asking, with the same signature and digest checks as `cfd update`. The server
+only names the release; an older one than the CLI is refused. `cfd update
+--auto off` turns this off ([install.md](install.md#update-a-client)).
 
 **Install** in the **Docker inside sessions** row of **Settings → Server** (admins
 only) runs the Sysbox installer built into the server binary as root, the same

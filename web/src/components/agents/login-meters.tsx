@@ -1,6 +1,8 @@
+import { TriangleAlert } from '@/components/icons'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import type { UsageWindow } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import type { LoginLimit } from '@/routes/settings/usage'
 
 const warnFrom = 80
 
@@ -10,6 +12,17 @@ function resetIn(at: string, now: number): string {
   const hours = Math.floor(minutes / 60)
   if (hours >= 24) return `${Math.floor(hours / 24)}d${hours % 24 ? ` ${hours % 24}h` : ''}`
   return `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`
+}
+
+/** A login's run-out, a warning unless it is only at the limit its owner set. */
+export function LimitLine({ name, limit }: { name?: string; limit: LoginLimit }) {
+  const own = limit.own !== undefined
+  return (
+    <span className={cn('flex items-center gap-1.5 text-ui-sm wrap-anywhere', own ? 'text-muted' : 'text-text')}>
+      {!own && <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />}
+      {name ? `${name}: ${limit.words}` : limit.words}
+    </span>
+  )
 }
 
 /** One meter per usage window of a login, reading the share used; `compact` sets two to a row in a narrow panel. */

@@ -1,18 +1,16 @@
-import { OptionValue } from './option-value'
 import { useState } from 'react'
 import { useLoginUsage } from '@/components/agents/agent-usage'
-import { KeyRound } from '@/components/icons'
 import { codexMethod, useCodexLogin, useNamedCodex } from '@/components/agents/codex-login'
 import { LoginMeters } from '@/components/agents/login-meters'
+import { note, quickAction, type Note } from '@/components/launch/launch-note'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import type { AgentInfo, Permission } from '@/lib/types'
 import { currentWindows } from '@/routes/settings/usage'
 import { useCapability } from '@/store/hooks'
 import type { LaunchDraft } from './draft'
-import { useOwnLogins } from './login-picker'
+import { LoginTrigger, useOwnLogins } from './login-picker'
 
 export function useCodexPicker({ agent, owner, account, permission, open, initial, disabled, onChange }: {
   agent?: AgentInfo
@@ -74,9 +72,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
       setPick({ id, name: item.name, owner, kind: item.kind })
       onChange()
     }}>
-      <SelectTrigger look="pill" aria-label="Login">
-        <OptionValue icon={<KeyRound className="size-4" />} caption="Login"><SelectValue placeholder="Pick a login" /></OptionValue>
-      </SelectTrigger>
+      <LoginTrigger value={pick ? selected?.name ?? 'Pick a login' : 'Default login'} />
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         <SelectItem value="default">Default login</SelectItem>
         {named.map((item) => (
@@ -86,28 +82,29 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
       </SelectContent>
     </Select>
   ) : null
-  const field = shown ? (
-    <>
-      {!listed && (
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <span className="text-ui font-medium">Login {pick && !incompatible && pick.name}</span>
-          {pick && <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={clear}>Clear private Codex login</Button>}
-        </div>
-      )}
-      {read?.error ? (
-        <Callout tone="failed" role="alert" actions={<Button type="button" variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>Retry login read</Button>}>
-          Your Codex logins could not be read. {read.error}
-        </Callout>
-      ) : reason || read?.addedRefused ? (
-        <p role="alert" className="text-ui-sm wrap-anywhere text-state-failed">{reason || read?.addedRefused}</p>
-      ) : pick && !read ? <p role="status">Reading your Codex logins…</p> : selected && (
+  const clearAction = pick && <Button type="button" size="card" variant="secondary" disabled={disabled} onClick={clear}>Clear private Codex login</Button>
+  const clearQuick = pick && !disabled && quickAction('Clear', 'Clear private Codex login', clear)
+  const retry = () => setAttempt((n) => n + 1)
+  const problem = reason || read?.addedRefused
+  // Without the pill, which shows only for a listed login, Clear is the note's action.
+  const notes: Note[] = !shown ? []
+    : read?.error ? [note('codex-login', {
+      tone: 'failed', title: 'Your Codex logins could not be read.', children: read.error, quick: quickAction('Retry', 'Retry login read', retry),
+      action: <><Button type="button" size="card" variant="secondary" onClick={retry}>Retry login read</Button>{!listed && clearAction}</>,
+    })]
+    : problem ? [note('codex-login', { tone: 'failed', title: problem, action: !listed && clearAction, quick: !listed && clearQuick })]
+    : pick && !read ? [note('codex-login', { tone: 'neutral', title: 'Reading your Codex logins…', action: !listed && clearAction, quick: !listed && clearQuick })]
+    : selected ? [note('codex-login', {
+      tone: 'neutral',
+      title: `Private login / ${codexMethod(selected)}.`,
+      children: (
         <>
-          <p className="text-ui-sm text-muted">Private login / {codexMethod(selected)}. {selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login without fallback.</p>
-          {row && (row.error || row.provider?.error) && <p className="text-ui-sm wrap-anywhere text-muted">{windows.length ? 'Last read, not current' : 'Usage unavailable'}: {row.error || row.provider?.error}</p>}
+          <p>{selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login without fallback.</p>
+          {row && (row.error || row.provider?.error) && <p className="wrap-anywhere">{windows.length ? 'Last read, not current' : 'Usage unavailable'}: {row.error || row.provider?.error}</p>}
           {windows.length > 0 && <LoginMeters label={`Login ${selected.name}`} windows={windows} now={Date.now()} compact />}
         </>
-      )}
-    </>
-  ) : null
-  return { pick, selected, blocked, pill, field, verify }
+      ),
+    })]
+    : []
+  return { pick, selected, blocked, pill, notes, verify }
 }

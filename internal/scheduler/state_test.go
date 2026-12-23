@@ -145,6 +145,124 @@ func TestPublicProvisioningReasonKeepsWhyTheNewImageNameFailed(t *testing.T) {
 	}
 }
 
+func TestAPublicReasonKeepsItsMarkersWhateverItsLetters(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, reason, want string }{
+		{"exit code", "runtime: Setup Script exited 17: output", "runtime: Setup Script exited 17"},
+		{"gate exit code", "runtime: release setup gate exited 3: output", "runtime: release setup gate exited 3"},
+		{"probe", "runtime: probe setup gate: output", "runtime: probe setup gate failed"},
+		{"script", "runtime: setup script: output", "runtime: setup script failed"},
+		{"gate", "runtime: Release Setup Gate: output", "runtime: Release Setup Gate failed"},
+		{"script label", "agent exited 1: Ⱥ Setup Script", "agent exited 1: Ⱥ Setup Script failed"},
+		{"script status 17", "ȺȾ SETUP script Exited 17: output", "ȺȾ SETUP script Exited 17"},
+		{"gate status 3", "ȺȾ Release Setup Gate exited 3", "ȺȾ Release Setup Gate exited 3"},
+		{"probe label", "ȺȾ Probe setup gate", "ȺȾ Probe setup gate failed"},
+		{"gate label", "ȺȾ release setup GATE", "ȺȾ release setup GATE failed"},
+		{"mixed script label", "İẞK Setup Script: output", "İẞK Setup Script failed"},
+		{"mixed script status 17", "İẞK setup script exited 17: output", "İẞK setup script exited 17"},
+		{"after the script", "Setup Script: ȺİẞK", "Setup Script failed"},
+		{"after the exit code", "setup script exited 17ȺİẞK", "setup script exited 17"},
+		{"both sides", "Ⱥİ Probe Setup Gate Ⱥİ", "Ⱥİ Probe Setup Gate failed"},
+		{"bytes outside UTF-8", "\xff\xfe setup script", "\xff\xfe setup script failed"},
+		{"cleanup note", "ȺȾ setup script; " + evidenceUnavailableReason, "ȺȾ setup script failed; " + evidenceUnavailableReason},
+		{"no marker", "agent exited 1: ȺİẞK", "agent exited 1: ȺİẞK"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := publicRunStatusReason(tc.reason); got != tc.want {
+				t.Fatalf("the public reason of %q is %q, want %q", tc.reason, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPublicReasonUsesASCIIMarkers(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[string]string{
+		"probe setup gate SETUP SCRİPT exited 17": "probe setup gate failed",
+		"release setup gate SETUP SCRİPT":         "release setup gate failed",
+		"SETUP SCRİPT exited 17":                  "SETUP SCRİPT exited 17",
+	} {
+		if got := publicRunStatusReason(reason); got != want {
+			t.Errorf("the public reason of %q is %q, want %q", reason, got, want)
+		}
+	}
+}
+
+func TestPublicRunStatusReasonShortensReasonsAndKeepsNotes(t *testing.T) {
+	t.Parallel()
+	steps := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "step %d é, ", i)
+		}
+		return b.String() + "last"
+	}
+	for _, tc := range []struct{ name, reason, want string }{
+		{"empty", "  ", ""},
+		{"ordinary", " agent exited 1 ", "agent exited 1"},
+		{"idle", "agent idle", "turn ended without a report"},
+		{"idle with a note", "agent idle; " + evidenceUnavailableReason,
+			"turn ended without a report; evidence unavailable: session checkout missing"},
+		{"waiting prefix with a note", waitingCIReasonPrefix + "checks run; " + evidenceOverLimitReason,
+			"checks run; evidence unavailable: evidence storage limit exceeded"},
+		{"script exit code", "setup script exited 17: output; " + evidenceUnavailableReason,
+			"setup script exited 17; evidence unavailable: session checkout missing"},
+		{"release gate exit code", "release setup gate exited 3: output; " + evidenceOverLimitReason,
+			"release setup gate exited 3; evidence unavailable: evidence storage limit exceeded"},
+		{"probe gate", "probe setup gate: output; " + workUncapturedReason,
+			"probe setup gate failed; work could not be captured: the session VM stopped before its final commit and is gone"},
+		{"script", "setup script: output; " + workLostReason,
+			"setup script failed; work could not be captured: the session VM stopped before its final commit and is gone; the checkout's changes since the branch's last published commit are lost"},
+		{"release gate", "release setup gate: output; " + evidenceUnavailableReason,
+			"release setup gate failed; evidence unavailable: session checkout missing"},
+		{"only a note", evidenceUnavailableReason, "evidence unavailable: session checkout missing"},
+		{"two notes", "agent exited 1; " + evidenceUnavailableReason + " ; " + workUncapturedReason,
+			"agent exited 1; evidence unavailable: session checkout missing; work could not be captured: the session VM stopped before its final commit and is gone"},
+		{"note twice and nothing else", evidenceUnavailableReason + "; " + evidenceUnavailableReason,
+			"evidence unavailable: session checkout missing; evidence unavailable: session checkout missing"},
+		{"long", steps(40),
+			"step 0 é, step 1 é, step 2 é, step 3 é, step 4 é, step 5 é, step 6 é, step 7 é, step 8 é, step 9 é, st ... , step 27 é, step 28 é, step 29 é, step 30 é, step 31 é, step 32 é, step 33 é, step 34 é, step 35 é, step 36 é, step 37 é, step 38 é, step 39 é, last"},
+		{"long with a note", steps(40) + "; " + evidenceUnavailableReason,
+			"step 0 é, step 1 é, step 2 é, step 3 é, step 4 é, step 5 é, step 6 é, step 7 é, ste ... 29 é, step 30 é, step 31 é, step 32 é, step 33 é, step 34 é, step 35 é, step 36 é, step 37 é, step 38 é, step 39 é, last; evidence unavailable: session checkout missing"},
+		{"long with two notes", steps(40) + "; " + workLostReason + "; " + evidenceOverLimitReason,
+			"step 0 é, step 1 é, step 2 é, step 3  ...  é, step 36 é, step 37 é, step 38 é, s ... topped before its final commit and is gone; the checkout's changes since the branch's last published commit are lost; evidence unavailable: evidence storage limit exceeded"},
+		{"long question", needsInputReasonPrefix + steps(40), needsInputReasonPrefix + steps(40)},
+		{"long question with a note", needsInputReasonPrefix + steps(40) + "; " + workUncapturedReason,
+			"needs input: step 0 é, step 1 é, step 2 é, step 3 é, step 4 é, step ...  é, step 32 é, step 33 é, step 34 é, step 35 é, step 36 é, step 37 é, step 38 é, step 39 é, last; work could not be captured: the session VM stopped before its final commit and is gone"},
+		{"letters of several bytes", "ȺİẞK 日本語; " + evidenceUnavailableReason,
+			"ȺİẞK 日本語; evidence unavailable: session checkout missing"},
+		{"bytes outside UTF-8", "\xff exited", "\xff exited"},
+		{"bytes outside UTF-8 with a note", "\xff exited; " + evidenceUnavailableReason,
+			"\uFFFD exited; evidence unavailable: session checkout missing"},
+		{"many notes", "agent exited 1" + strings.Repeat("; "+evidenceUnavailableReason+"; "+evidenceOverLimitReason, 30),
+			"agent exited 1; evidence unavailable: session checkout missing; evidence unavail ... ckout missing; evidence unavailable: evidence storage limit exceeded; evidence unavailable: session checkout missing; evidence unavailable: evidence storage limit exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := publicRunStatusReason(tc.reason); got != tc.want {
+				t.Errorf("the public reason of %q is\n%q, want\n%q", tc.reason, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPublicRunStatusReasonBoundsAReasonOfManyNotes(t *testing.T) {
+	t.Parallel()
+	reason := "agent exited 1" + strings.Repeat("; "+evidenceUnavailableReason, 50_000)
+	start := time.Now()
+	got := publicRunStatusReason(reason)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the public reason took %s, want at most 10s", took)
+	}
+	if n := utf8.RuneCountInString(got); n > maxPublicRunStatusReason {
+		t.Errorf("the public reason has %d letters, want at most %d", n, maxPublicRunStatusReason)
+	}
+	if !strings.HasPrefix(got, "agent exited 1; ") || !strings.HasSuffix(got, "; "+evidenceUnavailableReason) {
+		t.Errorf("the public reason is %q, want its start and its last note kept", got)
+	}
+}
+
 func TestPublicRunStatusReasonKeepsTheRuntimeShortForm(t *testing.T) {
 	t.Parallel()
 	tail := strings.Repeat("t", runtime.ReasonTailRunes)

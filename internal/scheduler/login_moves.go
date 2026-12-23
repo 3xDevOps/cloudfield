@@ -65,16 +65,19 @@ func readLogin(ctx context.Context, usage fallback.QuotaReader, account domain.A
 	return providers, err
 }
 
-// spentWindows is the windows of agent's usage that read 95% or more and
-// have not reset, every window included; ok is false when none was read.
-func spentWindows(providers []quota.Provider, agent string, now time.Time) (spent []quota.Window, ok bool) {
+// spentWindows is the windows of agent's usage that are spent for a login
+// with the usage limit and have not reset, every window included; ok is
+// false when no general window was read.
+func spentWindows(providers []quota.Provider, agent string, limit int, now time.Time) (spent []quota.Window, ok bool) {
 	for _, p := range providers {
 		if p.Provider != agent || p.Status != "ok" {
 			continue
 		}
-		ok = true
 		for _, w := range p.Windows {
-			if w.UsedPercent >= fallback.ExhaustedPercent && (w.ResetsAt == nil || w.ResetsAt.After(now)) {
+			if agent != "claude" || w.ID == "five_hour" || w.ID == "seven_day" {
+				ok = true
+			}
+			if fallback.Spent(w, agent, limit, now) {
 				spent = append(spent, w)
 			}
 		}
@@ -85,7 +88,9 @@ func spentWindows(providers []quota.Provider, agent string, now time.Time) (spen
 // checkTeammateSignal reads a login afresh before a move acts on a signal
 // from a session its owner does not own: the signal comes from inside the
 // container and can be forged. It returns why the session stays when the
-// read shows no window spent, and "" when the move may go on.
+// read shows no window spent, and "" when the move may go on. The signal
+// says the vendor stopped the agent, so the owner's usage limit, which stops
+// none, does not confirm it.
 func (s *Scheduler) checkTeammateSignal(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account) string {
 	if run.MemberID == from.Member && run.HomeMember() == from.Member {
 		return ""
@@ -100,27 +105,54 @@ func (s *Scheduler) checkTeammateSignal(ctx context.Context, f *UsageFallback, r
 				providers[i].Status = "ok"
 			}
 		}
-		if spent, _ := spentWindows(providers, run.Harness, now); len(spent) > 0 {
+		if spent, _ := spentWindows(providers, run.Harness, domain.NoUsageLimit, now); len(spent) > 0 {
 			return ""
 		}
 	}
 	return "the agent reported a usage limit that " + s.accountLabel(ctx, from, run.Harness) + "'s usage does not show"
 }
 
-// noteRunOut passes a login whose usage cannot be read over for a while,
-// when its owner's own session reported it run out: a Console login out of
-// credit is not chosen again by every launch.
-func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account) {
+// Only the owner's session can mark a login. An unreadable subscription
+// can still serve another model, whereas Console credit is login-wide.
+func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account, asked *fallback.ModelLaunch) {
 	if run.MemberID != from.Member || run.HomeMember() != from.Member {
 		return
 	}
-	providers, err := readLogin(ctx, f.Usage, from, false)
-	if err == nil {
-		if _, read := spentWindows(providers, run.Harness, time.Now()); read {
+	if asked.Model != "" {
+		if payer, err := asked.Payer(); err != nil || payer != "" {
 			return
 		}
 	}
-	fallback.NoteRunOut(from, run.Harness, time.Now())
+	providers, err := readLogin(ctx, f.Usage, from, false)
+	if err != nil {
+		providers = nil
+	}
+	now := time.Now()
+	if asked.Model != "" {
+		// The display mark omits a sole API-key default. Check the billing
+		// kind before attaching a refusal to a subscription model.
+		perUse, _, err := s.loginBilling(ctx, run.HomeMember(), from, run.Harness)
+		if err != nil {
+			return
+		}
+		if perUse || run.AccountLoginPerUse {
+			fallback.NoteRunOut(from, run.Harness, now)
+			return
+		}
+		// A login spending credits already has a 30-minute hold at its
+		// plan limit. Its weekly reset says nothing about a credit top-up.
+		if login, _ := s.loginRow(ctx, from, run.Harness); login.SpendsCredits() {
+			spent, _ := spentWindows(providers, run.Harness, domain.NoUsageLimit, now)
+			if len(quota.ModelWindows(spent, asked.Model, now)) > 0 {
+				return
+			}
+		}
+		fallback.NoteModelRunOut(from, asked.Model, providers, now)
+		return
+	}
+	if _, read := spentWindows(providers, run.Harness, domain.NoUsageLimit, now); !read {
+		fallback.NoteRunOut(from, run.Harness, now)
+	}
 }
 
 // noteCreditsSpent passes a login that spends usage credits over for a while
@@ -190,8 +222,9 @@ func (s *Scheduler) triedLogins(ctx context.Context, f *UsageFallback, run *doma
 	for i, account := range tried {
 		names[i] = s.accountLabel(ctx, account, run.Harness)
 		providers, err := readLogin(ctx, f.Usage, account, false)
-		spent, _ := spentWindows(providers, run.Harness, now)
-		if err != nil || len(spent) == 0 {
+		login, loginErr := fallback.LoginSettings(ctx, s.cfg.Store, account, run.Harness)
+		spent, _ := spentWindows(providers, run.Harness, login.UsageLimit, now)
+		if err != nil || loginErr != nil || len(spent) == 0 {
 			known = false
 			continue
 		}

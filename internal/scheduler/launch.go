@@ -26,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -420,7 +421,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
-	if sp == nil && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.spareReady(member)) {
+	// Where workers may take a session, a spare left from before is not
+	// claimed: its sandbox is this server's.
+	if sp == nil && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.cfg.WorkerSessions == nil && s.spareReady(member)) {
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
@@ -570,6 +573,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		harness:     run.Harness,
 		packed:      sp == nil && s.packsIn(ws),
 		status:      domain.RunProvisioning,
+		launchStep:  protocol.SandboxStepCheckout,
 		startedAt:   time.Now().UTC(),
 		done:        make(chan struct{}),
 	}
@@ -600,6 +604,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		return err
 	}
 	s.noteUsage("start")
+	s.publishSleepAgent(entry, "", true)
 	run.Status = domain.RunProvisioning
 	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
 		if held, ok := errors.AsType[*carry.HeldError](err); ok && s.holdLaunch(ctx, entry, err) {
@@ -776,6 +781,9 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	} else {
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
 	}
+	if err == nil {
+		entry.launchStep = ""
+	}
 	s.mu.Unlock()
 	if err != nil {
 		s.cfg.Git.StopDiffWatch(run.ID)
@@ -783,6 +791,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		return s.failContainer(ctx, entry, cid, "mark running", err)
 	}
 	run.Status = domain.RunRunning
+	s.publishSleepAgent(entry, "", true)
 	s.startSupervision(entry)
 	if perUse {
 		s.notePerUse(ctx, run, billed)
@@ -1061,11 +1070,66 @@ func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.
 	return plan, nil
 }
 
+// joinCoordination gives a start's plan and command its coordination
+// assets: mounts, with the CLI on the path, args and env. The server's env
+// is merged last, so that its value wins over the workspace's: what the
+// server needs the container to have is not a preference. shell is a
+// terminal that boots a login shell, whose command takes no args.
+func joinCoordination(plan *EnvironmentPlan, argv []string, mounts []runtime.Mount, args []string, env map[string]string, native harness.NativeLaunch, appServer, shell bool) ([]string, error) {
+	plan.Mounts = append(plan.Mounts, mounts...)
+	if len(mounts) > 0 {
+		ensureCoordinationCLIPath(plan.Env)
+	}
+	if appServer {
+		argv = codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, args, argv)
+	} else if !shell {
+		argv = append(argv, args...)
+	}
+	argv = native.Command(argv)
+	if err := harness.MergeEnv(plan.Env, env); err != nil {
+		return nil, err
+	}
+	maps.Copy(plan.Env, native.Env)
+	return argv, nil
+}
+
+// sandboxSpec is the spec of run's sandbox from its finished plan and
+// command, under the supervisor where the start shows a notice.
+func (s *Scheduler) sandboxSpec(run *domain.Run, actor *domain.Member, argv []string, plan *EnvironmentPlan, limits domain.RunLimits, boot bootNotice) runtime.Spec {
+	spec := s.containerSpec(run, actor, argv, plan, limits)
+	if boot.text != "" {
+		var agent []string
+		if !boot.shell {
+			agent = argv
+		}
+		spec.Command = supervisorCommand(path.Join(s.createdDir(), coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
+	}
+	return spec
+}
+
 // startRunContainer is the part of a launch a move to another account
 // repeats. On failure no container of it is left running. It calls
 // unlockCaches once the sidecar publishes the container's cache ownership.
 // A Standard move gives move's pack.
 func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, run *domain.Run, actor *domain.Member, argv []string, profile harness.Profile, plan *EnvironmentPlan, unlockCaches func(), move *standardOpen) (AgentDriver, error) {
+	// A row that names another machine, or says no machine holds the
+	// session's VM, is never answered with a sandbox of this server.
+	// Only a session its workers take is let through, to the runtime that
+	// reaches it there: a helper starts beside its host, and a spare is
+	// this server's.
+	var onWorkers bool
+	if workers := s.cfg.WorkerSessions; workers != nil && entry.helper == nil && !run.Spare {
+		machine, err := workers.Session(ctx, run)
+		if err != nil {
+			return nil, fmt.Errorf("start session %s on workers: %w", run.ID, err)
+		}
+		if onWorkers = machine != ""; onWorkers {
+			run.Machine = machine
+		}
+	}
+	if elsewhere(run) && !onWorkers {
+		return nil, fmt.Errorf("start session %s: its sandbox is on machine %q, and this server makes no sandbox for it", run.ID, run.Machine)
+	}
 	var native harness.NativeLaunch
 	// A terminal that boots a login shell runs no agent command to prepare.
 	boot, _ := ctx.Value(bootNoticeKey{}).(bootNotice)
@@ -1125,22 +1189,10 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		entry.reporter = harness.ReporterFull
 		s.mu.Unlock()
 	}
-	plan.Mounts = append(plan.Mounts, coordMounts...)
-	if len(coordMounts) > 0 {
-		ensureCoordinationCLIPath(plan.Env)
+	var joinErr error
+	if argv, joinErr = joinCoordination(plan, argv, coordMounts, coordArgs, coordEnv, native, appServer, boot.shell); joinErr != nil {
+		return nil, joinErr
 	}
-	if appServer {
-		argv = codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, coordArgs, argv)
-	} else if !boot.shell {
-		argv = append(argv, coordArgs...)
-	}
-	argv = native.Command(argv)
-	// Last, so the server's value wins over the workspace's: what the server
-	// needs the container to have is not a preference.
-	if err := harness.MergeEnv(plan.Env, coordEnv); err != nil {
-		return nil, err
-	}
-	maps.Copy(plan.Env, native.Env)
 	if plan.Egress {
 		if s.cfg.Egress == nil {
 			return nil, errors.New("workspace egress control needs the Docker runtime")
@@ -1175,14 +1227,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err = s.spareVMBegins(ctx, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
-	spec := s.containerSpec(run, actor, argv, plan, limits)
-	if boot.text != "" {
-		var agent []string
-		if !boot.shell {
-			agent = argv
-		}
-		spec.Command = supervisorCommand(path.Join(s.createdDir(), coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
-	}
+	spec := s.sandboxSpec(run, actor, argv, plan, limits, boot)
 	var cid runtime.ID
 	if entry.helper != nil {
 		if cid, err = s.startHelper(ctx, entry, run, profile, spec); err != nil {
@@ -1201,8 +1246,14 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		s.spareVMEnded(run.ID)
 		return nil, fmt.Errorf("create container: %w", err)
 	}
+	// What a sandbox made in this one's place on another worker is held to.
+	layout := ""
+	if kept, ok := s.cfg.Runtime.(layoutRuntime); ok && onWorkers {
+		layout, _ = kept.Layout(cid)
+	}
 	s.mu.Lock()
 	entry.containerID = cid
+	entry.workerLayout = layout
 	entry.replacing = entry.moving
 	if entry.accountSwap != nil {
 		entry.accountSwap.Container = string(cid)
@@ -1253,6 +1304,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
 	runtime.Step(ctx, "sandbox")
+	s.launchAt(entry, protocol.SandboxStepAgent)
 	if s.captures != nil {
 		// A failed start or setup rolls back the new checkout. Until
 		// startup succeeds, a parent still fetches the last release.
@@ -1421,6 +1473,10 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 			"provisioning: "+cause.Error(), actor)
 	}
 	destroyPending := entry != nil && entry.destroyPending
+	if entry != nil {
+		entry.launchStep = ""
+		defer s.publishSleepAgent(entry, "", true)
+	}
 	s.mu.Unlock()
 	if destroyPending {
 		return

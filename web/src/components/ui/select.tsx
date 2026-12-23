@@ -28,14 +28,17 @@ export function SelectValue({
 
 /**
  * `look="pill"` draws the trigger as a ghost pill in a composer's tools row, sized to its value. `look="quiet"` is for a
- * value in a table cell: no field fill or edge until the pointer is on it or its list is open.
+ * value in a table cell: no field fill or edge until the pointer is on it or its list is open. `fold` is a container
+ * query, such as `@max-[20em]/line:sr-only`, that hides the chevron; give a span around the value the same, and the
+ * pill keeps its mark.
  */
 export function SelectTrigger({
   className,
   children,
   look = 'field',
+  fold,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger> & { look?: 'field' | 'pill' | 'quiet' }) {
+}: React.ComponentProps<typeof SelectPrimitive.Trigger> & { look?: 'field' | 'pill' | 'quiet'; fold?: string }) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
@@ -51,7 +54,7 @@ export function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className={cn('shrink-0 text-icon-faint', look === 'pill' ? 'size-3' : 'size-3.5')} />
+        <ChevronDown className={cn('shrink-0 text-icon-faint', look === 'pill' ? 'size-3' : 'size-3.5', fold)} />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   )

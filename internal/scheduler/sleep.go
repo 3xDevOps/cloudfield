@@ -877,8 +877,8 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 func (s *Scheduler) publishSleep(entry *supervised) { s.publishSleepAgent(entry, "", false) }
 
 // publishSleepAgent is publishSleep with the Standard agent's state the
-// event records, which a stopped agent sets by itself, and whether its
-// only news is a newer measure of the sandbox's disk.
+// event records, which a stopped agent sets by itself, and whether it is
+// one history leaves out (events.RunSleepPayload.Reread).
 func (s *Scheduler) publishSleepAgent(entry *supervised, agent string, reread bool) {
 	state, sandbox := s.Sleep(entry.runID), s.Sandbox(entry.runID)
 	if s.agentNotRunning(entry.runID) {

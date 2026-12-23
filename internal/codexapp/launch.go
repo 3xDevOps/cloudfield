@@ -29,7 +29,7 @@ func socketPath() string {
 }
 
 // UpdateCommand updates Codex in the member's home, as its install did.
-const UpdateCommand = `npm install -g --prefix "$HOME/.local" @openai/codex@latest`
+const UpdateCommand = `npm install -g --force --prefix "$HOME/.local" @openai/codex@latest`
 
 // minVersion is the first Codex whose terminal attaches to an app-server
 // over a Unix socket.

@@ -34,7 +34,11 @@ func NoteCredits(account domain.Account, agent string, using bool, at time.Time)
 // than a usage read of it, among providers, with no window at its limit.
 func NoteUsage(account domain.Account, providers []quota.Provider) {
 	now := time.Now()
+	runOuts.Lock()
+	defer runOuts.Unlock()
 	for _, provider := range providers {
+		key := runOut{account, provider.Provider}
+		activeHoldsLocked(key, now, &provider)
 		// A per-model window at its limit spends credits too.
 		spent := slices.ContainsFunc(provider.Windows, func(w quota.Window) bool {
 			return w.UsedPercent >= ExhaustedPercent && (w.ResetsAt == nil || w.ResetsAt.After(now))
@@ -42,12 +46,9 @@ func NoteUsage(account domain.Account, providers []quota.Provider) {
 		if provider.Status != "ok" || len(provider.Windows) == 0 || spent {
 			continue
 		}
-		key := runOut{account, provider.Provider}
-		runOuts.Lock()
 		if provider.CheckedAt.After(runOuts.using[key]) {
 			delete(runOuts.using, key)
 		}
-		runOuts.Unlock()
 	}
 }
 
@@ -60,8 +61,9 @@ type CachedReader interface {
 
 // ReadCredits reports the credits of account's login of agent, RefusedUntil
 // only where its owner lets sessions spend them and the login is passed
-// over: not where usage read since the refusal shows it below its limit,
-// unless a later read failed, as a choice then goes by the refusal. It never
+// over: not where usage read since the refusal shows it below its limit, a
+// model's own included, as a launch that asks for that model goes by it,
+// even if a later read fails. It never
 // waits on the vendor.
 func ReadCredits(usage QuotaReader, account domain.Account, agent string, spends bool) Credits {
 	var providers []quota.Provider
@@ -74,13 +76,8 @@ func ReadCredits(usage QuotaReader, account domain.Account, agent string, spends
 	runOuts.Lock()
 	defer runOuts.Unlock()
 	c := Credits{UsingAt: runOuts.using[key]}
-	at, refused := runOuts.at[key]
-	below := slices.ContainsFunc(providers, func(p quota.Provider) bool {
-		used, reported := highestUsed(p, windows[agent], now)
-		return p.Provider == agent && p.Status == "ok" && reported && used < ExhaustedPercent && p.CheckedAt.After(at)
-	})
-	if refused && spends && !below && now.Sub(at) < runOutFor {
-		c.RefusedUntil = at.Add(runOutFor)
+	if hold, ok := activeHoldsLocked(key, now, nil)[""]; spends && ok {
+		c.RefusedUntil = hold.Until
 	}
 	return c
 }

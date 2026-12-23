@@ -85,15 +85,19 @@ type Gateway struct {
 	// installed exists because the release check keeps reporting this
 	// process's own version, so a second tab would reinstall the same bytes.
 	installed atomic.Pointer[installedRelease]
+	hold      restartHold
+	recordMu  sync.Mutex
 	// ctx stops a rebuild from outliving the app the user just quit.
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
-// installedRelease paths are the binaries it replaced, in order.
+// installedRelease paths are the binaries it replaced, in order. version is
+// what is on disk for tag: tag, or a newer build another process installed.
 type installedRelease struct {
-	tag   string
-	paths []string
+	tag     string
+	version string
+	paths   []string
 }
 
 func New(cfg Config) (*Gateway, error) {
