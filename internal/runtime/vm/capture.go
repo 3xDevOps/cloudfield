@@ -82,10 +82,10 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 
 // capture is BootForCapture of a VM on another machine. A session that
 // sleeps there has its processes frozen and its guest up, whose git service
-// answers: it stays as it is. A VM that does not run is not booted there
-// yet.
+// answers, and so does that of one whose Main has exited while its VM is
+// up: each stays as it is. A VM that is off is not booted there yet.
 func (m *remote) capture(ctx context.Context, v *remoteVM) error {
-	st, err := m.running(ctx, v, "capture")
+	st, err := m.up(ctx, v, "capture")
 	switch {
 	case errors.Is(err, guest.ErrVMNotRunning):
 		return errors.Join(v.notHere("boot"), err)

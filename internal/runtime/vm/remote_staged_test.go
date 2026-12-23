@@ -707,9 +707,9 @@ func TestAVMElsewhereHasNoMemoryEventsHere(t *testing.T) {
 	}
 }
 
-// A session that sleeps on its machine is ready to have its work committed:
-// its guest is up. One whose VM does not run, or that its machine holds, is
-// not.
+// A session that sleeps on its machine, and one whose agent has finished,
+// is ready to have its work committed while its VM is up. One whose VM is
+// off, or that its machine holds, is not.
 func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
 	hosts := newStagerHosts()
 	r := stagedRuntime(t, hosts)
@@ -722,7 +722,7 @@ func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
 		ready bool
 	}{
 		"asleep":  {&hostpb.VMState{UnitActive: true, Booted: true, Paused: true}, true},
-		"exited":  {&hostpb.VMState{UnitActive: true, Booted: true, Exited: true}, false},
+		"exited":  {&hostpb.VMState{UnitActive: true, Booted: true, Exited: true}, true},
 		"off":     {&hostpb.VMState{Booted: true}, false},
 		"on hold": {&hostpb.VMState{UnitActive: true, Booted: true, Paused: true, Holds: []string{"memory"}}, false},
 	} {
@@ -732,6 +732,14 @@ func TestASleepingVMElsewhereIsReadyForCapture(t *testing.T) {
 		hosts.mu.Unlock()
 		if err = r.BootForCapture(t.Context(), id); (err == nil) != c.ready {
 			t.Errorf("%s: BootForCapture = %v; want ready %v", name, err, c.ready)
+		}
+		// The git service, which commits the work, answers wherever the VM
+		// is up, and the agent's own calls only while its Main runs.
+		if _, gitErr := r.Git(t.Context(), "run-a"); (gitErr == nil) != c.state.GetUnitActive() {
+			t.Errorf("%s: Git = %v; want it to answer: %v", name, gitErr, c.state.GetUnitActive())
+		}
+		if _, runErr := r.remote.running(t.Context(), r.remote.vms["run-a"], "attach to"); (runErr == nil) != (c.state.GetUnitActive() && !c.state.GetExited()) {
+			t.Errorf("%s: running = %v", name, runErr)
 		}
 	}
 }
