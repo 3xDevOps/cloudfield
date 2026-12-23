@@ -79,6 +79,10 @@ type workers[C workerConn] struct {
 	placing workerplacement.Scope
 	control *workeradmission.Control[C]
 	placer  *workerplacement.Placer
+	// discardsMade has a worker asked to discard a VM that was made and
+	// whose first boot is not recorded as done. Only a joined machine
+	// takes that, and it decides from its own record.
+	discardsMade bool
 	// opened is told each worker whose new link carries calls and is
 	// thawed; nil is told nothing.
 	opened func(worker string)
@@ -98,6 +102,7 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	public := hostKey.Public().(ed25519.PublicKey)
 	name := placementv1.ControllerName(public)
 	w := &workers[C]{
+		discardsMade: cfg.Joined,
 		scope:   workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
 		placing: workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
 	}
@@ -272,7 +277,8 @@ func (w *workers[C]) staging(run domain.RunID, r workerplacement.Reservation) (w
 }
 
 // A closed selection still identifies what must be discarded. It never
-// authorizes a new transfer, and a made VM precludes a discard.
+// authorizes a new transfer, and a made VM precludes a discard unless
+// discardsMade is set and it never started.
 func (w *workers[C]) stageBinding(run domain.RunID, r workerplacement.Reservation, discard bool) (workeradmission.Entry, func(context.Context) error, error) {
 	none := workeradmission.Entry{}
 	generation := r.Request.Generation
@@ -288,7 +294,7 @@ func (w *workers[C]) stageBinding(run domain.RunID, r workerplacement.Reservatio
 		switch {
 		case readErr != nil:
 			return readErr
-		case !ok || (now.Closed && !discard) || (discard && now.Create.State == hostcall.StatusDone) || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
+		case !ok || (now.Closed && !discard) || (discard && now.Create.State == hostcall.StatusDone && (!w.discardsMade || now.Boot.State == hostcall.StatusDone)) || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
 			now.Request.CreateID != r.Request.CreateID || now.Spec != r.Spec:
 			return fmt.Errorf("generation %d of session %s is no longer reserved on worker %s as it was staged for", generation, run, r.Worker)
 		}

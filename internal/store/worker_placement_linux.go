@@ -200,6 +200,27 @@ func (d *DB) UnplaceRun(ctx context.Context, run domain.RunID, generation int64,
 	})
 }
 
+// UnplaceUnstartedRun unplaces a session placed at generation whose VM its
+// worker removed before it ever started. The session is as it was before
+// that VM's create: its next VM is made anew, or from the last confirmed
+// release where there is one.
+func (d *DB) UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		moved, err := changed(tx.ExecContext(ctx,
+			`UPDATE runs SET machine = ? WHERE id = ? AND vm_generation = ?
+			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ? AND p.made = ?)`,
+			WorkersNone, run, generation, WorkerPlaced, generation))
+		if err != nil || !moved {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, cause = ?, changed_at = ?,
+				made = COALESCE((SELECT generation FROM worker_returns r WHERE r.run_id = worker_placements.run_id), 0)
+			 WHERE run_id = ?`, WorkerUnplaced, cause, at, run)
+		return true, err
+	})
+}
+
 // WorkerReturn is the confirmed release a session's next VM is made from.
 type WorkerReturn struct {
 	// Generation and Worker are the placement the release ended.

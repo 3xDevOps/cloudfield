@@ -133,3 +133,53 @@ func TestMachineNamesAreUnique(t *testing.T) {
 		t.Fatalf("a machine whose hostname is taken is named %+v, %v; want rack-wxyz", h, err)
 	}
 }
+
+// A VM removed before it ever started leaves the session as it was before
+// that VM's create: with nothing made, or with its last release to return
+// from.
+func TestAnUnstartedVMLeavesTheSessionAsItWas(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := t.Context()
+	run := workerRun(t, db, "")
+	if err := db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	place := func(generation int64) {
+		t.Helper()
+		if _, err := db.ReserveWorkerGeneration(ctx, run, generation-1, workerNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.PlaceRunOnWorker(ctx, run, generation, "worker-a", workerNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantMade := func(want int64) {
+		t.Helper()
+		if made, err := db.WorkerGenerationMade(ctx, run); err != nil || made != want {
+			t.Fatalf("WorkerGenerationMade = %d, %v; want %d", made, err, want)
+		}
+	}
+	place(1)
+	if err := db.UnplaceUnstartedRun(ctx, run, 1, "not-started", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, WorkerPlacement{State: WorkerUnplaced, Generation: 1}, WorkersNone)
+	wantMade(0)
+	place(2)
+	if err := db.BeginWorkerRelease(ctx, run, 2, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	src := WorkerReturn{Generation: 2, Worker: "worker-a", Operation: "end-1", Digest: [32]byte{1}, Wake: 1}
+	if err := db.UnplaceReleasedRun(ctx, run, src, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	place(3)
+	if err := db.UnplaceUnstartedRun(ctx, run, 3, "not-started", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantMade(2)
+	if got, err := db.WorkerReturnOf(ctx, run); err != nil || got != src {
+		t.Fatalf("WorkerReturnOf = %+v, %v; want %+v", got, err, src)
+	}
+}

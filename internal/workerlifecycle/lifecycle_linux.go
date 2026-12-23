@@ -48,6 +48,9 @@ const (
 	// it, or its time to start passed and its worker, if one was
 	// selected, confirmed that it holds nothing of it.
 	CauseNotMade = "not-made"
+	// CauseNotStarted is a sandbox that was made and removed before its
+	// first boot.
+	CauseNotStarted = "not-started"
 )
 
 // Records is the part of *store.DB that keeps where each session's
@@ -61,6 +64,7 @@ type Records interface {
 	PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error
 	BeginWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	UnplaceRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
+	UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
 	NextWorkerCall(ctx context.Context, run domain.RunID, generation, after int64, op string, now time.Time) (store.WorkerCall, error)
 	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error
 	WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64, error)
