@@ -80,7 +80,7 @@ func (m *remote) startBrowser(ctx context.Context, v *remoteVM) error {
 	if err != nil {
 		return err
 	}
-	if err = h.StartBrowser(ctx, browserSpec(&b.companion, b.env, st.GetUser())); err != nil {
+	if err = h.StartBrowser(ctx, companionSpec(&b.companion, b.env, st.GetUser())); err != nil {
 		return fmt.Errorf("vm runtime: start the browser in VM %s on machine %s: %w", v.run, v.host, err)
 	}
 	served := m.dialer(v, guest.BrowserPort)

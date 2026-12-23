@@ -132,7 +132,7 @@ func (e *engine) startBrowser(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if err = h.StartBrowser(ctx, browserSpec(c, rec.BrowserEnv, rec.User)); err != nil {
+	if err = h.StartBrowser(ctx, companionSpec(c, rec.BrowserEnv, rec.User)); err != nil {
 		return fmt.Errorf("vm runtime: start the browser in VM %s: %w", key, err)
 	}
 	c.Started, c.Paused = true, false
@@ -142,9 +142,9 @@ func (e *engine) startBrowser(ctx context.Context, key string) error {
 	return e.relay(key, guest.BrowserPort, filepath.Join(c.Control, "browser.sock"))
 }
 
-// browserSpec is c as the guest runs it, beside a session of the user
+// companionSpec is c as the guest runs it, beside a session of the user
 // session, with imageEnv of the browser's image.
-func browserSpec(c *companion, imageEnv []string, session string) guest.BrowserSpec {
+func companionSpec(c *companion, imageEnv []string, session string) guest.BrowserSpec {
 	return guest.BrowserSpec{
 		Process: guest.ProcessSpec{
 			ID: c.CreationKey, Argv: []string{browserProgram, browserServer}, User: browserUser(session),
