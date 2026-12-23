@@ -104,7 +104,7 @@ if (typeof window !== 'undefined') window.addEventListener('storage', (event) =>
 useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) {
     useStore.setState({ ignoredKeys: state.identityKey ? readIgnored(state.identityKey) : new Set() })
-    useAttention.setState({ items: null }, true)
+    useAttention.setState({ items: null, ...noMentions }, true)
   } else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
 })
 
@@ -129,6 +129,49 @@ export function useOpenQuestions() {
   const optional = useAttention((s) => s.optional)
   const ignored = useAttention((s) => s.ignored)
   return useMemo(() => items && (optional?.length || ignored?.length ? items.concat(optional ?? [], ignored ?? []) : items), [items, optional, ignored])
+}
+
+const unseen = ({ mentions, seen }: Pick<Attention, 'mentions' | 'seen'>) => mentions.filter((mention) => !seen.has(mention.message_id))
+
+useAttention.subscribe((state, previous) => {
+  if (state.mentions === previous.mentions && state.seen === previous.seen) return
+  const count = unseen(state).length
+  if (count !== useStore.getState().mentionCount) useStore.getState().setMentionCount(count)
+})
+
+/** The mentions that wait for the viewer, oldest first. */
+export function useMentions(): AttentionMention[] {
+  const mentions = useAttention((s) => s.mentions)
+  const seen = useAttention((s) => s.seen)
+  return useMemo(() => unseen({ mentions, seen }), [mentions, seen])
+}
+
+/** The most messages one run.room.mention_seen takes. */
+const mostSeen = 100
+
+/** Marks the viewer's mentions in these messages seen: they leave every surface at once, and one the server refused comes back with its error. */
+export async function markMentionsSeen(messageIDs: string[]): Promise<void> {
+  const ids = messageIDs.filter((id) => !useAttention.getState().seen.has(id))
+  if (ids.length === 0) return
+  if (ids.length > mostSeen) return void (await Promise.all([markMentionsSeen(ids.slice(0, mostSeen)), markMentionsSeen(ids.slice(mostSeen))]))
+  const same = sameIdentity()
+  const without = (errors: Record<string, string>) => Object.fromEntries(Object.entries(errors).filter(([id]) => !ids.includes(id)))
+  useAttention.setState((s) => ({ seen: new Set([...s.seen, ...ids]), mentionErrors: without(s.mentionErrors) }))
+  try {
+    await api.runRoomMentionSeen({ message_ids: ids })
+  } catch (err) {
+    if (!same()) return
+    useAttention.setState((s) => ({
+      seen: new Set([...s.seen].filter((id) => !ids.includes(id))),
+      mentionErrors: { ...s.mentionErrors, ...Object.fromEntries(ids.map((id) => [id, message(err)])) },
+    }))
+  }
+}
+
+/** Opens the session at a message that mentions the viewer; one in the chat clears the panels that cover it. */
+export function openMention({ run_id, message_id, kind }: Pick<AttentionMention, 'run_id' | 'message_id' | 'kind'>) {
+  const chat = kind === 'steer_request' && { view: 'session', focus: 'view' }
+  useStore.getState().navigate('run', { runId: run_id, ...chat, message: message_id, kind }, { remember: false })
 }
 
 const rank = (item: AttentionItem) => {
@@ -220,10 +263,10 @@ export function useEdgeNeed(): EdgeNeed | undefined {
 
 export { useAccountNeeds }
 
-/** The badge: what asks the viewer in a session, plus merges, as the session list counts them. */
+/** The badge counts requests, merge proposals and unseen mentions. */
 export function useAskingCount(): number {
   const { merges } = useAccountNeeds()
-  return useAttention((s) => s.items?.length ?? 0) + merges.length
+  return useAttention((s) => s.items?.length ?? 0) + merges.length + useStore((s) => s.mentionCount)
 }
 
 /** The viewer's Assistant cards that wait: not sessions, so the session groups do not count them. */
@@ -287,14 +330,14 @@ async function read(): Promise<boolean> {
   const current = () => attempt === fetches && same()
   const used = cutoff
   try {
-    const { items, optional, defaulted, read_at: readAt } = await Promise.race([
+    const { items, optional, defaulted, mentions = [], read_at: readAt } = await Promise.race([
       api.attentionList(used?.since ? { defaulted_since: used.since } : {}),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`attention.list: no answer in ${readTimeoutMs / 1000}s`)), readTimeoutMs)),
     ])
     if (!current()) return false
     // A gateway can still be serving an earlier server's combined review list.
     const active = items.some((it) => historyKinds.has(it.kind)) ? items.filter((it) => !historyKinds.has(it.kind)) : items
-    useAttention.setState({ ...partition(active, useStore.getState().ignoredKeys), optional, defaulted, readAt, readCutoff: used, error: undefined })
+    useAttention.setState({ ...partition(active, useStore.getState().ignoredKeys), optional, defaulted, mentions, readAt, readCutoff: used, error: undefined })
     return true
   } catch (err) {
     if (!current()) return false

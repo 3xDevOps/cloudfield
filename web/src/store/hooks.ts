@@ -72,8 +72,8 @@ export function useSidebarGroups(): SidebarGroup[] {
   const ctx = useStateContext()
   const workspace = useStore((s) => s.activeWorkspace)
   const owner = useOwnerFilter()
-  const merges = useAccountNeeds().merges.length
-  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, merges), [workspace, owner, ctx, merges])
+  const besides = useAccountNeeds().merges.length + useStore((s) => s.mentionCount)
+  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, besides), [workspace, owner, ctx, besides])
 }
 
 export function useNeedsYouByWorkspace(): Record<string, number> {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { CircleCheck, EyeOff, Users } from '@/components/icons'
+import { AtSign, CircleCheck, EyeOff, Users } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -19,7 +19,7 @@ import type { AttentionItem } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
-import { asking, refreshAttention, setIgnored, useAccountNeeds, useAskingCount, useAttention, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
+import { asking, refreshAttention, setIgnored, useAccountNeeds, useAskingCount, useAttention, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, useMentions, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
 import { decisionGroupOf, decisionGroups, isDecision, type DecisionGroup } from '@/components/focus/decisions'
 import { OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
@@ -40,16 +40,6 @@ import { useHeldRuns } from '@/store/run-history'
 
 /** The page's column: one list up to 800px, centred, with even gutters so a scrollbar never shifts it. */
 const column = 'mx-auto w-full max-w-200 px-4 sm:px-6'
-
-function SectionHead({ id, icon, children, count }: { id?: string; icon?: React.ReactNode; children: React.ReactNode; count?: number }) {
-  return (
-    <h2 id={id} className="flex h-10 min-w-0 items-center gap-2 px-0.5 text-ui font-medium text-text [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-icon-faint">
-      {icon}
-      <span className="min-w-0 truncate">{children}</span>
-      {count !== undefined && <CountBadge>{count}</CountBadge>}
-    </h2>
-  )
-}
 
 /** While the page shows a saved snapshot, the sessions it says need you; answering waits for the server. */
 function SavedNeeds() {
@@ -183,6 +173,7 @@ function NeedsYou() {
   // A start request's push links to it here, where it is answered.
   const linked = usePageRoute((route) => (route.name === 'needs-you' && route.params.request ? route : undefined))
   const { merges, ignoredMerges } = useAccountNeeds()
+  const mentions = useMentions()
   const count = useAskingCount()
   const edge = useEdgeNeed()
   const edgeError = useStore((s) => s.edgeError)
@@ -239,7 +230,7 @@ function NeedsYou() {
       {error}
     </Callout>
   )
-  const empty = !secondary && items && !error && !mergeError && !stale && asks.length === 0 && answeredGroups.length === 0 && merges.length === 0 && !edge && !(superAdmin && edgeError)
+  const empty = !secondary && items && !error && !mergeError && !stale && count === 0 && answeredGroups.length === 0 && !edge && !(superAdmin && edgeError)
   // The list stays mounted under an open decision, so what was typed on its cards survives a look at one.
   const waiting = (
     <>
@@ -304,19 +295,21 @@ function NeedsYou() {
               active={view === tab && !opened} focus={view === tab ? focus : undefined} linked={view === tab ? linked : undefined} />
           </div>
         ))}
+        {!secondary && mentions.length > 0 && (
+          <HeadedList title="Mentions" icon={<AtSign aria-hidden />} count={mentions.length} className="mt-3">
+            {mentions.map((mention) => <MentionCard key={mention.message_id} mention={mention} />)}
+          </HeadedList>
+        )}
         {proposals.length > 0 && (
-          <section aria-labelledby="needs-you-approvals" className="mt-3">
-            <SectionHead id="needs-you-approvals" icon={<Users aria-hidden />} count={proposals.length}>Approvals</SectionHead>
-            <ul aria-label="Approvals" className="flex flex-col gap-2">
-              {proposals.map((proposal) => (
-                <li key={proposal.id}>
-                  <MergeProposalCard proposal={proposal} action={
-                    <Button size="sm" variant="ghost" onClick={() => setIgnored(proposal.id, tab !== 'ignored')}>{tab === 'ignored' ? 'Restore' : 'Ignore'}</Button>
-                  } />
-                </li>
-              ))}
-            </ul>
-          </section>
+          <HeadedList title="Approvals" icon={<Users aria-hidden />} count={proposals.length} className="mt-3">
+            {proposals.map((proposal) => (
+              <li key={proposal.id}>
+                <MergeProposalCard proposal={proposal} action={
+                  <Button size="sm" variant="ghost" onClick={() => setIgnored(proposal.id, tab !== 'ignored')}>{tab === 'ignored' ? 'Restore' : 'Ignore'}</Button>
+                } />
+              </li>
+            ))}
+          </HeadedList>
         )}
         {went.length > 0 && (
           <section hidden={tab !== 'optional'} aria-labelledby="needs-you-went-ahead">

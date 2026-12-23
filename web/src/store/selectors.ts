@@ -277,7 +277,7 @@ export function sidebarGroups(s: RunsInput, besides = 0): SidebarGroup[] {
           ? groups[key].reduce(
               (n, tree) => n + (tree.needsYou ? s.ctx.attentionCounts?.[tree.run.id] ?? 1 : 0) +
                 tree.children.reduce((count, row) => count + (s.ctx.attentionCounts?.[row.run.id] ?? 1), 0),
-              merges,
+              besides,
             )
           : groups[key].length,
     }))

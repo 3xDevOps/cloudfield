@@ -526,6 +526,10 @@ or deny a request, or unblock a session. The badge counts requests, not
 sessions. A parked session (`needs-attention`) can simply be waiting on
 another agent, a process or CI. A retry in progress asks nothing of you.
 
+A message that mentions you waits under **Mentions** and counts in the
+badge until you see it or choose **Mark as read**. It does not change
+session state or appear in `cfd sessions --needs-you`, `cfd wait` or connectors.
+
 **Ignore** hides this notification on this device, including its count.
 It does not answer, approve, stop or discard anything. A blocked agent
 still waits. Open **Ignored** to answer or **Restore** the request. A new

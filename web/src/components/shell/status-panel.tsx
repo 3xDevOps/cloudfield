@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { CircleCheck } from '@/components/icons'
+import { AtSign, CircleCheck, Users } from '@/components/icons'
 import { statusCounts, waitingRows, workingTree } from '@/components/shell/status-counts'
 import { decisionGroupOf, decisionGroups } from '@/components/focus/decisions'
 import { Button } from '@/components/ui/button'
@@ -16,7 +16,9 @@ import { shortcutLabel } from '@/lib/keybindings'
 import { markOf, runLabel, stateDetail, stateTone } from '@/lib/status'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { AnswerRefusals, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionSupported, useWaitingCards } from '@/routes/needs-you/attention'
+import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionSupported, useMentions, useWaitingCards } from '@/routes/needs-you/attention'
+import { HeadedList } from '@/routes/needs-you/headed-list'
+import { MentionCard } from '@/routes/needs-you/mention-card'
 import { keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
 import { useStore } from '@/store'
 import { useSidebarGroups } from '@/store/hooks'
@@ -98,7 +100,7 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
     return group && group.item !== item ? [] : [{ key: group?.key ?? keyOf(item), item, group }]
   })
   const rows = supported ? [] : fallback
-  const count = asks.length + merges.length + rows.length
+  const count = asks.length + mentions.length + merges.length + rows.length
   useEffect(() => {
     if (supported) void refreshAttention()
   }, [supported])

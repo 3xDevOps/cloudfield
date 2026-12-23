@@ -18,6 +18,11 @@ export interface AttentionItemsSlice {
   /** Bumped on every `assistant.cards` event: one of the viewer's Assistant cards was raised or stopped waiting. */
   cardEvents: number
   noteCardEvent: () => void
+  /** Bumped when the viewer's unseen mentions may have changed. */
+  mentionEvents: number
+  noteMentionEvent: () => void
+  mentionCount: number
+  setMentionCount: (count: number) => void
 }
 
 export const createAttentionItemsSlice: SliceCreator<AttentionItemsSlice> = (set) => ({
@@ -31,4 +36,8 @@ export const createAttentionItemsSlice: SliceCreator<AttentionItemsSlice> = (set
   noteQuestionEvent: () => set((s) => ({ questionEvents: s.questionEvents + 1 })),
   cardEvents: 0,
   noteCardEvent: () => set((s) => ({ cardEvents: s.cardEvents + 1 })),
+  mentionEvents: 0,
+  noteMentionEvent: () => set((s) => ({ mentionEvents: s.mentionEvents + 1 })),
+  mentionCount: 0,
+  setMentionCount: (mentionCount) => set({ mentionCount }),
 })

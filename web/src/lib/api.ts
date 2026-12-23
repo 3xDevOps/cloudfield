@@ -917,7 +917,7 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; optional?: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; optional?: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
   /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
   questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),

@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { statusCounts } from '@/components/shell/status-counts'
 import { api } from '@/lib/api'
 import type { AttentionItem } from '@/lib/types'
-import { askingByWorkspace, byAttention, setIgnored, useAttention } from '@/routes/needs-you/attention'
+import { askingByWorkspace, byAttention, markMentionsSeen, openMention, refreshAttention, setIgnored, useAskingCount, useAttention, useAttentionFeed, useMentions } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
+import { useSidebarGroups } from '@/store/hooks'
 import type { RunTree, SidebarGroup } from '@/store/selectors'
 import { applyEvent } from '@/store/sync'
 import { attentionMention, serverInfo } from '@/test/fixtures'
@@ -111,6 +112,23 @@ describe('mentions', () => {
     expect(askingByWorkspace(useAttention.getState().items)).toEqual({})
   })
 
+  it('keeps mentions unread and counted when ignoring a blocker in the same session', async () => {
+    const blocker = item(first.run_id, 'blocked')
+    list.mockResolvedValue({ items: [blocker], mentions: [first] })
+    await refreshAttention()
+    const { result } = renderHook(() => useAskingCount())
+    expect(result.current).toBe(2)
+    try {
+      act(() => setIgnored(blocker, true))
+      await act(async () => { await refreshAttention() })
+      expect(result.current).toBe(1)
+      expect(shown()).toEqual(['m1'])
+      expect(seen).not.toHaveBeenCalled()
+    } finally {
+      act(() => setIgnored(blocker, false))
+    }
+  })
+
   it('shows none on a server that sends none', async () => {
     list.mockResolvedValue({ items: [] })
     await refreshAttention()
@@ -153,20 +171,24 @@ describe('mentions', () => {
     expect(seen.mock.calls.map(([{ message_ids }]) => message_ids.length)).toEqual([100, 30])
   })
 
-  it('reaches a desktop window that runs no full feed on the event that says they changed', async () => {
-    const { unmount } = renderHook(() => useQuestionRefresh())
+  it('refreshes the desktop feed on the event that says mentions changed', async () => {
+    list.mockClear()
+    const { unmount } = renderHook(() => useAttentionFeed())
     onTestFinished(unmount)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
     list.mockClear()
     await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: '', run_id: '', actor_id: '', type: 'room.mention', payload: { member_id: serverInfo.member.id } })))
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
   })
 
   it('leaves an ordinary desktop window when the viewer loses access to its session', async () => {
-    const { unmount } = renderHook(() => useQuestionRefresh())
+    list.mockClear()
+    const { unmount } = renderHook(() => useAttentionFeed())
     onTestFinished(unmount)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
     list.mockClear().mockResolvedValue({ items: [], mentions: [second] })
     await act(async () => useStore.getState().noteAccessChange())
-    expect(list).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
     expect(shown()).toEqual(['m2'])
   })
 
