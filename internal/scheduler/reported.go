@@ -718,18 +718,21 @@ func (s *Scheduler) KeepSuccess(run domain.RunID, at time.Time) error {
 		return nil
 	}
 	entry.noticeAt, entry.noticeSeen = at, at
+	if entry.reporter != harness.ReporterFull {
+		entry.turnStartedAt = at
+	}
 	if err := s.writeSidecar(entry.sidecar()); err != nil {
 		return fmt.Errorf("scheduler: keep the success of %s: %w", run, err)
 	}
 	return nil
 }
 
-// worksUnderSuccessLocked reports whether e's agent works, or waits for an
-// answer mid-turn, while the run still shows a success: what the run shows
-// says nothing of it. The turn a notice starts in an agent that reports no
-// turn starts counts until it was silent for a stall threshold. Caller
-// holds s.mu.
-func (s *Scheduler) worksUnderSuccessLocked(e *supervised) bool {
+// turnUnderSuccessLocked reports whether e's agent is in a turn, or waits
+// for an answer in one, while the run still shows a success: what the run
+// shows says nothing of it. The turn a notice starts in an agent that
+// reports no turn starts counts until it was silent for a stall threshold.
+// Caller holds s.mu.
+func (s *Scheduler) turnUnderSuccessLocked(e *supervised) bool {
 	if !e.idleShown || e.idleReason != reportedSuccessReason {
 		return false
 	}
@@ -737,12 +740,20 @@ func (s *Scheduler) worksUnderSuccessLocked(e *supervised) bool {
 		e.reporter != harness.ReporterFull && e.noticeAt.After(e.idleReportAt) && time.Since(e.noticeSeen) < s.cfg.StallThreshold
 }
 
+// worksUnderSuccessLocked is turnUnderSuccessLocked, or work was just
+// handed to e's agent and the run shows the success until the agent takes
+// it up. Caller holds s.mu.
+func (s *Scheduler) worksUnderSuccessLocked(e *supervised) bool {
+	return s.turnUnderSuccessLocked(e) ||
+		e.reason == reportedSuccessReason && e.idleReason == "" && time.Since(e.answeredAt) < s.cfg.StallThreshold
+}
+
 // noticeExplains reports whether activity of a Standard run whose agent
-// reports no turn starts is a notice's turn: it followed the notice with no
-// line submitted since and no silence longer than quiet. The caller must
+// reports no turn starts is a notice's turn: it followed the notice with
+// nothing since that reopens the run and no silence longer than quiet. The caller must
 // hold s.mu.
 func (e *supervised) noticeExplains(activity, submitted time.Time, quiet time.Duration) bool {
-	if !e.noticeAt.After(e.idleReportAt) || !e.noticeAt.After(submitted) || !e.noticeAt.After(e.injectedAt) || activity.Sub(e.noticeSeen) > quiet {
+	if !e.noticeAt.After(e.idleReportAt) || !e.noticeAt.After(e.answeredAt) || !e.noticeAt.After(submitted) || !e.noticeAt.After(e.injectedAt) || activity.Sub(e.noticeSeen) > quiet {
 		return false
 	}
 	if activity.After(e.noticeSeen) {

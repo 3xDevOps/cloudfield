@@ -683,8 +683,12 @@ func TestATurnUnderASuccessIsAtWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			report(waitingForInput)
+			var began time.Time
 			works := func(want bool) {
 				t.Helper()
+				if at, ok := e.sched.CurrentTurn(run.ID); ok != want || ok && at.Before(began) {
+					t.Fatalf("CurrentTurn = %v, %v; want in a turn %v, since %v", at, ok, want, began)
+				}
 				e.sched.mu.Lock()
 				entry := e.sched.runs[run.ID]
 				busy := e.sched.factsLocked(entry, 0).busy
@@ -695,6 +699,7 @@ func TestATurnUnderASuccessIsAtWork(t *testing.T) {
 				}
 			}
 			works(false)
+			began = time.Now().UTC().Truncate(time.Microsecond)
 			switch state {
 			case "working":
 				report(agentstatus.Report{State: agentstatus.Working})
@@ -803,6 +808,67 @@ func TestAReportAfterAReopeningMidTurnCounts(t *testing.T) {
 			}
 			if row := report(waitingForInput); row.Activity != want {
 				t.Fatalf("run after the turn = state %s, reason %q; want %s", row.Activity, row.Reason, want)
+			}
+		})
+	}
+}
+
+// Work handed to an agent that reports no status during a notice's turn is
+// what its output is for from then on. The session is at work at once, so
+// no bulk close ends it, and shows it with the output that follows.
+func TestANoticeExplainsNoLaterWork(t *testing.T) {
+	t.Parallel()
+	for _, by := range []string{"mail", "not yet"} {
+		t.Run(by, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, func(cfg *Config) {
+				cfg.StallThreshold = time.Hour
+				cfg.turnTail = time.Millisecond
+			})
+			ctx := t.Context()
+			run, container := e.launchFake(t, "a wait, then a question")
+			if err := e.sched.FinishReported(ctx, run.ID, "done", domain.RunCompleted, time.Now().Add(-reportFinishDeadline)); err != nil {
+				t.Fatal(err)
+			}
+			e.sched.finishOverdueReports()
+			e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+			if err := e.sched.KeepSuccess(run.ID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			poll := func() *domain.Run {
+				t.Helper()
+				time.Sleep(3 * time.Millisecond)
+				container.output("work\r\n")
+				e.sched.checkStalls(ctx)
+				row, err := e.db.GetRun(ctx, run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}
+			for range 3 {
+				if row := poll(); !row.AwaitsReview(false) {
+					t.Fatalf("run in the notice's turn = %s, review %q; want Finished: review", row.Status, row.Review)
+				}
+			}
+			if by == "mail" {
+				if err := e.sched.Reopen(run.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewNotYet, false); err != nil {
+				t.Fatal(err)
+			}
+			_, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID, []domain.RunReview{domain.ReviewReady, domain.ReviewLater, ""},
+				func(bool) error { return nil })
+			if !errors.Is(err, ErrWorksOn) {
+				t.Fatalf("Mark all complete just after new work = %v, want ErrWorksOn", err)
+			}
+			var row *domain.Run
+			for range 4 {
+				row = poll()
+			}
+			if row.Status != domain.RunRunning || row.Review != "" {
+				t.Fatalf("run whose agent works on = %s, state %s, review %q; want it running", row.Status, row.Activity, row.Review)
 			}
 		})
 	}
