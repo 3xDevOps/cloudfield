@@ -31,5 +31,5 @@ func ParseFirstOwnerRequest(data []byte) (FirstOwnerRequest, error) {
 		!hex32Bytes.MatchString(v.ProvisioningSHA256) || !hex32Bytes.MatchString(v.Nonce) {
 		return FirstOwnerRequest{}, errors.New("invalid first owner request")
 	}
-	return v, v.MembershipRequest.validate()
+	return v, v.validate()
 }

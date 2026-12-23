@@ -68,9 +68,9 @@ func TestOperatorFirstOwner(t *testing.T) {
 	req := operator.FirstOwnerRequest{MembershipRequest: operator.MembershipRequest{Team: st.TeamID, Provider: acc.Provider, Subject: acc.Subject},
 		ServerID: serverID, StatementID: st.StatementID, ProvisioningSHA256: digest, Nonce: strings.Repeat("ab", 32)}
 	body := func() string {
-		b, err := json.Marshal(req)
-		if err != nil {
-			t.Fatal(err)
+		b, marshalErr := json.Marshal(req)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
 		}
 		return string(b)
 	}
@@ -99,20 +99,20 @@ func TestOperatorFirstOwner(t *testing.T) {
 	}
 	write := func(path string, v any) {
 		t.Helper()
-		b, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
+		b, marshalErr := json.Marshal(v)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
 		}
-		if err = os.WriteFile(path, b, 0600); err != nil {
-			t.Fatal(err)
+		if writeErr := os.WriteFile(path, b, 0600); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 	}
 	write(filepath.Join(ownerDir, "owner.json"), map[string]string{"provider": acc.Provider, "subject": acc.Subject, "provisioning_sha256": digest})
 	usePath := filepath.Join(edgeagent.StateDir(dir), "first_owner.json")
 	write(usePath, use)
 	refuse(body(), http.StatusConflict)
-	if u, _, err := state.FirstOwnerUse(); err != nil || u.Taken {
-		t.Fatalf("read finished an incomplete claim: %+v %v", u, err)
+	if u, _, readErr := state.FirstOwnerUse(); readErr != nil || u.Taken {
+		t.Fatalf("read finished an incomplete claim: %+v %v", u, readErr)
 	}
 	use.Taken = true
 	write(usePath, use)
