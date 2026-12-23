@@ -657,3 +657,41 @@ func TestADetailReturnedInTheReportNamesItsSource(t *testing.T) {
 		t.Fatalf("resolved = %+v, want the failure without a name whose writer is not known", resolved)
 	}
 }
+
+// A carried session, and one whose sandbox runs confined, waits on what it
+// did before these conditions, and on nothing of its own reading.
+func TestSomeConditionsAreRefusedToACarriedSession(t *testing.T) {
+	h, _ := newWaitPRHarness(t)
+	target := h.run(h.ada, "Target")
+	carried, confined, plain := h.run(h.ada, "Carried"), h.run(h.ada, "Confined"), h.run(h.ada, "Plain")
+	if _, err := h.db.AdoptCarriedTrees(h.ctx, h.ada.ID, []domain.RunID{carried.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.RecordCarrySandbox(h.ctx, store.CarrySandbox{RunID: confined.ID, Sandbox: "sb-1", Confined: true, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	refused := []string{"checks:acme/app@main", "checks:acme/nothing@here", reported(target.ID), "run:run-doesnotexist:reported"}
+	for name, owner := range map[string]*domain.Run{"carried": carried, "confined": confined} {
+		for _, spec := range refused {
+			if err := h.register(owner, "no-"+spec, spec); err == nil || !strings.HasSuffix(err.Error(), fmt.Sprintf("until %q: this session cannot wait on that here", spec)) {
+				t.Errorf("%s session on %s = %v, want the one refusal", name, spec, err)
+			}
+		}
+		h.terms.set(owner.ID, "build", "b1", runningProcess)
+		if err := h.register(owner, "yes", "pr:acme/app#7:merged", "pr:acme/app#7:checks", finished(target.ID), "time:20m"); err != nil {
+			t.Errorf("%s session on what it could wait on before = %v", name, err)
+		}
+		if err := h.register(owner, "own", "terminal:build:exited"); err != nil {
+			t.Errorf("%s session on its own terminal = %v", name, err)
+		}
+	}
+	if err := h.register(plain, "plain", "checks:acme/app@main", reported(target.ID)); err != nil {
+		t.Errorf("a plain session = %v, want both kinds allowed", err)
+	}
+	h.mustReport(plain, reported(target.ID))
+	if _, err := h.db.AdoptCarriedTrees(h.ctx, h.ada.ID, []domain.RunID{plain.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.advance(2 * waitRunPoll)
+	h.wakeHas(plain.ID, reported(target.ID)+" error", "this session cannot wait on that here")
+}

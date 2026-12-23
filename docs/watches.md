@@ -468,6 +468,10 @@ is refused with that error.
 | `terminal:<name>:exited` | The command in that Cloudfield terminal of the same session exited; `observed.exit_code` is its exit status. `observed.command` is the name of the program it runs, or the terminal's name when that is not a plain name of letters, digits and `._+-`, and `observed.started_at` when it started. The report is refused when the session has no terminal of that name. The condition is bound to the terminal that has the name then: a terminal started later under it resolves the condition as `superseded`, without an exit status. | `exited` or `superseded` |
 | `time:<when>` | The time came. `<when>` is a duration (`20m`, `2h30m`), a UTC time of day (`02:00Z`, the next one) or an RFC 3339 time, at most 24 hours ahead: a later one is refused. `expires_at` is the time it stands for. The server looks for due times every 15 seconds, after the reads of GitHub it has under way. | `reached` |
 
+A [carried or confined session](security.md#carried-sessions) may not wait on
+`checks:` or `run:<run-id>:reported`: the report is refused with `this session
+cannot wait on that here`, whether or not the target exists.
+
 Each condition has a deadline, `expires_at`: 7 days after the report, or 24
 hours for `checks:`. To set another, end the condition in
 `,deadline=<when>`, in the forms `time:` takes and at most 7 days ahead:

@@ -150,6 +150,9 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 			},
 			Spec: spec.Spec, Kind: spec.Kind, TargetRun: domain.RunID(spec.RunID), HeadSHA: spec.HeadSHA,
 		}
+		if err = s.mayWaitOn(ctx, owner, w); err != nil {
+			return false, err
+		}
 		w.TargetKind = protocol.WatchTargetRun
 		switch spec.Kind {
 		case protocol.WaitKindRunFinished:
@@ -262,6 +265,22 @@ func (s *Service) SettleRunWaits(ctx context.Context, run domain.RunID) ([]proto
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// mayWaitOn refuses a carried or confined owner the conditions that read a
+// commit or another session's report, whatever they name.
+func (s *Service) mayWaitOn(ctx context.Context, owner *domain.Run, w *store.RunWait) error {
+	if w.Kind != protocol.WaitKindCommitChecks && w.Kind != protocol.WaitKindRunReported {
+		return nil
+	}
+	writer, err := s.store.WroteCarried(ctx, owner.ID)
+	if err != nil {
+		return err
+	}
+	if writer != "" {
+		return invalid("until %q: this session cannot wait on that here", w.Spec)
+	}
+	return nil
 }
 
 // waitTargetVisible refuses w's target run when owner may not wait on it, in
@@ -528,6 +547,11 @@ func minTime(a, b time.Time) time.Time {
 // readWait reads w's target. fresh asks GitHub rather than reuse a read
 // made moments ago, and first takes a refusal as final (waitReadError).
 func (s *Service) readWait(ctx context.Context, w *store.RunWait, owner *domain.Run, now time.Time, fresh, first bool) (waitReading, error) {
+	if err := s.mayWaitOn(ctx, owner, w); errors.Is(err, ErrInvalid) {
+		return waitReading{}, fmt.Errorf("%w: this session cannot wait on that here", errWaitUnreadable)
+	} else if err != nil {
+		return waitReading{}, fmt.Errorf("read how session %s runs: %w", owner.ID, err)
+	}
 	if w.TargetRun != "" {
 		if err := s.waitTargetVisible(ctx, owner, w); errors.Is(err, ErrInvalid) {
 			return waitReading{}, fmt.Errorf("%w: no such run", errWaitUnreadable)
