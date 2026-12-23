@@ -54,6 +54,8 @@ type workerParts struct {
 	// Project how a team's sessions count for a placement and for its
 	// weight. The machine's accounts are kept with them: a team with no
 	// share, or one of another revision, is held to nothing and gets no VM.
+	// Project may be given fewer sessions awake than hold a floor: one whose
+	// agent finished keeps its floor until its controller ends it.
 	Basis   func() (fleetsession.Basis, error)
 	Share   func(team teamkey.Key) (fleetsession.Share, bool, error)
 	Project fleetsession.Projection
@@ -521,24 +523,35 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		refused, feed = ownRefusedRetry, freezer.FeedLifted
 	}
 	return serveWithWorkerFence(ctx, sessions.KeepFence, feed, func(serving context.Context) error {
-		background, stop := context.WithCancel(serving)
-		var running sync.WaitGroup
-		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
-		running.Go(func() { sendInventory(background, dir, sender) })
-		if parts.Own {
-			running.Go(func() { engine.WatchExits(background) })
-		}
-		running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
-		defer func() {
-			stop()
-			running.Wait()
-		}()
+		defer startWorkerJobs(serving, engine, images, parts,
+			func(jobs context.Context) { sessions.KeepLinks(jobs, connect, refused) },
+			func(jobs context.Context) { sendInventory(jobs, dir, sender) },
+		)()
 		link := sessions.Options(opts)
 		link.DenyListPending = beforeWorkerLinks(link.DenyListPending, func() error {
 			return sessions.FinishHeldVMs(serving, held, time.Now())
 		})
 		return fleetlink.Serve(serving, dir, link)
 	})
+}
+
+// startWorkerJobs runs what a machine that makes session VMs does beside
+// its fleet link, whoever its sessions belong to. The function it returns
+// ends all of it and waits until it has ended.
+//
+// The controller of a VM here calls no wait on this machine: it learns that
+// an agent finished from the machine's list, so each exit is recorded here.
+func startWorkerJobs(ctx context.Context, engine *vm.Host, images *vmimage.Store, parts workerParts, links, inventory func(context.Context)) (stop func()) {
+	background, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	running.Go(func() { links(background) })
+	running.Go(func() { inventory(background) })
+	running.Go(func() { engine.WatchExits(background) })
+	running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
+	return func() {
+		cancel()
+		running.Wait()
+	}
 }
 
 const workerResourcesEnv = "CLOUDFIELD_WORKER_RESOURCES"
