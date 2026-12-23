@@ -1351,7 +1351,7 @@ that the caller opened the session, which clears up to two flags on it:
   when it changes nothing else, the server publishes `run.finish_opened`.
   `run.release` removes a sandbox without dismissing the session and leaves the
   flag as it was. A `run.seen` call from any member who may view the session
-  clears it, and with it the owner's `ended` item in `attention.list`. Sessions that finished before the server had this flag never carry
+  clears it, including a blocked start notice. Sessions that finished before the server had this flag never carry
   it.
 
 One call publishes at most one event, with an empty payload:
@@ -1454,7 +1454,7 @@ is ending: Cloudfield is saving its work and removing its sandbox`.
 it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","status_seq":N,"warnings":[...],"acknowledge":["messages#1"]}],"others":N}`,
 one row for each of your own sessions in Finished: review and, in `others`,
 the count of other members' sessions in the group; `"ready_only":true`
-lists only the sessions Needs you shows under Finished. `warnings` are
+excludes deferred reviews and sessions showing a request instead. `warnings` are
 `run.close_check`'s for `completed`, without the session's own
 `pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
 Cloudfield has not published or kept a checkout for; a check that fails is
@@ -1962,7 +1962,7 @@ These serve a client with no dashboard and no stream, such as the
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate) |
+| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, for requests and blockers. Optional questions and recent defaults are separate arrays, `optional` and `defaulted`. |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
@@ -1978,50 +1978,30 @@ that also carries `stalled`, the rule's name (`owed-wake`,
 and its `since` is when the server found the rule to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept`,
-`checkout-refused` or `ask`. `checkout-kept` is an ended, unarchived session
-of the caller's whose checkout the server keeps (reason `Checkout kept for
-branch <branch>: <reason>`), in place of its `ended` or `ready` item;
-`run.resume` takes the checkout up and `run.discard` deletes it. The item of
-a session with subsessions also carries `kept: [{run_id, title,
-repository, branch, reason}]`, one entry for each checkout kept of them, with
-`repository` for a subsession that has more than one; its reason is then
-`Checkouts kept for <n> subsessions`, or ends `, and for <n> subsessions`
-after the session's own. A subsession whose parent is open has no item.
+`blocked`, `needs-input`, `failed`, `checkout-refused`, `assistant_card`
+or `ask`. Reviews, interruptions and kept checkouts are session records,
+not requests. `run.resume` takes a kept checkout up; `run.discard` deletes it.
 `checkout-refused` is an open session of the caller's whose diff a refused
 object of its checkout stopped. Its reason is `Diff not current: <error>`,
-and its time is when the refusal began. While the session has a `failed` or
-`ready` item, that item is listed instead. `ask` is an
+and its time is when the refusal began. A `failed` item takes precedence. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,
 default, deadline, urgency, in_person, state, ended, to_parent, answers}`.
 `answers` is true when `question.answer` takes an answer now: while the
 session is live, or after it ended when the answer goes to its live parent
-(`to_parent`); otherwise `question.dismiss` closes it. Questions that took
+(`to_parent`); otherwise `question.dismiss` closes it. Questions that cannot
+be answered and nonblocking questions with defaults are in `optional`, not
+`items`. Questions that took
 their default while nobody answered are not in `items` but in the result's
 `defaulted` array, as `ask` items with `state` `defaulted`, from the last
-24 hours or since `defaulted_since`. The server ignores `shown`; the
-Assistant's tool socket keeps the question versions of a reply marked
-`shown`, as `aether_needs_attention` marks the rows it returns, and raises
-an answer card for a replaced question only for one of those.
+24 hours or since `defaulted_since`. The server ignores `shown` and
+`shown_run_id`. The Assistant keeps the question versions shown by
+`aether_needs_attention` and by `aether_get_session` for the named session.
 `conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
-answered with `run.conversation`. `ready` is a finished session
-whose success awaits review (reason `Finished: review the result`); it blocks
-nothing and is not Needs you. `ended` is a session of the caller's, ended in
-the last 7 days, that a server restart interrupted or that failed with no
-report from its agent, and that no member has opened, closed or archived
-since. Its reason is `Ended by a server restart with unmerged work on
-<branch> · open it to continue from the branch` when the server recorded a
-commit on the session's own branch that is not merged, by the rule of
-`run.close_check`'s `merged_pull_request` without the fetch, and `Ended by a
-server restart before it finished · open it to see where it stopped`
-otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
-reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has
-ended too. It has no `request` or `message`: opening the session is the
-answer. `permission` and
+answered with `run.conversation`. `permission` and
 `question` carry `request: {id, kind, title, options, schema}`; an enhanced
 session's `options` are `{id, label, kind}`, `kind` being `allow_once`,
 `allow_always`, `reject_once` or `reject_always` for a permission, and a

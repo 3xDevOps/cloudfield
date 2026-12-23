@@ -123,15 +123,41 @@ func TestAssistantWatchWritesNewsToTheConversationAndPushesOnlyWhatTheRunDoesNot
 		t.Fatalf("push = %+v with %d received, want skipped: the run's own notification pushed Ada", d, phone.received.Load())
 	}
 
-	// A run's end is news to its owner's devices.
+	// An automatic follow keeps the end in the conversation only.
 	h.runs.answer(run.ID)
 	h.status(run, domain.RunAbandoned, "", "closed")
-	h.eventually("the end's push", func() bool { return phone.received.Load() == 1 })
 	h.eventually("the end in the conversation", func() bool { return len(talk.written()) == 2 })
-	if last := talk.written()[1]; last.Condition != protocol.WatchFinished || last.Body != "Closed as abandoned" {
+	if d := pushOf(h.notices(w.ID)[1]); d.Status != protocol.WatchStatusSkipped || phone.received.Load() != 0 {
+		t.Fatalf("automatic finish push = %+v, %d received", d, phone.received.Load())
+	}
+	if last := talk.written()[1]; last.Condition != protocol.WatchFinished || last.Body != "Closed as abandoned" || !last.Quiet {
 		t.Fatalf("last written = %+v, want the end", last)
 	}
 	h.eventually("the watch to be done", func() bool { return h.watchState(w.ID).State == protocol.WatchDone })
+}
+
+func TestOnlyTheRequestedWatchPushesTheOwnersReportedFinish(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.notifyAll(h.ada)
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login redirect")
+	requested := h.watch(h.ada, runTarget(run)).Watch
+	auto := h.follow(h.ada, run)
+	if _, err := h.db.FinishRunReported(h.ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(run.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished, OutcomeUnseen: true})
+	h.eventually("the requested finish", func() bool {
+		return h.pushStatus(requested.ID) == protocol.WatchStatusDelivered && h.pushStatus(auto.ID) == protocol.WatchStatusSkipped
+	})
+	if got := phone.received.Load(); got != 1 {
+		t.Fatalf("got %d pushes; want only the requested finish", got)
+	}
+	old := h.notices(auto.ID)[0]
+	if why, err := h.svc.DigestSource().Stale(h.ctx, &store.DigestItem{MemberID: h.ada.ID, Key: old.ID}); err != nil || why == "" {
+		t.Fatalf("queued automatic finish: stale %q, %v; want it dropped", why, err)
+	}
 }
 
 func TestAnOwnersNeedWithNoDeviceHasNoDestination(t *testing.T) {
@@ -276,10 +302,10 @@ func TestOwnersRunNotificationCoversOnlyWhatItPushes(t *testing.T) {
 	}{
 		{"a need of the owner's run", own(nil), need, true},
 		{"a need of someone else's run", own(func(r *domain.Run) { r.MemberID = "bob" }), need, false},
-		{"a success parked for review", own(nil), reported, true},
+		{"a success parked for review", own(nil), reported, false},
 		{"a success never put up for review", own(func(r *domain.Run) { r.Review = "" }), reported, false},
 		{"a success put off for later", own(func(r *domain.Run) { r.Review = domain.ReviewLater }), reported, false},
-		{"a failure nobody has seen", own(func(r *domain.Run) { r.OutcomeUnseen = true }), failed, true},
+		{"a failure nobody has seen", own(func(r *domain.Run) { r.OutcomeUnseen = true }), failed, false},
 		{"a failure already seen", own(nil), failed, false},
 		{"a subsession success", own(func(r *domain.Run) { r.ParentRunID = "run-parent" }), reported, false},
 		{"a subsession failure", own(func(r *domain.Run) { r.OutcomeUnseen, r.ParentRunID = true, "run-parent" }), failed, false},
@@ -293,7 +319,7 @@ func TestOwnersRunNotificationCoversOnlyWhatItPushes(t *testing.T) {
 		{"a success back from its subsessions after the server started", own(func(r *domain.Run) {
 			after := started.Add(time.Minute)
 			r.StatusChangedAt, r.ReviewChangedAt, r.SubsessionsEndedAt = &before, &before, &after
-		}), reported, true},
+		}), reported, false},
 		{"a question asked before the server started", own(func(r *domain.Run) { r.StatusChangedAt = &before }),
 			Notice{Condition: protocol.WatchNeedsYou, Key: "input:s|question|q1"}, true},
 	} {

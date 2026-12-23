@@ -125,7 +125,7 @@ var writeOps = []Op{
 			idempotencyRule+"aether_get_session with it later reads the message's state. Without one, a repeat within 60s of a message not refused is sent once.", messageRun).hints(true, true).
 		offer(TierConfirmed).calling(protocol.MethodServerInfo, protocol.MethodRunInject),
 	opOf("aether_answer", "Answer question", ScopeWrite, true, nextAttention,
-		"Use this when an aether_needs_attention item's answer_with is aether_answer: option_id (and values) for an agent's question, else answer.", answer).hints(true, true).inWake("reason").
+		"Use this when an item in aether_needs_attention or aether_get_session names aether_answer in answer_with: option_id (and values) for an agent's question, option_id or answer for a session's question, answer for a teammate's.", answer).hints(true, true).inWake("reason").
 		offer(TierConfirmed).calling(protocol.MethodAttentionList, protocol.MethodRunRoomPost, protocol.MethodRunInputRespond, protocol.MethodRunGet,
 		protocol.MethodRunRoomList, protocol.MethodQuestionAnswer),
 	opOf("aether_pause_session", "Pause session", ScopeWrite, true, nextRuns,
@@ -748,16 +748,18 @@ func acceptedMessage(l links, runID, key string) (string, any) {
 // question that took its default lately, which a late answer still
 // reaches, too.
 func pendingItem(ctx context.Context, read Call, runID, id string, late bool) (protocol.AttentionItem, error) {
-	var res protocol.AttentionListResult
-	if err := read(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); err != nil {
+	res, err := attention(ctx, read, protocol.AttentionListParams{})
+	if err != nil {
 		return protocol.AttentionItem{}, err
 	}
-	items := res.Items
-	if late {
-		items = append(items, res.Defaulted...)
+	if !late {
+		res.Defaulted = nil
 	}
-	for _, it := range items {
-		if it.RunID == runID && attentionRowOf(it, "", Connector, false).AnswerID == id {
+	for it := range res.All() {
+		if it.RunID != runID {
+			continue
+		}
+		if it.Request != nil && it.Request.ID == id || it.Message != nil && it.Message.ID == id || it.Question != nil && it.Question.ID == id {
 			return it, nil
 		}
 	}
@@ -836,7 +838,7 @@ func answer(ctx context.Context, c calls, in answerInput) (string, any, error) {
 				"question %s has pictures, a group or the in-person mark, so only a person answers it: under Needs you in the Cloudfield dashboard, or with `cloudfield answer`", in.AnswerID)}
 		}
 		if in.Version == 0 && pinned(it.Question) && (c.surface != Assistant || c.actions) {
-			return "", nil, invalid("question %s has a later version, so aether_answer takes version, the one its aether_needs_attention item lists", in.AnswerID)
+			return "", nil, invalid("question %s has a later version, so aether_answer takes version, the one aether_get_session lists", in.AnswerID)
 		}
 		var res protocol.QuestionAnswerResult
 		if err := c.act(ctx, protocol.MethodQuestionAnswer, withReason(protocol.QuestionAnswerParams{QuestionID: in.AnswerID, OptionID: in.OptionID, Text: in.Answer,

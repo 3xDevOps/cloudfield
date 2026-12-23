@@ -23,10 +23,10 @@ describe('status counts', () => {
     expect(statusCounts(listed, 2)).toEqual({ needs: 5, failed: 1, working: 1 })
   })
 
-  it('counts a session a server restart ended as needing you, not as failed', () => {
+  it('does not count or announce a session ended by a server restart', () => {
     const listed = groups([restarted])
-    expect(statusCounts(listed, 0)).toEqual({ needs: 1, failed: 0, working: 0 })
-    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([{ ...restarted, id: 'run_work' }])))).toMatchObject({ kind: 'needs', words: 'Needs you' })
+    expect(statusCounts(listed, 0)).toEqual({ needs: 0, failed: 0, working: 0 })
+    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([{ ...restarted, id: 'run_work' }])))).toBeUndefined()
   })
 
   it('counts nothing when nothing works or waits', () => {
@@ -47,11 +47,11 @@ describe('arrivals', () => {
     expect(arrivalBetween(before, after)).toMatchObject({ kind: 'needs', runId: 'run_work', title: 'rewrite the checkout flow', words: 'Needs you' })
   })
 
-  it('names a session that finished, and one that failed before it', () => {
+  it('announces the failure but not the completed session', () => {
     const before = standingsOf(groups([working, { ...failed, state: 'working', status: 'running', outcome_unseen: false }]))
     const after = standingsOf(groups([finished, failed]))
     expect(arrivalBetween(before, after)).toMatchObject({ kind: 'failed', runId: 'run_failed', words: 'Failed' })
-    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([finished])))).toMatchObject({ kind: 'finished', words: 'Finished' })
+    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([finished])))).toBeUndefined()
   })
 
   it('names nothing when nothing moved, or a finished session that was never seen working', () => {

@@ -318,7 +318,7 @@ func (s *Service) source(item *store.DigestItem) DigestSource {
 }
 
 // queueNeed adds a session's notification to its owner's digest.
-func (s *Service) queueNeed(ctx context.Context, run *domain.Run, n *need, kind string, overnight bool) error {
+func (s *Service) queueNeed(ctx context.Context, run *domain.Run, n *need, overnight bool) error {
 	// Queued as of when the need began, not when the member left the
 	// dashboard, so a hold never pushes it past its digest.
 	queued := s.now()
@@ -336,15 +336,14 @@ func (s *Service) queueNeed(ctx context.Context, run *domain.Run, n *need, kind 
 		return err
 	}
 	return s.Queue(ctx, &store.DigestItem{
-		MemberID: n.member, Source: runSource, Key: n.key, Kind: kind, Workspace: workspace,
+		MemberID: n.member, Source: runSource, Key: n.key, Kind: KindNeed, Workspace: workspace,
 		Title: RunTitle(run), Body: lineBody(n), URL: link, RunID: run.ID,
 		Overnight: overnight, CreatedAt: queued,
 	})
 }
 
 // runItems settles a session's own notifications: one is worth telling
-// while the session still stands in the need it announced, and a result
-// while nobody has opened it. A held session's waits for the hold to end.
+// while the session still stands in the need it announced.
 type runItems struct{ s *Service }
 
 func (r runItems) Stale(ctx context.Context, item *store.DigestItem) (string, error) {
@@ -368,7 +367,7 @@ func (r runItems) Stale(ctx context.Context, item *store.DigestItem) (string, er
 		}
 		return "", nil
 	}
-	run, n, held, err := r.s.read(ctx, item.RunID)
+	_, n, held, err := r.s.read(ctx, item.RunID)
 	if err != nil {
 		return "", err
 	}
@@ -377,9 +376,6 @@ func (r runItems) Stale(ctx context.Context, item *store.DigestItem) (string, er
 	}
 	if n == nil || n.key != item.Key {
 		return "Resolved before the digest was sent", nil
-	}
-	if item.Kind == KindDone && !run.OutcomeUnseen {
-		return "Opened before the digest was sent", nil
 	}
 	return "", nil
 }

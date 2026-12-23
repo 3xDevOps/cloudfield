@@ -72,8 +72,9 @@ func TestEndedNeedsInputQuestionIsListed(t *testing.T) {
 	if _, err := e.store.UpdateRunStatus(t.Context(), run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	asks, _ := asksOf(attentionResult(t, e, e.member.ID).Items)
-	if got := asks[q.ID].Question; got == nil || !got.Ended || got.ToParent || got.Answers {
+	list := attentionResult(t, e, e.member.ID)
+	asks, _ := asksOf(list.Optional)
+	if got := asks[q.ID].Question; len(list.Items) != 0 || got == nil || !got.Ended || got.ToParent || got.Answers {
 		t.Fatalf("ended session's needs-input question = %+v, want it listed, ended, with nothing to answer", got)
 	}
 }

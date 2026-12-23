@@ -188,25 +188,11 @@ tell when they end.
 
 ### No double pushes
 
-Your own session already pushes you when it needs you
-([push notifications](networking.md#notifications)). A watch on a session you own
-therefore records push `skipped` instead of
-pushing, when you have a device to push to (with none it is
-`no_destination`):
-
-- every `needs_you` notice;
-- `Agent reported done` while the result waits for your review, which the
-  session's notification announces as `Finished: review the result`. Once
-  you chose **Review later** or accepted it, the watch pushes it. A
-  subsession's result is never the session's notification, so a watch you
-  set on a subsession pushes it;
-- `Failed: ...` while you have not opened the failed session, which the session's
-  notification announces as `Failed, review the result`, unless it is a
-  subsession's.
-
-Every other notice is pushed: the session closed as merged or abandoned, stopped,
-completed, its pull request merged or its checks finished. A watch on someone
-else's session pushes every notice.
+A session already [pushes its own requests](networking.md#notifications)
+to its owner. A watch on your session records `skipped` instead of sending
+the same request again (`no_destination` if you have no subscribed device).
+An explicit watch can still notify you when a session finishes. A watch on
+someone else's session pushes each notice.
 
 ## Assistant watches
 
@@ -223,9 +209,9 @@ failed at once, has that end announced. A watch you keep on the same
 session from the dashboard is separate and notifies on its own, unless an
 `aether_watch` call made it an assistant watch: then it is the one watch.
 
-Each notice of an assistant watch is also written into your assistant
-conversation, with a link to the watch, and raises the assistant's toast and
-badge.
+Each notice appears in your assistant conversation with a link to the
+watch. On an automatic watch, finishes stay in the conversation without a
+push or toast. Requests and blockers still notify you.
 
 While you have [the assistant turned off](assistant.md#turn-it-off), the
 watches it made still check their sessions, and one that reaches its end is

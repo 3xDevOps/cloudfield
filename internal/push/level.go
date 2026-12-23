@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -125,22 +124,6 @@ func ParseClock(hhmm string) (int, bool) {
 		return 0, false
 	}
 	return t.Hour()*60 + t.Minute(), true
-}
-
-// needKind is the kind of a session's notification to its owner: a
-// success to review is done, an ended session's failure nobody has seen
-// failed, and the rest, a subsession refused at launch among them, need
-// them.
-func needKind(run *domain.Run, n *need) string {
-	_, key, _ := strings.Cut(n.key, "|")
-	_, refused := refusedChild(run)
-	switch {
-	case strings.HasPrefix(key, "finished:"):
-		return KindDone
-	case strings.HasPrefix(key, "status:") && run.Status == domain.RunFailed && !refused:
-		return KindFailed
-	}
-	return KindNeed
 }
 
 // NoticeKind is the kind of a watch notice with condition and body.

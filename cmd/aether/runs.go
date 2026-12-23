@@ -70,6 +70,9 @@ type runView struct {
 	Wait          *domain.RunWait `json:"wait,omitempty"`
 	WaitText      string          `json:"wait_text,omitempty"`
 	PendingInputs []pendingInput  `json:"pending_inputs"`
+	// Questions are listed on the session itself, apart from agent inputs.
+	Questions []*protocol.AttentionQuestion `json:"questions,omitempty"`
+	Optional  []*protocol.AttentionQuestion `json:"optional,omitempty"`
 	// PermissionPrompts says how the agent's permission requests are
 	// answered when a choice covers the session; empty while it asks by
 	// default.
@@ -184,12 +187,33 @@ func latestReport(c *protocol.Client, workspaceID, runID string) (runReport, boo
 	return runReport{}, false, nil
 }
 
-func attentionItems(c *protocol.Client, workspaceID string) ([]protocol.AttentionItem, error) {
+func attentionList(c *protocol.Client, workspaceID string) (protocol.AttentionListResult, error) {
 	var res protocol.AttentionListResult
-	if err := c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: workspaceID}, &res); err != nil {
-		return nil, err
+	err := c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: workspaceID}, &res)
+	return res, err
+}
+
+// Only Items can require a decision. An ask can arrive during a working
+// turn, independently of the session's activity and of its native inputs.
+type runAttention map[string][]protocol.AttentionItem
+
+func indexAttention(items []protocol.AttentionItem) runAttention {
+	byRun := make(runAttention)
+	for i, it := range items {
+		if it.RunID == "" {
+			continue
+		}
+		if rows := byRun[it.RunID]; rows == nil {
+			byRun[it.RunID] = items[i : i+1 : i+1]
+		} else {
+			byRun[it.RunID] = append(rows, it)
+		}
 	}
-	return res.Items, nil
+	return byRun
+}
+
+func (a runAttention) needs(r protocol.Run) bool {
+	return !r.Paused && (len(a[r.ID]) != 0 || needsYou(r))
 }
 
 func workspaceNames(c *protocol.Client) (map[string]string, error) {
@@ -231,12 +255,8 @@ func reportsOf(c *protocol.Client, runs []protocol.Run) (map[string]runReport, e
 	return reports, nil
 }
 
-func listRunViews(c *protocol.Client, runs []protocol.Run) ([]runView, error) {
+func listRunViews(c *protocol.Client, runs []protocol.Run, items runAttention) ([]runView, error) {
 	names, err := workspaceNames(c)
-	if err != nil {
-		return nil, err
-	}
-	items, err := attentionItems(c, "")
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +266,7 @@ func listRunViews(c *protocol.Client, runs []protocol.Run) ([]runView, error) {
 	}
 	views := make([]runView, 0, len(runs))
 	for _, r := range runs {
-		views = append(views, viewOf(r, names[r.WorkspaceID], items, reports))
+		views = append(views, viewOf(r, names[r.WorkspaceID], items[r.ID], reports))
 	}
 	return views, nil
 }
@@ -538,15 +558,27 @@ func runShow(c *protocol.Client, w io.Writer, runID string, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	items, err := attentionItems(c, r.WorkspaceID)
+	listed, err := attentionList(c, r.WorkspaceID)
 	if err != nil {
 		return err
 	}
+	items := listed.Items
+	normalizeActivity(&r, listed)
 	v, err := runViewOf(c, r, items)
 	if err != nil {
 		return err
 	}
 	if asJSON {
+		for _, it := range items {
+			if it.RunID == r.ID && it.Question != nil {
+				v.Questions = append(v.Questions, it.Question)
+			}
+		}
+		for _, it := range listed.Optional {
+			if it.RunID == r.ID {
+				v.Optional = append(v.Optional, it.Question)
+			}
+		}
 		return writeJSON(w, v)
 	}
 	var controller string
@@ -564,9 +596,40 @@ func runShow(c *protocol.Client, w io.Writer, runID string, asJSON bool) error {
 		return err
 	}
 	if waitsOnAnother(r, items) {
-		_, err = fmt.Fprintf(w, "%s waits on another member\n", r.ID)
+		if _, err = fmt.Fprintf(w, "%s waits on another member\n", r.ID); err != nil {
+			return err
+		}
 	}
-	return err
+	for _, it := range listed.Optional {
+		if it.RunID == r.ID {
+			if _, err = fmt.Fprintln(w, "Optional:", strings.Join(needLines(it, r), "\n")); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// A generic needs-you state must not turn an optional question into a
+// request for another member. Keep independent needs, even when only the
+// other member sees the request itself. Older interrupted turns also carry
+// the old needs-you state until the next status change.
+func normalizeActivity(r *protocol.Run, listed protocol.AttentionListResult) {
+	if r.Activity != string(domain.ActivityNeedsYou) || r.Paused || !domain.RunStatus(r.Status).Live() ||
+		len(r.PendingInputs) != 0 || r.UnansweredQuestions != 0 || r.ConversationError != "" || r.Stalled != "" || r.NeedsYouSince != nil {
+		return
+	}
+	matches := func(it protocol.AttentionItem) bool { return it.RunID == r.ID }
+	if needsYou(*r) && (r.Reason != "" || !slices.ContainsFunc(listed.Optional, matches)) {
+		return
+	}
+	if slices.ContainsFunc(listed.Items, matches) {
+		return
+	}
+	r.Activity = string(domain.ActivityWaiting)
+	if r.Status == string(domain.RunRunning) {
+		r.Activity = string(domain.ActivityWorking)
+	}
 }
 
 // attention.list leaves out a run only another member can answer.
@@ -651,7 +714,7 @@ func overlapCell(o protocol.Overlap, memberName func(string) string) string {
 // renderRuns writes the table to w, filtering archived runs independently of
 // status. With onlyNeedsYou it then writes what each listed run needs to
 // stderr, so a pipeline reading the table sees the table alone.
-func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string) string, overlapOf map[string]string, items []protocol.AttentionItem, onlyNeedsYou, archived bool) error {
+func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string) string, overlapOf map[string]string, items runAttention, onlyNeedsYou, archived bool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	if _, err := fmt.Fprintln(tw, "ID\tSTATUS\tSANDBOX\tAGENT\tMODE\tMEMBER\tACCOUNT\tPARENT\tMAIL\tOVERLAP\tTITLE\tTASK"); err != nil {
 		return err
@@ -661,7 +724,7 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		if (r.ArchivedAt != nil) != archived {
 			continue
 		}
-		if onlyNeedsYou && !needsYou(r) {
+		if onlyNeedsYou && !items.needs(r) {
 			continue
 		}
 		title := r.Title
@@ -695,10 +758,10 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		if !onlyNeedsYou {
 			continue
 		}
-		if err := printNeeds(&needs, r, items); err != nil {
+		if err := printNeeds(&needs, r, items[r.ID]); err != nil {
 			return err
 		}
-		if waitsOnAnother(r, items) {
+		if waitsOnAnother(r, items[r.ID]) {
 			_, _ = fmt.Fprintf(&needs, named("%s waits on another member; cloudfield sessions %s shows its state\n"), r.ID, r.ID)
 		}
 	}
@@ -780,7 +843,7 @@ var statusLabels = map[domain.RunStatus]string{
 
 func runRuns(args []string) error {
 	fs := newFlagSet("sessions")
-	onlyNeedsYou := fs.Bool("needs-you", false, "list only sessions that need a member (state needs-you or disconnected, no conversation open, as when a Standard session's agent is not running, or an unseen failure; never paused, never a finished session awaiting review), then on stderr what each needs from you with the command that answers it, or that it waits on another member")
+	onlyNeedsYou := fs.Bool("needs-you", false, "list sessions with a decision or blocker that needs a member, then on stderr what each needs from you with the command that answers it, or that it waits on another member; optional questions appear in session details")
 	archived := fs.Bool("archived", false, "list only archived sessions")
 	all := fs.Bool("all", false, "list every finished session, not only the newest 100")
 	asJSON := fs.Bool("json", false, "print a JSON array, or with a session id one JSON object: id, workspace_id, workspace, status, state, reason, warning, pending_inputs, branch, report, agent, mode, parent_run_id, unacked_messages, wait_conditions, controller_member_id, sandbox, last_interruption and console_command when available, and on an added login account_login, account_login_name, account_login_per_use")
@@ -857,11 +920,52 @@ func readRuns(c *protocol.Client, p protocol.RunListParams, all bool) ([]protoco
 	return rl.Runs, max(older, 0), nil
 }
 
+// An ended subsession's question may still reach its live parent, and a
+// failed launch can need a decision. Fetch those sessions by id instead
+// of walking every page of history.
+func addMissingRuns(c *protocol.Client, runs []protocol.Run, items runAttention) ([]protocol.Run, error) {
+	missing := make(map[string]bool, len(items))
+	for id := range items {
+		missing[id] = true
+	}
+	for _, r := range runs {
+		delete(missing, r.ID)
+	}
+	ids := make([]string, 0, len(missing))
+	for id := range missing {
+		ids = append(ids, id)
+	}
+	for batch := range slices.Chunk(ids, protocol.RunListPage) {
+		var extra protocol.RunListResult
+		if err := c.Call(protocol.MethodRunList, protocol.RunListParams{IDs: batch}, &extra); err != nil {
+			return nil, err
+		}
+		runs = append(runs, extra.Runs...)
+	}
+	return runs, nil
+}
+
 func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archived, all, asJSON bool) error {
-	// A session that needs a member is open, so --needs-you reads no history.
 	runs, older, err := readRuns(c, protocol.RunListParams{ActiveOnly: onlyNeedsYou, Archived: archived}, all)
 	if err != nil {
 		return err
+	}
+	var items runAttention
+	if !archived {
+		listed, err := attentionList(c, "")
+		if err != nil {
+			return err
+		}
+		items = indexAttention(listed.Items)
+		for i := range runs {
+			normalizeActivity(&runs[i], listed)
+		}
+		if onlyNeedsYou && len(items) != 0 {
+			runs, err = addMissingRuns(c, runs, items)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	// On stderr, so it never lands in a pipeline reading the list.
 	noteOlder := func() {
@@ -871,9 +975,9 @@ func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archiv
 	}
 	if asJSON {
 		listed := slices.DeleteFunc(runs, func(r protocol.Run) bool {
-			return (r.ArchivedAt != nil) != archived || onlyNeedsYou && !needsYou(r)
+			return (r.ArchivedAt != nil) != archived || onlyNeedsYou && !items.needs(r)
 		})
-		views, err := listRunViews(c, listed)
+		views, err := listRunViews(c, listed, items)
 		if err != nil {
 			return err
 		}
@@ -914,16 +1018,12 @@ func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archiv
 		overlapOf[o.RunID] = overlapCell(o, memberName)
 	}
 	waiting := 0
-	for _, r := range runs {
-		if needsYou(r) {
-			waiting++
-		}
-	}
-	var items []protocol.AttentionItem
-	if onlyNeedsYou {
-		var err error
-		if items, err = attentionItems(c, ""); err != nil {
-			return err
+	if !onlyNeedsYou && !archived {
+		waiting = len(items)
+		for _, r := range runs {
+			if len(items[r.ID]) == 0 && needsYou(r) {
+				waiting++
+			}
 		}
 	}
 	if err := renderRuns(stdout, stderr, runs, memberName, overlapOf, items, onlyNeedsYou, archived); err != nil {

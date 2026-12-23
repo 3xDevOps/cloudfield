@@ -22,7 +22,6 @@ const (
 	defaultRows    = 20
 	maxRows        = 100
 	maxAttention   = 30
-	maxKept        = 10
 	maxText        = 600
 	maxReport      = 200
 	maxFeedback    = 300
@@ -89,7 +88,7 @@ var readOps = []Op{
 		defaultOn(Connector, "mine", true, "only sessions you launched; default true").
 		defaultOn(Assistant, "mine", false, "only sessions the member launched; default false, every session they can see"),
 	opOf("aether_get_session", "Get session", ScopeRead, true, nextRuns,
-		"Use this when the user asks about one session."+untrustedRule, getRun).
+		"Use this when the user asks about one session, including its optional questions."+untrustedRule, getRun).
 		offer(TierRead).calling(protocol.MethodRunGet, protocol.MethodServerInfo, protocol.MethodAccountList, protocol.MethodAttentionList, protocol.MethodWorkspaceTimeline,
 		protocol.MethodRunPRStatus, protocol.MethodRunChildren, protocol.MethodRunPRFeedback, protocol.MethodRunRoomList, protocol.MethodMemberList),
 	opOf("aether_session_history", "Read session history", ScopeRead, true, nextRuns,
@@ -299,15 +298,15 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 	if err = c.read(ctx, protocol.MethodRunList, params, &res); err != nil {
 		return "", nil, err
 	}
-	items, err := attention(ctx, c.read, in.WorkspaceID)
+	listed, err := attention(ctx, c.read, protocol.AttentionListParams{WorkspaceID: in.WorkspaceID})
 	if err != nil {
 		return "", nil, err
 	}
 	waiting := map[string]string{}
-	for _, it := range items {
+	for _, it := range listed.Items {
 		// A session's own row is its priority need; its questions only
 		// stand for it when it has none.
-		if _, set := waiting[it.RunID]; it.Kind != protocol.AttentionKindReady && (it.Kind != protocol.AttentionKindAsk || !set) {
+		if _, set := waiting[it.RunID]; it.Kind != protocol.AttentionKindAsk || !set {
 			waiting[it.RunID] = attentionLabel(it.Kind)
 		}
 	}
@@ -510,7 +509,11 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	items, err := attention(ctx, c.read, r.WorkspaceID)
+	params := protocol.AttentionListParams{WorkspaceID: r.WorkspaceID}
+	if c.surface == Assistant {
+		params.ShownRunID = r.ID
+	}
+	listed, err := attention(ctx, c.read, params)
 	if err != nil {
 		return "", nil, err
 	}
@@ -610,25 +613,37 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		summary += " Its agent did not restore its conversation (untrusted.conversation_error), so none is open and a message waits until one opens: a person chooses Retry or Start a new conversation on its page."
 	}
 	var questions []attentionRow
-	for _, it := range items {
-		if it.RunID == r.ID && it.Kind == protocol.AttentionKindAsk {
-			questions = append(questions, attentionRowOf(it, l, c.surface, c.actions))
+	for _, it := range listed.Items {
+		if it.RunID != r.ID {
 			continue
 		}
-		if it.RunID == r.ID {
-			if it.Kind != protocol.AttentionKindReady {
-				row := attentionRowOf(it, l, c.surface, c.actions)
-				if it.Request == nil && it.Message == nil && len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary) {
-					row.Cut = wholeIn
-				}
-				out["needs_you"] = row
-			}
-			summary += " " + attentionLabel(it.Kind) + "."
+		row := attentionRowOf(it, l, c.surface, c.actions)
+		if it.Kind == protocol.AttentionKindAsk {
+			questions = append(questions, row)
+			continue
 		}
+		if it.Request == nil && it.Message == nil && len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary) {
+			row.Cut = wholeIn
+		}
+		out["needs_you"] = row
+		summary += " " + attentionLabel(it.Kind) + "."
+	}
+	if len(questions) > 0 {
+		summary += fmt.Sprintf(" It asks its owner %d question(s): answer each as its answer_with says, by its answer_id.", len(questions))
+	}
+	required := len(questions)
+	for _, it := range listed.Optional {
+		if it.RunID == r.ID {
+			row := attentionRowOf(it, l, c.surface, c.actions)
+			row.Optional = true
+			questions = append(questions, row)
+		}
+	}
+	if optional := len(questions) - required; optional > 0 {
+		summary += fmt.Sprintf(" Optional questions: %d. No reply is required; see answer_with for available actions.", optional)
 	}
 	if len(questions) > 0 {
 		out["questions"] = questions
-		summary += fmt.Sprintf(" It asks its owner %d question(s): answer each as its answer_with says, by its answer_id.", len(questions))
 	}
 	if len(reps) > 0 {
 		untrusted["latest_report"] = reps[0]

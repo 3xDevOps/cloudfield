@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"iter"
 	"time"
 )
 
@@ -40,16 +41,7 @@ const (
 	AttentionKindDisconnected = "disconnected"
 	AttentionKindBlocked      = "blocked"
 	AttentionKindNeedsInput   = "needs-input"
-	AttentionKindReady        = "ready"
 	AttentionKindFailed       = "failed"
-	// AttentionKindEnded is a session the server ended, failed with no
-	// report from its agent or interrupted, that no member has opened since.
-	AttentionKindEnded = "ended"
-	// AttentionKindCheckoutKept is an ended session whose checkout the
-	// server keeps for work its branch lacks: run.resume takes it up, and
-	// run.discard deletes it. It stands in for the session's ended or ready
-	// row.
-	AttentionKindCheckoutKept = "checkout-kept"
 	// AttentionKindCheckoutRefused is an open session whose diff stopped
 	// being current because the server refused an object of its checkout;
 	// the reason says what to do in the session.
@@ -74,13 +66,15 @@ type AttentionListParams struct {
 	// Assistant; its tool socket keeps their question versions as read.
 	// The server ignores it.
 	Shown bool `json:"shown,omitempty"`
+	// ShownRunID marks the open questions shown in one session detail.
+	ShownRunID string `json:"shown_run_id,omitempty"`
 }
 
-// AttentionListResult.Defaulted lists the ask items of the caller's
-// sessions, live or ended, whose question took its default while nobody
-// answered; they ask nothing, so they are not in Items.
+// Only Items needs a decision. Optional questions still accept an answer
+// or a follow-up; Defaulted questions have already taken their default.
 type AttentionListResult struct {
 	Items     []AttentionItem `json:"items"`
+	Optional  []AttentionItem `json:"optional,omitempty"`
 	Defaulted []AttentionItem `json:"defaulted,omitempty"`
 	// Mentions are the caller's newest unseen mentions, at most
 	// AttentionMaxMentions and oldest first, on a person's own read alone. They are no items: a client that waits on Items keeps
@@ -90,6 +84,25 @@ type AttentionListResult struct {
 	// workspace read has the questions setting on: a caller that showed
 	// this result has seen every default up to it.
 	ReadAt string `json:"read_at,omitempty"`
+}
+
+// All includes the questions outside the inbox for callers looking up an answer.
+func (r AttentionListResult) All() iter.Seq[AttentionItem] {
+	return func(yield func(AttentionItem) bool) {
+		for _, list := range [][]AttentionItem{r.Items, r.Optional, r.Defaulted} {
+			for _, item := range list {
+				if !yield(item) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// OptionalQuestion distinguishes an automatic fallback from a decision
+// the agent explicitly needs, even if it supplied a deadline.
+func OptionalQuestion(source, urgency, defaultID string) bool {
+	return source != "needs-input" && urgency != QuestionUrgencyBlocking && defaultID != ""
 }
 
 // AttentionRequestParams name a session and the id of its request.
@@ -117,8 +130,7 @@ const AttentionDefaultedFor = 24 * time.Hour
 // field matching Kind carries what answering needs: Request for permission
 // and question, Message for room-question and
 // queued-message, Question for ask. Stalled names the fact behind a stalled session's item
-// (domain.Stall). On a checkout-kept item, Kept are the checkouts the server
-// keeps of the run's subsessions, the oldest subsession first.
+// (domain.Stall).
 type AttentionItem struct {
 	Kind        string             `json:"kind"`
 	RunID       string             `json:"run_id"`
@@ -133,19 +145,6 @@ type AttentionItem struct {
 	Question    *AttentionQuestion `json:"question,omitempty"`
 	Hold        *AttentionHold     `json:"hold,omitempty"`
 	Card        *AttentionCard     `json:"card,omitempty"`
-	Kept        []AttentionKept    `json:"kept,omitempty"`
-}
-
-// AttentionKept is a checkout the server keeps of subsession RunID, for the
-// Reason its record's publish_refusals give: run.resume of RunID takes it
-// up and run.discard deletes it. Repository is the name of the checkout's
-// repository, as RunRepo.Name, empty for a run of one repository.
-type AttentionKept struct {
-	RunID      string `json:"run_id"`
-	Title      string `json:"title"`
-	Repository string `json:"repository,omitempty"`
-	Branch     string `json:"branch"`
-	Reason     string `json:"reason"`
 }
 
 // AttentionHold is the push of the caller's own item while it waits on

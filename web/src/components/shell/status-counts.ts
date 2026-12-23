@@ -1,4 +1,4 @@
-import { endedBadly, runLabel } from '@/lib/status'
+import { runLabel } from '@/lib/status'
 import type { RunRow, SidebarGroup } from '@/store/selectors'
 
 /** Where a session stands in the status pill. */
@@ -11,10 +11,10 @@ export interface StatusCounts {
 }
 
 export interface Arrival {
-  kind: 'needs' | 'failed' | 'finished'
+  kind: 'needs' | 'failed'
   runId: string
   title: string
-  /** What happened: Needs you, Failed or Finished. */
+  /** What happened: Needs you or Failed. */
   words: string
 }
 
@@ -50,9 +50,9 @@ export function standingsOf(groups: SidebarGroup[]): Standings {
   return standings
 }
 
-const urgency: Arrival['kind'][] = ['needs', 'failed', 'finished']
+const urgency: Arrival['kind'][] = ['needs', 'failed']
 
-/** The most urgent session that started needing the viewer, failed or finished between two readings. */
+/** The most urgent session that started needing the viewer or failed between two readings. */
 export function arrivalBetween(before: Standings, after: Standings): Arrival | undefined {
   const found: Arrival[] = []
   for (const [runId, { standing, row }] of after) {
@@ -60,7 +60,6 @@ export function arrivalBetween(before: Standings, after: Standings): Arrival | u
     const title = runLabel(row.run)
     if (standing === 'needs' && was !== 'needs') found.push({ kind: 'needs', runId, title, words: 'Needs you' })
     else if (standing === 'failed' && was !== 'failed') found.push({ kind: 'failed', runId, title, words: 'Failed' })
-    else if (standing === 'done' && was === 'working' && !endedBadly(row.state)) found.push({ kind: 'finished', runId, title, words: 'Finished' })
   }
   return found.sort((a, b) => urgency.indexOf(a.kind) - urgency.indexOf(b.kind))[0]
 }

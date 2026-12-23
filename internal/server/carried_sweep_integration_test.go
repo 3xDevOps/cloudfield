@@ -949,7 +949,7 @@ func TestCarriedTextSweep(t *testing.T) {
 			{Text: question, CoordQuestionChoice: protocol.CoordQuestionChoice{
 				Options: []protocol.CoordQuestionOption{{ID: "quokkawait", Label: "quokkawait"}, {ID: "quokkago", Label: "quokkago"}},
 				Pick:    "quokkago", Default: "quokkawait",
-				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyBlocking,
 			}},
 			// A question that took its default: its controller reads that
 			// it went ahead on its default, its owner the default's label.

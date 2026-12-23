@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
-import { needsYou, type StateContext } from '@/lib/needs-you'
+import { needsYou, sessionContext, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
 import { resolveMember } from '@/lib/member-name'
 import { isSudo } from '@/lib/run-requests'
@@ -55,12 +55,25 @@ export function useOwnerFilter(): string {
   return useStore(ownerFilterOf)
 }
 
+export function useAccountNeeds() {
+  const proposals = useStore((s) => s.mergeProposals)
+  const viewer = useStore((s) => s.info?.member.id)
+  const ignored = useStore((s) => s.ignoredKeys)
+  return useMemo(() => {
+    const mine = proposals.filter((proposal) => proposal.minted_id === viewer)
+    return {
+      merges: mine.filter((p) => !ignored.has(`merge:${p.id}`)),
+      ignoredMerges: mine.filter((p) => ignored.has(`merge:${p.id}`)),
+    }
+  }, [proposals, viewer, ignored])
+}
+
 export function useSidebarGroups(): SidebarGroup[] {
   const ctx = useStateContext()
   const workspace = useStore((s) => s.activeWorkspace)
   const owner = useOwnerFilter()
-  const besides = useStore((s) => s.mergeProposals.filter((p) => p.minted_id === s.info?.member.id).length + s.mentionCount)
-  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, besides), [workspace, owner, ctx, besides])
+  const merges = useAccountNeeds().merges.length
+  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, merges), [workspace, owner, ctx, merges])
 }
 
 export function useNeedsYouByWorkspace(): Record<string, number> {
@@ -80,11 +93,18 @@ export function useRunPresentation(run: RunRecord, surface?: StateSurface): RunP
   }, [key])
 }
 
-/** When the state `run` shows began; a need counts as its sidebar row does. */
-export function useRunSince(run: RunRecord, state: PresentationState): string {
+/** The session itself still offers actions for ignored notifications. */
+export function useSessionNeed(run: RunRecord) {
+  const now = useClock()
+  return useStore((s) => needsYou(run, sessionContext(run, stateContextOf(s, now))))
+}
+
+/** When the state began, including ignored requests on the session itself. */
+export function useRunSince(run: RunRecord, state: PresentationState, surface?: StateSurface): string {
   const now = useClock()
   const since = useStore((s) => {
-    const ctx = stateContextOf(s, now)
+    const context = stateContextOf(s, now)
+    const ctx = surface ? sessionContext(run, context) : context
     return needsYou(run, ctx)?.since(run, ctx)
   })
   return since ?? (state === 'ready' && run.review_changed_at ? run.review_changed_at : run.stateChangedAt)

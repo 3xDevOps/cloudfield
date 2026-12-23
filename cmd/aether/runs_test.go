@@ -267,13 +267,70 @@ func TestRunShowSaysWhenTheSessionWaitsOnAnotherMember(t *testing.T) {
 	}
 }
 
+func TestOptionalQuestionInSessionButNotNeedsYou(t *testing.T) {
+	r := protocol.Run{ID: "r1", WorkspaceID: "ws1", Status: "running", Activity: "needs-you"}
+	ask := askItem()
+	ask.Question.Answers = true
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:            {result: protocol.RunResult{Run: r}},
+		protocol.MethodRunList:           {result: protocol.RunListResult{Runs: []protocol.Run{r}}},
+		protocol.MethodAttentionList:     {result: protocol.AttentionListResult{Optional: []protocol.AttentionItem{ask}}},
+		protocol.MethodWorkspaceList:     {result: protocol.WorkspaceListResult{}},
+		protocol.MethodWorkspaceTimeline: {result: protocol.WorkspaceTimelineResult{}},
+	})
+	var out bytes.Buffer
+	if err := runShow(c, &out, r.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if text := out.String(); !strings.Contains(text, "Optional: r1 ask q-1") || !strings.Contains(text, named("cloudfield answer r1 q-1 --version 2 --option merge")) || strings.Contains(text, "another member") {
+		t.Fatalf("optional question: %s", text)
+	}
+	out.Reset()
+	if err := runShow(c, &out, r.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	var view runView
+	if err := json.Unmarshal(out.Bytes(), &view); err != nil || len(view.Optional) != 1 || view.Optional[0].ID != "q-1" || len(view.Questions) != 0 {
+		t.Fatalf("session details: %s (%v)", out.String(), err)
+	}
+	out.Reset()
+	if err := listRuns(c, &out, io.Discard, true, false, false, true); err != nil || strings.TrimSpace(out.String()) != "[]" {
+		t.Fatalf("--needs-you: %s (%v)", out.String(), err)
+	}
+}
+
+func TestNeedsYouIncludesDecisionsApartFromActivity(t *testing.T) {
+	ask := askItem()
+	ask.Question.Default, ask.Question.Deadline, ask.Question.Answers = "", "", true
+	blocked := protocol.AttentionItem{RunID: "r2", Kind: protocol.AttentionKindBlocked, Reason: domain.CarriedParentReasonPrefix + " and it cannot right now: Git LFS"}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunList: {byParams: func(raw json.RawMessage) any {
+			var p protocol.RunListParams
+			if json.Unmarshal(raw, &p) == nil && len(p.IDs) == 1 && p.IDs[0] == "r2" {
+				return protocol.RunListResult{Runs: []protocol.Run{{ID: "r2", Status: "failed"}}}
+			}
+			return protocol.RunListResult{Runs: []protocol.Run{{ID: "r1", Status: "running", Activity: "working"}}}
+		}},
+		protocol.MethodAttentionList: {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{ask, blocked}}},
+		protocol.MethodMemberList:    {result: protocol.MemberListResult{}},
+		protocol.MethodRunOverlaps:   {result: protocol.RunOverlapsResult{}},
+	})
+	var table, needs bytes.Buffer
+	if err := listRuns(c, &table, &needs, true, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if text := needs.String(); !strings.Contains(text, "r1 ask q-1") || !strings.Contains(text, "r2 blocked:") || strings.Contains(text, named("cloudfield message r2")) {
+		t.Fatalf("--needs-you: %s\n%s", table.String(), text)
+	}
+}
+
 // A pipeline reading the --needs-you table sees the table alone: what the
 // listed sessions need goes to stderr, and a session only another member can
 // answer, for which attention.list returns nothing, says so.
 func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 	asked := permissionItem()
 	asked.RunID = "r2"
-	attention := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{permissionItem(), asked}}}
+	attention := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{asked}, Optional: []protocol.AttentionItem{askItem()}}}
 	c := fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodRunList: {result: protocol.RunListResult{Runs: []protocol.Run{
 			{ID: "r1", Status: "running", Activity: "working", Harness: "claude", Mode: "tui", MemberID: "m1", AccountMemberID: "m1", Title: "Build", Task: "build"},
@@ -288,9 +345,6 @@ func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if err := listRuns(c, &stdout, &stderr, false, false, false, false); err != nil {
 		t.Fatal(err)
-	}
-	if attention.params() != nil {
-		t.Error("sessions without --needs-you called attention.list")
 	}
 	if got, want := stderr.String(), named("\n2 sessions are waiting for a member: cloudfield sessions --needs-you\n"); got != want {
 		t.Errorf("sessions stderr = %q, want %q", got, want)

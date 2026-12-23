@@ -43,6 +43,7 @@ func TestAssistantAnswersByTheVersionItRead(t *testing.T) {
 	}
 
 	off := newFake(t)
+	off.answers[protocol.MethodMemberList] = returns(protocol.MemberListResult{})
 	off.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{replacedAsk()}})
 	_, out = run(t, dailyAssistantSession(t, off.call, false), "aether_needs_attention", map[string]any{})
 	if row = out["items"].([]any)[0].(map[string]any); row["answer_with"] != "a person in Needs you in the Cloudfield dashboard or cloudfield answer; the Assistant may not answer it" {
@@ -51,9 +52,9 @@ func TestAssistantAnswersByTheVersionItRead(t *testing.T) {
 	ended := replacedAsk()
 	ended.Question.Ended = true
 	ended.Question.Options[0].Pictures = []protocol.QuestionPicture{{PacketID: "ev-1", ArtifactID: "a-1"}}
-	off.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{ended}})
-	_, out = run(t, dailyAssistantSession(t, off.call, false), "aether_needs_attention", map[string]any{})
-	if row = out["items"].([]any)[0].(map[string]any); row["version"] != nil || row["pictures"] != nil {
+	off.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Optional: []protocol.AttentionItem{ended}})
+	_, out = run(t, dailyAssistantSession(t, off.call, false), "aether_get_session", map[string]any{"run_id": "run-1"})
+	if row = out["questions"].([]any)[0].(map[string]any); row["version"] != nil || row["pictures"] != nil {
 		t.Fatalf("assistant's row of an ended session's question with the option off = %v, want no version or pictures", row)
 	}
 }

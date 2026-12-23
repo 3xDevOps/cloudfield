@@ -16,7 +16,7 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	ask := protocol.AttentionItem{Kind: protocol.AttentionKindAsk, RunID: "run-1", WorkspaceID: "ws-1", Reason: "Asks you",
 		Question: &protocol.AttentionQuestion{ID: "q-1", Text: "Merge #12 now?", Source: "ask", Pick: "merge", Reason: "checks are green",
 			Options: []protocol.CoordQuestionOption{{ID: "wait", Label: "Wait"}, {ID: "merge", Label: "Merge"}}, Default: "wait",
-			Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencySoon, State: protocol.QuestionOpen}}
+			Deadline: "2026-12-04T15:00:00Z", Urgency: protocol.QuestionUrgencyBlocking, State: protocol.QuestionOpen, Answers: true}}
 	f := newFake(t)
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{ask}})
 	f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnswered})
@@ -66,6 +66,40 @@ func TestConnectorAnswersASessionsQuestion(t *testing.T) {
 	}
 }
 
+func TestOptionalQuestionIsAnswerableOutsideNeedsYou(t *testing.T) {
+	for _, surface := range []Surface{Connector, Assistant} {
+		f := newFake(t)
+		f.answers[protocol.MethodMemberList] = returns(protocol.MemberListResult{})
+		ask := replacedAsk()
+		ask.Question.Default, ask.Question.Urgency, ask.Question.Answers = "a", protocol.QuestionUrgencySoon, true
+		f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Optional: []protocol.AttentionItem{ask}})
+		f.answers[protocol.MethodQuestionAnswer] = returns(protocol.QuestionAnswerResult{State: protocol.QuestionAnswered, Version: 2})
+		cs := connectorSession(t, f, ScopeWrite)
+		if surface == Assistant {
+			cs = dailyAssistantSession(t, f.call, true)
+		}
+		if text, out := run(t, cs, "aether_needs_attention", nil); text != "Nothing needs you." || len(out["items"].([]any)) != 0 {
+			t.Fatalf("optional question in inbox: %q %v", text, out)
+		}
+		if _, out := run(t, cs, "aether_list_sessions", map[string]any{"needs_you": true}); len(out["runs"].([]any)) != 0 {
+			t.Fatalf("optional question counted as waiting: %v", out)
+		}
+		text, out := run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
+		row := out["questions"].([]any)[0].(map[string]any)
+		if out["needs_you"] != nil || !strings.Contains(text, "Optional questions") || row["optional"] != true || row["version"] != float64(2) || row["answer_id"] != "q-2" {
+			t.Fatalf("optional question in session: %q %v", text, out)
+		}
+		args := map[string]any{"run_id": "run-1", "answer_id": "q-2", "version": 2, "option_id": "b"}
+		if _, out := run(t, cs, "aether_answer", args); out["state"] != protocol.QuestionAnswered {
+			t.Fatalf("optional answer: %v", out)
+		}
+		ask.Question.InPerson = true
+		if text, _, failed := try(t, cs, "aether_answer", args); !failed || !strings.Contains(text, "only a person answers") {
+			t.Fatalf("in-person answer: %q", text)
+		}
+	}
+}
+
 // A question with pictures, a group or the in-person mark points a
 // connector at a person, and aether_answer refuses it before calling the
 // server, with or without a version. A plain question past version 1
@@ -105,7 +139,7 @@ func TestConnectorAnswersAQuestionByVersion(t *testing.T) {
 		}
 	}
 	text, _, failed := try(t, cs, "aether_answer", map[string]any{"run_id": "run-1", "answer_id": "q-2", "option_id": "a"})
-	if !failed || !strings.HasPrefix(text, "question q-2 has a later version, so aether_answer takes version, the one its aether_needs_attention item lists") {
+	if !failed || !strings.HasPrefix(text, "question q-2 has a later version, so aether_answer takes version, the one aether_get_session lists") {
 		t.Fatalf("answer without a version = %q", text)
 	}
 	for _, c := range f.calls {

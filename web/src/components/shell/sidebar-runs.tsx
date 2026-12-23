@@ -28,10 +28,9 @@ import { useCanResume } from '@/lib/resume'
 import { groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
 import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { opensOnly, targetRoute, useRowResume } from '@/routes/board/card-action'
-import { markMentionsSeen, openMention, useAttention, useEndedRuns, useMentions } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
-import { useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStale, useStateContext } from '@/store/hooks'
+import { useAccountNeeds, useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStale, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
@@ -122,7 +121,6 @@ function RowMenuHost({ menu, onClose }: { menu: RowMenu; onClose: () => void }) 
 }
 
 export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] } = {}) {
-  useEndedRuns()
   const listed = useSidebarGroups()
   const owner = useOwnerFilter()
   const workspace = useStore((s) => s.activeWorkspace)
@@ -358,7 +356,7 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
 }
 
 function MergesRow() {
-  const waiting = useStore((s) => s.mergeProposals.filter((p) => p.minted_id === s.info?.member.id).length)
+  const waiting = useAccountNeeds().merges.length
   if (waiting === 0) return null
   return (
     <li>

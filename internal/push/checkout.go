@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,31 +19,14 @@ const refusedEvery = time.Hour
 // a cut one can lose what to do.
 const refusedTooLong = "Diff not current: open the session's Changes tab to see what to do."
 
-// checkoutNeed is n, or in its place what run's checkout waits on: the
-// checkouts the server keeps for an ended session, or the refusal of its
-// objects that stops an open one's diff. The store keeps whether each was
-// told, so each is told once across restarts. An agent's request, a
-// question and an open session's status come first, and so does an
-// outcome its agent reported while it awaits its owner, as in Needs you.
-func (s *Service) checkoutNeed(ctx context.Context, run *domain.Run, n *need, held bool) (*need, error) {
-	if held {
-		return n, nil
-	}
-	if run.Status.Terminal() {
-		if n != nil && !strings.HasPrefix(n.key, "finished:") && !strings.HasPrefix(n.key, "status:") {
-			return n, nil
-		}
-		return s.keptOf(ctx, run, n)
-	}
-	if n != nil || !run.Status.Live() {
-		return n, nil
-	}
+// checkoutNeed announces a refusal that stops a live session's diff.
+func (s *Service) checkoutNeed(ctx context.Context, run *domain.Run) (*need, error) {
 	refused, ok, err := s.store.CheckoutRefusal(ctx, run.ID)
 	if err != nil || !ok {
-		return n, err
+		return nil, err
 	}
 	return &need{
-		key: fmt.Sprintf("refused:%s:%d", refused.Key, refused.Since.UnixNano()), body: RefusedBody(refused.Error, refused.Reported), urgency: urgencyHigh, since: refused.Since,
+		key: fmt.Sprintf("refused:%s:%d", refused.Key, refused.Since.UnixNano()), body: RefusedBody(refused.Error, refused.Reported), since: refused.Since,
 		told: refused.Told, quietUntil: refused.LastPushed.Add(refusedEvery),
 		stamp: func(ctx context.Context, at time.Time) error {
 			return s.store.TellCheckoutRefusal(ctx, run.ID, refused.Key, refused.Since, at)
@@ -95,57 +77,8 @@ func lineBody(n *need) string {
 	return n.body
 }
 
-// keptOf is the need of the checkouts the server keeps for run, an ended
-// session, named by how many are kept, since the oldest of them its owner
-// was not told of. An attached subsession's is its parent's to settle, and
-// never pushed.
-func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, error) {
-	if run.Worktree == "" || run.ArchivedAt != nil || run.OutcomeHeld() {
-		return n, nil
-	}
-	rows, err := s.store.ListPublishRefusals(ctx, run.ID)
-	if err != nil {
-		return nil, fmt.Errorf("read session %s's kept checkout: %w", run.ID, err)
-	}
-	var (
-		keys            []domain.RunID
-		names, branches []string
-		since           time.Time
-	)
-	told := true
-	for _, row := range rows {
-		if row.Outcome != domain.PublishCheckoutKept {
-			continue
-		}
-		keys, names = append(keys, row.Key), append(names, string(row.Key))
-		if !slices.Contains(branches, row.Branch) {
-			branches = append(branches, row.Branch)
-		}
-		if !row.Told && (told || row.UpdatedAt.Before(since)) {
-			since = row.UpdatedAt
-		}
-		told = told && row.Told
-	}
-	if len(keys) == 0 {
-		return n, nil
-	}
-	body := "Checkout kept for branch " + branches[0] + ": Resume the session to work in it, or Discard it"
-	if len(keys) > 1 {
-		named := "branch " + branches[0]
-		if len(branches) > 1 {
-			named = "branches " + strings.Join(branches, ", ")
-		}
-		body = fmt.Sprintf("Checkouts kept in %d repositories for %s: Resume the session to work in them, or Discard them", len(keys), named)
-	}
-	return &need{key: "kept:" + strings.Join(names, ","), urgency: urgencyHigh, body: clip(body, maxBodyRunes), since: since, told: told,
-		stamp: func(ctx context.Context, at time.Time) error { return s.store.TellKeptCheckouts(ctx, run.ID, keys, at) },
-	}, nil
-}
-
-// untold has each session's watcher read it once, after the scheduler
-// reconciled the runs a restart found, where the store keeps a refusal or
-// a kept checkout its owner was not told of: each such session is pushed
-// at most its one need.
+// untold wakes the watcher of each session with an untold refusal after
+// the scheduler reconciles runs on restart.
 func (s *Service) untold(ctx context.Context) {
 	if s.recovered != nil {
 		select {
@@ -156,12 +89,12 @@ func (s *Service) untold(ctx context.Context) {
 	}
 	runs, err := s.store.UntoldCheckouts(ctx)
 	if err != nil {
-		slog.Warn("push: list the checkouts whose owner was not told", "error", err)
+		slog.Warn("push: list untold checkout refusals", "error", err)
 		return
 	}
 	for _, id := range runs {
 		if _, n, _, err := s.read(ctx, id); err != nil {
-			slog.Warn("push: read a session whose checkout its owner was not told of", "run", id, "error", err)
+			slog.Warn("push: read a session with an untold checkout refusal", "run", id, "error", err)
 		} else if n != nil && n.stamp != nil {
 			s.changed(ctx, id)
 		}

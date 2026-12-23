@@ -13,18 +13,14 @@ const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).t
 /** The filled buttons outside the shell's New session: a `primary` button paints `bg-action`, and a disabled one takes no press. */
 export const filledButtons = (page: Page) => page.getByRole('main').locator('[data-slot="button"].bg-action:visible:enabled')
 
-export const endedReason = 'Ended by a server restart with unmerged work on cloudfield/run-ended-1 · open it to continue from the branch'
-
 export interface Planted {
-  /** attention.list reads answered after run.seen. */
-  readsAfterSeen: number
   /** run.resume calls the page sent. */
   resumes: number
 }
 
 /**
  * Unless `held`, the first read of the session list leaves the session out, as one beyond its first page would be.
- * `change` replaces fields of the planted session; only an interrupted one is in the server's attention.list.
+ * `change` replaces fields of the planted session; no ended status needs attention on its own.
  */
 export async function plantEnded(page: Page, aether: Aether, held = true, change: Record<string, unknown> = {}): Promise<{ url: string; planted: Planted }> {
   const alice = await aether.member('alice')
@@ -39,8 +35,7 @@ export async function plantEnded(page: Page, aether: Aether, held = true, change
     created_at: iso(120), started_at: iso(120), finished_at: iso(20), status_changed_at: iso(20), sandbox: { state: 'none' },
     ...change,
   }
-  const planted: Planted = { readsAfterSeen: 0, resumes: 0 }
-  let seen = false
+  const planted: Planted = { resumes: 0 }
   const json = (body: unknown) => ({ json: body })
   const history = [{ workspace_id: workspace, finished: 0, finished_mine: 0, archived: 0, archived_mine: 0, failed: 0, failed_mine: 0, archived_failed: 0, archived_failed_mine: 0 }]
   await page.route('**/api/v1/run.list', (route) => {
@@ -50,16 +45,10 @@ export async function plantEnded(page: Page, aether: Aether, held = true, change
   })
   await page.route('**/api/v1/run.get', (route) => route.fulfill(json({ run })))
   await page.route('**/api/v1/run.seen', (route) => {
-    seen = true
     run = { ...run, finish_unopened: false }
     return route.fulfill(json({ run }))
   })
-  await page.route('**/api/v1/attention.list', (route) => {
-    if (seen) planted.readsAfterSeen++
-    return route.fulfill(json({
-      items: seen || run.status !== 'interrupted' ? [] : [{ kind: 'ended', run_id: run.id, workspace_id: workspace, title: run.title, harness: 'claude', since: run.status_changed_at, reason: endedReason }],
-    }))
-  })
+  await page.route('**/api/v1/attention.list', (route) => route.fulfill(json({ items: [] })))
   await page.route('**/api/v1/run.resume', (route) => {
     planted.resumes++
     return route.fulfill(json({}))

@@ -562,6 +562,9 @@ func stopped(activity domain.RunActivity, reason string) bool {
 		return true
 	case domain.ActivityFailed:
 		return !strings.HasPrefix(reason, domain.ReportedFailureReason)
+	case domain.ActivityWaiting:
+		// The parent can continue a cut-off turn without involving a member.
+		return reason == domain.InterruptedReason
 	case domain.ActivityNeedsYou:
 		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) ||
 			strings.HasPrefix(reason, domain.UsageLimitReasonPrefix) || strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) || behindTurn(reason) ||

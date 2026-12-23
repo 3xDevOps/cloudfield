@@ -13,8 +13,8 @@ import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { applyEvent, hydrate } from '@/store/sync'
-import type { Event, ServerUpdateStatus } from '@/lib/types'
-import { alice, attentionMention, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
+import type { AttentionKind, Event, ServerUpdateStatus } from '@/lib/types'
+import { alice, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
 import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
@@ -1356,11 +1356,11 @@ describe('phone shell', () => {
     expect(topBanners()).toHaveLength(0)
   })
 
-  it('counts what asks the viewer on the Needs you tab, never a finished session', async () => {
+  it('counts only decisions on the Needs you tab even with history from an older server', async () => {
     atViewport(390, { pointer: 'coarse' })
     const item = { workspace_id: workspace.id, harness: 'claude', reason: '', since: '2026-08-14T10:02:00Z' }
     const spy = vi.spyOn(api, 'attentionList').mockResolvedValue({ items: [
-      { ...item, kind: 'ready', run_id: 'run_1', title: 'finished one' },
+      ...['ready', 'ended', 'checkout-kept'].map((kind) => ({ ...item, kind: kind as AttentionKind, run_id: `old_${kind}`, title: `history ${kind}` })),
       { ...item, kind: 'failed', run_id: 'run_2', title: 'failed one' },
       { ...item, kind: 'permission', run_id: 'run_3', title: 'asks one' },
     ] })
@@ -1375,8 +1375,7 @@ describe('phone shell', () => {
     expect(await tabs.findByRole('button', { name: 'Needs you, 2' })).toBeDefined()
     const cards = within(screen.getByRole('list', { name: 'Needs you' }))
     expect(cards.getAllByRole('group').map((card) => card.getAttribute('aria-label'))).toEqual(['asks one', 'failed one'])
-    const finished = within(screen.getByRole('region', { name: /^Finished: review/ }))
-    expect(finished.getByRole('button', { name: /finished one/ })).toBeDefined()
+    expect(screen.queryByText(/^history /)).toBeNull()
   })
 })
 

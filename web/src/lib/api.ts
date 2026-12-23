@@ -917,7 +917,7 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; optional?: AttentionItem[]; defaulted?: AttentionItem[]; read_at?: string }>('attention.list', params),
   /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
   questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
@@ -999,7 +999,7 @@ export const api = {
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
   /** Without `close` it checks the caller's sessions in Finished: review; with it, closes those, each checked again first. */
-  runReviewFinished: (params: { workspace_id?: string; ready_only?: boolean; close?: ReviewFinishedClose[] }) =>
+  runReviewFinished: (params: { workspace_id?: string; close?: ReviewFinishedClose[] }) =>
     call<RunReviewFinishedResult>('run.review_finished', params),
   runHandoff: (runID: string, toMemberID: string) =>
     call<unknown>('run.handoff', { run_id: runID, to_member_id: toMemberID }),

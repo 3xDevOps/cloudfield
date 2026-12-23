@@ -18,9 +18,6 @@ const watchShown = new Map()
 // Watch finished notices per run, closed once the member sees the outcome or
 // puts it off.
 const finishedShown = new Map()
-// The session's own success notices per run, also closed when the run leaves
-// its finished standing; a watch's stay until the watch's own rules end them.
-const ownFinished = new Map()
 // The need key last announced per run. It outlives a reconnect, so a need
 // already announced stays quiet when its run's next event arrives.
 const announced = new Map()
@@ -219,8 +216,8 @@ async function showNotice(p) {
 }
 
 // watch.changed names a new notice by id; only its owner hears it. A run's
-// needs-you or finished notice shares the run's duplicate window, so the
-// same need or outcome reaching us by run.status as well shows once. A need
+// needs-you notice shares the run's duplicate window, so the same need
+// reaching us by run.status as well shows once. A need
 // closes when it is answered, a finish when its outcome is seen or put off.
 async function showWatchNotice(p) {
   if (!p.notification_id || !Notification.isSupported()) return
@@ -254,12 +251,6 @@ function closeFinished(runId) {
   ended.set(`${runId} done`, ++ends)
   for (const notification of finishedShown.get(runId) || []) notification.close()
   finishedShown.delete(runId)
-  closeOwnFinished(runId)
-}
-
-function closeOwnFinished(runId) {
-  for (const notification of ownFinished.get(runId) || []) notification.close()
-  ownFinished.delete(runId)
 }
 
 // Without the socket nothing tells us when these notices' needs and
@@ -269,10 +260,9 @@ function closeShown() {
   for (const notification of cardsShown.values()) notification.close()
   cardsShown.clear()
   for (const list of watchShown.values()) for (const { notification } of list) notification.close()
-  for (const list of [...finishedShown.values(), ...ownFinished.values()]) for (const notification of list) notification.close()
+  for (const list of finishedShown.values()) for (const notification of list) notification.close()
   watchShown.clear()
   finishedShown.clear()
-  ownFinished.clear()
 }
 
 async function gatewayCall(method, params) {
@@ -467,10 +457,10 @@ async function readWatch(watchId) {
 function onStatus(runId, p) {
   if (p.status_seq > 0 && p.status_seq <= (seqs.get(runId) || 0)) return
   if (p.status_seq > 0) seqs.set(runId, p.status_seq)
-  const seen = { status: p.to, reason: p.reason || '', state: p.state || '', outcome_unseen: p.outcome_unseen === true, review: p.review || '' }
+  const seen = { status: p.to, reason: p.reason || '', state: p.state || '', outcome_unseen: p.outcome_unseen === true }
   // The event does not carry paused, so a need it shows is checked on run.get.
-  if (!bodyOf(seen)) {
-    leave(runId, seen)
+  if (!needsAttention(seen)) {
+    resolve(runId)
     return
   }
   const token = {}
@@ -484,20 +474,10 @@ function onStatus(runId, p) {
     if (!run || !self) return
     if (run.member_id !== self) {
       resolve(runId)
-      closeOwnFinished(runId)
       return
     }
     announce(runId, run)
   })
-}
-
-// leave ends what runId was announced for. A live run that announces
-// nothing has also left its finished standing, as when a follow-up restarts
-// it, so its own success notice closes; a watch's finished notice and an
-// ended run's finish stay until seen.
-function leave(runId, run) {
-  resolve(runId)
-  if (isLive(run)) closeOwnFinished(runId)
 }
 
 function onOutcomeSeen(runId) {
@@ -506,15 +486,10 @@ function onOutcomeSeen(runId) {
   if (entry && !needsAttention({ ...entry.run, outcome_unseen: false })) resolve(runId)
 }
 
-// run.review only ever puts a success off or accepts it, so it can end a
-// need but never start one; a read still in flight may predate it.
 function onReview(runId, p) {
   if (p.status_seq > 0 && p.status_seq <= (seqs.get(runId) || 0)) return
   if (p.status_seq > 0) seqs.set(runId, p.status_seq)
-  reading.delete(runId)
   if (p.review !== 'ready') closeFinished(runId)
-  const entry = standing.get(runId)
-  if (entry && !needsAttention({ ...entry.run, review: p.review || '' })) resolve(runId)
 }
 
 async function readRun(runId) {
@@ -533,41 +508,29 @@ async function readRun(runId) {
 }
 
 function announce(runId, run) {
-  const body = run.paused ? '' : bodyOf(run)
-  if (!body) {
-    leave(runId, run)
+  if (!needsAttention(run)) {
+    resolve(runId)
     return
   }
   const key = needKey(run)
-  const attention = needsAttention(run)
   let entry = standing.get(runId)
-  if (entry && (!attention || entry.key !== key)) {
+  if (entry && entry.key !== key) {
     // A watch notice for the new need can arrive before this event does.
-    resolve(runId, attention ? Date.now() - duplicateWindowMs : Infinity)
+    resolve(runId, Date.now() - duplicateWindowMs)
     entry = undefined
   }
-  if (attention && !entry) {
-    // A need replaces the session's own success notice; a watch's stays.
-    closeOwnFinished(runId)
+  if (!entry) {
     entry = { key, run, notification: null }
     standing.set(runId, entry)
     updateBadge()
   }
   if (announced.get(runId) === key) return
   announced.set(runId, key)
-  // A success ready for review is the watch's finished notice too; a live failure is its needs_you notice.
-  const finished = !attention && awaitsReview(run)
-  if ((attention || finished) && recentlyShown(finished ? `${runId} done` : runId)) return
-  if (!Notification.isSupported()) return
-  const notification = new Notification({
-    title: titleOf(run),
-    body,
-    ...(attention ? {} : { silent: true, urgency: 'low' }),
-  })
+  if (recentlyShown(runId) || !Notification.isSupported()) return
+  const notification = new Notification({ title: titleOf(run), body: clip(statusBody(run), 240) })
   notification.on('click', () => openRun(runId))
   notification.show()
-  if (entry) entry.notification = notification
-  if (finished) ownFinished.set(runId, [...(ownFinished.get(runId) || []), notification])
+  entry.notification = notification
 }
 
 // resolve ends runId's need and closes its watch notices shown before `before`.
@@ -587,8 +550,7 @@ function resolve(runId, before = Infinity) {
   updateBadge()
 }
 
-// needsAttention, awaitsReview, outcomeHeld and needKey are
-// domain.Run.NeedsAttention, AwaitsReview with review ready, OutcomeHeld and
+// needsAttention, outcomeHeld and needKey are domain.Run.NeedsAttention, OutcomeHeld and
 // NeedKey in internal/domain/domain.go; titleOf and statusBody are RunTitle and
 // statusBody of internal/push/need.go. A desktop notification fires and
 // reads like the one a phone gets for the same run.
@@ -597,13 +559,15 @@ const isLive = (run) => run.status === 'running' || run.status === 'needs-attent
 
 function needsAttention(run) {
   if (run.paused || !isLive(run)) return false
-  if (run.state === 'needs-you' || run.state === 'disconnected') return true
+  if (run.state === 'needs-you') return run.reason !== 'turn interrupted'
+  if (run.state === 'disconnected') return true
+  if (agentStopped(run)) return true
   return !outcomeHeld(run) && run.state === 'failed' && run.outcome_unseen === true
 }
 
-function awaitsReview(run) {
-  if (run.paused || outcomeHeld(run) || run.review !== 'ready') return false
-  return run.status === 'completed' || (isLive(run) && run.state === 'finished')
+function agentStopped(run) {
+  return run.status === 'needs-attention' && !['waiting-agents', 'waiting-ci', 'waiting-tools', 'answered'].includes(run.state) &&
+    run.reason?.startsWith('agent not running: ')
 }
 
 // A subsession's outcome is for its parent agent only; a detached one is a session of its own.
@@ -627,16 +591,6 @@ function clip(text, limit) {
   return chars.length <= limit ? text : chars.slice(0, limit).join('').trimEnd() + '…'
 }
 
-// plain is text on one line, without control or format characters.
-function plain(text) {
-  return text.replace(/\p{Cf}/gu, '').split(/[\s\p{Cc}]+/u).filter(Boolean).join(' ')
-}
-
-// An empty body means the run gets no notification.
-function bodyOf(run) {
-  return clip(statusBody(run), 240)
-}
-
 const disconnects = [
   ['enhanced session failed: ', 'Enhanced could not start: '],
   ['enhanced session ended: ', 'Agent disconnected: '],
@@ -644,20 +598,20 @@ const disconnects = [
 
 function statusBody(run) {
   const reason = run.reason || ''
-  if (!needsAttention(run)) {
-    if (awaitsReview(run)) return 'Finished: review the result'
-    if (outcomeHeld(run) || !run.outcome_unseen || run.status !== 'failed') return ''
-    return 'Failed, review the result'
-  }
+  if (agentStopped(run)) return 'Agent not running: ' + reason.slice('agent not running: '.length)
+  if (reason.startsWith('sandbox did not start: ')) return 'Sandbox did not start: ' + reason.slice('sandbox did not start: '.length)
+  if (reason.startsWith('VM stopped: ')) return reason
   if (run.state === 'needs-you') {
     if (reason.startsWith('blocked: ')) return 'Blocked: ' + reason.slice('blocked: '.length)
     if (reason.startsWith('needs input: ')) return reason.slice('needs input: '.length)
     if (reason.startsWith('Usage limit reached on ')) return reason
-    if (reason === 'turn interrupted') return 'Turn interrupted, send a message to continue'
     if (reason.startsWith('turn ended: ')) return `Turn ended (${reason.slice('turn ended: '.length)}), send a message to continue`
-    // Shown in Needs you and not announced, as internal/push/need.go has it.
-    if (reason.endsWith(': interrupt the turn, or wait for it')) return ''
-    if (reason.startsWith('wait broken: ')) return `Wait broken, send a message to continue: ${reason.slice('wait broken: '.length)}`
+    if (reason.startsWith('Stalled: ') && reason.endsWith('. Interrupt the turn, or wait for it.')) return reason
+    if (reason.startsWith('wait broken: ')) {
+      const rest = reason.slice('wait broken: '.length)
+      if (rest.endsWith(': interrupt the turn, or wait for it') || rest.endsWith(': merge or queue it')) return 'Stalled: ' + rest
+      return 'Wait broken, send a message to continue: ' + rest
+    }
     return 'Waiting for your reply'
   }
   if (run.state === 'disconnected') {

@@ -221,6 +221,19 @@ func TestARunNeedIsAnsweredFromSlack(t *testing.T) {
 	if reply.ThreadTS != ts || reply.Text != "Answered: Reject." {
 		t.Fatalf("press reply = %+v, want Answered: Reject. in the session's thread", reply)
 	}
+	// Finishing with an optional question still open must clear the real
+	// approval, not replace it with a new DM or a thread notification.
+	if err = h.db.SetWorkspaceQuestions(ctx, h.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	q := &store.Question{RunID: run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "cleanup", Text: "Clean again?",
+		Options: []store.QuestionOption{{ID: "keep", Label: "Keep"}, {ID: "clean", Label: "Clean"}}, Default: "keep", Urgency: protocol.QuestionUrgencySoon}
+	if _, err = h.db.CreateQuestion(ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.db.FinishRunReported(ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	publish()
 	eventually(t, "the message to clear", func() bool {
 		updates := h.slack.calls("chat.update")

@@ -525,7 +525,7 @@ func (s *Server) personAnswersQuestion(ctx context.Context, req protocol.Request
 	if s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res) != nil {
 		return nil
 	}
-	for _, it := range append(res.Items, res.Defaulted...) {
+	for it := range res.All() {
 		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID {
 			return personAnswers(req.Method, q, false, false)
 		}
@@ -904,7 +904,7 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 	if rpcErr := s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); rpcErr != nil {
 		return rpcErr
 	}
-	for _, it := range append(res.Items, res.Defaulted...) {
+	for it := range res.All() {
 		q := it.Question
 		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
 			continue

@@ -417,11 +417,9 @@ func (s *Service) runNeeds(run *domain.Run) ([]need, bool) {
 			}
 		}
 	}
-	if len(out) > 0 || !run.NeedsAttention(false) || run.Review == domain.ReviewReady {
+	if len(out) > 0 {
 		return out, false
 	}
-	// A need the push layer shows and does not announce is not announced
-	// to a watcher either.
 	body := push.AttentionBody(run)
 	if body == "" {
 		return out, false
@@ -548,6 +546,8 @@ func (s *Service) notifications(ctx context.Context, w *store.Watch, notices []N
 		}
 		d := store.WatchDelivery{Channel: protocol.WatchChannelPush, At: now}
 		switch {
+		case quietFinish(w, n.Condition):
+			d.Status, d.Detail = protocol.WatchStatusSkipped, finishInConversation
 		case !prefs.Push:
 			d.Status, d.Detail = protocol.WatchStatusDisabled, "Push is off in your notification settings"
 		case s.push == nil:

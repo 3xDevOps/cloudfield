@@ -15,23 +15,18 @@ const item = (run_id: string, kind: AttentionItem['kind']): AttentionItem =>
   ({ kind, run_id, workspace_id: 'ws', title: run_id, harness: 'claude', reason: '' })
 
 describe('byAttention', () => {
-  it('counts and orders Needs you by the attention list, and moves a finished session to review', () => {
+  it('counts and orders Needs you by the attention list, and leaves finished sessions in Review', () => {
     const groups: SidebarGroup[] = [
-      { key: 'needs-you', label: 'Needs you', runs: [tree('failed'), tree('done'), tree('asks')], count: 3 },
+      { key: 'needs-you', label: 'Needs you', runs: [tree('failed'), tree('asks')], count: 2 },
+      { key: 'review', label: 'Review', runs: [tree('done')], count: 1 },
       { key: 'working', label: 'Working', runs: [tree('busy')], count: 1 },
     ]
-    const regrouped = byAttention(groups, [item('failed', 'failed'), item('done', 'ready'), item('asks', 'permission'), item('gone', 'ready')], 0)
+    const regrouped = byAttention(groups, [item('failed', 'failed'), item('asks', 'permission')], 0)
     expect(regrouped.map((group) => [group.key, group.count, group.runs.map((row) => row.run.id)])).toEqual([
       ['needs-you', 2, ['asks', 'failed']],
       ['review', 1, ['done']],
       ['working', 1, ['busy']],
     ])
-  })
-
-  it('moves a family whose only finished member is a subsession', () => {
-    const family = { run: { id: 'parent' }, children: [{ run: { id: 'child' } }] } as unknown as RunTree
-    const groups: SidebarGroup[] = [{ key: 'needs-you', label: 'Needs you', runs: [family], count: 1 }]
-    expect(byAttention(groups, [item('child', 'ready')], 0).map((group) => group.key)).toEqual(['review'])
   })
 
   it('keeps Needs you for a waiting device when no session asks', () => {

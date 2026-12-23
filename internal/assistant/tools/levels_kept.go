@@ -96,7 +96,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodWatchCreate:      keepPaths(under("watch.", watchKept)),
 	protocol.MethodWatchUpdate:      keepPaths(under("watch.", watchKept)),
 	protocol.MethodWatchDelete:      keepPaths(),
-	protocol.MethodAttentionList:    keepPaths("read_at", under("items[].", attentionKept), under("defaulted[].", attentionKept)),
+	protocol.MethodAttentionList:    keepPaths("read_at", under("items[].", attentionKept), under("optional[].", attentionKept), under("defaulted[].", attentionKept)),
 	protocol.MethodAttentionRequest: keepPaths("run_id options"),
 	protocol.MethodRunCloseCheck: keepPaths(under("runs[].", `run_id merged_pull_request warnings[].count
 		warnings[].number warnings[].unconfirmed warnings[].other_sessions`)),
@@ -293,7 +293,7 @@ var labels = map[string]fieldSet{
 	protocol.MethodAccountList:       keepPaths("accounts[].display_name shared_with[].display_name"),
 	protocol.MethodInsightsGet:       keepPaths("by_workspace[].name outcomes.members[].display_name"),
 	protocol.MethodAttentionList: keepPaths("items[].question.pictures_requested.by_name",
-		"defaulted[].question.pictures_requested.by_name"),
+		"optional[].question.pictures_requested.by_name", "defaulted[].question.pictures_requested.by_name"),
 	protocol.MethodAgentLoginList: keepPaths("logins[].name sign_in.name"),
 	protocol.MethodTemplateList:   keepPaths("templates[].name"),
 	protocol.MethodTemplateSave:   keepPaths("template.name"),

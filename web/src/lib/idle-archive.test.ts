@@ -62,11 +62,13 @@ describe('idle archive plan', () => {
     expect(reasons(got.done)).toEqual({ detached: 'replied' })
   })
 
-  it('never offers to close a terminal running another CLI after the managed agent exits', () => {
-    const shell = live('manual', { mode: 'tui', status: 'needs-attention', state: 'waiting', cause: 'turn-end', conversation_error: 'the agent exited' })
-    const got = plan([shell], { terminals: { manual: { ...initialTerminal, connection: 'live', foregroundProgram: true } } })
-    expect(got.done).toEqual([])
-    expect(reasons(got.excluded)).toEqual({ manual: 'a program is running in its terminal' })
+  it('does not treat ignoring a question as resolving it for bulk archive', () => {
+    const run = live('asked', { state: 'answered' })
+    const got = plan([run], { ignoredItems: { asked: [{
+      kind: 'ask', run_id: run.id, workspace_id: workspace.id, title: run.task, harness: run.harness, reason: 'Waits on your answer',
+      question: { id: 'question', source: 'ask', text: 'Which suite?', urgency: 'blocking', state: 'open' },
+    }] } })
+    expect(reasons(got.excluded)).toEqual({ asked: 'needs you' })
   })
 
   it('ignores sessions that are already finished', () => {

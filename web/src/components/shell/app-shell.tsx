@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { SignInDialog } from '@/components/agents/sign-in-dialog'
 import { AssistantPanel } from '@/components/assistant/panel'
 import { useSharedPrompt } from '@/components/launch/shared-prompt'
@@ -20,10 +21,11 @@ import { UpdateCallout } from '@/components/update-callout'
 import { AppBadge, useBadging } from '@/lib/app-badge'
 import { useIsMobile } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import { useAttentionFeed, useKeptRefresh, useQuestionRefresh } from '@/routes/needs-you/attention'
+import { useAttentionFeed } from '@/routes/needs-you/attention'
 import { ProfileDialog } from '@/routes/members/personal'
 import { useTeamRefresh } from '@/routes/team'
 import { useStore } from '@/store'
+import { useHeldRuns } from '@/store/run-history'
 
 export function AppShell() {
   useNavShortcuts()
@@ -72,7 +74,7 @@ export function AppShell() {
         <AssistantPanel />
         <ReconnectPill />
       </div>
-      {mobile || badge ? <AttentionFeed /> : <QuestionFeed />}
+      <AttentionFeed />
       {mobile && <PhoneTabBar />}
       <CommandPalette />
       <PaletteDialogs />
@@ -87,15 +89,12 @@ export function AppShell() {
   )
 }
 
-/** Keeps the attention list fresh for the tab bar and the badge without re-rendering the shell on each change. */
+/** Keep questions, ignored notifications and badges current without re-rendering the shell. */
 function AttentionFeed() {
   useAttentionFeed()
-  return null
-}
-
-/** Without the feed, a desktop still reads the list on each question, card or mention event, which moves no session, and as sessions end. */
-function QuestionFeed() {
-  useQuestionRefresh()
-  useKeptRefresh()
+  // A question or a refused start can belong to a session outside the first page.
+  const asks = useStore((s) => s.askItems)
+  const blocked = useStore((s) => s.blockedItems)
+  useHeldRuns(useMemo(() => [...Object.keys(asks ?? {}), ...Object.keys(blocked ?? {}).filter((id) => !asks?.[id])], [asks, blocked]))
   return null
 }

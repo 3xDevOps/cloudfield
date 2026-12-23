@@ -539,7 +539,7 @@ func TestConnectorReadTools(t *testing.T) {
 	}
 	many := make([]protocol.AttentionItem, 45)
 	for i := range many {
-		many[i] = protocol.AttentionItem{Kind: protocol.AttentionKindReady, RunID: fmt.Sprintf("run-%d", i)}
+		many[i] = protocol.AttentionItem{Kind: protocol.AttentionKindBlocked, RunID: fmt.Sprintf("run-%d", i)}
 	}
 	sudo := &protocol.AttentionRequest{ID: "sudo-1", Kind: "permission", Title: "Run as root in /tmp: kill 1", Options: []protocol.AttentionOption{
 		{ID: "allow-once", Label: "Allow once", Kind: "allow_once"}, {ID: "deny-once", Label: "Deny", Kind: "reject_once"}}}
@@ -552,13 +552,13 @@ func TestConnectorReadTools(t *testing.T) {
 	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many})
 	text, out = run(t, cs, "aether_needs_attention", nil)
 	items := out["items"].([]any)
-	if text != "Showing 30 of 45 items. 5 items need you, pending requests first, then oldest first. 40 finished sessions await review last; they are not blocking." ||
+	if text != "Showing 30 of 45 items. 45 items need you, pending requests first, then oldest first." ||
 		len(items) != 30 || out["total"] != float64(45) {
 		t.Fatalf("aether_needs_attention past the cap = %q", text)
 	}
-	want := []string{"run-3", "run-10", "run-20", "run-44", "run-40"}
+	want := []string{"run-3", "run-10", "run-20", "run-44"}
 	for i := 0; len(want) < 30; i++ {
-		if !slices.Contains([]int{3, 10, 20, 40, 44}, i) {
+		if !slices.Contains([]int{3, 10, 20, 44}, i) {
 			want = append(want, fmt.Sprintf("run-%d", i))
 		}
 	}
@@ -607,10 +607,7 @@ func TestConnectorReadTools(t *testing.T) {
 		t.Fatalf("stalled rows = %v, want each rule's own label and the name of one this build does not know", rows)
 	}
 
-	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: many[:2]})
-	if text, _ = run(t, cs, "aether_needs_attention", nil); text != "Nothing needs you. 2 finished sessions await review last; they are not blocking." {
-		t.Fatalf("aether_needs_attention with only finished sessions = %q", text)
-	}
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{})
 
 	f.answers[protocol.MethodInsightsGet] = func(raw json.RawMessage) (any, error) {
 		var p protocol.InsightsParams
@@ -1587,28 +1584,6 @@ func TestConnectorLaunchWaitsForRoom(t *testing.T) {
 
 func unreadable(err error) func(json.RawMessage) (any, error) {
 	return func(json.RawMessage) (any, error) { return nil, err }
-}
-
-// A kept checkout's row names its subsessions, whose words are untrusted,
-// up to a cap its reason counts past.
-func TestNeedsAttentionListsKeptSubsessions(t *testing.T) {
-	f := newFake(t)
-	kept := make([]protocol.AttentionKept, maxKept+1)
-	for i := range kept {
-		kept[i] = protocol.AttentionKept{RunID: fmt.Sprintf("run-%d", i), Title: "review", Branch: "cloudfield/review", Reason: strings.Repeat("s", maxReport+50)}
-	}
-	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
-		{Kind: protocol.AttentionKindCheckoutKept, RunID: "run-lead", WorkspaceID: "ws-1", Reason: "Checkouts kept for 11 subsessions", Kept: kept},
-	}})
-	_, out := run(t, connectorSession(t, f), "aether_needs_attention", nil)
-	untrusted := out["items"].([]any)[0].(map[string]any)["untrusted"].(map[string]any)
-	rows, _ := untrusted["kept"].([]any)
-	if len(rows) != maxKept || untrusted["reason"] != "Checkouts kept for 11 subsessions" {
-		t.Fatalf("untrusted = %v, want %d subsessions under a reason that counts them all", untrusted, maxKept)
-	}
-	if row := rows[0].(map[string]any); row["run_id"] != "run-0" || row["branch"] != "cloudfield/review" || row["reason"] != clip(kept[0].Reason, maxReport) {
-		t.Fatalf("a kept subsession = %v, want its id and branch, and its reason cut", row)
-	}
 }
 
 // The server cuts the reason a blocked report puts on its session at 256

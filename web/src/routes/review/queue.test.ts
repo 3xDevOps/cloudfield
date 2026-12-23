@@ -26,10 +26,8 @@ function context(...runs: Run[]): StateContext {
     roomStatus: {},
     pausedRuns: {},
     startingRuns: {},
-    endedItems: {},
     askItems: {},
-    keptItems: {},
-    serverOffset: 0,
+    ignoredItems: {},
     now: Date.parse('2026-08-14T12:00:00Z'),
   }
 }

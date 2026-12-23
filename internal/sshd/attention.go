@@ -49,8 +49,6 @@ type attentionRun struct {
 	carry   []carryRequest
 	inputs  []domain.RunInputRequest
 	pending []acphost.Request
-	// ending is whether the live run's end is under way.
-	ending bool
 	// open are the run's open room questions and queued steer requests,
 	// oldest first, read only when a room row can hold.
 	open []*store.RoomMessage
@@ -103,10 +101,6 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			return nil, invalidParams("defaulted_since: " + err.Error())
 		}
 	}
-	kept, err := s.keptRuns(ctx)
-	if err != nil {
-		return nil, rpcError(err)
-	}
 	conn, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	person := !fromAssistant(ctx) && conn.connector == ""
 	items := []protocol.AttentionItem{}
@@ -117,9 +111,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
 		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names, person: person}
-		// Only an open session, or a success its owner has still to
-		// review, can hold a row; a question also one that ended.
-		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
+		runs, err := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, true, nil)
 		if err != nil {
 			return nil, rpcError(err)
 		}
@@ -160,20 +152,16 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			return nil, rpcError(listErr)
 		}
 		for _, run := range ended {
-			// One a first read listed as live, and ended since, has its row.
-			if !reachesRun(actor, run) || slices.ContainsFunc(items, func(it protocol.AttentionItem) bool {
-				return it.RunID == string(run.ID) && it.Kind != protocol.AttentionKindAsk
-			}) {
+			reason, blocked := carriedParentRefusal(run.Reason)
+			if !blocked || run.Status != domain.RunFailed || !reachesRun(actor, run) || built[run.ID] != nil {
 				continue
 			}
-			item, err := s.endedItem(ctx, run)
-			if err != nil {
-				return nil, rpcError(err)
-			}
 			built[run.ID] = run
-			items = append(items, item)
+			items = append(items, protocol.AttentionItem{
+				Kind: protocol.AttentionKindBlocked, RunID: string(run.ID), WorkspaceID: string(ws.ID),
+				Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()), Reason: reason,
+			})
 		}
-		items = s.keptItems(ctx, ws.ID, actor, member, kept, items)
 	}
 	if p.WorkspaceID == "" {
 		cards, err := s.dailyCardItems(ctx, member, slices.Concat(items, defaulted))
@@ -182,15 +170,8 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 		}
 		items = append(items, cards...)
 	}
-	// A finished run asks nothing of anyone, so it follows every row that does.
 	slices.SortStableFunc(items, func(a, b protocol.AttentionItem) int {
-		finished := func(it protocol.AttentionItem) int {
-			if it.Kind == protocol.AttentionKindReady {
-				return 1
-			}
-			return 0
-		}
-		return cmp.Or(cmp.Compare(finished(a), finished(b)), compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
+		return cmp.Or(compareSince(a.Since, b.Since), cmp.Compare(a.RunID, b.RunID))
 	})
 	items, defaulted, revErr := s.listCurrentRevisions(ctx, member, items, defaulted)
 	if revErr != nil {
@@ -202,10 +183,21 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if recErr := s.markRecommends(ctx, member, items); recErr != nil {
 		return nil, rpcError(recErr)
 	}
-	if readErr := s.attentionReads(ctx, member, built, items, defaulted); readErr != nil {
+	// Split after recipient and picture checks, before a carried session's
+	// default can be redacted. Both lists have the same answer rights.
+	var optional []protocol.AttentionItem
+	items = slices.DeleteFunc(items, func(it protocol.AttentionItem) bool {
+		q := it.Question
+		if q == nil || q.Answers && !protocol.OptionalQuestion(q.Source, q.Urgency, q.Default) {
+			return false
+		}
+		optional = append(optional, it)
+		return true
+	})
+	if readErr := s.attentionReads(ctx, member, built, items, optional, defaulted); readErr != nil {
 		return nil, rpcError(readErr)
 	}
-	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}
+	result := protocol.AttentionListResult{Items: items, Optional: optional, Defaulted: defaulted}
 	if asked {
 		result.ReadAt = readAt.UTC().Format(time.RFC3339Nano)
 	}
@@ -241,54 +233,9 @@ func (s *Server) attentionRequest(ctx context.Context, member domain.MemberID, r
 	return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: "session " + p.RunID + " has no request " + p.AnswerID + " pending for you; it may be answered already"}
 }
 
-// endedShownFor bounds how long a session the server ended stays listed
-// unopened, so a server's older history is not listed on an upgrade.
+// A refused start that only the owner can unblock stays until opened,
+// without surfacing old history on upgrade.
 const endedShownFor = 7 * 24 * time.Hour
-
-// unmergedWork and continueBranch are around " on <branch>" in the reason
-// of an ended item whose session has unmerged work, after its endedLead.
-const (
-	unmergedWork   = " with unmerged work"
-	continueBranch = " · open it to continue from the branch"
-)
-
-func endedLead(run *domain.Run) string {
-	if run.Status == domain.RunFailed {
-		return "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
-	}
-	return "Ended by a server restart"
-}
-
-// endedItem is the row of a session of the viewer's that the server ended
-// and no member has opened since: it failed with no report from its agent,
-// or a server restart interrupted it. Its owner believes it is working.
-func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, error) {
-	lead := endedLead(run)
-	// Its words claim only what the server knows: a commit on the branch
-	// that workMerged finds merged nowhere. An open pull request of another
-	// repository says nothing of this branch.
-	reason := lead + " before it finished · open it to see where it stopped"
-	if held, ok := carriedParentRefusal(run.Reason); ok {
-		reason = held
-	}
-	item := func() (protocol.AttentionItem, error) {
-		return protocol.AttentionItem{
-			Kind: protocol.AttentionKindEnded, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
-			Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()), Reason: reason,
-		}, nil
-	}
-	if _, held := carriedParentRefusal(run.Reason); held || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
-		return item()
-	}
-	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
-	if err != nil {
-		return protocol.AttentionItem{}, err
-	}
-	if merged, _ := s.workMerged(ctx, run, prs, false); !merged {
-		reason = lead + unmergedWork + " on " + run.Branch + continueBranch
-	}
-	return item()
-}
 
 // compareSince orders RFC 3339 times oldest first, an unknown one last.
 func compareSince(a, b string) int {
@@ -331,7 +278,6 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		r.stalled = s.cfg.Runs.Stalled(run.ID, run.Activity)
 		r.warning = s.cfg.Runs.Warning(run.ID, run.Activity)
 		r.conversationErr = s.cfg.Runs.Sleep(run.ID).ConversationError
-		r.ending = s.cfg.Runs.Sandbox(run.ID).State == protocol.SandboxEnding
 		r.opened = s.cfg.Runs.InputOpened(run.ID)
 		for _, in := range r.inputs {
 			if in.SessionID != domain.CarrySessionID || s.cfg.Carry == nil {
@@ -424,7 +370,6 @@ type attentionRow struct {
 	resolvers  func(r *attentionRun) []domain.MemberID
 	admins     bool
 	background bool
-	completed  bool
 	fill       func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem)
 }
 
@@ -675,13 +620,13 @@ var attentionRows = []attentionRow{
 		kind:       protocol.AttentionKindNeedsInput,
 		background: true,
 		holds: func(r *attentionRun, viewer attentionViewer) bool {
-			return r.run.Activity == domain.ActivityNeedsYou && !r.startAsked(viewer)
+			return r.run.Activity == domain.ActivityNeedsYou && r.run.NeedsAttention(false) && !r.startAsked(viewer)
 		},
 		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			reason, warning := r.run.Reason, warned(r.warning)
 			switch {
-			case turnCutShort(reason):
+			case strings.HasPrefix(reason, domain.StoppedShortReasonPrefix):
 				item.Reason = plainReason(reason) + warning + " · reply to continue"
 			// The reason says what to do, and it is not a reply: one would
 			// wait behind the same turn, and merging is not the agent's. A
@@ -706,21 +651,6 @@ var attentionRows = []attentionRow{
 		},
 	},
 	{
-		kind:       protocol.AttentionKindReady,
-		background: true,
-		completed:  true,
-		holds: func(r *attentionRun, _ attentionViewer) bool {
-			return r.run.Review == domain.ReviewReady && r.run.AwaitsReview(false) && (!r.live() || !r.ending)
-		},
-		resolvers: owner,
-		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason = "Finished: review the result"
-			if at := since(r.run.ReviewSince()); at != "" {
-				item.Since = at
-			}
-		},
-	},
-	{
 		kind:       protocol.AttentionKindFailed,
 		background: true,
 		holds: func(r *attentionRun, _ attentionViewer) bool {
@@ -734,8 +664,6 @@ var attentionRows = []attentionRow{
 			}
 		},
 	},
-	// After the outcome rows: an outcome awaiting its owner comes first, as
-	// in push.
 	{
 		kind:       protocol.AttentionKindCheckoutRefused,
 		background: true,
@@ -749,8 +677,7 @@ var attentionRows = []attentionRow{
 
 func (row attentionRow) applies(r *attentionRun, viewer attentionViewer) bool {
 	run := r.run
-	standing := r.live() && !r.held || row.completed && run.Status == domain.RunCompleted
-	if !standing || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r, viewer) {
+	if !r.live() || r.held || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r, viewer) {
 		return false
 	}
 	return row.admins && viewer.admin || slices.Contains(row.resolvers(r), viewer.id)

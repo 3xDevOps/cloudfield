@@ -12,8 +12,7 @@ import {
 import { extraRepoCount, repoLabel } from '@/lib/repos'
 import { rootKey, runKey, runParents } from '@/routes/board/map-layout'
 import type { Member, RunWait } from '@/lib/types'
-import { useStore, type RootState } from '@/store'
-import { serverOffset } from '@/store/assistant-notice'
+import type { RootState } from '@/store'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 /** An empty workspace scopes nothing, as before hydration names one; an empty owner, a member id, filters nobody. */
@@ -106,10 +105,9 @@ export function stateContextOf(s: RootState, now: number): StateContext {
     pausedRuns: s.pausedRuns,
     terminals: s.terminals,
     startingRuns: s.startingRuns,
-    endedItems: s.endedItems,
     askItems: s.askItems,
-    keptItems: s.keptItems,
-    serverOffset: serverOffset(useStore),
+    blockedItems: s.blockedItems,
+    ignoredItems: s.ignoredItems,
     now,
   }
 }

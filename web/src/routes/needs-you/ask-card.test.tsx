@@ -52,10 +52,26 @@ async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] =
     useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readCutoff: undefined, error: undefined })
   })
   render(<AppShell />)
-  return { cards: within(await screen.findByRole('list', { name: 'Needs you' })), list, info }
+  const cards = within(await screen.findByRole('list', { name: 'Needs you' }))
+  if (defaulted.length) fireEvent.mouseDown(screen.getByRole('tab', { name: 'Optional' }), { button: 0 })
+  return { cards, list, info }
 }
 
 describe('a session\'s question in Needs you', () => {
+  it('keeps asynchronous decisions answerable without adding a waiting card or count', async () => {
+    const answer = vi.spyOn(api, 'questionAnswer').mockResolvedValue({ state: 'answered' })
+    onTestFinished(() => answer.mockRestore())
+    const { list } = await showNeedsYou([ask('run_a', question({ urgency: 'blocking' }))])
+    list.mockResolvedValue({ items: [], optional: [ask('run_b', question({ id: 'q-optional' }))] })
+    await act(() => refreshAttention())
+    expect(screen.getByText('Nothing needs you')).toBeDefined()
+    expect(screen.queryByRole('list', { name: 'Needs you' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Waiting' })).toBeDefined()
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Optional' }), { button: 0 })
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer: Merge now' }))
+    await waitFor(() => expect(answer).toHaveBeenCalledWith('q-optional', { option_id: 'merge' }))
+  })
+
   it('shows what the viewer’s own Assistant recommends beside the session’s pick, by label or none', async () => {
     const { cards } = await showNeedsYou([ask('run_a', question({ recommends: 'wait' })), ask('run_b', question({ id: 'q-2', recommends: 'none' }))])
     const first = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))

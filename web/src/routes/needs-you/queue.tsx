@@ -5,7 +5,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 
 /** The Waiting list's keys: the request they act on, and how a request moves to the end of the list. */
-export const Queue = createContext<{ current?: string; onCurrent: (key: string) => void; onLater: (key: string) => void } | null>(null)
+export const Queue = createContext<{ current?: string; onCurrent: (key: string) => void; onLater: (key: string) => void; onIgnore: (key: string) => void; restoring: boolean } | null>(null)
 
 /**
  * Where a request card stands in the Waiting list. `held`: the keys act on it. `item` goes on its list item, which
@@ -18,10 +18,17 @@ export function useQueued(key: string) {
     held,
     item: queue ? { 'data-queue-key': key, onFocus: () => queue.onCurrent(key) } : {},
     later: queue && (
-      <Button type="button" variant="ghost" size="sm" className="ml-auto max-md:flex-none!" aria-keyshortcuts={held ? 'Escape' : undefined} onClick={() => queue.onLater(key)}>
-        Later
-        {held && <Kbd aria-hidden className="coarse:hidden">Esc</Kbd>}
-      </Button>
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1 max-md:flex-none!">
+        {!queue.restoring && (
+          <Button type="button" variant="ghost" size="sm" aria-keyshortcuts={held ? 'Escape' : undefined} onClick={() => queue.onLater(key)}>
+            Later
+            {held && <Kbd aria-hidden className="coarse:hidden">Esc</Kbd>}
+          </Button>
+        )}
+        <Button type="button" variant="ghost" size="sm" title={queue.restoring ? 'Return to Waiting' : 'Hide on this device without answering'} onClick={() => queue.onIgnore(key)}>
+          {queue.restoring ? 'Restore' : 'Ignore'}
+        </Button>
+      </span>
     ),
   }
 }

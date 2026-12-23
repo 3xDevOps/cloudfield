@@ -1111,10 +1111,18 @@ func TestRestartWaitsForTheSchedulerToRecoverRuns(t *testing.T) {
 	h.start()
 	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "turn interrupted")
 	close(h.recovered)
-	h.eventually("the interrupted turn", func() bool { return len(h.notices(w.ID)) == 2 })
+	h.eventually("the recovered state", func() bool {
+		var o protocol.WatchObserved
+		return json.Unmarshal(h.watchState(w.ID).Observed, &o) == nil && o.RunStatus == string(domain.RunNeedsAttention) && o.Need == ""
+	})
 	h.settle()
-	if got := bodies(h.notices(w.ID)); len(got) != 2 || got[1] != "needs_you: Turn interrupted, send a message to continue" {
-		t.Fatalf("notices = %q, want the question, then the interrupted turn once", got)
+	if got := bodies(h.notices(w.ID)); len(got) != 1 {
+		t.Fatalf("notices = %q, want only the original question", got)
+	}
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "turn ended: max_tokens")
+	h.eventually("the hard stop", func() bool { return len(h.notices(w.ID)) == 2 })
+	if got := bodies(h.notices(w.ID)); got[1] != "needs_you: Turn ended (max_tokens), send a message to continue" {
+		t.Fatalf("notices = %q, want the hard stop", got)
 	}
 }
 

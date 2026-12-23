@@ -139,7 +139,6 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	want := map[domain.RunID][2]string{
 		permission.ID:       {protocol.AttentionKindPermission, "Permission requested"},
 		asks.ID:             {protocol.AttentionKindNeedsInput, "Agent asks: which database?"},
-		interrupted.ID:      {protocol.AttentionKindNeedsInput, "Turn interrupted · reply to continue"},
 		warned.ID:           {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — Codex dismissed questions that could not be recorded for you to see: no space left on device · reply to continue"},
 		overDisk.ID:         {protocol.AttentionKindNeedsInput, "disk limit: 32.1 GB of 32.0 GB"},
 		notStarted.ID:       {protocol.AttentionKindNeedsInput, "Sandbox did not start: fake runtime: no room to start"},
@@ -155,7 +154,6 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		cannotCarry.ID:      {protocol.AttentionKindNeedsInput, "Sandbox did not start: " + carriedOnly},
 		childCannotCarry.ID: {protocol.AttentionKindNeedsInput, "Sandbox did not start: " + carriedChild},
 		failed.ID:           {protocol.AttentionKindFailed, "Agent reported failure; review the result. Session remains open for follow-up."},
-		finished.ID:         {protocol.AttentionKindReady, "Finished: review the result"},
 		childBlocked.ID:     {protocol.AttentionKindBlocked, "Blocked: no credentials"},
 	}
 	for id, w := range want {
@@ -164,7 +162,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 			t.Errorf("session %s = %+v, want kind %q reason %q", id, item, w[0], w[1])
 		}
 	}
-	for _, id := range []domain.RunID{paused.ID, working.ID, subsessions.ID, ci.ID, process.ID, lead.ID, heldSuccess.ID, heldFailure.ID, bobs.ID, e.run.ID} {
+	for _, id := range []domain.RunID{interrupted.ID, finished.ID, paused.ID, working.ID, subsessions.ID, ci.ID, process.ID, lead.ID, heldSuccess.ID, heldFailure.ID, bobs.ID, e.run.ID} {
 		if item, ok := got[id]; ok {
 			t.Errorf("session %s listed for Ada: %+v", id, item)
 		}
@@ -179,18 +177,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		t.Errorf("stalled = %q on the stalled session, %q on a broken wait and %q on a question, want it on the first only",
 			got[late.ID].Stalled, got[stranded.ID].Stalled, got[asks.ID].Stalled)
 	}
-	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodAttentionList, protocol.AttentionListParams{})
-	if perr != nil {
-		t.Fatal(perr)
-	}
-	var listed protocol.AttentionListResult
-	if err := json.Unmarshal(raw, &listed); err != nil {
-		t.Fatal(err)
-	}
-	if last := listed.Items[len(listed.Items)-1]; last.RunID != string(finished.ID) {
-		t.Errorf("last item = %s, want the oldest item, finished, after every item that asks something", last.RunID)
-	}
-	raw, perr = callJSON(t, e, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(warned.ID)})
+	raw, perr := callJSON(t, e, e.member.ID, protocol.MethodRunGet, protocol.RunIDParams{RunID: string(warned.ID)})
 	if perr != nil {
 		t.Fatal(perr)
 	}

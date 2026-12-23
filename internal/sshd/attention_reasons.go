@@ -99,7 +99,3 @@ func warned(warning string) string {
 	}
 	return " — " + warning
 }
-
-func turnCutShort(reason string) bool {
-	return reason == "turn interrupted" || strings.HasPrefix(reason, "turn ended: ")
-}

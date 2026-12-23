@@ -26,10 +26,7 @@ func (h *harness) child(parent *domain.Run, task string) *domain.Run {
 	return run
 }
 
-// An attached subsession's kept checkout is never pushed: not while its
-// parent is open, not once that ended, whose own is pushed as any session's,
-// and not after a restart. A detached one's is its owner's to hear of.
-func TestAnAttachedSubsessionsKeptCheckoutIsNotPushed(t *testing.T) {
+func TestSubsessionCheckoutsStayQuietEvenAfterDetaching(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	parent := h.run(h.ada, "lead", domain.LaunchACP)
@@ -40,25 +37,17 @@ func TestAnAttachedSubsessionsKeptCheckoutIsNotPushed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// next keeps run's checkout, whose push is the next the phone gets, so
-	// one of the attached subsession before it fails here.
-	next := func(run *domain.Run) {
-		t.Helper()
-		h.keep(run, run.ID, "a stash holds work")
-		phone.expect(t, notification{Title: run.Task, Body: "Checkout kept for branch cloudfield/ship: Resume the session to work in it, or Discard it", Run: string(run.ID)})
-		phone.expectNone(t, testQuiet)
-		h.clock.advance(burstWindow)
-	}
 	h.keep(attached, attached.ID, "a stash holds work")
-	next(detached)
+	h.keep(detached, detached.ID, "a stash holds work")
+	phone.expectNone(t, testQuiet)
 	if err := h.db.SetRunCheckout(h.ctx, parent.ID, "/data/checkouts/lead", "cloudfield/ship"); err != nil {
 		t.Fatal(err)
 	}
 	h.status(parent, domain.RunInterrupted, "", "server restarted")
-	next(parent)
+	h.keep(parent, parent.ID, "a stash holds work")
 	h.restart()
-	next(h.ended("other"))
-	if rows, err := h.db.ListPublishRefusals(h.ctx, attached.ID); err != nil || len(rows) != 1 || rows[0].Told {
-		t.Errorf("the attached subsession's rows = %+v, %v; want its checkout kept and not recorded told", rows, err)
+	phone.expectNone(t, testQuiet)
+	if rows, err := h.db.ListPublishRefusals(h.ctx, attached.ID); err != nil || len(rows) != 1 || rows[0].Outcome != domain.PublishCheckoutKept {
+		t.Errorf("the attached subsession's rows = %+v, %v; want its checkout kept", rows, err)
 	}
 }

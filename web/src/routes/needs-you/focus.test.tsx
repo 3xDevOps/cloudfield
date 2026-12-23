@@ -349,6 +349,7 @@ describe('Focus in Needs you', () => {
     await showNeedsYou([])
     vi.mocked(api.attentionList).mockResolvedValue({ items: [], defaulted: [late] })
     await act(() => refreshAttention())
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Optional' }), { button: 0 })
     const card = within(await screen.findByRole('group', { name: `session run_a: ${chart.text}` }))
     fireEvent.click(card.getByRole('button', { name: 'Send a different answer' }))
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q-chart' } })

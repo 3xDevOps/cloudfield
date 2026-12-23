@@ -16,9 +16,7 @@ import { shortcutLabel } from '@/lib/keybindings'
 import { markOf, runLabel, stateDetail, stateTone } from '@/lib/status'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { AnswerRefusals, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useMentions, useWaitingCards } from '@/routes/needs-you/attention'
-import { HeadedList } from '@/routes/needs-you/headed-list'
-import { MentionCard } from '@/routes/needs-you/mention-card'
+import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionSupported, useWaitingCards } from '@/routes/needs-you/attention'
 import { keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
 import { useStore } from '@/store'
 import { useSidebarGroups } from '@/store/hooks'
@@ -85,13 +83,6 @@ function SinceRow({ row }: { row: RunRow }) {
   )
 }
 
-/** Keeps the waiting list in step while the panel is open, as the Needs you page does. */
-function Feed() {
-  useAttentionFeed()
-  useEffect(() => void refreshAttention(), [])
-  return null
-}
-
 /** What needs the viewer, answered in place with the cards Needs you shows. */
 function Waiting({ fallback }: { fallback: RunRow[] }) {
   const supported = useAttentionSupported()
@@ -107,13 +98,14 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
     return group && group.item !== item ? [] : [{ key: group?.key ?? keyOf(item), item, group }]
   })
   const rows = supported ? [] : fallback
-  const count = shown.length + mentions.length + merges.length + rows.length
-  const feed = supported && <Feed />
+  const count = shown.length + merges.length + rows.length
+  useEffect(() => {
+    if (supported) void refreshAttention()
+  }, [supported])
   const refusals = <AnswerRefusals listed={shown.flatMap(({ item }) => (item.question ? [item.question.id] : []))} />
-  if (count === 0 && !loading && !error) return <>{feed}{refusals}</>
+  if (count === 0 && !loading && !error) return refusals
   return (
     <Section title="Needs you" count={count}>
-      {feed}
       {error && (
         <Callout tone="failed" role="alert" title="Could not read what needs you" actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}>
           {error}

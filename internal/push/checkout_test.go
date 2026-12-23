@@ -66,47 +66,32 @@ func (h *harness) current(run *domain.Run, key domain.RunID) {
 	h.publish(run, events.RunDiffPayload{Files: []events.FileDiffStat{}})
 }
 
-// The checkout the server keeps for an ended session is told to its owner
-// once, when it is first kept: not again as the hourly pass records it
-// anew, nor after a restart; discarding it clears the notification.
-func TestAKeptCheckoutIsToldOnce(t *testing.T) {
+func TestKeptCheckoutsStayQuietAcrossRestartsAndLeaveOldDigests(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	run := h.ended("ship")
+	h.keep(run, run.ID, "a stash holds work")
 	phone.expectNone(t, testQuiet)
-	want := notification{Title: "ship", Body: "Checkout kept for branch cloudfield/ship: Resume the session to work in it, or Discard it", Run: string(run.ID)}
-
-	h.keep(run, run.ID, "scheduler: check session's checkout: the check of the 2048-byte pack passed its 15m0s limit")
-	phone.expect(t, want)
-	h.keep(run, run.ID, "scheduler: check session's checkout: the check of the 2048-byte pack passed its 30m0s limit")
+	h.restart()
 	phone.expectNone(t, testQuiet)
-
-	if err := h.db.DeletePublishRefusal(h.ctx, run.ID, run.ID); err != nil {
+	h.keep(run, run.ID+"-extra", "a stash holds work")
+	phone.expectNone(t, testQuiet)
+	if items := h.digestItems(h.ada); len(items) != 0 {
+		t.Fatalf("kept checkouts queued for a digest: %+v", items)
+	}
+	if err := h.svc.Queue(h.ctx, &store.DigestItem{
+		MemberID: h.ada.ID, Source: runSource, RunID: run.ID, Kind: KindNeed, Title: run.Task,
+		Key: string(h.ada.ID) + "|kept:" + string(run.ID) + "," + string(run.ID) + "-extra", CreatedAt: h.clock.now().Add(-time.Hour),
+	}); err != nil {
 		t.Fatal(err)
 	}
-	h.publish(run, events.TimelinePayload{Kind: events.TimelineNote, Message: "Discarded the checkout Cloudfield kept for this session."})
-	phone.expect(t, notification{Title: "ship", Body: clearedBody, Run: string(run.ID), Clear: true})
-
-	h.keep(run, run.ID, "a stash holds work")
-	phone.expect(t, want)
-	h.restart()
+	if err := h.svc.sendDigest(h.ctx, h.ada.ID); err != nil {
+		t.Fatal(err)
+	}
 	phone.expectNone(t, testQuiet)
-	h.keep(run, run.ID, "a stash holds work")
-	phone.expectNone(t, testQuiet)
-}
-
-// Kept checkouts of a session's repositories are told in one need that
-// names how many are kept: a second repository's kept checkout is pushed
-// with the count, also when the server restarted in between.
-func TestEachKeptRepositoryIsTold(t *testing.T) {
-	h := newHarness(t)
-	phone := h.subscribe(h.ada)
-	run := h.ended("ship")
-	h.keep(run, run.ID, "a stash holds work")
-	phone.expect(t, notification{Title: "ship", Body: "Checkout kept for branch cloudfield/ship: Resume the session to work in it, or Discard it", Run: string(run.ID)})
-	h.restart()
-	h.keep(run, run.ID+"-extra", "a stash holds work")
-	phone.expect(t, notification{Title: "ship", Body: "Checkouts kept in 2 repositories for branch cloudfield/ship: Resume the session to work in them, or Discard them", Run: string(run.ID)})
+	if items := h.digestItems(h.ada); len(items) != 0 {
+		t.Fatalf("legacy kept checkout left in digest: %+v", items)
+	}
 }
 
 // An open session's diff that a refusal stopped is told once, with the
@@ -309,11 +294,7 @@ func TestAPushTellsEveryRefusalStandingThen(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 }
 
-// A session's reported outcome comes before a refusal of its checkout while
-// it awaits its owner, as in Needs you: a success awaiting review and an
-// unseen failure are pushed as themselves, and once the success is
-// reviewed or the failure seen the refusal is pushed, since its stored time.
-func TestAReportedOutcomeComesBeforeARefusal(t *testing.T) {
+func TestOnlyAnUnseenFailureTakesPrecedenceOverACheckoutRefusal(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	h.level(h.ada, protocol.NotifyAll)
@@ -330,17 +311,10 @@ func TestAReportedOutcomeComesBeforeARefusal(t *testing.T) {
 	}
 	run := h.run(h.ada, "Tidy the build", domain.LaunchACP)
 	h.finish(run)
-	phone.expect(t, notification{Title: "Tidy the build", Body: finishedBody, Run: string(run.ID)})
 	h.refuse(run, run.ID, ceiling)
-	phone.expectNone(t, testQuiet)
-	h.clock.advance(time.Hour)
-	if _, _, err := h.db.SetRunReview(h.ctx, run.ID, domain.ReviewAccepted, domain.ReviewReady); err != nil {
-		t.Fatal(err)
-	}
-	h.publish(run, events.RunReviewPayload{Review: domain.ReviewAccepted})
 	phone.expect(t, refusal(run))
 	if got, want := phone.since.Load(), since(run); got != want {
-		t.Fatalf("the refusal pushed after the review carries since %d, want %d", got, want)
+		t.Fatalf("the refusal pushed during review carries since %d, want %d", got, want)
 	}
 	phone.expectNone(t, testQuiet)
 
@@ -438,19 +412,6 @@ func TestAToldRefusalClearsWhatWasShownInItsPlace(t *testing.T) {
 		h.runs.set(run.ID)
 		h.publish(run, events.RunInputPayload{})
 		phone.expect(t, notification{Title: "Tidy the build", Body: clearedBody, Run: string(run.ID), Clear: true})
-		heard.cleared(t, run.ID)
-		phone.expectNone(t, testQuiet)
-	})
-	t.Run("a review accepted", func(t *testing.T) {
-		h, phone, heard, run := told(t, "Bump deps")
-		h.finish(run)
-		phone.expect(t, notification{Title: "Bump deps", Body: finishedBody, Run: string(run.ID)})
-		heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, finishedBody, ""))
-		if _, _, err := h.db.SetRunReview(h.ctx, run.ID, domain.ReviewAccepted, domain.ReviewReady); err != nil {
-			t.Fatal(err)
-		}
-		h.publish(run, events.RunReviewPayload{Review: domain.ReviewAccepted})
-		phone.expect(t, notification{Title: "Bump deps", Body: clearedFinishedBody, Run: string(run.ID), Clear: true})
 		heard.cleared(t, run.ID)
 		phone.expectNone(t, testQuiet)
 	})

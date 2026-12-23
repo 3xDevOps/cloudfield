@@ -169,7 +169,7 @@ test('a paused run never notifies', async () => {
   assert.equal(shown.length, 0)
 })
 
-test('an interrupted or stopped turn asks for a message; a cancelled one stays quiet', async () => {
+test('interrupted and cancelled turns stay quiet; hard stops and stalls need a person', async () => {
   const cancelled = lead('r10')
   await status(cancelled, { status: 'needs-attention', state: 'idle', reason: 'turn cancelled' })
   assert.equal(shown.length, 0)
@@ -180,12 +180,11 @@ test('an interrupted or stopped turn asks for a message; a cancelled one stays q
   await status(stopped, { status: 'needs-attention', state: 'needs-you', reason: 'turn ended: max_tokens' })
   const stranded = lead('r13')
   await status(stranded, { status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', reason: 'wait broken: run:run-1:finished resolved, but the agent was not woken' })
-  // A message behind a turn is shown in Needs you and not announced.
   await status(lead('r14'), { status: 'needs-attention', state: 'needs-you', cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })
   assert.deepEqual(shown.map((n) => n.options.body), [
-    'Turn interrupted, send a message to continue',
     'Turn ended (max_tokens), send a message to continue',
     'Wait broken, send a message to continue: run:run-1:finished resolved, but the agent was not woken',
+    'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it',
   ])
 })
 
@@ -199,28 +198,13 @@ test('an unseen failure needs you until the owner sees it', async () => {
   assert.equal(badge, 0)
 })
 
-test('a success ready for review notifies once, quietly, outside the badge, until it is put off', async () => {
+test('a success ready for review clears the previous blocker without a replacement', async () => {
   const run = lead('r6')
-  await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
+  await status(run, { status: 'needs-attention', state: 'needs-you', reason: 'blocked: credentials' })
+  await status(run, { state: 'finished', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
   assert.equal(shown.length, 1)
-  assert.equal(shown[0].options.body, 'Finished: review the result')
-  assert.equal(shown[0].options.silent, true)
-  assert.equal(badge, 0, 'a finished run asks nothing, so the badge does not count it')
-  await status(run, {})
-  assert.equal(shown.length, 1)
-
-  await review(run, 'later')
   assert.ok(shown[0].closed)
-  await status(run, {})
-  assert.equal(shown.length, 1, 'a success put off for later stays quiet')
-
-  await status(run, { status: 'running', state: 'working', reason: '', review: '' })
-  const now = Date.now()
-  mock.method(Date, 'now', () => now + 6000)
-  await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', status_changed_at: '2026-10-16T00:02:00Z' })
-  assert.equal(shown.length, 2, 'a new success report is announced again')
   assert.equal(badge, 0)
-  mock.restoreAll()
 })
 
 test('a run waiting on subsessions, CI or a process never notifies or counts', async () => {
@@ -234,24 +218,10 @@ test('a run waiting on subsessions, CI or a process never notifies or counts', a
   assert.equal(badge, 0)
 })
 
-test('a completed success notifies until accepted; an old finished run never does', async () => {
-  const run = lead('r9')
-  await status(run, { status: 'completed', state: '', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
-  assert.equal(shown.length, 1)
-  assert.equal(badge, 0)
-  await review(run, 'accepted')
-  assert.ok(shown[0].closed)
-
-  const old = lead('r10')
-  await status(old, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', outcome_unseen: true })
-  assert.equal(shown.length, 1)
-})
-
-test('a success put off while its run is read never notifies', async () => {
-  const run = lead('r11')
-  const read = status(run, { status: 'completed', state: '', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
-  await review(run, 'later')
-  await read
+test('terminal results stay quiet even if unseen', async () => {
+  await status(lead('r9'), { status: 'completed', state: '', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
+  await status(lead('r10'), { status: 'failed', state: 'failed', reason: 'agent failed', outcome_unseen: true })
+  await status(lead('r11'), { status: 'interrupted', state: 'needs-you', reason: 'server restarted', outcome_unseen: true })
   assert.equal(shown.length, 0)
   assert.equal(badge, 0)
 })
@@ -549,41 +519,31 @@ test('a detached subsession notifies like any session', async () => {
   assert.equal(badge, 1)
 })
 
-test('a finished notice closes when a follow-up restarts the run', async () => {
-  const run = lead('r27')
-  await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
-  assert.equal(shown.length, 1)
-  await status(run, { status: 'running', state: 'working', reason: '', review: '' })
-  assert.ok(shown[0].closed)
-})
-
-test("a follow-up closes the session's own finished notice but not a watch's", async () => {
+test("a follow-up leaves a requested watch's finish visible", async () => {
   const run = lead('r28')
   watchWith('wat-28', { kind: 'run', run_id: 'r28' }, { condition: 'finished', title: 'Agent reported done', link: '/?run=r28' })
   await watchChanged({ watch_id: 'wat-28', member_id: 'me', notification_id: 'not-1' })
   const now = Date.now()
   mock.method(Date, 'now', () => now + 6000)
   await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
-  assert.equal(shown.length, 2)
+  assert.equal(shown.length, 1)
   await status(run, { status: 'running', state: 'working', reason: '', review: '' })
-  assert.ok(shown[1].closed, "the session's own notice closes")
   assert.ok(!shown[0].closed, "the watch's notice stays")
   mock.restoreAll()
 })
 
-test("a disconnect after a success closes the session's own success notice", async () => {
+test('a disconnect after a success still needs a person', async () => {
   const run = { ...lead('r29'), acp: true }
   await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
-  assert.equal(shown.length, 1)
   await status(run, { state: 'disconnected', reason: 'enhanced session ended: exit code 1' })
-  assert.ok(shown[0].closed)
-  assert.equal(shown.length, 2)
+  assert.equal(shown.length, 1)
+  assert.equal(shown[0].options.body, 'Agent disconnected: exit code 1')
   assert.equal(badge, 1)
 })
 
-test("a handoff closes the former owner's success notice", async () => {
+test("a handoff closes the former owner's need", async () => {
   const run = { ...lead('r30'), acp: true }
-  await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
+  await status(run, { status: 'needs-attention', state: 'needs-you', reason: 'blocked: no credentials' })
   assert.equal(shown.length, 1)
   run.member_id = 'someone-else'
   await status(run, { state: 'disconnected', reason: 'enhanced session ended: exit code 1' })
