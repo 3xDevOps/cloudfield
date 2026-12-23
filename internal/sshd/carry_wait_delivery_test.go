@@ -119,6 +119,46 @@ func TestCarriedPullRequestWaitDetailReadsTheLineToOutsideAgents(t *testing.T) {
 	}
 }
 
+// TestCarriedWaitersConditionsReadTheLineToOutsideAgents: what a carried
+// session waits on reads as its own text in run.get and run.wait.cancel, a
+// condition with no detail included.
+func TestCarriedWaitersConditionsReadTheLineToOutsideAgents(t *testing.T) {
+	c := newLiftEnv(t)
+	ctx := t.Context()
+	_, admin := addMember(t, c.testEnv, "Abe", domain.RoleAdmin, false)
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{c.run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	written := protocol.WaitCondition{ID: "wat-quokka", Spec: "terminal:quokka:exited", Kind: protocol.WaitKindTerminalExited, State: protocol.WaitCancelled,
+		Summary: "the command in terminal quokka is running", LastError: "read terminal quokka", Observed: protocol.WaitObserved{Command: "quokka"}}
+	c.srv.cfg.Services.Watches = fakeRunWaits{waits: []protocol.WaitCondition{written}}
+	cancel := func(ctx context.Context) protocol.WaitCondition {
+		t.Helper()
+		res, perr := c.srv.runWaitCancel(ctx, admin.ID, []byte(`{"run_id":"`+string(c.run.ID)+`","wait_id":"wat-quokka"}`))
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		return res.(protocol.RunWaitCancelResult).Wait
+	}
+	listed := func(ctx context.Context) protocol.WaitCondition {
+		t.Helper()
+		out := make([]protocol.Run, 1)
+		if err := c.srv.fillWaitConditions(ctx, admin.ID, []*domain.Run{c.run}, out); err != nil {
+			t.Fatal(err)
+		}
+		return out[0].WaitConditions[0]
+	}
+	for name, read := range map[string]func(context.Context) protocol.WaitCondition{"run.wait.cancel": cancel, "run.get": listed} {
+		got := read(context.WithValue(ctx, assistantCallKey{}, true))
+		if raw, _ := json.Marshal(got); got.Spec != fmt.Sprintf(carry.HiddenLine, "Ada") || strings.Contains(strings.ReplaceAll(string(raw), got.ID, ""), "quokka") {
+			t.Errorf("%s by an admin's Assistant = %s, want the line and nothing of the session's", name, raw)
+		}
+		if got := read(ctx); got.Spec != written.Spec || got.Summary != written.Summary || got.Observed.Command != "quokka" {
+			t.Errorf("%s by an admin in person = %+v, want it as written", name, got)
+		}
+	}
+}
+
 // TestCarriedDeliveryReadsTheLineToOutsideAgents: knowledge.delivery of a
 // carried session's pack answers an admin's Assistant, outside the tree,
 // with the line in place of a subsession's task, which the

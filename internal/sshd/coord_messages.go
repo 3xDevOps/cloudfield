@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -137,11 +138,11 @@ func (s *Server) coordMessagesList(ctx context.Context, member domain.MemberID, 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	if err := s.redactWaitWakes(ctx, member, page.Items); err != nil {
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if err := s.redactWaitWakes(ctx, member, reads, page.Items); err != nil {
 		return nil, rpcError(err)
 	}
 	out := protocol.CoordMessagesPageFromStore(page)
-	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for i := range out.Messages {
 		reads.WireMessage(ctx, &out.Messages[i])
 	}
@@ -158,8 +159,9 @@ func waitWake(m *store.ListedRunMessage) bool {
 // its first line for members who do not read that session's wait details:
 // the rest holds what the owner's GitHub login or another agent returned.
 // An admin who does read them gets it without the session's other
-// conditions, as the message was judged visible by its own alone.
-func (s *Server) redactWaitWakes(ctx context.Context, member domain.MemberID, items []*store.ListedRunMessage) error {
+// conditions, as the message was judged visible by its own alone, and so
+// does an agent that does not read the session's text.
+func (s *Server) redactWaitWakes(ctx context.Context, member domain.MemberID, reads *carry.Reads, items []*store.ListedRunMessage) error {
 	type access struct{ full, held bool }
 	sees := map[domain.RunID]access{}
 	actor, err := resolveActor(ctx, s.cfg.Store, member)
@@ -176,7 +178,7 @@ func (s *Server) redactWaitWakes(ctx context.Context, member domain.MemberID, it
 			if runErr != nil {
 				return runErr
 			}
-			may = access{full: s.seesWaitDetails(ctx, member, run), held: run.MemberID == member || actor.Role == domain.RoleSuperAdmin}
+			may = access{full: s.seesWaitDetails(ctx, member, run), held: (run.MemberID == member || actor.Role == domain.RoleSuperAdmin) && reads.Line(ctx, m.ToRun) == ""}
 			sees[m.ToRun] = may
 		}
 		if !may.full {

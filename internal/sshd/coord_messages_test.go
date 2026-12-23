@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"sync/atomic"
@@ -105,6 +106,40 @@ func TestCoordMessagesListCutsAWaitsWakeForViewers(t *testing.T) {
 		}
 		if len(list.Messages) != 1 || list.Messages[0].Body != want {
 			t.Fatalf("%s reads %+v, want body %q", member, list.Messages, want)
+		}
+	}
+}
+
+// An Assistant that reads the line for a session's text reads its wake
+// without the other conditions, though another session's report woke it.
+func TestCoordMessagesListLeavesHeldConditionsOutByTheReadRule(t *testing.T) {
+	c := newLiftEnv(t)
+	ctx := t.Context()
+	other := &domain.Run{WorkspaceID: c.ws.ID, MemberID: c.member.ID, Task: "other", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := c.db.CreateRun(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{c.run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	const lead = "Cloudfield: your wait run:x:finished resolved: completed."
+	held := lead + "\n" + domain.WaitNoticeHeld + "\n- terminal:quokka:exited: running"
+	if err := c.db.AppendRunMessage(ctx, &store.RunMessage{WorkspaceID: c.ws.ID, FromRun: c.run.ID, ToRun: c.run.ID, SourceRun: other.ID, Body: held,
+		Kind: store.RunMessageKindMessage, CorrelationID: "wat-gone"}, 100); err != nil {
+		t.Fatal(err)
+	}
+	_, super := addMember(t, c.testEnv, "Sue", domain.RoleSuperAdmin, false)
+	raw, _ := json.Marshal(protocol.CoordMessagesListParams{WorkspaceID: string(c.ws.ID), RunID: string(c.run.ID)})
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want string
+	}{"Assistant": {context.WithValue(ctx, assistantCallKey{}, true), lead}, "person": {ctx, held}} {
+		res, perr := c.srv.coordMessagesList(tc.ctx, super.ID, raw)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		if got := res.(protocol.CoordMessagesListResult).Messages; len(got) != 1 || got[0].Body != tc.want {
+			t.Errorf("a super admin's %s reads %+v, want %q", name, got, tc.want)
 		}
 	}
 }
