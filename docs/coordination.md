@@ -121,7 +121,7 @@ line. The base coordination method set is:
 | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status`, optional `hint` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
-| `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
+| `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id`; `recipient_status` only for a recipient whose model provider [keeps refusing its turns](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing) |
 | `coord.withdraw` | `question_id` | `question_id`, `state` |
 | `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at`, and for an option with pictures `checkout`, `checkout_observed_at`, `checkout_dirty`, `pictures_out_of_date` |
 | `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `drop_waits`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `held_waits`, `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
@@ -245,7 +245,7 @@ earlier message to that peer got at least as far, unless it was retired.
 {"run_id":"run-peer","state":"lineage","last_sent":{"message_id":"msg-example","state":"delivered","created_at":"2026-10-25T13:20:17Z","delivered_at":"2026-10-25T13:21:02Z"}}
 ```
 
-The `recipient_status` in a send, ask or reply receipt is the recipient's lifecycle
+The `recipient_status` in a send or ask receipt is the recipient's lifecycle
 status when the receipt is returned: `queued`, `provisioning`, `running`, or
 `needs-attention`, or `held` while a member controls the recipient subsession
 and the message waits for them to let go. For a recipient that has no
@@ -1623,6 +1623,7 @@ message is durably queued, not read; a `needs-attention` recipient may not
 read it soon. For a recipient whose model provider
 [keeps refusing its turns](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing)
 it reads `needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner <member-id> starts a new conversation or changes the model.`
+A `reply` receipt has a `recipient_status` only for such a recipient.
 `status --peer <run-id>` shows when `last_sent` was delivered
 and acknowledged. A denial states its reason; check `status` instead of retrying.
 `--body-file path` reads a body from a file, and `--body-file -` reads it from

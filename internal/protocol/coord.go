@@ -533,8 +533,9 @@ type CoordReplyParams struct {
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the original receipt"`
 }
 
-// CoordReplyResult is the result of coord.reply. RecipientStatus is as in
-// CoordSendResult.
+// CoordReplyResult is the result of coord.reply. RecipientStatus is
+// set only when the model provider keeps refusing the recipient's turns, so
+// the reply starts none.
 type CoordReplyResult struct {
 	MessageID       string `json:"message_id"`
 	RecipientStatus string `json:"recipient_status,omitempty"`

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -126,6 +127,44 @@ func TestRefusedTurnsStopMailWakes(t *testing.T) {
 		turns, _ := s.ProviderRefused(run)
 		return turns == 0 && s.IdleEnhanced(run)
 	})
+}
+
+// While the provider keeps refusing, a follow-up turn background work starts
+// is asked for no report, and a sandbox that starts again leaves the session
+// on the refusals' reason.
+func TestARefusedSessionKeepsItsReason(t *testing.T) {
+	t.Parallel()
+	const refused = "The model provider refused 3 turns in a row"
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	coord, _ := withCoordination(t, e)
+	run, _ := e.launchTalked(t)
+	refuseTurns(t, e, rt, run)
+	e.sched.mu.Lock()
+	entry := e.sched.runs[run]
+	e.sched.mu.Unlock()
+	reminded := make(chan struct{}, 1)
+	coord.remind = func(context.Context, domain.RunID, string) error {
+		reminded <- struct{}{}
+		return nil
+	}
+	e.sched.acp.turnState(entry, e.sched.acp.current(run), false, acphost.TurnState{Reason: "end_turn"})
+	e.sched.acp.reminders.Wait()
+	if len(reminded) != 0 {
+		t.Fatal("the follow-up turn was asked for a report")
+	}
+	waitRefusalReason(t, e, e.sched, run, refused)
+
+	e.sched.mu.Lock()
+	err := e.sched.transitionOutcomeLocked(t.Context(), run, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+"no room", "", causeHeld)
+	if err == nil {
+		err = e.sched.endServerReasonLocked(t.Context(), entry)
+	}
+	e.sched.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRefusalReason(t, e, e.sched, run, refused)
 }
 
 // Every change that ends the refusals takes the session off their reason
