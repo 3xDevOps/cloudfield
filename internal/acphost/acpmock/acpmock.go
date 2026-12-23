@@ -5,6 +5,7 @@ package acpmock
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -257,6 +258,9 @@ func (f Fixture) SessionID() string {
 	return r.SessionID
 }
 
+// replyIDPrefix starts the message ids of the agent's replies, as in the recordings.
+const replyIDPrefix = "msg_"
+
 type Agent struct {
 	fix   Fixture
 	conn  *acp.Connection
@@ -273,6 +277,8 @@ type Agent struct {
 	prompts []json.RawMessage
 	listed  int
 	options []map[string]any
+	// reply is the message id of what the latest prompt is answered with.
+	reply string
 	// turn ends at a session/cancel that follows the latest session/prompt
 	// on the wire.
 	turn       context.Context
@@ -376,8 +382,12 @@ func (a *Agent) update(ctx context.Context, u json.RawMessage) {
 }
 
 func (a *Agent) text(ctx context.Context, s string) {
+	a.mu.Lock()
+	reply := a.reply
+	a.mu.Unlock()
 	b, _ := json.Marshal(map[string]any{
 		"sessionUpdate": "agent_message_chunk",
+		"messageId":     reply,
 		"content":       map[string]any{"type": "text", "text": s},
 	})
 	a.update(ctx, b)
@@ -401,6 +411,13 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 			ClaudeCode struct {
 				EmitRawSDKMessages json.RawMessage `json:"emitRawSDKMessages"`
 			} `json:"claudeCode"`
+			Jetbrains struct {
+				Air struct {
+					Fork struct {
+						MessageID string `json:"messageId"`
+					} `json:"fork"`
+				} `json:"air"`
+			} `json:"jetbrains"`
 		} `json:"_meta"`
 	}
 	_ = json.Unmarshal(params, &p)
@@ -456,7 +473,7 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		}
 		_ = json.Unmarshal(params, &raw)
 		a.mu.Lock()
-		a.prompts = append(a.prompts, raw.Prompt)
+		a.prompts, a.reply = append(a.prompts, raw.Prompt), replyIDPrefix+rand.Text()
 		a.mu.Unlock()
 		var text strings.Builder
 		for _, b := range p.Prompt {
@@ -471,6 +488,13 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 			return map[string]any{"outcome": "promptRequired"}, nil
 		}
 		return map[string]any{"outcome": "injected"}, nil
+	case acp.AgentMethodSessionFork:
+		// As Claude's and Codex's adapters do, which know every message of
+		// the conversation, also one an earlier process of theirs held.
+		if at := p.Meta.Jetbrains.Air.Fork.MessageID; !strings.HasPrefix(at, replyIDPrefix) {
+			return nil, acp.NewInvalidParams(map[string]any{"messageId": at})
+		}
+		return map[string]any{"sessionId": "fork-" + rand.Text()}, nil
 	case acp.AgentMethodSessionCancel:
 		return nil, nil
 	case acp.AgentMethodSessionList:

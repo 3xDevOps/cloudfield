@@ -331,7 +331,7 @@ var sweepSkips = map[string]string{}
 
 func init() {
 	for reason, methods := range map[string][]string{
-		"starts a new conversation on the session and returns no transcript text": {protocol.MethodRunConversation},
+		"starts a new conversation on the session and returns no transcript text": {protocol.MethodRunConversation, protocol.MethodRunUnwind},
 		"deletes or moves what the sweep reads": {
 			protocol.MethodRunDelete, protocol.MethodRunDiscard, protocol.MethodWorkspaceDelete, protocol.MethodMemberRemove,
 			protocol.MethodMemberMergeStart, protocol.MethodMemberMergeAccept, protocol.MethodMemberMergePropose,

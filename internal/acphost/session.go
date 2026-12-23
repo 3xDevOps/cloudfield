@@ -553,7 +553,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		s.mu.Lock()
 		s.inputsLocked()
 		reason := ""
-		if Interrupted(log) {
+		if last.Kind != KindUnwind && Interrupted(log) {
 			reason = "interrupted"
 		}
 		s.stateLocked(TurnState{Reason: reason})

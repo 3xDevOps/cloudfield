@@ -1079,6 +1079,10 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	run, profile, adapter, command, managed, protect := a.run, a.profile, a.adapter, a.command, a.managed, a.protect
 	sessionID := cmp.Or(run.HarnessSessionID, cachedSession)
+	unwound := d.s.owedUnwind(entry.runID)
+	if unwound != nil {
+		sessionID = unwound.Conversation
+	}
 	// A session that had a turn and records no conversation gets a new one
 	// with a brief of the earlier one, never its task again; so does one a
 	// person chose a new conversation for, whose turns the agent's terminal
@@ -1090,6 +1094,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			return err
 		}
 		replaced = replaced || chosen
+	}
+	if replaced && unwound != nil {
+		// The new conversation has had no instructions, and the task went
+		// with the messages an unwind removed.
+		task = ""
 	}
 	// A restart during a launch's open, or a move after one that failed,
 	// leaves no session to restore: the run's first one is still owed, with
@@ -1676,13 +1685,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	case started && sessionID != "":
 		d.s.publishAgentNote(ctx, run.WorkspaceID, runID, "", fmt.Sprintf(
 			"started a new conversation: the agent restores none, as its ACP server declared neither session/resume nor session/load, so %s was not continued", sessionID))
-	case replaced && !left:
+	case replaced && !left && unwound == nil:
 		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, "started a new conversation: the session recorded none to restore")
 	}
 	// A conversation that took the place of an earlier one is told of it
 	// with the first prompt it answers, whatever restarts before that.
 	var brief string
-	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) && (chosen || sess.Log().TurnStartSeq() != 0 && acphost.LastItem(sess.Log(), acphost.KindReset).Seq != 0) {
+	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) && (chosen && unwound == nil || acphost.EarlierTurn(sess.Log())) {
 		brief = d.s.conversationBrief(ctx, run)
 	}
 	if reopened, built := d.takeRebuilt(runID); built && !oneShot {
