@@ -2,7 +2,6 @@ package coord
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,13 +26,11 @@ type recordingWaits struct {
 	receipt []string
 	read    []domain.RunID
 	ended   []string
-	cutoffs []time.Time
-	failEnd error
 	settled []protocol.WaitCondition
-	// held is what HeldWaits answers; resets is the count a report gets.
-	held   string
-	resets int
-	timers []bool
+	// held is what HeldWaits answers; stopped is what a new report's receipt decides.
+	held    string
+	stopped bool
+	timers  []bool
 }
 
 // hold has run wait on spec in the store, and HeldWaits say so.
@@ -73,7 +70,7 @@ func (r *recordingWaits) RegisterWait(ctx context.Context, owner *domain.Run, re
 	for _, s := range specs {
 		texts = append(texts, s.Spec)
 	}
-	report.TimerResets = r.resets
+	report.Stopped = r.stopped
 	r.timers = append(r.timers, timers)
 	r.owners, r.specs, r.receipt = append(r.owners, owner.ID), append(r.specs, texts), report.Until
 	return inserted, nil
@@ -86,14 +83,20 @@ func (r *recordingWaits) SettleRunWaits(_ context.Context, run domain.RunID) ([]
 	return r.settled, nil
 }
 
-func (r *recordingWaits) EndRunWaits(_ context.Context, run domain.RunID, cause string, before time.Time) error {
+func (r *recordingWaits) WaitsChanged(_ context.Context, run domain.RunID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.failEnd != nil {
-		return r.failEnd
+	r.ended = append(r.ended, string(run))
+}
+
+// state is the state and cause of the one condition the store holds for run.
+func (r *recordingWaits) state(t *testing.T, run domain.RunID) string {
+	t.Helper()
+	waits, err := r.db.RunWaitConditions(t.Context(), run)
+	if err != nil || len(waits) != 1 {
+		t.Fatalf("conditions = %+v, %v; want one", waits, err)
 	}
-	r.ended, r.cutoffs = append(r.ended, string(run)+": "+cause), append(r.cutoffs, before)
-	return nil
+	return strings.TrimSpace(waits[0].WaitState + " " + waits[0].Cause)
 }
 
 func TestUntilRegistersWaitsForTheReportingRunOnly(t *testing.T) {
@@ -172,46 +175,41 @@ func TestUntilRegistersWaitsForTheReportingRunOnly(t *testing.T) {
 	}
 }
 
-// Every outcome leaves the conditions held and lists them; --drop-waits ends
-// those registered before the report, and a retry only the same ones.
+// Every outcome leaves the conditions held and lists them; one with
+// drop_waits ends them as it is accepted.
 func TestAReportEndsWaitsOnlyWhenItDropsThem(t *testing.T) {
-	outcomes := &recordingOutcomes{}
-	h, _ := newStateReportHarness(t, outcomes)
-	waits := &recordingWaits{db: h.db}
-	waits.hold(t, h.runs[0], "pr:acme/app#7:merged", "open; deadline 14:05Z on 2026-12-30")
-	held := waits.held
-	h.svc.cfg.Until = waits
-	run := h.run(0)
-	send := func(outcome, key string, drop bool) (protocol.CoordReportResult, *protocol.Error) {
-		return h.svc.CoordReport(t.Context(), run, protocol.CoordReportParams{Outcome: outcome, Summary: "s", IdempotencyKey: key, DropWaits: drop})
-	}
-
-	for _, outcome := range []string{protocol.CoordOutcomeWaiting, protocol.CoordOutcomeAnswered, protocol.CoordOutcomeNeedsInput,
-		protocol.CoordOutcomeBlocked, protocol.CoordOutcomeSuccess} {
-		res, rpcErr := send(outcome, "keep-"+outcome, false)
-		if rpcErr != nil || len(waits.ended) != 0 ||
-			res.HeldWaits != "Cloudfield still holds "+held+". Each wakes you by itself. To end them, report with --drop-waits (drop_waits)." {
-			t.Fatalf("%s: held_waits %q, ended %v, err %v; want them kept and listed", outcome, res.HeldWaits, waits.ended, rpcErr)
-		}
-	}
-
-	waits.failEnd = errors.New("database is locked")
-	if _, rpcErr := send(protocol.CoordOutcomeAnswered, "drop", true); rpcErr == nil || !strings.Contains(rpcErr.Message, "database is locked") {
-		t.Fatalf("a drop that failed: %+v, want the error", rpcErr)
-	}
-	waits.failEnd, waits.held = nil, ""
-	for range 2 {
-		if res, rpcErr := send(protocol.CoordOutcomeAnswered, "drop", true); rpcErr != nil || res.HeldWaits != "" {
-			t.Fatalf("retry = %+v, %v", res, rpcErr)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	want := string(run) + ": the session dropped it with its answered report"
-	if !slices.Equal(waits.ended, []string{want, want}) || !waits.cutoffs[0].Equal(waits.cutoffs[1]) {
-		t.Fatalf("ended %v up to %v, want both up to the original report", waits.ended, waits.cutoffs)
-	}
-	if _, rpcErr := send(protocol.CoordOutcomeBlocked, "drop-2", true); rpcErr != nil || len(waits.ended) != 3 {
-		t.Fatalf("blocked with drop_waits: ended %v, %v", waits.ended, rpcErr)
+	for _, outcome := range []string{protocol.CoordOutcomeAnswered, protocol.CoordOutcomeNeedsInput, protocol.CoordOutcomeBlocked, protocol.CoordOutcomeSuccess, protocol.CoordOutcomeWaiting} {
+		t.Run(outcome, func(t *testing.T) {
+			h, _ := newStateReportHarness(t, &recordingOutcomes{})
+			waits := &recordingWaits{db: h.db}
+			waits.hold(t, h.runs[0], "pr:acme/app#7:merged", "open; deadline 14:05Z on 2026-12-30")
+			h.svc.cfg.Until = waits
+			run := h.run(0)
+			send := func(outcome, key string, drop bool) (protocol.CoordReportResult, *protocol.Error) {
+				return h.svc.CoordReport(t.Context(), run, protocol.CoordReportParams{Outcome: outcome, Summary: "s", IdempotencyKey: key, DropWaits: drop})
+			}
+			want := "Cloudfield still holds " + waits.held + ". Each wakes you by itself. To end them, report with --drop-waits (drop_waits)."
+			if res, rpcErr := send(outcome, "keep", false); rpcErr != nil || res.HeldWaits != want || waits.state(t, run) != protocol.WaitPending {
+				t.Fatalf("held_waits %q, condition %s, err %v; want it kept and listed", res.HeldWaits, waits.state(t, run), rpcErr)
+			}
+			// The flag is one of the report's inputs.
+			if _, rpcErr := send(outcome, "keep", true); rpcErr == nil || rpcErr.Code != protocol.CodeConflict || waits.state(t, run) != protocol.WaitPending {
+				t.Fatalf("the same key with drop_waits = %v, condition %s; want a conflict and it kept", rpcErr, waits.state(t, run))
+			}
+			if outcome == protocol.CoordOutcomeWaiting {
+				return
+			}
+			waits.held = ""
+			for range 2 {
+				if res, rpcErr := send(outcome, "drop", true); rpcErr != nil || res.HeldWaits != "" ||
+					waits.state(t, run) != "cancelled the session dropped it with its "+outcome+" report" {
+					t.Fatalf("drop = %+v, %v; condition %s", res, rpcErr, waits.state(t, run))
+				}
+			}
+			if len(waits.ended) == 0 {
+				t.Fatal("nobody was told that the condition ended")
+			}
+		})
 	}
 }
 
@@ -230,11 +228,11 @@ func TestABareWaitingReportIsRefused(t *testing.T) {
 	if _, rpcErr := h.svc.CoordReport(t.Context(), run, bare); rpcErr == nil || rpcErr.Code != protocol.CodeInvalidParams || rpcErr.Message != refusal {
 		t.Fatalf("bare waiting = %+v, want the refusal", rpcErr)
 	}
-	waits.held = "time:20m (due)"
+	waits.hold(t, h.runs[0], "pr:acme/app#7:merged", "open")
 	dropping := bare
 	dropping.DropWaits = true
-	if _, rpcErr := h.svc.CoordReport(t.Context(), run, dropping); rpcErr == nil || rpcErr.Message != refusal || len(waits.ended) != 0 {
-		t.Fatalf("waiting that drops the last condition = %+v, ended %v; want it refused with nothing dropped", rpcErr, waits.ended)
+	if _, rpcErr := h.svc.CoordReport(t.Context(), run, dropping); rpcErr == nil || rpcErr.Message != refusal || waits.state(t, run) != protocol.WaitPending {
+		t.Fatalf("waiting that drops the last condition = %+v, condition %s; want it refused with nothing dropped", rpcErr, waits.state(t, run))
 	}
 	if len(outcomes.recorded()) != 0 {
 		t.Fatalf("refused reports were handed off: %v", outcomes.recorded())
@@ -291,7 +289,7 @@ func TestLiveSubsessionsBackAWaitWithACheckBack(t *testing.T) {
 func TestTheThirdBareTimerNeedsAPerson(t *testing.T) {
 	outcomes := &recordingOutcomes{}
 	h, _ := newStateReportHarness(t, outcomes)
-	waits := &recordingWaits{db: h.db, resets: store.MaxTimerResets}
+	waits := &recordingWaits{db: h.db, stopped: true}
 	h.svc.cfg.Until = waits
 	run := h.run(0)
 	res, rpcErr := h.svc.CoordReport(t.Context(), run, protocol.CoordReportParams{

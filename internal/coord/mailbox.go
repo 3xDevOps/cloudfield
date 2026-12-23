@@ -759,7 +759,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	}
 	report := &store.CoordReport{
 		WorkspaceID: self.WorkspaceID, RunID: run, Outcome: store.CoordOutcome(p.Outcome),
-		Summary: summary, NextAction: nextAction, EvidenceRefs: refs, IdempotencyKey: p.IdempotencyKey, Body: body,
+		Summary: summary, NextAction: nextAction, EvidenceRefs: refs, IdempotencyKey: p.IdempotencyKey, Body: body, DropWaits: p.DropWaits,
 	}
 	supersededMessage := fmt.Sprintf("%s: the report under idempotency_key %q was superseded; report again with a new idempotency key", method, p.IdempotencyKey)
 	if _, err := s.cfg.Mail.GetCoordStateReport(ctx, run, p.IdempotencyKey); err == nil {
@@ -785,9 +785,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	}
 	if report.State == store.CoordReportFinalized && report.PublishedAt != nil {
 		result := coordReportResult(report)
-		if result.HeldWaits, err = s.waitsAfter(context.WithoutCancel(ctx), run, p, report.CreatedAt); err != nil {
-			return protocol.CoordReportResult{}, internalError(method, err)
-		}
+		result.HeldWaits = s.waitsAfter(context.WithoutCancel(ctx), run, report.DropWaits)
 		if rpcErr := s.reportQuestionsDone(context.WithoutCancel(ctx), run, p, summary, &result); rpcErr != nil {
 			return protocol.CoordReportResult{}, rpcErr
 		}
@@ -843,10 +841,7 @@ func (s *Service) CoordReport(ctx context.Context, run domain.RunID, p protocol.
 	if report.State != store.CoordReportFinalized {
 		return protocol.CoordReportResult{}, internalError(method, errors.New("coord report did not finalize"))
 	}
-	heldWaits, err := s.waitsAfter(context.WithoutCancel(ctx), run, p, report.CreatedAt)
-	if err != nil {
-		return protocol.CoordReportResult{}, internalError(method, err)
-	}
+	heldWaits := s.waitsAfter(context.WithoutCancel(ctx), run, report.DropWaits)
 	if report.PublishedAt != nil {
 		if err := s.enqueueChildReport(ctx, report); err != nil {
 			return protocol.CoordReportResult{}, internalError(method, err)

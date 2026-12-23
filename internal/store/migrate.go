@@ -5061,9 +5061,19 @@ BEGIN
 	SELECT RAISE(ABORT, 'a session on workers holds that machine name');
 END;
 `,
-	// v216: how many times in a row a session's reports had only set another
-	// timer after its last one fired, as of each report.
-	`ALTER TABLE coord_state_reports ADD COLUMN timer_resets INTEGER NOT NULL DEFAULT 0 CHECK (timer_resets >= 0);`,
+	// v216: runs.timer_fired is 1 once a time the session waited on came, until
+	// a report or a person's prompt answers it, and runs.timer_resets how
+	// many reports in a row answered one by only setting another. A state
+	// report's timer is 'only' when it waits on nothing but times and
+	// 'stopped' when its own was not set. drop_waits is 1 on a report that
+	// ends the conditions its session waits on.
+	`
+ALTER TABLE runs ADD COLUMN timer_fired INTEGER NOT NULL DEFAULT 0 CHECK (timer_fired IN (0, 1));
+ALTER TABLE runs ADD COLUMN timer_resets INTEGER NOT NULL DEFAULT 0 CHECK (timer_resets >= 0);
+ALTER TABLE coord_state_reports ADD COLUMN timer TEXT NOT NULL DEFAULT '' CHECK (timer IN ('', 'only', 'stopped'));
+ALTER TABLE coord_state_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK (drop_waits IN (0, 1));
+ALTER TABLE coord_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK (drop_waits IN (0, 1));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

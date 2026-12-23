@@ -1320,7 +1320,7 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 	// Before the hand-off: after it, the snapshot would hold the agent's
 	// first edits in answer too.
 	s.cfg.Git.SnapshotNow(ctx, run)
-	outcome, err := s.entryDriver(entry).Deliver(ctx, r, m, s.withWaits(ctx, run, prompt), steer, delivered)
+	outcome, err := s.entryDriver(entry).Deliver(ctx, r, m, prompt, steer, delivered)
 	if err != nil {
 		return "", err
 	}

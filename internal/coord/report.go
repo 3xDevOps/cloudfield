@@ -50,7 +50,7 @@ type OutcomeSink interface {
 	ReportWaiting(ctx context.Context, run domain.RunID, id, waitingFor, summary string, at time.Time) error
 	ReportAnswered(ctx context.Context, run domain.RunID, id, summary string, at time.Time) error
 	// ReportTimerLoop receives a waiting report whose timer was not set
-	// (store.MaxTimerResets).
+	// (store.CoordStateReport.Stopped).
 	ReportTimerLoop(ctx context.Context, run domain.RunID, id string, at time.Time) error
 }
 
@@ -60,12 +60,12 @@ type OutcomeSink interface {
 // the report arms them. SettleRunWaits then reads them as they stand, for
 // a bounded time, and returns the ones already resolved, which the report
 // result carries instead of a wake. HeldWaits names the pending ones on one
-// line, or is empty. EndRunWaits cancels them.
+// line, or is empty. WaitsChanged tells their readers to read them again.
 type UntilRegistry interface {
 	RegisterWait(ctx context.Context, owner *domain.Run, report *store.CoordStateReport, specs []protocol.WaitSpec) (bool, error)
 	SettleRunWaits(ctx context.Context, run domain.RunID) ([]protocol.WaitCondition, error)
 	HeldWaits(ctx context.Context, run domain.RunID) (string, error)
-	EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error
+	WaitsChanged(ctx context.Context, run domain.RunID)
 }
 
 // waitingNeedsCondition refuses a waiting report that leaves its session
@@ -114,26 +114,24 @@ func specTexts(specs []protocol.WaitSpec) []string {
 	return out
 }
 
-// waitsAfter ends the conditions run registered before its report p, made at
-// at, when p drops them, and returns what the report's result says of the
-// ones still held. A retry of p leaves those of a newer report alone.
-func (s *Service) waitsAfter(ctx context.Context, run domain.RunID, p protocol.CoordReportParams, at time.Time) (string, error) {
+// waitsAfter is what the result of run's accepted report says of the
+// conditions still held. dropped has readers of run's conditions told that
+// the report ended them.
+func (s *Service) waitsAfter(ctx context.Context, run domain.RunID, dropped bool) string {
 	if s.cfg.Until == nil {
-		return "", nil
+		return ""
 	}
-	if p.DropWaits {
-		if err := s.cfg.Until.EndRunWaits(ctx, run, "the session dropped it with its "+p.Outcome+" report", at); err != nil {
-			return "", fmt.Errorf("drop the run's wait conditions: %w", err)
-		}
+	if dropped {
+		s.cfg.Until.WaitsChanged(ctx, run)
 	}
 	held, err := s.cfg.Until.HeldWaits(ctx, run)
 	if err != nil {
 		slog.Warn("coord: read which wait conditions the run still holds; its report does not list them", "run", run, "error", err)
 	}
 	if err != nil || held == "" {
-		return "", nil
+		return ""
 	}
-	return "Cloudfield still holds " + held + ". Each wakes you by itself. To end them, report with --drop-waits (drop_waits).", nil
+	return "Cloudfield still holds " + held + ". Each wakes you by itself. To end them, report with --drop-waits (drop_waits)."
 }
 
 // backWaiting has something Cloudfield can check stand behind a new waiting
@@ -202,7 +200,7 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 		return protocol.CoordReportResult{}, internalError(method, err)
 	}
 	receipt := &store.CoordStateReport{RunID: run, IdempotencyKey: p.IdempotencyKey, Outcome: p.Outcome, WaitingFor: p.WaitingFor,
-		Summary: summary, Until: specTexts(specs)}
+		Summary: summary, Until: specTexts(specs), DropWaits: p.DropWaits}
 	if p.Outcome == protocol.CoordOutcomeWaiting {
 		receipt.Member = self.MemberID
 	}
@@ -246,9 +244,8 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	// What the workspace reads of it on the timeline, without the
 	// conditions: they can name what some members may not see.
 	shared := ""
-	looped := receipt.TimerResets >= store.MaxTimerResets
 	switch {
-	case looped:
+	case receipt.Stopped:
 		err = s.cfg.Outcomes.ReportTimerLoop(ctx, run, id, receipt.CreatedAt)
 	case p.Outcome == protocol.CoordOutcomeNeedsInput:
 		nextAction = "answer the agent's question"
@@ -280,11 +277,7 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 	}
 	var resolved []protocol.WaitCondition
 	switch {
-	case looped:
-		// A timer still held would only wake it into the next one.
-		if err = s.cfg.Until.EndRunWaits(ctx, run, domain.TimerLoopReason, receipt.CreatedAt); err != nil {
-			return protocol.CoordReportResult{}, internalError(method, fmt.Errorf("end the run's timers: %w", err))
-		}
+	case receipt.Stopped:
 		nextAction = "end your turn; Cloudfield did not set this timer, and the session now needs a person: " + domain.TimerLoopReason +
 			". To go on without one, wait on another condition or report what you know"
 	case len(specs) > 0 && len(p.Until) == 0:
@@ -316,10 +309,7 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 			}
 		}
 	}
-	held, err := s.waitsAfter(ctx, run, p, receipt.CreatedAt)
-	if err != nil {
-		return protocol.CoordReportResult{}, internalError(method, err)
-	}
+	held := s.waitsAfter(ctx, run, receipt.DropWaits || receipt.Stopped)
 	if len(p.Until) > 0 {
 		held = ""
 	}

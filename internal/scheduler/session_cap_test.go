@@ -147,11 +147,23 @@ func (w *recordedWaits) EndRunWaits(_ context.Context, run domain.RunID, _ strin
 	return nil
 }
 
-func (w *recordedWaits) PersonPrompted(_ context.Context, run domain.RunID) (string, error) {
+func (w *recordedWaits) HeldLine(context.Context, domain.RunID) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.line, nil
+}
+
+func (w *recordedWaits) hold(line string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.line = line
+}
+
+func (w *recordedWaits) PromptAccepted(_ context.Context, run domain.RunID) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.told = append(w.told, run)
-	return w.line, nil
+	return nil
 }
 
 func (w *recordedWaits) prompted() []domain.RunID {

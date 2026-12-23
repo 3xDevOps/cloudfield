@@ -18,11 +18,11 @@ func TestAPromptLeavesTheWaitsHeldAndNamesThem(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
 	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
-	if line, err := h.svc.PersonPrompted(h.ctx, owner.ID); err != nil || line != "" {
+	if line, err := h.svc.HeldLine(h.ctx, owner.ID); err != nil || line != "" {
 		t.Fatalf("line with nothing held = %q, %v; want none", line, err)
 	}
 	h.mustReport(owner, finished(a.ID), "time:1h")
-	line, err := h.svc.PersonPrompted(h.ctx, owner.ID)
+	line, err := h.svc.HeldLine(h.ctx, owner.ID)
 	if err != nil || strings.Contains(line, "\n") {
 		t.Fatalf("line = %q, %v; want one line", line, err)
 	}
@@ -67,8 +67,8 @@ func TestACheckBackSaysCloudfieldSetIt(t *testing.T) {
 }
 
 // timer files owner's report of only a timer, as coord.report does, and
-// returns its count.
-func (h *waitHarness) timer(owner *domain.Run, onlyTimers bool, until ...string) int {
+// returns whether it was stopped.
+func (h *waitHarness) timer(owner *domain.Run, onlyTimers bool, until ...string) bool {
 	h.t.Helper()
 	specs := make([]protocol.WaitSpec, 0, len(until))
 	for _, raw := range until {
@@ -90,7 +90,7 @@ func (h *waitHarness) timer(owner *domain.Run, onlyTimers bool, until ...string)
 	if _, err := h.svc.SettleRunWaits(h.ctx, owner.ID); err != nil {
 		h.t.Fatal(err)
 	}
-	return report.TimerResets
+	return report.Stopped
 }
 
 // fires lets the timer owner set come due.
@@ -107,78 +107,148 @@ func (h *waitHarness) fires(owner *domain.Run) {
 	})
 }
 
+// stopsAfter is how many timers of owner fire, each answered by only another,
+// before the answer is stopped.
+func (h *waitHarness) stopsAfter(owner *domain.Run) int {
+	h.t.Helper()
+	for n := 1; n < 10; n++ {
+		h.fires(owner)
+		if h.timer(owner, true, "time:20m") {
+			return n
+		}
+	}
+	h.t.Fatal("no timer was stopped")
+	return 0
+}
+
 func TestOnlyResettingATimerStopsAtThreeAcrossARestart(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
 	owner := h.run(h.ada, "Look again")
-	for want := range store.MaxTimerResets {
-		if got := h.timer(owner, true, "time:20m"); got != want {
-			t.Fatalf("report %d counts %d, want %d", want+1, got, want)
-		}
-		if h.only(owner.ID).State != protocol.WaitPending {
-			t.Fatalf("report %d set no timer", want+1)
-		}
-		// Reporting before it fires, as after peer mail, is no re-set.
-		if got := h.timer(owner, true, "time:20m"); got != want {
-			t.Fatalf("a timer replaced before it fired counts %d, want %d", got, want)
+	for n := range store.MaxTimerResets {
+		// Reporting again before it fires, as after peer mail, is no re-set.
+		if h.timer(owner, true, "time:20m") || h.timer(owner, true, "time:20m") || h.only(owner.ID).State != protocol.WaitPending {
+			t.Fatalf("after %d timers fired: wait = %+v, want a timer set", n, h.only(owner.ID))
 		}
 		h.fires(owner)
 		h.restart()
 	}
-	if got := h.timer(owner, true, "time:20m"); got != store.MaxTimerResets {
-		t.Fatalf("the third re-set counts %d", got)
-	}
-	if w := h.only(owner.ID); w.State != protocol.WaitResolved {
-		t.Fatalf("wait = %+v, want the third re-set to set no timer", w)
-	}
-	if got := h.timer(owner, true, "time:20m"); got != store.MaxTimerResets {
-		t.Fatalf("a timer after the stop counts %d, want it still stopped", got)
+	for range 2 {
+		if !h.timer(owner, true, "time:20m") {
+			t.Fatal("a timer after the third fired was set")
+		}
+		if w := h.only(owner.ID); w.State != protocol.WaitResolved {
+			t.Fatalf("wait = %+v, want no new timer", w)
+		}
 	}
 }
 
 func TestWhatStartsTheTimerCountOver(t *testing.T) {
 	t.Parallel()
-	for name, reset := range map[string]func(*waitHarness, *domain.Run){
-		"a person's prompt": func(h *waitHarness, owner *domain.Run) {
-			if _, err := h.svc.PersonPrompted(h.ctx, owner.ID); err != nil {
+	accept := func(h *waitHarness, owner *domain.Run, outcome string) {
+		report := &store.CoordStateReport{RunID: owner.ID, IdempotencyKey: outcome, Outcome: outcome, Summary: "hi", CreatedAt: h.clock.now()}
+		if _, err := h.db.RecordCoordStateReport(h.ctx, report); err != nil {
+			h.t.Fatal(err)
+		}
+		if err := h.db.MarkCoordStateReportApplied(h.ctx, owner.ID, outcome); err != nil {
+			h.t.Fatal(err)
+		}
+		h.timer(owner, true, "time:20m")
+	}
+	reserve := func(h *waitHarness, owner *domain.Run) *store.CoordReport {
+		report := &store.CoordReport{WorkspaceID: h.ws.ID, RunID: owner.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done",
+			NextAction: "review", IdempotencyKey: "done", CreatedAt: h.clock.now()}
+		if _, err := h.db.ReserveCoordReport(h.ctx, report); err != nil {
+			h.t.Fatal(err)
+		}
+		return report
+	}
+	for name, tc := range map[string]struct {
+		do   func(*waitHarness, *domain.Run)
+		want int
+	}{
+		"nothing": {func(h *waitHarness, owner *domain.Run) { h.timer(owner, true, "time:20m") }, 1},
+		// The timer that fired before the prompt is the prompt's to answer.
+		"a person's prompt": {func(h *waitHarness, owner *domain.Run) {
+			if err := h.svc.PromptAccepted(h.ctx, owner.ID); err != nil {
 				h.t.Fatal(err)
 			}
 			h.timer(owner, true, "time:20m")
-		},
-		"another condition": func(h *waitHarness, owner *domain.Run) {
+		}, 3},
+		"another condition": {func(h *waitHarness, owner *domain.Run) {
 			h.timer(owner, false, "time:20m", finished(h.run(h.ada, "Build").ID))
-		},
-		"a live subsession": func(h *waitHarness, owner *domain.Run) { h.timer(owner, false, "time:20m") },
-		"an answered report": func(h *waitHarness, owner *domain.Run) {
-			h.clock.advance(time.Second)
-			report := &store.CoordStateReport{RunID: owner.ID, IdempotencyKey: "a", Outcome: protocol.CoordOutcomeAnswered, Summary: "hi", CreatedAt: h.clock.now()}
-			if _, err := h.db.RecordCoordStateReport(h.ctx, report); err != nil {
-				h.t.Fatal(err)
-			}
-			if err := h.db.MarkCoordStateReportApplied(h.ctx, owner.ID, "a"); err != nil {
+		}, 3},
+		"a live subsession":  {func(h *waitHarness, owner *domain.Run) { h.timer(owner, false, "time:20m") }, 3},
+		"an answered report": {func(h *waitHarness, owner *domain.Run) { accept(h, owner, protocol.CoordOutcomeAnswered) }, 3},
+		"a success never accepted": {func(h *waitHarness, owner *domain.Run) {
+			reserve(h, owner)
+			h.timer(owner, true, "time:20m")
+		}, 1},
+		"a success": {func(h *waitHarness, owner *domain.Run) {
+			if _, err := h.db.FinalizeCoordReport(h.ctx, reserve(h, owner)); err != nil {
 				h.t.Fatal(err)
 			}
 			h.timer(owner, true, "time:20m")
-		},
+		}, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newWaitHarness(t)
 			owner := h.run(h.ada, "Look again")
-			h.timer(owner, true, "time:20m")
-			h.fires(owner)
-			h.timer(owner, true, "time:20m")
-			h.fires(owner)
-			if got := h.timer(owner, true, "time:20m"); got != 2 {
-				t.Fatalf("count before the reset = %d, want 2", got)
+			for range 2 {
+				h.timer(owner, true, "time:20m")
+				h.fires(owner)
 			}
-			h.fires(owner)
-			reset(h, owner)
-			h.fires(owner)
-			if got := h.timer(owner, true, "time:20m"); got < 1 || got >= store.MaxTimerResets {
-				t.Fatalf("count after the reset = %d, want it started over", got)
+			// One re-set is counted, and the second timer fired.
+			tc.do(h, owner)
+			if got := h.stopsAfter(owner); got != tc.want {
+				t.Fatalf("stopped after %d more timers fired, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// A receipt keeps its own decision: a retry after a person's prompt started
+// the count over is answered as the report was.
+func TestAStoppedTimerStaysStoppedOnARetry(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner := h.run(h.ada, "Look again")
+	h.timer(owner, true, "time:20m")
+	h.stopsAfter(owner)
+	key := fmt.Sprintf("t%d", h.keys.Load())
+	if err := h.svc.PromptAccepted(h.ctx, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := h.db.GetCoordStateReport(h.ctx, owner.ID, key); err != nil || !report.Stopped {
+		t.Fatalf("receipt = %+v, %v; want it still stopped", report, err)
+	}
+	if h.timer(owner, true, "time:20m") {
+		t.Fatal("a new timer after the prompt was stopped")
+	}
+}
+
+// Accepting a report drops its conditions in the same commit, so nothing
+// that fails after it leaves them held.
+func TestAFinalReportDropsItsWaitsAsItIsFinalized(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
+	h.mustReport(owner, finished(a.ID))
+	h.clock.advance(time.Second)
+	report := &store.CoordReport{WorkspaceID: h.ws.ID, RunID: owner.ID, Outcome: store.CoordOutcomeSuccess, Summary: "done",
+		NextAction: "review", IdempotencyKey: "done", CreatedAt: h.clock.now(), DropWaits: true}
+	if _, err := h.db.ReserveCoordReport(h.ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	if w := h.only(owner.ID); w.State != protocol.WaitPending {
+		t.Fatalf("wait = %+v, want it held until the report counts", w)
+	}
+	if _, err := h.db.FinalizeCoordReport(h.ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	if w := h.only(owner.ID); w.State != protocol.WaitCancelled || w.EndedCause != "the session dropped it with its success report" {
+		t.Fatalf("wait = %+v, want it dropped", w)
 	}
 }
 

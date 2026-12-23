@@ -347,19 +347,33 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	defer release()
-	if prompt.Note != "" {
-		blocks = append(blocks, instructionsBlock(prompt.Note))
-	}
 	if brief != "" {
 		blocks = append(blocks, instructionsBlock(brief))
 	}
+	member := slices.Clip(blocks)
+	// The waits the prompt leaves held, as they stand when it is sent.
+	withHeld := func(ctx context.Context) []acp.ContentBlock {
+		if line := d.s.heldLine(ctx, run.ID, prompt.Text); line != "" {
+			return append(member, instructionsBlock(line))
+		}
+		return member
+	}
+	blocks = withHeld(ctx)
+	rebuild := func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+		return withHeld(ctx), func() {}
+	}
 	if instructions.text != "" {
-		ctx = acphost.WithRebuild(ctx, d.rebuildInstructions(run.ID, slices.Clip(blocks), instructions, settleInstructions))
+		again := d.rebuildInstructions(run.ID, instructions, settleInstructions)
+		rebuild = func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+			return again(ctx, withHeld(ctx))
+		}
 		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
+	ctx = acphost.WithRebuild(ctx, rebuild)
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
 		settle(taken)
 		if taken == nil {
+			d.s.promptAccepted(run.ID)
 			if answerErr := d.s.answerReached(run.ID, sent); answerErr != nil {
 				slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", answerErr)
 			}
@@ -558,13 +572,13 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 }
 
 // rebuildInstructions gives a prompt that waited for a turn to end, whose
-// own blocks are member, the instructions c it took as ownInstructions
+// other blocks are member, the instructions c it took as ownInstructions
 // gives them when it is sent. When it cannot, the prompt goes without
 // them and settle gives them back to the next one; a later send of the
 // same prompt goes without them too.
-func (d *acpDriver) rebuildInstructions(run domain.RunID, member []acp.ContentBlock, c *claimedInstructions, settle func(error)) acphost.Rebuild {
+func (d *acpDriver) rebuildInstructions(run domain.RunID, c *claimedInstructions, settle func(error)) acphost.Rebuild {
 	var gaveBack atomic.Bool
-	return func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+	return func(ctx context.Context, member []acp.ContentBlock) ([]acp.ContentBlock, func()) {
 		if gaveBack.Load() {
 			return member, func() {}
 		}
@@ -1889,7 +1903,7 @@ func taskBlocks(task, instructions string, packed bool) []acp.ContentBlock {
 }
 
 // instructionsBlock carries run instructions or a conversation's brief held
-// for a later prompt to the agent, or a prompt's note. It opens with a blank
+// for a later prompt to the agent, or a prompt's held waits. It opens with a blank
 // line after the prompt's text; the transcript does not record it.
 func instructionsBlock(instructions string) acp.ContentBlock {
 	return acphost.RecordAs(acp.TextBlock("\n\n"+instructions), "")
