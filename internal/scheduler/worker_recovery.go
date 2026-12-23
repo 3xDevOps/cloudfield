@@ -280,7 +280,7 @@ func (w *workerRecovery) keepAsleep(ctx context.Context, placements WorkerPlacem
 // reopen opens the conversation again when its worker went out of reach.
 // The agent was not started again then, so the one it had may still run.
 func (w *workerRecovery) reopen(ctx context.Context, placements WorkerPlacements) error {
-	s, d := w.s, w.s.acp
+	d := w.s.acp
 	cid, agent, err := w.owes()
 	if err != nil || cid == "" {
 		return err
