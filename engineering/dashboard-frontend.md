@@ -932,7 +932,9 @@ text with its chips from the stored ranges.
 
 - **Live.** The private event `room.mention` carries no text. It bumps
   `mentionEvents`, on which a phone's feed and an ordinary desktop window
-  (`useQuestionRefresh`) both read the list again.
+  (`useQuestionRefresh`) both read the list again. A session deleted, archived
+  or back from the archive takes its mentions along without that event, so
+  those bump it too.
 - **Seen.** Landing on the message and **Mark as read** mark it, and so does
   reading it where it is. `MessageText` (`src/components/mentions/message-text.tsx`)
   draws the text of a note, a question or a reply everywhere but in a list of
@@ -7606,10 +7608,14 @@ folded. Sections (`details.tsx`), in order:
   lists the people `run.room.mentionable` names (`useMentionable`, read as the
   box mounts) in a popover over the box, which turns to the side with room, so
   neither the panel's scroller nor a phone's keyboard cuts it off. **Enter**,
-  **Tab** or a press picks, and so does a space after one person's whole first
-  or full name, where a last name typed on after the first one picked is taken
-  as part of it; **Escape** closes the list for that `@`. While the list is open
-  **Enter** never adds the note. A pick reads `@Name`, tinted (`MentionTint`),
+  **Tab** or a press picks; **Escape** closes the list for that `@`. The list
+  stays open while the text after the `@` still starts a name, spaces included,
+  and meanwhile **Enter** never adds the note. A name typed out completes when
+  the text stops doing so (`completeTyped`): its whole words become the person
+  whose whole name they are, else the one person whose name starts with them,
+  and the text after them stays as typed, so "@bob can" reads "@Bob Tran can".
+  Words two people share stay text. An input method's composition counts as one
+  edit, made when it ends. A pick reads `@Name`, tinted (`MentionTint`),
   and `src/lib/mentions.ts` moves its range with every edit and drops it once
   the name itself is edited. The draft keeps the ranges beside its text, also
   when a failed note goes back into the field. A server without the method, or

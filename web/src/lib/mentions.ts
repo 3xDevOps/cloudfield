@@ -59,20 +59,6 @@ export function addMention(body: string, trigger: number, caret: number, member:
   }
 }
 
-/**
- * The draft without the rest of a name typed again right after its mention, else undefined. A space after "@Bob" already
- * picked Bob Tran, so "Tran" typed on is the name typed out, not a word of its own.
- */
-export function withoutTypedRest(body: string, caret: number, mentions: DraftMention[]): { body: string; mentions: DraftMention[]; caret: number } | undefined {
-  for (const { start, length } of mentions) {
-    const end = start + length
-    const rest = body.slice(start, end).replace(/^\S+/, '')
-    if (rest === '' || body.slice(end, caret).toLowerCase() !== rest.toLowerCase()) continue
-    const next = body.slice(0, end) + body.slice(caret)
-    return { body: next, mentions: moveMentions(body, next, mentions, end), caret: end }
-  }
-}
-
 /** What a draft sends: the trimmed text without the "@" of each mention, whose ranges then cover the name alone. */
 export function sentMessage(body: string, mentions: DraftMention[]): { body: string; mentions: RoomMention[] } {
   let text = ''
@@ -103,26 +89,59 @@ export function draftOf(message: Pick<RoomMessage, 'body' | 'mentions'>): { body
 const begins = (name: string, query: string) => [' ', '-', '_'].some((gap) => ` ${name}`.includes(gap + query))
 
 /**
- * The "@word" the caret is in or right after, with the people it matches. It runs over a space only while someone
- * matches, and an "@" that already names one of `mentions` is not one.
+ * The "@word" the caret is in or right after, with the people it matches, one whose whole name it is first. It runs over
+ * a space only while someone matches, and an "@" that already names one of `mentions` is not one.
  */
 export function peopleAt(text: string, caret: number, people: Member[], mentions: DraftMention[] = []): { start: number; query: string; people: Member[] } | null {
   const query = /(?:^|[\s\p{Ps}\p{Pi}"'])@([^@\n]*)$/u.exec(text.slice(0, caret))?.[1]
   if (query === undefined) return null
   const start = caret - query.length - 1
   if (mentions.some((mention) => mention.start === start)) return null
+  const typed = query.toLowerCase()
+  const whole = (person: Member) => person.display_name.toLowerCase() === typed.trimEnd()
   const matches = people
-    .filter((person) => begins(person.display_name.toLowerCase(), query.toLowerCase()))
-    .sort((a, b) => a.display_name.localeCompare(b.display_name))
+    .filter((person) => whole(person) || begins(person.display_name.toLowerCase(), typed))
+    .sort((a, b) => Number(whole(b)) - Number(whole(a)) || a.display_name.localeCompare(b.display_name))
   return matches.length === 0 && /\s/.test(query) ? null : { start, query, people: matches }
 }
 
-/** The one person whose first or whole name `query` is. */
-export function exactPerson(query: string, people: Member[]): Member | undefined {
-  const typed = query.toLowerCase()
-  const named = people.filter((person) => {
-    const name = person.display_name.toLowerCase()
-    return name === typed || name.split(/\s/, 1)[0] === typed
-  })
-  return named.length === 1 ? named[0] : undefined
+/** What a word goes on with; an "@" would make it an address. */
+const wordGoesOn = /^[\p{L}\p{N}\p{M}_@]/u
+
+/**
+ * The draft once a name typed out by hand has ended, else undefined. The "@word" is left open while it still begins
+ * someone's name; when the edit from `before` to `after`, made at `caret`, ends that, the whole words typed until then
+ * become the one person whose whole name they are, else the one whose name starts with them, and what was typed after
+ * them stays as it is. `mentions` are those of `before`. `taken` says that the words also name something else, such as a file.
+ */
+export function completeTyped(before: string, after: string, caret: number, people: Member[], mentions: DraftMention[], taken?: (words: string) => boolean): { body: string; mentions: DraftMention[]; caret: number } | undefined {
+  const replaced = before.length - (after.length - caret)
+  if (replaced < 0 || before.slice(replaced) !== after.slice(caret)) return undefined
+  let edit = 0
+  while (edit < Math.min(replaced, caret) && before[edit] === after[edit]) edit++
+  const open = peopleAt(after, edit, people, mentions)
+  if (edit === caret || !open?.people.length) return undefined
+  const typed = after.slice(open.start + 1, caret)
+  if (people.some((person) => begins(person.display_name.toLowerCase(), typed.toLowerCase()))) return undefined
+  let words = ''
+  let named: Member[] = []
+  for (const person of people) {
+    const name = person.display_name.split(/\s+/)
+    for (let count = 1; count <= name.length; count++) {
+      const first = name.slice(0, count).join(' ')
+      const rest = typed.slice(first.length)
+      if (first === '' || first.length < words.length || rest === '' || wordGoesOn.test(rest)) continue
+      if (typed.slice(0, first.length).toLowerCase() !== first.toLowerCase()) continue
+      named = first.length > words.length ? [person] : [...named, person]
+      words = typed.slice(0, first.length)
+    }
+  }
+  const whole = named.filter((person) => person.display_name.toLowerCase() === words.toLowerCase())
+  const [person, another] = whole.length > 0 ? whole : named
+  if (!person || another || taken?.(words)) return undefined
+  const mention = { member_id: person.id, start: open.start, length: person.display_name.length + 1 }
+  const end = mention.start + mention.length
+  const body = `${after.slice(0, mention.start)}@${person.display_name}${after.slice(mention.start + 1 + words.length)}`
+  const others = moveMentions(after, body, moveMentions(before, after, mentions, caret), end)
+  return { body, mentions: [...others, mention].sort((a, b) => a.start - b.start), caret: caret + body.length - after.length }
 }

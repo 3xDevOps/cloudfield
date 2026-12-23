@@ -571,6 +571,8 @@ export async function applyEvent(
       store.getState().removeRun(ev.run_id)
       // Deleting a session deletes every pack that names it.
       store.getState().noteReachChange()
+      // Its mentions leave Needs you with it, and no room.mention says so.
+      if (store.getState().mentionCount > 0) store.getState().noteMentionEvent()
       if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       break
     }
@@ -705,6 +707,8 @@ export async function applyEvent(
       if (store.getState().runsPaged && (!held || held.subsessionsLeft)) store.setState({ runsStale: true })
       else if (!(await readRun(store, client, ev.run_id, signal))) return false
       store.getState().applyRunArchived(ev.run_id, p.archived_at)
+      // Back from the archive, a session brings its mentions along.
+      if (store.getState().mentionCount > 0 || !p.archived_at) store.getState().noteMentionEvent()
       break
     }
     case 'run.diff': {

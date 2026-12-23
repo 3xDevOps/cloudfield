@@ -1561,6 +1561,22 @@ describe('applyEvent', () => {
     expect(store.getState().lastSeq).toBe(10)
   })
 
+  it('has the mentions read again when a session that may hold them is deleted, archived or brought back', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const rereads = async (ev: Event) => {
+      const before = store.getState().mentionEvents
+      await applyEvent(store, ev, fakeApi())
+      return store.getState().mentionEvents - before
+    }
+    const deleted = { type: 'run.deleted', payload: {}, run_id: 'run_unread' }
+    expect(await rereads({ ...archivedEvent({ id: 'evt_1', seq: 11 }), ...deleted })).toBe(0)
+    expect(await rereads({ ...archivedEvent({ id: 'evt_2', seq: 12 }), payload: {} })).toBe(1)
+    store.getState().setMentionCount(1)
+    expect(await rereads({ ...archivedEvent({ id: 'evt_4', seq: 14 }), ...deleted })).toBe(1)
+    expect(await rereads(archivedEvent({ id: 'evt_5', seq: 15 }))).toBe(1)
+  })
+
   // Archiving moves a session between lists, and the finished subsessions under it with it: only the server knows where
   // the ones the store has not read now sit. The connection reads the lists again once its queue has drained.
   it('marks the lists stale when a session it does not hold, or holds without its subsessions, is archived or deleted', async () => {

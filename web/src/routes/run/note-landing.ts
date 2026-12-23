@@ -54,7 +54,7 @@ export function useNoteLanding(runID: string, active: boolean, room: RunRoom, sh
     setGone(false)
     walked.current.clear()
     const cancel = (event: Event) => {
-      // Retry goes on with the landing its press would otherwise give up.
+      // Retry goes on with the landing; a press on it, or a key on the way to it, does not give that up.
       if ((event as KeyboardEvent).repeat || (event.target instanceof Element && event.target.closest('[data-landing-retry]'))) return
       useStore.getState().landOnMessage(runID, undefined)
     }

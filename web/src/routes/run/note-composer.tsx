@@ -8,7 +8,7 @@ import { useMentionable } from '@/components/mentions/use-mentionable'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
-import { addMention, exactPerson, moveMentions, peopleAt, sentMessage, withoutTypedRest, type DraftMention } from '@/lib/mentions'
+import { addMention, completeTyped, moveMentions, peopleAt, sentMessage, type DraftMention } from '@/lib/mentions'
 import type { Member } from '@/lib/types'
 import type { RunRoom } from '@/routes/run/room'
 import { useStore } from '@/store'
@@ -27,6 +27,8 @@ export function NoteComposer({ run, room, focus, onFocused }: { run: RunRecord; 
   const [caret, setCaret] = useState<number>()
   /** The "@" whose list Escape closed. */
   const [closed, setClosed] = useState<number>()
+  /** The box as the input method's composition under way found it: its text is one edit, made when it ends. */
+  const composed = useRef<NoteDraft & { closed: number | undefined }>(undefined)
   const typed = caret === undefined ? null : peopleAt(body, caret, people, mentions)
   if (closed !== undefined && caret !== undefined && typed?.start !== closed) setClosed(undefined)
   const listed = typed && typed.start !== closed ? typed.people : []
@@ -41,17 +43,14 @@ export function NoteComposer({ run, room, focus, onFocused }: { run: RunRecord; 
     input.current?.setSelectionRange(next.caret, next.caret)
   }
   const pick = (person: Member) => write(addMention(body, typed!.start, caret!, person.id, person.display_name, mentions))
-  const change = (value: string, at: number) => {
-    const moved = moveMentions(body, value, mentions, at)
-    const typedOne = value.length === body.length + 1
-    const whole = typedOne && withoutTypedRest(value, at, moved)
-    if (whole) return write(whole)
-    if (typedOne && value[at - 1] === ' ') {
-      const word = peopleAt(value, at - 1, people, moved)
-      const person = word && word.start !== closed && exactPerson(word.query, word.people)
-      if (person) return write(addMention(value, word.start, at, person.id, person.display_name, moved))
+  const change = ({ value, selectionStart: at }: HTMLTextAreaElement, composing: boolean) => {
+    if (!composing) {
+      const from = composed.current ?? { body, mentions, closed }
+      composed.current = undefined
+      const complete = from.closed === undefined && completeTyped(from.body, value, at, people, from.mentions)
+      if (complete) return write(complete)
     }
-    useStore.getState().setNoteDraft(run.id, value, moved)
+    useStore.getState().setNoteDraft(run.id, value, moveMentions(body, value, mentions, at))
     setCaret(at)
   }
   const close = () => setClosed(typed?.start)
@@ -102,7 +101,11 @@ export function NoteComposer({ run, room, focus, onFocused }: { run: RunRecord; 
             onFocus={(event) => setCaret(event.target.selectionStart)}
             onBlur={() => setCaret(undefined)}
             onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-            onChange={(event) => change(event.target.value, event.target.selectionStart)}
+            onChange={(event) => change(event.target, (event.nativeEvent as InputEvent).isComposing)}
+            onCompositionStart={() => {
+              composed.current = { body, mentions, closed }
+            }}
+            onCompositionEnd={(event) => change(event.currentTarget, false)}
             onKeyDown={(event) => {
               // Safari ends a composition before the Enter that accepted it arrives, marked only by the code 229.
               if (menu.onKeyDown(event) || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return

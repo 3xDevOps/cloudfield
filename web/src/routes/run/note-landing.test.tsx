@@ -105,6 +105,7 @@ describe('landing on a note', () => {
     expect(of.loadOlder).toHaveBeenCalledTimes(1)
     expect(document.activeElement).toBe(alert)
     const retry = within(alert).getByRole('button', { name: 'Retry' })
+    fireEvent.keyDown(alert, { key: 'Tab' })
     fireEvent.pointerDown(retry)
     fireEvent.click(retry)
     await waitFor(() => expect(focused()).toContain('note -1'))

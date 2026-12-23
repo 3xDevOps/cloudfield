@@ -57,7 +57,7 @@ describe('the note box', () => {
     expect(draft()?.mentions.map((mention) => mention.member_id)).toEqual([vera.id, bob.id])
   })
 
-  it.each([['@bob ', '@Bob Tran '], ['@Bob Tran ', '@Bob Tran '], ['@bob tran, look', '@Bob Tran, look']])('picks the one person typed out in "%s"', async (text, shown) => {
+  it.each([['@bob can', '@Bob Tran can'], ['@Bob Tran ', '@Bob Tran '], ['@bob t{Enter}look', '@Bob Tran look']])('picks the one person typed out in "%s"', async (text, shown) => {
     await open()
     await userEvent.type(box(), text)
     expect(box().value).toBe(shown)
@@ -68,16 +68,29 @@ describe('the note box', () => {
     await open()
     await userEvent.type(box(), '@bo{Escape}')
     await waitFor(() => expect(listed()).toEqual([]))
-    await userEvent.type(box(), 'b ')
-    expect(draft()).toEqual({ body: '@bob ', mentions: [] })
+    await userEvent.type(box(), 'b can ')
+    expect(draft()).toEqual({ body: '@bob can ', mentions: [] })
     await userEvent.type(box(), '@')
     expect(listed()).toHaveLength(2)
   })
 
   it('drops a mention whose name was edited, and leaves Shift+Enter to the text', async () => {
     await open()
-    await userEvent.type(box(), '@bob {Backspace}{Backspace}{Shift>}{Enter}{/Shift}ok{Enter}')
+    await userEvent.type(box(), '@{Enter}{Backspace}{Backspace}{Escape}{Shift>}{Enter}{/Shift}ok{Enter}')
     expect(note).toHaveBeenCalledExactlyOnceWith('@Bob Tra\nok', [])
+  })
+
+  it('completes a typed name when a composition ends, not while it runs', async () => {
+    await open()
+    await userEvent.type(box(), '@bob ')
+    fireEvent.compositionStart(box())
+    fireEvent.input(box(), { target: { value: '@bob c' }, isComposing: true })
+    expect(box().value).toBe('@bob c')
+    fireEvent.input(box(), { target: { value: '@bob can' }, isComposing: true })
+    expect(box().value).toBe('@bob can')
+    fireEvent.compositionEnd(box())
+    expect(box().value).toBe('@Bob Tran can')
+    expect(draft()?.mentions).toHaveLength(1)
   })
 
   it('is a plain text box while nobody can be mentioned', async () => {
