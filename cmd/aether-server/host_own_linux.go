@@ -84,7 +84,7 @@ func hostOwnServe(ctx context.Context, dir string, freezer *hostfreeze.Freezer) 
 	beside.Go(func() { files.keep(serving) })
 	beside.Go(func() { followServer(serving, dir, notes, joined.Settings, install, stop) })
 	opts := fleetOptions(dir)
-	opts.Dialer = link
+	opts.Dialer, opts.Preparing = link, files.preparing
 	opts.Machine.KVM = func() error {
 		if kvmErr := serversetup.CheckKVM(kvmDevice); kvmErr != nil {
 			return kvmErr

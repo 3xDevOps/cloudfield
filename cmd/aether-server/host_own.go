@@ -138,9 +138,9 @@ func enrolHost(ctx context.Context, dir string, link *hostlink.Fleet, notes *own
 }
 
 // ownVMFiles puts the Cloud Hypervisor and the guest kernel of this
-// binary's release in place, and says until then, and until the session
-// image is here, that no session VM may start. The sessions already here
-// are served meanwhile.
+// binary's release in place, and says until then that no session VM may
+// start, and until the session image is here that the machine is still
+// getting ready. The sessions already here are served meanwhile.
 type ownVMFiles struct {
 	mu         sync.Mutex
 	err, image error
@@ -149,7 +149,14 @@ type ownVMFiles struct {
 func (f *ownVMFiles) ready() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return cmp.Or(f.err, f.image)
+	return f.err
+}
+
+// preparing is fleetlink.Options.Preparing.
+func (f *ownVMFiles) preparing() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.image
 }
 
 // fetched is workerParts.Fetched.
@@ -360,6 +367,9 @@ func readiness(st fleetlink.Status) string {
 	case fleet.StateReady:
 		return "ready, " + here
 	case fleet.StateTesting:
+		if st.Reason == fleet.ReasonSessionImage {
+			return "getting the session image, " + here
+		}
 		return "checking this machine, " + here
 	case fleet.StateDraining, fleet.StateDrained:
 		return "takes no new one, " + here
