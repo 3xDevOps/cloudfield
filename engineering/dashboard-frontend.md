@@ -787,8 +787,9 @@ A different member or server clears the list. While the page shows a saved
 snapshot and the list has not been read, Needs you lists the saved sessions the
 dashboard's own rule puts in Needs you, to open but not answer. A failed read
 shows its own error unless the saved-state banner already shows one. The badge counts the same list's
-requests, plus the merge proposals to the viewer, as the sidebar's Needs you
-does; their board cards (`MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
+requests, plus the merge proposals to the viewer and the [mentions](#mentions)
+of them, as the sidebar's Needs you
+does; the proposals' board cards (`MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
 the order the server checks them (`needsYouConditions` in
 `src/lib/needs-you.ts`): permission, question, queued message, room question,
 conversation, disconnected, blocked, needs input, failed, ended, and a kind this dashboard
@@ -907,6 +908,43 @@ answers `-32601` gets "This server does not keep past questions" with the
 server's error and "Update the server to see them." A read that answers
 after the member or server changed is dropped. A gateway without
 `question.history` shows the page as one list, without tabs.
+
+### Mentions
+
+`attention.list` also carries `mentions`, the unseen messages that mention the
+viewer, oldest first; an older server sends none. They are a list of their
+own: a mention adds no card to the board, changes no session's state and is
+not in a workspace's count in the switcher, which counts sessions. Every
+total counts it: the page's **Waiting** tab, the tab of the top bar and of
+the phone, the app badge, the sidebar's group and the status pill. The
+sidebar's groups read it from `mentionCount` in the store, which
+`needs-you/attention.ts` keeps in step with the list. A mention alone keeps
+the Needs you group on screen, as a merge proposal does, and neither the
+owner filter nor the workspace hides it.
+
+The page shows them as **Mentions**, after the requests and before
+**Approvals**, one `MentionCard` each; the status panel shows the same cards.
+The `J` and `K` queue holds only requests. The session list ends its Needs
+you group with a **Mentions** sub-group whose rows are part of its arrow keys.
+`MentionText` (`src/components/mentions/mention-text.tsx`) draws a message's
+text with its chips from the stored ranges.
+
+- **Live.** The private event `room.mention` carries no text. It bumps
+  `mentionEvents`, on which a phone's feed and an ordinary desktop window
+  (`useQuestionRefresh`) both read the list again.
+- **Seen.** `markMentionsSeen` is the one write. The mention leaves every
+  surface at once, and `run.room.mention_seen` tells the server. A read that
+  started before the mark and answers after it brings nothing back, since
+  nothing makes a mention unseen again. When the call fails the mention
+  returns with the server's error on its card; a sidebar row says it in a
+  toast.
+- **Opening one** (`openMention`) goes to the session with `message` and
+  `kind` in the route and the [address](#url-state). The focused frame reads
+  them once: it puts them in `messageLandings` (`landOnMessage`) for whatever
+  draws the message to serve, replaces the address without them, and opens
+  Details unless the message is in the chat (`steer_request`). So Back and a
+  reload do not land again. A session the store does not hold keeps them in
+  its address until it has loaded.
 
 ### Phone session
 
@@ -1470,14 +1508,16 @@ it, so there the words rise in at once.
 `?run=<id>`, with `&view=session|trace|terminal|changes|files|browser` (an old
 `&view=diff` reads as `changes`; `changes` also takes `&repo=<workspace id>|all` on a
 [multi-repo session](#multi-repo-sessions); on a desktop a view open as a
-[panel](#panels) also takes `&main=<view>`, the main view beside it); any other
+[panel](#panels) also takes `&main=<view>`, the main view beside it) and `&message=<id>&kind=<kind>` for a message to
+[land on](#mentions), dropped once read; any other
 view is `?page=<name>`, plus `&id=<id>` for a workspace page, a
 Settings section or the selected template (`?page=templates&id=<name>`);
 the name is the route's, so Activity is `?page=timeline`. The board is the
 bare address. The store starts on
 the route the address names
 (`initialRoute()`), `bindRouteToUrl` pushes a history entry per navigation
-(a [panel](#panels) of the session on screen replaces it instead),
+(a [panel](#panels) of the session on screen, or a message in it, replaces it
+instead),
 and back and forward navigate to the entry's route, so reload, back, `Esc`
 and a shared link agree. Other query parameters and the hash are kept; the
 token is removed on first load as before.

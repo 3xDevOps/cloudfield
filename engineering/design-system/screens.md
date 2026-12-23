@@ -153,7 +153,11 @@ Everything waiting on you, one card per request, worked through from the top.
   `Esc` keycap. Focusing anything inside a card makes it the one in hand.
 - **After an answer** the card shows its outcome in a green soft-filled line (Answered; Dismissed in grey) until the
   list drops it, and the [count](status-identity.md#needs-you-count) falls everywhere at once.
-- **Below the list:** **Approvals** (sign-in merges) under its own head, then **While you were away** ("Since 13:40"):
+- **Below the list:** **Mentions** (`AtSign`) under its own head: a card per message that mentions you, in the listed
+  layout with the writer's 32px avatar, "Bob Tran mentioned you", the session's title and the age, the text with its
+  [mention chips](status-identity.md#where-the-colour-shows) clamped to eight lines, then Mark as read and Open
+  (`primary`), which lands on the message. The list's keys leave them alone. Then **Approvals** (sign-in merges) under
+  its own head, then **While you were away** ("Since 13:40"):
   what went ahead on its default, as grey cards with Send a different answer, and Finished: review as rows
   with Resume, Mark all complete… at the trailing end of its head.
 - **States:** empty is the good-news [empty state](surfaces.md#empty-states) with See past questions. Loading is two
@@ -858,7 +862,7 @@ leaving it. It sits at the far right of every toolbar ([layout.md](layout.md#too
   numbers and drops the words, which stay in its name and tooltip. The session's tile strip and a phone page head,
   which share their row with tabs or the workspace switcher, keep only the most urgent count.
 - **Its numbers** come from the sidebar's groups: the [Needs you count](status-identity.md#needs-you-count) (the
-  Needs you group and the Assistant's waiting cards), the same number the Needs you tab, the Needs you page and the
+  Needs you group, mentions included, and the Assistant's waiting cards), the same number the Needs you tab, the Needs you page and the
   app badge show; the failures among it (a session that failed and that nobody has opened; one a server restart ended
   needs you but did not fail), so failed is a part of need you, never added to it; the Working group, which follows
   the workspace and owner filter as the sidebar does. The Needs you segment pops as it rises; every other number

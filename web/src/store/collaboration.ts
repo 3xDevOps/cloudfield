@@ -2,6 +2,7 @@ import { isAdminRole } from '@/lib/permissions'
 import type {
   EvidencePacket,
   RoomMessage,
+  RoomMessageKind,
   RoomResolution,
   RoomStatusResult,
 } from '@/lib/types'
@@ -18,6 +19,11 @@ export interface FailedNote {
   key: string
   error: string
   unanswered: boolean
+}
+
+export interface MessageLanding {
+  messageID: string
+  kind?: RoomMessageKind
 }
 
 export interface CollaborationSlice {
@@ -38,6 +44,9 @@ export interface CollaborationSlice {
   /** Bumped on every room message event, loaded room or not: the server's Needs you reads rooms this page never opened. */
   roomEvents: number
   noteRoomEvent: () => void
+  /** Per run, the message a link or a mention opened it at, until what draws the message brings it into view. */
+  messageLandings: Record<string, MessageLanding | undefined>
+  landOnMessage: (runID: string, landing: MessageLanding | undefined) => void
   noteDrafts: Record<string, string | undefined>
   /** Per run, the key of each note text sent and not yet saved, so a resend never adds a second copy. */
   noteKeys: Record<string, Record<string, string> | undefined>
@@ -215,6 +224,8 @@ export const createCollaborationSlice: SliceCreator<CollaborationSlice> = (set) 
   roomActionError: {},
   roomEvents: 0,
   noteRoomEvent: () => set((s) => ({ roomEvents: s.roomEvents + 1 })),
+  messageLandings: {},
+  landOnMessage: (runID, landing) => set((state) => ({ messageLandings: { ...state.messageLandings, [runID]: landing } })),
   noteDrafts: {},
   noteKeys: {},
   failedNotes: {},

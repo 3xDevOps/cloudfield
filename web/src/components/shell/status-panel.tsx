@@ -16,7 +16,8 @@ import { shortcutLabel } from '@/lib/keybindings'
 import { markOf, runLabel, stateDetail, stateTone } from '@/lib/status'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { AnswerRefusals, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useWaitingCards } from '@/routes/needs-you/attention'
+import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useMentions, useWaitingCards } from '@/routes/needs-you/attention'
+import { MentionCard } from '@/routes/needs-you/mention-card'
 import { keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
 import { useStore } from '@/store'
 import { useSidebarGroups } from '@/store/hooks'
@@ -96,6 +97,7 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
   const items = useAttention((s) => s.items)
   const error = useAttention((s) => s.error)
   const { merges } = useAccountNeeds()
+  const mentions = useMentions()
   const loading = useDelayed(supported && items === null && !error)
   const asks = items ? asking(items) : []
   const decisions = decisionGroups(asks)
@@ -104,7 +106,7 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
     return group && group.item !== item ? [] : [{ key: group?.key ?? keyOf(item), item, group }]
   })
   const rows = supported ? [] : fallback
-  const count = shown.length + merges.length + rows.length
+  const count = shown.length + mentions.length + merges.length + rows.length
   const feed = supported && <Feed />
   const refusals = <AnswerRefusals listed={shown.flatMap(({ item }) => (item.question ? [item.question.id] : []))} />
   if (count === 0 && !loading && !error) return <>{feed}{refusals}</>
@@ -121,6 +123,11 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
       {shown.length > 0 && (
         <ul className="flex flex-col gap-2">
           {shown.map(({ key, item, group }) => <WaitingCard key={key} item={item} group={group} />)}
+        </ul>
+      )}
+      {mentions.length > 0 && (
+        <ul aria-label="Mentions" className="flex flex-col gap-2">
+          {mentions.map((mention) => <MentionCard key={mention.message_id} mention={mention} />)}
         </ul>
       )}
       {merges.length > 0 && (

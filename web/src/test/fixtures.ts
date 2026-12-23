@@ -2,6 +2,7 @@ import type { Api } from '@/lib/api'
 import { memoryMethods } from '@/lib/api-memory'
 import type {
   AgentInfo,
+  AttentionMention,
   BudgetReport,
   Device,
   DevController,
@@ -248,6 +249,24 @@ export function serverUpdateStatus(
     ...over,
   }
 }
+/** Bob's note that mentions Alice at its start. */
+export function attentionMention(over: Partial<AttentionMention> = {}): AttentionMention {
+  return {
+    message_id: 'message_1',
+    kind: 'comment',
+    run_id: 'run_1',
+    workspace_id: workspace.id,
+    title: 'rewrite the checkout flow',
+    harness: 'claude',
+    from: bob.id,
+    body: `${alice.display_name} can you check the totals?`,
+    mentions: [{ member_id: alice.id, start: 0, length: alice.display_name.length }],
+    since: '2026-08-14T10:00:00Z',
+    ended: false,
+    ...over,
+  }
+}
+
 export function roomMessage(over: Partial<RoomMessage> = {}): RoomMessage {
   return {
     id: 'message_1',
@@ -681,6 +700,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     runRoomDecide: vi.fn(async () => ({ message: roomMessage({ state: 'denied' }) })),
     runRoomResolve: vi.fn(async () => ({ message: roomMessage({ resolution: 'done' }) })),
     runRoomTakeBack: vi.fn(async () => roomMessage({ state: 'cancelled' })),
+    runRoomMentionable: vi.fn(async () => ({ member_ids: [] })),
+    runRoomMentionSeen: vi.fn(async () => ({})),
     runEvidenceList: vi.fn(async () => ({ packets: [] })),
     runEvidenceGet: vi.fn(async () => ({ packet: evidencePacket() })),
     runEvidencePatch: vi.fn(async () => ({ packet: evidencePacket(), patch: '', truncated: false })),
