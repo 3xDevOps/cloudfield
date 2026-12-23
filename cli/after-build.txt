@@ -1,0 +1,12 @@
+run        run-evekfxszhj
+status     Waiting for process
+reason     Building the release image
+wait       a terminal command's exit (checked just now)
+sandbox    awake
+workspace  project (ws-tew6gcp4k6)
+branch     cloudfield/build-the-release-image
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-6trv7f39pr terminal:build:exited pending  since 2026-12-23T13:02:00Z  checked 2026-12-23T13:04:04Z  deadline 2026-12-23T15:02:00Z
+report     waiting: Building the release image

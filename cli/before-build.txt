@@ -1,0 +1,12 @@
+run        run-p24wxzjs2s
+status     Waiting for process
+reason     Building the release image
+wait       terminal:build:exited (checked just now)
+sandbox    awake
+workspace  project (ws-qm5k9k4tqk)
+branch     cloudfield/build-the-release-image
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-ymy2e4kq7b terminal:build:exited pending
+report     waiting: Building the release image

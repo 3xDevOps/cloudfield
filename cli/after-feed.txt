@@ -1,0 +1,15 @@
+run        run-yc63jnxqjw
+status     Needs you
+reason     This session has only re-set a timer 3 times
+sandbox    awake
+workspace  project (ws-tew6gcp4k6)
+branch     cloudfield/poll-the-nightly-feed
+state      needs-attention
+agent      mock
+mode       enhanced
+mail       3 not acknowledged, oldest sent 2026-12-23T13:02:04Z
+until      wat-f1gd423qjm time:2s reached  since 2026-12-23T13:02:45Z
+report     waiting: Look at the feed again
+run-yc63jnxqjw needs-input: This session has only re-set a timer 3 times
+  since 2026-12-23T13:03:09.057283469Z
+  cloudfield message run-yc63jnxqjw "<reply>"

@@ -1,0 +1,14 @@
+run        run-8mfev9nxkz
+status     Waiting for agents
+reason     Waiting for the store
+wait       another session's end; a set time; another session's report (checked 2m ago)
+sandbox    awake
+workspace  project (ws-tew6gcp4k6)
+branch     cloudfield/ship-the-login-fix
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-0k09vtybe3 run:run-evekfxszhj:finished pending  since 2026-12-23T13:01:57Z  checked 2026-12-23T13:04:20Z  deadline 2026-12-30T13:01:57Z
+until      wat-8vjydb1w2s time:20h pending                     since 2026-12-23T13:01:57Z                                deadline 2026-12-24T09:01:57Z
+until      wat-r7nt339xsw run:run-8awx9jktz7:reported pending  since 2026-12-23T13:01:57Z  checked 2026-12-23T13:01:57Z  deadline 2026-12-30T13:01:57Z
+report     waiting: Waiting for the store

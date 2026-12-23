@@ -1,0 +1,11 @@
+run        run-s7t991gsyk
+status     Answered
+reason     Explained how the client backs off
+sandbox    awake
+workspace  project (ws-tew6gcp4k6)
+branch     cloudfield/explain-the-retry-policy
+state      needs-attention
+agent      mock
+mode       enhanced
+until      wat-tny8pyb8gg run:run-8awx9jktz7:finished pending  since 2026-12-23T13:01:57Z  checked 2026-12-23T13:02:00Z  deadline 2026-12-30T13:01:57Z
+report     answered: Explained how the client backs off
