@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -355,6 +356,24 @@ func (d dialedStreams) DialGuest(ctx context.Context, run string, generation int
 	return d.real.DialGuest(ctx, run, generation, port)
 }
 
+// realStreams is s's streams as a controller that starts opens them, over
+// what b stored, with made-up connections.
+func (b *signInBed) realStreams(s *workerSessions, homes *streamTestHomes, links map[string]*streamTestConn) *workerStreams[*streamTestConn] {
+	b.t.Helper()
+	streams, err := newWorkerStreams(b.dir, filepath.Join(b.dir, "streams"), homes,
+		func(_ context.Context, worker string) (*streamTestConn, bool, error) {
+			return links[worker], false, nil
+		},
+		func(session string, generation int64) (string, error) {
+			r, err := s.made(session, generation)
+			return r.Worker, err
+		}, s.servedSpec, s.handed)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return streams
+}
+
 // The runtime's streams into a sign-in's VM go over the controller's own
 // routes to the worker and the generation its create was made on, and to
 // no other. The route stands until the worker answered that the VM is
@@ -365,23 +384,7 @@ func TestASignInsStreamsGoToItsOwnWorkerUntilItIsRemoved(t *testing.T) {
 	links := map[string]*streamTestConn{"w1": {name: "w1"}, "w2": {name: "w2"}}
 	homes := &streamTestHomes{}
 	s := &workerSessions{workers: &workers[*sshd.HostConn]{placer: b.placer}}
-	routes := filepath.Join(b.dir, "streams")
-	open := func() *workerStreams[*streamTestConn] {
-		t.Helper()
-		streams, err := newWorkerStreams(b.dir, routes, homes,
-			func(_ context.Context, worker string) (*streamTestConn, bool, error) {
-				return links[worker], false, nil
-			},
-			func(session string, generation int64) (string, error) {
-				r, err := s.made(session, generation)
-				return r.Worker, err
-			}, s.servedSpec, s.handed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return streams
-	}
-	streams := open()
+	streams := b.realStreams(s, homes, links)
 	s.streams = dialedStreams{real: streams}
 	hosts := workerHosts{s: s}
 	var reached, forgotten []string
@@ -447,7 +450,61 @@ func TestASignInsStreamsGoToItsOwnWorkerUntilItIsRemoved(t *testing.T) {
 	if _, err := streams.routed(ctx, links["w1"], name, 1); err == nil {
 		t.Error("a stream of the VM is carried after its removal")
 	}
-	if left := open().routes; len(left) != 0 {
+	if left := b.realStreams(s, homes, links).routes; len(left) != 0 {
 		t.Errorf("a restarted controller finds the routes %v", left)
+	}
+}
+
+// A removal whose home does not stop is not done: the attempt stays
+// written down and each later one asks the home to stop again, by the
+// same controller and by one that started since. Nothing is left of the
+// home and its route once one passes.
+func TestARemovalStopsTheHomeHoweverOftenThatFails(t *testing.T) {
+	for name, restarted := range map[string]bool{"the same controller": false, "a restarted controller": true} {
+		t.Run(name, func(t *testing.T) {
+			b := newSignInBed(t)
+			ctx := t.Context()
+			homes := &streamTestHomes{}
+			s := &workerSessions{workers: &workers[*sshd.HostConn]{placer: b.placer}}
+			streams := b.realStreams(s, homes, nil)
+			b.signs.streams = streams
+			if _, err := b.signs.StartSignIn(ctx, signInMember, "lgn-1", b.spec(), time.Now().Add(20*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			key := b.recorded()[0].Name
+			stop := []string{"stop " + key}
+			route := filepath.Join(b.dir, "streams", key+routeSuffix)
+			homes.took()
+
+			homes.failStop = errors.New("made-up failure")
+			for try := range 2 {
+				err := b.signs.RemoveSignIn(ctx, signInMember, "lgn-1", signInKeyOf1)
+				asked := homes.took()
+				if !errors.Is(err, homes.failStop) || !slices.Equal(asked, stop) || len(b.recorded()) != 1 {
+					t.Fatalf("removal %d whose home did not stop = %v, after %v, with %d attempts written down", try+1, err, asked, len(b.recorded()))
+				}
+				if _, err = os.Stat(route); err != nil {
+					t.Fatalf("after removal %d the route of a home that may run: %v", try+1, err)
+				}
+				if restarted {
+					streams = b.realStreams(s, homes, nil)
+					b.signs.streams = streams
+				}
+			}
+
+			homes.failStop = nil
+			if err := b.signs.RemoveSignIn(ctx, signInMember, "lgn-1", signInKeyOf1); err != nil {
+				t.Fatal(err)
+			}
+			if asked := homes.took(); !slices.Equal(asked, stop) || len(b.recorded()) != 0 || len(streams.routes) != 0 {
+				t.Errorf("the removal went %v and left %d attempts and the routes %v", asked, len(b.recorded()), streams.routes)
+			}
+			if _, err := os.Stat(route); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the stored route after the removal: %v", err)
+			}
+			if left := b.realStreams(s, homes, nil).routes; len(left) != 0 {
+				t.Errorf("a restarted controller finds the routes %v", left)
+			}
+		})
 	}
 }
