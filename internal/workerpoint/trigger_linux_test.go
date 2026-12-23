@@ -3,81 +3,82 @@ package workerpoint
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 func TestATriggerWithNoIntervalAsksNothing(t *testing.T) {
-	f := newTrial(t)
-	listed := 0
-	trigger := Trigger{Points: f.points(t), Awake: func(context.Context) ([]Session, error) {
-		listed++
-		return []Session{f.s}, nil
+	trigger := Trigger{Awake: func(context.Context) ([]domain.RunID, error) {
+		t.Error("a trigger that is off listed its sessions")
+		return nil, nil
 	}}
 	for _, every := range []time.Duration{0, -time.Second} {
 		trigger.Every = every
-		done := make(chan error, 1)
-		go func() { done <- trigger.Run(t.Context()) }()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("a trigger with the interval %v went on running", every)
+		if err := trigger.Run(t.Context()); err != nil {
+			t.Fatal(err)
 		}
 	}
-	// The zero value is off too, whatever else it lacks.
-	if err := (Trigger{}).Run(t.Context()); err != nil {
-		t.Fatal(err)
+	if err := (Trigger{Every: time.Millisecond}).Run(t.Context()); err == nil {
+		t.Fatal("a trigger with an interval and nothing to save with ran")
 	}
-	if listed != 0 || len(f.worker.requests) != 0 || len(f.log) != 0 {
-		t.Fatalf("a trigger that is off listed %d times, asked the worker %d times and did %v", listed, len(f.worker.requests), f.log)
-	}
-	f.kept(t)
 }
 
-func TestATriggerTakesALivePointOfEachAwakeSessionAndGoesOnPastOneThatFails(t *testing.T) {
+func TestATriggerSavesEachAwakeSessionAndGoesOnPastOneThatFails(t *testing.T) {
 	f := newTrial(t)
+	p := f.points(t)
 	gone := f.s
 	gone.Worker = "second"
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	rounds := 0
-	trigger := Trigger{Points: f.points(t), Every: 5 * time.Millisecond, Awake: func(context.Context) ([]Session, error) {
-		rounds++
-		switch rounds {
-		case 1:
-			return nil, errors.New("the records cannot be read")
-		case 2:
-			return []Session{gone, f.s}, nil
-		}
-		// A point a round later is too soon, which ends nothing.
-		if rounds == 4 {
-			cancel()
-		}
-		return []Session{f.s}, nil
-	}}
-	done := make(chan error, 1)
-	go func() { done <- trigger.Run(ctx) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("the trigger did not end with its context")
+	var saved []time.Time
+	trigger := Trigger{
+		Every: 5 * time.Millisecond, AtOnce: 1, Now: func() time.Time { return f.now },
+		Awake: func(context.Context) ([]domain.RunID, error) {
+			rounds++
+			switch rounds {
+			case 1:
+				return nil, errors.New("the records cannot be read")
+			case 2:
+				return []domain.RunID{"gone", f.s.Run}, nil
+			}
+			f.after(10 * time.Minute)
+			if rounds == 4 {
+				cancel()
+			}
+			return []domain.RunID{f.s.Run}, nil
+		},
+		Save: func(ctx context.Context, run domain.RunID) error {
+			s := f.s
+			if run != s.Run {
+				s = gone
+			}
+			_, err := p.Live(ctx, s)
+			return err
+		},
+		Saved: func(run domain.RunID, at time.Time) {
+			if run != f.s.Run {
+				t.Errorf("session %s, which was not saved, is told as saved", run)
+			}
+			saved = append(saved, at)
+		},
 	}
+	if err := trigger.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The disk did not change after the first save: the second sent none of
+	// it, kept the same point, and still moved the time of the last save.
 	points, err := f.db.StatePoints(t.Context(), f.s.Run)
-	if err != nil || len(points) != 1 || !points[0].Live || points[0].Wake != 2 {
-		t.Fatalf("points after four rounds = %+v, %v", points, err)
+	if err != nil || len(points) != 1 || !points[0].Live || !points[0].At.Equal(time.Unix(600, 0)) {
+		t.Fatalf("points = %+v, %v", points, err)
 	}
-	if rounds != 4 {
-		t.Fatalf("the trigger listed its sessions %d times", rounds)
+	if want := []time.Time{time.Unix(600, 0).UTC(), time.Unix(1200, 0).UTC()}; !slices.Equal(saved, want) {
+		t.Fatalf("saved at %v, want %v", saved, want)
 	}
-
-	incomplete := Trigger{Points: f.points(t), Every: time.Millisecond}
-	if err = incomplete.Run(t.Context()); err == nil {
-		t.Fatal("a trigger with an interval and no list of sessions ran")
+	if f.worker.read != int64(len(f.worker.data)) {
+		t.Fatalf("two saves of one disk of %d bytes read %d", len(f.worker.data), f.worker.read)
 	}
 }
