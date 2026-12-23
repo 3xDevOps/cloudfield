@@ -55,6 +55,11 @@ describe('RefusedCallout', () => {
     expect(notice.textContent).toContain('Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.')
   })
 
+  it("drops the blank lines around the provider's words", () => {
+    show({}, { session: { turns: [turn(1, `\n${flagged}\n\n`, 'refusal')] } as unknown as AcpSession })
+    expect(screen.getByRole('status', { name: title }).querySelector('.font-code')!.textContent).toBe(flagged)
+  })
+
   it('stands without the words of a refusal that is not loaded', () => {
     show({}, {})
     const notice = screen.getByRole('status', { name: title })
