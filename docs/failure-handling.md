@@ -2426,7 +2426,9 @@ connections; anything held only in memory; and the Claude Code session's
 scheduled wakeups (`/loop`, `ScheduleWakeup`, `CronCreate`), which live in
 the agent process. Shell tabs from before the sleep show as ended, and the
 terminal and the Chat view say processes were stopped. No turn is lost: a
-running turn, queued input or open request keeps the session awake.
+running turn, queued input or open request keeps the session awake, and so
+does a command in a Cloudfield terminal whose exit the agent
+[waits on](watches.md#session-waits).
 
 The Browser view's companion is removed when the session falls asleep; it
 shares the session container's network, which the stop ends. Its open pages,

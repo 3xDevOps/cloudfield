@@ -158,8 +158,10 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var body any
 	head, checks := f.head, f.checks[f.head]
+	commit, isCommit := strings.CutPrefix(path, "/repos/acme/app/commits/")
+	commit, _, _ = strings.Cut(strings.TrimSuffix(commit, "?per_page=1"), "/")
 	for sha, runs := range f.commitChecks {
-		if strings.HasPrefix(path, "/repos/acme/app/commits/"+sha) {
+		if isCommit && strings.HasPrefix(sha, commit) {
 			head, checks = sha, runs
 		}
 	}
@@ -209,8 +211,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		body = map[string]any{"state": "success", "statuses": append([]map[string]any{}, f.statuses...)}
 	case isBranch && f.branches[branch] != "":
 		body = map[string]any{"name": branch, "commit": map[string]any{"sha": f.branches[branch]}}
-	case strings.HasPrefix(path, "/repos/acme/app/commits/") && strings.HasSuffix(path, "?per_page=1") &&
-		strings.HasPrefix(head, strings.TrimSuffix(strings.TrimPrefix(path, "/repos/acme/app/commits/"), "?per_page=1")):
+	case isCommit && strings.HasSuffix(path, "?per_page=1") && strings.HasPrefix(head, commit):
 		body = map[string]any{"sha": head}
 	case path == "/repos/acme/app/branches/main":
 		checks := []map[string]any{}

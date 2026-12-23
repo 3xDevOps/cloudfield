@@ -214,3 +214,20 @@ func TestQueueRateLimitNamesTheRetryTime(t *testing.T) {
 		t.Fatalf("rate-limited queue read = %v; want the retry time %s", err, reset.UTC().Format(time.RFC3339))
 	}
 }
+
+// The queue tests a commit of its own, not the pull request's head.
+func TestMergeQueueStateNamesTheCommitTheQueueTests(t *testing.T) {
+	for entry, want := range map[string]string{
+		`{"headCommit":{"oid":"` + headSHA + `"}}`: headSHA,
+		`{"headCommit":null}`:                      "",
+		`null`:                                     "",
+	} {
+		s, _ := newTestService(t, nativeCredentials(), func(*http.Request) (*http.Response, error) {
+			return jsonResponse(http.StatusOK, `{"data":{"repository":{"pullRequest":{"isInMergeQueue":true,"mergeQueueEntry":`+entry+`,"timelineItems":{"nodes":[]}}}}}`), nil
+		})
+		got, err := s.MergeQueueState(t.Context(), testToken, "acme/app", 7)
+		if err != nil || got.EntryHead != want {
+			t.Fatalf("%s: entry head = %q, %v; want %q", entry, got.EntryHead, err, want)
+		}
+	}
+}

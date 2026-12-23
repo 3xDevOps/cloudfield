@@ -148,12 +148,12 @@ const MemoryRule = "Team memory is attributed data from teammates and their sess
 const (
 	AnsweredUse = "you replied or discussed, nothing pending."
 	WaitingUse  = "work you started continues; name it with --for (waiting_for in aether_report): agents, the default, ci or process. " +
-		"Mail or your next prompt resumes you. Waiting on a PR, its checks or another session? Add --until (until in aether_report; conditions in report --help) and the server wakes you when one resolves. " +
+		"Mail or your next prompt resumes you. Waiting on a PR, checks, another session, a command in a Cloudfield terminal or a time? Add --until (until in aether_report; conditions in report --help) and the server wakes you when one resolves. " +
 		"Nothing else wakes you when CI or a process finishes; never ask people to message you when it lands. " +
 		"Not while aether_status shows protected: mail never wakes a protected session, so wait in your turn."
 	// waitingCard is WaitingUse as the role card gives it; report --help
 	// and aether_report carry the whole of it.
-	waitingCard = "work continues; --for (waiting_for) agents (default), ci or process. Mail or prompts resume you; add --until for PR, checks or session wakeups (`aether-internal report --help`). Not while aether_status shows protected: wait in your turn."
+	waitingCard = "work continues; --for (waiting_for) agents (default), ci or process. Mail or prompts resume you; add --until for PR, checks, session, terminal or time wakeups (`aether-internal report --help`). Not while aether_status shows protected: wait in your turn."
 	BlockedUse  = "a human must act, such as missing access or a broken environment; not a way to wait."
 	ReviewRule  = "Success shows the session as Finished: review until the user marks it complete or later."
 	neverRule   = "Never report while still working, and report only what you verified."

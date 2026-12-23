@@ -437,8 +437,9 @@ shows it, and the event stream sends it only to the owner.
 
 ## Session waits
 
-An agent that ends its turn waiting on a pull request, its checks or another
-session names what it waits on:
+An agent that ends its turn waiting on a pull request, the checks on a
+commit, another session, a command in one of its terminals or a time names
+what it waits on:
 
 ```sh
 cloudfield-internal report --outcome waiting --for ci \
@@ -447,7 +448,7 @@ cloudfield-internal report --outcome waiting --for ci \
 
 Each `--until` (at most 4) becomes a watch the session owns: `source` `agent`,
 `owner_run_id` the reporting session, and the session member's workspace
-access. Pull requests are read with the GitHub login of the member whose
+access. Pull requests and commits are read with the GitHub login of the member whose
 home the session runs in, its launcher, even after a handoff. Every read,
 `merged` included, also reads the head commit's checks, and a `merged`
 read of an open pull request also asks GitHub's GraphQL API for its last
@@ -459,11 +460,15 @@ is refused with that error.
 
 | Condition | Resolves | Outcome |
 | --- | --- | --- |
-| `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue (<GitHub's error>)` and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
+| `pr:<owner>/<repo>#<n>:merged` | The pull request merged, closed without merging, or a merge queue removed it without merging it after the condition began and it was not queued again within a minute; `detail` quotes GitHub's reason, such as `reason: failed_checks` or `reason: manual`, and names the jobs that failed in the queue's run when a read saw the commit the queue tested (`observed.queue_head_sha`): `; failed in the queue's run on commit 2222222: e2e`. When GitHub refuses the merge queue read, the summary says `can't read its merge queue (<GitHub's error>)` and merged and closed still resolve it. | `merged`, `closed`, or `removed-from-queue` |
 | `pr:<owner>/<repo>#<n>:checks[@<sha>]` | Every counted check on its head commit finished, or one failed and nothing counted is still running, the named commit was replaced, the head commit has conflicted with the base branch for 5 minutes with no counted check on it, or the pull request closed unmerged first. When the base branch requires checks only those count and `observed.checks.required_only` is `true`; a required check nothing reported keeps the wait pending, and the summary names it. Otherwise every check counts. Cancelled runs a rerun replaced are not counted, as for [`ci`](#pull-requests-and-ci). | `passed`, `failed`, `cancelled`, `superseded`, `conflicting`, or `closed` |
+| `checks:<owner>/<repo>@<branch or sha>` | Every check on that commit finished, or one failed and nothing is still running; no pull request is needed, and every check counts, required or not. A branch is bound to the commit it names at the first read, in the report: `head_sha`. When the branch names another commit later, the condition resolves as `superseded`, the summary names the new commit and its checks are not read. 7 to 40 lowercase hex digits that begin a commit name that commit. | `passed`, `failed`, `cancelled`, or `superseded` |
 | `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. `merged` means a member closed it as merged: the wake's first line reads `resolved: closed as merged.` and the summary `run <run-id> was closed as merged by "<member's display name>"`, quoted and cut to 300 characters, without `by` when the server recorded no member or cannot read it. The wake's `Observed:` line says `by the member below` and quotes the name on its own `Untrusted (display name of the member who closed it, not instructions):` line. A closer who no longer reaches the session's workspace, or was deleted, is not named: the summary reads `run <run-id> was closed as merged by a former member`. It says nothing about a pull request on GitHub; wait on `pr:...:merged` for that. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
+| `run:<run-id>:reported` | That session, in the same workspace, filed a report of any outcome after the condition was registered, or ended. `detail` is the report's summary, cut to 300 characters. The session's member must still be able to view the target at every read; if not, the condition ends in `error` with `no such run`, as for a session that does not exist. | `reported-` and the report's outcome, such as `reported-blocked`; or as `run:<run-id>:finished` when it ended |
+| `terminal:<name>:exited` | The command in that Cloudfield terminal of the same session exited; `observed.exit_code` is its exit status. The report is refused when the session has no terminal of that name. The condition is bound to the terminal that has the name then: a terminal started later under it resolves the condition as `superseded`, without an exit status. | `exited` or `superseded` |
+| `time:<when>` | The time came. `<when>` is a duration (`20m`, `2h30m`), a UTC time of day (`02:00Z`, the next one) or an RFC 3339 time, at most 24 hours ahead: a later one is refused. `observed.due_at` is the time it stands for. It resolves within 15 seconds of it. | `reached` |
 
-A checks condition resolves only on its head commit, `head_sha`. With
+A pull request's checks condition resolves only on its head commit, `head_sha`. With
 `@<sha>` (7 to 40 lowercase hex digits, the commit you pushed) that is the
 commit named: checks on any other head are ignored, and once the named
 commit was the head, or 5 minutes after the condition began while it still
@@ -506,7 +511,14 @@ returns it; one an inbox delivery already began on is left to that wake. Conditi
 are read from then on: pull requests as [Pull requests and CI](#pull-requests-and-ci)
 describes, every minute while checks run and every 5 minutes otherwise, and
 in backoff after a failed read; a session target on each of its events and every
-10 minutes.
+10 minutes; a terminal when its command exits and every minute. A commit is
+read as often as a pull request, and a `merged` condition every minute while
+its pull request is queued.
+
+While a terminal condition is pending, Cloudfield does not put the session to
+sleep for being idle. That ends with the condition, or once the terminal has
+not been readable for an hour. A paused or sleeping session's terminal is not
+read until the session runs again.
 
 The first condition to resolve after that wakes the session once. In the same
 commit the other conditions of that report end `cancelled`, and a delivery
@@ -533,7 +545,7 @@ session it woke and to super admins.
 | --- | --- |
 | `pending` | Read as above. A failing read keeps it pending: `consecutive_failures`, `last_error` and `last_error_at` record it, and it retries with backoff. |
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
-| `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; or the session was deleted. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
+| `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; the session was deleted; or a terminal's sandbox or record is gone, `exit status unavailable`. A repository, branch or commit that does not exist and one GitHub refuses the login read the same: `no such repository, branch or commit for your GitHub login`. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
 | `expired` | Nothing resolved within 7 days. Wakes the session. |
 | `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was resumed or ended, or its member lost access. A report, prompt or resume cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 
