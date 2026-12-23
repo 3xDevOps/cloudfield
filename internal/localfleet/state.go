@@ -53,6 +53,7 @@ type state struct {
 	LimitsSeq       int64             `json:"limits_seq"`
 	DenyList        string            `json:"deny_list"`
 	DenySeq         int64             `json:"deny_seq"`
+	DenyIssuedAt    time.Time         `json:"deny_issued_at"`
 	// Denied is the gone machines DenyList names.
 	Denied []string `json:"denied"`
 
@@ -253,7 +254,8 @@ func (s *state) issueDenyList(k keys, now time.Time) error {
 			denied = append(denied, id)
 		}
 	}
-	if s.DenyList != "" && slices.Equal(denied, s.Denied) {
+	// One dated ahead of a clock that was set back is refused everywhere.
+	if s.DenyList != "" && slices.Equal(denied, s.Denied) && !now.Before(s.DenyIssuedAt) {
 		return nil
 	}
 	seq := next(s.DenySeq, now)
@@ -264,7 +266,7 @@ func (s *state) issueDenyList(k keys, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	s.DenyList, s.DenySeq, s.Denied = doc, seq, denied
+	s.DenyList, s.DenySeq, s.DenyIssuedAt, s.Denied = doc, seq, signed.At(now).Time, denied
 	return nil
 }
 
@@ -345,7 +347,7 @@ func (s *state) order(k keys, id string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	m.Order, m.OrderSeq, m.OrderRef, m.Ordered, m.OrderedAt = doc, o.Seq, workercheck.Reference(doc), o.Address, now.UTC()
+	m.Order, m.OrderSeq, m.OrderRef, m.Ordered, m.OrderedAt = doc, o.Seq, workercheck.Reference(doc), o.Address, o.IssuedAt.Time
 	return nil
 }
 

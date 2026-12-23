@@ -217,11 +217,12 @@ func (i *Issuer) enrolled(m Machine, c call) (*state, error) {
 		// Each order holds every machine's creates until the server's own
 		// controller has read it, so an address that keeps changing is
 		// taken once in a while and not at every call.
-		settled := e.Order != "" && now.Sub(e.OrderedAt) < addressEvery
+		ahead := now.Before(e.OrderedAt)
+		settled := e.Order != "" && !ahead && now.Sub(e.OrderedAt) < addressEvery
 		if c.host != "" && address(c.host) == nil && !settled {
 			e.Address = c.host
 		}
-		if m.Mode == modeJoined || e.Address == "" || e.Order != "" && e.Ordered == e.Address {
+		if m.Mode == modeJoined || e.Address == "" || e.Order != "" && e.Ordered == e.Address && !ahead {
 			return nil
 		}
 		return s.order(i.keys, m.ID, now)

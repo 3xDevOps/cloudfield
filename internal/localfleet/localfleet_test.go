@@ -60,6 +60,10 @@ type site struct {
 	placed   map[string]string
 	measured Measure
 	here     Load
+	listErr  error
+	// listed runs once, after the list was read and before it is answered.
+	listed  func()
+	removed []string
 
 	control *workeradmission.Control[*conn]
 	placer  *workerplacement.Placer
@@ -107,8 +111,17 @@ func (s *site) open() {
 	if s.issuer, err = Open(Config{Dir: filepath.Join(s.dir, "issuer"), HostKey: s.host, Build: s.build, Now: s.clock, Machines: Machines{
 		List: func(context.Context) ([]Machine, error) {
 			s.mu.Lock()
-			defer s.mu.Unlock()
-			return append([]Machine(nil), s.machines...), nil
+			machines, listErr, listed := append([]Machine(nil), s.machines...), s.listErr, s.listed
+			s.listed = nil
+			s.mu.Unlock()
+			if listed != nil {
+				listed()
+			}
+			return machines, listErr
+		},
+		Remove: func(_ context.Context, machine string) error {
+			s.set(func() { s.removed = append(s.removed, machine) })
+			return nil
 		},
 		Placed: func(_ context.Context, session string) (string, error) {
 			s.mu.Lock()
@@ -153,14 +166,12 @@ func (s *site) open() {
 		s.t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		s.control.Run(ctx)
-	}()
+	var running sync.WaitGroup
+	running.Go(func() { s.control.Run(ctx) })
+	running.Go(func() { s.issuer.Run(ctx) })
 	s.t.Cleanup(func() {
 		cancel()
-		<-done
+		running.Wait()
 	})
 }
 
@@ -456,6 +467,34 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 		t.Fatalf("a session that ended still holds %+v", l)
 	}
 
+	// A create that left is not taken back, and one that never did gives its
+	// room back for good, though its window was never opened.
+	if _, err = s.placer.Abandon(t.Context(), "run-1", 1); !errors.Is(err, workerplacement.ErrUnsettled) {
+		t.Fatalf("Abandon of a create that left = %v", err)
+	}
+	s.set(func() { s.placed["run-2"] = testMachine })
+	want.Session = "run-2"
+	if _, err = s.placer.Select(t.Context(), want, spec); err != nil {
+		t.Fatal(err)
+	}
+	if l := s.room(); l.UsedCPUMillis != 8000 {
+		t.Fatalf("a held create has %+v", l)
+	}
+	for range 2 {
+		if _, err = s.placer.Abandon(t.Context(), "run-2", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l := s.room(); l.UsedCPUMillis != 0 {
+		t.Fatalf("an abandoned create still holds %+v", l)
+	}
+	if _, err = s.placer.Create(t.Context(), want, spec); err == nil {
+		t.Fatal("an abandoned create left for its machine")
+	}
+	if _, err = worker.VM(c.link, "run-2"); !errors.Is(err, workercheck.ErrNoSuchSession) {
+		t.Fatalf("the machine has the abandoned session: %v", err)
+	}
+
 	if err = s.issuer.Settle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -480,6 +519,15 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 	if assigned := s.issuer.Assigned(); len(assigned) != 0 {
 		t.Fatalf("a withdrawn machine is assigned: %v", assigned)
 	}
+	// The server went down before it recorded the removal.
+	eventually(t, "the removal was not finished", func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(s.removed) == 0 || s.removed[0] != testMachine {
+			return fmt.Errorf("removed %v", s.removed)
+		}
+		return nil
+	})
 	if _, err = s.issuer.enrolled(s.machines[0], call{Caller{testMachine, m.key.Public().(ed25519.PublicKey)}, testAddress}); err == nil {
 		t.Fatal("a withdrawn machine was enrolled again")
 	}
@@ -850,6 +898,7 @@ func TestAPickedSessionGetsItsRoom(t *testing.T) {
 	// The machine has 64 GiB, 1 of them kept free: three of 20 fit.
 	need := Need{CPUMillis: 2000, MemoryBytes: 20 * gib, Among: []string{testMachine}}
 	for n := range 4 {
+		need.Session = fmt.Sprintf("run-%d", n)
 		at, err := s.issuer.Pick(t.Context(), need)
 		if want := map[bool]string{true: testMachine}[n < 3]; err != nil || at != want {
 			t.Fatalf("pick %d = %q, %v; want %q", n+1, at, err, want)
@@ -874,5 +923,148 @@ func TestAPickedSessionGetsItsRoom(t *testing.T) {
 	}
 	if err := hold(3); !errors.Is(err, workerplacement.ErrUnavailable) {
 		t.Fatalf("a create past the machine's room = %v", err)
+	}
+}
+
+// Launches at once are given places one after the other: a machine with
+// room for one session is given to one. A launch that ends before its choice
+// was stored gives the place back.
+func TestLaunchesAtOnceTakeOnePlaceEach(t *testing.T) {
+	s := newSite(t)
+	b := s.enrol()
+	if err := b.report(); err != nil {
+		t.Fatal(err)
+	}
+	s.issuer.cfg.Machines.Linked = func(string) error { return nil }
+	// Each reads the server's load only once the other is there too, or a
+	// while has passed.
+	both := make(chan struct{}, 2)
+	s.issuer.cfg.Machines.Here = func(context.Context) (Load, error) {
+		both <- struct{}{}
+		for deadline := time.Now().Add(300 * time.Millisecond); len(both) < 2 && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		return Load{Full: "it is full"}, nil
+	}
+	s.set(func() { s.machines[0].SessionCap = 1 })
+	var (
+		picking sync.WaitGroup
+		given   [2]string
+	)
+	for n := range given {
+		picking.Go(func() {
+			at, err := s.issuer.Pick(t.Context(), Need{Session: fmt.Sprintf("run-%d", n), CPUMillis: 1000, MemoryBytes: gib, Among: []string{testMachine}})
+			if err != nil {
+				t.Error(err)
+			}
+			given[n] = at
+		})
+	}
+	picking.Wait()
+	if (given[0] == testMachine) == (given[1] == testMachine) {
+		t.Fatalf("two launches at once were given %q and %q; want the machine once", given[0], given[1])
+	}
+	pin := Need{Session: "run-3", CPUMillis: 1000, MemoryBytes: gib, Pin: testMachine}
+	if _, err := s.issuer.Pick(t.Context(), pin); !errors.Is(err, ErrPinned) {
+		t.Fatalf("a pin to a machine that is given away = %v", err)
+	}
+	s.issuer.Unpick("run-9")
+	if _, err := s.issuer.Pick(t.Context(), pin); !errors.Is(err, ErrPinned) {
+		t.Fatalf("a pin after another session gave up = %v", err)
+	}
+	s.issuer.Unpick("run-0")
+	s.issuer.Unpick("run-1")
+	if at, err := s.issuer.Pick(t.Context(), pin); err != nil || at != testMachine {
+		t.Fatalf("a pin once the launch gave up = %q, %v", at, err)
+	}
+}
+
+// After a start nothing this server assigned before is in force until it
+// read which machines are still joined.
+func TestNothingIsAssignedBeforeTheMachinesAreRead(t *testing.T) {
+	s := newSite(t)
+	b := s.enrol()
+	s.set(func() { s.listErr = errors.New("the database is locked") })
+	s.open()
+	opened := func() error {
+		s.issuer.mu.Lock()
+		m := *s.issuer.st.Machines[testMachine]
+		s.issuer.mu.Unlock()
+		_, err := s.control.Open(workeradmission.Presented{
+			PeerKey: b.key.Public().(ed25519.PublicKey), MachineCertificate: b.certificate,
+			OrderAction: workeradmission.Assign, OrderRef: m.OrderRef, OrderEpoch: epoch, OrderSeq: uint64(m.OrderSeq),
+		}, &conn{}, func() {})
+		return err
+	}
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if opened() == nil {
+			t.Fatal("a machine's link was admitted before the joined machines were read")
+		}
+	}
+	s.set(func() { s.listErr = nil })
+	eventually(t, "the machine's link was not admitted once they were", opened)
+}
+
+// A machine that joins while the server compares its machines with its
+// record is not taken for one that was removed.
+func TestAMachineThatJoinsMeanwhileIsKept(t *testing.T) {
+	s := newSite(t)
+	eventually(t, "the first comparison did not end", func() error {
+		s.issuer.mu.Lock()
+		defer s.issuer.mu.Unlock()
+		if !s.issuer.settled {
+			return errors.New("not settled")
+		}
+		return nil
+	})
+	joining := s.machines[0]
+	s.set(func() {
+		s.machines = nil
+		s.listed = func() {
+			s.set(func() { s.machines = []Machine{joining} })
+			s.enrol()
+		}
+	})
+	if err := s.issuer.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, gone, _ := s.issuer.Withdrawn(testMachine); gone {
+		t.Fatal("a machine that joined during the comparison was withdrawn")
+	}
+}
+
+// What was signed while the server's clock was ahead is signed again once
+// it is set back: a machine refuses a document dated after its own clock.
+func TestDocumentsDatedAheadAreSignedAgain(t *testing.T) {
+	s := newSite(t)
+	now := time.Now()
+	s.set(func() { s.now = now.Add(time.Hour) })
+	b := s.enrol()
+	read := func() (deny fleetv1.DenyList, order workercheck.ServeOrder) {
+		t.Helper()
+		st, err := s.issuer.enrolled(s.machines[0], b.call())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for doc, v := range map[string]any{st.DenyList: &deny, st.Machines[testMachine].Order: &order} {
+			body, _, _ := strings.Cut(doc, ".")
+			raw, decodeErr := base64.RawURLEncoding.DecodeString(body)
+			if decodeErr != nil || json.Unmarshal(raw, v) != nil {
+				t.Fatalf("read %q", doc)
+			}
+		}
+		return deny, order
+	}
+	if err := s.issuer.Withdraw(t.Context(), "host-gone", now); err != nil {
+		t.Fatal(err)
+	}
+	aheadDeny, aheadOrder := read()
+	s.set(func() { s.now = now })
+	deny, order := read()
+	if deny.IssuedAt.After(now) || deny.Seq <= aheadDeny.Seq || len(deny.Workers) != 1 {
+		t.Errorf("the deny list is number %d of %s naming %v, after number %d", deny.Seq, deny.IssuedAt, deny.Workers, aheadDeny.Seq)
+	}
+	if order.IssuedAt.After(now) || order.Seq <= aheadOrder.Seq {
+		t.Errorf("the order is number %d of %s, after number %d", order.Seq, order.IssuedAt, aheadOrder.Seq)
 	}
 }

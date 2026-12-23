@@ -28,8 +28,9 @@ const (
 )
 
 // claim is the room of a session that was picked for a place and holds
-// none there yet. A create of the same size there takes its place.
+// none there yet. The session's create there takes its place.
 type claim struct {
+	session string
 	machine string
 	cpu     int64
 	memory  int64
@@ -157,6 +158,8 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 	if n.Pin == protocol.RunMachineServer || n.Pin == "" && len(n.Among) == 0 {
 		return "", nil
 	}
+	i.picking.Lock()
+	defer i.picking.Unlock()
 	machines, err := i.cfg.Machines.List(ctx)
 	if err != nil {
 		return "", fmt.Errorf("read the joined machines: %w", err)
@@ -210,17 +213,26 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 	return best, nil
 }
 
-// claimed is the index of a claim of n's size on id, or -1. mu is held.
+// Unpick gives back the room Pick counted for session, whose launch ended
+// before the choice was stored or went on elsewhere.
+func (i *Issuer) Unpick(session string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return session != "" && c.session == session })
+}
+
+// claimed is the index of n's claim on id, or -1. A launch that named no
+// session is known by its size. mu is held.
 func (i *Issuer) claimed(id string, n Need) int {
 	return slices.IndexFunc(i.claims, func(c claim) bool {
-		return c.machine == id && c.cpu == n.CPUMillis && c.memory == n.MemoryBytes
+		return c.machine == id && (c.session == n.Session || c.session == "" && c.cpu == n.CPUMillis && c.memory == n.MemoryBytes)
 	})
 }
 
 func (i *Issuer) claim(id string, n Need, until time.Time) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.claims = append(i.claims, claim{machine: id, cpu: n.CPUMillis, memory: n.MemoryBytes, until: until})
+	i.claims = append(i.claims, claim{session: n.Session, machine: id, cpu: n.CPUMillis, memory: n.MemoryBytes, until: until})
 }
 
 // Hold is workerplacement.Holder: room for a create on the machine the
@@ -228,6 +240,17 @@ func (i *Issuer) claim(id string, n Need, until time.Time) {
 func (i *Issuer) Hold(ctx context.Context, ask workerplacement.HoldRequest) (workerplacement.Hold, error) {
 	r, err := i.reserve(ctx, ask, signed.Time{}, signed.Time{})
 	return r.Hold, err
+}
+
+// Release is workerplacement.Releaser: the room of a create that never left
+// and never will.
+func (i *Issuer) Release(_ context.Context, ask workerplacement.HoldRequest) error {
+	return i.commit(func(s *state) error {
+		if r := s.Reservations[ask.CreateID]; r != nil && r.Ask.Session == ask.Session && r.Ask.Generation == ask.Generation {
+			delete(s.Reservations, ask.CreateID)
+		}
+		return nil
+	})
 }
 
 // Select is workerplacement.Selector: a Hold whose window is open already.
@@ -297,7 +320,7 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 	if err != nil {
 		return none, fmt.Errorf("%w: machine %s: %w", workerplacement.ErrUnavailable, id, err)
 	}
-	need := Need{CPUMillis: ask.Shape.CPUMillis, MemoryBytes: ask.Shape.MemoryBytes}
+	need := Need{Session: ask.Session, CPUMillis: ask.Shape.CPUMillis, MemoryBytes: ask.Shape.MemoryBytes}
 	m.SessionCap = 0
 	load := i.loadOf(m, ask.Session, i.cfg.Now())
 	why := load.Full

@@ -85,8 +85,11 @@ func (x *exchange) Close() error    { return nil }
 func (x *exchange) Current(_ context.Context, q workeradmission.Query) (workeradmission.Answer, error) {
 	i := x.source.issuer
 	i.mu.Lock()
-	evidence, issued := i.st.evidence(), i.st.Snapshot
+	evidence, issued, settled := i.st.evidence(), i.st.Snapshot, i.settled
 	i.mu.Unlock()
+	if !settled {
+		return workeradmission.Answer{}, errors.New("this server has not read yet which of its machines are still joined")
+	}
 	if _, err := x.source.reports.Snapshot(evidence); err != nil {
 		return workeradmission.Answer{}, err
 	}
