@@ -116,6 +116,13 @@ func (s *restoring) work() {
 	s.link("edit.txt", "link")
 }
 
+// exclude has git ignore rule without recording it.
+func exclude(s *restoring, rule string) {
+	if err := os.WriteFile(filepath.Join(s.checkout, ".git", "info", "exclude"), []byte(rule), 0o644); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
 // filesUnder is every path under dir but .git, with its mode and content.
 func filesUnder(t *testing.T, dir string) map[string]string {
 	t.Helper()
@@ -278,6 +285,47 @@ func TestRestoreFilesTakesChangedIgnoreRulesBackAndForth(t *testing.T) {
 	}
 }
 
+// A file git ignored when the tree to restore was recorded may be older than
+// it, whatever let git record the file since.
+func TestRestoreFilesKeepsWhatWasIgnored(t *testing.T) {
+	for name, c := range map[string]struct {
+		kept string
+		work func(s *restoring)
+	}{
+		"added by force": {"/build/out", func(s *restoring) { s.git("add", "-f", "build/out") }},
+		"committed by force": {"/build/out", func(s *restoring) {
+			s.git("add", "-f", "build/out")
+			s.git("commit", "-q", "-m", "out")
+		}},
+		"no longer ignored": {"/build/out", func(s *restoring) { s.put(".gitignore", "") }},
+		"ignored by the exclude file": {"/:top.log", func(s *restoring) {
+			exclude(s, "*.log\n")
+			s.put("sub/.gitignore", "*.tmp\n!*.log\n")
+			s.put(":top.log", "older\n")
+			s.to = s.stage()
+			s.put(".gitignore", "build/\n!*.log\n")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newRestoring(t)
+			c.work(s)
+			s.put("new.txt", "new\n")
+			from, changed := s.stage(), filesUnder(t, s.checkout)
+			if err := s.e.RestoreFiles(t.Context(), restoreRun, from, s.to, false); err != nil {
+				t.Fatal(err)
+			}
+			now := filesUnder(t, s.checkout)
+			if _, there := now["/new.txt"]; there || now[c.kept] != changed[c.kept] || now[c.kept] == "" {
+				t.Fatalf("after the restore %s is %q and new.txt %q", c.kept, now[c.kept], now["/new.txt"])
+			}
+			if err := s.e.RestoreFiles(t.Context(), restoreRun, s.to, from, false); err != nil {
+				t.Fatal(err)
+			}
+			s.holds("undone", changed)
+		})
+	}
+}
+
 func TestCheckoutTreeStopsWaitingWithItsContext(t *testing.T) {
 	s := newRestoring(t)
 	lock := s.e.snapshotLock(restoreRun)
@@ -328,11 +376,7 @@ func TestRestoreFilesRefusals(t *testing.T) {
 			s.t.Fatalf("git %v did not stop: %s", args, out)
 		}
 	}
-	exclude := func(s *restoring, rule string) {
-		if err := os.WriteFile(filepath.Join(s.checkout, ".git", "info", "exclude"), []byte(rule), 0o644); err != nil {
-			s.t.Fatal(err)
-		}
-	}
+
 	for name, c := range map[string]struct {
 		// work runs before the current files are recorded, late after.
 		work, late func(s *restoring)
@@ -374,17 +418,6 @@ func TestRestoreFilesRefusals(t *testing.T) {
 			s.put("assets/.gitattributes", "*.bin filter=crypt\n")
 			s.put("assets/a.bin", "x\n")
 		}, reason: `"assets/a.bin" is stored through a git filter (crypt)`},
-		"a file ignored then and not now": {work: func(s *restoring) {
-			s.put(".gitignore", "")
-			s.put("new.txt", "new\n")
-		}, reason: `"build/out" was ignored`},
-		"a file a nested rule or the exclude file ignored then": {work: func(s *restoring) {
-			exclude(s, "*.log\n")
-			s.put("sub/.gitignore", "*.tmp\n!*.log\n")
-			s.put(":top.log", "older\n")
-			s.to = s.stage()
-			s.put(".gitignore", "build/\n!*.log\n")
-		}, reason: `":top.log" was ignored`},
 		"edited since":  {late: func(s *restoring) { s.put("edit.txt", "newer\n") }, reason: `"edit.txt" is not as it was recorded`},
 		"removed since": {late: func(s *restoring) { s.remove("raw.txt") }, reason: `"raw.txt" is not as it was recorded`},
 		"mode since":    {late: func(s *restoring) { s.chmod("edit.txt", 0o755) }, reason: `"edit.txt" is not as it was recorded`},

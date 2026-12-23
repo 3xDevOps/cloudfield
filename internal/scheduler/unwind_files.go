@@ -50,9 +50,6 @@ func (f *filesBack) to(ctx context.Context, log *acphost.Log, from int64) error 
 	if tree == "" {
 		return &gitengine.RestoreRefused{Reason: "there is no record of the files from this message"}
 	}
-	if tree == f.tree {
-		return nil
-	}
 	f.tree = tree
 	if f.from, err = f.s.cfg.Git.CheckoutTree(ctx, f.run); err != nil {
 		return fmt.Errorf("record the files: %w", err)

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
@@ -21,15 +23,19 @@ func (g *fakeGit) setTree(tree string) {
 	g.tree = tree
 }
 
-func (g *fakeGit) refuse(when func(from, to string, check bool) bool) {
+func (g *fakeGit) answer(restore func(from, to string, check bool) error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.restoreErr = func(from, to string, check bool) error {
+	g.restoreErr = restore
+}
+
+func (g *fakeGit) refuse(when func(from, to string, check bool) bool) {
+	g.answer(func(from, to string, check bool) error {
 		if when(from, to, check) {
 			return &gitengine.RestoreRefused{Reason: "the test says no"}
 		}
 		return nil
-	}
+	})
 }
 
 // filesEnv is an unwindEnv of two turns whose files were "one" at the first
@@ -107,6 +113,33 @@ func TestUnwindRestoresFilesAndUndoes(t *testing.T) {
 	e.wantFiles(t, "later")
 }
 
+// A conversation that can only go back further, past a reply the agent was
+// interrupted in, still takes the files to the message that was picked.
+func TestUnwindRestoresTheFilesOfThePickedMessage(t *testing.T) {
+	t.Parallel()
+	e, _, run := filesEnv(t)
+	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptGoQuiet}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run, "the unfinished reply", func(items []acphost.Item) bool {
+		return slices.ContainsFunc(items, func(it acphost.Item) bool { return it.Kind == acphost.KindThought })
+	})
+	if err := e.sched.ACPCancel(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run, "the interrupted turn", turnEnded("cancelled", 1))
+	e.git.setTree("edited")
+	e.say(t, run, "third", 3)
+	e.git.setTree("now")
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("third")), false, true, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	e.wantFiles(t, "edited")
+	waitItems(t, e.sched, run, "an unwind of both messages", func(items []acphost.Item) bool {
+		return slices.ContainsFunc(items, func(it acphost.Item) bool { return isUnwind(it) && it.Unwind.Messages == 2 })
+	})
+}
+
 func TestUnwindKeepsFilesUnlessAsked(t *testing.T) {
 	t.Parallel()
 	e, _, run := filesEnv(t)
@@ -152,6 +185,14 @@ func TestAFailedUnwindPutsFilesBack(t *testing.T) {
 		{"the files change as they are restored", "restore the files", func(e *testEnv, _ *acpRuntime) {
 			e.git.refuse(func(_, _ string, check bool) bool { return !check })
 		}},
+		{"the answer of a restore is lost", "connection lost", func(e *testEnv, _ *acpRuntime) {
+			e.git.answer(func(_, to string, check bool) error {
+				if !check && to == "two" {
+					return errors.New("connection lost")
+				}
+				return nil
+			})
+		}},
 		{"the conversation does not open", "Session not found", func(_ *testEnv, rt *acpRuntime) {
 			rt.fixture.LoseSessions = new(atomic.Bool)
 			var opens atomic.Int32
@@ -176,5 +217,30 @@ func TestAFailedUnwindPutsFilesBack(t *testing.T) {
 				t.Fatalf("the session is on %q, want %s back", got, original)
 			}
 		})
+	}
+}
+
+// Files that cannot be put back keep the unwind, whose undo tries again.
+func TestAnUnwindWhoseFilesAreStuckCanBeUndone(t *testing.T) {
+	t.Parallel()
+	e, _, run := filesEnv(t)
+	original := e.sched.acp.session(run).SessionID()
+	e.git.answer(func(_, _ string, check bool) error {
+		if check {
+			return nil
+		}
+		return errors.New("connection lost")
+	})
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, true, admitNow); err == nil {
+		t.Fatal("the unwind succeeded")
+	}
+	e.git.answer(nil)
+	e.git.setTree("two")
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	e.wantFiles(t, "now")
+	if got := e.sched.acp.session(run).SessionID(); got != original {
+		t.Fatalf("the session is on %q, want %s back", got, original)
 	}
 }

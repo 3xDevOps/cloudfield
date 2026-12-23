@@ -122,7 +122,7 @@ function UnwindConfirm({ row, later, run, agent, nav, onClose }: { row: UserRow;
       </div>
       {recorded && (
         <p className="text-ui-sm text-muted">
-          {working ? 'Stop the turn to restore files too.' : 'Restoring files takes back every change to them since this message, yours too. Commits and branches stay.'}
+          {working ? 'To restore files too, cancel and interrupt the agent first.' : <><span className="text-text">Restoring reverts every file change since this message, including your own.</span> Commits and branches stay.</>}
         </p>
       )}
     </Confirm>
@@ -224,8 +224,8 @@ export function UnwoundRow({ row, runID, undo }: { row: Extract<SessionRow, { ki
         <span className="min-w-0">Unwound {plural(row.messages, 'message')}{row.files && ', files restored'}</span>
         <Button variant="ghost" size="sm" aria-expanded={open} aria-label={open ? 'Hide the unwound messages' : 'Show the unwound messages'} onClick={toggle}>{open ? 'Hide' : 'Show'}</Button>
         {undo && row.undoable && <Button variant="ghost" size="sm" disabled={busy} aria-label="Undo the unwind" onClick={press}>{busy ? 'Undoing…' : 'Undo'}</Button>}
-        <span aria-hidden className="h-px min-w-4 flex-1 bg-seam" />
-        <span className="shrink-0 pl-1 text-icon-faint tabular-nums"><RelativeTime at={row.at} /></span>
+        <span aria-hidden className="h-px min-w-4 flex-1 bg-seam max-md:hidden" />
+        <span className="shrink-0 pl-1 max-md:hidden text-icon-faint tabular-nums"><RelativeTime at={row.at} /></span>
       </div>
       {error && <p role="alert" className="text-state-failed">{error}</p>}
     </div>

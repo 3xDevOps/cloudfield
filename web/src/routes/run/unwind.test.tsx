@@ -141,7 +141,7 @@ it('offers to restore the files of a message that recorded them, once no turn ru
   ask = await screen.findByRole('alertdialog')
   const restore = within(ask).getByRole<HTMLButtonElement>('button', { name: 'Unwind and restore files' })
   expect(restore.disabled).toBe(true)
-  expect(ask.textContent).toContain('Stop the turn to restore files too.')
+  expect(ask.textContent).toContain('cancel and interrupt the agent first')
   session.items(item('turn_end', 3, { stop_reason: 'end_turn' }))
   session.send({ state: state({ turn_in_flight: false }) })
   await waitFor(() => expect(restore.disabled).toBe(false))

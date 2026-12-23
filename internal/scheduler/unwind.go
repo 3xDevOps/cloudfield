@@ -162,9 +162,6 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 			if err != nil {
 				return fmt.Errorf("copy the conversation: %w", err)
 			}
-			if err = moved.to(ctx, sess.Log(), at.From); err != nil {
-				return err
-			}
 		}
 		next.From, next.Messages = at.From, at.Messages
 	}
@@ -190,10 +187,18 @@ func (s *Scheduler) Unwind(ctx context.Context, run domain.RunID, actor domain.M
 	}
 	s.recordUnwound(ctx, entry, next.Conversation)
 	s.setAgentCost(ctx, run, charged)
+	var stuck error
 	if err = moved.restore(ctx); err == nil {
 		if err = s.openUnwound(ctx, entry); err != nil {
-			err = errors.Join(err, moved.undo(ctx))
+			stuck = moved.undo(ctx)
 		}
+	} else if !errors.As(err, new(*gitengine.RestoreRefused)) {
+		// It may have restored them, as when a VM's answer is lost.
+		stuck = moved.undo(ctx)
+	}
+	if stuck != nil && !undo {
+		// The unwind stays, so that an undo can bring the files back.
+		return errors.Join(err, stuck, s.openUnwound(ctx, entry))
 	}
 	if err != nil {
 		if back.Undo {

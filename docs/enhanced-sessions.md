@@ -697,14 +697,27 @@ record, and the confirmation offers only **Unwind**, when:
 - The session has more than one repository.
 - More than 64 MiB of the files are not in the workspace's history yet.
 
-Files that git ignores are not recorded and stay as they are. The restore is
-refused, with the reason and the file, and changes nothing when:
+A hook that changes files as you send a message can run before the record is
+complete. A restore can then keep its changes.
+
+If the server stops during a restore, some files can be left as they were.
+Choose **Undo**, then unwind again.
+
+Files that git ignored when the message was sent are not recorded and stay as
+they are, also when the agent has added them to git since. Rules in
+`.git/info/exclude`, and in a `.gitignore` that git ignores itself, count as
+they are now. Git keeps files with its own
+[line-ending rules](https://git-scm.com/docs/gitattributes#_end_of_line_conversion),
+so with `text=auto` a deleted CRLF file can come back with LF.
+
+The restore is refused, with the reason and the file, and changes nothing when:
 
 - A merge, rebase, cherry-pick, revert or bisect is unfinished.
 - A file to restore is in a submodule, or goes through a filter such as Git LFS.
 - A file changes while it is restored, or an ignored one is in its place.
 - A folder took the place of a file, or a file that of a folder.
-- A file to delete was ignored when the message was sent, so it may be older.
+- A file has line endings that git does not keep.
+- The files to change hold more than 64 MiB together.
 
 You can still unwind and keep the files then. While a turn runs, stop it first.
 **Undo** is refused in the same cases, and when a restored file changed since:

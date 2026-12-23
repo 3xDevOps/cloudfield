@@ -202,7 +202,7 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 			r.close()
 		}
 	}()
-	if err = e.refuseOnceIgnored(ctx, checkout, store, r.scratch, to, changes); err != nil {
+	if changes, err = e.keepIgnored(ctx, checkout, store, r.scratch, to, changes); err != nil {
 		return nil, err
 	}
 	if r.root, err = e.openCheckoutRoot(checkout); err != nil {
@@ -240,7 +240,7 @@ func (e *Engine) planRestore(ctx context.Context, key domain.RunID, checkout, fr
 		case now != c.was && c.was.mode == modeNone:
 			return nil, refuseRestore("%q is in the way of a file to restore", c.path)
 		case now != c.was:
-			return nil, refuseRestore("%q is not as it was recorded, and restoring it could lose what it holds now", c.path)
+			return nil, refuseRestore("%q is not as it was recorded: it changed since, or git does not keep its line endings", c.path)
 		}
 		c.info, c.missing = info, missingFolders(r.root, c.path)
 		left = append(left, c)
@@ -316,54 +316,58 @@ func (e *Engine) restoreChanges(ctx context.Context, checkout, store, from, to s
 	return changes, e.refuseRestoreSize(ctx, store, changes)
 }
 
-// refuseOnceIgnored refuses to delete a file the ignore rules of the tree to
-// leave out: it may have been there, unrecorded, when to was.
-func (e *Engine) refuseOnceIgnored(ctx context.Context, checkout, store, scratch, to string, changes []*restoreChange) error {
-	rules := false
+// keepIgnored is changes without the files to delete that the ignore rules of
+// the tree to leave out: one may have been there, unrecorded, when to was.
+func (e *Engine) keepIgnored(ctx context.Context, checkout, store, scratch, to string, changes []*restoreChange) ([]*restoreChange, error) {
 	var removed strings.Builder
 	for _, c := range changes {
-		rules = rules || path.Base(c.path) == ".gitignore"
 		if c.toMode == modeNone {
 			// Without ./ git reads a leading colon as pathspec magic.
 			removed.WriteString("./" + c.path + "\x00")
 		}
 	}
-	if !rules || removed.Len() == 0 {
-		return nil
+	if removed.Len() == 0 {
+		return changes, nil
 	}
 	dir := filepath.Join(scratch, "ignores")
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return fmt.Errorf("gitengine: restore scratch: %w", err)
+		return nil, fmt.Errorf("gitengine: restore scratch: %w", err)
 	}
 	call, err := e.worktreeGit(ctx, checkout, store, dir+".index", filepath.Join(store, "objects"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, _, err = e.runGitWith(ctx, call, nil, 0, "read-tree", to); err != nil {
-		return err
+		return nil, err
 	}
 	files, over, err := e.runGitWith(ctx, call, nil, maxRestoreListing, "ls-files", "-z", "--", ":(glob)**/.gitignore")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if over {
-		return refuseRestore("the checkout has too many files to restore")
+		return nil, refuseRestore("the checkout has too many files to restore")
 	}
 	if _, _, err = e.runGitWith(ctx, call, []byte(files), 0, "checkout-index", "-z", "--stdin", "--prefix="+dir+"/"); err != nil {
-		return err
+		return nil, err
 	}
 	// The last --work-tree counts: the folder that holds only to's rules.
 	call.argv = append(call.argv, "--work-tree", dir)
-	ignored, _, err := e.runGitWith(ctx, call, []byte(removed.String()), maxRestoreListing, "check-ignore", "--no-index", "-z", "--stdin")
+	ignored, over, err := e.runGitWith(ctx, call, []byte(removed.String()), maxRestoreListing, "check-ignore", "--no-index", "-z", "--stdin")
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return nil
+		return changes, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	name, _, _ := strings.Cut(ignored, "\x00")
-	return refuseRestore("%q was ignored when the files were recorded, so it may be older than they are", strings.TrimPrefix(name, "./"))
+	if over {
+		return nil, refuseRestore("the checkout has too many files to restore")
+	}
+	kept := map[string]bool{}
+	for name := range strings.SplitSeq(ignored, "\x00") {
+		kept[strings.TrimPrefix(name, "./")] = true
+	}
+	return slices.DeleteFunc(changes, func(c *restoreChange) bool { return c.toMode == modeNone && kept[c.path] }), nil
 }
 
 // refuseFilteredPaths refuses a path a .gitattributes gives a filter, as

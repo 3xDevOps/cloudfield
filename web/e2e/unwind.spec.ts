@@ -28,7 +28,7 @@ test('/unwind takes the conversation back to a message, and Undo returns it', as
   await box.pressSequentially('/unw')
   await page.getByRole('option', { name: /Stops running processes and subagents/ }).click()
   await page.getByRole('dialog', { name: 'Unwind to a message' }).getByRole('option', { name: /say pong/ }).click()
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Unwind', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /^Unwind(, keep files)?$/ }).click()
   await expect(log.getByText('Unwound 2 messages')).toBeVisible({ timeout: 60_000 })
   await expect(box).toHaveValue('say pong')
   await expect(log.getByText('second message', { exact: true })).toHaveCount(0)
@@ -40,7 +40,7 @@ test('/unwind takes the conversation back to a message, and Undo returns it', as
   // After a reload the chat is read back from the server's log.
   await log.getByText('second message', { exact: true }).hover()
   await log.getByRole('button', { name: 'Unwind to here' }).last().click()
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Unwind', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: /^Unwind(, keep files)?$/ }).click()
   await expect(log.getByText('Unwound 1 message')).toBeVisible({ timeout: 60_000 })
   await box.fill('third message')
   await box.press('Enter')
