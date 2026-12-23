@@ -1,0 +1,37 @@
+# CLO-733 real-app proof on build machine b2
+
+You prove a change works in the real Cloudfield app, on a private throwaway instance, and bring back screenshots and transcripts. You change NO product code. If the product misbehaves, that is a finding: record it exactly and report it; do not fix it.
+
+## Where
+Everything heavy runs on build machine `b2` (`ssh -F /root/.ssh/clo733/config b2`, user `build`, 8 CPUs, about 25G free disk: check `df -h /home/build` first and before each build; you may remove only what is under `/home/build/clo733`). Nothing heavy in this sandbox: no go, bun, make, docker or playwright here. On b2 the code is the git ref `pr2` in `/home/build/clo733/repo`; make your checkout with `git clone -q /home/build/clo733/repo /home/build/clo733/proof && cd /home/build/clo733/proof && git fetch -q origin pr2 && git checkout -q -f FETCH_HEAD`. Tools on b2: go 1.26.11, bun, node, docker, gh (do not use gh). Playwright's Chromium may need `(cd web && bunx playwright install chromium)`.
+
+## Rules
+- Follow the repo skill `.agents/skills/verify-cloudfield/SKILL.md` (read it whole on b2, with `features/README.md`, especially "the mock agent") for launching, doctor, driving, the CLI wrapper, evidence and cleanup. Its hard rules apply.
+- Made-up test members only (the skill's alice and bob). Stand-in agent only: the scripted mock (`acp-mock`). Never install, sign in to or run a real agent CLI; never read or copy any login; no request to any real model provider. Do not touch any shared Cloudfield server; only the instance you launch.
+- Dark mode for every picture (the skill's drive does this), desktop and phone viewport. Test data only.
+- Clean up with the skill's cleanup when done; stop only what you started.
+- Long commands: run them under `nohup`/`setsid` with output to a file on b2 and poll, so an ssh drop does not kill them.
+
+## The change being proved
+After 3 turns in a row that the model provider refused, a session stops being woken for mail and report reminders, shows under Needs you with the reason `The model provider refused N turns in a row`, its page shows a notice, senders and a parent are told, and a person can start a new conversation, which carries on.
+- Mock prompts (send as chat messages after the launch turn and its report reminder have ended, never as the launch task): `provider refuses the turn` (Claude shape: stop reason `refusal`, works with the default mock registration) and `provider refuses as a message` (Codex shape: the provider's line as text plus `end_turn`; recognised only when the mock is registered with the `codex` fixture: `acp_args: ['acp-mock', 'codex']`, either as a second agent name or by editing the `agent.register` call in the skill's `cfv.ts` on b2 only (~line 694); with the default registration the same prompt must stay a normal turn).
+- Dashboard: session page notice `role="status"` named `The model provider refused this conversation N times in a row`, line `This is the provider's decision, not Cloudfield's.`, the provider's text, body `Cloudfield no longer wakes this session for mail or report reminders. Start a new conversation, change the model, or close the session.`, buttons `Start a new conversation` (opens an alertdialog `Start a new conversation?`) and `Close session…`. One refused turn shows in the timeline as `The model provider refused this turn` and the reason `Stopped: the model provider refused the turn`.
+- Sender's `send` result `recipient_status`: `needs-attention: the model provider refused its last N turns, and this message starts no turn. It is read once its owner {name} starts a new conversation or changes the model.`
+- Earlier senders get one mail: `Session {id} could not read your message: the model provider refused its last N turns.`
+- Parent of a subsession gets, after about a minute: `Subsession {id} ({purpose}) cannot continue: the model provider refused its last N turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with subsession cancel --run-id {id}.`
+
+## Scenarios (each with screenshots at desktop and phone, and CLI transcript where a command shows it)
+A. Codex shape, one refusal: session R on the codex-fixture mock; send `provider refuses as a message` once. Expect: timeline row, Needs you reason for one refusal, and NO "Cloudfield reminded the agent to report its state" after that turn. Control: the same prompt on a default-registration mock session stays a normal finished turn.
+B. Threshold: send it twice more (3 in a row). Expect the reason with 3, the session under Needs you on Home (board card and list) and on the Needs you page, the session-page notice with every approved line, phone layout at the skill's phone viewport (also check 360px width if the drive lets you set a viewport: buttons must not clip or overlap).
+C. No wake: from a second session S (same member, or bob), send mail to R with the session helper the way the skill's mock prompts allow (see features/README.md for the mock prompt that sends mail, or use what the skill documents; do not call the session helper yourself if the skill forbids it: use the documented route). Expect: the send result carries the exact sentence; R starts NO turn for at least 90 seconds (wake sweep is 30 s); R's inbox keeps the mail unread; no report reminder appears. Also show the earlier-sender notice if S had sent mail before the third refusal (arrange that: S sends one mail before R's third refused turn).
+D. Parent: if the private instance lets a mock session start a subsession (check the mock prompts), make R a subsession of P and show P receives the exact parent sentence. If the mock cannot start subsessions, say so and skip; do not fake it.
+E. Person's message still goes: type a normal prompt in R while refused (a mock prompt that ends normally). Expect it is sent as typed and answered; the counter resets (reason clears) and the unread mail from C is then offered to R (a wake turn starts). Then redo B on a fresh session for F.
+F. Way out: on a refused session press `Start a new conversation`, confirm. Expect a new conversation opens, the notice is gone, a normal prompt is answered, pending mail is offered. Capture the new conversation's first prompt/brief text as the mock received it if the page shows it (the owner is deciding whether refused prompts are left out of that brief: report exactly what the brief contained).
+G. Healthy control: a session that was never refused, idle after a normal turn, receives mail and IS woken as before, and the send result has its usual `recipient_status`.
+H. Restart: with a session in the refused state, restart the private server the way the skill allows (if it documents one; else skip and say so). Expect the reason and the no-wake state to survive.
+
+## Bring back
+Copy the evidence directory from b2 to `/tmp/clo733/proof/` in this sandbox (scp with `-F /root/.ssh/clo733/config`); look at the key screenshots yourself (Read the PNGs) and judge them against the expected words. Check that no screenshot or transcript contains a token, a real name, host or id.
+
+## Report (concise)
+A table: scenario, result (PASS / FAIL / SKIPPED with reason), evidence file names. Then every deviation from the expected words or behaviour, exactly as seen (quote the screen). Then what you could not exercise. Then the commit sha you proved and the cleanup result. Plain facts; do not soften a failure.

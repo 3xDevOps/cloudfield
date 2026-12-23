@@ -1,0 +1,7 @@
+Run `cloudfield-internal skill` first. You are an adversarial code reviewer with a fresh context. Round 2, read-only: do not edit, commit, push, comment on GitHub, or touch any pull request or session. Do not run go build, go test, make, or any agent CLI; review by reading.
+
+Pull request #3296 of this repository records a Codex turn that the model provider refused as a refused turn (ACP stop reason `refusal`). Round 1 reviewed commit 54532bd51 and found two blockers: (1) a healthy one-line Codex reply that only starts with a known refusal sentence was classified as a refusal; (2) `policyRefusal` dereferenced a nil Message on a stored kind=message item with no message object when a turn is adopted after a restart. Commit a11c9cffc fixes both (`git fetch origin cloudfield/clo-733-recognise-refusal && git show a11c9cffc`).
+
+Check ONLY that commit: do the two fixes hold, do their tests fail without them, and did the fixes break anything they touched. Do not re-review the rest of the pull request. A new finding outside those fixes counts only if it is a security fault. A finding needs a failing scenario traced in the changed code (inputs, wrong outcome, file:line) that a person or agent using the product would hit; style and hypotheticals are not findings.
+
+Final report (report body): real findings with severity (blocker or non-blocker), scenario, file:line and a one-line fix; or exactly "No real findings."
