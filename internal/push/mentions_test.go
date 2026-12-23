@@ -1,6 +1,7 @@
 package push
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -200,6 +201,34 @@ func TestAMentionWaitsWhileItsMemberUsesADashboard(t *testing.T) {
 	}
 	h.leave(h.ada)
 	phone.expectNone(t, testQuiet)
+}
+
+// endingStore ends a mention between the read of the newest and that of all.
+type endingStore struct {
+	Store
+	end func()
+}
+
+func (s endingStore) MentionOrigins(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[string]string, error) {
+	s.end()
+	return s.Store.MentionOrigins(ctx, member, runs)
+}
+
+// A mention that ends while push reads what waits is not withdrawn and told
+// of as new by the same read.
+func TestAMentionThatEndsDuringAReadStillWaitsInIt(t *testing.T) {
+	t.Parallel()
+	h := newMentionHarness(t)
+	h.hold(h.ada)
+	note := h.note("look", h.ada)
+	svc := &Service{store: endingStore{Store: h.db, end: func() { h.see(h.ada, note) }}}
+	items, waits, err := svc.mentions(h.ctx, h.ada.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || !waits[items[0].id] {
+		t.Fatalf("read %d items, waiting %v; want the one mention in both", len(items), waits)
+	}
 }
 
 // A member with more unseen mentions than one read holds keeps the

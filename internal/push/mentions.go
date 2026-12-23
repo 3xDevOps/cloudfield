@@ -36,6 +36,9 @@ func (s *Service) mentions(ctx context.Context, member domain.MemberID) ([]waiti
 	out := make([]waitingItem, len(unseen))
 	for i, m := range unseen {
 		topic := mentionPrefix + m.FirstID
+		// It may have ended between the two reads: told of as new, it must
+		// not count as ended too.
+		ids[topic] = true
 		body := clip(clip(plain(RunTitle(m.Run)), digestTitleRunes)+": "+plain(m.Message.Body), maxBodyRunes)
 		out[i] = waitingItem{
 			id: topic, since: m.Message.CreatedAt, source: mentionSource, kind: KindNeed, line: body,
