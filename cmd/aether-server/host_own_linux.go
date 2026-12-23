@@ -282,7 +282,7 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 		_, _ = fmt.Fprintln(w, "this machine holds no session")
 		return nil
 	}
-	_, _ = fmt.Fprintf(w, "this machine holds %d sessions of the server at %s, which removed it:\n", len(held), link.Primary)
+	_, _ = fmt.Fprintf(w, "this machine holds %s of the server at %s, which removed it:\n", countOf(len(held), "session"), link.Primary)
 	for _, id := range held {
 		_, _ = fmt.Fprintln(w, "  "+id)
 	}
@@ -303,6 +303,6 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 	if err = os.RemoveAll(filepath.Join(dir, "teams")); err != nil {
 		return fmt.Errorf("delete the sessions: %w", err)
 	}
-	_, _ = fmt.Fprintf(w, "deleted %d sessions; this machine can join a server again\n", len(held))
+	_, _ = fmt.Fprintf(w, "deleted %s; this machine can join a server again\n", countOf(len(held), "session"))
 	return nil
 }

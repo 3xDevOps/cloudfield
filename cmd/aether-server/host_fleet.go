@@ -316,7 +316,7 @@ func hostDrain(w io.Writer, dataDir string, now time.Time) error {
 		_, _ = fmt.Fprintln(w, "no session VM is left on it")
 		return nil
 	}
-	_, _ = fmt.Fprintf(w, "%d session VMs are still on it; each leaves when its server releases it, and `%s host status` counts them\n", vms, selfupdate.ServerCommand())
+	_, _ = fmt.Fprintf(w, "%s still on it: each leaves when its server releases it, and `%s host status` counts them\n", countOf(vms, "session VM"), selfupdate.ServerCommand())
 	return nil
 }
 
@@ -344,7 +344,7 @@ func drainStatus(w io.Writer, dataDir string) error {
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "drain: draining since %s, %d session VMs left", mark.Since.Local().Format("2006-01-02 15:04:05 MST"), vms)
+	_, _ = fmt.Fprintf(w, "drain: draining since %s, %s left", mark.Since.Local().Format("2006-01-02 15:04:05 MST"), countOf(vms, "session VM"))
 	if !mark.Deadline.IsZero() {
 		_, _ = fmt.Fprintf(w, ", deadline %s", mark.Deadline.Local().Format("2006-01-02 15:04:05 MST"))
 	}

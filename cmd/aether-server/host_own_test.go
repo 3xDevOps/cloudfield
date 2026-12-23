@@ -16,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
@@ -100,7 +101,7 @@ func TestAJoinedMachineDrainsWithoutASwitch(t *testing.T) {
 		t.Error("a draining machine admits a new session VM")
 	}
 	var out bytes.Buffer
-	if err := hostStatus(&out, dir, time.Now()); !errors.Is(err, errHostNotLinked) || !strings.Contains(out.String(), "1 session VMs left") {
+	if err := hostStatus(&out, dir, time.Now()); !errors.Is(err, errHostNotLinked) || !strings.Contains(out.String(), "1 session VM left") {
 		t.Errorf("status of a draining machine = %v\n%s", err, out.String())
 	}
 	if err := hostCmd([]string{"drain", "--cancel", "--data-dir", dir}); err != nil {
@@ -108,6 +109,21 @@ func TestAJoinedMachineDrainsWithoutASwitch(t *testing.T) {
 	}
 	if err := admits(dir); err != nil {
 		t.Errorf("after the drain was cancelled the machine admits no session VM: %v", err)
+	}
+}
+
+// A machine its server removed says so, with what is left on it, and never
+// that it is ready.
+func TestARemovedMachineSaysWhatIsLeft(t *testing.T) {
+	t.Parallel()
+	dir, now := hostOf(t), time.Now()
+	writeHostFile(t, dir, "status.json", hostlink.Status{State: hostlink.StateRefused, Error: sshd.BannerNotAHost, Since: now, UpdatedAt: now})
+	writeHostFile(t, dir, "fleet-status.json", fleetlink.Status{State: fleet.StateReady, VMs: 1, Accepted: true, AcceptedAt: now, UpdatedAt: now})
+	var out bytes.Buffer
+	err := hostStatus(&out, dir, now)
+	if !errors.Is(err, errHostNotLinked) || strings.Contains(out.String(), "ready") ||
+		!strings.Contains(out.String(), "it still holds 1 session, kept stopped") || !strings.Contains(out.String(), "host discard-sessions") {
+		t.Errorf("status of a removed machine = %v\n%s", err, out.String())
 	}
 }
 

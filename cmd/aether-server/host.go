@@ -407,6 +407,14 @@ func checkMachineName(name string) error {
 	return nil
 }
 
+// countOf is n things, in words.
+func countOf(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
+
 func isYes(answer string) bool {
 	a := strings.ToLower(strings.TrimSpace(answer))
 	return a == "y" || a == "yes"
@@ -457,7 +465,7 @@ func clearRemovedJoin(ctx context.Context, w io.Writer, dataDir string, noServic
 		return err
 	}
 	if len(held) > 0 {
-		return fmt.Errorf("the server at %s removed this machine, and it still holds %d sessions of that server. Delete them first, with the work in them that was not saved: sudo %s host discard-sessions", link.Primary, len(held), selfupdate.ServerCommand())
+		return fmt.Errorf("the server at %s removed this machine, and it still holds %s of that server. First delete what is left, with any work that was not saved: sudo %s host discard-sessions", link.Primary, countOf(len(held), "session"), selfupdate.ServerCommand())
 	}
 	if !noService {
 		if err = stopHostService(ctx); err != nil {
@@ -549,7 +557,7 @@ func removedStatus(w io.Writer, dataDir string) error {
 	}
 	_, _ = fmt.Fprintln(w, "the server removed this machine")
 	if len(held) > 0 {
-		_, _ = fmt.Fprintf(w, "it still holds %d sessions, which stay stopped. Delete them, with the work in them that was not saved: sudo %s host discard-sessions\n", len(held), selfupdate.ServerCommand())
+		_, _ = fmt.Fprintf(w, "it still holds %s, kept stopped. To delete what is left, with any work that was not saved: sudo %s host discard-sessions\n", countOf(len(held), "session"), selfupdate.ServerCommand())
 	}
 	_, _ = fmt.Fprintf(w, "to join again, make a new code on the server and run: sudo %s host join <address>\n", selfupdate.ServerCommand())
 	return nil
@@ -639,13 +647,12 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 		_, _ = fmt.Fprintf(w, ", mode %s", st.Mode)
 	}
 	_, _ = fmt.Fprintln(w)
-	if err = ownStatus(w, dataDir); err != nil {
-		return err
-	}
+	report := ownStatus
 	if st.State == hostlink.StateRefused && st.Error == sshd.BannerNotAHost {
-		if err = removedStatus(w, dataDir); err != nil {
-			return err
-		}
+		report = removedStatus
+	}
+	if err = report(w, dataDir); err != nil {
+		return err
 	}
 	if u := hostfreeze.Unconfirmed(dataDir); u != "" {
 		_, _ = fmt.Fprintf(w, "session VMs: freeze not confirmed, %s\n", u)
