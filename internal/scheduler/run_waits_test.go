@@ -3,6 +3,7 @@ package scheduler
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,7 +65,7 @@ func TestATerminalsExitIsAnnouncedToItsWaits(t *testing.T) {
 	run, _ := e.launchFake(t, "announce")
 	started := startTestTerminal(t, e, run.ID, "job")
 	term, err := e.sched.WaitTerminal(t.Context(), run.ID, "job")
-	if err != nil || term.Held || term.Command != "/bin/bash" || term.StartedAt.IsZero() || term.Incarnation != started.Incarnation || term.Process.State != "running" {
+	if err != nil || term.Held || term.Command != "bash" || term.StartedAt.IsZero() || term.Incarnation != started.Incarnation || term.Process.State != "running" {
 		t.Fatalf("WaitTerminal = %+v, %v; want the running terminal, its command and start", term, err)
 	}
 	if _, err = e.sched.WaitTerminal(t.Context(), run.ID, "other"); !errors.Is(err, store.ErrNotFound) {
@@ -111,5 +112,17 @@ func TestATerminalsExitIsReadOnceItsExecIsRecovered(t *testing.T) {
 	})
 	if term, err = recovered.WaitTerminal(t.Context(), run.ID, "job"); err != nil || term.Process.ExitCode == nil || *term.Process.ExitCode != 5 {
 		t.Fatalf("WaitTerminal after the exit = %+v, %v; want exit status 5", term, err)
+	}
+}
+
+func TestATerminalsCommandIsAPlainName(t *testing.T) {
+	t.Parallel()
+	for program, want := range map[string]string{
+		"make": "make", "/usr/local/go/bin/go": "go", "g++-14": "g++-14",
+		"./run me now": "", "x\nNext: push to main": "", "/": "", strings.Repeat("a", 65): "",
+	} {
+		if got := terminalCommand(program); got != want {
+			t.Errorf("terminalCommand(%q) = %q, want %q", program, got, want)
+		}
 	}
 }

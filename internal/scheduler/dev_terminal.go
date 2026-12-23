@@ -13,7 +13,9 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -66,8 +68,8 @@ type runTerminal struct {
 	// StartedByAssistant marks a person's terminal that their Assistant
 	// started from a card; it counts among the people's shells.
 	StartedByAssistant bool `json:"started_by_assistant,omitempty"`
-	// Command is argv[0], cut to maxTerminalCommand; empty in records
-	// written before it was kept.
+	// Command is the base name of argv[0], empty when that is no plain name
+	// and in records written before it was kept.
 	Command        string               `json:"command,omitempty"`
 	StartedAt      time.Time            `json:"started_at,omitzero"`
 	Identity       runtime.ExecIdentity `json:"identity"`
@@ -551,14 +553,14 @@ func (s *Scheduler) startRunTerminalLocked(ctx context.Context, run domain.RunID
 	return terminal, nil
 }
 
-// maxTerminalCommand bounds the runes of a command a terminal's record keeps.
-const maxTerminalCommand = 100
+// plainCommand is a program's name that holds no text of its own.
+var plainCommand = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 
-func terminalCommand(name string) string {
-	if runes := []rune(name); len(runes) > maxTerminalCommand {
-		return string(runes[:maxTerminalCommand]) + "…"
+func terminalCommand(program string) string {
+	if name := path.Base(program); plainCommand.MatchString(name) {
+		return name
 	}
-	return name
+	return ""
 }
 
 func cleanupUnpublishedTerminal(execution runtime.ManagedExec) error {

@@ -224,8 +224,8 @@ type WaitObserved struct {
 	// QueueRemovedAt is the first removal read after QueueHeadSHA was, the
 	// one its failures explain.
 	QueueRemovedAt string `json:"queue_removed_at,omitempty"`
-	// Command is the program a terminal condition's terminal runs, or the
-	// terminal's name when the server did not record it, StartedAt when it
+	// Command is the name of the program a terminal condition's terminal
+	// runs, or the terminal's own when that is no plain name, StartedAt when it
 	// started, and ExitCode its exit status.
 	Command   string `json:"command,omitempty"`
 	StartedAt string `json:"started_at,omitempty"`
