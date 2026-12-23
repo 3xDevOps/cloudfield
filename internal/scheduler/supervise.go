@@ -107,6 +107,10 @@ func (s *Scheduler) superviseWait(ctx context.Context, entry *supervised, cid ru
 	// Claim the end under the lifecycle lock, which an end job holds until
 	// it is done with the record.
 	entry.lifecycleMu.Lock()
+	if s.revive(ctx, entry, cid, gen, st.Code) {
+		entry.lifecycleMu.Unlock()
+		return
+	}
 	s.mu.Lock()
 	// A sleep stopped the container, or stopped and started it since this
 	// wait began: the exit is the sleep's, and a wake waits anew.

@@ -15,14 +15,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
-// agentCommand is what starts a run's agent: adapter is its ACP server,
-// command what runs that in the session, and protect the environment its
-// keeper gets.
+// agentCommand is what starts a run's agent: adapter is its ACP server
+// and command what runs that in the session.
 type agentCommand struct {
-	run                       *domain.Run
-	profile                   harness.Profile
-	adapter, command, protect []string
-	managed                   runtime.ManagedExecRuntime
+	run              *domain.Run
+	profile          harness.Profile
+	adapter, command []string
+	managed          runtime.ManagedExecRuntime
 }
 
 func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCommand, error) {
@@ -55,17 +54,13 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if !ok {
 		return nil, fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
 	}
-	var protect []string
-	if profile.ShellPrefixEnv != "" {
-		protect = []string{acpkeeper.CommandPrefixEnv + "=" + profile.ShellPrefixEnv}
-	}
 	command := profile.ACPCommand(adapter, cli, version)
 	if run.Harness == "codex" && d.s.sessionVMs() {
 		// Inside ACPCommand's script, which picks the Codex to prepare for.
 		at := len(command) - len(adapter)
 		command = append(slices.Clone(command[:at]), codexapp.PrepareCommand(coordtransport.CloudfieldBinaryPath, adapter)...)
 	}
-	return &agentCommand{run: run, profile: profile, adapter: adapter, command: command, protect: protect, managed: managed}, nil
+	return &agentCommand{run: run, profile: profile, adapter: adapter, command: command, managed: managed}, nil
 }
 
 // keeperAhead is the keeper of a launch's agent, started beside the rest of
@@ -114,7 +109,7 @@ func (d *acpDriver) startKeeperAhead(ctx context.Context, entry *supervised, cid
 			k.err = err
 			return
 		}
-		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command, a.protect)
+		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command)
 	}()
 }
 

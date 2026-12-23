@@ -31,6 +31,8 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Tag | `Badge` (`badge.tsx`) | `tone`: a state's tone, `neutral` or `warning` | [controls.md](controls.md#counts-and-tags) |
 | Keycap | `Kbd` (`kbd.tsx`) | | [controls.md](controls.md#keycaps) |
 | Menu | `Menu`, `MenuTrigger`, `MenuContent`, `MenuItem`, `MenuCheckboxItem`, `MenuRadioGroup`, `MenuRadioItem`, `MenuShortcut`, `MenuLabel`, `MenuSeparator`, `MenuSub` (`menu.tsx`) | `MenuItem`: `tone="danger"`, `icon`, `description`; `MenuRadioItem`: `icon`, `description` | [controls.md](controls.md#menus) |
+| Suggestion row | `SuggestionRow` (`suggestion-row.tsx`), an option of the list a text box opens while it keeps focus | `id`, `active`, `onPick` | [chat.md](chat.md#the-composer) |
+| Tinted text in a text area | `TextareaMirror` (`web/src/components/textarea-mirror.tsx`) | `box`, `body`, `ranges`, each with its `fill` and an optional `color` | [forms.md](forms.md#mentioning-people) |
 | Command palette items | `Command`, `CommandInput`, `CommandList`, `CommandGroup`, `CommandItem` (`command.tsx`) | | [controls.md](controls.md#command-items) |
 | Tooltip | `Tooltip` (`tooltip.tsx`) | | [controls.md](controls.md#tooltips) |
 | Resize handle | `Splitter` (`splitter.tsx`) | | [workbench.md](workbench.md#resizing) |
@@ -91,6 +93,10 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Status mark, state badge, state line, unread stroke | `StatusMark`, `StateBadge`, `StateLine`, `UnreadMark` (`status-dot.tsx`); a session's mark comes from `markOf` or `stateMark` in `web/src/lib/status.ts` | `tone`; `mark` (else the tone's own); `still`; `size` 12, 14, 16 or 20; `label` when it is the one copy of the word; `folded` on a badge with no room for its word | [status-identity.md](status-identity.md#status-marks) |
 | Status pill and panel | `StatusPill`, `StatusPanel`, `StatusWatch` (`web/src/components/shell/status-pill.tsx`, `status-panel.tsx`) | `StatusPill` `compact` keeps the numbers alone | [screens.md](screens.md#the-status-pill) |
 | Avatar | `Avatar` (`avatar.tsx`) | `name`; `member` (its `id`, `color`, `color_dark` and `picture`), never a colour; `presence` (`away`, `offline`); `control`; a size | [status-identity.md](status-identity.md#member-avatars) |
+| Mention | `MentionText` (`web/src/components/mentions/mention-text.tsx`), a message's whole text with its mentions as chips, inline | `body`, `mentions` as the server sent them | [status-identity.md](status-identity.md#where-the-colour-shows) |
+| Message text | `MessageText` (`web/src/components/mentions/message-text.tsx`), `MentionText` where the viewer reads the message itself; it marks their mention seen | `id` of the saved message, `body`, `mentions` | [dashboard-frontend.md](../dashboard-frontend.md#mentions) |
+| People to mention | `PeopleList` in a popover, `PeopleRows` to lead a longer list (`web/src/components/mentions/people-list.tsx`), with `useMentionMenu` for the keys and `useMentionable` for the people | `id`, `people`, `active`, `onPick` | [forms.md](forms.md#mentioning-people) |
+| Picked names in a box | `MentionTint` (`web/src/components/mentions/mention-tint.tsx`), beside the text area in a `relative` parent | `textarea`, `body`, `mentions` | [status-identity.md](status-identity.md#where-the-colour-shows) |
 | Agent logo | `AgentGlyph` (`agent-glyph.tsx`) | The agent's registry key | [status-identity.md](status-identity.md#agent-logos) |
 | Workspace icon | `WorkspaceIcon` (`workspace-icon.tsx`): the owner's picture, else the letter tile | `workspace` (its `id`, `name` and `icon`); `all` for All workspaces | [status-identity.md](status-identity.md#workspace-icons) |
 | Icons | `web/src/components/icons.ts` | | [foundations.md](foundations.md#icons) |

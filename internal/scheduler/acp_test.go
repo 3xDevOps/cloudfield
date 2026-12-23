@@ -314,6 +314,7 @@ type acpExec struct {
 	agentOut   *io.PipeWriter
 	done       chan struct{}
 	stopErr    error
+	onStop     func()
 	wire       acpWire
 	exitCode   atomic.Int32
 	exitSignal atomic.Int32
@@ -353,6 +354,9 @@ func (e *acpExec) Wait(ctx context.Context) (runtime.ExitStatus, error) {
 }
 
 func (e *acpExec) Stop(ctx context.Context, _ time.Duration) (runtime.ExitStatus, error) {
+	if e.onStop != nil {
+		e.onStop()
+	}
 	if e.stopErr != nil {
 		return runtime.ExitStatus{}, e.stopErr
 	}

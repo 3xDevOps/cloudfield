@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Check, ChevronUp, X } from '@/components/icons'
+import { MessageText } from '@/components/mentions/message-text'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { FailureCallout } from '@/components/ui/failure-callout'
@@ -214,7 +215,7 @@ function StickyCard({ note, index, run, error, retryable, onResolve, onDismissEr
           </div>
         )}
       </div>
-      <ClampedBody className="text-ui">{note.body}</ClampedBody>
+      <ClampedBody className="text-ui"><MessageText id={note.id} body={note.body} mentions={note.mentions} /></ClampedBody>
       {error && (
         <FailureCallout
           error={error.message}

@@ -282,9 +282,10 @@ The page then shows only over the session's chat card. The rest of the session i
 | --- | --- | --- |
 | Landed | `animate-pop-in`: fade and scale from 0.5 over 250ms on `--ease-pop` | The check on a file chip or attachment that finished |
 | Refused | `animate-shake`: 3px each way over 360ms on `--ease-in-out`, once | A file row that failed |
+| Brought here | `flash` (`web/src/lib/motion.ts`): `--selection` over the whole item for 1600ms, at full strength for the first 40% while the eye arrives, then fading on `--ease-standard` | The note a jump lands on in Details and in Memory |
 | Drop here | `animate-bob`: 3px up and back over 450ms, alternating | The arrow in a drop zone while a file is dragged over it |
 
-Landed and refused play once; bob runs only while the drag is over the zone.
+Landed, refused and brought here play once; bob runs only while the drag is over the zone.
 
 ## Loading
 
@@ -458,6 +459,7 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Entrance, stagger, reorder | Rows appear in place |
 | Number roll, count pop | The final value at once |
 | Landed, refused, drop here | The check, the failed row and the arrow show still |
+| Brought here | The fill shows still and goes when its time ends |
 | Live shimmer | Plain muted text |
 | Skeleton | A flat fill |
 | Spinner | A still arc |

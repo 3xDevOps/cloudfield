@@ -36,7 +36,7 @@ var commandSeq atomic.Uint64
 
 // commandCgroup makes exec-<n> in the slot's cgroup, beside procs and
 // agent: the slot's freeze, limits, counters and removal cover it. It and
-// its files are root's, so only a process that moves itself out, to procs,
+// its files are root's, so only a process that moves itself out, to agent,
 // leaves it. Its files are read and written through the directory that
 // was made, by its descriptor.
 func commandCgroup(s *slot) (*commandGroup, error) {
@@ -249,6 +249,8 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 		sampling, stop := context.WithCancel(context.Background())
 		s.stop = stop
 		go s.measureTrees(sampling)
+		// A helper's agent has no process room of its own.
+		go rankAgent(sampling, s.cgroup, func() {})
 	}
 	return nil
 }
@@ -264,7 +266,7 @@ func slotCgroup(dir string) (*os.File, error) {
 		if err = os.WriteFile(filepath.Join(slotCgroups, "cgroup.subtree_control"), []byte("+pids +memory"), 0); err != nil {
 			return nil, err
 		}
-		if err = newAgentCgroup(dir, procs); err != nil {
+		if err = newAgentCgroup(dir); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
