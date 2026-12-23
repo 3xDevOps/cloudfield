@@ -151,6 +151,7 @@ func checkWaiting(ctx context.Context, db queryExecer, report *CoordStateReport)
 // What a state report's receipt says of its timer.
 const (
 	timerOnly      = "only"
+	timerEarly     = "early"
 	timerStopped   = "stopped"
 	timerCheckBack = "check-back"
 )
@@ -166,25 +167,31 @@ func timerDecision(ctx context.Context, db queryExecer, report *CoordStateReport
 	if len(report.Until) == 0 {
 		return timerOnly, nil
 	}
-	var resets int
-	if err := db.QueryRowContext(ctx, `SELECT timer_resets + timer_fired FROM visible_runs WHERE id = ?`, report.RunID).Scan(&resets); err != nil {
+	var resets, fired int
+	if err := db.QueryRowContext(ctx, `SELECT timer_resets, timer_fired FROM visible_runs WHERE id = ?`, report.RunID).Scan(&resets, &fired); err != nil {
 		return "", fmt.Errorf("store: count the session's timers: %w", mapNoRows(err))
 	}
-	if resets >= MaxTimerResets {
+	switch {
+	case resets+fired >= MaxTimerResets:
 		return timerStopped, nil
+	case fired == 0:
+		return timerEarly, nil
 	}
 	return timerOnly, nil
 }
 
 // countTimer counts an accepted report of run by its timer column: one that
-// sets a timer answers the one that fired, one that names no condition
-// changes nothing, and any other starts the count over.
+// sets a timer answers the one that had fired when it was recorded, an early
+// one replaces a timer and answers none, whatever fired since, one that
+// names no condition changes nothing, and any other starts the count over.
 func countTimer(ctx context.Context, tx *sql.Tx, run domain.RunID, timer string, sets bool) error {
 	set := `timer_resets = 0, timer_fired = 0`
 	switch {
 	case timer == "" || timer == timerCheckBack:
 	case !sets:
 		return nil
+	case timer == timerEarly:
+		set = `timer_fired = 0`
 	default:
 		set = `timer_resets = timer_resets + timer_fired, timer_fired = 0`
 	}
