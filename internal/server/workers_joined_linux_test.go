@@ -95,7 +95,7 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	t.Cleanup(func() { _ = bus.Close() })
 	if s.ssh, err = sshd.New(sshd.Config{
 		Addr: "127.0.0.1:0", HostKeyPath: HostKeyPath(dir), Store: db, Bus: bus, Git: noGit{}, PTY: noPTY{}, Runs: noRuns{},
-		HostFleet: s.serveFleet, WorkerAdmit: s.workers.admit, WorkerStreams: s.workers.streamsOf,
+		HostFleet: s.serveFleet, WorkersAreHosts: true, WorkerAdmit: s.workers.admit, WorkerStreams: s.workers.streamsOf,
 	}); err != nil {
 		t.Fatal(err)
 	}

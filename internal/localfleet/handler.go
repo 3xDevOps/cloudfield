@@ -175,6 +175,10 @@ func (i *Issuer) join(ctx context.Context, c call, req fleetv1.JoinRequest) (fle
 	return reply, nil
 }
 
+// addressEvery is how soon after a machine's last order one is signed for
+// another address.
+const addressEvery = time.Minute
+
 var errGone = errors.New("this machine was removed from this server")
 
 func address(host string) error {
@@ -210,7 +214,11 @@ func (i *Issuer) enrolled(m Machine, c call) (*state, error) {
 		if err := s.certify(i.keys, m.ID, now); err != nil {
 			return err
 		}
-		if c.host != "" && address(c.host) == nil {
+		// Each order holds every machine's creates until the server's own
+		// controller has read it, so an address that keeps changing is
+		// taken once in a while and not at every call.
+		settled := e.Order != "" && now.Sub(e.OrderedAt) < addressEvery
+		if c.host != "" && address(c.host) == nil && !settled {
 			e.Address = c.host
 		}
 		if m.Mode == modeJoined || e.Address == "" || e.Order != "" && e.Ordered == e.Address {

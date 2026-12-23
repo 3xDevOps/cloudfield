@@ -3,6 +3,7 @@
 package localfleet
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -703,5 +704,122 @@ func TestTheKeysStayWithTheServerThatMadeThem(t *testing.T) {
 	}
 	if _, err = Open(cfg); err == nil {
 		t.Fatal("a missing key was made anew under documents the old one signed")
+	}
+}
+
+// enrol is a machine of the site with its clock and calls in the test's
+// hands, enrolled and turned on.
+func (s *site) enrol() *byHand {
+	s.t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.mode(modeAny)
+	b := &byHand{s: s, key: key}
+	st, err := s.issuer.enrolled(s.machines[0], b.call())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	b.certificate = st.Machines[testMachine].Certificate.Envelope
+	return b
+}
+
+// What a machine stages ahead of a snapshot is kept up to a size. Past it a
+// batch is refused, nothing of it is stored, and the machine may start its
+// chain again.
+func TestAMachineStagesEventsUpToASize(t *testing.T) {
+	s := newSite(t)
+	b := s.enrol()
+	who := inventoryv1.Enrolment{Operator: operatorName, Cell: cellName, Worker: testMachine, Certificate: inventoryv1.CertificateDigest(b.certificate)}
+	stage := func(chain inventoryv1.Staged) (inventoryv1.Staged, error) {
+		t.Helper()
+		nonce := make([]byte, inventoryv1.NonceBytes)
+		if _, err := rand.Read(nonce); err != nil {
+			t.Fatal(err)
+		}
+		now := signed.At(time.Now())
+		ask, err := inventoryv1.SignRequest(b.key, inventoryv1.Request{
+			Version: 1, Op: inventoryv1.OpChallenge, For: inventoryv1.OpStage, Enrolment: who, Nonce: base64.RawURLEncoding.EncodeToString(nonce), IssuedAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := s.issuer.inventoryRequest(t.Context(), b.call(), inventoryv1.RequestBody{WorkerID: testMachine, Request: ask})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var events []inventoryv1.Event
+		for n := range uint64(10) {
+			events = append(events, inventoryv1.Event{N: chain.Through + n + 1, Type: inventoryv1.EventRefuse, At: now, Identity: inventoryv1.Identity{
+				Team: "t", Session: strings.Repeat("s", 100<<10), Generation: 1, Kind: "session", Epoch: 1, Source: inventoryv1.Source{GrantID: strings.Repeat("a", 16)},
+			}})
+		}
+		h, bodies, err := inventoryv1.SignBatch(b.key, inventoryv1.Header{
+			Version: 1, Op: inventoryv1.OpStage, Enrolment: who, Challenge: reply.Challenge, Staged: chain, Cursor: chain.Through + 10, CapturedAt: now,
+		}, inventoryv1.Batch{Version: 1, Events: events})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, body := range bodies {
+			if _, err = s.issuer.inventoryPart(t.Context(), b.call(), body); err != nil {
+				return chain, err
+			}
+		}
+		return h.Chained(), nil
+	}
+	var (
+		chain  inventoryv1.Staged
+		err    error
+		before []byte
+	)
+	for n := 0; err == nil; n++ {
+		if n > maxStaged>>20+1 {
+			t.Fatalf("%d batches of about 1 MiB were kept", n)
+		}
+		if before, err = os.ReadFile(s.issuer.path); err != nil {
+			t.Fatal(err)
+		}
+		chain, err = stage(chain)
+	}
+	var refused *refusal
+	if !errors.As(err, &refused) || refused.code != "conflict" {
+		t.Fatalf("a batch past the limit = %v", err)
+	}
+	if after, readErr := os.ReadFile(s.issuer.path); readErr != nil || !bytes.Equal(before, after) {
+		t.Fatalf("a refused batch changed the stored state from %d to %d bytes, %v", len(before), len(after), readErr)
+	}
+	if _, err = stage(inventoryv1.Staged{}); err != nil {
+		t.Fatalf("a chain started again = %v", err)
+	}
+}
+
+// A machine whose address changes gets one order for it, and one that
+// names another at every call does not have an order signed each time.
+func TestAChangingAddressIsOrderedOnceInAWhile(t *testing.T) {
+	s := newSite(t)
+	start := time.Now()
+	s.set(func() { s.now = start })
+	b := s.enrol()
+	at := func(address string) string {
+		t.Helper()
+		c := b.call()
+		c.host = address
+		st, err := s.issuer.enrolled(s.machines[0], c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Machines[testMachine].OrderRef
+	}
+	first := at(testAddress)
+	for n := range 20 {
+		if at(fmt.Sprintf("other-%d.example:2222", n)) != first {
+			t.Fatal("an order was signed for an address within a minute of the last")
+		}
+	}
+	s.set(func() { s.now = start.Add(addressEvery) })
+	moved := at("moved.example:2222")
+	if moved == first || s.issuer.st.Machines[testMachine].Ordered != "moved.example:2222" {
+		t.Fatal("a machine that moved is still ordered to the old address")
 	}
 }

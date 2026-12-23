@@ -16,6 +16,12 @@ import (
 // write that settles it.
 const uploadLife = 2 * time.Minute
 
+// maxStaged is how many bytes of event batches are kept for one machine
+// ahead of the snapshot that settles them: over ten thousand creates and
+// ends the server has not settled yet. A machine past it starts its chain
+// again.
+const maxStaged = 4 << 20
+
 type challenge struct {
 	value string
 	at    time.Time
@@ -183,7 +189,10 @@ func (m *machine) stage(who inventoryv1.Enrolment, in string, h inventoryv1.Head
 		return conflict(err)
 	}
 	if h.Staged == (inventoryv1.Staged{}) {
-		m.Events = nil
+		m.Events, m.StagedBytes = nil, 0
+	}
+	if m.StagedBytes += h.Bytes; m.StagedBytes > maxStaged {
+		return conflict(fmt.Errorf("the events staged ahead of a snapshot are over %d bytes", maxStaged))
 	}
 	m.Events = append(m.Events, b.Events...)
 	m.Staged = h.Chained()
@@ -229,7 +238,7 @@ func (s *state) apply(m *machine, who inventoryv1.Enrolment, in string, h invent
 			delete(s.Reservations, id)
 		}
 	}
-	m.Applied, m.Staged, m.Events, m.Holdings = h.Settled(), inventoryv1.Staged{}, nil, snap.Holdings
+	m.Applied, m.Staged, m.Events, m.StagedBytes, m.Holdings = h.Settled(), inventoryv1.Staged{}, nil, 0, snap.Holdings
 	return nil
 }
 

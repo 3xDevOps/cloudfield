@@ -206,6 +206,10 @@ type Config struct {
 	// nothing of the team. Nil, the default, takes no such connection:
 	// the worker's user name is then any other name.
 	WorkerAdmit func(ctx context.Context, conn *HostConn, p workeradmission.Presented) (teamCertificate string, ended func(), err error)
+	// WorkersAreHosts says that every worker is a host joined to this
+	// server: the key of no such host, or of one removed or lost, signs in
+	// as no worker.
+	WorkersAreHosts bool
 	// WorkerStreams takes each tunnel stream an admitted certified worker
 	// opens from a VM: it accepts or rejects nc. Nil refuses them.
 	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
@@ -508,7 +512,7 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 	defer cancel()
 	if cm != nil {
 		if s.cfg.WorkerAdmit != nil && cm.User() == linkwire.UserWorker {
-			return s.authenticateWorker(key)
+			return s.authenticateWorker(ctx, key)
 		}
 		if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
 			return s.authenticateHost(ctx, cm, key, kind)

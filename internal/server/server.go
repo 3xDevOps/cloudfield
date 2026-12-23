@@ -911,7 +911,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 	}
 	if s.issuer != nil {
-		sshCfg.HostFleet = s.serveFleet
+		sshCfg.HostFleet, sshCfg.WorkersAreHosts = s.serveFleet, true
 		sshCfg.MachineTakesNone = func(ctx context.Context, host domain.HostID) string {
 			return s.issuer.TakesNone(ctx, string(host))
 		}
