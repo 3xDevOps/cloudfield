@@ -15,6 +15,7 @@ var Methods = map[string]class.Row{
 	protocol.MethodRunLaunch:               {Class: class.Plain, Classify: class.Launch},
 	protocol.MethodRunRelaunch:             {Class: class.Plain, Classify: class.Relaunch},
 	protocol.MethodRunResume:               {Class: class.Plain, Classify: class.Relaunch},
+	protocol.MethodRunStartElsewhere:       {Class: class.Plain, Classify: class.Relaunch},
 	protocol.MethodRunPause:                {Class: class.Plain, Classify: class.OnTarget},
 	protocol.MethodRunModeSwitch:           {Class: class.Plain, Classify: class.ModeSwitch},
 	protocol.MethodRunKill:                 {Class: class.Irreversible, Classify: class.OnTarget},

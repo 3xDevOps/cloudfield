@@ -19,6 +19,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -153,6 +154,17 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 			return callErr
 		})
 		return reply, err
+	case op == "destroy" && h.s.joined:
+		// The VM of a session whose machine was removed is that machine's
+		// to discard: nothing is asked of it, and the session is here.
+		run := domain.RunID(req.GetRunId())
+		if h.s.LeaveMachine(ctx, run) == nil {
+			if machine, err := h.s.db.PlacedMachine(ctx, run); err == nil && machine == "" {
+				return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+			}
+		}
+		h.s.saved.pause(run, false)
+		return h.Hosts.Call(ctx, host, req)
 	case op != "create":
 		h.s.saved.pause(domain.RunID(req.GetRunId()), false)
 		return h.Hosts.Call(ctx, host, req)
