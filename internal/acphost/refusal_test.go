@@ -3,6 +3,7 @@ package acphost
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,21 +16,26 @@ import (
 func TestCodexPolicyRefusalEndsTheTurnAsRefusal(t *testing.T) {
 	t.Parallel()
 	for _, refusal := range policyRefusals {
+		continued := "refusal"
+		if refusal.whole {
+			continued = "end_turn"
+		}
 		for _, tc := range []struct {
 			name, fixture string
 			tool          bool
 			messages      []string
 			stop          string
 		}{
-			{"the line alone", "codex", false, []string{refusal.line + "\n\n"}, "refusal"},
-			{"the line continues", "codex", false, []string{refusal.line + " More on the same line.\n\n"}, "refusal"},
-			{"another line follows", "codex", false, []string{refusal.line + "\nHere is the answer."}, "end_turn"},
-			{"another message follows", "codex", false, []string{refusal.line, "Here is the answer."}, "end_turn"},
-			{"quoted in a reply", "codex", false, []string{"Codex replied: " + refusal.line}, "end_turn"},
-			{"after a tool call", "codex", true, []string{refusal.line}, "end_turn"},
-			{"another agent", "claude", false, []string{refusal.line}, "end_turn"},
+			{"the text alone", "codex", false, []string{refusal.text + "\n\n"}, "refusal"},
+			{"the line continues", "codex", false, []string{refusal.text + " More on the same line.\n\n"}, continued},
+			{"another line follows", "codex", false, []string{refusal.text + "\nHere is the answer."}, "end_turn"},
+			{"another message follows", "codex", false, []string{refusal.text, "Here is the answer."}, "end_turn"},
+			{"quoted in a reply", "codex", false, []string{"Codex replied: " + refusal.text}, "end_turn"},
+			{"a healthy reply that opens with the banner", "codex", false, []string{"This content was flagged for possible cybersecurity risk. That is the banner our test should expect."}, "end_turn"},
+			{"after a tool call", "codex", true, []string{refusal.text}, "end_turn"},
+			{"another agent", "claude", false, []string{refusal.text}, "end_turn"},
 		} {
-			t.Run(refusal.line+"/"+tc.name, func(t *testing.T) {
+			t.Run(refusal.text+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				m := newMockAgent(t, loadFixture(t, tc.fixture))
 				m.onPrompt = func(m *mockAgent, _ promptCall) (any, *acp.RequestError) {
@@ -85,5 +91,35 @@ func TestCodexPolicyRefusalBeforeAQueuedPrompt(t *testing.T) {
 	ends := ofKind(items(t, s), KindTurnEnd)
 	if len(ends) != 2 || ends[0].StopReason != "refusal" || ends[1].StopReason != "end_turn" {
 		t.Fatalf("turn ends %+v, want refusal, then end_turn", ends)
+	}
+}
+
+// A stored message item can lack its message.
+func TestAdoptedCodexTurnWithAnEmptyMessageItemEndsAsRefusal(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "run.items.jsonl")
+	log, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range []Item{
+		{Kind: KindTurnStart, Turn: 1},
+		{Kind: KindMessage, Turn: 1},
+		{Kind: KindMessage, Turn: 1, Message: &Message{Role: "assistant", MessageID: "a", Text: acpmock.CodexRefusal, Complete: true}},
+	} {
+		if err = log.Append(&it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m := newMockAgent(t, loadFixture(t, "codex"))
+	m.onAdopt = func(*mockAgent) (any, *acp.RequestError) { return map[string]any{"stopReason": "end_turn"}, nil }
+	_, rec := startMock(t, m, Config{LogPath: path, Adopt: &Adoption{
+		Initialize: m.fix.Initialize, Session: m.fix.SessionNew, SessionID: m.sessionID(), PromptTurn: 1,
+	}})
+	if reason := rec.waitIdle(t); reason != "refusal" {
+		t.Fatalf("adopted turn ended %q, want refusal", reason)
 	}
 }
