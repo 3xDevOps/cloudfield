@@ -101,6 +101,34 @@ func TestEnhancedTurnWithoutAReportIsAskedOnce(t *testing.T) {
 	}
 }
 
+// A turn Codex's provider refused needs a person and is not asked for a
+// report.
+func TestCodexRefusedTurnIsNotAskedForAReport(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	fixture, err := acpmock.Load("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.fixture = fixture
+	coord, _ := withCoordination(t, e)
+	coord.remind = e.sched.Wake
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the reminder's turn", turnEnded("end_turn", 2))
+	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	if _, err = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptProviderRefusalMessage}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the refusal's reason", func() bool {
+		row, getErr := e.db.GetRun(t.Context(), run.ID)
+		return getErr == nil && row.Status == domain.RunNeedsAttention && row.Reason == "turn ended: refusal"
+	})
+	items := waitItems(t, e.sched, run.ID, "the settled log", func([]acphost.Item) bool { return true })
+	if got := userMessages(items); len(got) != 3 || got[2] != acpmock.PromptProviderRefusalMessage {
+		t.Fatalf("prompts %q, want no reminder after the refused turn", got)
+	}
+}
+
 // A reminder that wake admission refuses, as for a protected run or a worker
 // a human holds, is not sent: the turn ends as it would have.
 func TestEnhancedReminderRefusedByAdmissionEndsTheTurn(t *testing.T) {

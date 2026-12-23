@@ -764,6 +764,8 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	case err != nil:
 		reason, failed = "error", err
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Prompt failed", Description: err.Error()}})
+	case stop == "end_turn" && s.conn.Info().Name == codexAdapter && policyRefusal(s.log):
+		reason = "refusal"
 	}
 	if reason == "cancelled" {
 		s.endedInTurn = false
