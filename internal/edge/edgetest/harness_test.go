@@ -807,6 +807,10 @@ type (
 	noRuns struct{ sshd.RunController }
 )
 
+func (noRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
+	return false, nil
+}
+
 func (noRuns) StopTerminal(context.Context, domain.MemberID) error { return nil }
 func (noRuns) PublishRefusals(context.Context, *domain.Run) []protocol.PublishRefusal {
 	return nil
