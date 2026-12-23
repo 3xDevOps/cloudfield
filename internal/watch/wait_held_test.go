@@ -408,3 +408,31 @@ func TestAReportOfTheEarlierOwnerRegistersNothing(t *testing.T) {
 		t.Fatal("the refused report kept its key")
 	}
 }
+
+// After a handover no wake follows, however far the clock runs, so none
+// names what the session waited on before it.
+func TestNoWakeFollowsAHandover(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	h.pr = openPR{}
+	h.restart()
+	secret := &domain.Workspace{Name: "secret", BaseBranch: domain.DefaultBaseBranch, Origin: "https://github.com/acme/secret.git"}
+	if err := h.db.CreateWorkspace(h.ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	owner := h.run(h.ada, "Ship")
+	h.mustReport(owner, "time:20m", "pr:acme/secret#5:merged")
+	if err := h.db.TransferRunWithHandoff(h.ctx, &store.HandoffOutbox{ID: "handoff-1", WorkspaceID: h.ws.ID, RunID: owner.ID,
+		ActorID: h.ada.ID, FromMemberID: h.ada.ID, ToMemberID: h.bob.ID}); err != nil {
+		t.Fatal(err)
+	}
+	h.eventually("the handover's mail", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
+	for _, d := range []time.Duration{21 * time.Minute, protocol.WaitMaxDeadline} {
+		h.clock.advance(d)
+		h.settle()
+	}
+	mail := h.inbox.messages(owner.ID)
+	if len(mail) != 1 || !strings.Contains(mail[0].body, "handed to another member") || strings.Contains(mail[0].body, "acme/secret") {
+		t.Fatalf("mail = %+v, want the handover's alone, without the private condition", mail)
+	}
+}
