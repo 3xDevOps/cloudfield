@@ -39,7 +39,7 @@ func (s *Scheduler) conversationBrief(ctx context.Context, run *domain.Run, sinc
 		return fmt.Sprintf("%sPrevious context omitted: could not read which messages were unwound: %v\n", fromCloudfield, readErr), 0
 	}
 	wrote, cut, err := s.peopleWrote(ctx, run, since, removed)
-	refused, taskRefused, readErr := s.refusedPrompts(run, wrote)
+	refused, taskRefused, readErr := s.refusedPrompts(run)
 	if readErr != nil {
 		slog.Warn("scheduler: read which prompts the model provider refused", "run", run.ID, "error", readErr)
 	}
@@ -57,7 +57,7 @@ func (s *Scheduler) conversationBrief(ctx context.Context, run *domain.Run, sinc
 		fmt.Fprintf(&b, "\nThe last report could not be read: %v\n", reportErr)
 	}
 	newest := len(wrote)
-	wrote = slices.DeleteFunc(wrote, func(m *store.RoomMessage) bool { return refused[m.ID] })
+	wrote = slices.DeleteFunc(wrote, refused)
 	left += newest - len(wrote)
 	switch {
 	case err != nil:
@@ -82,45 +82,44 @@ func (s *Scheduler) conversationBrief(ctx context.Context, run *domain.Run, sinc
 	return b.String(), left
 }
 
-// refusedPrompts are the ids of those of wrote, oldest first, that were sent
-// to run's agent in a turn that ended with the stop reason refusal, and
-// whether its task's did. The log names the message of each prompt. One it
-// recorded before it did, and the task, are known by their whole text: the
-// newest such prompt is the newest such message's.
-func (s *Scheduler) refusedPrompts(run *domain.Run, wrote []*store.RoomMessage) (messages map[string]bool, task bool, err error) {
+// refusedPrompts reports whether a message was sent to run's agent in a turn
+// that ended with the stop reason refusal, and whether its task was. The log
+// names the message of each prompt. The task's it never does, nor any it
+// recorded before it did, and neither it nor the room holds which of several
+// messages of one text such a prompt was: they all count as refused when one
+// was, so that no refused prompt is sent again.
+func (s *Scheduler) refusedPrompts(run *domain.Run) (message func(*store.RoomMessage) bool, task bool, err error) {
+	none := func(*store.RoomMessage) bool { return false }
 	log, err := s.openItemLog(run.ID)
 	if err != nil || log == nil {
-		return nil, false, err
+		return none, false, err
 	}
 	defer func() { _ = log.Close() }()
 	prompts, err := acphost.SentPrompts(log)
 	if err != nil {
-		return nil, false, err
+		return none, false, err
 	}
-	messages = map[string]bool{}
+	named := map[string]bool{}
 	var unnamed []acphost.SentPrompt
 	for _, p := range prompts {
-		if p.Tag != "" {
-			messages[p.Tag] = p.Refused
-		} else {
+		switch {
+		case p.Tag != "":
+			named[p.Tag] = p.Refused
+		case p.Refused:
 			unnamed = append(unnamed, p)
 		}
 	}
-	take := func(text string) (refused bool) {
-		for i, p := range slices.Backward(unnamed) {
-			if p.Text == text || p.Truncated && strings.HasPrefix(text, p.Text) {
-				unnamed = slices.Delete(unnamed, i, i+1)
-				return p.Refused
-			}
-		}
-		return false
+	text := func(text string) bool {
+		return slices.ContainsFunc(unnamed, func(p acphost.SentPrompt) bool {
+			return p.Text == text || p.Truncated && strings.HasPrefix(text, p.Text)
+		})
 	}
-	for _, m := range slices.Backward(wrote) {
-		if _, named := messages[m.ID]; !named {
-			messages[m.ID] = take(m.Body)
+	return func(m *store.RoomMessage) bool {
+		if refused, ok := named[m.ID]; ok {
+			return refused
 		}
-	}
-	return messages, take(run.Task), nil
+		return text(m.Body)
+	}, text(run.Task), nil
 }
 
 // notCarried is the line that says n messages are left out of a brief.

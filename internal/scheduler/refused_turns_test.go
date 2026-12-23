@@ -794,7 +794,7 @@ func TestARefusedChildForwardsNoProvisionalReport(t *testing.T) {
 }
 
 // A log from before it named each prompt's message knows them by their whole
-// text, the newest prompt as the newest message.
+// text: every message of a text that was refused once is left out.
 func TestTheBriefLeavesOutRefusedPromptsTheLogDoesNotName(t *testing.T) {
 	t.Parallel()
 	e, rt := newACPEnv(t)
@@ -826,10 +826,53 @@ func TestTheBriefLeavesOutRefusedPromptsTheLogDoesNotName(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, left := e.sched.conversationBrief(t.Context(), row, time.Time{})
-	last := at.Add(3 * time.Minute).UTC().Format(time.RFC3339)
-	if left != 2 || !strings.Contains(text, "    continue with the parser\n") || strings.Contains(text, "    continue\n") ||
-		strings.Count(text, "    check the tests\n") != 1 || !strings.Contains(text, last+"):\n    check the tests\n") ||
+	if left != 3 || !strings.Contains(text, "    continue with the parser\n") || strings.Contains(text, "    continue\n") ||
+		strings.Contains(text, "    check the tests\n") ||
+		!strings.Contains(text, "\n3 earlier messages are not carried into this conversation because the model provider refused them.\n") {
+		t.Fatalf("the brief leaves out %d, want the messages of the two refused texts and nothing else:\n%s", left, text)
+	}
+}
+
+// A message queued behind a turn and the same text steered into that turn
+// are delivered in the other order than they were written, which a log that
+// names no message does not tell: neither is carried when one was refused.
+func TestTheBriefCarriesNoRefusedPromptOfAnAmbiguousText(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run, _ := e.launchTalked(t)
+	say(t, e, e.sched, run, acpmock.PromptWait)
+	e.waitAgentWorking(t, run)
+	for i, sent := range []struct {
+		steer   bool
+		outcome string
+	}{{false, acphost.OutcomeQueued}, {true, acphost.OutcomeInjected}} {
+		outcome, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptProviderRefusal}, sent.steer, nil)
+		if err != nil || outcome != sent.outcome {
+			t.Fatalf("message %d: %q, %v, want %q", i, outcome, err, sent.outcome)
+		}
+		at := time.Now().Add(time.Duration(i-10) * time.Minute)
+		m := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest, Body: acpmock.PromptProviderRefusal,
+			IdempotencyKey: fmt.Sprint(i), CreatedAt: at}
+		if _, err = e.db.CreateClaimedRoomMessage(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if err = e.db.TransitionRoomMessage(t.Context(), m.ID, store.RoomMessageSent, &at, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.sched.ACPCancel(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	items := waitItems(t, e.sched, run, "the queued message refused", turnEnded("refusal", 1))
+	if !turnEnded("cancelled", 1)(items) {
+		t.Fatal("the turn the message was steered into was not cancelled")
+	}
+	row, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, left := e.sched.conversationBrief(t.Context(), row, time.Time{}); left != 2 || strings.Contains(text, "    "+acpmock.PromptProviderRefusal) ||
 		!strings.Contains(text, "\n2 earlier messages are not carried into this conversation because the model provider refused them.\n") {
-		t.Fatalf("the brief leaves out %d, want the two refused prompts and nothing else:\n%s", left, text)
+		t.Fatalf("the brief leaves out %d, want both messages of the text:\n%s", left, text)
 	}
 }
