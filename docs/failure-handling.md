@@ -930,7 +930,9 @@ free space yourself:
 Archiving a session (**Archive finished sessions…** or `cfd archive <session-id>`) only
 hides it and frees nothing. **Archive finished sessions…** also offers live
 sessions idle and done for over a day; it closes each one you leave checked
-before archiving it.
+before archiving it. It leaves interrupted turns open for a reply and skips
+sessions with a [kept checkout](#a-kept-checkout). You can still archive
+an ended session individually.
 
 `scheduler: host capacity unavailable: ...` means Cloudfield could not measure a
 filesystem or host memory, for example a Docker daemon whose storage it cannot

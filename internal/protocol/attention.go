@@ -131,20 +131,22 @@ const AttentionDefaultedFor = 24 * time.Hour
 // queued-message, Question for ask. Stalled names the fact behind a stalled session's item
 // (domain.Stall).
 type AttentionItem struct {
-	Kind        string             `json:"kind"`
-	RunID       string             `json:"run_id"`
-	WorkspaceID string             `json:"workspace_id"`
-	Title       string             `json:"title"`
-	Harness     string             `json:"harness"`
-	Reason      string             `json:"reason"`
-	Since       string             `json:"since,omitempty"`
-	StatusSeq   int64              `json:"status_seq,omitempty"`
-	Stalled     string             `json:"stalled,omitempty"`
-	Request     *AttentionRequest  `json:"request,omitempty"`
-	Message     *AttentionMessage  `json:"message,omitempty"`
-	Question    *AttentionQuestion `json:"question,omitempty"`
-	Hold        *AttentionHold     `json:"hold,omitempty"`
-	Card        *AttentionCard     `json:"card,omitempty"`
+	Kind        string `json:"kind"`
+	RunID       string `json:"run_id"`
+	WorkspaceID string `json:"workspace_id"`
+	Title       string `json:"title"`
+	Harness     string `json:"harness"`
+	Reason      string `json:"reason"`
+	Since       string `json:"since,omitempty"`
+	StatusSeq   int64  `json:"status_seq,omitempty"`
+	// A held start keeps its first hold's age across separate attempts.
+	StatusChangedAt string             `json:"status_changed_at,omitempty"`
+	Stalled         string             `json:"stalled,omitempty"`
+	Request         *AttentionRequest  `json:"request,omitempty"`
+	Message         *AttentionMessage  `json:"message,omitempty"`
+	Question        *AttentionQuestion `json:"question,omitempty"`
+	Hold            *AttentionHold     `json:"hold,omitempty"`
+	Card            *AttentionCard     `json:"card,omitempty"`
 }
 
 // AttentionHold is the push of the caller's own item while it waits on

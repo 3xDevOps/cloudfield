@@ -39,7 +39,7 @@ import { androidShell } from '@/lib/android-push'
 import { copyText } from '@/lib/clipboard'
 import { errorSentence, message } from '@/lib/format'
 import { runLabel } from '@/lib/status'
-import { awaitsCompletion, outcomeHeld, waitsForSubsessions } from '@/lib/needs-you'
+import { awaitsCompletion, keptCheckout, outcomeHeld, waitsForSubsessions } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { canResumeOpen, resumeWaitNotice } from '@/lib/resume'
 import { exporting, exportSession } from '@/lib/session-export'
@@ -163,7 +163,7 @@ export function canResumeEnded(run: Pick<Run, 'mode' | 'status' | 'sandbox' | 'c
   return serves(sandboxFeature) ? cap.hasMethod('run.resume') : cap.hasMethod('run.relaunch') && Boolean(run.container_retained_until) && !run.cleanup_pending
 }
 
-/** Gated the same way as the single Archive command. */
+/** A kept checkout stays in history unless someone archives the session individually. */
 export function clearDonePlan(
   candidates: RunActionCandidate[],
   cap: Capability,
@@ -172,8 +172,7 @@ export function clearDonePlan(
   const plan: ClearDonePlan = { eligible: [], notAllowed: 0 }
   if (!cap.hasMethod('run.archive')) return plan
   for (const { run, workspace } of candidates) {
-    if (run.archived_at) continue
-    if (!isTerminal(run.status)) continue
+    if (run.archived_at || !isTerminal(run.status) || keptCheckout(run)) continue
     const target = { owner: run.member_id, protected: run.protected, steerOthers: workspace?.steer_others }
     if (!allowed('kill', self, target)) {
       plan.notAllowed++
@@ -205,19 +204,29 @@ export async function runClearDone(
     while (next < eligible.length) {
       const i = next++
       try {
-        const close = closes.get(eligible[i].id)
+        const run = eligible[i]
+        const close = closes.get(run.id)
+        const s = useStore.getState()
+        const current = s.runs[run.id]
+        // The dialog holds a snapshot. The server can keep a checkout since then or during the close itself.
+        if (keptCheckout(current ?? run)) {
+          errors[i] = `${runLabel(run)}: Checkout kept, so the session was not archived`
+          continue
+        }
         if (close) {
-          const s = useStore.getState()
-          const current = s.runs[eligible[i].id]
           // Deleted since it was chosen: nothing is left to close or archive.
           if (!current) continue
           if (archiveState(current, s.pausedRuns[current.id]) !== close.asked) {
-            errors[i] = `${runLabel(eligible[i])}: ${closeChangedText}`
+            errors[i] = `${runLabel(run)}: ${closeChangedText}`
             continue
           }
-          await deps.api.runClose(eligible[i].id, close.outcome)
+          const closed = await deps.api.runClose(run.id, close.outcome)
+          if (keptCheckout(closed)) {
+            errors[i] = `${runLabel(run)}: Checkout kept, so the session was not archived`
+            continue
+          }
         }
-        await deps.api.runArchive(eligible[i].id, true)
+        await deps.api.runArchive(run.id, true)
       } catch (err) {
         // The run was already deleted, so there is nothing left to archive.
         if (err instanceof ApiError && err.code === codeNotFound) {

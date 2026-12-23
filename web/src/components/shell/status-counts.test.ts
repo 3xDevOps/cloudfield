@@ -40,6 +40,23 @@ describe('status counts', () => {
     ctx.runs[working.id] = toRecord({ ...working, parent_run_id: question.id })
     const family = sidebarGroups({ workspace: '', owner: '', ctx })
     expect(statusCounts(family, 0)).toEqual({ needs: 0, failed: 0, working: 1 })
+    ctx.runs[working.id] = toRecord({ ...question, id: working.id, parent_run_id: question.id })
+    ctx.ignoredItems[working.id] = [{ ...ctx.ignoredItems[question.id]![0]!, run_id: working.id }]
+    expect(statusCounts(sidebarGroups({ workspace: '', owner: '', ctx }), 0).working).toBe(0)
+  })
+
+  it.each([
+    ['disconnected', { state: 'disconnected', reason: 'enhanced session ended: eof' }],
+    ['conversation', { state: 'waiting', mode: 'tui', conversation_error: 'the agent exited with code 1', reason: 'agent not running: the agent exited with code 1' }],
+    ['needs-input', { state: 'needs-you', sandbox: { state: 'none', error: 'no space' }, reason: 'sandbox did not start: no space' }],
+  ] as const)('does not count ignored %s as working', (kind, fields) => {
+    const stopped = toRecord({ ...question, ...fields })
+    const ctx = stateContextOf(useStore.getState(), Date.now())
+    ctx.viewerID = stopped.member_id
+    ctx.runs = { [stopped.id]: stopped }
+    ctx.ignoredItems = { [stopped.id]: [{ kind, run_id: stopped.id, workspace_id: stopped.workspace_id, title: stopped.task, harness: stopped.harness, reason: fields.reason, status_seq: stopped.status_seq }] }
+    const rows = sidebarGroups({ workspace: '', owner: '', ctx })
+    expect(statusCounts(rows, 0)).toEqual({ needs: 0, failed: 0, working: 0 })
   })
 
   it('counts nothing when nothing works or waits', () => {

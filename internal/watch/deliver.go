@@ -249,13 +249,30 @@ func (s *Service) stillDue(ctx context.Context, n *store.WatchNotification, pref
 	if quietFinish(w, n.Condition) {
 		return w, protocol.WatchStatusSkipped, finishInConversation, nil
 	}
-	if n.Condition == protocol.WatchFinished && strings.HasPrefix(n.Key, "reported|") && w.TargetKind == protocol.WatchTargetRun {
-		run, rerr := s.store.GetRun(ctx, w.RunID)
-		if rerr != nil && !errors.Is(rerr, store.ErrNotFound) {
-			return nil, "", "", rerr
-		}
-		if rerr == nil && run.OpenSubsessions > 0 {
+	if n.Condition == protocol.WatchFinished && w.TargetKind == protocol.WatchTargetRun && (strings.HasPrefix(n.Key, "reported|") || n.Key == "failed") {
+		run, err := s.store.GetRun(ctx, w.RunID)
+		if errors.Is(err, store.ErrNotFound) {
 			return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
+		}
+		if err != nil {
+			return nil, "", "", err
+		}
+		if n.Key != "failed" && run.OpenSubsessions > 0 {
+			return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
+		}
+		// Only the owner's own reported outcomes have read receipts.
+		// A fresh unread report must not revive an older queued one.
+		if run.MemberID == w.MemberID && (n.Key != "failed" || strings.HasPrefix(run.Reason, domain.ReportedFailureReason)) {
+			if !run.OutcomeUnseen || run.Review == domain.ReviewLater || run.Review == domain.ReviewAccepted {
+				return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
+			}
+			key, _, _, err := s.currentFinish(ctx, run, n.Key)
+			if err != nil {
+				return nil, "", "", err
+			}
+			if key != n.Key {
+				return w, protocol.WatchStatusCleared, resolvedBeforePush, nil
+			}
 		}
 	}
 	if n.Condition != protocol.WatchNeedsYou {

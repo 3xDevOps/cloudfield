@@ -229,6 +229,61 @@ test('a repeated ignored status stays quiet after launch, not a new blocker in t
   assert.ok(shown[0].closed)
 })
 
+test('a held start uses the real failure time, not the unchanged first hold time', async (t) => {
+  const run = lead('held-start')
+  const identity = 'http://127.0.0.1:1\0\0me'
+  const since = '2026-10-15T00:00:00Z'
+  let changed = '2026-10-16T00:00:00.123Z'
+  const fetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!url.endsWith('/attention.list')) return fetch(url, init)
+    const item = { run_id: run.id, kind: 'needs-input', status_seq: run.status_seq, since, status_changed_at: changed }
+    return { ok: true, json: async () => ({ items: [item] }) }
+  })
+  notify.saveIgnored(identity, [JSON.stringify([run.id, 'needs-input', null, null, changed])])
+  t.after(() => notify.saveIgnored(identity, []))
+  await status(run, { state: 'needs-you', reason: 'sandbox did not start: first' })
+  assert.equal(shown.length, 0)
+  changed = '2026-10-16T00:00:00.456Z'
+  await status(run, { reason: 'sandbox did not start: second' })
+  assert.deepEqual(shown.map((n) => n.options.body), ['Sandbox did not start: second'])
+})
+
+for (const kind of ['permission', 'question', 'ask']) {
+  test(`Ignore closes a ${kind} and silences repeats across launch, not a new decision`, async (t) => {
+    const run = lead(`ignored-${kind}`)
+    const identity = 'http://127.0.0.1:1\0\0me'
+    const since = '2026-10-16T00:00:00.123Z'
+    const decision = kind === 'ask' ? { question: { id: 'q1', version: 1 } } : { request: { id: 'q1' } }
+    const items = [{ run_id: run.id, kind, since, ...decision }]
+    const fetch = globalThis.fetch
+    const calls = []
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      calls.push(url.split('/').at(-1))
+      if (!url.endsWith('/attention.list')) return fetch(url, init)
+      return { ok: true, json: async () => ({ items }) }
+    })
+    await status(run, { state: 'needs-you', reason: 'waiting for input' })
+    assert.equal(shown.length, 1)
+    notify.saveIgnored(identity, [JSON.stringify([run.id, kind, 'q1', decision.question?.version, since])])
+    t.after(() => notify.saveIgnored(identity, []))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.ok(shown[0].closed)
+    await status(run, { reason: 'stalled: no output or file changes for 30m' })
+    assert.equal(badge, 0)
+    notify.start('127.0.0.1:1', 'http://127.0.0.1:1/?token=t', () => {}, () => {})
+    await status(run, {})
+    assert.equal(shown.length, 1)
+    assert.ok(calls.every((method) => ['run.get', 'server.info', 'attention.list'].includes(method)))
+    if (kind === 'ask') decision.question.version++
+    else if (kind === 'permission') items.push({ run_id: run.id, kind, since, request: { id: 'q2' } })
+    else items[0].since = '2026-10-16T00:00:00.456Z'
+    await status(run, {})
+    assert.equal(shown.length, 2)
+    assert.equal(badge, 1)
+  })
+}
+
 test('a paused run never notifies', async () => {
   const paused = lead('r3')
   paused.paused = true
@@ -382,6 +437,37 @@ test("a watch notice shows natively and opens its link; another member's never d
   await watchChanged({ watch_id: 'wat-1', member_id: 'someone-else', notification_id: 'not-1' })
   await watchChanged({ watch_id: 'wat-1', member_id: 'me' })
   assert.equal(shown.length, 1, 'only a new notice for this member shows')
+})
+
+test('Ignore covers watch and assistant alerts for the same request, not another account or a new blocker', async (t) => {
+  const run = lead('watched-request')
+  const identity = 'http://127.0.0.1:1\0\0me'
+  const since = '2026-10-16T00:00:00Z'
+  const items = [{ run_id: run.id, kind: 'permission', request: { id: 'p1' }, since }]
+  const keys = [JSON.stringify([run.id, 'permission', 'p1', null, since])]
+  const fetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!url.endsWith('/attention.list')) return fetch(url, init)
+    return { ok: true, json: async () => ({ items }) }
+  })
+  const other = 'http://127.0.0.1:1\0\0other'
+  notify.saveIgnored(other, keys)
+  t.after(() => {
+    notify.saveIgnored(identity, [])
+    notify.saveIgnored(other, [])
+  })
+  await status(run, { state: 'needs-you' })
+  assert.equal(shown.length, 1)
+  notify.saveIgnored(identity, keys)
+  await new Promise((resolve) => setImmediate(resolve))
+  watchWith('wat-request', { kind: 'run', run_id: run.id }, { condition: 'needs_you' })
+  await watchChanged({ watch_id: 'wat-request', member_id: 'me', notification_id: 'not-1' })
+  socket.onmessage({ data: JSON.stringify({ type: 'assistant.notice', payload: { kind: 'needs_attention', run_id: run.id, member_id: 'me' } }) })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(shown.length, 1)
+  items.push({ run_id: run.id, kind: 'blocked', since })
+  await status(run, { reason: 'blocked: credentials' })
+  assert.deepEqual(shown.map((n) => n.options.body), ['Waiting for your reply', 'Blocked: credentials'])
 })
 
 test('a watched need and the same run.status need show once', async () => {

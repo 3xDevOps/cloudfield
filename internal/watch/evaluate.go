@@ -305,22 +305,11 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 			}
 		}
 	}
-	fired := w.Fired[protocol.WatchFinished]
-	if at, live := strings.CutPrefix(fired, "reported|live|"); live && run.Status == domain.RunCompleted && at != "" {
-		nanos, err := strconv.ParseInt(at, 10, 64)
-		if err != nil {
-			return reading{}, fmt.Errorf("watch %s finished key %q: %w", w.ID, fired, err)
-		}
-		resumed, err := s.store.RunResumedSince(ctx, run.ID, time.Unix(0, nanos))
-		if err != nil {
-			return reading{}, fmt.Errorf("read session %s history: %w", run.ID, err)
-		}
-		if resumed {
-			fired = ""
-		}
-	}
 	var finished string
-	key, body, ok := runFinish(run, fired)
+	key, body, ok, err := s.currentFinish(ctx, run, w.Fired[protocol.WatchFinished])
+	if err != nil {
+		return reading{}, err
+	}
 	if ok && run.OutcomeHeld() && automaticFollow(w) && (strings.HasPrefix(key, "reported|") || key == "failed") {
 		ok = false
 	}
@@ -453,6 +442,26 @@ func (s *Service) requestLine(run *domain.Run, input *domain.RunInputRequest, la
 
 func inputKey(r *domain.RunInputRequest) string {
 	return "input:" + r.SessionID + "|" + r.Kind + "|" + r.ID
+}
+
+// currentFinish distinguishes the completion of a live report from a
+// new finish after the session went back to work between checks.
+func (s *Service) currentFinish(ctx context.Context, run *domain.Run, prev string) (string, string, bool, error) {
+	if at, live := strings.CutPrefix(prev, "reported|live|"); live && run.Status == domain.RunCompleted && at != "" {
+		nanos, err := strconv.ParseInt(at, 10, 64)
+		if err != nil {
+			return "", "", false, fmt.Errorf("session %s finished key %q: %w", run.ID, prev, err)
+		}
+		resumed, err := s.store.RunResumedSince(ctx, run.ID, time.Unix(0, nanos))
+		if err != nil {
+			return "", "", false, fmt.Errorf("read session %s history: %w", run.ID, err)
+		}
+		if resumed {
+			prev = ""
+		}
+	}
+	key, body, ok := runFinish(run, prev)
+	return key, body, ok, nil
 }
 
 // runFinish words how the run ended, keeping apart what the agent

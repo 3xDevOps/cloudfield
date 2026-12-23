@@ -236,6 +236,36 @@ func answerWith(it protocol.AttentionItem) string {
 	return dashboard
 }
 
+// sessionNeed picks the one need a session summary can show. attention.list
+// is oldest first, so keep the first of equal priority. Owner questions have
+// their own detail rows and stand in for a missing session need only in lists.
+func sessionNeed(current, next *protocol.AttentionItem) *protocol.AttentionItem {
+	if current == nil || sessionPriority(next) < sessionPriority(current) {
+		return next
+	}
+	return current
+}
+
+func sessionPriority(it *protocol.AttentionItem) int {
+	switch it.Kind {
+	case protocol.AttentionKindPermission:
+		if it.Request != nil && strings.HasPrefix(it.Request.ID, domain.SudoRequestPrefix) {
+			return 0
+		}
+		return 1
+	case protocol.AttentionKindQuestion:
+		return 2
+	case protocol.AttentionKindQueuedMessage:
+		return 3
+	case protocol.AttentionKindRoomQuestion:
+		return 4
+	case protocol.AttentionKindAsk:
+		return 6
+	default:
+		return 5 // Session status.
+	}
+}
+
 // ShownAttention is items in the order aether_needs_attention lists them,
 // cut where it stops: a request blocks its agent and a sudo request
 // expires in minutes, so past the cap it must not fall behind other

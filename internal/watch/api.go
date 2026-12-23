@@ -279,7 +279,7 @@ func (s *Service) insert(ctx context.Context, w *store.Watch) (bool, error) {
 	}
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
-	found, err := s.existing(ctx, w.MemberID, targetOf(w), w.Conditions, w.RelayTo, w.Source)
+	found, err := s.existing(ctx, w)
 	if err != nil {
 		return false, err
 	}
@@ -290,21 +290,22 @@ func (s *Service) insert(ctx context.Context, w *store.Watch) (bool, error) {
 	return true, s.store.CreateWatch(ctx, w)
 }
 
-// existing is member's live watch on target with conditions and relay, resumed if it
-// was paused, or nil. A request from the assistant makes the watch an
+// existing is the live watch matching the request, resumed if it was
+// paused, or nil. A request from the assistant makes the watch an
 // assistant watch, since only those write their notices into the assistant
 // conversation. A request for an automatic follow, even through the
 // assistant, adopts it so the member gets completion notifications.
-func (s *Service) existing(ctx context.Context, member domain.MemberID, t protocol.WatchTarget, conditions []string, relay []domain.RunID, source string) (*store.Watch, error) {
+func (s *Service) existing(ctx context.Context, request *store.Watch) (*store.Watch, error) {
+	t, source := targetOf(request), request.Source
 	for range 4 {
-		watches, err := s.store.ListWatches(ctx, store.WatchFilter{MemberID: member, TargetKind: t.Kind, RunID: domain.RunID(t.RunID)})
+		watches, err := s.store.ListWatches(ctx, store.WatchFilter{MemberID: request.MemberID, TargetKind: t.Kind, RunID: request.RunID})
 		if err != nil {
 			return nil, err
 		}
 		var w *store.Watch
 		for _, candidate := range watches {
 			if candidate.State == protocol.WatchDone || candidate.State == protocol.WatchExpired || targetOf(candidate) != t ||
-				!slices.Equal(candidate.Conditions, conditions) || !slices.Equal(candidate.RelayTo, relay) {
+				!slices.Equal(candidate.Conditions, request.Conditions) || !slices.Equal(candidate.RelayTo, request.RelayTo) {
 				continue
 			}
 			// Prefer a requested watch over a newer automatic follow: adopting
@@ -327,6 +328,11 @@ func (s *Service) existing(ctx context.Context, member domain.MemberID, t protoc
 			w.Source, w.Adopted, w.UpdatedAt = source, true, now
 		}
 		if claim {
+			// A follow may have suppressed a subsession's finish. Start
+			// from the same finish as a new watch, keeping the need keys.
+			if key := request.Fired[protocol.WatchFinished]; key != "" && automaticFollow(w) {
+				w.Fired[protocol.WatchFinished] = key
+			}
 			w.Adopted, w.UpdatedAt = true, now
 		}
 		if w.State == protocol.WatchPaused {

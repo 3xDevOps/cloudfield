@@ -302,13 +302,10 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 	if err != nil {
 		return "", nil, err
 	}
-	waiting := map[string]string{}
-	for _, it := range listed.Items {
-		// A session's own row is its priority need; its questions only
-		// stand for it when it has none.
-		if _, set := waiting[it.RunID]; it.Kind != protocol.AttentionKindAsk || !set {
-			waiting[it.RunID] = attentionLabel(it.Kind)
-		}
+	waiting := map[string]*protocol.AttentionItem{}
+	for i := range listed.Items {
+		it := &listed.Items[i]
+		waiting[it.RunID] = sessionNeed(waiting[it.RunID], it)
 	}
 	people, err := memberNames(ctx, c)
 	if err != nil {
@@ -317,8 +314,8 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 	slices.SortStableFunc(res.Runs, func(a, b protocol.Run) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 	rows, total := []runRow{}, 0
 	for _, r := range res.Runs {
-		label, needs := waiting[r.ID]
-		if in.NeedsYou && !needs {
+		need := waiting[r.ID]
+		if in.NeedsYou && need == nil {
 			continue
 		}
 		if !domain.RunStatus(r.Status).Terminal() || in.NeedsYou {
@@ -329,7 +326,9 @@ func listRuns(ctx context.Context, c calls, in connectorListRunsInput) (string, 
 		}
 		row := rowOf(r, l, names)
 		row.name(people)
-		row.NeedsYou = label
+		if need != nil {
+			row.NeedsYou = attentionLabel(need.Kind)
+		}
 		rows = append(rows, row)
 	}
 	// The answer holds one page of finished sessions; the history counts them all.
@@ -613,20 +612,25 @@ func getRun(ctx context.Context, c calls, in getRunInput) (string, any, error) {
 		summary += " Its agent did not restore its conversation (untrusted.conversation_error), so none is open and a message waits until one opens: a person chooses Retry or Start a new conversation on its page."
 	}
 	var questions []attentionRow
-	for _, it := range listed.Items {
+	var need *protocol.AttentionItem
+	for i := range listed.Items {
+		it := &listed.Items[i]
 		if it.RunID != r.ID {
 			continue
 		}
-		row := attentionRowOf(it, l, c.surface, c.actions)
 		if it.Kind == protocol.AttentionKindAsk {
-			questions = append(questions, row)
+			questions = append(questions, attentionRowOf(*it, l, c.surface, c.actions))
 			continue
 		}
-		if it.Request == nil && it.Message == nil && len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary) {
+		need = sessionNeed(need, it)
+	}
+	if need != nil {
+		row := attentionRowOf(*need, l, c.surface, c.actions)
+		if need.Request == nil && need.Message == nil && len(reps) > 0 && reportCut(row.Untrusted.Reason, reps[0].Summary) {
 			row.Cut = wholeIn
 		}
 		out["needs_you"] = row
-		summary += " " + attentionLabel(it.Kind) + "."
+		summary += " " + attentionLabel(need.Kind) + "."
 	}
 	if len(questions) > 0 {
 		summary += fmt.Sprintf(" It asks its owner %d question(s): answer each as its answer_with says, by its answer_id.", len(questions))

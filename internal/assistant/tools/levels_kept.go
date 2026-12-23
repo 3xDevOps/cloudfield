@@ -361,7 +361,7 @@ const notificationKept = "id watch_id created_at"
 
 // attentionKept are an attention item's kept fields: a room message by its
 // sender, and a session's question by its tree.
-const attentionKept = `kind run_id workspace_id since status_seq request.carry message.id message.body message.from message.via
+const attentionKept = `kind run_id workspace_id since status_seq status_changed_at request.carry message.id message.body message.from message.via
 	question.text question.source question.options[].label question.reason question.version question.current_dirty
 	question.options[].pictures[].verified question.options[].pictures[].width question.options[].pictures[].height
 	question.options[].pictures[].expired question.in_person question.ended question.to_parent question.answers

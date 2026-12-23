@@ -1973,7 +1973,9 @@ These serve a client with no dashboard and no stream, such as the
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
 harness, reason, since}` plus what answering it needs. Each pending request
 and room decision has its own item. A status item carries `status_seq` so a
-client can distinguish two occurrences even in the same second. A
+client can distinguish two occurrences even in the same second. A held
+start also supplies `status_changed_at` to identify the attempt while
+`since` still gives the first hold. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
 that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `

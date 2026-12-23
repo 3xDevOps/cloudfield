@@ -600,6 +600,36 @@ func TestAFollowNeverAnnouncesASubsessionOutcome(t *testing.T) {
 	if got := append(h.notices(followed.ID), h.notices(failedFollow.ID)...); len(got) != 0 {
 		t.Fatalf("follow notices once the parent stopped = %q, want none", bodies(got))
 	}
+
+	// Adopting the follow after a report must not announce it. A new
+	// question and a later success on the same child are still news.
+	late := child("Port the views")
+	follow := h.follow(h.ada, late)
+	if _, err := h.db.FinishRunReported(h.ctx, late.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(late.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished})
+	h.settle()
+	adopted := h.watch(h.ada, runTarget(late)).Watch
+	if adopted.ID != follow.ID || !adopted.Adopted {
+		t.Fatalf("watch = %+v, want follow %s adopted", adopted, follow.ID)
+	}
+	if got := h.notices(adopted.ID); len(got) != 0 {
+		t.Fatalf("notices on adoption = %q, want no earlier finish", bodies(got))
+	}
+	h.status(late, domain.RunRunning, domain.ActivityWorking, "")
+	h.runs.ask(late.ID, "q1", "Which schema?")
+	h.publish(late.ID, events.RunInputPayload{PendingInputs: h.runs.PendingInputs(late.ID)})
+	h.settle()
+	h.runs.answer(late.ID)
+	if _, err := h.db.FinishRunReported(h.ctx, late.ID, domain.RunCompleted, domain.ReportedSuccessReason, "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(late.ID, events.RunStatusPayload{To: domain.RunCompleted})
+	h.settle()
+	if got := h.notices(adopted.ID); len(got) != 2 || got[0].Condition != protocol.WatchNeedsYou || got[1].Condition != protocol.WatchFinished {
+		t.Fatalf("notices after adoption = %q, want the question and new finish", bodies(got))
+	}
 }
 
 func (h *harness) useAssistant(member *domain.Member, on bool) {

@@ -129,7 +129,7 @@ export function runRows(ctx: StateContext): RunRow[] {
       cause: shown.cause,
       wait: shown.wait,
       needsYou: shown.needsYou?.id,
-      ignoredWait: shown.state === 'waiting' && Boolean(ctx.ignoredItems?.[run.id]?.length),
+      ignoredWait: !shown.needsYou && (shown.state === 'waiting' || shown.state === 'disconnected' || shown.state === 'not-running') && Boolean(ctx.ignoredItems?.[run.id]?.length),
       group: groupOf(shown),
       since,
       waitingSince: since,
@@ -144,6 +144,7 @@ function childRunTree(root: RunRow, members: RunRow[]): RunTree {
   const left = root.run.subsessionsLeft ?? { finished: 0, failed: 0 }
   const counts = { working: 0, needsYou: 0, done: left.finished - left.failed, failed: left.failed }
   for (const row of members) {
+    if (row.ignoredWait) continue
     if (row.needsYou) counts.needsYou++
     else if (row.group === 'working') counts.working++
     else if (endedBadly(row.state)) counts.failed++

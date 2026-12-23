@@ -621,6 +621,9 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()),
 	}
 	item.StatusSeq = run.StatusSeq
+	if row.kind == protocol.AttentionKindNeedsInput && run.HeldSince() != nil {
+		item.StatusChangedAt = since(run.StatusChangedAt)
+	}
 	row.fill(r, viewer, &item)
 	return item
 }

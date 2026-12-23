@@ -477,6 +477,16 @@ describe('Needs you keys', () => {
   const held = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem', { hidden: true }).findIndex((item) => item.querySelector('[aria-keyshortcuts="Escape"]'))
   const order = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('group', { name: /^session run_/ }).map((item) => item.getAttribute('aria-label')?.slice(8))
 
+  it('shows another failed start even when its wait still dates from the first hold', async () => {
+    const first: AttentionItem = { ...base, kind: 'needs-input', run_id: 'run_held', title: 'Run tests', reason: 'Sandbox did not start: no host', status_changed_at: base.since }
+    const cards = await showNeedsYou([first], bob)
+    fireEvent.click(cards.getByRole('button', { name: 'Ignore' }))
+    vi.mocked(api.attentionList).mockResolvedValue({ items: [{ ...first, reason: 'Sandbox did not start: no space', status_changed_at: '2026-08-14T10:05:00Z' }] })
+    await act(() => refreshAttention())
+    expect(screen.getByRole('list', { name: 'Needs you' }).textContent).toContain('Sandbox did not start: no space')
+    expect(screen.queryByRole('tab', { name: /^Ignored/ })).toBeNull()
+  })
+
   it('ignores only this notification, never answers it, and restores it even after a refresh', async () => {
     const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
     onTestFinished(() => respond.mockRestore())

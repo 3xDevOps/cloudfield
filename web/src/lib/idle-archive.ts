@@ -1,6 +1,6 @@
 import { closeState } from '@/lib/close-check'
 import type { RunActionCandidate } from '@/lib/commands'
-import { needsYou, sessionContext, type StateContext } from '@/lib/needs-you'
+import { keptCheckout, needsYou, sessionContext, type StateContext } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { Member, RunCloseCheck } from '@/lib/types'
 import type { Capability } from '@/lib/capability'
@@ -104,6 +104,7 @@ function holds(run: RunRecord, ctx: StateContext): string | undefined {
   // A completed parent not yet accepted keeps its attached children to close with it.
   if (parent && (!isTerminal(parent.status) || (parent.status === 'completed' && parent.review !== 'accepted'))) return 'its parent session is still open'
   if (needsYou(run, sessionContext(run, ctx))) return 'needs you'
+  if (keptCheckout(run)) return 'checkout kept'
   // needsYou asks about the viewer; a question to a teammate who owns the run counts too.
   if (run.unanswered_questions) return 'a question is waiting for its owner'
   if (queuedSteers(ctx.roomMessages[run.id] ?? []).length > 0 || (ctx.roomStatus[run.id]?.queued_steers ?? 0) > 0) return 'a queued message waits to reach its agent'
@@ -116,6 +117,7 @@ function holds(run: RunRecord, ctx: StateContext): string | undefined {
       return undefined
     case 'waiting':
     case 'idle':
+      if (run.reason === 'turn interrupted') return 'turn interrupted'
       return run.cause === 'turn-end' && !run.wait ? undefined : 'waiting on a reported condition'
     case 'waiting-ci':
       return 'waiting on CI'

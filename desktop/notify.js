@@ -13,7 +13,7 @@ const { app, BrowserWindow, Notification } = require('electron')
 // reports the actual Waiting count, socket events must not overwrite it.
 let dashboardCount = null
 const standing = new Map()
-// Watch notices shown for a run's need, with when, so resolve() closes them
+// Watch and assistant notices for a run's need, with when, so resolve() closes them
 // with the need whichever path announced it first.
 const watchShown = new Map()
 // Watch finished notices per run, closed once the member sees the outcome or
@@ -216,10 +216,16 @@ async function showNotice(p) {
     console.log(`notify: cannot tell who this member is: ${err.message}`)
     return
   }
-  if (p.kind === 'needs_attention' && recentlyShown(p.run_id)) return
+  const need = p.kind === 'needs_attention'
+  if (need && hasIgnoredNeed(p.run_id)) {
+    const since = ends
+    if (await ignoredNeed(p.run_id) || cleared > since || (ended.get(p.run_id) || 0) > since) return
+  }
+  if (need && recentlyShown(p.run_id)) return
   const notification = new Notification({ title: p.title || p.run_id, body: p.body || '' })
   notification.on('click', () => openRun(p.run_id))
   notification.show()
+  if (need) watchShown.set(p.run_id, [...(watchShown.get(p.run_id) || []), { notification, at: Date.now() }])
 }
 
 // watch.changed names a new notice by id; only its owner hears it. A run's
@@ -245,6 +251,7 @@ async function showWatchNotice(p) {
   const runId = target.kind === 'run' ? target.run_id : ''
   const need = runId && notice.condition === 'needs_you'
   const finished = runId && notice.condition === 'finished'
+  if (need && hasIgnoredNeed(runId) && await ignoredNeed(runId)) return
   if (cleared > since || (need && (ended.get(runId) || 0) > since) || (finished && (ended.get(`${runId} done`) || 0) > since)) return
   if ((need && recentlyShown(runId)) || (finished && recentlyShown(`${runId} done`))) return
   const notification = new Notification({ title: clip(notice.title || 'Watch', 120), body: clip(notice.body || '', 240) })
@@ -485,28 +492,56 @@ function onStatus(runId, p) {
       return
     }
     if (run.member_id !== self || !needsAttention(run)) return resolve(runId)
-    if (loadIgnored().get(selfIdentity)?.statuses.has(runId) && announced.get(runId) !== needKey(run)) {
-      const hidden = await ignoredStatus(run)
+    if (hasIgnoredNeed(runId)) {
+      const hidden = await ignoredNeed(runId, run)
       if (reading.get(runId) !== token) return
-      if (hidden) return resolve(runId)
+      if (hidden) return hideNeed(runId)
     }
     reading.delete(runId)
     announce(runId, run)
   })
 }
 
-// A status_seq bump can repeat a need after a relaunch. run.get rounds
-// its timestamp to seconds, so only attention.list can match the exact key.
-async function ignoredStatus(run) {
+function hasIgnoredNeed(runId) {
+  return loadIgnored().get(selfIdentity)?.needs.has(runId)
+}
+
+// Match the dashboard's noticeKey. Only status rows carry status_seq;
+// requests keep their own occurrence even as the run changes state.
+function noticeKey(it) {
+  const id = it.question?.id ?? it.request?.id ?? it.message?.id ?? it.card?.id
+  return JSON.stringify([it.run_id, it.kind, id, it.question?.version, it.status_changed_at ?? it.since])
+}
+
+// A run-level alert stays quiet only when every current decision is hidden.
+// run.get alone lacks the request ids and rounds timestamps to seconds.
+async function ignoredNeed(runId, run) {
+  const identity = selfIdentity
   try {
+    run ??= await readRun(runId)
+    if (!run || identity !== selfIdentity) return false
     const { items } = await gatewayCall('attention.list', { workspace_id: run.workspace_id })
-    const keys = loadIgnored().get(selfIdentity)?.statuses.get(run.id)
-    return keys && items.some((it) => it.run_id === run.id && it.status_seq === run.status_seq &&
-      keys.has(JSON.stringify([it.run_id, it.kind, null, null, it.since])))
+    const keys = loadIgnored().get(identity)?.needs.get(runId)
+    if (!keys) return false
+    let matched = false
+    for (const it of items) {
+      if (it.run_id !== runId) continue
+      if (it.status_seq != null && it.status_seq !== run.status_seq) return false
+      if (!keys.has(noticeKey(it))) return false
+      matched = true
+    }
+    return matched
   } catch (err) {
-    console.log(`notify: check ignored status: ${err.message}`)
+    console.log(`notify: check ignored need: ${err.message}`)
     return false
   }
+}
+
+function hideNeed(runId) {
+  // The next request can have the same run reason and rounded timestamp.
+  announced.delete(runId)
+  lastShown.delete(runId)
+  resolve(runId)
 }
 
 function onOutcomeSeen(runId) {
@@ -674,7 +709,7 @@ function ignoredIdentity(identity) {
 function ignoredNotices(keys) {
   if (!Array.isArray(keys) || keys.length > 4096) return
   const cards = new Set()
-  const statuses = new Map()
+  const needs = new Map()
   for (const key of keys) {
     if (typeof key !== 'string' || key.length > 1024) return
     if (/^merge:\S+$/.test(key)) continue
@@ -689,12 +724,12 @@ function ignoredNotices(keys) {
     if (typeof run !== 'string' || typeof kind !== 'string' || (id !== null && typeof id !== 'string') ||
         (version !== null && !Number.isInteger(version)) || (since !== null && typeof since !== 'string')) return
     if (kind === 'assistant_card') cards.add(id)
-    if (['blocked', 'needs-input', 'failed', 'disconnected', 'conversation'].includes(kind)) {
-      if (!statuses.has(run)) statuses.set(run, new Set())
-      statuses.get(run).add(key)
+    else if (run) {
+      if (!needs.has(run)) needs.set(run, new Set())
+      needs.get(run).add(key)
     }
   }
-  return { keys, cards, statuses }
+  return { keys, cards, needs }
 }
 
 let ignored = null
@@ -720,6 +755,11 @@ function readIgnored(identity) {
   if (stable) return loadIgnored().get(stable)?.keys ?? []
 }
 
+function hasNewKey(keys, previous) {
+  for (const key of keys) if (!previous.has(key)) return true
+  return false
+}
+
 function saveIgnored(identity, keys) {
   const stable = ignoredIdentity(identity)
   if (!stable) return
@@ -734,12 +774,14 @@ function saveIgnored(identity, keys) {
     for (const id of notices.cards) {
       if (!previous?.cards.has(id)) cardsShown.get(id)?.close()
     }
-    for (const [id, entry] of standing) {
-      const statuses = notices.statuses.get(id)
-      if (!statuses || statuses.size <= (previous?.statuses.get(id)?.size ?? 0)) continue
-      const run = entry.run
-      void ignoredStatus(run).then((hidden) => {
-        if (hidden && standing.get(id)?.run === run && !reading.has(id)) resolve(id)
+    for (const [id, needs] of notices.needs) {
+      const run = standing.get(id)?.run
+      const shown = watchShown.get(id)
+      if (!run && !shown) continue
+      const old = previous?.needs.get(id)
+      if (old && !hasNewKey(needs, old)) continue
+      void ignoredNeed(id, run).then((hidden) => {
+        if (hidden && standing.get(id)?.run === run && watchShown.get(id) === shown && !reading.has(id)) hideNeed(id)
       })
     }
   }

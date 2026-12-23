@@ -41,7 +41,7 @@ export const useAttention = create<Attention>(() => ({ items: null, ...noMention
 
 // Persist identifiers, never the text, schema or proposed answers. A new
 // request (or a replacement version) on the same session is a new decision.
-const noticeKey = (it: AttentionItem) => JSON.stringify([it.run_id, it.kind, it.question?.id ?? it.request?.id ?? it.message?.id ?? it.card?.id, it.question?.version, it.since])
+const noticeKey = (it: AttentionItem) => JSON.stringify([it.run_id, it.kind, it.question?.id ?? it.request?.id ?? it.message?.id ?? it.card?.id, it.question?.version, it.status_changed_at ?? it.since])
 const historyKinds = new Set(['ready', 'ended', 'checkout-kept'])
 const ignoredKey = (identity: string) => `cloudfield.needs-you.ignored.${identity}`
 

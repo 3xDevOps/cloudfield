@@ -235,6 +235,8 @@ export interface AttentionItem {
   reason: string
   since?: string
   status_seq?: number
+  /** A held start keeps the first hold's `since` across attempts. */
+  status_changed_at?: string
   /** The rule that holds a stalled session, on its `needs-input` item. */
   stalled?: string
   request?: AttentionRequest
