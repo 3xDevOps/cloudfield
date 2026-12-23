@@ -313,9 +313,27 @@ precedence. Sending or clearing a draft removes its preview.
   agent.**
 
 A reported outcome leaves an interactive session open, so send a follow-up or type
-into its terminal. **Close** ends the session. Notes are for people only: the
-agent never sees them. Add one under **Details → Add a note for people on this
-session**. If **Show older** fails, **Retry** asks for the same page of notes.
+into its terminal. **Close** ends the session.
+
+#### Notes for people
+
+Notes are for people only: the agent never sees them. Write one under
+**Details → Notes → Add a note**. **Enter** or **Add note** adds it,
+**Shift+Enter** starts a new line. If **Show older** fails, **Retry** asks for
+the same page of notes.
+
+To bring a teammate to a note, type `@` in it and pick them with **Enter**,
+**Tab** or a click. A first or full name typed after the `@`, then a space,
+picks them too; type accents as the name has them. The list holds everyone
+else who can open the session. A picked name takes its owner's color. Edit the
+name, or close the list with **Escape**, and it is plain text that tells
+nobody.
+
+The teammate finds the note in their **Needs you**, under **Mentions**, at once.
+**Open** brings them to it in the session's **Details**, also when it is an old
+note or one under **Done**. A note deleted since reads **This note is no longer
+here.** The mention leaves **Needs you** when they open it, press **Mark as
+read**, or read the note in the session.
 
 Attachments (images up to 8 MiB, other files up to 64 MiB, eight per message)
 are stored under `$HOME/.aether/terminal-images/` and

@@ -1822,7 +1822,7 @@ describe('run details', () => {
     await userEvent.type(box, 'reviewing now{Enter}')
     expect((await panel.findByRole('alert')).textContent).toContain('403 forbidden: notes are closed on this session')
     expect(box).toHaveProperty('value', 'reviewing now')
-    expect(within(panel.getByRole('region', { name: 'Notes' })).getAllByText('reviewing now')).toHaveLength(1)
+    expect(within(panel.getByRole('region', { name: 'Notes' })).getAllByText('reviewing now', { ignore: 'textarea' })).toHaveLength(1)
   })
 
   it('keeps a note refused while Details was closed, with its text and error', async () => {
@@ -2017,7 +2017,7 @@ describe('run details', () => {
       expect(panel.getByRole('button', { name: 'Retry' })).toBeDefined()
       expect(box).toHaveProperty('value', 'reviewing now')
       const notes = within(panel.getByRole('region', { name: 'Notes' }))
-      expect(notes.getAllByText('reviewing now')).toHaveLength(1)
+      expect(notes.getAllByText('reviewing now', { ignore: 'textarea' })).toHaveLength(1)
 
       await act(async () => post.resolve({ message: savedNote() }))
       act(() => useStore.getState().upsertRoomMessage(savedNote()))

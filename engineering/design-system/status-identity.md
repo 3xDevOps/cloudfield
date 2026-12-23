@@ -346,13 +346,16 @@ and name, never by colour alone.
 
 ### Where the colour shows
 
-The member colour attributes; but for a mention's wash, it never fills.
+The member colour attributes; but for a mention's wash and tint, it never fills.
 
 - The ring of the member's avatar, wherever a person shows: session rows, the session toolbar's stack, lanes grouped
   by owner, comments and notes, the member list, control of a terminal or browser.
 - The swatch on Profile.
 - A mention in a message: `@name` at 500 in the mentioned member's colour, on a `--tone-soft` wash of it
-  (`MentionText`). Hovering it shows their current name when that has changed.
+  (`MentionText`). Hovering it shows their current name when that has changed. On a sticky note the wash lies on
+  `--canvas`, since the colour falls under 4.5:1 on the note's own fill.
+- A person picked with `@` in a text box: a `--tone-ring` tint of their colour behind `@Name` (`MentionTint`). The text
+  keeps `--text`, since a text area cannot colour part of it, so the tint is a step stronger than the wash.
 - The MEMBER column of `cfd sessions` in a terminal with true colour.
 
 Do not:

@@ -169,7 +169,7 @@ describe('hydrate', () => {
     const store = createRootStore()
     await hydrate(store, client)
     store.getState().setNoteDraft('run_1', 'half typed')
-    store.getState().noteSending('run_1', 'sent', 'key-1')
+    store.getState().noteSending('run_1', 'sent', [], 'key-1')
     store.getState().noteFailed('run_1', { text: 'sent', key: 'key-1', error: 'Failed to fetch', unanswered: true })
     store.setState({ invitations: [], revokingInvitations: ['inv_octocat'] })
     store.getState().setLaneHistory('wsp_1', { loading: true })

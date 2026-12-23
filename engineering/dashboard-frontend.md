@@ -932,7 +932,16 @@ text with its chips from the stored ranges.
 - **Live.** The private event `room.mention` carries no text. It bumps
   `mentionEvents`, on which a phone's feed and an ordinary desktop window
   (`useQuestionRefresh`) both read the list again.
-- **Seen.** `markMentionsSeen` is the one write. The mention leaves every
+- **Seen.** Landing on the message and **Mark as read** mark it, and so does
+  reading it where it is. `MessageText` (`src/components/mentions/message-text.tsx`)
+  draws the text of a note, a question or a reply everywhere but in a list of
+  mentions. While it holds a mention the viewer has not seen, it marks it on
+  their next pointer move, wheel, touch or key press during which the middle of
+  the text is the topmost thing at its place on the page. So a note that is
+  scrolled away, folded, in a view or panel behind another or under a dialog
+  does not count, and neither does one that was only drawn. One the server
+  refused to mark is left to **Mark as read**.
+  `markMentionsSeen` is the one write. The mention leaves every
   surface at once, and `run.room.mention_seen` tells the server. A read that
   started before the mark and answers after it brings nothing back, since
   nothing makes a mention unseen again. When the call fails the mention
@@ -945,6 +954,17 @@ text with its chips from the stored ranges.
   Details unless the message is in the chat (`steer_request`). So Back and a
   reload do not land again. A session the store does not hold keeps them in
   its address until it has loaded.
+- **Landing on a note** (`useNoteLanding` in `src/routes/run/note-landing.ts`)
+  is served by the **Notes** of the tile the route opened, once its panel shows.
+  The thread shows every loaded note, **Done** too when the note is there. A
+  note it does not hold is looked for in a fresh read of the newest messages,
+  then in older pages one at a time; a failed read waits for its **Retry**. The
+  row that draws the note then centres itself in Details' own scroller, takes
+  focus and fades from `--selection` once (`flash` in `src/lib/motion.ts`, as on
+  the Memory page). The person's own wheel, touch, press or key gives a
+  pending jump up. Once every page is read without it, or when it was deleted,
+  **Notes** says "This note is no longer here." until **Dismiss** or the next
+  landing, and the mention is marked seen.
 
 ### Phone session
 
@@ -4976,7 +4996,8 @@ the composer, "N notes ▴", that opens the same cards above it within its own
 bounded, scrolling list so expanding it cannot push the composer out of view,
 and Details keeps listing open notes as it always did. At 1248px and over,
 while Chat is the active view, Details drops that list - the rail already shows
-the open ones - and keeps only the composer and a "Done" history of completed
+the open ones - and keeps only the open notes that mention someone, which a
+mention opens there, the composer and a "Done" history of completed
 notes; switching to Terminal, Changes or another view, the rail no longer shows,
 so Details lists open comments again. `question` notes are never stickies; they
 keep their row in Details and **Reply**. A refused completion or deletion
@@ -5960,8 +5981,9 @@ Each answer puts `committed` and `tentative`, joined by a space, where
 first words arrive that place reads "Listening…".
 
 A textarea cannot colour part of its text, so `veil.tsx` greys the live words
-with a copy of the text portalled into the box's parent, which each caller
-makes `relative`. The copy takes the box's computed size, padding, border,
+with a copy of the text (`TextareaMirror`, `src/components/textarea-mirror.tsx`,
+which also tints the [people picked](#mentions) in a box) portalled into the
+box's parent, which each caller makes `relative`. The copy takes the box's computed size, padding, border,
 font, line height, spacing and wrapping, plus room for a classic scrollbar,
 and follows its scroll position and size through a scroll listener and a
 `ResizeObserver`. Its text is transparent; the live range wears the first
@@ -7554,7 +7576,8 @@ folded. Sections (`details.tsx`), in order:
   human to human on the session, plus open `comment` messages too, unless
   Chat is the active view and its pane is 1248px or over (however Details or
   its tile narrowed it) - there, the rail already shows open
-  comments, so the thread here holds only questions.
+  comments, so the thread here holds only questions and the comments that
+  mention someone, which stay on the rail as well.
   Each note is a row: the author's `Avatar` ringed in their member colour, the name
   (then an **Assistant** badge when the member's Assistant posted it, or "(ChatGPT connector)" when a connector did; the name the message
   carried when the member is gone), a **question** badge, the time, and the
@@ -7577,7 +7600,20 @@ folded. Sections (`details.tsx`), in order:
   the first page, **Show earlier** and older pages appear at once, and a
   sent note saved under its server id does not replay it. A teammate's note
   is also announced politely ("Bob added a note: <text>"), folded or not. The field **Add a note**
-  and the round **Add note** control (an up arrow) follow
+  (`note-composer.tsx`) is one line that grows with its text: **Enter** adds the
+  note, on a touch keyboard too, and **Shift+Enter** starts a line. Typing `@`
+  lists the people `run.room.mentionable` names (`useMentionable`, read as the
+  box mounts) in a popover over the box, which turns to the side with room, so
+  neither the panel's scroller nor a phone's keyboard cuts it off. **Enter**,
+  **Tab** or a press picks, and so does a space after one person's whole first
+  or full name, where a last name typed on after the first one picked is taken
+  as part of it; **Escape** closes the list for that `@`. While the list is open
+  **Enter** never adds the note. A pick reads `@Name`, tinted (`MentionTint`),
+  and `src/lib/mentions.ts` moves its range with every edit and drops it once
+  the name itself is edited. The draft keeps the ranges beside its text, also
+  when a failed note goes back into the field. A server without the method, or
+  a session nobody else can open, gives a plain field.
+  The field and the round **Add note** control (an up arrow) follow
   [Actions](#actions): the field empties and the note shows muted with
   "Sending…" in place of its time, under its idempotency key as its id, until `run.room.post` or
   the `workspace.room_message` refetch brings the server's copy with that
@@ -7585,9 +7621,10 @@ folded. Sections (`details.tsx`), in order:
   shows the note's text and the error as a row marked "Not sent" under the
   thread, or under the title while **Notes** is folded, one row per failed
   note; the text goes back into the field when the field is empty.
-  Every failure except a refusal adds **Retry**. Until a saved copy arrives, resending the same text by
+  Every failure except a refusal adds **Retry**. Until a saved copy arrives, resending the same text with
+  the same mentions by
   **Retry**, **Add note**, or after **Dismiss** reuses its key, so a late answer
-  never shows twice. A refusal keeps the key too: `run.room.post` can save
+  never shows twice; the same words with another person picked are another note. A refusal keeps the key too: `run.room.post` can save
   the note and then fail, so the key is dropped only when a saved copy with
   it arrives or the signed-in member changes. The field, pending keys and failures live in the store
   per session, so they survive closing Details, and are dropped, with any note

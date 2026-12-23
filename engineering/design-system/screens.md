@@ -276,7 +276,8 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
   failed read with its Retry, a note that was not sent, a saved branch that was not restored. While shut, Subsessions
   adds a state badge after its count for what it hides: "1 needs you" or "2 need you", else "1 failed". A jump to a
   section, such as Leave a comment, opens it; a press that opens one scrolls the panel only as far as showing it takes.
-  The body keeps the panel's whole width instead of a fold's indent, and fades in ([motion.md](motion.md#folds)).
+  One to a note, as from a mention, also centres the note, focuses it and fades it once from `--selection`. The body
+  keeps the panel's whole width instead of a fold's indent, and fades in ([motion.md](motion.md#folds)).
 
 ### Changes
 

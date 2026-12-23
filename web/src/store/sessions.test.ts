@@ -87,10 +87,11 @@ describe('session rows', () => {
   })
 
   it('turns questions and their replies, and steering entries into their own rows', () => {
+    const mentions = [{ member_id: alice.id, start: 0, length: 5 }]
     const room = [
       roomMessage({ id: 'c1', kind: 'comment', actor_id: bob.id, body: 'looks good', created_at: '2026-08-14T10:04:00Z' }),
       roomMessage({ id: 'c2', kind: 'comment', actor_id: bob.id, body: 'done', resolution: 'done', created_at: '2026-08-14T10:04:30Z' }),
-      roomMessage({ id: 'q1', kind: 'question', actor_id: bob.id, body: 'keep the prefix?', created_at: '2026-08-14T10:05:00Z' }),
+      roomMessage({ id: 'q1', kind: 'question', actor_id: bob.id, body: 'Alice keep the prefix?', mentions, created_at: '2026-08-14T10:05:00Z' }),
       roomMessage({ id: 'r1', kind: 'reply', actor_id: alice.id, body: 'yes', correlation_id: 'q1', created_at: '2026-08-14T10:06:00Z' }),
     ]
     const events = [
@@ -100,7 +101,7 @@ describe('session rows', () => {
     expect(rows({ run: toRecord(run({ status: 'needs-attention' })), events, room, memberName, paused: false })).toEqual([
       { kind: 'event', text: 'Session started' },
       { kind: 'event', text: 'Paused by Alice' },
-      { kind: 'request', answer: 'reply', authorID: bob.id, title: 'Bob asked', body: 'keep the prefix?', reply: { authorID: alice.id, body: 'yes' } },
+      { kind: 'request', answer: 'reply', authorID: bob.id, title: 'Bob asked', body: 'Alice keep the prefix?', mentions, reply: { id: 'r1', authorID: alice.id, body: 'yes' } },
       { kind: 'event', text: 'Alice handed the session to Bob' },
     ])
   })

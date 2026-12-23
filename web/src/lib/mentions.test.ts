@@ -1,4 +1,4 @@
-import { addMention, type DraftMention, draftOf, exactPerson, moveMentions, peopleAt, sentMessage } from '@/lib/mentions'
+import { addMention, type DraftMention, draftOf, exactPerson, moveMentions, peopleAt, sentMessage, withoutTypedRest } from '@/lib/mentions'
 import type { Member } from '@/lib/types'
 
 const person = (id: string, display_name: string): Member => ({ id, display_name, color: '#000', role: 'collaborator' })
@@ -86,6 +86,22 @@ describe('addMention', () => {
     const { mentions } = draft('[Sam] @hu or [Zoë]', 'm4', 'm3')
     const next = draft('[Sam] [Hugo Huang] or [Zoë]', 'm4', 'm1', 'm3')
     expect(addMention('@Sam @hu or @Zoë', 5, 8, 'm1', 'Hugo Huang', mentions)).toEqual({ ...next, caret: 17 })
+  })
+})
+
+describe('withoutTypedRest', () => {
+  const picked = [{ member_id: 'm1', start: 3, length: 11 }]
+
+  it('takes a last name typed after its first already picked the person', () => {
+    expect(withoutTypedRest('to @Hugo Huang huang ok', 20, picked)).toEqual({ body: 'to @Hugo Huang ok', mentions: picked, caret: 14 })
+  })
+
+  it.each([['to @Hugo Huang hua', 18], ['to @Hugo Huang and Huang', 24]])('leaves "%s" alone', (body, caret) => {
+    expect(withoutTypedRest(body, caret, picked)).toBeUndefined()
+  })
+
+  it('has nothing to take after a name of one word', () => {
+    expect(withoutTypedRest('@Sam', 4, [{ member_id: 'm4', start: 0, length: 4 }])).toBeUndefined()
   })
 })
 
