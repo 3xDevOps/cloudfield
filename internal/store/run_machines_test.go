@@ -69,7 +69,7 @@ func TestASessionIsPlacedOnlyOnTheMachineItWasGivenTo(t *testing.T) {
 // A session from before there were choices has none after the upgrade.
 func TestAnEarlierSessionIsGivenToNoMachine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "aether.db")
-	raw := openLegacy(t, path, 215)
+	raw := openLegacy(t, path, 216)
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m1', 'Ada', '#e6194b', 'admin', 1);
 		INSERT INTO workspaces (id, name, created_at) VALUES ('w1', 'proj', 1);

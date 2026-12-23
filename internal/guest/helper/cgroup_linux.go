@@ -80,7 +80,7 @@ func newSessionCgroup(root string, git bool, limit uint64, helpers bool) (*sessi
 	if err = os.WriteFile(filepath.Join(dir, "memory.max"), []byte(strconv.FormatUint(memoryMax, 10)), 0); err != nil {
 		return nil, fmt.Errorf("cap the session's memory: %w", err)
 	}
-	if err = newAgentCgroup(dir, procs); err != nil {
+	if err = newAgentCgroup(dir); err != nil {
 		return nil, fmt.Errorf("create the agent's cgroup: %w", err)
 	}
 	if helpers {
@@ -95,22 +95,37 @@ func newSessionCgroup(root string, git bool, limit uint64, helpers bool) (*sessi
 	return &sessionCgroup{dir: dir, procs: f, memoryMax: memoryMax, helpers: helpers}, nil
 }
 
-// agentMemoryMin is the memory of the agent's cgroup that the session's own
-// limit never reclaims: what a long-running Claude Code and its adapter hold.
-// It protects only memory the agent uses, so a small agent takes nothing
-// from the session.
+// agentMemoryMin is the most memory of the agent's cgroup that the session's
+// own limit never reclaims: what a long-running Claude Code and its adapter
+// hold.
 const agentMemoryMin = 512 << 20
 
+// protectAgentMemory keeps what the agent holds from reclaim at the
+// session's limit. The file cache of a command stays charged to the cgroup
+// it was read in after the command left or ended, and is not protected.
+func protectAgentMemory(agent string) error {
+	stat, err := readCounters(filepath.Join(agent, "memory.stat"), 1)
+	if err != nil {
+		return err
+	}
+	held := stat["anon"] + stat["file_mapped"] + stat["kernel"]
+	return os.WriteFile(filepath.Join(agent, "memory.min"), []byte(strconv.FormatUint(min(held, agentMemoryMin), 10)), 0)
+}
+
 // agentPids are the processes and threads the agent's cgroup may hold on top
-// of the session's process limit.
-const agentPids = 256
+// of the session's process limit. commandPids is more room there, for the
+// commands that rankAgent has not moved to procs yet, and is the leaf's own
+// limit.
+const (
+	agentPids   = 256
+	commandPids = 1024
+)
 
 // newAgentCgroup creates the agent leaf beside procs in the session cgroup
-// dir, where an agent's keeper puts itself (acpkeeper.AgentCgroup), and lets
-// any session process move itself from there to procs, as the keeper's
-// command wrapper does: the kernel asks for write access to cgroup.procs of
-// the destination and of the common ancestor.
-func newAgentCgroup(dir, procs string) error {
+// dir. The session's user puts a Standard agent there itself
+// (acpkeeper.EnterAgentCgroup): the kernel asks for write access to
+// cgroup.procs of the destination and of the common ancestor.
+func newAgentCgroup(dir string) error {
 	agent := filepath.Join(dir, "agent")
 	if err := os.Mkdir(agent, 0o755); err != nil {
 		return err
@@ -118,10 +133,10 @@ func newAgentCgroup(dir, procs string) error {
 	if err := os.WriteFile(filepath.Join(dir, "cgroup.subtree_control"), []byte("+pids +memory"), 0); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(agent, "memory.min"), []byte(strconv.Itoa(agentMemoryMin)), 0); err != nil {
+	if err := os.WriteFile(filepath.Join(agent, "pids.max"), []byte(strconv.Itoa(commandPids)), 0); err != nil {
 		return err
 	}
-	for _, d := range []string{dir, procs} {
+	for _, d := range []string{dir, agent} {
 		if err := os.Chmod(filepath.Join(d, "cgroup.procs"), 0o666); err != nil {
 			return err
 		}
@@ -148,17 +163,14 @@ func newGitCgroup(root string) (*os.File, error) {
 
 // setLimit sets the session's process limit; 0 is unlimited. The limit is
 // procs's, and all helpers together get the same again, their agents
-// included. The session's is the sum of both and agentPids, so processes
-// that fill procs and the helpers leave the agent room to start one.
+// included. The session's is the sum of both, commandPids and agentPids, so
+// processes that fill procs and the helpers leave the agent room to start
+// one.
 func (c *sessionCgroup) setLimit(limit int64) error {
 	work, session := "max", "max"
 	caps := map[string]string{}
 	if limit > 0 {
-		total := limit + agentPids
-		if c.helpers {
-			total += limit
-		}
-		work, session = strconv.FormatInt(limit, 10), strconv.FormatInt(total, 10)
+		work, session = strconv.FormatInt(limit, 10), strconv.FormatInt(c.total(limit), 10)
 	}
 	caps["pids.max"], caps["procs/pids.max"] = session, work
 	if c.helpers {
@@ -171,6 +183,33 @@ func (c *sessionCgroup) setLimit(limit int64) error {
 	}
 	c.limit.Store(max(limit, 0))
 	return nil
+}
+
+func (c *sessionCgroup) total(limit int64) int64 {
+	if c.helpers {
+		limit *= 2
+	}
+	return limit + commandPids + agentPids
+}
+
+// makeAgentRoom raises the session's process limit by what procs holds above
+// its own: the kernel lets a process move into a full cgroup, so a command
+// that forked without end in the agent's leaf can fill the agent's room from
+// procs. With a command still in the leaf it would only feed the command.
+func (c *sessionCgroup) makeAgentRoom() error {
+	limit := c.limit.Load()
+	if limit == 0 {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(c.dir, "procs/pids.current"))
+	if err != nil {
+		return err
+	}
+	held, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(c.dir, "pids.max"), []byte(strconv.FormatInt(c.total(limit)+max(held-limit, 0), 10)), 0)
 }
 
 // freeze sets the session's cgroup.freeze and waits until cgroup.events

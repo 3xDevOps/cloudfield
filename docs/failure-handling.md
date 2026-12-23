@@ -89,7 +89,8 @@ Quoted server errors on v0.10.0 may use the older executable name
 | A session's sandbox reaches 80% of `--run-disk` (32 GiB) | Timeline note `This session's sandbox holds <size> of its <limit> disk limit: <largest parts>. ...`; the agent gets the same text as mail. | Once per sandbox. In a VM, deletes the least recently used Go build cache entries until 8 GiB are left. | Delete what the work no longer needs ([Disk limit per session](#disk-limit-per-session)). |
 | A session's sandbox in a VM reaches `--run-disk` | Writes in the session fail with `No space left on device`; `df -h` there shows what is left. Timeline note `This session's sandbox is at its <limit> disk limit: <largest parts>. ...`; the agent gets the same text as mail. | Nothing is stopped or committed: the session, its turn and its sandbox keep running. Each checkout keeps 512 MiB more for a commit. Trims the Go build cache to 8 GiB. A session in a container is not held. | Delete files the work no longer needs, or raise `--run-disk` ([Disk limit per session](#disk-limit-per-session)). |
 | An agent goes silent | `needs-attention`, reason `stalled: no output or file changes for <duration>`, state **Waiting**. An Enhanced session is **Possibly stalled**: `stalled: possibly — no progress for <duration>, <phase>, transport open`. | Keeps the session supervised. It returns to `running` as soon as the agent writes output, makes progress or changes a file. | Attach (`cfd attach <session-id>`) or send a message. See [Picking a stall threshold](#picking-a-stall-threshold). |
-| A running session loses its sandbox | **Sandbox stopped** with what the runtime reported. The agent may also show **Turn interrupted** with the connection error. | Tries to save the checkout before removing the sandbox. | [Check the cause](#why-a-session-stopped), then **Resume** to start a new sandbox. |
+| The VM of a Standard or Enhanced session dies while the session runs | Timeline note `This session's VM stopped while the session ran: <cause>. ...`, then the agent works again. | Starts the VM again from its disks and tells the agent, once an hour at most. | Usually nothing ([A VM that dies](#a-vm-that-dies)). |
+| A running session loses its sandbox, and it is not started again | **Sandbox stopped** with what the runtime reported. The agent may also show **Turn interrupted** with the connection error. | Tries to save the checkout before removing the sandbox. | [Check the cause](#why-a-session-stopped), then **Resume** to start a new sandbox. |
 | A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent, lists the session under Needs you and sends its owner a push, `Agent not running: the agent exited with code <n>`. A subsession's parent is told once, a minute later, and stops waiting on it. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
 | The agent hits its account's usage limit | `Usage limit reached on <owner>'s account; ...` when it cannot continue. | Moves the session to another account that has usage left. | [Usage limit mid-session](#usage-limit-mid-session). |
@@ -105,8 +106,8 @@ Quoted server errors on v0.10.0 may use the older executable name
 | A launch cannot refresh the workspace mirror | The launch fails with `gitengine: mirror <kind> for branch "<branch>": <diagnostic>`. No session is created. | Never falls back to an older base on its own. | [Launch and mirror failures](#launch-and-mirror-failures). |
 | Your environment's main shell exits | The environment terminal closes. | Stops the terminal and keeps the stopped container. | Open the environment again. It starts the container, or rebuilds it from your saved image. |
 | An Enhanced session fails | **Disconnected**, with `enhanced session failed: <error>` or `enhanced session ended: ...`. | Keeps the session up on its login shell. | [Enhanced sessions](#enhanced-sessions). |
-| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks an Enhanced Claude Code agent behind the session's processes at the default OOM score, a terminal's and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool, a Standard agent or the shell. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. With `limit-notices` on, the session's agent gets one notice per limit in its inbox ([Limit notices and the session's size](coordination.md#limit-notices-and-the-sessions-size)). |
-| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
+| A session runs out of memory | Timeline note `Out of memory: the kernel killed a process in this session at its <n> GiB memory limit (peak <n> GiB)`. | In a VM, ranks the agent behind the commands it runs and everything else in the session, a terminal's processes and nested containers included: the kernel kills the largest of those first, unless the agent holds half the session's memory and swap more than it. A command counts as the agent for up to a quarter of a second after it starts. An agent you start by hand in the terminal is not ranked. Restarts an Enhanced agent the kernel killed, with its conversation ([Enhanced sessions](#enhanced-sessions)). Nothing else: the killed process may be a tool or the shell, and in a container also a Standard agent. | Send the interrupted message again after **Agent killed**; otherwise check whether the agent, and what you started in a terminal or a nested container, is still running. Raise `--run-memory` if it keeps happening. With `limit-notices` on, the session's agent gets one notice per limit in its inbox ([Limit notices and the session's size](coordination.md#limit-notices-and-the-sessions-size)). |
+| A session reaches its process limit (`--run-pids`) | Commands print `fork: retry: Resource temporarily unavailable`; Go programs die with `runtime: failed to create new OS thread`. | The process that hosts an Enhanced agent, a terminal or another managed command in the session (`aether-internal dev-exec`) adopts the orphans its command leaves, such as a headless browser's helpers or a nested container's `containerd-shim`, and reaps them when they end; other orphans go to the sandbox's pid 1, which reaps them. Older servers' `dev-exec` reaped none on a kernel without `/proc/<pid>/task/<tid>/children`, as a session VM's: each stayed a zombie and counted against the limit, so a long session that runs browsers or containers filled it in hours. A session started before the fix keeps its old host process. In a VM the agent has room above the limit, so it can still start a process; while a command forks without end that can fail for about a second. | In the session, `cat /sys/fs/cgroup/session/procs/pids.current` against `pids.max` in a VM shows how full it is, and `ps -eo stat= \| grep -c '^Z'` counts zombies. Launch a new session. Closing and resuming (`cfd resume <session-id>`) also clears them: the resume builds a new sandbox with the current server's `dev-exec` ([Resuming an ended session](#resuming-an-ended-session)). |
 | A session in a virtual machine fills its `/tmp` | The tool that wrote fails with `No space left on device`. A switch between Standard and Enhanced, and **Resume** or **Start a new conversation** for a Standard agent that is not running, are refused with `the session supervisor cannot record the switch in /tmp/aether-supervisor: ... No space left on device`. | Nothing. The session keeps running and takes no more of the server's disk: `/tmp` is on the session's own data disk of 16 GiB, 32 GiB in a VM made before that size. Writes fail sooner when the sandbox reaches its [disk limit](#disk-limit-per-session). | Delete files under `/tmp` in the session. |
 | The kernel's file-watch limits are spent | Server log `gitengine: cannot watch checkout for file changes; polling for diff snapshots instead`. | Launches the session anyway and checks its files every 60 seconds. | [Raise file-watch limits](#raise-file-watch-limits). |
 | Another process holds the database at startup | `store: begin migration <n>: database is locked (5) (SQLITE_BUSY)` | The server exits. | Find and stop the other writer, then start again. Never delete the database. |
@@ -414,7 +415,10 @@ recorded in your name. After the close the row becomes a strip with
 **Archive**, which hides the session from the sidebar and lists until
 **Restore**, or with the reason the server would refuse to archive it.
 
-Any new turn clears the review, and a later success report asks again.
+What [reopens the session](coordination.md#a-reported-success-stands) clears
+the review, and the next success report asks again. A turn that fails in a
+finished session shows its failure. Once a later turn ends well, the success is
+back, as put off if you had chosen **Review later**.
 
 #### Mark all complete
 
@@ -438,8 +442,8 @@ runs out of time, **Check again** repeats it; your choices clear when the new an
 server first reads the open pull requests of the listed sessions' subsessions
 again from GitHub, and checks each session
 again as it closes it, against what the dialog showed you; one that changed
-since, such as one that gained a warning, reported again, was paused or was
-reopened, is not closed, and the dialog lists it with the server's error
+since, such as one that gained a warning, reported again, was paused, was
+reopened or whose agent works again, is not closed, and the dialog lists it with the server's error
 under `Marked 44 complete. 2 were not closed:`. Each close returns before
 the session's end finishes; the result counts those still ending, as in
 `Marked 44 complete. 2 are still closing.`, and each session's page shows
@@ -542,11 +546,23 @@ prints the item with `open the session in the Cloudfield dashboard`. Push,
 Slack and the desktop app's badge do not announce it. Nothing relaunches
 the session; opening it clears the item, whoever opens it.
 
+A message that mentions you also waits in the dashboard's **Needs you**, under
+**Mentions**, and counts in its number until you have seen it. It is a list of
+its own in `attention.list`: the session keeps its state, and
+`cfd sessions --needs-you`, `cfd wait` and connectors do not report it.
+
 A reported success is never a need. While its `review` is `ready` or `later`
 the session shows in **Finished: review**, its own group with its own
 count below Needs you, and the label `Finished: review` in the dashboard and
 `cfd sessions`. `attention.list` still returns it, as kind `ready` with the
 reason `Finished: review the result`, after every item that asks something.
+
+A reported success stays until a person's message, another session's question
+or a message from its parent session reopens it. What else reaches the
+session leaves the success and your review choice as they are
+([A reported success stands](coordination.md#a-reported-success-stands)). A
+message that leaves the session finished stays unread, so closing the session
+can still warn about unread mail.
 
 A reported success with an open attached subsession (queued, starting, or
 live in any state, including one that reported) is not Finished: review
@@ -2120,6 +2136,35 @@ response` says the connection broke, not which process stopped.
 The session owner can read the [saved VM console](terminal.md#saved-vm-console)
 when available, even after **Resume**. A new sandbox does not bring back
 commands that were running. Check the checkout before repeating them.
+
+### A VM that dies
+
+A Standard or Enhanced session in a VM is not ended when that VM dies under
+it: the guest kernel panics or restarts, or the host kills the VM. Its disks,
+checkout and files are kept. The processes, terminals and background tasks
+are gone, and so may be the last seconds of file writes. The session:
+
+1. falls asleep on its disks, and its timeline notes `This session's VM
+   stopped while the session ran: <cause>.`;
+2. gets one message in its agent's inbox with the cause, which asks the agent
+   to check the files before it repeats a command;
+3. wakes for that message as for any mail, once the host has room, and
+   restores its conversation as after any start from disk
+   ([Sessions in VMs](#sessions-in-vms)). Cloudfield repeats no command and
+   no prompt. It sends the session's task only when the VM died before an
+   Enhanced agent got it.
+
+A session whose agent had already reported success or failure gets no message:
+it sleeps until its next use.
+
+A VM that dies again within an hour, or that this start leaves dead, ends the
+session as `failed` with **Sandbox stopped** and the cause, and its work is
+committed and published as at any end. So does the first death of a Background
+session, a paused session, a [protected](teams.md#roles) session, one with
+subsessions in its VM, one on a server with
+[scoped sessions](scoped-sessions.md), one whose message could not be stored,
+as with `--conflict-coordination=false`, and a session whose VM died while no
+server ran.
 
 ## Enhanced sessions
 

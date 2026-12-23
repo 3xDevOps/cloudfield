@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/children"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -105,6 +106,7 @@ func (r *returnEnv) newCoord(t *testing.T, name string) *coord.Service {
 	t.Helper()
 	svc, err := coord.New(coord.Config{Dir: filepath.Join(r.dir, name), Store: r.db, Mail: r.db, Bus: r.bus, Peers: noOverlaps{},
 		Reports: r.sched, Children: r.kids, Waker: r.sched, MailWakes: r.sched.MailWakes, SuccessStands: r.sched.SuccessStands,
+		Reopen: r.sched.Reopen,
 		WakeAdmission: func(_ context.Context, run domain.RunID, dispatch func() error) error {
 			r.wakes <- run
 			return dispatch()
@@ -263,7 +265,7 @@ func TestASuccessOutlastsItsReopenedSubsessionsClosedByAPerson(t *testing.T) {
 // A success reported while its turn is still running, and the last
 // subsession's end notice that arrives before that turn ends, leave the
 // lead on the success: the turn's end and a later retry start no turn for
-// the notice. Mail from a peer then wakes the lead for both messages.
+// the notice. A peer's question then wakes the lead for both messages.
 func TestASubsessionEndBeforeTheSuccessTurnEndsStartsNoTurn(t *testing.T) {
 	t.Parallel()
 	r := newReturnEnv(t)
@@ -299,19 +301,191 @@ func TestASubsessionEndBeforeTheSuccessTurnEndsStartsNoTurn(t *testing.T) {
 		t.Fatal("lead is not in Finished: review")
 	}
 
-	peer, err := store.NewRunID()
+	r.mail(t, r.peer(t), store.RunMessageKindQuestion, "are you there")
+	r.wokenFor(t, 2)
+}
+
+// peer adds another live session of the lead's member.
+func (r *returnEnv) peer(t *testing.T) domain.RunID {
+	t.Helper()
+	id, err := store.NewRunID()
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if err = r.db.CreateRunWithID(ctx, &domain.Run{ID: peer, WorkspaceID: r.ws.ID, MemberID: r.member.ID, Task: "peer", Harness: "fake",
+	if err = r.db.CreateRunWithID(t.Context(), &domain.Run{ID: id, WorkspaceID: r.ws.ID, MemberID: r.member.ID, Task: "peer", Harness: "fake",
 		Mode: domain.LaunchACP, Status: domain.RunNeedsAttention, Activity: domain.ActivityWaiting, StartedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = r.svc.NotifyRun(ctx, peer, r.lead, "", "are you there", "", "peer-1"); err != nil {
+	return id
+}
+
+// mail stores a message from from in the lead's inbox and offers its wake.
+func (r *returnEnv) mail(t *testing.T, from domain.RunID, kind store.RunMessageKind, body string) {
+	t.Helper()
+	if err := r.db.AppendRunMessage(t.Context(), &store.RunMessage{WorkspaceID: r.ws.ID, FromRun: from, ToRun: r.lead,
+		Kind: kind, Body: body, IdempotencyKey: body}, protocol.CoordMaxUnread); err != nil {
 		t.Fatal(err)
 	}
-	r.wokenFor(t, 2)
+	r.svc.WakeIdle(r.lead)
+}
+
+// A lead that reported success, whose owner put its review off, keeps both
+// through a peer's message, through the whole turn one of its own waits
+// starts, through the answered report of that turn and through a restarted
+// coordination service. A peer's question then puts it back to work with
+// the earlier message still unread, and it owes a report again.
+func TestASuccessStandsUntilAQuestionReopensIt(t *testing.T) {
+	t.Parallel()
+	r := newReturnEnv(t)
+	ctx := t.Context()
+	r.start(t)
+	if err := r.sched.FinishReported(ctx, r.lead, "lead-success", domain.RunCompleted, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the lead in Finished: review", func() bool { return r.read(t, r.db).AwaitsReview(false) })
+	if _, err := r.sched.Review(ctx, r.lead, r.member.ID, protocol.RunReviewLater, false); err != nil {
+		t.Fatal(err)
+	}
+	before := r.read(t, r.db)
+	stands := func(when string) {
+		t.Helper()
+		now := r.read(t, r.db)
+		if now.Status != before.Status || now.Activity != domain.ActivityFinished || now.Reason != before.Reason ||
+			now.Review != domain.ReviewLater || now.NeedKey() != before.NeedKey() {
+			t.Fatalf("lead %s = status %s, state %s, reason %q, review %q; want the success put off, unchanged", when, now.Status, now.Activity, now.Reason, now.Review)
+		}
+	}
+
+	peer := r.peer(t)
+	r.mail(t, peer, store.RunMessageKindMessage, "I merged my part")
+	r.wantNoWake(t, 1, "a peer's message")
+	stands("after a peer's message")
+
+	sub := r.subscribe(t)
+	r.mail(t, r.lead, store.RunMessageKindMessage, "wait:w1:succeeded")
+	waitFor(t, "the wait's turn", func() bool { return countTurns(t, r.sched, r.lead) == 2 })
+	if err := r.sched.ReportAnswered(ctx, r.lead, "answered-1", "nothing to do", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the wait's turn to settle", func() bool { return !r.sched.acp.session(r.lead).State().TurnInFlight })
+	stands("after a turn one of its waits started")
+	if moved := r.runStatusEvents(sub, r.lead); len(moved) != 0 {
+		t.Fatalf("status events %+v through the wait's turn, want none", moved)
+	}
+	<-r.wakes
+
+	r.newCoord(t, "coord-restarted")
+	r.mail(t, peer, store.RunMessageKindMessage, "and tidied up")
+	time.Sleep(time.Second)
+	stands("after a restart")
+
+	r.mail(t, peer, store.RunMessageKindQuestion, "can you rename the flag?")
+	waitFor(t, "the question to reopen the lead", func() bool {
+		run := r.read(t, r.db)
+		return run.Activity != domain.ActivityFinished && run.Review == ""
+	})
+	if reason := r.idleReason(r.lead); reason != "" {
+		t.Fatalf("outcome %q kept after a question reached the agent, want none", reason)
+	}
+	if r.sched.SuccessStands(ctx, r.lead) {
+		t.Fatal("the success still stands after a question")
+	}
+	unread, err := r.db.ListUnackedRunMessageIDs(ctx, r.lead, protocol.CoordMaxUnread)
+	if err != nil || len(unread) != 4 {
+		t.Fatalf("unread mail = %v, %v; want all 4 messages", unread, err)
+	}
+	r.sched.mu.Lock()
+	entry := r.sched.runs[r.lead]
+	entry.coordDir, entry.reportAsked = "x", time.Time{}
+	owed := entry.reportOwed(time.Time{})
+	r.sched.mu.Unlock()
+	if !owed {
+		t.Fatal("the reopened lead owes no report")
+	}
+}
+
+// A person's message puts a lead whose success stands back to work.
+func TestAPersonsMessageReopensASuccess(t *testing.T) {
+	t.Parallel()
+	r := newReturnEnv(t)
+	ctx := t.Context()
+	r.start(t)
+	if err := r.sched.FinishReported(ctx, r.lead, "lead-success", domain.RunCompleted, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the lead in Finished: review", func() bool { return r.read(t, r.db).AwaitsReview(false) })
+	if _, err := r.sched.Inject(ctx, r.lead, r.member.ID, domain.AgentPrompt{Text: "say pong"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the lead back at work", func() bool { return r.read(t, r.db).Review == "" })
+	waitFor(t, "the person's turn to end", func() bool { return countTurns(t, r.sched, r.lead) == 2 })
+	if err := r.sched.ReportAnswered(ctx, r.lead, "answered-1", "pong", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the answer", func() bool { return r.read(t, r.db).Activity == domain.ActivityAnswered })
+}
+
+// A Standard session keeps its success through a turn no person or mail
+// asked for, as one its background task starts, and through that turn's
+// waiting and answered reports, also while a member only drafts a line. A
+// line submitted after the success, or mail that reopens it, puts it back to
+// work.
+func TestAStandardSuccessStandsThroughItsOwnTurns(t *testing.T) {
+	t.Parallel()
+	for _, reopen := range []string{"typed", "mail"} {
+		t.Run(reopen, func(t *testing.T) {
+			t.Parallel()
+			e := newReportingEnv(t, nil)
+			ctx := t.Context()
+			run, _ := e.launchReporting(t)
+			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			if err := e.sched.FinishReported(ctx, run.ID, "done", domain.RunCompleted, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			report := func(r agentstatus.Report) *domain.Run {
+				t.Helper()
+				if err := e.sched.ReportAgentState(ctx, run.ID, r); err != nil {
+					t.Fatal(err)
+				}
+				row, err := e.db.GetRun(ctx, run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}
+			working := agentstatus.Report{State: agentstatus.Working, TurnStart: true}
+			if row := report(waitingForInput); !row.AwaitsReview(false) {
+				t.Fatalf("reported run = %+v, want Finished: review", row)
+			}
+			sess := e.pty.session(run.ID)
+			sess.mu.Lock()
+			sess.typed, sess.draft = time.Now(), time.Now()
+			sess.mu.Unlock()
+			if row := report(working); !row.AwaitsReview(false) {
+				t.Fatalf("run in a turn of its own = %+v, want Finished: review", row)
+			}
+			if err := e.sched.ReportWaiting(ctx, run.ID, "waiting", protocol.CoordWaitingForCI, "the build", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.sched.ReportAnswered(ctx, run.ID, "answered", "nothing to do", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if row := report(waitingForInput); !row.AwaitsReview(false) {
+				t.Fatalf("run after a turn of its own = %+v, want Finished: review", row)
+			}
+			if reopen == "mail" {
+				if err := e.sched.Reopen(run.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				e.pty.submit(run.ID)
+			}
+			if row := report(working); row.Status != domain.RunRunning || row.Review != "" {
+				t.Fatalf("run after it was reopened = %+v, want it running with no review", row)
+			}
+		})
+	}
 }
 
 // A lead resting on its success with an unread end notice, whose agent's

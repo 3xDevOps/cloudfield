@@ -37,12 +37,12 @@ What each agent can do (side questions require a developer nightly):
 | `antigravity` | none | none | none | no | no | no | no | no | Standard |
 | `claude` | turn start and end | hooks and idle wake | adapter | yes | yes | yes | yes | yes | Enhanced |
 | `codex` | turn start and end | idle wake and mid-turn steer | adapter | no | no | no | no | yes | Enhanced |
-| `copilot` | none | hooks and typed idle wake | built in | no | no | no | no | no | Enhanced |
+| `copilot` | none | hooks and typed idle wake | built in | no | no | no | no | yes | Enhanced |
 | `cursor` | none | hooks you install and typed idle wake | built in | no | no | no | no | no | Enhanced |
-| `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | no | no | Enhanced |
-| `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | no | Enhanced |
-| `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | no | no | Enhanced |
-| `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | yes | no | Standard |
+| `gemini` | none | hooks you install and typed idle wake | built in | no | no | no | no | yes | Enhanced |
+| `omp` | turn start and end | hooks and idle wake | built in | yes | no | no | yes | yes | Enhanced |
+| `opencode` | turn start and end | hooks and idle wake | built in | no | no | no | no | yes | Enhanced |
+| `pi` | turn start and end | hooks and idle wake | adapter | no | no | no | yes | yes | Standard |
 
 - **Standard status** is what a Standard session reports of its turns
   ([Status reporting](#status-reporting)). With none, a session that goes quiet for
