@@ -271,7 +271,10 @@ func TestAChecksWaitOnABranchIsPinnedToItsCommit(t *testing.T) {
 	}
 	gh.set(func(f *fakeGitHub) { f.commitChecks[shaTwo] = []fakeCheck{failed} })
 	h.clock.advance(2 * PRPollBusy)
-	h.wakeHas(verdict.ID, "resolved: failed.", "1 failed on commit "+shaTwo[:7], `"failing checks: build"`, "/commit/"+shaTwo)
+	h.wakeHas(verdict.ID, "resolved: failed.", "1 failed on commit "+shaTwo[:7], "/commit/"+shaTwo)
+	if body := h.inbox.messages(verdict.ID)[0].body; strings.Contains(body, "build") {
+		t.Fatalf("wake =\n%s\nwant no check name, whose writer is not known", body)
+	}
 
 	gh.set(func(f *fakeGitHub) { f.commitChecks[shaTwo] = []fakeCheck{running} })
 	h.clock.advance(time.Minute)

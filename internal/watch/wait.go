@@ -884,8 +884,8 @@ func (s *Service) waitChanged(ctx context.Context, w *store.RunWait) {
 // reader reads it: the detail of a wait on a run is the waited-on session's
 // reason or report, and of a pull request wait check names from workflow
 // files the session the pull request reads as written by (carry
-// PullRequestWriter) can write. A wake that quotes no detail, or a failed
-// read's, has none.
+// PullRequestWriter) can write. A wake that quotes no detail, as of a wait
+// on a commit's checks, or a failed read's, has none.
 func (s *Service) waitSource(ctx context.Context, w *store.RunWait) (domain.RunID, error) {
 	switch {
 	case w.Detail == "" || w.WaitState == protocol.WaitError:

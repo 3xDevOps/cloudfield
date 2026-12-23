@@ -72,7 +72,9 @@ func (s *Service) readWaitCommit(ctx context.Context, w *store.RunWait, home dom
 	r.summary = checkCounts(r.observed.Checks) + " on commit " + short(snap.HeadSHA)
 	switch {
 	case checks.Pending == 0 && checks.Failed > 0:
-		r.outcome, r.detail = "failed", "failing checks: "+names(checks.FailedNames)
+		// The names come from workflow files, and no session is on record as
+		// the commit's writer to judge their readers by (waitSource).
+		r.outcome = "failed"
 	case checks.Final && checks.Cancelled > 0:
 		r.outcome = "cancelled"
 	case checks.Final:
