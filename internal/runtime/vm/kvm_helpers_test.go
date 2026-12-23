@@ -200,7 +200,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	}
 	// All helpers together get the session's process limit again, and the
 	// session's total leaves its agent room beyond both.
-	if _, caps := v.run(t, "", "0:0", `cd /sys/fs/cgroup/session && w=$(cat procs/pids.max) && h=$(cat helpers/pids.max) && s=$(cat pids.max) && if [ "$w" = max ]; then [ "$h$s" = maxmax ]; else [ "$h" = "$w" ] && [ "$s" = $((2 * w + 256)) ]; fi && echo capped || echo "work $w helpers $h session $s"`); caps != "capped" {
+	if _, caps := v.run(t, "", "0:0", `cd /sys/fs/cgroup/session && w=$(cat procs/pids.max) && h=$(cat helpers/pids.max) && s=$(cat pids.max) && if [ "$w" = max ]; then [ "$h$s" = maxmax ]; else [ "$h" = "$w" ] && [ "$s" = $((2 * w + 1280)) ]; fi && echo capped || echo "work $w helpers $h session $s"`); caps != "capped" {
 		t.Fatalf("the process limits: %s", caps)
 	}
 
