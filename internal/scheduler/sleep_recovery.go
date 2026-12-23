@@ -31,7 +31,7 @@ func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar
 		halted = vms.Halt(ctx, cid) == nil
 	}
 	// Installed without waiting on or attaching to the container.
-	entry := s.installAsleep(r, sc, halted)
+	entry := s.installAsleep(r, sc, halted, false)
 	// Started by hand while the server was down, or a VM whose save the
 	// restart interrupted: this process holds none of its streams. A VM the
 	// memory guard marked to wake, one it was saving or the brake left
@@ -44,8 +44,9 @@ func (s *Scheduler) recoverAsleep(ctx context.Context, r *domain.Run, sc sidecar
 }
 
 // installAsleep makes this server the owner of a session asleep, and
-// returns nil when it has one already.
-func (s *Scheduler) installAsleep(r *domain.Run, sc sidecar, halted bool) *supervised {
+// returns nil when it has one already. With hold the caller gets the owner
+// with its lifecycleMu locked.
+func (s *Scheduler) installAsleep(r *domain.Run, sc sidecar, halted, hold bool) *supervised {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.runs[r.ID] != nil || s.pending[r.ID] != nil {
@@ -54,6 +55,9 @@ func (s *Scheduler) installAsleep(r *domain.Run, sc sidecar, halted bool) *super
 	entry := s.entryFromSidecar(r, sc)
 	entry.paused, entry.asleepRunning, entry.asleepHalted = true, halted, halted
 	entry.asleepCard = sc.AsleepCard
+	if hold {
+		entry.lifecycleMu.Lock()
+	}
 	s.runs[r.ID] = entry
 	s.syncRunUserReservationsLocked()
 	return entry

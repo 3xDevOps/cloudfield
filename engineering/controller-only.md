@@ -63,8 +63,10 @@ try that fails changes nothing and is repeated, 1 second later at first and
 at most 30 seconds apart, until the server stops. No try removes a VM.
 
 These sessions are not taken up: one whose launch, move or end was under
-way, one whose VM ended while no server ran, and one asleep whose VM its
-worker does not show paused.
+way, and one whose VM ended while no server ran.
+
+A session that slept is taken up paused. If its worker shows it running,
+the server pauses it again first, and never wakes it for this.
 
 A stream or command belongs to one VM. Once the session's VM is made again
 on another worker, the old one is refused.

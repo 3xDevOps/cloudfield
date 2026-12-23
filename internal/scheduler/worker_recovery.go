@@ -107,24 +107,25 @@ func (w *workerRecovery) try(ctx context.Context, placements WorkerPlacements) e
 	if err != nil {
 		return fmt.Errorf("%w: %w", errWorkerLeft, err)
 	}
+	asleep := sc.AsleepSince != nil
 	// Each of these goes on from a step that may remove the sandbox.
 	if sc.RunID != string(r.ID) || sc.ContainerID == "" || sc.Ending != nil || sc.DestroyPending || sc.ExitObserved ||
-		sc.Starting != nil || sc.AccountSwap != nil || sc.Retained || sc.RetainedUntil != nil || sc.HelperHost != "" {
+		sc.Starting != nil || sc.AccountSwap != nil || sc.Retained || sc.RetainedUntil != nil || sc.HelperHost != "" || asleep && sc.KillRequested {
 		return fmt.Errorf("%w: a step of its start, move or end was under way", errWorkerLeft)
 	}
 	cid := runtime.ID(sc.ContainerID)
 	agent := sc.AgentExec
-	if sc.Paused || sc.AsleepSince != nil {
+	if sc.Paused || asleep {
 		// A held guest answers nothing about its agent; its wake asks.
 		agent = nil
 	}
-	if err = w.prove(ctx, placements, cid, sc.AsleepSince != nil, agent); err != nil {
+	held, err := w.prove(ctx, placements, cid, agent)
+	if err != nil {
 		return err
 	}
 	defer s.noteRecoveredConfinement(ctx, r.ID)()
-	if sc.AsleepSince != nil {
-		s.installAsleep(r, sc, true)
-		return nil
+	if asleep {
+		return w.keepAsleep(ctx, placements, r, sc, held)
 	}
 	s.attachAndSupervise(ctx, r, sc, cid)
 	s.mu.Lock()
@@ -136,45 +137,95 @@ func (w *workerRecovery) try(ctx context.Context, placements WorkerPlacements) e
 	return w.reopen(ctx, placements)
 }
 
-// prove is nil only when the worker the session's record names answers, at
-// the same generation before and after, that the sandbox cid runs, that it
-// is paused when asleep is set, and whether agent, if any, still runs.
-func (w *workerRecovery) prove(ctx context.Context, placements WorkerPlacements, cid runtime.ID, asleep bool, agent *runtime.ExecIdentity) error {
+// sandboxOn is the worker and generation a proof was given for.
+type sandboxOn struct {
+	worker     string
+	generation int64
+}
+
+// prove answers where the sandbox cid runs. Its worker must say so while the
+// session's record names the same worker and generation before and after,
+// and must say whether agent, if any, still runs.
+func (w *workerRecovery) prove(ctx context.Context, placements WorkerPlacements, cid runtime.ID, agent *runtime.ExecIdentity) (sandboxOn, error) {
 	ctx, cancel := context.WithTimeout(ctx, workerProofTimeout)
 	defer cancel()
 	worker, generation, err := placements.Placed(ctx, w.run)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return fmt.Errorf("%w: it is not on workers", errWorkerLeft)
+		return sandboxOn{}, fmt.Errorf("%w: it is not on workers", errWorkerLeft)
 	case err != nil:
-		return err
+		return sandboxOn{}, err
 	case worker == "":
-		return errors.New("no worker holds its sandbox now")
+		return sandboxOn{}, errors.New("no worker holds its sandbox now")
 	}
 	info, err := w.s.cfg.Runtime.Inspect(ctx, cid)
 	if err != nil {
-		return fmt.Errorf("inspect its sandbox on worker %s: %w", worker, err)
+		return sandboxOn{}, fmt.Errorf("inspect its sandbox on worker %s: %w", worker, err)
 	}
 	if info.Exited {
-		return fmt.Errorf("%w: its sandbox on worker %s exited with code %d while no server ran", errWorkerLeft, worker, info.ExitCode)
-	}
-	if asleep {
-		if vms, ok := w.s.cfg.Runtime.(runtime.HaltRuntime); !ok || !vms.Halted(ctx, cid) {
-			return fmt.Errorf("it sleeps, and worker %s does not show its sandbox paused", worker)
-		}
+		return sandboxOn{}, fmt.Errorf("%w: its sandbox on worker %s exited with code %d while no server ran", errWorkerLeft, worker, info.ExitCode)
 	}
 	if managed, ok := w.s.cfg.Runtime.(runtime.ManagedExecRuntime); ok && agent != nil {
 		if _, err = managed.RecoverExec(ctx, *agent); w.s.unproved(err) || ctx.Err() != nil {
-			return fmt.Errorf("ask worker %s about its agent: %w", worker, errors.Join(err, ctx.Err()))
+			return sandboxOn{}, fmt.Errorf("ask worker %s about its agent: %w", worker, errors.Join(err, ctx.Err()))
 		}
 	}
-	now, at, err := placements.Placed(ctx, w.run)
+	held := sandboxOn{worker, generation}
+	return held, w.stillOn(ctx, placements, held)
+}
+
+// stillOn is nil while the session's record names held.
+func (w *workerRecovery) stillOn(ctx context.Context, placements WorkerPlacements, held sandboxOn) error {
+	worker, generation, err := placements.Placed(ctx, w.run)
 	if err != nil {
 		return err
 	}
-	if now != worker || at != generation {
-		return fmt.Errorf("its sandbox went from worker %s at generation %d to worker %q at generation %d", worker, generation, now, at)
+	if now := (sandboxOn{worker, generation}); now != held {
+		return fmt.Errorf("its sandbox went from worker %s at generation %d to worker %q at generation %d", held.worker, held.generation, worker, generation)
 	}
+	return nil
+}
+
+// keepAsleep takes up a session that sleeps, paused on held. The last
+// server's pause may never have reached the worker, or a wake may have
+// landed unanswered, so one not shown paused is paused again. The owner's
+// lifecycle is held throughout: a wake waits, and finds no owner when this
+// fails.
+func (w *workerRecovery) keepAsleep(ctx context.Context, placements WorkerPlacements, r *domain.Run, sc sidecar, held sandboxOn) (err error) {
+	s, cid := w.s, runtime.ID(sc.ContainerID)
+	vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+	if !ok {
+		return fmt.Errorf("%w: it sleeps, and this server's runtime pauses no sandbox", errWorkerLeft)
+	}
+	entry := s.installAsleep(r, sc, false, true)
+	if entry == nil {
+		return errWorkerLeft
+	}
+	defer entry.lifecycleMu.Unlock()
+	defer func() {
+		if err != nil {
+			s.letGoOfRecovery(entry)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, workerProofTimeout)
+	defer cancel()
+	if !vms.Halted(ctx, cid) {
+		if err = w.stillOn(ctx, placements, held); err != nil {
+			return err
+		}
+		if err = vms.Halt(ctx, cid); err != nil {
+			return fmt.Errorf("pause it again on worker %s: %w", held.worker, err)
+		}
+		if !vms.Halted(ctx, cid) {
+			return fmt.Errorf("worker %s does not show it paused", held.worker)
+		}
+	}
+	if err = w.stillOn(ctx, placements, held); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	entry.asleepRunning, entry.asleepHalted = true, true
+	s.mu.Unlock()
 	return nil
 }
 
@@ -189,7 +240,7 @@ func (w *workerRecovery) reopen(ctx context.Context, placements WorkerPlacements
 	s.mu.Lock()
 	cid, agent := w.taken.containerID, w.taken.agentExec
 	s.mu.Unlock()
-	if err := w.prove(ctx, placements, cid, false, agent); err != nil {
+	if _, err := w.prove(ctx, placements, cid, agent); err != nil {
 		return err
 	}
 	defer d.lockOp(w.run)()

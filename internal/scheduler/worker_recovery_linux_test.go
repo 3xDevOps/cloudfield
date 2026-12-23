@@ -102,7 +102,7 @@ func (r *linkedRuntime) Destroy(ctx context.Context, id runtime.ID) error {
 
 // restartOnWorkers launches an Enhanced session, gives it to the workers
 // and starts a new server over rt and workers.
-func restartOnWorkers(t *testing.T, link *linkedRuntime, workers *placedWorkers) (s *Scheduler, run domain.RunID, agents int) {
+func restartOnWorkers(t *testing.T, link *linkedRuntime, workers *placedWorkers, change func(*Config, *sidecar)) (s *Scheduler, run domain.RunID, agents int) {
 	t.Helper()
 	e, rt := newACPEnv(t)
 	launched := e.launchACP(t, acpmock.PromptAskPermission)
@@ -119,6 +119,16 @@ func restartOnWorkers(t *testing.T, link *linkedRuntime, workers *placedWorkers)
 	cfg.Runtime, cfg.WorkerSessions, cfg.workerRetry = link, workers, 5*time.Millisecond
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
+	if change != nil {
+		sc, err := e.sched.readSidecar(launched.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(&cfg, &sc)
+		if err = e.sched.writeSidecar(sc); err != nil {
+			t.Fatal(err)
+		}
+	}
 	agents = len(rt.all())
 	s, err := New(cfg)
 	if err != nil {
@@ -137,7 +147,7 @@ func TestARestartTakesUpASessionOnceItsWorkerAnswers(t *testing.T) {
 	link := &linkedRuntime{inspects: 2, attaches: 1, asks: []bool{true}}
 	// The first proof that gets that far sees the sandbox made again.
 	workers := &placedWorkers{generations: []int64{3, 3, 3, 3, 4}}
-	s, run, agents := restartOnWorkers(t, link, workers)
+	s, run, agents := restartOnWorkers(t, link, workers, nil)
 	waitFor(t, "the session's conversation", func() bool { return s.acp.session(run) != nil })
 	if left := link.count(&link.attaches); left >= 0 {
 		t.Errorf("the attachment that failed was not tried: %d left", left)
@@ -161,7 +171,7 @@ func TestAnOpenThatLostItsWorkerIsTriedAgain(t *testing.T) {
 	// The proof is answered. The open's reattach, and its look for the
 	// earlier agent, are not.
 	link := &linkedRuntime{asks: []bool{false, true, true}}
-	s, run, agents := restartOnWorkers(t, link, &placedWorkers{})
+	s, run, agents := restartOnWorkers(t, link, &placedWorkers{}, nil)
 	waitFor(t, "the session's conversation", func() bool { return s.acp.session(run) != nil })
 	if n := link.count(&link.asked); n != 5 {
 		t.Errorf("the worker was asked about the agent %d times, want 5: a proof and a failed open, then a proof and an open", n)
@@ -171,12 +181,90 @@ func TestAnOpenThatLostItsWorkerIsTriedAgain(t *testing.T) {
 	}
 }
 
+// pausingLink is a linkedRuntime that pauses sandboxes. The first fails
+// pauses get no answer.
+type pausingLink struct {
+	*linkedRuntime
+	paused                bool
+	fails, halts, resumes int
+}
+
+func (r *pausingLink) Halt(context.Context, runtime.ID) error {
+	r.calls.Lock()
+	defer r.calls.Unlock()
+	r.halts++
+	if r.halts <= r.fails {
+		return errLinkDown
+	}
+	r.paused = true
+	return nil
+}
+
+func (r *pausingLink) Unhalt(context.Context, runtime.ID) error {
+	r.calls.Lock()
+	defer r.calls.Unlock()
+	r.resumes++
+	r.paused = false
+	return nil
+}
+
+func (r *pausingLink) Halted(context.Context, runtime.ID) bool {
+	r.calls.Lock()
+	defer r.calls.Unlock()
+	return r.paused
+}
+
+// A session that slept when the server stopped is taken up paused. One
+// whose pause never reached its worker, or was undone by a wake nobody
+// heard of, is paused again, and is never woken for it.
+func TestASleepingSessionOnAWorkerIsTakenUpPaused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		paused      bool
+		fails, want int
+		generations []int64
+	}{
+		{"paused", true, 0, 0, nil},
+		{"running", false, 0, 1, nil},
+		{"running and the first pauses unanswered", false, 2, 3, nil},
+		// The proof reads the record twice; the sandbox is made again
+		// before the pause, so none is sent on the first try.
+		{"made again before the pause", false, 0, 1, []int64{3, 3, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			link := &pausingLink{linkedRuntime: &linkedRuntime{}, paused: tc.paused, fails: tc.fails}
+			s, run, agents := restartOnWorkers(t, link.linkedRuntime, &placedWorkers{generations: tc.generations}, func(cfg *Config, sc *sidecar) {
+				cfg.Runtime = link
+				since := time.Now().UTC()
+				sc.AsleepSince = &since
+			})
+			waitFor(t, "the sleeping session's owner", func() bool {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				entry := s.runs[run]
+				return entry != nil && entry.asleepHalted && entry.asleepRunning && entry.paused
+			})
+			if n := link.count(&link.halts); n != tc.want {
+				t.Errorf("paused %d times, want %d", n, tc.want)
+			}
+			if n := link.count(&link.resumes) + link.count(&link.destroys); n != 0 {
+				t.Errorf("the sandbox was woken or destroyed %d times", n)
+			}
+			if n := len(link.all()); n != agents {
+				t.Errorf("%d agents run, want %d", n, agents)
+			}
+		})
+	}
+}
+
 // A sandbox its worker does not list is not taken for one that ended, and
 // the tries end with the server.
 func TestAMissingWorkerSandboxIsKeptAndTheTriesEndWithTheServer(t *testing.T) {
 	t.Parallel()
 	link := &linkedRuntime{gone: true}
-	s, run, agents := restartOnWorkers(t, link, &placedWorkers{})
+	s, run, agents := restartOnWorkers(t, link, &placedWorkers{}, nil)
 	waitFor(t, "three tries", func() bool { return link.count(&link.inspected) >= 3 })
 	closed := make(chan error, 1)
 	go func() { closed <- s.Close() }()
