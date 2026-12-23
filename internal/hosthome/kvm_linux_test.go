@@ -63,7 +63,13 @@ func TestKVMHomeUnitServesItsShare(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(share, "a.txt"), []byte("hello"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Start(t.Context(), run, home.Config{UID: 4242, GID: 4243, Shares: []home.Share{{Source: share}}}); err != nil {
+		if err := os.Mkdir(filepath.Join(share, "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(share, "sub", "b.txt"), []byte("deeper"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Start(t.Context(), run, home.Config{UID: 4242, GID: 4243, Shares: []home.Share{{Source: share}, {Source: share, Subpath: "sub/b.txt"}}}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = m.Stop(context.Background(), run) })
@@ -71,6 +77,12 @@ func TestKVMHomeUnitServesItsShare(t *testing.T) {
 		waitFor(t, socket, run)
 		if r := lookup(t, socket, "0/a.txt"); r.GetErrno() != 0 || r.GetAttr().GetSize() != 5 {
 			t.Errorf("%s: lookup = %+v", run, r)
+		}
+		// A file in a subdirectory, and a share that is a part of its source.
+		for _, p := range []string{"0/sub/b.txt", "1"} {
+			if r := lookup(t, socket, p); r.GetErrno() != 0 || r.GetAttr().GetSize() != 6 {
+				t.Errorf("%s: lookup of %s = %+v", run, p, r)
+			}
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		r, err := homeClient(t, socket).Open(ctx, &guestpb.HomeOpenRequest{

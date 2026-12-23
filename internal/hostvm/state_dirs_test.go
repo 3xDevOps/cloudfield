@@ -76,7 +76,7 @@ func TestAStateDirectoryIsOnlyInsideTheHome(t *testing.T) {
 		"a seed that climbs":   func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.Seed = []string{"../../.ssh/id"} },
 		"after no such part":   func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.After = 3 },
 		"before the one ahead": func(_ *hostpb.HostSpec, d *hostpb.StateDir) { d.After = 0 },
-		"too many": func(h *hostpb.HostSpec, d *hostpb.StateDir) {
+		"too many": func(h *hostpb.HostSpec, _ *hostpb.StateDir) {
 			h.StateDirs = append(h.StateDirs, make([]*hostpb.StateDir, maxStateDirs)...)
 		},
 	} {
