@@ -72,7 +72,7 @@ func (t *trial) step(name string) error {
 	return t.fail[name]
 }
 
-func (t *trial) Restore(ctx context.Context, dst workerrecovery.Target, install workerrecovery.Install) (artifact.Point, error) {
+func (t *trial) Restore(ctx context.Context, dst workerrecovery.Target, _ workerrecovery.Saves, install workerrecovery.Install) (artifact.Point, error) {
 	if err := t.step("restore"); err != nil {
 		return artifact.Point{}, err
 	}

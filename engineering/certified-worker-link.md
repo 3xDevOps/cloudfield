@@ -132,6 +132,25 @@ asks for a byte. It then writes JSON lines: `{"body":true}` asks for the
 state disk and then the checkout, and `{"ok":true}` or `{"error":…}` ends
 the export. The worker answers an `ok` with the one byte `0x06`.
 
+Between a server and a machine joined to it the header also has `blocks`,
+the size of the blocks the worker can send the disks in. The controller
+asks with `{"blocks":true,"have":N}` in place of `body`, then N digests of
+32 bytes: the blocks it keeps of the state disk, in order, all zero for one
+it lacks. The worker answers the state disk and then the checkout, with one
+byte before each block:
+
+| Byte | The block |
+| --- | --- |
+| 1 | Is the one the controller named at that place |
+| 2 | Is all zero |
+| 3 | Follows |
+| 4 | Follows as one zstd frame, behind its length as four bytes, big-endian |
+
+The controller refuses a 1 where it named none, and a frame that is not
+shorter than its block or does not unpack to exactly it. It checks the
+digest of each whole disk as for a body. A shared worker offers no blocks,
+and its controller asks for none.
+
 A state disk is at most 1 GiB and a checkout at most 128 GiB.
 
 ### Release

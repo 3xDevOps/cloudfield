@@ -243,6 +243,11 @@ func (f *trial) restores(t *testing.T, point artifact.Point, data string) {
 	}
 }
 
+// noSaves is a session with no saved checkout.
+type noSaves struct{}
+
+func (noSaves) SavedState(*domain.Run) (artifact.Digest, error) { return artifact.Digest{}, nil }
+
 func TestALivePointIsOptionalAndAPausedOneIsNot(t *testing.T) {
 	f := newTrial(t)
 	p := f.points(t)
@@ -435,7 +440,7 @@ func TestALostBlockIsPutBackUnderTheKeptPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	var restored []byte
-	point, err := c.Restore(t.Context(), workerrecovery.Target{Source: f.s.Session, Worker: "second", Generation: 4},
+	point, err := c.Restore(t.Context(), workerrecovery.Target{Source: f.s.Session, Worker: "second", Generation: 4}, noSaves{},
 		func(_ context.Context, _ workerrecovery.Target, r workerrecovery.Restore) (readErr error) {
 			restored, readErr = io.ReadAll(r.State)
 			return readErr
@@ -525,6 +530,7 @@ func TestAnAnswerThatIsNotTheSessionsStoresNothing(t *testing.T) {
 			}
 			f.after(time.Hour)
 			f.log = nil
+			f.worker.data = "agent database, later"
 			if tc.worker != nil {
 				tc.worker(f.worker)
 			}

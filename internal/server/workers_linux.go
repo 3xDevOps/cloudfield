@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -447,14 +448,16 @@ type workerSessions struct {
 	db        *store.DB
 	// basePack writes the pack of base in ws's repository.
 	basePack func(ctx context.Context, ws domain.WorkspaceID, base string, w io.Writer) error
-	recovery *workerrecovery.Controller
-	kept     *workerrelease.Deliveries
-	streams  sessionStreams
-	packs    *checkoutPacks
-	state    workerpoint.Mapping
-	class    string
-	lifetime time.Duration
-	joined   bool
+	// saveFiles copies the checkout of a session on a joined machine.
+	saveFiles func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) (leftOut []string, err error)
+	recovery  *workerrecovery.Controller
+	kept      *workerrelease.Deliveries
+	streams   sessionStreams
+	packs     *checkoutPacks
+	state     workerpoint.Mapping
+	class     string
+	lifetime  time.Duration
+	joined    bool
 	// build is what Config.Workers.Build gave, with running the SHA-256
 	// of the binary this process was started from; nil where none was
 	// given.
@@ -465,6 +468,11 @@ type workerSessions struct {
 	replace *WorkerReplace
 	git     func() *gitengine.Engine
 	routes  *workerStreams[*sshd.HostConn]
+	// fleet is what Config.Workers.Fleet gave.
+	fleet MachineAssignments
+	saved savedSessions
+	// removing is the machines a removal is under way of.
+	removing removals
 	// moved is what the VM runtime gave to be told of a session whose
 	// sandbox was handed over to another worker.
 	moved atomic.Pointer[func(run string, host domain.HostID, generation int64)]
@@ -477,6 +485,9 @@ type workerSessions struct {
 // service of each session's home.
 func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Policy, db *store.DB, objects *artifact.Folder,
 	git func() *gitengine.Engine, homes sessionHomes) (workerLinks, error) {
+	if cfg.Joined != (cfg.Fleet != nil) {
+		return nil, errors.New("sessions on joined machines need what assigns those machines, and no other sessions take it")
+	}
 	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
 	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
 		return nil, errors.New("sessions on workers need the directory of a session's state disk, the class and the lifetime of a sandbox, the git engine and the homes")
@@ -531,7 +542,16 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return engine.BasePack(ctx, ws, base, out)
 		},
-		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined,
+		saveFiles: func(ctx context.Context, run *domain.Run, c artifact.Capture, state artifact.Digest) ([]string, error) {
+			engine := git()
+			if engine == nil {
+				return nil, errors.New("the git engine is not started")
+			}
+			return engine.SaveRunning(ctx, run, c, gitengine.SavedState{Point: state, Keep: func(points ...artifact.Digest) error {
+				return db.KeepStatePoints(ctx, run.ID, points...)
+			}})
+		},
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime, joined: cfg.Joined, fleet: cfg.Fleet,
 	}
 	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
@@ -561,7 +581,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			if reachErr != nil {
 				return nil, false, reachErr
 			}
-			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport}, residentOnly, nil
+			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport, Blocks: cfg.Joined}, residentOnly, nil
 		},
 		Stage: s.stage, StageSaved: s.stageSaved, Unstage: s.unstage,
 		Made: func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
@@ -579,7 +599,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		},
 		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.released,
 		Held:     linkwire.IsTeamHeld,
-		Recovery: recovery, Points: db, State: state,
+		Recovery: recovery, Points: db, State: state, KeepLive: cfg.Joined,
 		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
 			a, admitErr := w.admitted(ctx, string(run), generation)
 			if errors.Is(admitErr, workerplacement.ErrSuperseded) {
@@ -621,4 +641,12 @@ func (s *workerSessions) admit(_ context.Context, conn *sshd.HostConn, p workera
 	return s.workers.admit(p, conn)
 }
 
-func (s *workerSessions) run(ctx context.Context) { s.control.Run(ctx) }
+func (s *workerSessions) run(ctx context.Context) {
+	if s.joined {
+		s.settleRemovals(ctx, "")
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		wg.Go(func() { s.saveRunning(ctx) })
+	}
+	s.control.Run(ctx)
+}

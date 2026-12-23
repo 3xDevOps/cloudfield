@@ -3,16 +3,21 @@ package gitengine
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -476,5 +481,306 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	}
 	if got, err = s.e.PrepareWorkerGit(ctx, run, g); err == nil || got != "" {
 		t.Fatalf("accepted incomplete commit: %s, %v", got, err)
+	}
+}
+
+// A machine lost in the middle of work leaves nothing but the last save of
+// its running session: staged, unstaged and untracked files and stashes
+// come back from it, and what was changed since does not.
+func TestRecoverFromTheLastSaveOfARunningSession(t *testing.T) {
+	ctx := t.Context()
+	s := newCarriedSession(t)
+	leaveUncommitted(t, s.checkout)
+	writeCarryFile(t, filepath.Join(s.checkout, "untracked.txt"), "never added")
+	const key domain.RunID = "run1"
+	run := capturedRun(s)
+	live := artifact.Capture{Run: key, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000, 0), Live: true}
+	if _, err := s.e.CaptureWork(ctx, run, live); err == nil {
+		t.Fatal("a running session's copy was taken for the proof a removal needs")
+	}
+	staged := gitOutput(t, s.checkout, "write-tree")
+	tree, head, _, err := s.e.StageCommit(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.e.SaveRunning(ctx, run, live, noState); err != nil {
+		t.Fatal(err)
+	}
+	// Work after the save, which only the lost machine had.
+	writeCarryFile(t, filepath.Join(s.checkout, "untracked.txt"), "changed since")
+	meta, err := s.e.readRunMeta(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.VM = true
+	if err = s.e.writeRunMeta(key, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(s.checkout, s.checkout+".lost"); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := filepath.Join(t.TempDir(), "replacement")
+	gitOutput(t, t.TempDir(), "clone", "-q", "-b", "main", "--no-local", "--single-branch", "--no-tags", s.repo, dir)
+	g := &recoveryCheckout{t: t, dir: dir}
+	got, err := s.e.PrepareWorkerGit(ctx, run, g)
+	if err != nil || got != head {
+		t.Fatalf("prepare: %q, %v; want %s", got, err, head)
+	}
+	gitOutput(t, dir, "switch", "-q", "-c", meta.Branch, got)
+	if err = s.e.RestoreWorkerGit(ctx, run, g, func(_ context.Context, _ domain.RunID, at, files string) error {
+		tmp := filepath.Join(t.TempDir(), "index")
+		g.git(tmp, nil, "read-tree", at)
+		g.git(tmp, nil, "read-tree", "--reset", "-u", files)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stage, _ := g.StageCommit(ctx, string(key)); stage.Head != head || stage.Tree != tree {
+		t.Fatalf("restored %+v; want tree %s at %s", stage, tree, head)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(dir, "untracked.txt")); readErr != nil || string(data) != "never added" {
+		t.Fatalf("the untracked file came back as %q, %v", data, readErr)
+	}
+	if l, _ := g.Carry(ctx, string(key)); !slices.Equal(l.Stashes, []string{s.stashNew, s.stashOld}) {
+		t.Fatalf("stashes %v", l.Stashes)
+	}
+	if refs := carriedRefs(t, dir); refs["staged"] != staged {
+		t.Fatalf("what was staged came back as %q; want %s", refs["staged"], staged)
+	}
+
+	// Nothing says whether files the watch recorded are older or newer: the
+	// save stands.
+	store, err := s.e.snapshotStorePath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, store, "fetch", "-q", s.checkout+".lost", head+":refs/heads/"+meta.Branch)
+	if err = recordVMHead(key, store, head); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, store, "update-ref", snapshotPublishedRef, gitOutput(t, store, "rev-parse", head+"^{tree}"))
+	gitOutput(t, store, "update-ref", snapshotPublishedHeadRef, head)
+	if w, workErr := s.e.workerWork(ctx, run); workErr != nil || w.tree != tree {
+		t.Fatalf("with files the watch recorded: tree %s, %v; want the save's %s", w.tree, workErr, tree)
+	}
+	// A sandbox of a later generation has no save of its own yet.
+	later := *run
+	later.VMGeneration++
+	if _, savedErr := s.e.savedWork(ctx, &later); !errors.Is(savedErr, fs.ErrNotExist) {
+		t.Fatalf("the save of an earlier generation = %v; want none", savedErr)
+	}
+}
+
+// noState is a save that names no state disk.
+var noState = SavedState{Keep: func(...artifact.Digest) error { return nil }}
+
+// The last save that holds all of a session's work, and the state disk it
+// goes with, stand until another holds all of it. One that left work out is
+// kept beside it, and one that failed changes nothing.
+func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
+	ctx := t.Context()
+	s := newCarriedSession(t)
+	run := capturedRun(s)
+	var kept []artifact.Digest
+	save := func(n byte) ([]string, error) {
+		return s.e.SaveRunning(ctx, run, artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000+int64(n), 0), Live: true},
+			SavedState{Point: artifact.Digest{n}, Keep: func(points ...artifact.Digest) error {
+				kept = points
+				return nil
+			}})
+	}
+	archive := savedRepo(s.repo, run.ID)
+	work := func() string {
+		t.Helper()
+		digest, _, err := savedCapture(archive, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := s.e.verifiedCapture(ctx, run.ID, archive, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runCheckoutGit(t, archive, "cat-file", "-p", m.Tree+":work.txt")
+	}
+	stands := func(when string, last byte, text string, want ...artifact.Digest) {
+		t.Helper()
+		at, err := s.e.LastSave(ctx, run)
+		if err != nil || last == 0 && !at.IsZero() || last != 0 && !at.Equal(time.Unix(1_700_000_000+int64(last), 0)) {
+			t.Fatalf("%s: last saved %v, %v; want that of save %d", when, at, err, last)
+		}
+		if got := work(); got != text {
+			t.Fatalf("%s: the work is %q; want %q", when, got, text)
+		}
+		if state, stateErr := s.e.SavedState(run); stateErr != nil || state != want[0] {
+			t.Fatalf("%s: it goes with the state disk %v, %v; want %v", when, state, stateErr, want[0])
+		}
+		if !slices.Equal(kept, want) {
+			t.Fatalf("%s: the state disks kept are %v; want %v", when, kept, want)
+		}
+	}
+	g := &recoveryCheckout{t: t, dir: s.checkout}
+	conflict := func() {
+		t.Helper()
+		id := g.git("", strings.NewReader("theirs"), "hash-object", "-w", "--stdin")
+		g.git("", strings.NewReader("100644 "+id+" 2\tconflicted.txt\n100644 "+id+" 3\tconflicted.txt\n"), "update-index", "--index-info")
+	}
+	partly := func(n byte, text string) {
+		t.Helper()
+		writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), text)
+		if left, err := save(n); err != nil || len(left) == 0 {
+			t.Fatalf("a save with a conflicted index left out %v, %v; want what is staged", left, err)
+		}
+	}
+
+	conflict()
+	partly(1, "one")
+	stands("with nothing whole", 0, "one", artifact.Digest{1})
+	g.git("", nil, "read-tree", "HEAD")
+	writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), "two")
+	if left, err := save(2); err != nil || len(left) != 0 {
+		t.Fatalf("a whole save left out %v, %v", left, err)
+	}
+	stands("saved whole", 2, "two", artifact.Digest{2})
+	conflict()
+	partly(3, "three")
+	stands("saved in part", 2, "two", artifact.Digest{2}, artifact.Digest{3})
+	partly(4, "four")
+	stands("saved in part again", 2, "two", artifact.Digest{2}, artifact.Digest{4})
+	g.git("", nil, "read-tree", "HEAD")
+	runCheckoutGit(t, s.repo, "config", boundKey, "1")
+	writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), "five")
+	if _, err := save(5); err == nil {
+		t.Fatal("a save over the workspace's limit was kept")
+	}
+	stands("not saved", 2, "two", artifact.Digest{2}, artifact.Digest{4})
+	runCheckoutGit(t, s.repo, "config", "--unset", boundKey)
+	if left, err := save(6); err != nil || len(left) != 0 {
+		t.Fatalf("a whole save left out %v, %v", left, err)
+	}
+	stands("saved whole again", 6, "five", artifact.Digest{6})
+}
+
+// A save that made its git work current and nothing after it leaves the
+// save before it whole, also after another save fails.
+func TestTheNewestFinishedSaveStaysWhole(t *testing.T) {
+	ctx := t.Context()
+	s := newCarriedSession(t)
+	run := capturedRun(s)
+	archive := savedRepo(s.repo, run.ID)
+	at := func(n int64) artifact.Capture {
+		return artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000+n, 0), Live: true}
+	}
+	if _, err := s.e.SaveRunning(ctx, run, at(0), noState); err != nil {
+		t.Fatal(err)
+	}
+	finished, err := os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := s.e.readRunMeta(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := at(1)
+	second.At = second.At.UTC()
+	_, carry, err := s.e.carryCheckout(ctx, run.ID, meta, s.repo, &second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeDurable(filepath.Join(carryDir(archive, run.ID), carryLatest), []byte(carry.Digest)); err != nil {
+		t.Fatal(err)
+	}
+	// The next one ends as it lists the git work, once it dropped what no
+	// save needs.
+	writeCarryFile(t, filepath.Join(s.checkout, "work"), "another change")
+	runCheckoutGit(t, s.repo, "config", boundKey, "1")
+	runCheckoutGit(t, s.checkout, append(strings.Fields(testAuthor), "stash", "push", "--quiet", "-m", "newest")...)
+	if _, _, err = s.e.captureCheckout(ctx, run.ID, run.WorkspaceID, []domain.RunID{run.ID}, at(2), &noState); err == nil {
+		t.Fatal("a save over the workspace's limit was kept")
+	}
+	if _, err = s.e.verifiedCapture(ctx, run.ID, archive, string(finished)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The archive of a session that is saved again and again stays about the
+// size of its newest save, which is whole.
+func TestASessionsArchiveHoldsItsNewestSave(t *testing.T) {
+	ctx := t.Context()
+	s := newCarriedSession(t)
+	run := capturedRun(s)
+	archive := savedRepo(s.repo, run.ID)
+	const size = 256 << 10
+	content := make([]byte, size)
+	save := func(n int) error {
+		t.Helper()
+		if _, err := rand.Read(content); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(s.checkout, "large.bin"), content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.e.SaveRunning(ctx, run, artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000+int64(n), 0), Live: true}, noState)
+		return err
+	}
+	const saves = 2*compactPacks + 2
+	for n := range saves {
+		if err := save(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packs, held, err := archiveSize(archive)
+	if err != nil || packs > 2*compactPacks || held > 2*compactPacks*size {
+		t.Fatalf("after %d saves of %d bytes the archive holds %d in %d packs, %v", saves, size, held, packs, err)
+	}
+	latest, err := os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.e.verifiedCapture(ctx, run.ID, archive, string(latest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := runCheckoutGit(t, archive, "cat-file", "-s", m.Tree+":large.bin"); got != strconv.Itoa(size) {
+		t.Fatalf("the newest save's file has %s bytes; want %d", got, size)
+	}
+	if l := s.stashNew; runCheckoutGit(t, archive, "cat-file", "-t", l) != "commit" {
+		t.Fatalf("the archive lacks the stash %s", l)
+	}
+
+	// What a save that failed left is dropped before the size is judged.
+	runCheckoutGit(t, s.repo, "config", boundKey, strconv.Itoa(2*size))
+	leftover := filepath.Join(t.TempDir(), "leftover")
+	for n := range 8 {
+		if _, err = rand.Read(content); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(leftover, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		id := runCheckoutGit(t, archive, "hash-object", "-w", leftover)
+		g := recoveryCheckout{t: t, dir: archive}
+		g.git("", strings.NewReader(id+"\n"), "pack-objects", "--quiet", "--window=0", filepath.Join(archive, "objects", "pack", "pack"))
+		runCheckoutGit(t, archive, "update-ref", carryPrefix(run.ID)+strings.Repeat("ab", 32)+"/"+strconv.Itoa(n), id)
+	}
+	runCheckoutGit(t, archive, "prune-packed")
+	if _, held, err = archiveSize(archive); err != nil || held < 6*size {
+		t.Fatalf("the leftovers make the archive %d bytes, %v; want over twice the limit", held, err)
+	}
+	if err = save(saves); err != nil {
+		t.Fatalf("a save after one that failed = %v", err)
+	}
+	if latest, err = os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Over twice what one pack may hold, it takes no save and keeps the last.
+	runCheckoutGit(t, s.repo, "config", boundKey, strconv.Itoa(size/4))
+	if err = save(saves + 1); !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatalf("a save over the limit = %v; want ErrSnapshotStorageLimit", err)
+	}
+	if _, err = s.e.verifiedCapture(ctx, run.ID, archive, string(latest)); err != nil {
+		t.Fatal(err)
 	}
 }
