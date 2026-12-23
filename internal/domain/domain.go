@@ -367,7 +367,8 @@ func (r *Run) SuccessStands() bool {
 }
 
 // ReviewSince is when the run's success last became one to review: when
-// it was reported, or when its last open subsession ended after that.
+// it was reported, or when the last result it waited for came after that:
+// a subsession's report, or its end without one.
 func (r *Run) ReviewSince() *time.Time {
 	if r.ReviewChangedAt != nil && r.SubsessionsEndedAt != nil && r.SubsessionsEndedAt.After(*r.ReviewChangedAt) {
 		return r.SubsessionsEndedAt
@@ -387,7 +388,7 @@ func (r *Run) OutcomeHeld() bool {
 // reason, and when it entered them. Opening the run keeps it, so a need is
 // announced once. Each success ready for review is its own standing, so one
 // reported again after a later, or back once its last open subsession
-// ended, is announced again.
+// gave its result, is announced again.
 func (r *Run) NeedKey() string {
 	changed := ""
 	if r.StatusChangedAt != nil {
@@ -1258,11 +1259,14 @@ type Run struct {
 	RootRunID    RunID
 	ChildPurpose string
 	Detached     bool
-	// OpenSubsessions counts the run's attached subsessions that have not
-	// ended, and SubsessionsEndedAt is the latest end of one; both are read
-	// with the run, never stored.
+	// OpenSubsessions counts the run's attached subsessions that still owe
+	// it a result, and SubsessionsEndedAt is the latest end of one; both are
+	// read with the run, never stored.
 	OpenSubsessions    int
 	SubsessionsEndedAt *time.Time
+	// KeptOpen is why an attached subsession that reported success stays
+	// open, read with the run; empty for any other.
+	KeptOpen string
 	// Children is the run's own child-run setting, ChildrenOn or
 	// ChildrenOff, or "" to follow the owner's. It counts only while
 	// ChildrenSetBy still owns the run.

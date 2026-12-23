@@ -205,6 +205,16 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Live), RunIDs: ids, EndedRunIDs: ended,
 			OtherSessions: others, Detail: subsessionsDetail(len(listed), labels)})
 	}
+	if len(deps.Kept) > 0 {
+		ids, labels, others := s.visibleRuns(ctx, actor, known, deps.Kept, true)
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningKeptSubsessions, Count: len(deps.Kept), RunIDs: ids,
+			OtherSessions: others, Detail: keptSubsessionsDetail(len(deps.Kept), labels)})
+	}
+	if len(deps.Beside) > 0 {
+		ids, labels, others := s.visibleRuns(ctx, actor, known, deps.Beside, true)
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningBesideSubsessions, Count: len(deps.Beside), RunIDs: ids,
+			OtherSessions: others, Detail: besideSubsessionsDetail(len(deps.Beside), labels)})
+	}
 	return append(out, childOut...), merged, nil
 }
 

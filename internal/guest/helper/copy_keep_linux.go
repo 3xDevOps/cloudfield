@@ -276,8 +276,9 @@ func fetchInto(ctx context.Context, main, dir string, refspecs ...string) error 
 // uncarriedCopies names each copy on key's disk whose work its checkout
 // does not hold: files no commit holds, a commit copyRefs lists, or work in
 // a linked worktree or a nested repository (nestedWork). A copy that
-// cannot be read is named too.
-func (s *gitService) uncarriedCopies(ctx context.Context, key string) ([]gitengine.UncarriedWork, error) {
+// cannot be read is named too, and with unsaved one that holds what a commit
+// passes over (gitengine.UnsavedFiles).
+func (s *gitService) uncarriedCopies(ctx context.Context, key string, unsaved bool) ([]gitengine.UncarriedWork, error) {
 	release, err := s.enterCopies(ctx, key)
 	if err != nil {
 		return nil, err
@@ -290,7 +291,13 @@ func (s *gitService) uncarriedCopies(ctx context.Context, key string) ([]gitengi
 	main := s.target(key)
 	var found []gitengine.UncarriedWork
 	for _, name := range names {
-		if !copyHeld(ctx, main, filepath.Join(main+copiesSuffix, name), s.copyHomes(key, name)) {
+		dir := filepath.Join(main+copiesSuffix, name)
+		held := copyHeld(ctx, main, dir, s.copyHomes(key, name))
+		if held && unsaved {
+			more, unsavedErr := gitengine.UnsavedFiles(dir, func(args ...string) (string, error) { return ownerGitOutput(ctx, dir, nil, args...) })
+			held = unsavedErr == nil && !more
+		}
+		if !held {
 			found = append(found, gitengine.UncarriedWork{Kind: gitengine.UncarriedCopy, Name: name})
 		}
 	}

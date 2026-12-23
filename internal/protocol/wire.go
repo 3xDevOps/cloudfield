@@ -219,6 +219,8 @@ type Run struct {
 	// OpenSubsessions is domain.Run.OpenSubsessions: a reported success
 	// waits for them before it reads Finished: review.
 	OpenSubsessions int `json:"open_subsessions,omitempty"`
+	// KeptOpen is why a subsession that reported success stays open.
+	KeptOpen string `json:"kept_open,omitempty"`
 	// Children is the run's own child-run setting: "", "on" or "off".
 	Children string `json:"children,omitempty"`
 	// LinearIssue is the identifier, such as ENG-123, of the Linear issue
@@ -383,7 +385,8 @@ func rfc3339ValuePtr(t time.Time) *string {
 // branch-moved, branch-deleted, commit-failed, publish-failed or
 // checkout-kept; Error is git's error for a failed commit or publish, and
 // what keeps the checkout for checkout-kept. Size, at least that many bytes
-// unless Whole, and Bound describe a refusal; Command raises the bound
+// unless Whole, and Bound describe a refusal; for checkout-kept Size is what
+// the checkout takes of the server's disk, not measured unless Whole. Command raises the bound
 // enough for it, with "<bytes>" when Size is a lower bound. Note is the
 // whole of it in words, as the session's timeline gives it. Retry says
 // run.republish tries it again; otherwise RetryReason says why not. Kept
@@ -472,6 +475,7 @@ func RunFromDomain(r *domain.Run) Run {
 		ChildPurpose:        r.ChildPurpose,
 		Detached:            r.Detached,
 		OpenSubsessions:     r.OpenSubsessions,
+		KeptOpen:            r.KeptOpen,
 		Children:            r.Children,
 		LinearIssue:         linearIssue(r.LinearIssueURL),
 		LinearIssueURL:      r.LinearIssueURL,

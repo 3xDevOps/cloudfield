@@ -342,6 +342,13 @@ func (s *Service) Send(ctx context.Context, from domain.RunID, p protocol.CoordS
 		return protocol.CoordSendResult{}, rpcErr
 	}
 	result := protocol.CoordSendResult{MessageID: msg.ID, RecipientStatus: status}
+	hint, rpcErr := s.resumeHint(ctx, method, msg, recipient)
+	if rpcErr != nil {
+		return protocol.CoordSendResult{}, rpcErr
+	}
+	if hint != "" {
+		result.RecipientStatus, result.Hint = string(recipient), hint
+	}
 	if !recipient.Terminal() && msg.DeliveredAt == nil && s.cfg.SuccessStands != nil && s.cfg.SuccessStands(ctx, to) {
 		reopens, err := s.reopens(ctx, to, []string{msg.ID})
 		if err != nil {
@@ -389,7 +396,46 @@ func (s *Service) Ask(ctx context.Context, from domain.RunID, p protocol.CoordAs
 	if rpcErr != nil {
 		return protocol.CoordAskResult{}, rpcErr
 	}
-	return protocol.CoordAskResult{QuestionID: msg.ID, RecipientStatus: status}, nil
+	hint, rpcErr := s.resumeHint(ctx, method, msg, recipient)
+	if rpcErr != nil {
+		return protocol.CoordAskResult{}, rpcErr
+	}
+	if hint != "" {
+		status = string(recipient)
+	}
+	return protocol.CoordAskResult{QuestionID: msg.ID, RecipientStatus: status, Hint: hint}, nil
+}
+
+// resumeHint says, for the receipt of msg to a session that had ended, that
+// the message opens it again, and to one open whose sandbox did not start,
+// that it has it tried again; empty for the retry of one sent before the
+// end.
+func (s *Service) resumeHint(ctx context.Context, method string, msg *store.RunMessage, recipient domain.RunStatus) (string, *protocol.Error) {
+	if !recipient.Terminal() {
+		if s.cfg.Children == nil || msg.AckedAt != nil {
+			return "", nil
+		}
+		why, err := s.cfg.Children.ReopenFailed(ctx, msg.ToRun, msg.FromRun, msg.CreatedAt)
+		if err != nil {
+			return "", internalError(method, err)
+		}
+		if why == "" {
+			return "", nil
+		}
+		s.cfg.Children.Kick()
+		return "The subsession's sandbox did not start last time: " + why + ". Cloudfield tries again now, and the subsession then reads this message with the others that wait.", nil
+	}
+	if msg.RetiredAt != nil {
+		return "The subsession ended without reading this message. To have it read, send it again with a new idempotency key.", nil
+	}
+	to, err := s.cfg.Store.GetRun(ctx, msg.ToRun)
+	if err != nil {
+		return "", internalError(method, err)
+	}
+	if to.FinishedAt != nil && msg.CreatedAt.Before(*to.FinishedAt) {
+		return "", nil
+	}
+	return "The subsession had ended. It opens again in the same conversation and then reads this message.", nil
 }
 
 // Reply answers coord.reply. It routes only to the original question sender,
@@ -1439,7 +1485,18 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 			return nil, "", rpcErr
 		}
 	}
-	if target.Status.Terminal() {
+	resumes := false
+	if target.Status.Terminal() && !correlated && s.cfg.Children != nil {
+		var refusal error
+		if resumes, refusal = s.cfg.Children.ResumeRefusal(ctx, target, from); refusal != nil && !resumes {
+			return nil, "", internalError(method, refusal)
+		} else if refusal != nil {
+			return nil, "", &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
+				"%s: subsession %s ended after its success and cannot be opened again, so this message was not stored: %s. To go on from its saved work: `%s subsession fetch --run-id %[2]s`, then start a new subsession",
+				method, to, refusal, s.cli(ctx, from))}
+		}
+	}
+	if target.Status.Terminal() && !resumes {
 		shown := *target
 		s.cfg.CarriedReads.Reads(carry.Viewer{Member: sender.MemberID, Run: sender.ID}).DomainRun(ctx, &shown)
 		ended := string(shown.Status)
@@ -1464,7 +1521,23 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		WorkspaceID: sender.WorkspaceID, FromRun: from, ToRun: to, Body: body,
 		Kind: kind, CorrelationID: correlation, IdempotencyKey: idempotency,
 	}
-	created, err := appendRunMessage(ctx, s.cfg.Mail, msg)
+	appendMessage := func() (bool, error) { return appendRunMessage(ctx, s.cfg.Mail, msg) }
+	if resumes {
+		appendMessage = func() (bool, error) {
+			returned, ok := s.cfg.Mail.(store.ChildReturnStore)
+			if !ok {
+				return false, errors.New("coord: the message store resumes no subsession")
+			}
+			return returned.AppendResumeMessage(ctx, msg, protocol.CoordMaxUnread)
+		}
+	}
+	created, err := appendMessage()
+	if errors.Is(err, store.ErrRunReturned) || resumes && errors.Is(err, store.ErrConflict) {
+		return nil, "", &protocol.Error{
+			Code:    protocol.CodeConflict,
+			Message: fmt.Sprintf("%s: subsession %s ended or was opened again while this message was sent, and it was not stored; send it again", method, to),
+		}
+	}
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		return nil, "", &protocol.Error{
 			Code:    protocol.CodeConflict,
@@ -1493,6 +1566,9 @@ func (s *Service) sendMessage(ctx context.Context, method string, from, to domai
 		}
 		// Wake readers only after the durable mailbox append has committed.
 		s.wakeInbox(msg.ToRun)
+		if resumes {
+			s.cfg.Children.Kick()
+		}
 	}
 	return msg, target.Status, nil
 }

@@ -494,7 +494,7 @@ func (s *Scheduler) discardKept(ctx context.Context, run domain.RunID, actor dom
 		if reason == "" {
 			reason = "commit " + row.Head + ", which the branch does not hold"
 		}
-		held = append(held, protocol.ChildKept{Branch: row.Branch, Reason: reason})
+		held = append(held, protocol.ChildKept{Branch: row.Branch, Reason: reason, Bytes: row.CheckoutBytes()})
 		lost.WriteString("\nbranch " + row.Branch + ": " + reason)
 	}
 	s.publishRefusedMu.Unlock()

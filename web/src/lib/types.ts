@@ -245,7 +245,7 @@ export interface AttentionItem {
   /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
   card?: { id: string; expires_at: string; not_alone?: string }
   /** On an ended parent's `checkout-kept` item: each repository kept for its subsessions, oldest first, so one with two has two entries, which alone name their `repository`. */
-  kept?: { run_id: string; title: string; branch: string; reason: string; repository?: string }[]
+  kept?: { run_id: string; title: string; branch: string; reason: string; repository?: string; bytes?: number }[]
 }
 
 /** A message that mentions the viewer and that they have not seen, in `attention.list`'s `mentions`. */
@@ -289,7 +289,7 @@ interface WaitObserved {
   run_status?: string
 }
 
-export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'unpublished'
+export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'kept_subsessions' | 'beside_subsessions' | 'unpublished'
 
 export type CloseOutcome = 'merged' | 'abandoned' | 'completed'
 
@@ -474,7 +474,8 @@ export type AutoAllow = {
 
 /**
  * A branch Cloudfield has not published, of a session that has ended or whose sandbox is `none` or `ending`. `size` is
- * at least that many bytes unless `whole`; `command` raises the bound enough for it, for a refusal only. `error` is git's
+ * at least that many bytes unless `whole`, and for `checkout-kept` what the checkout takes of the server's disk, not
+ * measured unless `whole`; `command` raises the bound enough for it, for a refusal only. `error` is git's
  * error of a failed commit or publish, or what keeps the checkout for `checkout-kept`. `note` is the server's words for
  * all of it. `retry` says Publish again tries it (older servers leave it out); otherwise `retry_reason` says why not.
  * `kept` says the server keeps the branch's checkout, so Resume takes it up and Discard deletes it.
@@ -566,8 +567,10 @@ export interface Run {
   child_purpose?: string
   /** A detached child keeps its lineage but no longer counts toward its parent. */
   detached?: boolean
-  /** Attached subsessions not ended yet: queued, starting or live in any state. A reported success waits for them before it reads Finished: review. */
+  /** Attached subsessions that owe this session a result: queued, starting, or open with no success or failure reported. A reported success waits for them before it reads Finished: review. */
   open_subsessions?: number
+  /** Why a subsession that reported success stays open. */
+  kept_open?: string
   /** The run's own child-run setting; absent follows the owner's. */
   children?: RunChildrenSetting
   task: string

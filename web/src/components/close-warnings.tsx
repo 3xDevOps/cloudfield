@@ -41,13 +41,15 @@ export function useCloseCheck(runID: string | null, outcome?: CloseOutcome): Run
   return check
 }
 
-const order: CloseWarningKind[] = ['pull_request', 'unmerged_work', 'unpublished', 'messages', 'awaited', 'subsessions', 'protected']
+const order: CloseWarningKind[] = ['pull_request', 'unmerged_work', 'unpublished', 'messages', 'awaited', 'subsessions', 'beside_subsessions', 'kept_subsessions', 'protected']
 
 const icons: Record<CloseWarningKind, typeof Lock> = {
   pull_request: GitPullRequest,
   unmerged_work: GitBranch,
   awaited: Hourglass,
   subsessions: Network,
+  kept_subsessions: Network,
+  beside_subsessions: Network,
   messages: MessageSquare,
   protected: Lock,
   unpublished: CloudOff,
@@ -209,6 +211,12 @@ function Explain({ warning, run, onLeave, closed }: { warning: CloseWarning; run
     case 'awaited':
       if (sessions === 0) break
       return <>{named} {sessions === 1 ? 'is' : 'are'} waiting for it to finish.{!closed && ` Closing wakes ${sessions === 1 ? 'it' : 'them'} with its outcome.`}</>
+    case 'kept_subsessions':
+      if (sessions === 0) break
+      return <>{named} {sessions === 1 ? 'stays' : 'stay'} open{!closed && ' after this close'}. {sessions === 1 ? 'Its page says' : 'Their pages say'} why.</>
+    case 'beside_subsessions':
+      if (sessions === 0) break
+      return <>{named} {sessions === 1 ? 'runs' : 'run'} in this session&apos;s VM{!closed && ` and ${sessions === 1 ? 'ends' : 'end'} with it`}. Files that are not committed go to {sessions === 1 ? 'its branch' : 'their branches'}, and files git ignores are deleted.</>
     case 'protected':
       if (run && self.id === run.member_id) return 'Protected. You can still close it as its owner.'
       if (run && isAdminRole(self.role)) return 'Protected. You can still close it as an admin.'

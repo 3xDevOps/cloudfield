@@ -41,6 +41,9 @@ type SessionCapStore interface {
 	// transaction: the parent is told of its next end, and run.Detached
 	// detaches it from a parent that has ended.
 	ClaimRunSandbox(ctx context.Context, run *domain.Run) error
+	// ClaimReturnedSandbox is ClaimRunSandbox for a returned subsession its
+	// parent's message opens again: ErrConflict once that was given up.
+	ClaimReturnedSandbox(ctx context.Context, run *domain.Run) error
 }
 
 // LiveSessionLimitError refuses a session that would take its member past
@@ -188,6 +191,36 @@ func (d *DB) SetRunSandboxReleased(ctx context.Context, id domain.RunID, at time
 }
 
 func (d *DB) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
+	return d.claimRunSandbox(ctx, r, false)
+}
+
+func (d *DB) ClaimReturnedSandbox(ctx context.Context, r *domain.Run) error {
+	return d.claimRunSandbox(ctx, r, true)
+}
+
+// openReturned moves the return of run, whose sandbox is claimed, on to
+// opening. With forParent it is ErrConflict unless the parent's message
+// still asks for it.
+func openReturned(ctx context.Context, tx *sql.Tx, run domain.RunID, forParent bool) error {
+	at, err := encodeTime(time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	from := `'returned', 'resuming', 'unopened', 'opening'`
+	if forParent {
+		from = `'resuming'`
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE child_returns SET state = 'opening', reason = '', updated_at = ? WHERE run_id = ? AND state IN (`+from+`)`, at, run)
+	if err != nil || !forParent {
+		return err
+	}
+	if n, countErr := res.RowsAffected(); countErr != nil || n != 1 {
+		return errors.Join(countErr, ErrConflict)
+	}
+	return nil
+}
+
+func (d *DB) claimRunSandbox(ctx context.Context, r *domain.Run, forParent bool) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: claim a sandbox for %s: begin: %w", r.ID, err)
@@ -228,6 +261,12 @@ func (d *DB) ClaimRunSandbox(ctx context.Context, r *domain.Run) error {
 			WHERE run_id = ?`, r.Detached, r.ID); err != nil {
 			return fmt.Errorf("store: claim a sandbox for %s: tie to the parent: %w", r.ID, err)
 		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM child_returns WHERE run_id = ? AND state IN ('pending', 'kept')`, r.ID); err != nil {
+			return fmt.Errorf("store: claim a sandbox for %s: %w", r.ID, err)
+		}
+	}
+	if err = openReturned(ctx, tx, r.ID, forParent); err != nil {
+		return fmt.Errorf("store: claim a sandbox for %s: %w", r.ID, err)
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: claim a sandbox for %s: commit: %w", r.ID, err)

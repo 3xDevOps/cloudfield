@@ -362,6 +362,9 @@ func (f familyOf) ReportRecipient(context.Context, domain.RunID) (domain.RunID, 
 }
 
 func (f familyOf) ValidateReport(context.Context, domain.RunID, store.CoordOutcome) error { return nil }
+func (f familyOf) ReopenFailed(context.Context, domain.RunID, domain.RunID, time.Time) (string, error) {
+	return "", nil
+}
 
 func (f familyOf) NeedsInput(context.Context, domain.RunID, string) {}
 
@@ -380,3 +383,9 @@ func TestStatusListsATasklessPeerByItsTitle(t *testing.T) {
 		t.Fatalf("peers = %+v, %v; want the taskless session listed by its title", st.Peers, err)
 	}
 }
+
+func (f familyOf) ResumeRefusal(context.Context, *domain.Run, domain.RunID) (bool, error) {
+	return false, nil
+}
+
+func (f familyOf) Kick() {}

@@ -41,6 +41,10 @@ export interface Child {
   base_commit?: string
   report?: ChildReport
   error?: string
+  /** Why a child that reported success stays open. */
+  kept_open?: string
+  /** The checkouts the server keeps of an ended child; `bytes` is absent when one was not measured. */
+  kept_checkouts?: { branch: string; reason: string; bytes?: number }[]
   created_at: string
   /** Absent when the run reported no cost. */
   cost_usd?: number

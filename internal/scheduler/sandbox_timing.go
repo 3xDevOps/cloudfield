@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,11 +71,44 @@ type setupStatus interface {
 	SetupStatus(context.Context, runtime.ID) (ran, running bool)
 }
 
+func (s *Scheduler) returnIgnored(ctx context.Context, run *domain.Run) error {
+	ctx = context.WithoutCancel(ctx)
+	var errs []error
+	for _, checkout := range checkoutKeys(run) {
+		moved, err := s.cfg.Git.ReturnIgnored(ctx, checkout)
+		s.noteIgnoredMoved(ctx, run, moved)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Scheduler) noteIgnoredMoved(ctx context.Context, run *domain.Run, moved []string) {
+	if len(moved) > 0 {
+		s.publishAgentNote(ctx, run.WorkspaceID, run.ID, "", "The setup script took the place of files git ignores that this session's checkout keeps. They are beside it now: "+boundedError(strings.Join(moved, "; "))+".")
+	}
+}
+
 func (s *Scheduler) startWithSetup(ctx context.Context, entry *supervised, run *domain.Run, cid runtime.ID) error {
 	for _, member := range []domain.MemberID{run.HomeMember(), run.AccountMember()} {
 		s.setupStarts.Store(member, cid)
 		defer s.setupStarts.Delete(member)
 	}
+	// No setup script reaches the ignored files a kept checkout holds.
+	for _, checkout := range checkoutKeys(run) {
+		if err := s.cfg.Git.SetIgnoredAside(ctx, checkout); err != nil {
+			return errors.Join(err, s.returnIgnored(ctx, run))
+		}
+	}
+	ctx = runtime.WithSetupEnd(ctx, func(ctx context.Context) error { return s.returnIgnored(ctx, run) })
+	ctx = runtime.WithIgnoredMoved(ctx, func(moved []string) { s.noteIgnoredMoved(context.WithoutCancel(ctx), run, moved) })
+	err := s.startRunningSetup(ctx, entry, cid)
+	if err != nil {
+		return errors.Join(err, s.returnIgnored(ctx, run))
+	}
+	return nil
+}
+
+func (s *Scheduler) startRunningSetup(ctx context.Context, entry *supervised, cid runtime.ID) error {
 	b, _ := ctx.Value(buildKey{}).(*sandboxBuild)
 	if b == nil {
 		return s.cfg.Runtime.Start(runtime.WithStepObserver(ctx, func(name string) {

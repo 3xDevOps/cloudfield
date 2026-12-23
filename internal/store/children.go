@@ -42,8 +42,8 @@ type ChildStore interface {
 	// whose parent ended or was deleted, and completed children their
 	// closed parent left unreviewed.
 	ChildrenToSettle(ctx context.Context) ([]*domain.ChildReservation, error)
-	// WaitingParents counts the open subsessions of each run whose
-	// success, ready or put off for later, waits for them.
+	// WaitingParents counts the subsessions that owe a result to each run
+	// whose success, ready or put off for later, waits for them.
 	WaitingParents(ctx context.Context) (map[domain.RunID]int, error)
 	// ChildrenInSpell returns the attached started children of a live
 	// parent whose live run's states have all satisfied in since before
@@ -59,9 +59,9 @@ type ChildStore interface {
 	// UnfinishedChildren counts parent's attached children still queued,
 	// starting or not done, and their mail to parent unread since since.
 	UnfinishedChildren(ctx context.Context, parent domain.RunID, since time.Time) (unfinished, unread int, err error)
-	// OpenChildren lists parent's attached children that have not ended:
-	// queued, starting, or with a live run in any state.
-	OpenChildren(ctx context.Context, parent domain.RunID) ([]OpenChild, error)
+	// OwedChildren lists parent's attached children that still owe it a
+	// result: queued, starting, or open with no standing success or failure.
+	OwedChildren(ctx context.Context, parent domain.RunID) ([]OwedChild, error)
 	ChildSettings(ctx context.Context, member domain.MemberID) (ChildSettings, error)
 	PutChildSettings(ctx context.Context, member domain.MemberID, settings ChildSettings) error
 	SetRunChildren(ctx context.Context, run domain.RunID, value string, setBy domain.MemberID) error
@@ -95,6 +95,13 @@ const childReported = `EXISTS (SELECT 1 FROM coord_reports cr WHERE cr.run_id = 
 	AND cr.superseded_at IS NULL AND cr.outcome IN ('success', 'failure')
 	AND NOT EXISTS (SELECT 1 FROM run_state_transitions t WHERE t.run_id = rc.run_id
 		AND t.from_status = 'needs-attention' AND t.to_status = 'running' AND t.at > cr.created_at))`
+
+// resultAt is when the child of the run_children row rc, whose run is ended,
+// gave its parent a result: its report that stands, whether it stays open or
+// ended since, or the end of one with none. It is NULL while it owes one.
+const resultAt = `CASE WHEN ` + childReported + ` THEN (SELECT MAX(done.created_at) FROM coord_reports done WHERE done.run_id = rc.run_id
+		AND done.state = 'finalized' AND done.superseded_at IS NULL AND done.outcome IN ('success', 'failure'))
+	WHEN ended.status IN (` + terminalStatuses + `) THEN ended.finished_at END`
 
 // childBusy holds for a reservation that occupies a slot: launching, or
 // started and provisioning or working. A child that reported, waits on its
@@ -394,9 +401,9 @@ func (d *DB) UnfinishedChildren(ctx context.Context, parent domain.RunID, since 
 	return unfinished, unread, nil
 }
 
-// OpenChild is an attached child that has not ended. Unfinished is set
-// while its parent still waits on its report.
-type OpenChild struct {
+// OwedChild is an attached child that owes its parent a result. Unfinished
+// is set while its parent still waits on its report.
+type OwedChild struct {
 	RunID      domain.RunID
 	Unfinished bool
 }
@@ -409,7 +416,7 @@ const openChild = `rc.detached = 0 AND (rc.state IN ('queued', 'launching') OR (
 func (d *DB) WaitingParents(ctx context.Context) (map[domain.RunID]int, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT rc.parent_run_id, COUNT(*) FROM run_children rc
 		JOIN visible_runs p ON p.id = rc.parent_run_id
-		WHERE p.review IN ('ready', 'later') AND `+openChild+`
+		WHERE p.review IN ('ready', 'later') AND `+owedChild+`
 		GROUP BY rc.parent_run_id`)
 	if err != nil {
 		return nil, fmt.Errorf("store: sessions waiting for subsessions: %w", err)
@@ -430,17 +437,17 @@ func (d *DB) WaitingParents(ctx context.Context) (map[domain.RunID]int, error) {
 	return waiting, nil
 }
 
-func (d *DB) OpenChildren(ctx context.Context, parent domain.RunID) ([]OpenChild, error) {
+func (d *DB) OwedChildren(ctx context.Context, parent domain.RunID) ([]OwedChild, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT rc.run_id, `+childUnfinished+` FROM run_children rc
-		WHERE rc.parent_run_id = ? AND `+openChild+`
+		WHERE rc.parent_run_id = ? AND `+owedChild+`
 		ORDER BY rc.created_at, rc.run_id`, parent)
 	if err != nil {
 		return nil, fmt.Errorf("store: open subsessions: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only iteration
-	var out []OpenChild
+	var out []OwedChild
 	for rows.Next() {
-		var c OpenChild
+		var c OwedChild
 		if err := rows.Scan(&c.RunID, &c.Unfinished); err != nil {
 			return nil, fmt.Errorf("store: open subsessions: %w", err)
 		}

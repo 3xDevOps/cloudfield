@@ -803,6 +803,37 @@ func (h *Host) Drafting(key SessionKey) time.Time {
 	return s.glance.draftAt.load()
 }
 
+// SealInput runs fn while no input reaches the sessions of keys. What was
+// accepted before is already in Submitted, Drafting and LastInput; what
+// comes meanwhile waits. Once fn succeeds the sessions take no more input:
+// each write answers ErrSessionEnded. ran is false, with fn not called,
+// while a write to one of them runs. fn must not write to a session.
+func (h *Host) SealInput(keys []SessionKey, fn func() error) (ran bool, err error) {
+	var held []*session
+	defer func() {
+		for _, s := range held {
+			s.stdinMu.Unlock()
+		}
+	}()
+	for _, key := range keys {
+		s := h.lookup(key)
+		if s == nil {
+			continue
+		}
+		if !s.stdinMu.TryLock() {
+			return false, nil
+		}
+		held = append(held, s)
+	}
+	if err = fn(); err != nil {
+		return true, err
+	}
+	for _, s := range held {
+		s.sealed = true
+	}
+	return true, nil
+}
+
 // Replay opens the retained raw terminal output and its metadata at one
 // immutable boundary. An expired prefix is explicit, not a complete transcript.
 // os.ErrNotExist means the run has never recorded a transcript.

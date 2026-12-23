@@ -72,9 +72,18 @@ func (e *Engine) ForgetFinalTrees(run domain.RunID) error {
 }
 
 func (e *Engine) StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error {
+	// Nothing normally: a setup's end returned them. Their record goes below.
+	back := func(key domain.RunID) error {
+		_, err := e.ReturnIgnored(ctx, key)
+		return err
+	}
+	if err := errors.Join(back(run), e.eachExtra(run, false, back)); err != nil {
+		return err
+	}
 	// The session runs again, even when a watch below fails to start.
 	if err := errors.Join(e.ForgetFinalTrees(run), e.forgetReopen(run), e.eachExtra(run, false, e.forgetReopen),
-		e.forgetKeptMarks(run), e.eachExtra(run, false, e.forgetKeptMarks)); err != nil {
+		e.forgetKeptMarks(run), e.eachExtra(run, false, e.forgetKeptMarks),
+		e.forgetReturned(run), e.eachExtra(run, false, e.forgetReturned)); err != nil {
 		return err
 	}
 	if err := e.startDiffWatch(ctx, workspace, run, false); err != nil {
@@ -241,6 +250,13 @@ func (e *Engine) removeCheckouts(ctx context.Context, run domain.RunID, keep boo
 	one := func(key domain.RunID) error {
 		if err := e.removeRunCheckout(ctx, key, keep); err != nil || keep {
 			return err
+		}
+		store, err := e.snapshotStorePath(key)
+		if err != nil {
+			return err
+		}
+		if err = os.RemoveAll(filepath.Join(store, ignoredAsideDir)); err != nil {
+			return fmt.Errorf("gitengine: discard the ignored files session %s kept: %w", key, err)
 		}
 		return e.forgetKeptMarks(key)
 	}

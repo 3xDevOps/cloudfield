@@ -331,7 +331,7 @@ func TestCopyCollectCommitsAndKeepsEachCopy(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(broken, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	if found, err := s.uncarriedCopies(ctx, copyKey); err != nil || len(found) != 2 {
+	if found, err := s.uncarriedCopies(ctx, copyKey, false); err != nil || len(found) != 2 {
 		t.Fatalf("before the collect Uncarried names %v: %v", found, err)
 	}
 	_, err := s.CopyCollect(ctx, &guestpb.CopyCollectRequest{Key: copyKey, Message: "wip: a task", AuthorName: "A Member", AuthorEmail: "member@example.test"})
@@ -344,7 +344,7 @@ func TestCopyCollectCommitsAndKeepsEachCopy(t *testing.T) {
 	if changed := runGit(t, dir, "status", "--porcelain"); changed != "" {
 		t.Errorf("the collected copy still has %q", changed)
 	}
-	found, err := s.uncarriedCopies(ctx, copyKey)
+	found, err := s.uncarriedCopies(ctx, copyKey, false)
 	if err != nil || len(found) != 1 || found[0] != (gitengine.UncarriedWork{Kind: gitengine.UncarriedCopy, Name: "d"}) {
 		t.Errorf("after the collect Uncarried names %v: %v", found, err)
 	}
@@ -353,6 +353,42 @@ func TestCopyCollectCommitsAndKeepsEachCopy(t *testing.T) {
 // On an XFS checkout disk a copy clones every file: it holds next to
 // nothing of its own until it writes, and what it writes is its alone.
 // The session sees it through the bind the guest makes.
+func TestAProofNamesACopyWithFilesACommitPassesOver(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, dir string){
+		"": func(*testing.T, string) {},
+		"an ignored file": func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("NOTE=1"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a change the index hides": func(t *testing.T, dir string) {
+			runGit(t, dir, "update-index", "--assume-unchanged", ".gitignore")
+			if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("node_modules/\n.env\n# edited\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := testContext(t)
+			s, main := newCopyService(t)
+			commitFile(t, main, ".gitignore", "node_modules/\n.env\n")
+			dir := placeCopy(t, s, "c", "main-c")
+			if err := os.RemoveAll(filepath.Join(dir, "node_modules")); err != nil {
+				t.Fatal(err)
+			}
+			keepAll(t, main, dir, "c")
+			change(t, dir)
+			if found, err := s.uncarriedCopies(ctx, copyKey, false); err != nil || len(found) != 0 {
+				t.Fatalf("an ordinary end's check names %v, %v", found, err)
+			}
+			found, err := s.uncarriedCopies(ctx, copyKey, true)
+			if err != nil || (len(found) == 1 && found[0].Name == "c") != (name != "") {
+				t.Fatalf("the proof names %v, %v", found, err)
+			}
+		})
+	}
+}
+
 func TestCopiesShareTheCheckoutsBlocksOnXFS(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root to mount a filesystem")

@@ -6,6 +6,7 @@ import type { Child, Run } from '@/lib/types'
 import { ChildRuns, costText, useChildRunsItems } from '@/routes/run/child-runs'
 import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
+import { touchChildren } from '@/store/child-touches'
 import { useChildSettings } from '@/store/children'
 import { toRecord } from '@/store/runs'
 import { alice, bob, fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
@@ -86,6 +87,25 @@ describe('child run usage', () => {
     render(<ChildRuns run={toRecord(parent)} inset={false} client={client} />)
     const list = await screen.findByRole('list', { name: /Subsessions of/ })
     expect(within(list).getByRole('listitem').textContent).toContain("On Bob's account, login console")
+  })
+
+  it('rereads why a subsession stays open when only its parent hears of it, and shows what a kept checkout takes', async () => {
+    const parent = run()
+    setUp([parent, run({ id: 'run_c1', parent_run_id: 'run_1', status_seq: 7 })])
+    let over: Partial<Child> = { state: 'finished', kept_open: 'it is protected' }
+    const client = fakeApi({
+      runChildren: vi.fn(async () => ({ root_run_id: 'run_1', children: [child(over)], limits: { max_live: 8 },
+        usage: { runs: 1, metered_runs: 0, unmetered_runs: 1, input_tokens: 0, output_tokens: 0, cost_usd: 0, by_account: [] } })),
+    })
+    render(<ChildRuns run={toRecord(parent)} inset={false} client={client} />)
+    await screen.findByText('Stays open: it is protected')
+    over = { state: 'finished', kept_open: 'it has files that are not committed' }
+    act(() => touchChildren('run_1'))
+    await screen.findByText('Stays open: it has files that are not committed')
+    over = { state: 'finished', kept_checkouts: [{ branch: 'cloudfield/a', reason: 'it holds files git ignores', bytes: 800157696 }, { branch: 'cloudfield/b', reason: 'a stash' }] }
+    act(() => touchChildren('run_1'))
+    await screen.findByText('Checkout kept (763.1 MiB on the server): it holds files git ignores')
+    expect(screen.getByText('Checkout kept (size not measured): a stash')).toBeDefined()
   })
 
   it('keeps a failed read and its Retry in sight while folded, then counts what the read found', async () => {

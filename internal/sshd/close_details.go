@@ -67,6 +67,15 @@ func subsessionsDetail(n int, labels string) string {
 	return fmt.Sprintf("%d %s close with it: %s", n, plural(n, "subsession", "subsessions"), labels)
 }
 
+func keptSubsessionsDetail(n int, labels string) string {
+	return fmt.Sprintf("%d finished %s open after this close: %s", n, plural(n, "subsession stays", "subsessions stay"), labels)
+}
+
+func besideSubsessionsDetail(n int, labels string) string {
+	return fmt.Sprintf("%d finished %s in this session's VM and %s with it, which commits %s files and deletes the ones git ignores: %s",
+		n, plural(n, "subsession runs", "subsessions run"), plural(n, "ends", "end"), plural(n, "its", "their"), labels)
+}
+
 // unpublishedDetail leaves out a branch or reason that is "".
 func unpublishedDetail(branch, reason string, kept bool) string {
 	detail, next := "Branch "+branch+" is not published", "Open the session to publish it again"

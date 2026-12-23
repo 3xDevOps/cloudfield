@@ -1543,15 +1543,15 @@ them. If a stopped subsession then stops in one of these three ways before
 it works again, its parent is told once more for each kind, with what starts
 it now. Each of these stops is recognised by the subsession's state, never by
 words in its reason, so a summary its agent reports never reads as one.
-A parent's success report is refused while any of its subsessions is open,
-even one that already reported: it collects each and ends it with
-`subsession cancel`, or reports another outcome
-([coordination.md](coordination.md#subsessions)). One started or resumed
+A parent's success report is refused while a subsession has reported neither
+success nor failure. One started or resumed
 after that success report keeps the parent in **Waiting for 1 subsession**,
-not Finished: review, until it ends. A subsession that reported success stays open until its
-parent or a person ends it; after 48 hours without use its sandbox is
-released like any session's, and its parent's mail starts a new one
-([Idle release](failure-handling.md#idle-release)). A
+not Finished: review, until it reports or ends. A subsession that reported
+success ends by itself once all its work is on a branch, and a message from
+its parent opens it again in the same conversation. One with work that is on
+no branch stays open with its sandbox, and shows why under **Subsessions** and
+on the board
+([coordination.md](coordination.md#after-a-subsession-reports-success)). A
 resumed subsession reports to its parent again while the parent is open; one
 whose parent has ended is resumed with its parent or on its own, and on its
 own it reports to no parent from then on.
@@ -1639,7 +1639,8 @@ with no task, and always allows subsessions for that session.
 
 When a parent is closed (merged, abandoned, or completed and accepted), its
 subsessions are closed with it: finished ones are relabeled the same way and
-working ones are stopped first. A subsession its parent cancels ends `completed`
+working ones are stopped first. A finished one kept open for unsaved work
+stays open, and closing the parent warns of it. A subsession its parent cancels ends `completed`
 with the reason `stopped by parent session <id>`.
 
 ### Limits and usage

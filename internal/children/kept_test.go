@@ -130,8 +130,8 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 	want := "Cloudfield keeps the checkout of your subsession " + string(kept) + " (adversarial review), which ended: it holds work no branch has.\n" +
 		"To delete the checkout with that work, which cannot be undone: aether-internal subsession discard --run-id " + string(kept) + "\n" +
 		"If the work matters, leave it: Cloudfield keeps the checkout, and asks your session's owner about it once your session ends. They can resume the subsession to save the work.\n" +
-		"Branch cloudfield/" + string(kept) + ": " + reason + "\n" +
-		"Branch cloudfield/" + string(kept) + "-docs: a stash"
+		"Branch cloudfield/" + string(kept) + ", size not measured: " + reason + "\n" +
+		"Branch cloudfield/" + string(kept) + "-docs, size not measured: a stash"
 	if bodies[0] != want {
 		t.Errorf("the notice reads\n%s\nwant\n%s", bodies[0], want)
 	}
@@ -150,7 +150,7 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 	h.settle()
 	if again := told(); len(again) != 2 {
 		t.Fatalf("a checkout kept again told the parent %d times in all, want 2", len(again))
-	} else if !strings.Contains(again[1], "-docs: a stash") {
+	} else if !strings.Contains(again[1], "-docs, size not measured: a stash") {
 		t.Fatalf("the second notice leaves out the checkout still kept from before:\n%s", again[1])
 	}
 }

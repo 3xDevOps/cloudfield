@@ -2946,6 +2946,9 @@ in its own sandbox gets 15 minutes from when its parent's agent received
 the report, or from later use or work. A failure report counts too. Until
 delivery, the server uses `--finished-release-after` from the report.
 A new message to the subsession cancels this timer until it reports again.
+A subsession that reported success [ends once its work is on a
+branch](coordination.md#after-a-subsession-reports-success) instead: neither
+timer takes the sandbox of one that is being checked or is kept open.
 
 Bytes on a forwarded port and a busy session VM count as work. The server
 counts a VM as busy when it asks for more than half a CPU over the last
@@ -3778,6 +3781,16 @@ capture that fails, keeps them all:
   commit, so the changes it made after its last publish are on its disk
   alone`. The session's reason then gains `work could not be captured: the
   session VM stopped before its final commit and is gone`.
+- **Files git ignores, in a returned subsession.** They keep the checkout of
+  a subsession Cloudfield ended [after its
+  success](coordination.md#after-a-subsession-reports-success), with the
+  reason `it holds files git ignores, which are on no branch: "<path>",
+  ...`. No other end keeps a checkout for them. Their paths are in
+  `checkouts/<run-id>.diffsnap/ignored-kept` until the subsession opens
+  again or the checkout is discarded. While the setup script of its next
+  sandbox runs, the files are in `checkouts/<run-id>.diffsnap/ignored-aside`,
+  or on the VM's checkout disk outside `/workspace`; a start that was cut
+  off leaves them there, and the next one puts them back first.
 
 **Working copies.** Before the final commit, the end commits the files of
 each [working copy](coordination.md#working-copies) that no commit holds on
@@ -4165,7 +4178,11 @@ conversation`. The start has 5 minutes, excluding time spent running a
   checkout of the session's branch at its tip. A branch that was deleted is made again at the last
   commit the session published, or at its fork point once that commit is
   gone too.
-- **The environment** is set up as for a launch, setup script included.
+- **The environment** is set up as for a launch, setup script included. In
+  a checkout kept for [the files git ignores in a returned
+  subsession](coordination.md#after-a-subsession-reports-success), the
+  script cannot reach those files. In any other kept checkout it can
+  overwrite them.
   Running processes, `/tmp`, installed packages and, in a new checkout,
   files git ignores are gone.
 - **A line** says the session runs in a new sandbox, where each checkout

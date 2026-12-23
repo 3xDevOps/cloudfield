@@ -271,7 +271,7 @@ inbox whatever the status. A refused send names its reason:
 | `-32001` `session <to> is not an authorized peer of session <from>: its owner <id> is no longer a member; ...` | The sender session's owner was removed; no route applies. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: session is protected: ...; ...` | No parent, subsession or radar route, and the target is a protected session of another member. |
 | `-32001` `session <to> is not an authorized peer of session <from>: member <id> (<role>) may not message it: workspace restricts messaging others' runs ...; ...` | No parent, subsession or radar route, and the workspace's message-others policy is `admins-only`. |
-| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner <id>, or another member who may steer it, can resume it with Resume or `cloudfield resume <to>`, or launch a session on that branch `` | The target is no longer live. For a subsession it ends `` ; its parent session fetches that work with `aether-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
+| `-32004` `` session <to> has finished (<status>: <reason>) and reads no mail. Its work is on branch <branch>: its owner <id>, or another member who may steer it, can resume it with Resume or `cloudfield resume <to>`, or launch a session on that branch `` | The target is no longer live. The parent of a subsession that ended after its success [opens it again](#after-a-subsession-reports-success) instead. For a subsession it ends `` ; its parent session fetches that work with `aether-internal subsession fetch --run-id <to>`, merges it and starts a new subsession ``. A session that never had a branch gets only the first sentence. |
 
 Denials point to `status --full` for up to 32 sessions the caller can message.
 
@@ -2503,7 +2503,7 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   `working`, `waiting`, `needs-you`, `disconnected`, `finished`, `failed`,
   `ended`, `cancelled` or `refused`), its latest report, branch, the account it
   runs on and its cost when metered. `ended_at` is when its session ended,
-  whatever its state: it reads no mail since. `error` is why it was refused, or why a
+  whatever its state: it reads no mail since. `kept_open` is why one that reported success [stays open](#after-a-subsession-reports-success). `kept_checkouts` lists the checkouts the server keeps of an ended one, each with `branch`, `reason` and `bytes`, what it takes of the server's disk, absent when not measured. `error` is why it was refused, or why a
   started subsession stopped, such as `enhanced session ended: the agent's ACP
   server exited with code 137`.
 - A subsession the server has no memory or disk for, or could not measure
@@ -2612,23 +2612,113 @@ While a parked parent has unfinished subsessions (queued, starting, working,
 waiting or needing input), it is `waiting-agents` with the reason `waiting
 for 2 subsessions`.
 
-**A `success` report is refused while a subsession is open.** Open means
-queued, starting, or live in any state, including one that reported,
-answered, waits or is parked. The refusal is `-32002` and names each one,
-marking those still working: `coord.report: success is refused while
-subsessions are open: <id> (still working), <id>. ...`. Collect each with
-`subsession fetch --run-id <id>`, then end it with
-`subsession cancel --run-id <id>`, or report another outcome (`waiting`,
-`answered`, `needs-input`, `blocked` or `failure`); none of those is refused.
-Cloudfield never ends a subsession because its parent reported. A
-subsession started, or resumed by a person, after the success report keeps
-the parent out of Finished: review: it shows `Waiting for 1 subsession`
-(`Waiting for 2 subsessions`) until the last open one ends, then returns to
-Finished: review and is announced again, once. A subsession's report,
-provisional report and end notice wake the parent's agent only while its
-success does not stand: they wait unread through it, and wake the agent
-once it is set aside, as when a person sends the parent a message. Its success report and review
-stay as recorded ([failure-handling.md](failure-handling.md#needs-you)).
+**A `success` report is refused while a subsession owes its parent a
+result.** Owing means queued, starting, or open with neither `success` nor
+`failure` reported: one that answered, waits or is parked still owes one.
+The refusal is `-32002` and names each one, marking those still working:
+`coord.report: success is refused while subsessions have not reported a
+result: <id> (still working), <id>. ...`. Wait for the report, end one you
+no longer need with `subsession cancel --run-id <id>`, or report another
+outcome (`waiting`, `answered`, `needs-input`, `blocked` or `failure`); none
+of those is refused. A subsession started, or resumed by a person, after the
+success report keeps the parent out of Finished: review: it shows `Waiting
+for 1 subsession` (`Waiting for 2 subsessions`) until the last one reports
+success or failure, or ends, then returns to Finished: review and is announced again, once. A
+subsession's report, provisional report and end notice wake the parent's
+agent only while its success does not stand: they wait unread through it,
+and wake the agent once it is set aside, as when a person sends the parent a
+message. Its success report and review stay as recorded
+([failure-handling.md](failure-handling.md#needs-you)).
+
+#### After a subsession reports success
+
+Once the report is in the parent's inbox and the subsession's turn has
+ended, Cloudfield checks every checkout of the subsession, its extra
+repositories included. It commits and publishes nothing for this. When all
+the work is on the subsession's branch or its parent's, Cloudfield ends the
+subsession and removes its sandbox. The report, the branch and `subsession
+fetch` stay. There is no set time for this, and an attached subsession that
+reported success before the server had this check is left as it is.
+
+The subsession **stays open** with its sandbox when the check finds:
+
+- a file that is not committed, or a staged change;
+- a commit, local branch, tag or stash that no branch in the workspace's
+  repository holds;
+- a linked worktree, a nested repository, an unfinished merge or rebase, or a
+  [working copy](#working-copies) with work of its own;
+- a session whose conversation could not be opened again: an Isolated one,
+  one that runs in its parent's VM, or an agent with no resume;
+- a subsession of its own that runs in its VM;
+- a line someone typed in a Standard session's terminal, or in a shell
+  opened beside a session, after the report. A server restart forgets such
+  lines, so a Standard session that had not ended by then stays open;
+- a sandbox it cannot read: asleep, on another machine, or a VM whose guest is
+  older than the server. A protected session stays open too.
+
+The parent gets one message with the reason, and **Subsessions**, the board
+and `subsession list` (`kept_open`) show it. A subsession kept open does not
+hold up its parent's success. Cloudfield checks it again when its files
+change, its branch or its parent's moves, it wakes, or a person removes its
+protection or lets go of its control. No idle release takes its sandbox, and
+it stays open when its parent closes, unless it runs in its parent's VM: it
+then ends with the parent, which commits its files to its branch and deletes
+the ones git ignores. The close warns of that. To settle one, have it commit the work, or end it with
+`subsession cancel`, which commits its files to its branch and deletes the
+files git ignores.
+
+**Files git ignores** do not keep a subsession open. When every commit is on
+a branch and only such files are left (`.env`, `dist/`, `node_modules/`),
+the subsession ends and its sandbox goes, and the server keeps the checkout
+with all of them as a [kept
+checkout](failure-handling.md#a-kept-checkout). The parent gets one message
+that names them, and the session's page shows **Checkout kept**. Both, and
+`kept_checkouts` in `subsession list`, give what the checkout takes of the
+server's disk, measured once as it is kept, or say it was not measured. The
+files come back with the subsession when a message or **Resume** opens it again.
+The setup script of the new sandbox runs without them: the server moves the
+files at each path the message names out of the checkout first, and puts
+them back once the script has ended, in place of what it made there. An
+edit inside `node_modules/` so survives `npm ci`, and a newer install at
+that path does not replace it. Where the script made a file git tracks, or a
+file in place of a folder, that stays, and the kept one gets the free name
+`<name>.cloudfield-kept`, then `-2` and so on; a note in the session names
+both. `subsession discard` deletes the checkout with the files. A directory that holds a valid
+[`CACHEDIR.TAG`](https://bford.info/cachedir/), as Cargo, pytest and uv
+leave one, is a cache and no reason to keep a checkout. A subsession whose
+ignored paths have more than 32 KiB of names stays open instead.
+
+**A message from the parent opens an ended subsession again**, in the same
+conversation, on its branch, in a new sandbox. The receipt of
+`send` or `ask` has `recipient_status` `completed` and the `hint` `The
+subsession had ended. It opens again in the same conversation and then reads
+this message.` The message waits for room on the server like any start.
+Only a subsession Cloudfield ended this way opens again, only for its
+parent, and only while its owner could resume it. Otherwise nothing is
+stored, and the refusal says why:
+
+```text
+coord.send: subsession <id> ended after its success and cannot be opened
+again, so this message was not stored: branch "<branch>", which held its
+work at <commit>, is gone. To go on from its saved work: ...
+```
+
+Cloudfield keeps the commit the subsession was checked at, so `subsession
+fetch` brings that work even when its branch is gone or was moved.
+
+**When the new sandbox does not start**, as when its setup script fails, the
+message stays unread in the subsession's inbox and a kept checkout stays as
+it was. The subsession is open with no sandbox and shows `sandbox did not
+start: its setup failed with exit status 3; the last line it printed: ...`.
+The parent gets one message with the same reason. Cloudfield does not try
+again by itself. The parent's next message starts it again, and so does
+**Resume** by a person; the subsession then reads every message that waits,
+in order. The receipt of that next message says so in its `hint`.
+
+When the server refuses to open it at all, such as after its owner lost
+access to the workspace, the message is withdrawn and the parent gets one
+with the reason. `subsession cancel` withdraws a message whose subsession
+still waits for room.
 
 A subsession its parent cancels ends `completed` with the
 reason `stopped by parent session <id>`, and its page says who stopped it. When a
@@ -2638,12 +2728,10 @@ ones are stopped first, and queued ones are cancelled. When a parent ends
 otherwise (failed, killed, interrupted or deleted), working subsessions are
 stopped and queued ones cancelled, and so is a subsession that already reported
 its result. Under a parent that completed but is not yet accepted, such a
-subsession stays under the parent and closes with it. A subsession that
-reported its result stays open until its parent or a person ends it. After
-48 hours without use its sandbox is released like any session's
-([Idle release](failure-handling.md#idle-release)), and its parent's mail
-starts a new one as any mail does
-([Delivery, acknowledgement, and retries](#delivery-acknowledgement-and-retries)).
+subsession stays under the parent and closes with it. One that reported
+success and [stays open](#after-a-subsession-reports-success) in a sandbox of
+its own is never closed with its parent. One that reported failure stays open until its parent or a
+person ends it.
 A subsession a person resumes while its parent is open reports to it again,
 and its parent hears of its next end too; one whose parent has ended is resumed only with its parent
 or on its own, which detaches it for good

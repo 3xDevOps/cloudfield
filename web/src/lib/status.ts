@@ -211,7 +211,7 @@ function presentation(run: RunRecord, ctx: StateContext, surface?: StateSurface)
     return { state: 'waiting-agents', reason: subsessionsWaited(run.open_subsessions!), next: 'It reported success with subsessions still open.' }
   }
   if (awaitsCompletion(run) && !isPaused(run, ctx)) {
-    if (outcomeHeld(run)) return { state: 'reported', reason: stateLabel.reported }
+    if (outcomeHeld(run)) return { state: 'reported', reason: run.kept_open ? `Stays open: ${run.kept_open}` : stateLabel.reported }
     const reason = run.reason && !isTerminal(run.status) ? plainReason(run.reason) : stateReasons.ready
     return { state: 'ready', reason, next: stateNext.ready }
   }

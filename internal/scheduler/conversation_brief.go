@@ -144,6 +144,8 @@ func (s *Scheduler) newSandboxLine(run *domain.Run, reopened gitengine.Reopened,
 			if c.Published != "" && c.Published != c.At {
 				fmt.Fprintf(&b, " The branch moved since the session last published %s.", c.Published[:min(len(c.Published), 12)])
 			}
+		case gitengine.ReopenAtReturned:
+			fmt.Fprintf(&b, " %s is a new checkout of %s at %s, the commit the session ended with. The branch in the workspace's repository is behind it.", where, branch, at)
 		case gitengine.ReopenRecreated:
 			fmt.Fprintf(&b, " %s is a new checkout of %s. The branch was gone, and was made again at %s, the last commit the session published.", where, branch, at)
 		case gitengine.ReopenAtForkPoint:

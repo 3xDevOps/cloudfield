@@ -1217,6 +1217,9 @@ func (s *Scheduler) resumeRecoveredAgent(ctx context.Context, entry *supervised,
 }
 
 func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc sidecar, cid runtime.ID) {
+	if sc.Proving {
+		sc = s.thawLeftProof(ctx, r.ID, sc, cid)
+	}
 	// Older sidecars lack HOME and RunUser; unknown users need another
 	// inspection. A failed inspection is not evidence of exit.
 	metadataRecovered := false

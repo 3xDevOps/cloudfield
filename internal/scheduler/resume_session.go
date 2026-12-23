@@ -27,6 +27,10 @@ type ResumeOptions struct {
 	// Detach detaches a subsession whose parent has ended from that parent
 	// in the write that reopens it, so a refusal leaves it attached.
 	Detach bool
+	// ForParent is the parent session whose message resumes a returned
+	// subsession. No person asked for that resume: it is counted as an
+	// unattended start and names no actor.
+	ForParent domain.RunID
 }
 
 // Relaunch is ResumeSession with nothing more to check.
@@ -108,7 +112,7 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 			return nil, err
 		}
 	}
-	return s.resumeFresh(ctx, run, actor, login, opts.Detach)
+	return s.resumeFresh(ctx, run, actor, login, opts)
 }
 
 // legacyHome refuses a sandbox for session run on account when run is a row
@@ -152,8 +156,8 @@ func reopenedRow(r *domain.Run, now time.Time) *domain.Run {
 // ended session and never an open row with nothing. The call takes the
 // launch's admission and hands it to the build. login, when set, is
 // written to the reopened row for the build to mount.
-func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID, login *resumeLogin, detach bool) (*domain.Run, error) {
-	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: actor})
+func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor domain.MemberID, login *resumeLogin, opts ResumeOptions) (*domain.Run, error) {
+	awake, err := s.admitAwake(ctx, domain.StartAsk{Run: run, Member: actor, Unattended: opts.ForParent != ""})
 	if err != nil {
 		return nil, err
 	}
@@ -181,9 +185,13 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		release()
 		return nil, err
 	}
+	ending := fmt.Errorf("%w: session %s is still ending; try again", ErrInvalidTransition, run)
+	if opts.ForParent != "" {
+		ending = domain.ErrReturnLater
+	}
 	entry := s.runs[run]
 	if entry != nil && (entry.end == nil || entry.endDone != nil) || s.pending[run] != nil {
-		return refuse(fmt.Errorf("%w: session %s is still ending; try again", ErrInvalidTransition, run))
+		return refuse(ending)
 	}
 	// Under the lock the build's start is recorded under, so a hold set
 	// since the first check refuses before anything is recorded.
@@ -206,7 +214,7 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		}))
 	}
 	open := reopenedRow(latest, now)
-	open.Detached = open.Detached || detach
+	open.Detached = open.Detached || opts.Detach
 	// saving is the end of the kept sandbox, held from the drain for the
 	// build; undo gives it back after a refusal.
 	var saving chan struct{}
@@ -232,7 +240,7 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	} else {
 		switch left, readErr := s.readSidecar(run); {
 		case readErr == nil && (left.ContainerID != "" || left.DestroyPending || left.EvidencePending):
-			return refuse(fmt.Errorf("%w: session %s is still ending; try again", ErrInvalidTransition, run))
+			return refuse(ending)
 		case readErr != nil && !os.IsNotExist(readErr):
 			return refuse(fmt.Errorf("scheduler: resume: read the session's record: %w", readErr))
 		}
@@ -247,7 +255,11 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if err = s.writeSidecar(entry.sidecar()); err != nil {
 		err = fmt.Errorf("scheduler: resume: record the start: %w", err)
 	} else {
-		err = s.cfg.Store.ClaimRunSandbox(ctx, open)
+		claim := s.cfg.Store.ClaimRunSandbox
+		if opts.ForParent != "" {
+			claim = s.cfg.Store.ClaimReturnedSandbox
+		}
+		err = claim(ctx, open)
 	}
 	if err != nil {
 		if undoErr := undo(); undoErr != nil && !os.IsNotExist(undoErr) {
@@ -268,6 +280,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		}
 	}
 	entry.status, entry.reason, entry.activity = domain.RunNeedsAttention, "", open.Activity
+	if opts.ForParent != "" {
+		actor = ""
+	}
 	s.runs[run] = entry
 	s.publish(ctx, events.Event{
 		WorkspaceID: open.WorkspaceID, RunID: run, ActorID: actor,
@@ -281,6 +296,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		s.publishArchived(ctx, open, actor)
 	}
 	s.archiveMu.Unlock()
+	if opts.ForParent != "" {
+		s.publishAgentNote(ctx, open.WorkspaceID, run, "", fmt.Sprintf("Opened this subsession again for a message from its parent session %s.", opts.ForParent))
+	}
 	if err = s.endRunWaits(ctx, run, "the run was relaunched"); err != nil {
 		slog.Warn("scheduler: end the resumed session's waits", "run", run, "error", err)
 	}

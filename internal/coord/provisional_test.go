@@ -163,5 +163,14 @@ func (p parentOf) ReportRecipient(_ context.Context, run domain.RunID) (domain.R
 }
 
 func (p parentOf) ValidateReport(context.Context, domain.RunID, store.CoordOutcome) error { return nil }
+func (p parentOf) ReopenFailed(context.Context, domain.RunID, domain.RunID, time.Time) (string, error) {
+	return "", nil
+}
 
 func (p parentOf) NeedsInput(context.Context, domain.RunID, string) {}
+
+func (p parentOf) ResumeRefusal(context.Context, *domain.Run, domain.RunID) (bool, error) {
+	return false, nil
+}
+
+func (p parentOf) Kick() {}

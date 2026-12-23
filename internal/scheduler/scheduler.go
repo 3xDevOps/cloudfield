@@ -1246,6 +1246,10 @@ type supervised struct {
 	// personPaused is a person's pause. It outlives the sandbox, and only
 	// Resume ends it.
 	personPaused bool
+	// proving is set while a return holds the sandbox frozen for its last
+	// proof, and returned while the write that ends the session runs.
+	proving  bool
+	returned *returnClaim
 	// endedBefore is how the session had ended before a resume reopened it,
 	// until a sandbox starts: a close after a failed start writes it back.
 	endedBefore *endedBefore

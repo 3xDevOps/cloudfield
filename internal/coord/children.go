@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -26,6 +27,14 @@ type ChildService interface {
 	ReportRecipient(ctx context.Context, run domain.RunID) (domain.RunID, error)
 	ValidateReport(ctx context.Context, run domain.RunID, outcome store.CoordOutcome) error
 	NeedsInput(ctx context.Context, run domain.RunID, question string)
+	// ResumeRefusal reports whether a message from parent opens ended
+	// session child again, and if so why it cannot now; Kick has a stored
+	// one act.
+	ResumeRefusal(ctx context.Context, child *domain.Run, parent domain.RunID) (returned bool, refusal error)
+	// ReopenFailed is why child, opened again, has no sandbox, when a
+	// message parent sent then has it tried again; empty otherwise.
+	ReopenFailed(ctx context.Context, child, parent domain.RunID, sent time.Time) (string, error)
+	Kick()
 }
 
 func (s *Service) handleChild(ctx context.Context, run domain.RunID, method string, params json.RawMessage) (any, *protocol.Error) {

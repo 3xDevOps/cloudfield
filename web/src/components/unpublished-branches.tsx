@@ -92,7 +92,7 @@ function Refusals({ run, refusals, controls = true, className = '' }: BranchProp
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState('')
   const mayKill = allowed('kill', self, { owner: run.member_id, protected: run.protected, steerOthers })
-  const checkouts = refusals.filter((refusal) => refusal.outcome === 'checkout-kept')
+  const checkouts = refusals.filter((refusal) => refusal.outcome === 'checkout-kept').map((refusal) => ({ ...refusal, bytes: measured(refusal) }))
   const noBoot = useNoBootCause(run, checkouts.length > 0)
   const mayDiscard = useMayDiscard(run)
   const failed = refusals.filter((refusal) => refusal.outcome !== 'checkout-kept')
@@ -166,12 +166,21 @@ function GitError({ error }: { error: string }) {
   )
 }
 
-type Checkout = Pick<PublishRefusal, 'branch' | 'error' | 'note'>
+type Checkout = Pick<PublishRefusal, 'branch' | 'error' | 'note'> & { bytes?: number }
+
+/** What a kept checkout takes of the server's disk, as the server measured it when it kept it. */
+export const checkoutSize = (bytes: number | undefined) => (bytes === undefined ? 'size not measured' : `${readableSize(bytes)} on the server`)
+
+export const measured = (refusal: PublishRefusal) => (refusal.whole ? refusal.size : undefined)
+
+// Mirrors KeptIgnored in internal/domain/child_return.go.
+const ignoredPrefix = 'it holds files git ignores, which are on no branch: '
 
 // Only for the short label. The server's outcome and kept flag decide the actions, never the text of a git error.
 function checkoutSummary(checkouts: Checkout[]) {
   if (checkouts.length > 1) return `${checkouts.length} repositories`
   const reason = keptReason(checkouts[0]!.error ?? '')
+  if (reason.startsWith(ignoredPrefix)) return 'ignored files'
   if (reason.includes('; ')) return 'check local work'
   const local = /^it holds work a commit cannot carry: local branch "[^"\\]+" at ([0-9a-f]{40}|[0-9a-f]{64}), which no branch or tag of the workspace holds/.exec(reason)
   if (local) return `local commit ${local[1]!.slice(0, 8)}`
@@ -248,26 +257,37 @@ export function KeptCheckouts({ checkouts }: { checkouts: Checkout[] }) {
 }
 
 function CheckoutDetails({ checkouts, noBoot }: { checkouts: Checkout[]; noBoot?: string }) {
-  const groups = new Map<string, string[]>()
-  for (const { branch, error, note } of checkouts) {
+  const groups = new Map<string, Checkout[]>()
+  for (const checkout of checkouts) {
+    const { error, note } = checkout
     const reason = error || note
     const branches = groups.get(reason)
-    if (branches) branches.push(branch)
-    else groups.set(reason, [branch])
+    if (branches) branches.push(checkout)
+    else groups.set(reason, [checkout])
   }
+  const ignoredOnly = checkouts.every(({ error }) => keptReason(error ?? '').startsWith(ignoredPrefix))
   return (
     <>
       {noBoot && <p>The VM did not boot: <Code>{noBoot}</Code></p>}
       {Array.from(groups, ([reason, branches]) => (
         <div key={reason}>
-          {branches[0] && <p className="flex flex-wrap items-baseline gap-1">{branches.length === 1 ? 'Backup:' : 'Backups:'} {branches.map((branch, i) => <Code key={i} className="max-w-full wrap-anywhere">{branch}</Code>)}</p>}
+          {branches[0]!.branch && (
+            <p className="flex flex-wrap items-baseline gap-1">
+              {branches.length === 1 ? 'Backup:' : 'Backups:'}{' '}
+              {branches.map(({ branch, bytes }, i) => (
+                <span key={i} className="max-w-full">
+                  <Code className="wrap-anywhere">{branch}</Code> <span className="text-muted">({checkoutSize(bytes)})</span>
+                </span>
+              ))}
+            </p>
+          )}
           {reason && <GitError error={reason} />}
         </div>
       ))}
       {checkouts.some(({ error }) => keptReason(error ?? '').startsWith('it holds work a commit cannot carry: local branch ')) && (
         <p className="text-muted">Local and workspace branches with the same name can point to different commits.</p>
       )}
-      <p>Resume opens a new sandbox. Discard deletes all kept checkouts and any work saved only there.</p>
+      <p>{ignoredOnly ? 'Resume opens a new sandbox with these files.' : 'Resume opens a new sandbox.'} Discard deletes all kept checkouts and any work saved only there.</p>
     </>
   )
 }

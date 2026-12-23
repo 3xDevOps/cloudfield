@@ -925,6 +925,11 @@ func (e *Engine) publishRunBranchOnce(ctx context.Context, run domain.RunID, wan
 	if err != nil {
 		return "", err
 	}
+	if returned, atErr := e.atReturned(ctx, run, meta, checkout); atErr != nil {
+		return "", atErr
+	} else if returned {
+		return e.returnedCommit(run)
+	}
 	if meta.VM {
 		return e.publishVM(ctx, run, meta)
 	}

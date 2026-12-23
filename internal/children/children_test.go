@@ -1,6 +1,7 @@
 package children
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -69,6 +70,16 @@ type fakeRuns struct {
 	helpersPublished []domain.RunID
 	// helperAsked runs as PublishHelper is asked about a subsession.
 	helperAsked func(domain.RunID)
+	// keptOpen is why a return keeps a subsession open, and savedGone why
+	// its saved commits are no longer there.
+	keptOpen  map[domain.RunID]string
+	commits   map[domain.RunID]string
+	keptCheck bool
+	savedGone error
+	// sandboxes are what Sandbox answers, none for any other session.
+	sandboxes map[domain.RunID]protocol.RunSandbox
+	// returning runs while a return checks its subsession.
+	returning func(run domain.RunID)
 	// full is the capacity refusal every launch gets while set, and
 	// attempts counts the launches asked for.
 	full     error
@@ -105,6 +116,58 @@ func (f *fakeRuns) tried() int {
 	defer f.mu.Unlock()
 	return f.attempts
 }
+
+func (f *fakeRuns) ReturnToParent(ctx context.Context, run, _ domain.RunID, report string, adopt bool, still func([]domain.SavedCheckout) error) error {
+	if err := still(f.saved(run)); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	kept, returning := f.keptOpen[run], f.returning
+	f.mu.Unlock()
+	if returning != nil {
+		returning(run)
+	}
+	if kept != "" {
+		return &domain.KeptOpenError{Reason: kept, Check: f.keptCheck}
+	}
+	now := time.Now().UTC()
+	if _, err := f.db.FinishRunReturned(ctx, run, report, domain.ReportedSuccessReason, f.saved(run), adopt, now); err != nil {
+		return err
+	}
+	return f.db.SetRunSandboxReleased(ctx, run, now)
+}
+
+func (f *fakeRuns) ReturnReport(_ context.Context, run, _ domain.RunID, _ string) ([]domain.SavedCheckout, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if kept := f.keptOpen[run]; kept != "" {
+		return nil, &domain.KeptOpenError{Reason: kept}
+	}
+	return []domain.SavedCheckout{{Key: run, Commit: cmp.Or(f.commits[run], "c")}}, nil
+}
+
+func (f *fakeRuns) saved(run domain.RunID) []domain.SavedCheckout {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return []domain.SavedCheckout{{Key: run, Commit: cmp.Or(f.commits[run], "c")}}
+}
+
+func (f *fakeRuns) CheckSaved(context.Context, *domain.Run, []domain.SavedCheckout) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.savedGone == nil, f.savedGone
+}
+
+func (f *fakeRuns) Sandbox(run domain.RunID) protocol.RunSandbox {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if sandbox, ok := f.sandboxes[run]; ok {
+		return sandbox
+	}
+	return protocol.RunSandbox{State: protocol.SandboxNone}
+}
+
+func (f *fakeRuns) BesideParent(domain.RunID) bool { return false }
 
 func (f *fakeRuns) CapacityRefused(err error) bool { return errors.Is(err, errNoRoom) }
 
@@ -341,6 +404,10 @@ func (g *fakeGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, do
 	return g.head, nil
 }
 
+func (g *fakeGit) FetchSaved(_ context.Context, saved domain.SavedCheckout, _ domain.RunID, ref string) (string, error) {
+	return saved.Commit, nil
+}
+
 func (g *fakeGit) FetchCaptured(_ context.Context, ws domain.WorkspaceID, tree artifact.Receipt, into domain.RunID, ref string) (string, error) {
 	return g.fetchCaptured(ws, tree, into, ref)
 }
@@ -433,6 +500,8 @@ type harness struct {
 	ws     *domain.Workspace
 	ada    *domain.Member
 	bob    *domain.Member
+	// path is the database file.
+	path string
 }
 
 func newHarness(t *testing.T) *harness {
@@ -443,12 +512,13 @@ func newHarness(t *testing.T) *harness {
 func newHarnessUsing(t *testing.T, open func(string) (*store.DB, error)) *harness {
 	t.Helper()
 	ctx := context.Background()
-	db, err := open(filepath.Join(t.TempDir(), "aether.db"))
+	path := filepath.Join(t.TempDir(), "aether.db")
+	db, err := open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	h := &harness{t: t, ctx: ctx, db: db, runs: &fakeRuns{db: db, paused: map[domain.RunID]bool{}}, mail: &fakeMail{keys: map[string]bool{}}, agents: &fakeAgents{missing: map[domain.MemberID]bool{}, broken: map[domain.MemberID]bool{}}, git: &fakeGit{head: strings.Repeat("a", 40)}}
+	h := &harness{t: t, ctx: ctx, db: db, path: path, runs: &fakeRuns{db: db, paused: map[domain.RunID]bool{}}, mail: &fakeMail{keys: map[string]bool{}}, agents: &fakeAgents{missing: map[domain.MemberID]bool{}, broken: map[domain.MemberID]bool{}}, git: &fakeGit{head: strings.Repeat("a", 40)}}
 	h.now = time.Now()
 	h.ws = &domain.Workspace{Name: "app"}
 	if err = db.CreateWorkspace(ctx, h.ws); err != nil {
@@ -1252,12 +1322,12 @@ func TestFinishedChildrenStayWithAParentThatCanStillClose(t *testing.T) {
 	}
 }
 
-// A lead's success is refused while a subsession is open, even one that
-// reported success or answered: it names each one. Once the lead cancels
-// both, each has an end time and the success is accepted. A restarted
-// server over the same store answers the same, and the close check counts
-// the same open subsessions.
-func TestALeadsSuccessIsRefusedUntilItEndsItsSubsessions(t *testing.T) {
+// A lead's success is refused while a subsession owes it a result, and names
+// that one: an answer is none, and one that reported success owes nothing,
+// open or not. A restarted server over the same store answers the same. The
+// close check counts the one that would close with the lead, and lists the
+// finished one whose work is not checked yet as staying open.
+func TestALeadsSuccessIsRefusedUntilItsSubsessionsReport(t *testing.T) {
 	h := newHarness(t)
 	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
 	lead := h.run(h.ada.ID, domain.LaunchACP, "lead")
@@ -1287,9 +1357,9 @@ func TestALeadsSuccessIsRefusedUntilItEndsItsSubsessions(t *testing.T) {
 		if want == 0 && err != nil {
 			t.Fatalf("success with no open subsession = %v; want it accepted", err)
 		}
-		if want > 0 && (code(err) != protocol.CodeInvalidState || !strings.Contains(err.Error(), string(reported)) ||
+		if want > 0 && (code(err) != protocol.CodeInvalidState || strings.Contains(err.Error(), string(reported)) ||
 			!strings.Contains(err.Error(), string(answered)) || !strings.Contains(err.Error(), "subsession cancel --run-id")) {
-			t.Fatalf("success with both subsessions open = %v; want it refused, naming both and how to end them", err)
+			t.Fatalf("success with an unreported subsession open = %v; want it refused, naming that one alone and how to end it", err)
 		}
 		for _, outcome := range []store.CoordOutcome{store.CoordOutcomeFailure, store.CoordOutcomeBlocked} {
 			if err = svc.ValidateReport(h.ctx, lead.ID, outcome); err != nil {
@@ -1300,10 +1370,13 @@ func TestALeadsSuccessIsRefusedUntilItEndsItsSubsessions(t *testing.T) {
 		if err != nil || len(deps.Live) != want {
 			t.Fatalf("open subsessions the close check counts = %v, %v; want %d", deps.Live, err, want)
 		}
+		if !slices.Equal(deps.Kept, []domain.RunID{reported}) {
+			t.Fatalf("subsessions that outlive the close = %v; want %s", deps.Kept, reported)
+		}
 	}
-	open(h.svc, 2)
-	open(restarted(), 2)
-	for _, id := range []domain.RunID{reported, answered} {
+	open(h.svc, 1)
+	open(restarted(), 1)
+	for _, id := range []domain.RunID{answered} {
 		if _, err := h.svc.HandleAgent(h.ctx, lead.ID, protocol.MethodChildCancel, json.RawMessage(`{"run_id":"`+string(id)+`"}`)); err != nil {
 			t.Fatalf("cancel %s: %v", id, err)
 		}

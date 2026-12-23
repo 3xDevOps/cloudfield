@@ -35,6 +35,13 @@ func (s *claimHookStore) ClaimRunSandbox(ctx context.Context, r *domain.Run) err
 	return s.Store.ClaimRunSandbox(ctx, r)
 }
 
+func (s *claimHookStore) ClaimReturnedSandbox(ctx context.Context, r *domain.Run) error {
+	if err := s.claim(r); err != nil {
+		return err
+	}
+	return s.Store.ClaimReturnedSandbox(ctx, r)
+}
+
 // endedWithNoSandbox launches a Standard session and closes it as merged.
 func endedWithNoSandbox(t *testing.T) (*testEnv, *domain.Run) {
 	t.Helper()

@@ -428,7 +428,10 @@ func (v *Reads) WireRun(ctx context.Context, r *protocol.Run) {
 			r.Repos[i].Branch = ""
 		}
 	}
-	if v.Line(ctx, id) != "" {
+	if line := v.Line(ctx, id); line != "" {
+		if r.KeptOpen != "" {
+			r.KeptOpen = line
+		}
 		r.Model, r.RefusedModel, r.ModelError, r.Effort = "", "", "", ""
 		r.WorkingBranch = ""
 		for i := range r.Repos {
@@ -495,6 +498,9 @@ func (v *Reads) WireChild(ctx context.Context, c *protocol.Child, run *domain.Ru
 	c.Purpose, c.PurposeRedacted = v.Task(ctx, domain.RunID(c.ParentRunID), c.Purpose)
 	if run != nil && c.Error != "" && c.Error == run.Reason {
 		c.Error, c.ErrorRedacted = v.Reason(ctx, id, c.Error, run.Activity)
+	}
+	if line := v.Line(ctx, id); c.KeptOpen != "" && line != "" {
+		c.KeptOpen = line
 	}
 	var source domain.BranchSource
 	if run != nil {
@@ -660,7 +666,10 @@ func (v *Reads) DomainRun(ctx context.Context, r *domain.Run) {
 			r.Extras[i].Branch = ""
 		}
 	}
-	if v.Line(ctx, r.ID) != "" {
+	if line := v.Line(ctx, r.ID); line != "" {
+		if r.KeptOpen != "" {
+			r.KeptOpen = line
+		}
 		r.Model, r.RefusedModel, r.ModelError, r.Effort = "", "", "", ""
 		r.WorkingBranch = ""
 		if len(r.Extras) > 0 {

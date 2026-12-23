@@ -148,6 +148,10 @@ func (noChildGit) FetchRunBranch(context.Context, domain.WorkspaceID, string, do
 	return "", nil
 }
 
+func (noChildGit) FetchSaved(context.Context, domain.SavedCheckout, domain.RunID, string) (string, error) {
+	return "", errors.New("unexpected fetch of a saved commit")
+}
+
 func (noChildGit) FetchCaptured(context.Context, domain.WorkspaceID, artifact.Receipt, domain.RunID, string) (string, error) {
 	return "", errors.New("unexpected fetch of a captured checkout")
 }

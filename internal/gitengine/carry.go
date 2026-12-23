@@ -685,12 +685,7 @@ func writeDurable(path string, data []byte) error {
 		_ = os.Remove(tmp.Name())
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dir.Close() }()
-	return dir.Sync()
+	return syncDir(filepath.Dir(path))
 }
 
 // repoRefs are the branches and tags of repo by full name.

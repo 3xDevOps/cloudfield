@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -411,6 +412,11 @@ type CheckoutCarry struct {
 func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]CheckoutCarry, error) {
 	var carries []CheckoutCarry
 	one := func(key domain.RunID) error {
+		if returned, err := e.provenReturned(ctx, key); err != nil {
+			return errors.Join(err, e.recordUncarried(key, nil, err))
+		} else if returned {
+			return e.recordUncarried(key, nil, nil)
+		}
 		found, checked, err := e.uncarried(ctx, key)
 		if !checked {
 			return err
@@ -429,6 +435,28 @@ func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]Checkou
 	}
 	err := errors.Join(one(run), e.eachExtra(run, false, one))
 	return carries, err
+}
+
+// provenReturned is atReturned for a checkout that may be gone.
+func (e *Engine) provenReturned(ctx context.Context, key domain.RunID) (bool, error) {
+	if commit, err := e.returnedCommit(key); commit == "" || err != nil {
+		return false, err
+	}
+	meta, err := e.readRunMeta(key)
+	if errors.Is(err, ErrRunMetadataNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	checkout, err := e.existingCheckoutPath(key)
+	if errors.Is(err, ErrCheckoutNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return e.atReturned(ctx, key, meta, checkout)
 }
 
 // uncarried is what key's checkout holds that a commit cannot carry and no
@@ -618,7 +646,8 @@ func describeUncarried(w UncarriedWork) string {
 }
 
 // keptMarks is why run's checkout must stay whatever its branch holds: a
-// failed commit of its changes, or work a commit cannot carry.
+// failed commit of its changes, work a commit cannot carry, or files git
+// ignores that KeepIgnored recorded.
 func (e *Engine) keptMarks(run domain.RunID) error {
 	store, err := e.snapshotStorePath(run)
 	if err != nil {
@@ -640,6 +669,21 @@ func (e *Engine) keptMarks(run domain.RunID) error {
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("read the record of what it holds: %w", err)
 	}
+	ignored, err := e.IgnoredKept(run)
+	if err != nil {
+		return err
+	}
+	if len(ignored) > 0 {
+		names := make([]string, 0, maxUncarriedShown+1)
+		for i, name := range ignored {
+			if i == maxUncarriedShown {
+				names = append(names, fmt.Sprintf("and %d more", len(ignored)-i))
+				break
+			}
+			names = append(names, strconv.Quote(name))
+		}
+		return errors.New(domain.KeptIgnored + strings.Join(names, ", "))
+	}
 	return nil
 }
 
@@ -650,7 +694,7 @@ func (e *Engine) forgetKeptMarks(run domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{commitRefusedFile, uncarriedFile} {
+	for _, name := range []string{commitRefusedFile, uncarriedFile, ignoredKeptFile, ignoredAsideDir + placesSuffix} {
 		if err = os.Remove(filepath.Join(store, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("gitengine: forget why session %s kept its checkout: %w", run, err)
 		}

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -80,6 +81,21 @@ func (e *Engine) createVMCheckout(ctx context.Context, repo string, ws domain.Wo
 func (e *Engine) IsVMCheckout(run domain.RunID) bool {
 	meta, err := e.readRunMeta(run)
 	return err == nil && meta.VM
+}
+
+// CheckoutBytes is what key's checkout takes of the server's disk, a VM's
+// disk image without the base it shares; ok is false when not all of it could
+// be read.
+func (e *Engine) CheckoutBytes(ctx context.Context, key domain.RunID) (n int64, ok bool) {
+	checkout, err := e.existingCheckoutPath(key)
+	if err != nil {
+		return 0, false
+	}
+	sizes, uncounted, err := disk.MeasureStoredTreeContext(ctx, filepath.Dir(checkout), filepath.Base(checkout), "")
+	for _, size := range sizes {
+		n += size
+	}
+	return n, err == nil && !uncounted
 }
 
 // HostCheckout reports that run's checkout is a directory on the server,
@@ -169,7 +185,10 @@ func (e *Engine) VMCheckout(key domain.RunID, uid, gid int) (guest.Checkout, boo
 	if err != nil || !meta.VM {
 		return guest.Checkout{}, false, err
 	}
-	return vmCheckout(key, meta, uid, gid), true, nil
+	c := vmCheckout(key, meta, uid, gid)
+	ignored, err := e.IgnoredKept(key)
+	c.Ignored = strings.Join(ignored, "\x00")
+	return c, err == nil, err
 }
 
 func vmCheckout(key domain.RunID, meta runMeta, uid, gid int) guest.Checkout {

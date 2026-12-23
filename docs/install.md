@@ -1265,6 +1265,35 @@ request is refused with `409` for a session that is held, already
 paused, asleep, starting or without a sandbox. It is written to the
 audit log as `operator.pause`.
 
+#### End finished subsessions from before this release
+
+A subsession that reported success before the server ended them on its own
+([After a subsession reports
+success](coordination.md#after-a-subsession-reports-success)) stays open.
+Nothing ends it later by itself. List them first; the list changes nothing:
+
+```sh
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  http://localhost/v1/subsessions/returns > returns.json
+```
+
+Each entry names the subsession (`run_id`), its parent, the success report
+(`report_id`) and, in `saved`, the commit each of its checkouts was checked
+at. `ignored` there lists files git ignores: the server keeps that checkout
+when it ends the subsession. `skip` says why one cannot be ended, such as work on no branch. Delete
+the entries you do not want to end, then post the rest:
+
+```sh
+sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
+  -X POST --data-binary @returns.json \
+  http://localhost/v1/subsessions/returns
+```
+
+The server checks each entry again and ends it only with the same parent,
+report, commits and ignored paths. The answer is the same list, with `skip` on each entry it
+left alone. Every one it ends is written to the audit log as
+`operator.return_subsession`. The parent's next message opens it again.
+
 #### Look up a member's role
 
 A program on the server can ask which role a sign-in account holds. The
@@ -2392,8 +2421,10 @@ starts a new one ([Idle release](failure-handling.md#idle-release)).
   processes. Before updating, wake each session asleep for more than two
   days whose ignored files you still need and copy them out.
 - **No more idle close.** Earlier releases closed a session after 7 days
-  without activity, and a subsession 24 hours after it reported success.
-  Neither is closed now: both stay open, and their sandboxes are released.
+  without activity, which no longer happens: it stays open, and its sandbox
+  is released. A subsession that reported success ends once its work is on
+  a branch, at no set time
+  ([Subsessions](coordination.md#subsessions)).
 - **Saved memory when disk is low.** Disk cleanup now also deletes the
   saved memory of sleeping Standard sessions and of Enhanced agents that do
   not restore a conversation, which it used to keep; their next wake

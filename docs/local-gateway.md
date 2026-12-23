@@ -996,8 +996,9 @@ of the session's branches, for an ended session and for an open one whose
 sandbox is `none` or `ending`, apart from `reason`: one entry per
 repository with `branch`, `outcome` (`refused`, `branch-moved`,
 `branch-deleted`, `commit-failed`, `publish-failed` or `checkout-kept`),
-`head`, `size` (a lower bound unless `whole`), `bound`, `command`, which
-raises the bound enough, for a refusal, `error`, git's error of a failed
+`head`, `size` (a lower bound unless `whole`; for `checkout-kept`, what the
+checkout takes of the server's disk, not measured unless `whole`), `bound`,
+`command`, which raises the bound enough, for a refusal, `error`, git's error of a failed
 commit or publish or the server's for a kept checkout, `note`, the words
 of [Teams](teams.md), `retry`, true when `run.republish` tries it;
 when false, `retry_reason` says why, as for a VM's failed commit and a
@@ -1433,6 +1434,8 @@ closes with the session adds its own `pull_request`, `unmerged_work`,
 | `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, without what an inbox read returned before it reported the success awaiting review, unless that is a question it never answered; or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
+| `kept_subsessions` | Attached subsessions that reported success and [stay open](coordination.md#after-a-subsession-reports-success) after the close; `run_ids`. |
+| `beside_subsessions` | Attached subsessions that reported success and run in this session's VM, so they end with it: their files are committed to their branches, and the ones git ignores are deleted; `run_ids`. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
@@ -1968,8 +1971,9 @@ of the caller's whose checkout the server keeps (reason `Checkout kept for
 branch <branch>: <reason>`), in place of its `ended` or `ready` item;
 `run.resume` takes the checkout up and `run.discard` deletes it. The item of
 a session with subsessions also carries `kept: [{run_id, title,
-repository, branch, reason}]`, one entry for each checkout kept of them, with
-`repository` for a subsession that has more than one; its reason is then
+repository, branch, reason, bytes}]`, one entry for each checkout kept of them, with
+`repository` for a subsession that has more than one and `bytes`, what it takes of
+the server's disk, once measured; its reason is then
 `Checkouts kept for <n> subsessions`, or ends `, and for <n> subsessions`
 after the session's own. A subsession whose parent is open has no item.
 `checkout-refused` is an open session of the caller's whose diff a refused

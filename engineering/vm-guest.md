@@ -2033,6 +2033,26 @@ workspace repository under the ref `refs/aether/sessions/<run-id>`, so
 `git gc` there never prunes it
 ([What stays after a session ends](../docs/failure-handling.md#what-stays-after-a-session-ends)).
 
+### Files kept from setup
+
+A returned subsession's checkout can be kept only for files git ignores
+([coordination.md](../docs/coordination.md#after-a-subsession-reports-success)).
+On the next boot from that disk, `Setup` names them in `ignored`, and the
+git service renames each into `ignored-aside/` at the root of the disk,
+beside `checkout/`, where the session has no path. `names` there is written
+and synced first, so a boot after one that stopped halfway puts everything
+back before it moves anything. Once the setup script has ended, also with a
+failure, PID 1 runs `guest return-ignored` as a child process and only then
+starts the session's command: PID 1 reaps every child itself, so it cannot
+wait for the git that tells tracked paths. `BootReply.ignored_moved` says
+which came back under another name, and `SetupReply.ignored_aside` that the
+helper knows the field at all: without it the server ends the start. The moves name the disk's own
+mount on both sides, as no rename crosses to the bind at the session's path.
+
+`Uncarried` with `unsaved` set also syncs the checkout's filesystem: its
+answer can end the VM while the session is frozen, and the server then
+keeps the disk for files that may still be in the guest's page cache.
+
 ### Working copies
 
 A working copy is `copies/<name>` on the primary checkout's disk, beside

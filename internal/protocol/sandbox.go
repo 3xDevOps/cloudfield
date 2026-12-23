@@ -99,6 +99,18 @@ type RunSandbox struct {
 // with one decimal.
 func DiskSize(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/(1<<30)) }
 
+// ByteSize is n bytes in KiB, MiB or GiB, to one decimal, as the dashboard
+// words the size of a kept checkout.
+func ByteSize(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+}
+
 // RunDisk is what a sandbox takes of the server's disk, in bytes, as of
 // MeasuredAt (RFC 3339). LimitBytes is the server's disk limit per
 // sandbox, absent on a server with no limit. The other two are set only

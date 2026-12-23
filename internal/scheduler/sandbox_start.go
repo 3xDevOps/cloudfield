@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/credscan"
@@ -781,6 +782,9 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		}
 	}
 	waits := s.markReturn(ctx, entry, err)
+	if setup, failed := errors.AsType[*runtime.SetupError](err); failed && s.opensAgain(ctx, entry.runID) {
+		err = setupFailure(setup)
+	}
 	s.sandboxGone(entry, err)
 	if !waits {
 		s.showNotStarted(ctx, entry)
@@ -789,6 +793,39 @@ func (s *Scheduler) startFailed(ctx context.Context, entry *supervised, err erro
 		s.askToStart(context.WithoutCancel(ctx), entry.runID, held.Reason)
 	}
 	return err
+}
+
+// opensAgain reports whether run is a returned subsession being opened
+// again: its parent, an agent, decides on what is shown of it.
+func (s *Scheduler) opensAgain(ctx context.Context, run domain.RunID) bool {
+	r, err := s.cfg.Store.ChildReturn(context.WithoutCancel(ctx), run)
+	return err == nil && r.State == domain.ChildReturnOpening
+}
+
+const maxSetupLine = 160
+
+// setupFailure is the exit status of a setup script with the last line it
+// printed, in words publicRunStatusReason does not take for the script's
+// whole output, which it drops. Secrets are masked in it already.
+func setupFailure(setup *runtime.SetupError) error {
+	line := ""
+	for l := range strings.Lines(setup.Output) {
+		if l = strings.TrimSpace(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, l)); l != "" {
+			line = l
+		}
+	}
+	if line == "" {
+		return fmt.Errorf("its setup failed with exit status %d and printed nothing", setup.ExitCode)
+	}
+	if runes := []rune(line); len(runes) > maxSetupLine {
+		line = string(runes[:maxSetupLine]) + "..."
+	}
+	return fmt.Errorf("its setup failed with exit status %d; the last line it printed: %s", setup.ExitCode, line)
 }
 
 // showNotStarted gives entry's open session, left with no sandbox and a

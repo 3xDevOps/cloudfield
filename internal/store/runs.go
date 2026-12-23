@@ -217,7 +217,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
 		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.HeldReason, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
-		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached, &r.OpenSubsessions, &subsessionsEndedAt); err != nil {
+		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached, &r.OpenSubsessions, &subsessionsEndedAt, &r.KeptOpen); err != nil {
 		return nil, err
 	}
 	if startPR != "" {
@@ -267,9 +267,10 @@ func runSnapshotQuery(table, where string) string {
 		(SELECT MIN(created_at) FROM run_messages WHERE run_messages.to_run = runs.id AND ` + unreadMessage + `),
 		COALESCE(child.parent_run_id, ''), COALESCE(child.root_run_id, ''),
 		COALESCE(child.purpose, ''), COALESCE(child.detached, 0),
-		(SELECT COUNT(*) FROM run_children rc WHERE rc.parent_run_id = runs.id AND ` + openChild + `),
-		(SELECT MAX(ended.finished_at) FROM run_children rc JOIN visible_runs ended ON ended.id = rc.run_id
-			WHERE rc.parent_run_id = runs.id AND rc.detached = 0 AND ended.status IN (` + terminalStatuses + `))
+		(SELECT COUNT(*) FROM run_children rc WHERE rc.parent_run_id = runs.id AND ` + owedChild + `),
+		(SELECT MAX(` + resultAt + `) FROM run_children rc JOIN visible_runs ended ON ended.id = rc.run_id
+			WHERE rc.parent_run_id = runs.id AND rc.detached = 0),
+		COALESCE((SELECT cr_ret.reason FROM child_returns cr_ret WHERE cr_ret.run_id = runs.id AND ` + openReturn + `), '')
 		FROM ` + table + ` AS runs
 		LEFT JOIN run_children child ON child.run_id = runs.id
 		LEFT JOIN room_messages question
@@ -800,24 +801,24 @@ func (d *DB) SetRunCheckout(ctx context.Context, id domain.RunID, worktree, bran
 }
 
 func (d *DB) UpdateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, holdKept, "", "")
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, holdKept, "", "", nil)
 }
 
 // FinishRunReported records an agent's success/failure outcome, either
 // parking an interactive run or finishing a background run, and marks it
 // unseen and unopened.
 func (d *DB) FinishRunReported(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, true, false, holdKept, "", "")
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, true, false, holdKept, "", "", nil)
 }
 
 // FinishRunByMember records a close or kill a member asked for. The member
 // has dealt with the run, so it ends opened whatever it was before.
 func (d *DB) FinishRunByMember(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, holdKept, "", "")
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, holdKept, "", "", nil)
 }
 
 func (d *DB) StartedRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, holdEnded, "", "")
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, holdEnded, "", "", nil)
 }
 
 // holdWrite is what a status write does to a hold of the run's start for
@@ -836,11 +837,11 @@ const (
 )
 
 func (d *DB) HoldRunForOwner(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, heldReason string) (RunStatusStamp, error) {
-	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, holdBegun, heldReason, "")
+	return d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, false, holdBegun, heldReason, "", nil)
 }
 
 func (d *DB) FinishRunForParent(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time) (RunStatusStamp, error) {
-	stamp, err := d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, holdKept, "", attachedRun)
+	stamp, err := d.updateRunStatus(ctx, id, status, reason, activity, startedAt, finishedAt, false, true, holdKept, "", attachedRun, nil)
 	if errors.Is(err, ErrNotFound) {
 		err = fmt.Errorf("store: finish session %s: %w", id, ErrConflict)
 	}
@@ -859,8 +860,9 @@ const attachedRun = ` AND NOT EXISTS (SELECT 1 FROM run_children WHERE run_id = 
 // that holds a start for the run's owner, so each held start is its own
 // while held_for_owner_at keeps the first of the current hold, which ends
 // once the run is running. Every write increases status_seq, since each is
-// published. SET expressions see the row before the update.
-func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, reported, byMember bool, hold holdWrite, heldReason, attached string) (RunStatusStamp, error) {
+// published. SET expressions see the row before the update. first, when set,
+// runs before it in the same transaction, and its error undoes the write.
+func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain.RunStatus, reason string, activity domain.RunActivity, startedAt, finishedAt *time.Time, reported, byMember bool, hold holdWrite, heldReason, attached string, first func(*sql.Tx) error) (RunStatusStamp, error) {
 	held := hold == holdBegun
 	if !status.Valid() {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: invalid status %q", status)
@@ -885,6 +887,11 @@ func (d *DB) updateRunStatus(ctx context.Context, id domain.RunID, status domain
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if first != nil {
+		if err = first(tx); err != nil {
+			return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
+		}
+	}
 	if err = recordTransition(ctx, tx, id, status, reason, activity, changed, changed); err != nil {
 		return RunStatusStamp{}, fmt.Errorf("store: update session status: %w", err)
 	}

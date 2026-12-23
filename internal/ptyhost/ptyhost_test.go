@@ -2616,3 +2616,54 @@ func TestObserveAgentOutput(t *testing.T) {
 		t.Fatalf("observed %q", a.output)
 	}
 }
+
+func TestSealInputOrdersATypedLineWithTheEnd(t *testing.T) {
+	h, _ := newTestHost(t)
+	att := newFakeAtt()
+	stdin := att.captureStdin()
+	key := RunSession("run_seal")
+	if err := h.StartSession(t.Context(), key, att); err != nil {
+		t.Fatal(err)
+	}
+	hnd := startAttach(t, h, "run_seal", "m1", 80, 24, false)
+	waitAttached(t, h, "run_seal", 1)
+	hnd.typeKeys(t, "before\r")
+	waitFor(t, "the line before", func() bool { return strings.Contains(stdin.String(), "before\r") && !h.Submitted(key).IsZero() })
+	seen := h.Submitted(key)
+
+	refused := errors.New("not now")
+	ran, err := h.SealInput([]SessionKey{key, "run-shell:gone"}, func() error {
+		hnd.typeKeys(t, "during\r")
+		time.Sleep(50 * time.Millisecond)
+		if strings.Contains(stdin.String(), "during") || !h.Submitted(key).Equal(seen) {
+			t.Error("a line reached the terminal inside the seal")
+		}
+		return refused
+	})
+	if !ran || !errors.Is(err, refused) {
+		t.Fatalf("SealInput = %v, %v", ran, err)
+	}
+	waitFor(t, "the line once the end was refused", func() bool { return strings.Contains(stdin.String(), "during\r") && h.Submitted(key).After(seen) })
+
+	s := h.lookup(key)
+	s.stdinMu.Lock()
+	ran, err = h.SealInput([]SessionKey{key}, func() error { t.Error("ran beside a write"); return nil })
+	s.stdinMu.Unlock()
+	if ran || err != nil {
+		t.Fatalf("SealInput beside a write = %v, %v", ran, err)
+	}
+
+	seen = h.Submitted(key)
+	if ran, err = h.SealInput([]SessionKey{key}, func() error { hnd.typeKeys(t, "late\r"); return nil }); !ran || err != nil {
+		t.Fatalf("SealInput = %v, %v", ran, err)
+	}
+	if err = hnd.wait(t); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("the attach after the end = %v, want ErrSessionEnded", err)
+	}
+	if err = h.Inject(t.Context(), key, "Ada", "", "later", "\r"); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("Inject after the end = %v", err)
+	}
+	if got := stdin.String(); strings.Contains(got, "late") || !h.Submitted(key).Equal(seen) {
+		t.Fatalf("the ended terminal took %q", got)
+	}
+}

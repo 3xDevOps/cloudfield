@@ -101,7 +101,7 @@ func TestAHelperWhoseReportIsReadLaterIsReleasedOnTheHelperTime(t *testing.T) {
 	e := helperEnv(t, p)
 	parent := e.launchACP(t, "parent")
 	entry := e.helperAsleep(t, parent, "read-late", domain.ActivityFinished, 5*time.Minute)
-	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeSuccess)
+	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeFailure)
 	e.sched.mu.Lock()
 	reported := entry.timed.Finished
 	e.sched.mu.Unlock()
@@ -199,7 +199,7 @@ func TestHelperMessageDuringProofKeepsTheSandbox(t *testing.T) {
 	ctx := t.Context()
 	parent := e.launchACP(t, "parent")
 	entry := e.helperAsleep(t, parent, "during-proof", domain.ActivityFinished, 2*time.Hour)
-	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeSuccess)
+	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeFailure)
 	if _, _, _, err := e.db.DeliverRunMessages(ctx, parent.ID, "", 16); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestHelperDeliveryDuringProofStartsTheShorterWait(t *testing.T) {
 	ctx := t.Context()
 	parent := e.launchACP(t, "parent")
 	entry := e.helperAsleep(t, parent, "read-during-proof", domain.ActivityFinished, 2*time.Hour)
-	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeSuccess)
+	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeFailure)
 	p.during = func() {
 		p.during = nil // Prove holds p.mu.
 		batch, _, _, err := e.db.DeliverRunMessages(ctx, parent.ID, "", 16)
@@ -270,4 +270,18 @@ func TestHelperDeliveryDuringProofStartsTheShorterWait(t *testing.T) {
 		t.Fatal("the helper is still held 16 minutes after delivery")
 	}
 	e.waitReleased(t, entry.runID)
+}
+
+// A subsession whose success is on its way back to its parent, or kept open
+// for it, is no timer's to release: a release commits and publishes.
+func TestATimerLeavesASubsessionThatReportedSuccess(t *testing.T) {
+	t.Parallel()
+	p := &proofs{}
+	e := helperEnv(t, p)
+	parent := e.launchACP(t, "parent")
+	entry := e.helperAsleep(t, parent, "reported", domain.ActivityFinished, 2*time.Hour)
+	e.reports(t, entry.runID, parent.ID, store.CoordOutcomeSuccess)
+	if e.timedSweep(t, entry, time.Now().UTC().Add(48*time.Hour)) || p.asked() != 0 {
+		t.Fatal("a timed release took the sandbox of a subsession that reported success")
+	}
 }

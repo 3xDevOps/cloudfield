@@ -13,7 +13,7 @@ import { AnswerRows, listedFooter, RequestAction, RequestActions, RequestFooter 
 import { RequestSection } from '@/components/ui/request-section'
 import { StateBadge, type Mark, type Tone } from '@/components/ui/status-dot'
 import { Textarea } from '@/components/ui/textarea'
-import { KeptCheckouts, KeptReason, useMayDiscard } from '@/components/unpublished-branches'
+import { checkoutSize, KeptCheckouts, KeptReason, measured, useMayDiscard } from '@/components/unpublished-branches'
 import { type Always, api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useCanResume } from '@/lib/resume'
@@ -522,7 +522,7 @@ function DiscardKept({ run, title }: { run: RunRecord; title?: string }) {
 type Kept = NonNullable<AttentionItem['kept']>[number]
 
 /** One session's kept checkouts, with the Resume and Discard that act on that session once its record loads. */
-function KeptRow({ runID, title, own = false, checkouts }: { runID: string; title: string; own?: boolean; checkouts: Pick<Kept, 'branch' | 'reason' | 'repository'>[] }) {
+function KeptRow({ runID, title, own = false, checkouts }: { runID: string; title: string; own?: boolean; checkouts: Pick<Kept, 'branch' | 'reason' | 'repository' | 'bytes'>[] }) {
   const run = useStore((s) => s.runs[runID])
   const navigate = useStore((s) => s.navigate)
   return (
@@ -533,9 +533,9 @@ function KeptRow({ runID, title, own = false, checkouts }: { runID: string; titl
             <span className="line-clamp-2 wrap-anywhere">{title}</span>
           </Button>
         )}
-        {checkouts.map(({ branch, reason, repository }, index) => (
+        {checkouts.map(({ branch, reason, repository, bytes }, index) => (
           <KeptReason key={index} reason={reason}>
-            <p className="text-ui-sm wrap-anywhere text-muted"><Code>{branch}</Code>{repository && ` in ${repository}`}</p>
+            <p className="text-ui-sm wrap-anywhere text-muted"><Code>{branch}</Code>{repository && ` in ${repository}`} ({checkoutSize(bytes)})</p>
           </KeptReason>
         ))}
       </div>
@@ -553,7 +553,7 @@ const keptSection = 'md:@min-[21rem]:pl-14.5'
 const keptShown = 5
 
 /** The checkouts kept for an ended session's subsessions, one row a subsession, after its own. */
-function KeptGroup({ kept, own, runID, title }: { kept: Kept[]; own: Pick<Kept, 'branch' | 'reason'>[]; runID: string; title: string }) {
+function KeptGroup({ kept, own, runID, title }: { kept: Kept[]; own: Pick<Kept, 'branch' | 'reason' | 'bytes'>[]; runID: string; title: string }) {
   const [all, setAll] = useState(false)
   const subsessions = new Map<string, Kept[]>()
   for (const entry of kept) subsessions.set(entry.run_id, [...(subsessions.get(entry.run_id) ?? []), entry])
@@ -614,10 +614,10 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
   const Inline = holder && answers ? undefined : refused ? undefined : inline(item, action?.kind === 'reply')
   const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)
-  const checkouts = item.kind === 'checkout-kept' ? run?.publish_refusals?.filter((r) => r.outcome === 'checkout-kept') : undefined
+  const checkouts = item.kind === 'checkout-kept' ? run?.publish_refusals?.filter((r) => r.outcome === 'checkout-kept').map((r) => ({ ...r, bytes: measured(r) })) : undefined
   // A deleted parent's item is named by one of the subsessions it lists.
   const listsItself = item.kept?.some((entry) => entry.run_id === item.run_id)
-  const own = item.kept && !listsItself ? (checkouts ?? []).filter((r) => r.kept).map((r) => ({ branch: r.branch, reason: r.error || r.note })) : []
+  const own = item.kept && !listsItself ? (checkouts ?? []).filter((r) => r.kept).map((r) => ({ branch: r.branch, reason: r.error || r.note, bytes: measured(r) })) : []
   const noteID = useId()
   // A carried session's start request is its owner's to answer, not an agent's permission: it is labelled as one, and
   // says in full why it waits and since when.

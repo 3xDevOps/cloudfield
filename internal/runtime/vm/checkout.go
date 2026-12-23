@@ -104,13 +104,13 @@ func (e *engine) checkoutIdentities(rec *record) ([]guest.Checkout, error) {
 		if err != nil {
 			return nil, fmt.Errorf("vm runtime: checkout at %s: %w", c.Target, err)
 		}
-		settings, exclude := now.Settings, now.Exclude
-		now.Settings, now.Exclude = "", ""
+		settings, exclude, ignored := now.Settings, now.Exclude, now.Ignored
+		now.Settings, now.Exclude, now.Ignored = "", "", ""
 		if ok && now != c.Checkout {
 			rec.CheckoutDisks[i].Checkout, moved = now, true
 		}
 		out[i] = rec.CheckoutDisks[i].Checkout
-		out[i].Settings, out[i].Exclude = settings, exclude
+		out[i].Settings, out[i].Exclude, out[i].Ignored = settings, exclude, ignored
 	}
 	if moved {
 		return out, e.store(rec)

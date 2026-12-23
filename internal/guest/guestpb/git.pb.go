@@ -199,7 +199,10 @@ type Checkout struct {
 	ResetToken string `protobuf:"bytes,13,opt,name=reset_token,json=resetToken,proto3" json:"reset_token,omitempty"`
 	// reset_agent is the harness of the session's agent, which decides what
 	// that reset sets aside.
-	ResetAgent    string `protobuf:"bytes,14,opt,name=reset_agent,json=resetAgent,proto3" json:"reset_agent,omitempty"`
+	ResetAgent string `protobuf:"bytes,14,opt,name=reset_agent,json=resetAgent,proto3" json:"reset_agent,omitempty"`
+	// ignored are paths of the checkout that the helper moves out of the
+	// session's reach until its setup script has ended.
+	Ignored       []string `protobuf:"bytes,15,rep,name=ignored,proto3" json:"ignored,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -332,9 +335,18 @@ func (x *Checkout) GetResetAgent() string {
 	return ""
 }
 
+func (x *Checkout) GetIgnored() []string {
+	if x != nil {
+		return x.Ignored
+	}
+	return nil
+}
+
 type SetupReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Resets        []*CheckoutReset       `protobuf:"bytes,1,rep,name=resets,proto3" json:"resets,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Resets []*CheckoutReset       `protobuf:"bytes,1,rep,name=resets,proto3" json:"resets,omitempty"`
+	// ignored_aside is set by a helper that knows Checkout.ignored.
+	IgnoredAside  bool `protobuf:"varint,2,opt,name=ignored_aside,json=ignoredAside,proto3" json:"ignored_aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -374,6 +386,13 @@ func (x *SetupReply) GetResets() []*CheckoutReset {
 		return x.Resets
 	}
 	return nil
+}
+
+func (x *SetupReply) GetIgnoredAside() bool {
+	if x != nil {
+		return x.IgnoredAside
+	}
+	return false
 }
 
 // CheckoutReset names what the boot removed from the git settings of the
@@ -3217,8 +3236,11 @@ func (x *PatchReply) GetForkTree() string {
 }
 
 type UncarriedRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// unsaved asks for what a checkout that goes with no commit made of it
+	// would lose too, such as ignored files.
+	Unsaved       bool `protobuf:"varint,2,opt,name=unsaved,proto3" json:"unsaved,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3258,6 +3280,13 @@ func (x *UncarriedRequest) GetKey() string {
 		return x.Key
 	}
 	return ""
+}
+
+func (x *UncarriedRequest) GetUnsaved() bool {
+	if x != nil {
+		return x.Unsaved
+	}
+	return false
 }
 
 // UncarriedWork is one thing Uncarried found: its kind, its name, such as a
@@ -3323,8 +3352,11 @@ func (x *UncarriedWork) GetCommit() string {
 }
 
 type UncarriedReply struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Work          []*UncarriedWork       `protobuf:"bytes,1,rep,name=work,proto3" json:"work,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Work  []*UncarriedWork       `protobuf:"bytes,1,rep,name=work,proto3" json:"work,omitempty"`
+	// unsaved says the guest listed what the request's unsaved asks for. A
+	// guest older than the field leaves it false.
+	Unsaved       bool `protobuf:"varint,2,opt,name=unsaved,proto3" json:"unsaved,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3364,6 +3396,13 @@ func (x *UncarriedReply) GetWork() []*UncarriedWork {
 		return x.Work
 	}
 	return nil
+}
+
+func (x *UncarriedReply) GetUnsaved() bool {
+	if x != nil {
+		return x.Unsaved
+	}
+	return false
 }
 
 type CutRequest struct {
@@ -4331,7 +4370,7 @@ const file_git_proto_rawDesc = "" +
 	"GitFailure\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"G\n" +
 	"\fSetupRequest\x127\n" +
-	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xe5\x02\n" +
+	"\tcheckouts\x18\x01 \x03(\v2\x19.aether.guest.v1.CheckoutR\tcheckouts\"\xff\x02\n" +
 	"\bCheckout\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x16\n" +
@@ -4350,10 +4389,12 @@ const file_git_proto_rawDesc = "" +
 	"\vreset_token\x18\r \x01(\tR\n" +
 	"resetToken\x12\x1f\n" +
 	"\vreset_agent\x18\x0e \x01(\tR\n" +
-	"resetAgent\"D\n" +
+	"resetAgent\x12\x18\n" +
+	"\aignored\x18\x0f \x03(\tR\aignored\"i\n" +
 	"\n" +
 	"SetupReply\x126\n" +
-	"\x06resets\x18\x01 \x03(\v2\x1e.aether.guest.v1.CheckoutResetR\x06resets\"Q\n" +
+	"\x06resets\x18\x01 \x03(\v2\x1e.aether.guest.v1.CheckoutResetR\x06resets\x12#\n" +
+	"\rignored_aside\x18\x02 \x01(\bR\fignoredAside\"Q\n" +
 	"\rCheckoutReset\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\aremoved\x18\x02 \x03(\tR\aremoved\x12\x14\n" +
@@ -4525,15 +4566,17 @@ const file_git_proto_rawDesc = "" +
 	"\x04base\x18\x01 \x01(\tR\x04base\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1c\n" +
 	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x1b\n" +
-	"\tfork_tree\x18\x04 \x01(\tR\bforkTree\"$\n" +
+	"\tfork_tree\x18\x04 \x01(\tR\bforkTree\">\n" +
 	"\x10UncarriedRequest\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\"O\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
+	"\aunsaved\x18\x02 \x01(\bR\aunsaved\"O\n" +
 	"\rUncarriedWork\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
-	"\x06commit\x18\x03 \x01(\tR\x06commit\"D\n" +
+	"\x06commit\x18\x03 \x01(\tR\x06commit\"^\n" +
 	"\x0eUncarriedReply\x122\n" +
-	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\"R\n" +
+	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\x12\x18\n" +
+	"\aunsaved\x18\x02 \x01(\bR\aunsaved\"R\n" +
 	"\n" +
 	"CutRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x122\n" +

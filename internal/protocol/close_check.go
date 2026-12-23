@@ -13,6 +13,13 @@ const (
 	CloseWarningMessages     = "messages"
 	CloseWarningAwaited      = "awaited"
 	CloseWarningSubsessions  = "subsessions"
+	// CloseWarningKeptSubsessions names the subsessions that stay open after
+	// the close.
+	CloseWarningKeptSubsessions = "kept_subsessions"
+	// CloseWarningBesideSubsessions names the finished subsessions that end
+	// with the closed session because they run in its VM: their files are
+	// committed, and the ones git ignores are deleted.
+	CloseWarningBesideSubsessions = "beside_subsessions"
 )
 
 // RunCloseCheckParams.Outcome is the close the caller means: "merged",

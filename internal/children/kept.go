@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -67,11 +68,27 @@ func (s *Service) noticeKept(ctx context.Context) error {
 func (s *Service) keptNotice(ctx context.Context, c *domain.ChildReservation, kept []domain.PublishRefusal) string {
 	cli := s.cfg.Runs.RunCLI(ctx, c.ParentRunID)
 	var b strings.Builder
+	if !slices.ContainsFunc(kept, func(r domain.PublishRefusal) bool { return !strings.HasPrefix(r.Failure, domain.KeptIgnored) }) {
+		fmt.Fprintf(&b, "Subsession %s (%s) reported success and ended. All its commits are on a branch. Cloudfield removed its sandbox and keeps its checkout for the files git ignores.", c.RunID, c.Purpose)
+		fmt.Fprintf(&b, "\nA message opens it again in the same conversation, with those files: %s send --to %s --body <text>", cli, c.RunID)
+		fmt.Fprintf(&b, "\nTo delete the checkout with those files, which cannot be undone: %s subsession discard --run-id %s", cli, c.RunID)
+		for _, row := range kept {
+			fmt.Fprintf(&b, "\nBranch %s, %s: %s", row.Branch, keptSize(row), row.Failure)
+		}
+		return b.String()
+	}
 	fmt.Fprintf(&b, "Cloudfield keeps the checkout of your subsession %s (%s), which ended: it holds work no branch has.", c.RunID, c.Purpose)
 	fmt.Fprintf(&b, "\nTo delete the checkout with that work, which cannot be undone: %s subsession discard --run-id %s", cli, c.RunID)
 	b.WriteString("\nIf the work matters, leave it: Cloudfield keeps the checkout, and asks your session's owner about it once your session ends. They can resume the subsession to save the work.")
 	for _, row := range kept {
-		fmt.Fprintf(&b, "\nBranch %s: %s", row.Branch, row.Failure)
+		fmt.Fprintf(&b, "\nBranch %s, %s: %s", row.Branch, keptSize(row), row.Failure)
 	}
 	return b.String()
+}
+
+func keptSize(row domain.PublishRefusal) string {
+	if n := row.CheckoutBytes(); n != nil {
+		return protocol.ByteSize(*n) + " on the server"
+	}
+	return "size not measured"
 }

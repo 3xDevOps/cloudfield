@@ -131,7 +131,7 @@ func (s *Server) keptItems(ctx context.Context, ws domain.WorkspaceID, actor per
 			if i := slices.IndexFunc(run.Extras, func(r domain.RunRepo) bool { return r.Key == row.Key }); i >= 0 {
 				name = run.Extras[i].Name
 			}
-			g.below = append(g.below, protocol.AttentionKept{RunID: string(run.ID), Title: push.RunTitle(run), Repository: name, Branch: row.Branch, Reason: row.Failure})
+			g.below = append(g.below, protocol.AttentionKept{RunID: string(run.ID), Title: push.RunTitle(run), Repository: name, Branch: row.Branch, Reason: row.Failure, Bytes: row.CheckoutBytes()})
 		}
 	}
 	for _, g := range order {

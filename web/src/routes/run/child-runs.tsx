@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Network } from '@/components/icons'
 import type { ExtraItem } from '@/components/run-actions'
 import { countWords } from '@/components/shell/status-counts'
+import { checkoutSize } from '@/components/unpublished-branches'
 import { Button } from '@/components/ui/button'
 import { type Mark, StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { api, type Api } from '@/lib/api'
@@ -119,6 +120,10 @@ function ChildRow({ child }: { child: Child }) {
         {[label, [child.harness, child.model].filter(Boolean).join(' / ')].join(' / ')} / <Account child={child} /> / {child.cost_usd === undefined ? 'Cost not reported' : money.format(child.cost_usd)}
       </p>
       {child.report && <p className="pl-5.5 text-ui-sm break-words">{child.report.summary}</p>}
+      {child.kept_open && <p className="pl-5.5 text-ui-sm break-words">Stays open: {child.kept_open}</p>}
+      {child.kept_checkouts?.map((kept) => (
+        <p key={kept.branch} className="pl-5.5 text-ui-sm break-words">Checkout kept ({checkoutSize(kept.bytes)}): {kept.reason}</p>
+      ))}
       {child.error && (waiting
         ? <p className="ml-5.5 max-h-28 overflow-auto rounded-control border border-seam bg-chrome px-2 py-1.5 font-code text-ui-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-text">{child.error}</p>
         : <p className="pl-5.5 text-ui-sm break-words text-state-failed">{child.error}</p>)}

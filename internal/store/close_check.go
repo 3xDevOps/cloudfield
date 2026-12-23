@@ -32,6 +32,12 @@ type CloseDependents struct {
 	Children []domain.RunID
 	// Live lists those of Children still queued, starting or running.
 	Live []domain.RunID
+	// Kept lists the attached subsessions that stay open when it closes:
+	// they reported success and their work is not proven saved.
+	Kept []domain.RunID
+	// Beside lists such ones that end with it all the same: they run in its
+	// VM.
+	Beside []domain.RunID
 }
 
 // CloseCheckStore reads what a close would affect.
@@ -94,6 +100,14 @@ func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.
 		ORDER BY t.created_at, t.run_id`, run); err != nil {
 		return out, fmt.Errorf("store: close dependents: live subsessions: %w", err)
 	}
+	if out.Kept, err = d.runIDs(ctx, `SELECT cr_ret.run_id FROM child_returns cr_ret JOIN run_children p ON p.run_id = cr_ret.run_id
+		WHERE p.parent_run_id = ?1 AND `+outlivesParent+` ORDER BY p.created_at, p.run_id`, run); err != nil {
+		return out, fmt.Errorf("store: close dependents: kept subsessions: %w", err)
+	}
+	if out.Beside, err = d.runIDs(ctx, `SELECT cr_ret.run_id FROM child_returns cr_ret JOIN run_children p ON p.run_id = cr_ret.run_id
+		WHERE p.parent_run_id = ?1 AND `+openReturn+` AND `+besideHost+` ORDER BY p.created_at, p.run_id`, run); err != nil {
+		return out, fmt.Errorf("store: close dependents: subsessions in its VM: %w", err)
+	}
 	return out, nil
 }
 
@@ -103,7 +117,8 @@ const closingChildren = `WITH RECURSIVE tree(run_id, created_at) AS (
 		SELECT ?1, 0
 		UNION
 		SELECT rc.run_id, rc.created_at FROM run_children rc JOIN tree t ON rc.parent_run_id = t.run_id LEFT JOIN visible_runs r ON r.id = rc.run_id
-		WHERE rc.detached = 0 AND (rc.state IN ('queued', 'launching')
+		WHERE rc.detached = 0 AND NOT EXISTS (SELECT 1 FROM child_returns cr_ret WHERE cr_ret.run_id = rc.run_id AND ` + outlivesParent + `)
+			AND (rc.state IN ('queued', 'launching')
 			OR (rc.state = 'started' AND r.status NOT IN ('merged', 'abandoned', 'failed', 'interrupted') AND NOT (r.status = 'completed' AND r.review = 'accepted'))))
 	`
 

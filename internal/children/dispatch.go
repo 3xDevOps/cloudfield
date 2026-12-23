@@ -432,6 +432,25 @@ func (s *Service) settle(ctx context.Context) error {
 		closed := !gone && (parent.Status == domain.RunMerged ||
 			(parent.Status == domain.RunAbandoned && parent.Reason != "killed") ||
 			(parent.Status == domain.RunCompleted && parent.Review == domain.ReviewAccepted))
+		besideParent := false
+		if !c.Detached && parentEnded && childLive {
+			// Its end would commit and publish work that keeps it open, or
+			// that nobody has checked yet: only a person ends it now.
+			outlives, err := s.cfg.Store.ChildOutlivesParent(ctx, c.RunID)
+			if err != nil {
+				return err
+			}
+			// Asked of the scheduler too: once the VM is gone, the store
+			// no longer tells it from one that moved to a VM of its own.
+			if outlives && !s.cfg.Runs.BesideParent(c.RunID) {
+				continue
+			}
+			// The end of its parent's VM took its sandbox: nothing is left
+			// that it stays open for.
+			if besideParent, err = s.cfg.Store.ChildReturnStands(ctx, c.RunID); err != nil {
+				return err
+			}
+		}
 		if !c.Detached && parentEnded && closed && childErr == nil {
 			// A child still provisioning cannot be closed; stop it first.
 			if child.Status == domain.RunQueued || child.Status == domain.RunProvisioning {
@@ -467,7 +486,7 @@ func (s *Service) settle(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if childLive && !gone && !parent.Status.Final() && (reported || finished(child)) {
+			if childLive && !gone && !parent.Status.Final() && !besideParent && (reported || finished(child)) {
 				continue
 			}
 			if stopErr := s.stop(ctx, c, true); stopErr != nil {

@@ -965,6 +965,96 @@ type fakeGit struct {
 	vm bool
 	// launchBranchErr fails CheckLaunchBranch.
 	launchBranchErr error
+	// prove answers ProveSaved, which proves everything while it is nil,
+	// and savedErr CheckSaved.
+	prove    func(run domain.RunID) error
+	savedErr error
+	// ignored are the ignored paths ProveSaved names, ignoredKept what
+	// KeepIgnored holds, and keepIgnoredErr fails it.
+	ignored        []string
+	ignoredKept    []domain.SavedCheckout
+	keepIgnoredErr error
+	// ignoredSyncs counts the calls of SyncIgnored, which answers with
+	// syncIgnoredErr.
+	ignoredSyncs   int
+	syncIgnoredErr error
+	// ignoredMoves are the calls of SetIgnoredAside and ReturnIgnored, which
+	// answers with ignoredMoved.
+	ignoredMoves, ignoredMoved []string
+}
+
+func (g *fakeGit) proveSaved(prove func(run domain.RunID) error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.prove = prove
+}
+
+func (g *fakeGit) ProveSaved(_ context.Context, run, _ *domain.Run) ([]domain.SavedCheckout, error) {
+	g.mu.Lock()
+	prove, ignored := g.prove, g.ignored
+	g.mu.Unlock()
+	if prove != nil {
+		if err := prove(run.ID); err != nil {
+			return nil, err
+		}
+	}
+	return []domain.SavedCheckout{{Key: run.ID, Workspace: run.WorkspaceID, Commit: strings.Repeat("a", 40), Ignored: ignored}}, nil
+}
+
+func (g *fakeGit) SyncIgnored(context.Context, []domain.SavedCheckout) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ignoredSyncs++
+	return g.syncIgnoredErr
+}
+
+func (g *fakeGit) CheckoutBytes(context.Context, domain.RunID) (int64, bool) { return 3 << 20, true }
+
+func (g *fakeGit) KeepIgnored(saved []domain.SavedCheckout) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.keepIgnoredErr != nil {
+		return g.keepIgnoredErr
+	}
+	g.ignoredKept = saved
+	return nil
+}
+
+func (g *fakeGit) ForgetReturn([]domain.SavedCheckout) error {
+	return g.KeepIgnored(nil)
+}
+
+func (g *fakeGit) SetIgnoredAside(context.Context, domain.RunID) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ignoredMoves = append(g.ignoredMoves, "aside")
+	return nil
+}
+
+func (g *fakeGit) ReturnIgnored(context.Context, domain.RunID) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ignoredMoves = append(g.ignoredMoves, "back")
+	return g.ignoredMoved, nil
+}
+
+func (g *fakeGit) IgnoredKept(key domain.RunID) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, c := range g.ignoredKept {
+		if c.Key == key {
+			return c.Ignored, nil
+		}
+	}
+	return nil, nil
+}
+
+func (g *fakeGit) PinSaved(context.Context, []domain.SavedCheckout) error { return nil }
+
+func (g *fakeGit) CheckSaved(context.Context, *domain.Run, []domain.SavedCheckout) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.savedErr == nil, g.savedErr
 }
 
 func newFakeGit(root string) *fakeGit {
@@ -1465,6 +1555,10 @@ type fakePTYSession struct {
 	// submitted is when a person last pressed Enter in the terminal.
 	submitted time.Time
 	ended     bool
+	// input is held while a line is accepted, and by SealInput, which sets
+	// sealed once its function succeeds.
+	input  sync.Mutex
+	sealed bool
 	// printing makes every LastOutput report output just now, as a working
 	// agent's spinner does.
 	printing bool
@@ -1648,12 +1742,38 @@ func (p *fakePTY) Submitted(key ptyhost.SessionKey) time.Time {
 	return sess.submitted
 }
 
-// submit has a person type a prompt into run's terminal.
-func (p *fakePTY) submit(run domain.RunID) {
+// submit has a person type a prompt into run's terminal, and reports
+// whether the terminal took it.
+func (p *fakePTY) submit(run domain.RunID) bool {
 	sess := p.session(run)
+	sess.input.Lock()
+	defer sess.input.Unlock()
+	if sess.sealed {
+		return false
+	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	sess.submitted = time.Now()
+	return true
+}
+
+func (p *fakePTY) SealInput(keys []ptyhost.SessionKey, fn func() error) (bool, error) {
+	var held []*fakePTYSession
+	for _, key := range keys {
+		p.mu.Lock()
+		sess := p.sessions[key]
+		p.mu.Unlock()
+		if sess != nil {
+			sess.input.Lock()
+			defer sess.input.Unlock()
+			held = append(held, sess)
+		}
+	}
+	err := fn()
+	for _, sess := range held {
+		sess.sealed = err == nil
+	}
+	return true, err
 }
 
 func (p *fakePTY) LastInput(key ptyhost.SessionKey) (time.Time, bool) {

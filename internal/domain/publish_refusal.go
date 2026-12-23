@@ -58,3 +58,12 @@ type PublishRefusal struct {
 	UpdatedAt time.Time
 	Told      bool
 }
+
+// CheckoutBytes is what r's kept checkout takes of the server's disk, nil
+// when it was not measured or r keeps none.
+func (r PublishRefusal) CheckoutBytes() *int64 {
+	if r.Outcome != PublishCheckoutKept || !r.Whole {
+		return nil
+	}
+	return &r.Size
+}

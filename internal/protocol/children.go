@@ -134,6 +134,11 @@ type Child struct {
 	// Error is why the child was refused, or why a started child stopped on
 	// an error.
 	Error string `json:"error,omitempty"`
+	// KeptOpen is why a child that reported success stays open.
+	KeptOpen string `json:"kept_open,omitempty"`
+	// KeptCheckouts are the checkouts the server keeps of an ended child,
+	// one for each repository.
+	KeptCheckouts []ChildKept `json:"kept_checkouts,omitempty"`
 	// PurposeRedacted and ErrorRedacted mark a field a carried session wrote
 	// that the caller does not read: the field is then the line that says
 	// who does.
@@ -183,9 +188,12 @@ type ChildDiscardResult struct {
 }
 
 // ChildKept is why the server kept the checkout of a child's branch.
+// Bytes is what the checkout takes of the server's disk, absent when it was
+// not measured.
 type ChildKept struct {
 	Branch string `json:"branch"`
 	Reason string `json:"reason"`
+	Bytes  *int64 `json:"bytes,omitempty"`
 }
 
 // ChildSettings is a member's child-run setting; child runs are on until

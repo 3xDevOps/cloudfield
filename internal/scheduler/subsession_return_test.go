@@ -12,10 +12,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/children"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/mirror"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -29,11 +32,41 @@ type returnEnv struct {
 	svc   *coord.Service
 	dir   string
 	wakes chan domain.RunID
+	// engine is the real git engine, nil over the fake one.
+	engine *gitengine.Engine
 }
 
 func newReturnEnv(t *testing.T) *returnEnv {
 	t.Helper()
-	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	return newReturnEnvOver(t, nil)
+}
+
+// newReturnEnvOver is newReturnEnv over engine and the workspace repository
+// seed makes, or over the fake git of the test environment.
+func newReturnEnvOver(t *testing.T, engine *gitengine.Engine) *returnEnv {
+	t.Helper()
+	base := ""
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+		cfg.sleepAnyAgent = true
+		cfg.Control = control.New(control.Config{})
+		if engine != nil {
+			cfg.Git = engine
+			cfg.Bases = baseCaptureFunc(func(_ context.Context, ws domain.WorkspaceID, _ string) (mirror.CaptureResult, error) {
+				return mirror.CaptureResult{WorkspaceID: ws, Commit: base, Branch: "main", CheckedAt: time.Now()}, nil
+			})
+		}
+	})
+	if engine != nil {
+		repo, err := engine.InitWorkspaceRepo(t.Context(), e.ws.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := t.TempDir()
+		runGit(t, work, "init", "-q", "-b", "main")
+		runGit(t, work, "commit", "-q", "--allow-empty", "-m", "seed")
+		runGit(t, work, "push", "-q", repo, "main")
+		base = runGit(t, work, "rev-parse", "HEAD")
+	}
 	lead := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, lead.ID, "the lead's first turn", turnEnded("end_turn", 1))
 	e.waitStoreStatus(t, lead.ID, domain.RunNeedsAttention)
@@ -42,7 +75,7 @@ func newReturnEnv(t *testing.T) *returnEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return &returnEnv{testEnv: e, lead: lead.ID, dir: dir, wakes: make(chan domain.RunID, 8)}
+	return &returnEnv{testEnv: e, lead: lead.ID, dir: dir, wakes: make(chan domain.RunID, 8), engine: engine}
 }
 
 // sub adds a started subsession of the lead, live and unreported, or
@@ -83,10 +116,24 @@ func (r *returnEnv) sub(t *testing.T, purpose string, reported bool) domain.RunI
 // scheduler uses.
 func (r *returnEnv) start(t *testing.T) {
 	t.Helper()
+	var git children.Git = noChildGit{}
+	if r.engine != nil {
+		git = r.engine
+	}
 	kids, err := children.New(children.Config{
-		Store: r.db, Runs: r.sched, Git: noChildGit{}, AuthorizationMu: &ctxlock.Mutex{}, Bus: r.bus, Interval: 50 * time.Millisecond,
+		Store: r.db, Runs: r.sched, Git: git, AuthorizationMu: &ctxlock.Mutex{}, Bus: r.bus, Interval: 50 * time.Millisecond,
 		Authorize: func(context.Context, store.Store, domain.MemberID, string, []domain.WorkspaceID) (domain.MemberID, error) {
 			return r.member.ID, nil
+		},
+		Reopen: func(ctx context.Context, child *domain.Run, parent domain.RunID, check bool) error {
+			if check {
+				return nil
+			}
+			if !child.Status.Terminal() {
+				return r.sched.Resume(ctx, child.ID, child.MemberID)
+			}
+			_, reopenErr := r.sched.ResumeSession(ctx, child.ID, child.MemberID, ResumeOptions{ForParent: parent})
+			return reopenErr
 		},
 	})
 	if err != nil {

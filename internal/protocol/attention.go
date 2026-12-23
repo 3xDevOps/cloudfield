@@ -146,6 +146,9 @@ type AttentionKept struct {
 	Repository string `json:"repository,omitempty"`
 	Branch     string `json:"branch"`
 	Reason     string `json:"reason"`
+	// Bytes is what the checkout takes of the server's disk, absent when it
+	// was not measured.
+	Bytes *int64 `json:"bytes,omitempty"`
 }
 
 // AttentionHold is the push of the caller's own item while it waits on

@@ -339,6 +339,10 @@ func (s *Service) cancelChild(ctx context.Context, c *domain.ChildReservation) (
 	if err != nil {
 		return protocol.Child{}, rpcErr(protocol.MethodChildCancel, err)
 	}
+	// A resume that waits for room must not start after this answer.
+	if _, err := s.cfg.Store.DropChildResume(ctx, c.RunID, ""); err != nil {
+		return protocol.Child{}, rpcErr(protocol.MethodChildCancel, err)
+	}
 	if err := s.stop(ctx, fresh, false); err != nil {
 		return protocol.Child{}, rpcErr(protocol.MethodChildCancel, err)
 	}
@@ -459,12 +463,23 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 			return protocol.ChildFetchResult{}, rpcErr(method, err)
 		}
 	}
+	if err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's branch: %w", err))
+	}
+	returned, lost, err := s.savedWork(ctx, r)
+	if err != nil {
+		return protocol.ChildFetchResult{}, rpcErr(method, err)
+	}
 	switch {
 	case beside:
-	case err != nil:
 	case !r.Status.Terminal() && r.SandboxReleasedAt == nil:
-		_, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID)
-	case !captured:
+		// Open again, it can have gone on from the commit it returned at
+		// before its return is settled.
+		var head string
+		if head, err = s.cfg.Git.PublishRunBranch(ctx, c.RunID); lost != nil && head != lost.Commit {
+			lost = nil
+		}
+	case !captured && !returned:
 		if err = s.cfg.Git.PublishKeptBranch(ctx, c.RunID); err != nil {
 			return protocol.ChildFetchResult{}, rpcErr(method, fmt.Errorf("publish the subsession's kept commits: %w", err))
 		}
@@ -477,7 +492,9 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 	}
 	ref := "refs/remotes/children/" + string(c.RunID)
 	var commit string
-	if captured {
+	if lost != nil {
+		commit, err = s.cfg.Git.FetchSaved(ctx, *lost, c.ParentRunID, ref)
+	} else if captured {
 		commit, err = s.cfg.Git.FetchCaptured(ctx, r.WorkspaceID, tree, c.ParentRunID, ref)
 	} else {
 		commit, err = s.cfg.Git.FetchRunBranch(ctx, r.WorkspaceID, r.Branch, c.ParentRunID, ref)
@@ -565,6 +582,18 @@ func (s *Service) wire(ctx context.Context, c *domain.ChildReservation) (protoco
 		}
 		if stopped(r.Activity, r.Reason) {
 			out.Error = r.Reason
+		}
+		out.KeptOpen = r.KeptOpen
+		if r.Status.Terminal() {
+			rows, err := s.cfg.Store.ListPublishRefusals(ctx, c.RunID)
+			if err != nil {
+				return protocol.Child{}, err
+			}
+			for _, row := range rows {
+				if row.Outcome == domain.PublishCheckoutKept {
+					out.KeptCheckouts = append(out.KeptCheckouts, protocol.ChildKept{Branch: row.Branch, Reason: row.Failure, Bytes: row.CheckoutBytes()})
+				}
+			}
 		}
 	}
 	if report, err := s.cfg.Store.LatestCoordReport(ctx, c.RunID); err == nil && report != nil {

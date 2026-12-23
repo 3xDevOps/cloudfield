@@ -153,7 +153,7 @@ func TestDockerLifecycle(t *testing.T) {
 		WorkingDir:        "/workspace",
 		SetupScript:       `echo "setup:$AETHER_TEST_ENV" > setup.txt`,
 		Command: []string{"/bin/sh", "-c",
-			`test -f setup.txt || exit 42; i=0; while true; do echo "tick $i"; i=$((i+1)); sleep 0.1; done`},
+			`test -f setup.txt && test -f after.txt || exit 42; i=0; while true; do echo "tick $i"; i=$((i+1)); sleep 0.1; done`},
 	}
 	id := createContainer(t, d, spec)
 
@@ -164,7 +164,13 @@ func TestDockerLifecycle(t *testing.T) {
 	defer att.Close()
 	lines := readLines(att)
 
-	if err := d.Start(t.Context(), id); err != nil {
+	ended := WithSetupEnd(t.Context(), func(context.Context) error {
+		if _, statErr := os.Stat(filepath.Join(worktree, "setup.txt")); statErr != nil {
+			return statErr
+		}
+		return os.WriteFile(filepath.Join(worktree, "after.txt"), nil, 0o644)
+	})
+	if err := d.Start(ended, id); err != nil {
 		t.Fatalf("Start() error: %v", err)
 	}
 

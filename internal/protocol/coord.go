@@ -420,6 +420,7 @@ type CoordAskResult struct {
 	QuestionID      string `json:"question_id"`
 	Version         int    `json:"version,omitempty"`
 	RecipientStatus string `json:"recipient_status,omitempty"`
+	Hint            string `json:"hint,omitempty"`
 }
 
 // CoordWithdrawParams are the params of coord.withdraw: one of the

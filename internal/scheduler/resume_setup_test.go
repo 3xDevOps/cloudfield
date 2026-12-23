@@ -3,12 +3,14 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -140,7 +142,7 @@ func TestReleasedResumeStopsDuringSetup(t *testing.T) {
 func TestResumeSetupBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rt := &resumeSetupRuntime{sudoRuntime: &sudoRuntime{fakeRuntime: newFakeRuntime()}}
-		s := &Scheduler{cfg: Config{Runtime: rt}}
+		s := &Scheduler{cfg: Config{Runtime: rt, Git: newFakeGit(t.TempDir())}}
 		ctx, stop := context.WithCancelCause(t.Context())
 		defer stop(nil)
 		id, err := rt.Create(ctx, runtime.Spec{Image: "fake", Command: []string{"true"}, SetupScript: "true"})
@@ -282,7 +284,7 @@ func TestResumeWaitingForSetup(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		rt := &resumeSetupRuntime{sudoRuntime: &sudoRuntime{fakeRuntime: newFakeRuntime()}}
-		s := &Scheduler{cfg: Config{Runtime: rt, Homes: homes}}
+		s := &Scheduler{cfg: Config{Runtime: rt, Homes: homes, Git: newFakeGit(t.TempDir())}}
 		first := &domain.Run{MemberID: "m1"}
 		unlock := homes.LockCaches(first.MemberID)
 		id, err := rt.Create(t.Context(), runtime.Spec{Image: "fake", Command: []string{"true"}, SetupScript: "true"})
@@ -320,6 +322,48 @@ func TestResumeWaitingForSetup(t *testing.T) {
 		synctest.Wait()
 		if !errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 			t.Fatal("lost original budget after waiting")
+		}
+	})
+}
+
+func TestAFailedSetupPutsTheKeptIgnoredFilesBack(t *testing.T) {
+	t.Parallel()
+	e, run, rt := releasedWithSetup(t)
+	sub, err := e.bus.Subscribe(t.Context(), events.SubscribeOptions{Filter: events.Filter{Run: run.ID, Types: []events.Type{events.TypeTimeline}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close() }()
+	e.git.mu.Lock()
+	e.git.ignoredMoved = []string{`"a" is at "a.cloudfield-kept"`}
+	e.git.mu.Unlock()
+	moves := func() []string {
+		e.git.mu.Lock()
+		defer e.git.mu.Unlock()
+		return slices.Clone(e.git.ignoredMoves)
+	}
+	rt.during = func(context.Context) error {
+		if got := moves(); !slices.Equal(got, []string{"aside"}) {
+			t.Errorf("before the setup script: %v", got)
+		}
+		return errors.New("setup failed")
+	}
+	if err := e.sched.Resume(t.Context(), run.ID, e.member.ID); err == nil {
+		t.Fatal("the resume went on past a failed setup script")
+	}
+	if got := moves(); !slices.Equal(got, []string{"aside", "back"}) {
+		t.Fatalf("after the setup script: %v", got)
+	}
+	waitFor(t, "the note that says where a kept file is now", func() bool {
+		for {
+			select {
+			case ev := <-sub.Events():
+				if p, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == run.ID && strings.Contains(p.Message, `"a" is at "a.cloudfield-kept"`) {
+					return true
+				}
+			default:
+				return false
+			}
 		}
 	})
 }

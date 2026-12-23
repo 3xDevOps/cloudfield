@@ -211,6 +211,9 @@ message BootReply {
   // boot_steps are what the helper did as PID 1, in the order each ended,
   // with how long each took. A helper from before the field sends none.
   repeated Step boot_steps = 4;
+  // ignored_moved says where each ignored path is that did not come back to
+  // its own place after the setup script (Checkout.ignored), in words.
+  repeated string ignored_moved = 5;
 }
 
 // Step is one thing the helper did and how long it took.

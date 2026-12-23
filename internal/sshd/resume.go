@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
@@ -189,6 +190,38 @@ func (s *Server) reopen(ctx context.Context, member domain.MemberID, run *domain
 	}
 	s.endResume(ctx, run.ID, nil)
 	return protocol.RunResult{Run: s.runSnapshot(ctx, member, reopened)}, nil
+}
+
+// ReopenReturned opens ended subsession child again, or starts the sandbox of
+// one that is open with none, for a message of its parent, under every check a Resume by the subsession's owner passes; with
+// check it only answers whether they pass.
+func (s *Server) ReopenReturned(ctx context.Context, child *domain.Run, parent domain.RunID, check bool) error {
+	const method = protocol.MethodCoordSend
+	if err := s.authorizationMu.LockContext(ctx); err != nil {
+		return err
+	}
+	unlock := sync.OnceFunc(s.authorizationMu.Unlock)
+	defer unlock()
+	allowed := func(ended *domain.Run) error {
+		if ended.MemberID != child.MemberID {
+			return &protocol.Error{Code: protocol.CodeDenied, Message: "the subsession has another owner now"}
+		}
+		return s.reopenAllowed(ctx, ended.MemberID, ended, method, nil, false)
+	}
+	if check {
+		return allowed(child)
+	}
+	if !child.Status.Terminal() {
+		// It is open, and its last sandbox did not start.
+		if err := allowed(child); err != nil {
+			return err
+		}
+		// The start lasts as long as its setup script.
+		unlock()
+		return s.cfg.Runs.Resume(ctx, child.ID, child.MemberID)
+	}
+	_, err := s.cfg.Runs.ResumeSession(ctx, child.ID, child.MemberID, scheduler.ResumeOptions{Allowed: allowed, ForParent: parent})
+	return err
 }
 
 // reopenAllowed refuses member's resume of ended session ended: they steer

@@ -197,10 +197,15 @@ Steps:
    on an error for a minute, is reported to your inbox: check it, then wake it
    with send --to <subsession> or stop it with subsession cancel.
 5. aether-internal subsession fetch --run-id <id>, then merge or cherry-pick
-   refs/remotes/children/<id> and verify, then end it with
-   aether-internal subsession cancel --run-id <id>. A success report is refused
-   while any subsession is open, even one that reported; other outcomes are not.
-   Nothing refuses a subsession you start after your success: end it too.
+   refs/remotes/children/<id> and verify. Cloudfield ends a subsession that
+   reported success once all its work is on a branch: fetch works as before,
+   and send --to <id> opens it again in the same conversation. One it cannot
+   prove saved stays open, and your inbox gets the reason: have it save the
+   work, or end it with aether-internal subsession cancel --run-id <id>.
+   A success report is refused only while a subsession has reported neither
+   success nor failure; other outcomes are not refused.
+   Nothing refuses a subsession you start after your success: that success
+   then waits for its result.
 6. Cloudfield keeps an ended subsession's checkout while it holds work no
    branch has: leave it if the work matters, since your session's owner is
    asked about it once your session ends and can resume the subsession to save

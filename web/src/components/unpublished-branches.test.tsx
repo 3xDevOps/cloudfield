@@ -172,6 +172,13 @@ describe('UnpublishedBranches', () => {
     expect(screen.getByText(error).tagName).toBe('PRE')
   })
 
+  it('says a checkout kept only for ignored files holds those', () => {
+    const error = 'it holds files git ignores, which are on no branch: "web/node_modules/", ".env; old"'
+    show([{ ...publishFailed, outcome: 'checkout-kept', kept: true, retry: false, error }])
+    fireEvent.click(screen.getByRole('button', { name: /Checkout kept.*ignored files/ }))
+    expect(screen.getByText(error).tagName).toBe('PRE')
+  })
+
   it('groups same-named branches and keeps each error when a publish also failed', () => {
     const kept = { ...publishFailed, outcome: 'checkout-kept', kept: true, retry: false } as const
     const errors = ['gitengine: keep the checkout of session run_1: objects refused: too large', 'the check did not run: disk full']

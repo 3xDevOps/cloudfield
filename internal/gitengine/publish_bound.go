@@ -756,11 +756,14 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		return nil
 	}
 	var repo, tip, head, store string
-	var gone bool
+	var gone, returned bool
 	if err == nil {
 		repo, tip, err = e.publishedTip(ctx, run, meta)
 	}
-	if err == nil && meta.VM {
+	if err == nil {
+		returned, err = e.atReturned(ctx, run, meta, checkout)
+	}
+	if err == nil && meta.VM && !returned {
 		var g *guest.Git
 		if g, err = e.vmGit(ctx, run); errors.Is(err, guest.ErrVMNotRunning) {
 			gone, err = errors.Is(err, runtime.ErrNotFound), nil
@@ -775,6 +778,9 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 	}
 	if err == nil {
 		err = e.keptMarks(run)
+	}
+	if err == nil && returned {
+		return nil
 	}
 	if err == nil && meta.VM {
 		var reported string

@@ -28,6 +28,10 @@ const (
 	ReopenReused ReopenHow = "reused"
 	// ReopenAtTip is a new checkout of the session's branch at its tip.
 	ReopenAtTip ReopenHow = "tip"
+	// ReopenAtReturned is a new checkout of the session's branch at the
+	// commit the session ended with, which only another branch holds: the
+	// branch in the workspace's repository is behind it and was not moved.
+	ReopenAtReturned ReopenHow = "returned"
 	// ReopenRecreated is a new checkout of a branch that was gone, made
 	// again at the last commit the session published.
 	ReopenRecreated ReopenHow = "recreated"
@@ -122,9 +126,19 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, err
 	}
 	published := cmp.Or(readRefBestEffort(ctx, e, store, publishedTipRef), last)
+	returned, err := e.returnedCommit(r.Key)
+	if err != nil {
+		return ReopenedCheckout{}, err
+	}
+	if returned != "" && (published == "" || e.isAncestor(ctx, repo, published, returned)) {
+		published = returned
+	}
 	at, how, err := e.reopenBranch(ctx, repo, r, published, last)
 	if err != nil {
 		return ReopenedCheckout{}, err
+	}
+	if how == ReopenAtTip && returned != "" && at != returned && e.isAncestor(ctx, repo, at, returned) {
+		at, how = returned, ReopenAtReturned
 	}
 	meta := runMeta{Base: r.BaseCommit, Branch: r.Branch, WorkingBranch: r.WorkingBranch, BaseBranch: r.BaseBranch, Workspace: r.WorkspaceID}
 	if e.cfg.VM != nil {
@@ -159,7 +173,7 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 	}
 	if err != nil {
 		_ = os.RemoveAll(checkout)
-		if how != ReopenAtTip {
+		if how != ReopenAtTip && how != ReopenAtReturned {
 			_ = e.updateRefs(context.WithoutCancel(ctx), repo, "", deleteRefLines("refs/heads/"+r.Branch, at)...)
 		}
 		return ReopenedCheckout{}, fmt.Errorf("gitengine: reopen the checkout of session %s: %w", r.Key, err)
@@ -471,7 +485,7 @@ func (e *Engine) DropReopenedCheckout(ctx context.Context, reopened Reopened) er
 			errs = append(errs, err)
 			continue
 		}
-		if c.How == ReopenAtTip {
+		if c.How == ReopenAtTip || c.How == ReopenAtReturned {
 			continue
 		}
 		repo, err := e.existingRepoPath(meta.Workspace)

@@ -170,12 +170,15 @@ func (s *Scheduler) recordKeptCheckouts(ctx context.Context, r *domain.Run, kept
 	for _, k := range kept {
 		var was domain.PublishOutcome
 		if i := slices.IndexFunc(held, func(h domain.PublishRefusal) bool { return h.Key == k.Key }); i >= 0 {
-			if held[i].Outcome != domain.PublishCheckoutKept || held[i].Failure == k.Failure {
+			if held[i].Outcome != domain.PublishCheckoutKept || held[i].Failure == k.Failure && held[i].Whole {
 				continue
 			}
 			was = held[i].Outcome
 		}
 		ofRun(r, &k)
+		// Nothing writes to a kept checkout, so this one walk of it holds
+		// for as long as it is listed.
+		k.Size, k.Whole = s.cfg.Git.CheckoutBytes(ctx, k.Key)
 		k.UpdatedAt = time.Now().UTC()
 		changed, fresh[k.Key] = append(changed, k), k.Outcome != was
 	}

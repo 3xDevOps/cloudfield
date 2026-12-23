@@ -452,7 +452,7 @@ var outsidePaths = func() map[string][]string {
 	const (
 		run = `account_login account_login_name auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
 			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
-			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
+			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children kept_open
 			conversation_error effort fallback_account_member_ids[] harness last_commit last_interruption.at
 			last_interruption.console_until last_interruption.evidence last_interruption.reason linear_issue linear_issue_url liveness.connected_at
 			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for
@@ -488,7 +488,7 @@ var outsidePaths = func() map[string][]string {
 			question.pictures_requested.at question.state
 			question.urgency reason request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
-			hold.error kept[].branch kept[].reason kept[].repository kept[].run_id kept[].title`
+			hold.error kept[].branch kept[].bytes kept[].reason kept[].repository kept[].run_id kept[].title`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
 		workspace = "base_branch branch_prefix created_at icon origin role steer_others"
