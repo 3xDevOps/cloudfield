@@ -37,7 +37,8 @@ type machineLeaver interface {
 // With no save it has the commits this server has. What it has, and what is
 // lost, is told in the session's timeline.
 //
-// Every step may be made again. The session leaves its machine before
+// It changes nothing while this server has no room for the session. Every
+// step may be made again. The session leaves its machine before
 // anything of it can start here, and one that was cut short after that is
 // found as a session of this server with no sandbox.
 func (s *Scheduler) BringFromLostMachine(ctx context.Context, id domain.RunID, actor domain.MemberID) error {
@@ -50,7 +51,7 @@ func (s *Scheduler) BringFromLostMachine(ctx context.Context, id domain.RunID, a
 		return err
 	}
 	if r.ChosenMachine == "" {
-		return fmt.Errorf("%w: session %s is on this server already", ErrInvalidTransition, id)
+		return fmt.Errorf("%w: session %s is on the main server already", ErrInvalidTransition, id)
 	}
 	host, err := s.cfg.Store.GetHost(ctx, r.ChosenMachine)
 	if err != nil {
@@ -59,6 +60,12 @@ func (s *Scheduler) BringFromLostMachine(ctx context.Context, id domain.RunID, a
 	if host.RemovedAt == nil && host.LostAt == nil {
 		return fmt.Errorf("%w: machine %s was not removed, so session %s may still run there; remove the machine first", ErrInvalidTransition, host.Name, id)
 	}
+	// With no room for it here it stays where it is, to be asked again.
+	room, err := s.tryReserveCapacity(ctx, &memoryClaim{bytes: startupMemoryBytes, op: opLaunch})
+	if err != nil {
+		return err
+	}
+	room()
 	release, err := s.takeFromMachine(ctx, id)
 	if err != nil {
 		return err
@@ -92,17 +99,17 @@ func (s *Scheduler) BringFromLostMachine(ctx context.Context, id domain.RunID, a
 	if err = s.endOnMachine(ctx, id, "machine "+host.Name+" was removed"); err != nil {
 		return err
 	}
-	s.publishTimeline(ctx, r.WorkspaceID, id, actor, events.TimelineNote, startedElsewhere(host.Name, commit, savedAt, conversation))
+	s.publishTimeline(ctx, r.WorkspaceID, id, actor, events.TimelineNote, movedHere(host.Name, commit, savedAt, conversation))
 	return nil
 }
 
-// startedElsewhere says what a session started again from.
-func startedElsewhere(machine, commit string, savedAt time.Time, conversation bool) string {
+// movedHere says what a session has left once it is the main server's.
+func movedHere(machine, commit string, savedAt time.Time, conversation bool) string {
 	var text string
 	if savedAt.IsZero() {
-		text = fmt.Sprintf("No files were saved from %s. This session starts again on this server from the last commit it has (%s).", machine, commit[:min(len(commit), 10)])
+		text = fmt.Sprintf("This session is now on the main server. No files were saved from %s, so it has the last commit the main server has (%s).", machine, commit[:min(len(commit), 10)])
 	} else {
-		text = fmt.Sprintf("This session starts again on this server from its last save on %s, made %s. Later changes to its files are lost, and so is what was running.",
+		text = fmt.Sprintf("This session is now on the main server, with its last save on %s, made %s. Later changes to its files are lost, and so is what was running.",
 			machine, savedAt.UTC().Format("2006-01-02 15:04 UTC"))
 	}
 	if !conversation {

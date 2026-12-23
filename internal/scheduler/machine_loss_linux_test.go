@@ -71,15 +71,21 @@ func (s lastSave) PublishSaved(context.Context, *domain.Run, string, domain.GitI
 func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 	t.Parallel()
 	var (
-		left, removed atomic.Bool
-		did           []string
-		st            machineStore
+		left, removed, full atomic.Bool
+		did                 []string
+		st                  machineStore
 	)
 	link := &linkedRuntime{down: true, inspects: 1 << 30}
 	workers := &leavingWorkers{left: &left, did: &did}
 	s, run, _ := restartOnWorkers(t, link, &workers.recoveringWorkers, func(cfg *Config, sc *sidecar) {
 		st = machineStore{Unscoped: cfg.Store.(storetest.Unscoped), run: domain.RunID(sc.RunID), left: &left, removed: &removed}
 		cfg.Store, cfg.WorkerSessions = st, workers
+		cfg.hostMemory = func() (total, available uint64, err error) {
+			if full.Load() {
+				return 32 << 30, 0, nil
+			}
+			return 32 << 30, 24 << 30, nil
+		}
 	})
 	s.saves = lastSave{at: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), did: &did}
 
@@ -91,7 +97,13 @@ func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 	}
 	link.keptSandbox(t)
 
+	// With no room on this server it stays the machine's, to be asked again.
 	removed.Store(true)
+	full.Store(true)
+	if err := s.BringFromLostMachine(t.Context(), run, ""); err == nil || len(did) != 0 {
+		t.Fatalf("with no room here: %v, after %v; want a refusal that changes nothing", err, did)
+	}
+	full.Store(false)
 	if err := s.BringFromLostMachine(t.Context(), run, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -176,10 +188,10 @@ func TestTheRestartSaysWhatIsLost(t *testing.T) {
 		conversation bool
 		want         string
 	}{
-		{at, true, "This session starts again on this server from its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running."},
-		{time.Time{}, false, "No files were saved from big-1. This session starts again on this server from the last commit it has (0123456789). Its conversation was not saved, so it starts a new one."},
+		{at, true, "This session is now on the main server, with its last save on big-1, made 2026-12-23 10:00 UTC. Later changes to its files are lost, and so is what was running."},
+		{time.Time{}, false, "This session is now on the main server. No files were saved from big-1, so it has the last commit the main server has (0123456789). Its conversation was not saved, so it starts a new one."},
 	} {
-		if got := startedElsewhere("big-1", "0123456789abcdef", c.at, c.conversation); got != c.want {
+		if got := movedHere("big-1", "0123456789abcdef", c.at, c.conversation); got != c.want {
 			t.Errorf("told %q; want %q", got, c.want)
 		}
 	}
