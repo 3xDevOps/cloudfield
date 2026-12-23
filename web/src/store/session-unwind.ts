@@ -42,7 +42,7 @@ export function unwindsOf(turns: Turn[]): Unwinds {
   for (const item of turns.flatMap(marksOf)) {
     if (!item.unwind) {
       starts.push(item)
-      if (item.kind === 'notice') undoable = undefined
+      if (item.kind === 'notice' || item.agent_change) undoable = undefined
       continue
     }
     const { from, undo = false, messages = 0 } = item.unwind
@@ -76,7 +76,7 @@ export function rowsWithUnwinds(turn: Turn, { cuts, undoable }: Unwinds): Sessio
     if (cut.undo) continue
     rows.push(...turnRows({ ...turn, items: turn.items.filter((item) => item.seq >= cut.from && item.seq <= cut.to) }).map((row) => ({ ...row, unwound: true as const })))
     const marker = turn.items.find((item) => item.seq === cut.to)
-    if (marker) rows.push({ kind: 'unwound', id: `unwound:${cut.to}`, at: marker.time, seq: cut.to, messages: cut.messages, undoable: cut.to === undoable })
+    if (marker) rows.push({ kind: 'unwound', id: `unwound:${cut.to}`, at: marker.time, seq: cut.to, messages: cut.messages, undoable: cut.to === undoable, files: !!marker.unwind?.files })
   }
   rows.push(...turnRows({ ...turn, items: turn.items.filter((item) => item.seq > after) }))
   if (turn.closed) frozen.set(turn, { key, rows })
@@ -101,4 +101,10 @@ export function foldUnwound(rows: SessionRow[], expanded: Record<string, boolean
     else folded.push(row.unwound ? row : { ...row, unwound: true })
   }
   return [...out, ...folded]
+}
+
+/** The unwind whose shut row `foldUnwound` hides the message `id` behind. */
+export function unwindHiding(rows: SessionRow[], id: string): string | undefined {
+  const at = rows.findIndex((row) => row.id === id)
+  return at === -1 ? undefined : rows.slice(at).find((row) => row.kind === 'unwound')?.id
 }

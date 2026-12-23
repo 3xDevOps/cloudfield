@@ -23,10 +23,40 @@ describe('status counts', () => {
     expect(statusCounts(listed, 2)).toEqual({ needs: 5, failed: 1, working: 1 })
   })
 
-  it('counts a session a server restart ended as needing you, not as failed', () => {
+  it('does not count or announce a session ended by a server restart', () => {
     const listed = groups([restarted])
-    expect(statusCounts(listed, 0)).toEqual({ needs: 1, failed: 0, working: 0 })
-    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([{ ...restarted, id: 'run_work' }])))).toMatchObject({ kind: 'needs', words: 'Needs you' })
+    expect(statusCounts(listed, 0)).toEqual({ needs: 0, failed: 0, working: 0 })
+    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([{ ...restarted, id: 'run_work' }])))).toBeUndefined()
+  })
+
+  it('keeps a hidden approval waiting without counting it as work', () => {
+    const ctx = stateContextOf(useStore.getState(), Date.now())
+    ctx.viewerID = question.member_id
+    ctx.runs = { [question.id]: toRecord(question) }
+    ctx.ignoredItems = { [question.id]: [{ kind: 'needs-input', run_id: question.id, workspace_id: question.workspace_id, title: question.task, harness: question.harness, reason: question.reason!, status_seq: question.status_seq }] }
+    const rows = sidebarGroups({ workspace: '', owner: '', ctx })
+    expect(rows[0]?.runs[0]?.reason).toContain('ignored on this device')
+    expect(statusCounts(rows, 0)).toEqual({ needs: 0, failed: 0, working: 0 })
+    ctx.runs[working.id] = toRecord({ ...working, parent_run_id: question.id })
+    const family = sidebarGroups({ workspace: '', owner: '', ctx })
+    expect(statusCounts(family, 0)).toEqual({ needs: 0, failed: 0, working: 1 })
+    ctx.runs[working.id] = toRecord({ ...question, id: working.id, parent_run_id: question.id })
+    ctx.ignoredItems[working.id] = [{ ...ctx.ignoredItems[question.id]![0]!, run_id: working.id }]
+    expect(statusCounts(sidebarGroups({ workspace: '', owner: '', ctx }), 0).working).toBe(0)
+  })
+
+  it.each([
+    ['disconnected', { state: 'disconnected', reason: 'enhanced session ended: eof' }],
+    ['conversation', { state: 'waiting', mode: 'tui', conversation_error: 'the agent exited with code 1', reason: 'agent not running: the agent exited with code 1' }],
+    ['needs-input', { state: 'needs-you', sandbox: { state: 'none', error: 'no space' }, reason: 'sandbox did not start: no space' }],
+  ] as const)('does not count ignored %s as working', (kind, fields) => {
+    const stopped = toRecord({ ...question, ...fields })
+    const ctx = stateContextOf(useStore.getState(), Date.now())
+    ctx.viewerID = stopped.member_id
+    ctx.runs = { [stopped.id]: stopped }
+    ctx.ignoredItems = { [stopped.id]: [{ kind, run_id: stopped.id, workspace_id: stopped.workspace_id, title: stopped.task, harness: stopped.harness, reason: fields.reason, status_seq: stopped.status_seq }] }
+    const rows = sidebarGroups({ workspace: '', owner: '', ctx })
+    expect(statusCounts(rows, 0)).toEqual({ needs: 0, failed: 0, working: 0 })
   })
 
   it('counts nothing when nothing works or waits', () => {
@@ -47,11 +77,11 @@ describe('arrivals', () => {
     expect(arrivalBetween(before, after)).toMatchObject({ kind: 'needs', runId: 'run_work', title: 'rewrite the checkout flow', words: 'Needs you' })
   })
 
-  it('names a session that finished, and one that failed before it', () => {
+  it('announces the failure but not the completed session', () => {
     const before = standingsOf(groups([working, { ...failed, state: 'working', status: 'running', outcome_unseen: false }]))
     const after = standingsOf(groups([finished, failed]))
     expect(arrivalBetween(before, after)).toMatchObject({ kind: 'failed', runId: 'run_failed', words: 'Failed' })
-    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([finished])))).toMatchObject({ kind: 'finished', words: 'Finished' })
+    expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([finished])))).toBeUndefined()
   })
 
   it('names nothing when nothing moved, or a finished session that was never seen working', () => {

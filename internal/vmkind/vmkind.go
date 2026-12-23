@@ -5,6 +5,7 @@
 package vmkind
 
 import (
+	"regexp"
 	"strings"
 	"time"
 )
@@ -104,6 +105,12 @@ func Of(kind Kind) (Entry, bool) {
 
 // All returns every row.
 func All() []Entry { return append([]Entry(nil), table...) }
+
+var signInName = regexp.MustCompile(`^[0-9a-z]{32}$`)
+
+// IsSignIn reports whether name is what a controller names the VM of one
+// sign-in on a worker. No session has such a name: a run ID has a dash.
+func IsSignIn(name string) bool { return signInName.MatchString(name) }
 
 // ByCreationKey returns the row whose prefix starts key, and the name of
 // the VM made for key. No two prefixes start the same key, and a session's

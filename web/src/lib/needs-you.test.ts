@@ -1,8 +1,9 @@
 import { bareOrigin, edgeNotice, needsYou, needsYouConditions, waitingOn, type AttentionState, type NeedsYouID } from '@/lib/needs-you'
 import { groupOf, presentRun } from '@/lib/status'
-import type { Run, ServerEdge } from '@/lib/types'
+import type { AttentionItem, Run, ServerEdge } from '@/lib/types'
 import { createRootStore } from '@/store'
 import { toRecord, type RunRecord } from '@/store/runs'
+import { initialTerminal } from '@/store/terminal'
 import {
   alice,
   bob,
@@ -15,52 +16,12 @@ import {
 const record = (over: Parameters<typeof run>[0] = {}): RunRecord => toRecord(run(over))
 const keptRefusal = { branch: 'cloudfield/run_1', outcome: 'checkout-kept', head: '', size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', retry: false, kept: true } as const
 
-describe('a checkout the server keeps', () => {
-  const ended = (over: Partial<Run> = {}) =>
-    record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z', publish_refusals: [keptRefusal], ...over })
-
-  it('stands in for the ended row, since the session ended, offering the session', () => {
-    const kept = ended()
-    const hit = needsYou(kept, stateContext())
-    expect(hit?.id).toBe('checkout-kept')
-    expect(hit?.since(kept, stateContext())).toBe('2026-08-14T10:10:00Z')
-    expect(hit?.action(kept)).toEqual({ kind: 'open', label: 'Open' })
-    expect(groupOf(presentRun(kept, stateContext()))).toBe('needs-you')
-    expect(needsYou(ended({ status: 'completed', review: 'ready' }), stateContext())?.id).toBe('checkout-kept')
-  })
-
-  it.each([
-    ['its checkout is no longer kept', { publish_refusals: [{ ...keptRefusal, kept: false }] }],
-    ['only a branch is unpublished', { publish_refusals: [{ ...keptRefusal, outcome: 'publish-failed' }] }],
-    ['it is archived', { archived_at: '2026-08-14T10:15:00Z', finish_unopened: false }],
-    ["it is someone else's", { member_id: bob.id }],
-    ['it is open again', { status: 'running', state: 'working' }],
-  ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
-    expect(needsYou(ended(over), stateContext())?.id).not.toBe('checkout-kept')
-  })
-
-  const subsession = (over: Partial<Run> = {}) => ended({ id: 'run_child', parent_run_id: 'run_parent', ...over })
-
-  it('lists an ended parent the server names for its subsessions, in its words, though it keeps none itself', () => {
-    const parent = record({ id: 'run_parent', status: 'completed', state: '', review: 'ready' })
-    const words = 'Checkouts kept for 3 subsessions'
-    const ctx = stateContext({ keptItems: { run_parent: words } })
-    expect(presentRun(parent, ctx)).toMatchObject({ reason: words, needsYou: { id: 'checkout-kept' } })
-    expect(needsYou({ ...parent, status: 'running' }, ctx)?.id).not.toBe('checkout-kept')
-  })
-
-  it('lists an attached subsession only where a server item names it, and a detached one as any session', () => {
-    expect(needsYou(subsession(), stateContext({ runs: { run_parent: record({ id: 'run_parent', status: 'completed' }) }, endedItems: {}, keptItems: { run_parent: 'Checkouts kept for 1 subsession' } }))).toBeUndefined()
-    expect(needsYou(subsession(), stateContext({ keptItems: { run_child: 'Checkouts kept for 1 subsession' } }))?.id).toBe('checkout-kept')
-    expect(needsYou(subsession({ detached: true }), stateContext({ keptItems: {} }))?.id).toBe('checkout-kept')
-  })
-
-  it('lists an attached subsession before the list is read only once the store holds its parent as ended', () => {
-    const parent = (status: Run['status']) => ({ run_parent: record({ id: 'run_parent', status }) })
-    expect(needsYou(subsession(), stateContext({ runs: parent('running') }))).toBeUndefined()
-    expect(needsYou(subsession(), stateContext())).toBeUndefined()
-    expect(needsYou(subsession(), stateContext({ runs: parent('completed') }))?.id).toBe('checkout-kept')
-  })
+it.each(['interrupted', 'failed', 'merged'] as const)('keeps an unopened %s session in history, even with a retained checkout', (status) => {
+  const ended = record({ status, state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z' })
+  for (const run of [ended, { ...ended, publish_refusals: [keptRefusal] }]) {
+    expect(needsYou(run, stateContext())).toBeUndefined()
+    expect(groupOf(presentRun(run, stateContext()))).toBe('finished')
+  }
 })
 
 describe("an open session's diff a refusal stopped", () => {
@@ -80,9 +41,14 @@ describe("an open session's diff a refusal stopped", () => {
     ['no refusal stopped it', { checkout_refused: undefined }],
     ["it is someone else's", { member_id: bob.id }],
     ['it ended', { status: 'interrupted', state: '' }],
-    ['its agent reported a success that awaits review', { status: 'needs-attention', state: 'finished', review: 'ready' }],
   ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
     expect(needsYou(refused(over), stateContext())?.id).not.toBe('checkout-refused')
+  })
+
+  it('still asks for attention to the diff when another CLI owns the terminal', () => {
+    const shell = refused({ mode: 'tui', conversation_error: 'the agent exited', state: 'waiting', status: 'needs-attention' })
+    const ctx = stateContext({ terminals: { [shell.id]: { ...initialTerminal, connection: 'live', foregroundProgram: true } } })
+    expect(needsYou(shell, ctx)?.id).toBe('checkout-refused')
   })
 
   it('comes after a failure its owner has not seen', () => {
@@ -91,6 +57,7 @@ describe("an open session's diff a refusal stopped", () => {
 
   it.each([
     ['a failure its owner saw', { status: 'needs-attention', state: 'failed', outcome_unseen: false }],
+    ['a success that awaits review', { status: 'needs-attention', state: 'finished', review: 'ready' }],
     ['a success its owner reviewed', { status: 'needs-attention', state: 'finished', review: 'accepted' }],
     ['a success that waits for its open subsession', { status: 'needs-attention', state: 'finished', review: 'ready', open_subsessions: 1 }],
   ] satisfies [string, Partial<Run>][])('is listed beside %s', (_, over) => {
@@ -240,69 +207,68 @@ const rows: {
     reason: 'Turn failed: acphost: session/prompt: EOF',
     state: 'failed',
   },
-  {
-    id: 'checkout-kept',
-    run: record({ status: 'merged', state: '', publish_refusals: [keptRefusal] }),
-    ctx: {},
-    reason: 'Checkout kept for branch cloudfield/run_1: a stash holds work',
-  },
-  {
-    id: 'ended',
-    run: record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z' }),
-    ctx: {},
-    reason: 'Ended by a server restart before it finished · open it to see where it stopped',
-    state: 'interrupted',
-  },
 ]
 
-describe('a session the server ended', () => {
-  const ended = (over: Partial<Run> = {}) =>
-    record({ status: 'interrupted', state: '', finish_unopened: true, status_changed_at: '2026-08-14T10:10:00Z', ...over })
+describe('ignoring a notification', () => {
+  const item = { run_id: 'run_1', workspace_id: workspace.id, title: 'Build', harness: 'claude', reason: '' }
+  const ignored = (notification: AttentionItem) => stateContext({ ignoredItems: { run_1: [notification] } })
 
-  it('words a failure with its reason', () => {
-    const failed = ended({ status: 'failed', reason: 'enhanced turn failed: acphost: session/prompt: EOF' })
-    const shown = presentRun(failed, stateContext())
-    expect(shown).toMatchObject({ state: 'failed', reason: 'Ended: Turn failed: acphost: session/prompt: EOF before it finished · open it to see where it stopped' })
-    const bare = ended({ status: 'failed', reason: '' })
-    expect(needsYou(bare, stateContext())?.reason(bare, stateContext())).toBe('Ended: failed before it finished · open it to see where it stopped')
-    expect(shown.needsYou?.action(failed)).toEqual({ kind: 'open', label: 'Open' })
-    expect(groupOf(shown)).toBe('needs-you')
+  it('hides only the current request and its generic state, not another request or a blocker underneath it', () => {
+    const permission = { id: 'first', session_id: 's', kind: 'permission' } as const
+    const run = record({ state: 'needs-you', pending_inputs: [permission] })
+    const ctx = ignored({ ...item, kind: 'permission', request: permission })
+    expect(needsYou(run, ctx)).toBeUndefined()
+    expect(presentRun(run, ctx).state).toBe('waiting')
+    expect(presentRun(run, ctx, 'header').needsYou?.id).toBe('permission')
+    expect(needsYou({ ...run, pending_inputs: [permission, { ...permission, id: 'second' }] }, ctx)?.id).toBe('permission')
+    expect(needsYou({ ...run, reason: 'blocked: disk full' }, ctx)?.id).toBe('blocked')
+    expect(needsYou({ ...run, reason: 'turn ended: refusal' }, ctx)?.id).toBe('needs-input')
   })
 
-  it.each([
-    ['opened', { finish_unopened: false }],
-    ['a failure its agent reported', { status: 'failed', outcome_unseen: true }],
-    ['archived', { archived_at: '2026-08-14T10:15:00Z' }],
-    ['ended over 7 days ago', { status_changed_at: '2026-08-07T10:19:00Z' }],
-    ["someone else's", { member_id: bob.id }],
-    ['completed', { status: 'completed' }],
-    ['live with a reported success', { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' }],
-  ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
-    expect(needsYou(ended(over), stateContext())).toBeUndefined()
+  it('keeps an ignored question answerable on the session without repeating its needs-input report', () => {
+    const run = record({ state: 'needs-you', reason: 'needs input: Which port?' })
+    const ctx = ignored({ ...item, kind: 'ask', question: { id: 'q', text: 'Which port?', source: 'needs-input', urgency: 'blocking', state: 'open' } })
+    expect(needsYou(run, ctx)).toBeUndefined()
+    expect(presentRun(run, ctx, 'header').needsYou?.id).toBe('ask')
+    const another = { ...ctx, askItems: { run_1: { reason: 'Another question', question: 'new' } } }
+    expect(needsYou(run, another)?.reason(run, another)).toBe('Another question')
+    expect(needsYou({ ...run, reason: 'needs input: Which host?' }, ctx)?.id).toBe('needs-input')
   })
 
-  it('reads its 7 days on the server clock, and a server item decides them', () => {
-    const old = ended({ status_changed_at: '2026-08-06T11:20:00Z' })
-    expect(needsYou(old, stateContext())).toBeUndefined()
-    expect(needsYou(old, stateContext({ serverOffset: -2 * 24 * 60 * 60 * 1000 }))?.id).toBe('ended')
-    expect(needsYou(old, stateContext({ endedItems: { run_1: 'Ended by a server restart before it finished · open it to see where it stopped' } }))?.id).toBe('ended')
+  it('matches a room question by id and shows the next unanswered message instead', () => {
+    const first = roomMessage({ actor_id: bob.id, kind: 'question', body: 'First?' })
+    const run = record({ state: 'needs-you', unanswered_questions: 1 })
+    const ctx = ignored({ ...item, kind: 'room-question', message: first })
+    expect(needsYou(run, ctx)).toBeUndefined()
+    ctx.roomMessages = { run_1: [first] }
+    expect(needsYou(run, ctx)).toBeUndefined()
+    ctx.roomMessages.run_1.push({ ...first, id: 'second', body: 'Second?' })
+    expect(needsYou(run, ctx)?.reason(run, ctx)).toContain('Second?')
   })
 
-  it('lists a subsession the server names, whose parent the store does not hold, in its words', () => {
-    const child = ended({ id: 'run_child', parent_run_id: 'run_parent' })
-    const words = 'Ended by a server restart with unmerged work on cloudfield/run-child · open it to continue from the branch'
-    const context = stateContext({ endedItems: { run_child: words } })
-    expect(needsYou(child, context)?.reason(child, context)).toBe(words)
-    expect(needsYou({ ...child, finish_unopened: false }, context)).toBeUndefined()
+  it('lists a failed launch only while the server identifies it as blocked and it is unopened', () => {
+    const run = record({ status: 'failed', state: '', finish_unopened: true, parent_run_id: 'parent' })
+    const blocked: AttentionItem = { ...item, kind: 'blocked', reason: 'The parent requires a carried session.', status_seq: run.status_seq, since: '2026-08-14T10:02:00.000000019Z' }
+    const ctx = stateContext({ blockedItems: { run_1: blocked } })
+    expect(presentRun(run, ctx)).toMatchObject({ reason: blocked.reason, needsYou: { id: 'blocked' } })
+    expect(needsYou(run, ctx)?.target(run)).toBe('run')
+    expect(needsYou({ ...run, finish_unopened: false }, ctx)).toBeUndefined()
+    expect(needsYou(run, ignored(blocked))).toBeUndefined()
   })
 
-  it('lists an attached subsession only once the store holds its parent as ended', () => {
-    const child = ended({ id: 'run_child', parent_run_id: 'run_parent' })
-    const parent = (status: Run['status']) => ({ run_parent: record({ id: 'run_parent', status }) })
-    expect(needsYou(child, stateContext({ runs: parent('running') }))).toBeUndefined()
-    expect(needsYou(child, stateContext({ runs: parent('interrupted') }))?.id).toBe('ended')
-    expect(needsYou(child, stateContext())).toBeUndefined()
-    expect(needsYou({ ...child, detached: true }, stateContext({ runs: parent('running') }))?.id).toBe('ended')
+  it('keeps a failure ignored when a teammate opens it without sending the new sequence', () => {
+    const run = record({ status_seq: 7, state: 'failed', outcome_unseen: true, finish_unopened: false })
+    const ctx = ignored({ ...item, kind: 'failed', status_seq: 8 })
+    expect(needsYou(run, ctx)).toBeUndefined()
+    expect(needsYou({ ...run, status_seq: 9 }, ctx)?.id).toBe('failed')
+  })
+
+  it('does not repeat a blocker as a generic request or suppress a later occurrence', () => {
+    const run = record({ state: 'needs-you', reason: 'blocked: no access' })
+    const ctx = ignored({ ...item, kind: 'blocked', status_seq: run.status_seq, since: '2026-08-14T10:02:00.000000019Z' })
+    expect(needsYou(run, ctx)).toBeUndefined()
+    expect(needsYou({ ...run, status_seq: run.status_seq + 1 }, ctx)?.id).toBe('blocked')
+    expect(needsYou({ ...run, reason: 'needs input: Which port?' }, ctx)?.id).toBe('needs-input')
   })
 })
 
@@ -387,7 +353,7 @@ describe('needs you conditions', () => {
     ['a paused request', { state: 'needs-you', paused: true }, undefined],
     ['a paused disconnect', { state: 'disconnected', paused: true }, undefined],
     ['a usage limit Cloudfield resumes', { state: 'idle', reason: "Usage limit reached on Alice's account; moving to Bob's account" }, undefined],
-    ['an interrupted Enhanced turn', { mode: 'acp', acp: true, state: 'needs-you', reason: 'turn interrupted' }, 'needs-input'],
+    ['an interrupted Enhanced turn', { mode: 'acp', acp: true, state: 'needs-you', reason: 'turn interrupted' }, undefined],
     ['an Enhanced turn stopped short', { mode: 'acp', acp: true, state: 'needs-you', reason: 'turn ended: max_tokens' }, 'needs-input'],
     ['a cancelled Enhanced turn', { mode: 'acp', acp: true, state: 'idle', reason: 'turn cancelled' }, undefined],
     ['a usage limit Cloudfield cannot resume', { state: 'needs-you', reason: "Usage limit reached on Alice's account; no fallback has usage left" }, 'needs-input'],
@@ -411,6 +377,7 @@ describe('needs you conditions', () => {
     ['waiting-agents', 'waiting for 1 child run', 'waiting-agents', 'Waiting for 1 subsession'],
     ['idle', 'stalled: no output or file changes for 10m0s', 'ended', 'No output or file changes for 10m0s'],
     ['idle', 'turn cancelled', 'ended', 'Turn cancelled'],
+    ['needs-you', 'turn interrupted', 'ended', 'Turn interrupted'],
     ['waiting-agents', 'waiting on 3 child runs', 'waiting-agents', 'waiting on 3 child runs'],
     ['waiting-agents', 'working in background: 2 tasks', 'waiting-agents', 'Working in background: 2 tasks'],
     ['waiting-ci', 'waiting for the PR checks', 'waiting-ci', 'waiting for the PR checks'],
@@ -426,7 +393,7 @@ describe('needs you conditions', () => {
   })
 
   it.each([
-    ['turn interrupted', 'Turn interrupted · reply to continue'],
+    ['turn ended: refusal', 'Stopped: the agent refused · reply to continue'],
     ['turn ended: max_tokens', 'Stopped: the reply reached its token limit · reply to continue'],
     [
       'wait broken: pr:o/r#12:checks resolved, but the agent was not woken',
@@ -567,6 +534,11 @@ describe('needs you conditions', () => {
         .toEqual(['Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it', 'Open'])
       expect(shown(parked({ cause: 'report', reason: 'needs input: the build hangs. Interrupt the turn, or wait for it.' })))
         .toEqual(['Agent asks: the build hangs. Interrupt the turn, or wait for it.', 'Reply'])
+    })
+
+    it('says a session only re-set a timer', () => {
+      expect(shown(parked({ cause: 'human', reason: 'This session has only re-set a timer 3 times' })))
+        .toEqual(['This session has only re-set a timer 3 times', 'Reply'])
     })
 
     it('reads a broken wait the server does not call stalled as before', () => {

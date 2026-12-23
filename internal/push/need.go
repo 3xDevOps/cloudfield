@@ -31,11 +31,9 @@ const (
 	needsInputPrefix = "needs input: "
 	usageLimitPrefix = "Usage limit reached on "
 	turnFailedPrefix = "enhanced turn failed: "
-	interrupted      = "turn interrupted"
 	turnEndedPrefix  = "turn ended: "
 	waitBrokenPrefix = "wait broken: "
 	reportedFailure  = "agent reported failure"
-	finishedBody     = "Finished: review the result"
 
 	// fallbackTitleRunes matches fallbackLabelLength in web/src/lib/status.ts.
 	fallbackTitleRunes = 120
@@ -49,12 +47,11 @@ const (
 // standing need, zero for a request. answer is the id of the request a
 // request need waits on.
 type need struct {
-	key     string
-	body    string
-	urgency string
-	since   time.Time
-	answer  string
-	member  domain.MemberID
+	key    string
+	body   string
+	since  time.Time
+	answer string
+	member domain.MemberID
 	// digest sends it in the member's digest even when their level pushes
 	// a need at once.
 	digest bool
@@ -92,10 +89,9 @@ var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.
 // asked is what run's questions make of its needs, while run's workspace
 // has the questions setting on. A needs-input status whose report filed
 // a question that is still open goes to that question's recipient, and to
-// nobody when no member may answer it. With no other need, or a finished
-// run's notice, each open question is its recipient's need, the most
-// urgent first and the oldest of those first. An fyi question goes to the
-// digest, and so does any question of a run whose questions took their
+// nobody when no member may answer it. With no other need, questions that
+// require an answer go first by urgency, then oldest first. FYIs go to
+// the digest, as do other questions if the run's questions took their
 // default loopingDefaults times, or were withdrawn loopingWithdrawals
 // times, in the last hour.
 func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]*need, error) {
@@ -104,7 +100,7 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]
 		n = needs[0]
 	}
 	inputStatus := n != nil && strings.HasPrefix(n.key, "status:") && strings.HasPrefix(run.Reason, needsInputPrefix)
-	if n != nil && !inputStatus && !strings.HasPrefix(n.key, "finished:") {
+	if n != nil && !inputStatus || run.Status.Terminal() && !run.OutcomeHeld() {
 		return needs, nil
 	}
 	recipient, on, err := s.questionRecipient(ctx, run)
@@ -123,7 +119,7 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]
 			defaulted++
 		case q.Source == store.QuestionFromNeedsInput:
 			input = true
-		default:
+		case !protocol.OptionalQuestion(q.Source, q.Urgency, q.Default):
 			open = append(open, q)
 		}
 	}
@@ -140,6 +136,9 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]
 	if len(open) == 0 || recipient == "" {
 		return needs, nil
 	}
+	if answers, receiveErr := s.canReceiveAnswer(ctx, run); receiveErr != nil || !answers {
+		return needs, receiveErr
+	}
 	withdrawn, err := s.store.WithdrawnQuestions(ctx, run.ID, s.now().Add(-time.Hour))
 	if err != nil {
 		return nil, err
@@ -147,8 +146,9 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]
 	slices.SortStableFunc(open, func(a, b *store.Question) int { return cmp.Compare(questionRank[a.Urgency], questionRank[b.Urgency]) })
 	out := make([]*need, 0, len(open))
 	for _, q := range open {
-		out = append(out, &need{key: "question:" + q.ID, body: clip("Asks you: "+q.Text, maxBodyRunes), urgency: urgencyHigh, since: q.CreatedAt,
-			member: recipient, url: QuestionLink(q.ID), question: q.ID, digest: q.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals})
+		out = append(out, &need{key: "question:" + q.ID, body: clip("Asks you: "+q.Text, maxBodyRunes), since: q.CreatedAt,
+			member: recipient, url: QuestionLink(q.ID), question: q.ID,
+			digest: q.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals})
 	}
 	return out, nil
 }
@@ -197,7 +197,27 @@ func (s *Service) stillAsks(ctx context.Context, run *domain.Run, id string, mem
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(asked, func(q *store.Question) bool { return q.ID == id && q.State == protocol.QuestionOpen }), nil
+	for _, q := range asked {
+		if q.ID == id && q.State == protocol.QuestionOpen && q.Source != store.QuestionFromNeedsInput && !protocol.OptionalQuestion(q.Source, q.Urgency, q.Default) {
+			return s.canReceiveAnswer(ctx, run)
+		}
+	}
+	return false, nil
+}
+
+// An ended subsession's answer can still reach its live parent by mail.
+func (s *Service) canReceiveAnswer(ctx context.Context, run *domain.Run) (bool, error) {
+	if !run.Status.Terminal() {
+		return true, nil
+	}
+	if !run.OutcomeHeld() {
+		return false, nil
+	}
+	parent, err := s.store.GetRun(ctx, run.ParentRunID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && !parent.Status.Terminal(), err
 }
 
 // QuestionLink is the dashboard path that opens Needs you at question id.
@@ -227,7 +247,7 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 	var needs []*need
 	for i := range inputs {
 		if inputs[i].SessionID == domain.SudoSessionID {
-			needs = append(needs, &need{key: inputKey(&inputs[i]), body: "Permission requested", urgency: urgencyHigh, answer: inputs[i].ID, request: &inputs[i]})
+			needs = append(needs, &need{key: inputKey(&inputs[i]), body: "Permission requested", answer: inputs[i].ID, request: &inputs[i]})
 		}
 	}
 	for _, request := range agentInputs(inputs, "permission") {
@@ -235,7 +255,7 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 		if run.ACP {
 			body = "Permission requested"
 		}
-		needs = append(needs, &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID, request: request})
+		needs = append(needs, &need{key: inputKey(request), body: body, answer: request.ID, request: request})
 	}
 	if !background {
 		for _, request := range agentInputs(inputs, "question", "form", "extension_ui") {
@@ -243,7 +263,7 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 			if run.ACP {
 				body = "Question from the agent"
 			}
-			needs = append(needs, &need{key: inputKey(request), body: body, urgency: urgencyHigh, answer: request.ID, request: request})
+			needs = append(needs, &need{key: inputKey(request), body: body, answer: request.ID, request: request})
 		}
 	}
 	if len(needs) > 0 {
@@ -251,12 +271,9 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 	}
 	body := statusBody(run)
 	if body == "" {
-		if n := finishedOf(run); n != nil {
-			return []*need{n}
-		}
 		return nil
 	}
-	n := &need{key: "status:" + run.NeedKey(), body: clip(body, maxBodyRunes), urgency: urgencyHigh}
+	n := &need{key: "status:" + run.NeedKey(), body: clip(body, maxBodyRunes)}
 	if since := run.StatusSince(); since != nil {
 		n.since = *since
 	}
@@ -266,27 +283,11 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 	return []*need{n}
 }
 
-// finishedOf announces a success ready for review once and quietly: it asks
-// nothing of the member, so it is not a need. One put off for later is not
-// announced again.
-func finishedOf(run *domain.Run) *need {
-	if run.Review != domain.ReviewReady || !run.AwaitsReview(false) {
-		return nil
-	}
-	n := &need{key: "finished:" + run.NeedKey(), body: finishedBody, urgency: urgencyNormal}
-	if at := run.ReviewSince(); at != nil {
-		n.since = *at
-	}
-	return n
-}
-
 func AttentionBody(run *domain.Run) string {
 	return clip(statusBody(run), maxBodyRunes)
 }
 
-// statusBody announces a run only when it needs a member
-// (domain.Run.NeedsAttention) or failed with a result nobody has seen.
-// Waiting and working never do; a reported success is finishedOf's.
+// statusBody announces a run only when it needs a member.
 func statusBody(run *domain.Run) string {
 	if run.ParkedOn(domain.AgentNotRunningReasonPrefix) {
 		return "Agent not running: " + strings.TrimPrefix(run.Reason, domain.AgentNotRunningReasonPrefix)
@@ -295,10 +296,7 @@ func statusBody(run *domain.Run) string {
 		if rest, ok := refusedChild(run); ok {
 			return rest
 		}
-		if run.OutcomeHeld() || !run.OutcomeUnseen || run.Status != domain.RunFailed {
-			return ""
-		}
-		return "Failed, review the result"
+		return ""
 	}
 	if strings.HasPrefix(run.Reason, domain.GuestStoppedReasonPrefix) {
 		return run.Reason
@@ -314,11 +312,8 @@ func statusBody(run *domain.Run) string {
 		if rest, ok := strings.CutPrefix(run.Reason, needsInputPrefix); ok {
 			return rest
 		}
-		if strings.HasPrefix(run.Reason, usageLimitPrefix) {
+		if strings.HasPrefix(run.Reason, usageLimitPrefix) || run.Reason == domain.TimerLoopReason {
 			return run.Reason
-		}
-		if run.Reason == interrupted {
-			return "Turn interrupted, send a message to continue"
 		}
 		if rest, ok := strings.CutPrefix(run.Reason, turnEndedPrefix); ok {
 			return "Turn ended (" + rest + "), send a message to continue"

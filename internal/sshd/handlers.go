@@ -48,6 +48,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
 	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor}
+	if !s.cfg.ScopedSessions {
+		features = append(features, protocol.FeatureHarnessSwitch)
+	}
 	if s.parkControls() != nil {
 		features = append(features, protocol.FeatureParkedCheckouts)
 	}
@@ -921,13 +924,17 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 	if perr = assistantLease(ctx, protocol.MethodRunInject, protocol.ACPLease{ControlSessionID: p.ControlSessionID, ControlGeneration: p.ControlGeneration}); perr != nil {
 		return nil, perr
 	}
+	if perr = refuseAgentMentions(ctx, member, protocol.MethodRunInject, p.Mentions); perr != nil {
+		return nil, perr
+	}
 	ctx = messageVia(ctx)
 	out, run, posted, perr := s.inject(ctx, rooms, member, p)
 	if perr != nil {
 		return nil, perr
 	}
 	if out.Receipt == string(collab.ReceiptSent) {
-		if perr = s.promptAnswersInput(ctx, run, posted); perr != nil {
+		// The message can have been delivered after its caller left.
+		if perr = s.promptAnswersInput(context.WithoutCancel(ctx), run, posted); perr != nil {
 			return nil, perr
 		}
 	}
@@ -958,7 +965,8 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 	// it is, asleep too. A session with no sandbox holds it for the agent
 	// its next sandbox starts, which is built once the message is stored.
 	// A repeat of a stored post wakes nothing; the room's insert guard
-	// still decides which post is stored.
+	// still decides which post is stored. One that mentions someone is
+	// stored, and they are told, before the room has the session woken.
 	stored := false
 	if lookup, ok := s.cfg.Store.(interface {
 		GetRoomMessageByIdempotency(context.Context, domain.MemberID, domain.RunID, string) (*store.RoomMessage, error)
@@ -966,11 +974,17 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 		_, err = lookup.GetRoomMessageByIdempotency(ctx, member, run.ID, p.IdempotencyKey)
 		stored = err == nil
 	}
-	wakes := !stored && (run.Mode != domain.LaunchTUI || s.cfg.Runs.Sleep(run.ID).ConversationError == "")
+	sleep := s.cfg.Runs.Sleep(run.ID)
+	wakes := !stored && (run.Mode != domain.LaunchTUI || sleep.ConversationError == "")
 	built := !s.noSandbox(run.ID)
+	var wake func(context.Context) error
 	if wakes && built {
-		if err = s.cfg.Runs.WakeRun(ctx, run.ID, member); err != nil {
-			return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
+		wake = func(ctx context.Context) error { return s.cfg.Runs.WakeRun(ctx, run.ID, member) }
+		if len(p.Mentions) == 0 || sleep.AsleepSince == nil && !sleep.Changing {
+			if err = wake(ctx); err != nil {
+				return protocol.RunRoomPostResult{}, nil, time.Time{}, rpcError(err)
+			}
+			wake = nil
 		}
 	}
 	result, err := rooms.Post(ctx, collab.MessageInput{
@@ -979,9 +993,11 @@ func (s *Server) inject(ctx context.Context, rooms RoomService, member domain.Me
 		ActorID:        member,
 		Kind:           store.RoomMessageSteerRequest,
 		Body:           p.Message,
+		Mentions:       p.Mentions,
 		Attachments:    p.Attachments,
 		IdempotencyKey: p.IdempotencyKey,
 		Steer:          p.Steer,
+		Wake:           wake,
 
 		ControllerSessionID:  p.ControlSessionID,
 		ControllerGeneration: p.ControlGeneration,

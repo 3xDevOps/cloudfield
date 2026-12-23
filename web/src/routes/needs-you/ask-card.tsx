@@ -152,7 +152,7 @@ function DefaultTag({ deadline }: { deadline?: string }) {
 
 /** How urgent the question is and who may answer, as tags beside its age. */
 function Flags({ question: q }: { question: AttentionQuestion }) {
-  const blocks = (q.source === 'needs-input' && !q.ended) || (q.urgency === 'blocking' && q.source !== 'needs-input')
+  const blocks = !q.ended && (q.source === 'needs-input' || q.urgency === 'blocking')
   return (
     <>
       {blocks && <Badge><Lock aria-hidden />Blocks the session</Badge>}

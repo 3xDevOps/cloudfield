@@ -113,10 +113,7 @@ export type AttentionKind =
   | 'disconnected'
   | 'blocked'
   | 'needs-input'
-  | 'ready'
   | 'failed'
-  | 'ended'
-  | 'checkout-kept'
   | 'checkout-refused'
   | 'ask'
   | 'assistant_card'
@@ -237,6 +234,9 @@ export interface AttentionItem {
   harness: string
   reason: string
   since?: string
+  status_seq?: number
+  /** A held start keeps the first hold's `since` across attempts. */
+  status_changed_at?: string
   /** The rule that holds a stalled session, on its `needs-input` item. */
   stalled?: string
   request?: AttentionRequest
@@ -244,13 +244,14 @@ export interface AttentionItem {
   question?: AttentionQuestion
   /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
   card?: { id: string; expires_at: string; not_alone?: string }
-  /** On an ended parent's `checkout-kept` item: each repository kept for its subsessions, oldest first, so one with two has two entries, which alone name their `repository`. */
-  kept?: { run_id: string; title: string; branch: string; reason: string; repository?: string }[]
+
 }
 
 /** A message that mentions the viewer and that they have not seen, in `attention.list`'s `mentions`. */
 export interface AttentionMention {
   message_id: string
+  /** The message the mention was made in, when `message_id` took it over from one that was not sent. */
+  first_message_id?: string
   kind: Exclude<RoomMessageKind, 'system'>
   run_id: string
   workspace_id: string
@@ -2057,6 +2058,8 @@ export interface AgentInfo {
   enhanced_default?: boolean
   /** Whether a running run can switch between Standard and Enhanced. */
   switchable?: boolean
+  /** This agent needs a database mount that a running VM cannot add. */
+  requires_new_vm?: boolean
   /** Whether the agent's Enhanced sessions go back to an earlier message (`/unwind`). */
   unwindable?: boolean
   /** Whether the agent's Enhanced sessions answer side questions (`/btw`). */

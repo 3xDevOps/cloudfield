@@ -634,6 +634,7 @@ row that says so, the server has no member either:
 | `owner statement <id> names github account <a>, but the edge records github account <b> as this server's owner` | The statement and the edge's record name different accounts | Find which is wrong. A wrong record: `aether-edge servers remove <server id>`, then provision it again |
 | `<edge> has no claimed record of server <server id>` | The server connected before step 4, or the record was removed | Run step 4 |
 | `outside its validity window: owner statement <id> expired at ...` | More than 10 minutes passed since the statement was signed | Sign a new statement and write the file again |
+| `sshd: owner statement <id>: store: first owner claim outside the statement interval` | With `operator-first-owner` enabled, the server tried to record the claim before `issued_at` or at or after `not_after` | Synchronize the server and issuer clocks. If early, wait until `issued_at`. If expired, repeat step 3 for the same server and account. Then restart the server |
 | `issued for another scope: owner statement is for server <x>, this server is <y>` | The statement was signed for another server id | Sign it for the id step 2 printed |
 | `signature is not from the expected key: ...` | The statement or a certificate was not signed by the key the file's anchor leads to | Write the file with the operator's own certificates |
 | `the server already has members; an owner statement sets only a first owner` | The server had members before it used a statement | Nothing: a statement never adds a second owner |
@@ -671,7 +672,11 @@ one zero byte, then the JSON exactly as sent. The JSON has its members in the
 order below and no others, no white space, and times in UTC to the second
 (`2026-12-18T06:00:00Z`). A document in any other form is refused: one with a
 line break in its base64url, or a time written with another offset, such as
-`+01:00`, among them. Clocks may differ by 30 seconds.
+`+01:00`, among them. Clocks may differ by 30 seconds. With
+[`operator-first-owner`](install.md#confirm-the-first-owner) enabled,
+the server must record the first member at or after `issued_at` and before
+`not_after` on its own clock. The 30-second tolerance does not apply to
+that write.
 
 | Kind | Signed by | Members, in order | Life |
 | --- | --- | --- | --- |
@@ -751,6 +756,25 @@ cannot sign in, with no GitHub account linked; link each one, which keeps their 
 
 sign in by a tailnet login alone, which a later release stops accepting; link each a GitHub account, or they run cloudfield member link --github <login> themselves:
   Tia (mem-3cb44b7t2k): sudo cloudfield-server member link mem-3cb44b7t2k --github <login>
+```
+
+`--show-server-public-key` adds the server's Ed25519 public key as the third
+row, after `server id`. The value is the raw 32-byte key in base64url without
+padding, 43 characters:
+
+```sh
+sudo cfd-server edge status --show-server-public-key
+```
+
+```
+server public key  <43 characters>
+```
+
+The exit codes below stay the same. With a host key of another type the
+command prints no table and exits 1:
+
+```
+--show-server-public-key needs an Ed25519 host key; this server's host key is ssh-dss
 ```
 
 `edge status` exits 0 when `connection` reads `connected since <time>`, and 3

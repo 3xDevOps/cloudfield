@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { statusCounts } from '@/components/shell/status-counts'
 import { api } from '@/lib/api'
 import type { AttentionItem } from '@/lib/types'
-import { askingByWorkspace, byAttention, markMentionsSeen, openMention, refreshAttention, useAskingCount, useAttention, useMentions, useQuestionRefresh } from '@/routes/needs-you/attention'
+import { askingByWorkspace, byAttention, markMentionsSeen, openMention, refreshAttention, setIgnored, useAskingCount, useAttention, useAttentionFeed, useMentions } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { useSidebarGroups } from '@/store/hooks'
 import type { RunTree, SidebarGroup } from '@/store/selectors'
@@ -14,24 +14,43 @@ const tree = (id: string) => ({ run: { id }, children: [] }) as unknown as RunTr
 const item = (run_id: string, kind: AttentionItem['kind']): AttentionItem =>
   ({ kind, run_id, workspace_id: 'ws', title: run_id, harness: 'claude', reason: '' })
 
+it('merges a second tab’s change without bringing back a restored notification', () => {
+  const identityKey = 'test-server\0member'
+  const key = `cloudfield.needs-you.ignored.${identityKey}`
+  const first = item('a', 'blocked')
+  const second = item('b', 'blocked')
+  const before = useStore.getState().identityKey
+  useStore.setState({ identityKey })
+  try {
+    useAttention.setState({ items: [first, second] })
+    setIgnored(first, true)
+    const saved = localStorage.getItem(key)
+    localStorage.removeItem(key)
+    setIgnored(second, true)
+    expect(useAttention.getState().items).toEqual([first])
+    localStorage.setItem(key, saved!)
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: saved }))
+    expect(useAttention.getState().items).toEqual([second])
+    expect(useAttention.getState().ignored).toEqual([first])
+  } finally {
+    localStorage.removeItem(key)
+    useStore.setState({ identityKey: before })
+  }
+})
+
 describe('byAttention', () => {
-  it('counts and orders Needs you by the attention list, and moves a finished session to review', () => {
+  it('counts and orders Needs you by the attention list, and leaves finished sessions in Review', () => {
     const groups: SidebarGroup[] = [
-      { key: 'needs-you', label: 'Needs you', runs: [tree('failed'), tree('done'), tree('asks')], count: 3 },
+      { key: 'needs-you', label: 'Needs you', runs: [tree('failed'), tree('asks')], count: 2 },
+      { key: 'review', label: 'Review', runs: [tree('done')], count: 1 },
       { key: 'working', label: 'Working', runs: [tree('busy')], count: 1 },
     ]
-    const regrouped = byAttention(groups, [item('failed', 'failed'), item('done', 'ready'), item('asks', 'permission'), item('gone', 'ready')], 0)
+    const regrouped = byAttention(groups, [item('failed', 'failed'), item('asks', 'permission')], 0)
     expect(regrouped.map((group) => [group.key, group.count, group.runs.map((row) => row.run.id)])).toEqual([
       ['needs-you', 2, ['asks', 'failed']],
       ['review', 1, ['done']],
       ['working', 1, ['busy']],
     ])
-  })
-
-  it('moves a family whose only finished member is a subsession', () => {
-    const family = { run: { id: 'parent' }, children: [{ run: { id: 'child' } }] } as unknown as RunTree
-    const groups: SidebarGroup[] = [{ key: 'needs-you', label: 'Needs you', runs: [family], count: 1 }]
-    expect(byAttention(groups, [item('child', 'ready')], 0).map((group) => group.key)).toEqual(['review'])
   })
 
   it('keeps Needs you for a waiting device when no session asks', () => {
@@ -93,6 +112,23 @@ describe('mentions', () => {
     expect(askingByWorkspace(useAttention.getState().items)).toEqual({})
   })
 
+  it('keeps mentions unread and counted when ignoring a blocker in the same session', async () => {
+    const blocker = item(first.run_id, 'blocked')
+    list.mockResolvedValue({ items: [blocker], mentions: [first] })
+    await refreshAttention()
+    const { result } = renderHook(() => useAskingCount())
+    expect(result.current).toBe(2)
+    try {
+      act(() => setIgnored(blocker, true))
+      await act(async () => { await refreshAttention() })
+      expect(result.current).toBe(1)
+      expect(shown()).toEqual(['m1'])
+      expect(seen).not.toHaveBeenCalled()
+    } finally {
+      act(() => setIgnored(blocker, false))
+    }
+  })
+
   it('shows none on a server that sends none', async () => {
     list.mockResolvedValue({ items: [] })
     await refreshAttention()
@@ -135,20 +171,24 @@ describe('mentions', () => {
     expect(seen.mock.calls.map(([{ message_ids }]) => message_ids.length)).toEqual([100, 30])
   })
 
-  it('reaches a desktop window that runs no full feed on the event that says they changed', async () => {
-    const { unmount } = renderHook(() => useQuestionRefresh())
+  it('refreshes the desktop feed on the event that says mentions changed', async () => {
+    list.mockClear()
+    const { unmount } = renderHook(() => useAttentionFeed())
     onTestFinished(unmount)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
     list.mockClear()
     await act(async () => void (await applyEvent(useStore, { id: 'e1', seq: 0, time: '', workspace_id: '', run_id: '', actor_id: '', type: 'room.mention', payload: { member_id: serverInfo.member.id } })))
     await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
   })
 
   it('leaves an ordinary desktop window when the viewer loses access to its session', async () => {
-    const { unmount } = renderHook(() => useQuestionRefresh())
+    list.mockClear()
+    const { unmount } = renderHook(() => useAttentionFeed())
     onTestFinished(unmount)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
     list.mockClear().mockResolvedValue({ items: [], mentions: [second] })
     await act(async () => useStore.getState().noteAccessChange())
-    expect(list).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
     expect(shown()).toEqual(['m2'])
   })
 

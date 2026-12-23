@@ -202,6 +202,50 @@ func (c *attachConn) startControlWriter(ctx context.Context, cancel context.Canc
 	c.controlCancel = cancel
 }
 
+// watchForeground checks once after replay, then only after terminal output.
+// Wait a beat for short commands to finish. A continuously drawing program
+// gets checked at the start of its output and when the screen settles, not
+// on every redraw. Only transitions travel to the attached dashboard.
+func (c *attachConn) watchForeground(program func() bool) {
+	ctx := c.controlCtx
+	select {
+	case <-ctx.Done():
+		return
+	case <-c.replayDone:
+	}
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	var previous protocol.TerminalPosition
+	busy, pending := false, true
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		c.mu.Lock()
+		position := c.highWater
+		c.mu.Unlock()
+		if position != previous {
+			previous = position
+			if !pending || busy {
+				pending = true
+				continue
+			}
+		}
+		if !pending {
+			continue
+		}
+		pending = false
+		if next := program(); next != busy {
+			busy = next
+			if err := c.sendControl(protocol.DashAttachControl{Type: protocol.DashAttachForeground, Busy: busy}); err != nil {
+				return
+			}
+		}
+	}
+}
+
 func (c *attachConn) controlWriter() {
 	ctx := c.controlCtx
 	select {

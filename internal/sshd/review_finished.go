@@ -80,8 +80,6 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 				continue
 			}
 			if p.ReadyOnly {
-				// Needs you lists a session under Finished only when that
-				// is its row, not one asking something first.
 				listed, aerr := s.listedReady(ctx, run, viewer)
 				if aerr != nil {
 					return nil, rpcError(aerr)
@@ -135,15 +133,14 @@ func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, run
 	return rows
 }
 
-// listedReady is whether attention.list gives run viewer's Finished: review
-// row.
+// A ready-only check excludes deferred reviews and outstanding requests.
 func (s *Server) listedReady(ctx context.Context, run *domain.Run, viewer attentionViewer) (bool, error) {
 	r, err := s.attentionRun(ctx, run)
 	if err != nil || r == nil {
 		return false, err
 	}
-	item, ok := attentionItem(r, viewer)
-	return ok && item.Kind == protocol.AttentionKindReady, nil
+	_, asking := attentionItem(r, viewer)
+	return !r.held && !asking && len(r.appendRequests(nil, viewer)) == 0 && r.run.Review == domain.ReviewReady && s.awaitsFinishedReview(r.run), nil
 }
 
 func acknowledgements(warnings []protocol.CloseWarning) []string {

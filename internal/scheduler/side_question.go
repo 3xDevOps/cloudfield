@@ -133,9 +133,25 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 			return "", err
 		}
 	}
+	s.mu.Lock()
+	entry := s.runs[id]
+	switched := entry != nil && entry.adapterHarness != ""
+	changed := entry == nil || entry.switching != "" || entry.harness != run.Harness
+	s.mu.Unlock()
+	if changed {
+		return "", errors.New("the agent's conversation changed before the side question could be asked")
+	}
+	env := slices.Clone(enhancedExecEnv)
+	if switched {
+		settings, envErr := s.adapterEnvironment(ctx, run, profile)
+		if envErr != nil {
+			return "", envErr
+		}
+		env = append(env, settings...)
+	}
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
 		Argv:       profile.SideQuestionCommand(run.HarnessSessionID, model, effort, run.Mode == domain.LaunchACP),
-		WorkingDir: s.cfg.WorktreeMount, Env: slices.Clone(enhancedExecEnv), CreationKey: "side-" + rand.Text(),
+		WorkingDir: s.cfg.WorktreeMount, Env: env, CreationKey: "side-" + rand.Text(),
 	})
 	if err != nil {
 		return "", fmt.Errorf("start the agent's CLI: %w", err)
@@ -179,9 +195,25 @@ func (s *Scheduler) AnswerAssistantSideQuestion(ctx context.Context, identity ru
 }
 
 func (s *Scheduler) readSideAnswer(ctx context.Context, exec runtime.ManagedExec, name string, prompt []byte, question string, history []SideExchange) (string, error) {
+	return talk(ctx, s, exec, errSideQuestionExited, func(in io.WriteCloser, out io.Reader) (string, error) {
+		switch name {
+		case "pi":
+			return askPiSideQuestion(in, out, prompt)
+		case "omp":
+			return askOMPSideQuestion(in, out, prompt)
+		}
+		// Claude Code cancels a side question whose input ends.
+		return askSideQuestion(in, out, question, history)
+	})
+}
+
+// talk returns what speak makes of the input and output of exec, which it
+// then stops. What exec wrote to its stderr is added to exited, speak's error
+// for an output that ended early, and to ctx's.
+func talk[T any](ctx context.Context, s *Scheduler, exec runtime.ManagedExec, exited error, speak func(in io.WriteCloser, out io.Reader) (T, error)) (T, error) {
 	defer func() {
 		if stopErr := s.acp.stopExec(exec); stopErr != nil {
-			slog.Warn("scheduler: stop the CLI that answered a side question", "error", stopErr)
+			slog.Warn("scheduler: stop the agent's second CLI", "error", stopErr)
 		}
 	}()
 	att := exec.Attachment()
@@ -192,28 +224,20 @@ func (s *Scheduler) readSideAnswer(ctx context.Context, exec runtime.ManagedExec
 		close(copied)
 	}()
 	type result struct {
-		answer string
-		err    error
+		value T
+		err   error
 	}
-	var err error
-	answered := make(chan result, 1)
+	spoke := make(chan result, 1)
 	go func() {
 		var r result
-		switch name {
-		case "pi":
-			r.answer, r.err = askPiSideQuestion(att.Stdin(), att.Stdout(), prompt)
-		case "omp":
-			r.answer, r.err = askOMPSideQuestion(att.Stdin(), att.Stdout(), prompt)
-		default:
-			// Claude Code cancels a side question whose input ends.
-			r.answer, r.err = askSideQuestion(att.Stdin(), att.Stdout(), question, history)
-		}
-		answered <- r
+		r.value, r.err = speak(att.Stdin(), att.Stdout())
+		spoke <- r
 	}()
+	var err error
 	select {
-	case r := <-answered:
-		if !errors.Is(r.err, errSideQuestionExited) {
-			return r.answer, r.err
+	case r := <-spoke:
+		if !errors.Is(r.err, exited) {
+			return r.value, r.err
 		}
 		select {
 		case <-copied:
@@ -226,7 +250,7 @@ func (s *Scheduler) readSideAnswer(ctx context.Context, exec runtime.ManagedExec
 	if tail := strings.TrimSpace(stderr.String()); tail != "" {
 		err = fmt.Errorf("%w: %s", err, tail)
 	}
-	return "", err
+	return *new(T), err
 }
 
 // askSideQuestion asks question of the CLI SideQuestionArgs start, which

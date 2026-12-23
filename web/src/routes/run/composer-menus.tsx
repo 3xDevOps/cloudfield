@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Check, ChevronDown, FileText, Folder, MessagesSquare, Shield, Slash } from '@/components/icons'
+import { PeopleRows } from '@/components/mentions/people-list'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -14,11 +15,13 @@ import { TextSwap } from '@/components/ui/text-swap'
 import { api } from '@/lib/api'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import type { ConfigOption, ConfigValue, SessionCommand } from '@/lib/session-types'
+import type { Member } from '@/lib/types'
 import { cn, surface } from '@/lib/utils'
 import { toolFold } from '@/routes/run/composer-fold'
 import { btwCommand } from '@/routes/run/side-questions'
 import { useStore } from '@/store'
 import { filesKey } from '@/store/files'
+import type { RunRecord } from '@/store/runs'
 
 export interface Suggestion {
   id: string
@@ -70,36 +73,65 @@ export function useFileSuggestions(workspaceID: string, runID: string, query: st
     }))
 }
 
-function SuggestionIcon({ item }: { item: Suggestion }) {
-  const Icon = item.insert.startsWith('@') ? (item.folder ? Folder : FileText) : item.id === btwCommand.name ? MessagesSquare : Slash
-  return <Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
+/** Whether the @ list holds a file or folder of this name, or one that begins with a name that ends in ".". */
+export function namesFile(run: Pick<RunRecord, 'id' | 'workspace_id'>, name: string): boolean {
+  const typed = name.toLowerCase()
+  const entries = useStore.getState().trees[filesKey(run.workspace_id, run.id, '')]?.entries ?? []
+  return entries.some((entry) => entry.name.toLowerCase() === typed || (typed.endsWith('.') && entry.name.toLowerCase().startsWith(typed)))
 }
 
-export function SuggestionList({ id, items, active, onPick }: {
+function SuggestionIcon({ item }: { item: Suggestion }) {
+  const Icon = item.insert.startsWith('@') ? (item.folder ? Folder : FileText) : item.id === btwCommand.name ? MessagesSquare : Slash
+  // In a 20px box, as wide as a person's avatar, so names and files line up.
+  return <Icon aria-hidden className="mx-0.75 size-3.5 shrink-0 text-icon-faint" />
+}
+
+/** Its label stays at the top while the group scrolls under it; the list's scroll padding keeps a row clear of it. */
+function SuggestionGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <ul role="group" aria-label={label}>
+      <li aria-hidden className="sticky top-0 bg-raised px-2 pt-1.5 pb-0.5"><SectionLabel>{label}</SectionLabel></li>
+      {children}
+    </ul>
+  )
+}
+
+/** People lead, then files; row n of them all is `${id}-${n}`. */
+export function SuggestionList({ id, people, items, active, onPerson, onPick }: {
   id: string
+  people: Member[]
   items: Suggestion[]
   active: number
+  onPerson: (person: Member) => void
   onPick: (item: Suggestion) => void
 }) {
-  if (items.length === 0) return null
-  const files = items[0]!.insert.startsWith('@')
+  if (people.length + items.length === 0) return null
   return (
     <div className={cn(surface, 'absolute inset-x-0 bottom-full z-10 mb-2 flex max-h-64 animate-overlay-in flex-col overflow-hidden p-1 motion-reduce:animate-none')}>
-      <SectionLabel aria-hidden className="shrink-0 px-2 pt-1.5 pb-0.5">{files ? 'Files' : 'Commands'}</SectionLabel>
-      <ul id={id} role="listbox" aria-label="Suggestions" className="min-h-0 overflow-y-auto">
-        {items.map((item, index) => (
-          <SuggestionRow key={item.id} id={`${id}-${index}`} active={index === active} onPick={() => onPick(item)}>
-            <SuggestionIcon item={item} />
-            <span className="max-w-[60%] min-w-20 shrink-0 truncate font-code text-ui-sm text-text">{item.label}</span>
-            {item.detail && <span className="min-w-0 flex-1 truncate coarse:line-clamp-2 coarse:whitespace-normal">{item.detail}</span>}
-          </SuggestionRow>
-        ))}
-      </ul>
+      <div id={id} role="listbox" aria-label="Suggestions" className="min-h-0 scroll-pt-7 overflow-y-auto">
+        {people.length > 0 && <SuggestionGroup label="People"><PeopleRows id={id} people={people} active={active} onPick={onPerson} /></SuggestionGroup>}
+        {items.length > 0 && (
+          <SuggestionGroup label={items[0]!.insert.startsWith('@') ? 'Files' : 'Commands'}>
+            {items.map((item, index) => (
+              <SuggestionRow key={item.id} id={`${id}-${people.length + index}`} active={people.length + index === active} onPick={() => onPick(item)}>
+                <SuggestionIcon item={item} />
+                <span className="max-w-[60%] min-w-20 shrink-0 truncate font-code text-ui-sm text-text">{item.label}</span>
+                {item.detail && <span className="min-w-0 flex-1 truncate coarse:line-clamp-2 coarse:whitespace-normal">{item.detail}</span>}
+              </SuggestionRow>
+            ))}
+          </SuggestionGroup>
+        )}
+      </div>
     </div>
   )
 }
 
 const footerCategories = ['mode', 'model', 'thought_level']
+
+/** Older ACP adapters identify model and mode by their conventional IDs alone. */
+export function optionCategory(option: ConfigOption): string | undefined {
+  return option.category || (option.id === 'model' || option.id === 'mode' ? option.id : undefined)
+}
 
 function choices(option: ConfigOption): ConfigValue[] {
   return (option.options ?? []).flatMap((entry) => ('group' in entry ? entry.options : [entry]))
@@ -224,21 +256,22 @@ function OptionPill({ option, harness, effort, disabled, onSet }: OptionPillProp
     else if (!disabled) send(target, value)
   }
   // Keep the trigger focusable so Radix can return focus on close, not after the request.
-  const model = option.category === 'model'
+  const model = optionCategory(option) === 'model'
+  const mode = optionCategory(option) === 'mode'
   // A pill with a mark folds to it; its name stays in the tooltip.
-  const fold = model ? toolFold.model : option.category === 'mode' ? toolFold.mode : undefined
+  const fold = model ? toolFold.model : mode ? toolFold.mode : undefined
   const name = effort ? `${named(option)}, ${named(effort)}` : named(option)
   const trigger = (
     <Button
       variant="ghost"
       size="sm"
-      className={cn('h-7.5 min-w-0 shrink gap-1.5 px-2 coarse:px-2.75 aria-expanded:bg-hover aria-expanded:text-text', model ? cn('text-text', toolFold.modelGone) : option.category === 'mode' && toolFold.modeGone)}
+      className={cn('h-7.5 min-w-0 shrink gap-1.5 px-2 coarse:px-2.75 aria-expanded:bg-hover aria-expanded:text-text', model ? cn('text-text', toolFold.modelGone) : mode && toolFold.modeGone)}
       aria-disabled={(unavailable && !(open && busy)) || undefined}
       aria-busy={busy || undefined}
       aria-label={name}
       hint={name}
     >
-      {model ? <AgentGlyph agent={harness} colored className="size-3.5" /> : option.category === 'mode' && <Shield />}
+      {model ? <AgentGlyph agent={harness} colored className="size-3.5" /> : mode && <Shield />}
       <TextSwap
         className={cn(model ? 'max-w-[min(12rem,24cqw)]' : 'max-w-32', fold)}
         layerClassName="min-w-0 truncate"
@@ -250,7 +283,7 @@ function OptionPill({ option, harness, effort, disabled, onSet }: OptionPillProp
     </Button>
   )
 
-  if (option.category === 'model') {
+  if (model) {
     const item = (choice: ConfigValue, group?: { group: string; name: string }) => (
       <CommandItem
         key={`value:${choice.value}`}
@@ -350,13 +383,13 @@ export function OptionPills({ options, harness, disabled, onSet }: {
   disabled: boolean
   onSet: (option: ConfigOption, value: string) => Promise<boolean>
 }) {
-  const shown = footerCategories.flatMap((category) => options.filter((option) => option.category === category && option.type === 'select'))
-  const model = shown.find((option) => option.category === 'model')
+  const shown = footerCategories.flatMap((category) => options.filter((option) => optionCategory(option) === category && option.type === 'select'))
+  const model = shown.find((option) => optionCategory(option) === 'model')
   const effort = model && shown.find((option) => option.category === 'thought_level')
   return (
     <>
       {shown.filter((option) => option !== effort).map((option) => (
-        <OptionPill key={option.id} option={option} harness={harness} effort={option === model ? effort : undefined} disabled={disabled} onSet={onSet} />
+        <OptionPill key={`${harness}:${option.id}`} option={option} harness={harness} effort={option === model ? effort : undefined} disabled={disabled} onSet={onSet} />
       ))}
     </>
   )

@@ -45,7 +45,7 @@ func TestControllerPickPrivate(t *testing.T) {
 		if err := json.Unmarshal(raw, &list); err != nil {
 			t.Fatal(err)
 		}
-		asks, _ := asksOf(list.Items)
+		asks, _ := asksOf(list.Optional)
 		it, ok := asks[asked]
 		if !ok {
 			return "", false

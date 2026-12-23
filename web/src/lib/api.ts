@@ -867,12 +867,13 @@ export const api = {
     runID: string,
     message: string,
     idempotencyKey: string,
-    opts?: { steer?: boolean; lease?: SessionLease; attachments?: string[] },
+    opts?: { steer?: boolean; lease?: SessionLease; attachments?: string[]; mentions?: RoomMention[] },
   ) =>
     call<RoomPostResult>('run.inject', {
       run_id: runID,
       message,
       idempotency_key: idempotencyKey,
+      ...(opts?.mentions?.length ? { mentions: opts.mentions } : {}),
       ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
       ...(opts?.steer ? { steer: true } : {}),
       ...opts?.lease,
@@ -916,7 +917,7 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; optional?: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
   /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
   questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
@@ -988,15 +989,17 @@ export const api = {
     call<{ run: Run }>('run.subscription.switch', { run_id: runID, account_member_id, login, ...lease }).then((r) => r.run),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
+  runHarnessSwitch: (runID: string, harness: string, carryContext: boolean, lease?: SessionLease) =>
+    call<{ run: Run }>('run.harness.switch', { run_id: runID, harness, carry_context: carryContext, ...lease }).then((r) => r.run),
   /** Takes the agent's conversation back to before the message of item `seq`, or with `undo` takes back the unwind of that item. */
-  runUnwind: (runID: string, seq: number, undo: boolean, lease?: SessionLease) =>
-    call<{ run: Run }>('run.unwind', { run_id: runID, seq, ...(undo ? { undo } : {}), ...lease }).then((r) => r.run),
+  runUnwind: (runID: string, seq: number, how: { undo?: true; restore_files?: true }, lease?: SessionLease) =>
+    call<{ run: Run }>('run.unwind', { run_id: runID, seq, ...how, ...lease }).then((r) => r.run),
   runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
     call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
   /** Without `close` it checks the caller's sessions in Finished: review; with it, closes those, each checked again first. */
-  runReviewFinished: (params: { workspace_id?: string; ready_only?: boolean; close?: ReviewFinishedClose[] }) =>
+  runReviewFinished: (params: { workspace_id?: string; close?: ReviewFinishedClose[] }) =>
     call<RunReviewFinishedResult>('run.review_finished', params),
   runHandoff: (runID: string, toMemberID: string) =>
     call<unknown>('run.handoff', { run_id: runID, to_member_id: toMemberID }),

@@ -569,11 +569,30 @@ focus a control for its name.
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
-side questions and `/unwind` where it can [unwind](#unwind-to-an-earlier-message), and `@` completes a path in the session's checkout. Pick a
+side questions and `/unwind` where it can
+[unwind](#unwind-to-an-earlier-message). `@` lists people and the files in the session's checkout. Pick a
 suggestion to insert it at the cursor and keep typing after it. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
+
+To ask a teammate something in a message, type `@` and pick them. The list
+starts with up to three people, then the files; type letters of a name to find
+anyone else who can open the session. A path (`/` or `.`) lists files alone.
+Or type the name and go on, or send: `@bob can you check` mentions Bob Tran
+when no other teammate is called Bob and no file or folder is
+called that. Among those who can open the session, a whole name goes first.
+Close the list with **Escape** to leave the name as text. The message goes to
+both: the agent gets it as text with the name in it, and the teammate finds it
+in their **Needs you**, under **Mentions**. Their phone, browser and desktop app
+[notify them](networking.md#notifications) as soon as you send it, also while
+the message reads **Queued for the agent**, waits for the member in control or
+waits for the sandbox. If the session cannot wake, the message
+reads **Not sent** and stays in your box; sending it again does not tell them
+twice. **Open** in **Needs you** brings them to the message in Chat. **Take
+back** removes the mention with the message. To write to teammates without the
+agent, [add a note](terminal.md#notes-for-people). A `/btw` side question
+mentions nobody.
 
 People watching this session can [preview your draft](terminal.md#messages-and-notes)
 while it's in the message box. Click a teammate's preview to expand it.
@@ -630,11 +649,14 @@ notes](terminal.md#messages-and-notes)).
 
 `/unwind` takes the conversation back to before a message you pick, so the
 agent no longer knows that message or anything after it. **Unwind to here**
-under a message does the same for that one. It works in Claude Code and Codex
-sessions, except where a definition overrides the agent's command.
+under a message does the same for that one. It works in Enhanced sessions of
+every built-in agent but Cursor, except where a definition overrides the
+agent's command.
 
 A confirmation says how many messages go and names the background tasks the
-agent runs. **Unwind** then:
+agent runs. It also asks what to do with the files, when Cloudfield has a
+record of them: **Unwind, keep files** or
+[**Unwind and restore files**](#restore-files-with-an-unwind). Either one then:
 
 1. Interrupts a turn in progress.
 2. Copies the agent's conversation up to that point. The original is kept.
@@ -644,12 +666,12 @@ agent runs. **Unwind** then:
 4. Starts the agent on the copy and puts the message's text back in the
    message box.
 
-Files stay as they are: the agent can find changes in the checkout that it no
-longer remembers making.
+Files that you keep stay as they are: the agent can find changes in the
+checkout that it no longer remembers making.
 
 The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
-it. **Undo** returns the agent to the original conversation, until the next
-message is sent; it does not start stopped processes again. `cloudfield logs`
+it. **Undo** returns the agent to the original conversation until you send
+another message or switch agents. It does not restart stopped processes. `cloudfield logs`
 and an exported conversation keep the removed messages and mark the unwind,
 but after an unwind to the first message `logs` starts at the new conversation.
 An unwind deletes no text: what was removed stays in the session's log and in
@@ -663,11 +685,63 @@ sent, because the agent cannot copy its conversation after that. If Codex was
 interrupted in the reply just before the message, that
 reply and its message go too, because Codex does not keep an unfinished reply.
 
+Copilot, Gemini, oh-my-pi, OpenCode and pi give their messages no id that
+Cloudfield can use, so it finds the message by its text in the agent's own
+list. It refuses, and changes nothing, when it cannot tell which one it is: a
+message with only pictures, a command the agent replaced with other text, or a
+text sent more often than the agent recorded.
+
 Unwinding needs permission to steer the session, and the session's control
 while someone holds it. It is refused while a permission request, a question
 or a queued message waits, with the reason. If the agent does not
 open the copy, the error shows and the session returns to the conversation it
 had.
+
+#### Restore files with an unwind
+
+**Unwind and restore files** also puts the files in the checkout back as they
+were when the message was sent. It takes back every change since then, whoever
+made it: the agent, you, a shell tab or another program. **Undo** brings the
+changes back with the conversation.
+
+It never moves a branch or a commit. Commits the agent made since stay, and the
+restored files show as uncommitted changes against them.
+
+Cloudfield records the files while it sends a message to the agent. It has no
+record, and the confirmation offers only **Unwind**, when:
+
+- The agent used its first tool before the record was complete, as can happen
+  in a very large checkout.
+- The message was sent before the server was updated to a release with this.
+- The session has more than one repository.
+- More than 64 MiB of the files are not in the workspace's history yet.
+
+A hook that changes files as you send a message can run before the record is
+complete. A restore can then keep its changes.
+
+If the server stops during a restore, some files can be left as they were.
+Choose **Undo**, then unwind again.
+
+Files that git ignored when the message was sent are not recorded and stay as
+they are, also when the agent has added them to git since. Rules in
+`.git/info/exclude`, and in a `.gitignore` that git ignores itself, count as
+they are now. Git keeps files with its own
+[line-ending rules](https://git-scm.com/docs/gitattributes#_end_of_line_conversion),
+so with `text=auto` a deleted CRLF file can come back with LF.
+
+The restore is refused, with the reason and the file, and changes nothing when:
+
+- A merge, rebase, cherry-pick, revert or bisect is unfinished.
+- A file to restore is in a submodule, or goes through a filter such as Git LFS.
+- A file changes while it is restored, or an ignored one is in its place.
+- A folder took the place of a file, or a file that of a folder.
+- A file has line endings that git does not keep.
+- The files to change hold more than 64 MiB together, or all `.gitignore` and
+  `.gitattributes` files more than 4 MiB.
+
+You can still unwind and keep the files then. While a turn runs, stop it first.
+**Undo** is refused in the same cases, and when a restored file changed since:
+put that file back as the restore left it, then undo again.
 
 ### Side questions
 
@@ -1006,11 +1080,11 @@ Standard session whose agent reports its turns. The reason tells you how it ende
 | the summary of a `waiting` report | `waiting-agents`, `waiting-ci` or `waiting-tools` | The agent waits on its own agents, CI or a process |
 | the summary of an `answered` report | `answered` | The agent replied with nothing pending. It never needs you |
 | `turn cancelled` | `waiting` | You or the agent cancelled the turn |
-| `turn interrupted` | `needs-you` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
+| `turn interrupted` | `waiting` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
 | `turn ended: <stop reason>` | `needs-you` | Any other ACP stop reason, such as `max_tokens`, or `refusal` when the model provider refused the turn. A Codex turn that ran no tool also ends with `refusal` when its whole reply is exactly one of the provider's refusal messages Cloudfield knows; any other wording counts as an ordinary reply until it is added. Send a message to continue |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
 | `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
-| `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes |
+| `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes. `the agent did not answer initialize within <time>` means its program was still starting at the deadline |
 
 ### Background work
 
@@ -1266,7 +1340,8 @@ buttons, Needs you lists the session, and `run.get` carries the error as
   earlier one was <id>`) and starts a new one in the same sandbox. Its first
   prompt carries a brief, not shown in the Chat view: the task as work
   already given, the last report, the newest 10 messages people sent the
-  agent, the branch and its last published commit. The brief asks for
+  agent, the branch and its last published commit. After a switch without
+  context it includes only work since the switch. The brief asks for
   nothing and says what it cut. The task is never sent again, also when the
   agent ran it in Standard before a switch to Enhanced.
 
@@ -1403,6 +1478,37 @@ session is prompted to continue. The session must be restorable there, or the se
 parks with `enhanced session failed: <error>`. With no account to move to, the session
 parks with a `Usage limit reached on <A>'s account; ...` reason that says why
 ([Usage limit mid-session](failure-handling.md#usage-limit-mid-session)).
+
+## Switch to a different agent
+
+In your running Enhanced session, choose **More → Switch agent…**. Select
+another agent set up for Enhanced mode. If someone holds control, switch
+from that tab or take control first.
+
+Leave **Carry over context** off for a fresh conversation. Turn it on to
+send the new agent a brief with its first prompt: the original task, last
+report, up to 10 recent messages people sent, branch and last published
+commit. Each text is limited to 2,000 characters. The brief marks these as
+background, not requests. It leaves out [unwound messages](#unwind-to-an-earlier-message),
+system prompts, tool history, attachments and the old agent's replies. The new agent gets
+its own instructions and the usual workspace context either way.
+
+Choose **Switch agent**. This stops the current turn. The session keeps
+its sandbox, branch, uncommitted edits, shell tabs and Chat history. The
+new agent starts with its default model and effort. Send it your next
+request. Switching back starts another conversation, not the old one.
+If the new agent fails to open, Cloudfield shows the error and tries to
+reopen the previous conversation. An interrupted turn does not restart.
+
+Only the owner can switch, in a session using their own home and default
+login. A switch cannot change mounts. For a named or shared login, an
+Isolated, scoped or confined sandbox, or a subsession, start a new session.
+In a [session VM](harnesses.md#agents-in-session-vms), agents that need a
+private database mount also require a new session. If the new agent needs a
+server variable the sandbox started without, stay in Enhanced mode: the
+terminal cannot inherit it. [Insights](insights.md#cost) groups the session's
+usage under the last agent.
+In Standard mode you can [run another CLI in the terminal](terminal.md#when-the-agent-exits).
 
 ## Switching a running agent
 

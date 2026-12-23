@@ -1,6 +1,7 @@
 import { archiveState, idleArchivePlan, idleRows } from '@/lib/idle-archive'
 import type { Run, RunCloseCheck } from '@/lib/types'
 import { toRecord, type RunRecord } from '@/store/runs'
+import { initialTerminal } from '@/store/terminal'
 import { alice, run, stateContext, workspace } from '@/test/fixtures'
 
 const now = Date.parse('2026-08-14T10:20:00Z')
@@ -59,6 +60,38 @@ describe('idle archive plan', () => {
       'waiting-child': 'its parent session is still open',
     })
     expect(reasons(got.done)).toEqual({ detached: 'replied' })
+  })
+
+  it('leaves an interrupted turn open for a reply even when it reads waiting by turn-end', () => {
+    const interrupted = live('cut', { mode: 'acp', status: 'needs-attention', state: 'waiting', cause: 'turn-end', reason: 'turn interrupted' })
+    const got = plan([interrupted])
+    expect(got.done).toEqual([])
+    expect(reasons(got.excluded)).toEqual({ cut: 'turn interrupted' })
+  })
+
+  it('leaves a released session with a kept checkout out of idle close', () => {
+    const released = live('released', { state: 'answered', sandbox: { state: 'none' }, publish_refusals: [
+      { branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'local work' },
+    ] })
+    const got = plan([released])
+    expect(got.done).toEqual([])
+    expect(reasons(got.excluded)).toEqual({ released: 'checkout kept' })
+  })
+
+  it('does not treat ignoring a question as resolving it for bulk archive', () => {
+    const run = live('asked', { state: 'answered' })
+    const got = plan([run], { ignoredItems: { asked: [{
+      kind: 'ask', run_id: run.id, workspace_id: workspace.id, title: run.task, harness: run.harness, reason: 'Waits on your answer',
+      question: { id: 'question', source: 'ask', text: 'Which suite?', urgency: 'blocking', state: 'open' },
+    }] } })
+    expect(reasons(got.excluded)).toEqual({ asked: 'needs you' })
+  })
+
+  it('never offers to close a terminal running another CLI after the managed agent exits', () => {
+    const shell = live('manual', { mode: 'tui', status: 'needs-attention', state: 'waiting', cause: 'turn-end', conversation_error: 'the agent exited' })
+    const got = plan([shell], { terminals: { manual: { ...initialTerminal, connection: 'live', foregroundProgram: true } } })
+    expect(got.done).toEqual([])
+    expect(reasons(got.excluded)).toEqual({ manual: 'a program is running in its terminal' })
   })
 
   it('ignores sessions that are already finished', () => {

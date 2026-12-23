@@ -525,7 +525,7 @@ func (s *Server) personAnswersQuestion(ctx context.Context, req protocol.Request
 	if s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res) != nil {
 		return nil
 	}
-	for _, it := range append(res.Items, res.Defaulted...) {
+	for it := range res.All() {
 		if q := it.Question; it.Kind == protocol.AttentionKindAsk && q != nil && q.ID == p.QuestionID {
 			return personAnswers(req.Method, q, false, false)
 		}
@@ -609,10 +609,12 @@ func refusedLease(req protocol.Request) *protocol.Error {
 // refusedMentions refuses, before any card is made, a message that mentions
 // a teammate: the server accepts mentions only from a person's own client.
 func refusedMentions(req protocol.Request) *protocol.Error {
-	if req.Method != protocol.MethodRunRoomPost {
+	if req.Method != protocol.MethodRunRoomPost && req.Method != protocol.MethodRunInject {
 		return nil
 	}
-	p, err := protocol.DecodeParams[protocol.RunRoomPostParams](req.Params)
+	p, err := protocol.DecodeParams[struct {
+		Mentions []protocol.RoomMention `json:"mentions"`
+	}](req.Params)
 	if err != nil || len(p.Mentions) == 0 {
 		return nil
 	}
@@ -902,7 +904,7 @@ func (s *Server) summarizeAnswer(ctx context.Context, req protocol.Request, c *p
 	if rpcErr := s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res); rpcErr != nil {
 		return rpcErr
 	}
-	for _, it := range append(res.Items, res.Defaulted...) {
+	for it := range res.All() {
 		q := it.Question
 		if it.Kind != protocol.AttentionKindAsk || q == nil || q.ID != p.QuestionID {
 			continue

@@ -27,6 +27,10 @@ import (
 
 const testQuiet = 300 * time.Millisecond
 
+// testWait bounds a wait for something that must happen, long enough for a
+// loaded machine.
+const testWait = time.Minute
+
 type fakeRuns struct {
 	mu     sync.Mutex
 	inputs map[domain.RunID][]domain.RunInputRequest
@@ -219,6 +223,10 @@ func (h *harness) subscribe(member *domain.Member) *device {
 	d := &device{browser: newBrowser(h.t), received: make(chan notification, 8), release: make(chan struct{})}
 	d.answer.Store(http.StatusCreated)
 	d.service = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A sandbox probes each port that opens with a HEAD request.
+		if r.Method != http.MethodPost {
+			return
+		}
 		d.tries.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		if status := int(d.answer.Load()); status != http.StatusCreated {
@@ -291,7 +299,7 @@ func (d *device) expect(t *testing.T, want notification) {
 		if got != want {
 			t.Fatalf("notification = %+v, want %+v", got, want)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testWait):
 		t.Fatalf("no notification arrived, want %+v", want)
 	}
 }
@@ -446,7 +454,7 @@ func TestASinkShowsANeedAgainAfterARequestIsAnswered(t *testing.T) {
 	heard.expect(t, blocked)
 }
 
-func TestRequestsAndReportedFinishesAreAnnounced(t *testing.T) {
+func TestRequestsNotifyButReportedFinishesStayQuiet(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.level(h.ada, protocol.NotifyAll)
@@ -474,13 +482,13 @@ func TestRequestsAndReportedFinishesAreAnnounced(t *testing.T) {
 		t.Fatalf("FinishRunReported: %v", err)
 	}
 	h.publish(run, events.RunStatusPayload{From: domain.RunRunning, To: domain.RunCompleted, OutcomeUnseen: true})
-	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Finished: review the result", Run: id})
+	phone.expectNone(t, testQuiet)
 	stamp, _, err := h.db.SetRunReview(h.ctx, run.ID, domain.ReviewAccepted, domain.ReviewReady)
 	if err != nil {
 		t.Fatalf("SetRunReview: %v", err)
 	}
 	h.publish(run, events.RunReviewPayload{Review: stamp.Review, StatusSeq: stamp.StatusSeq})
-	phone.expect(t, notification{Title: "Upgrade the linter", Body: clearedFinishedBody, Run: id, Clear: true})
+	phone.expectNone(t, testQuiet)
 	if got := phone.urgency.Load(); got != urgencyNormal {
 		t.Errorf("cleared urgency = %v, want %s", got, urgencyNormal)
 	}
@@ -531,9 +539,9 @@ func TestAnOpenedNeedIsNotPushedAgain(t *testing.T) {
 		t.Fatalf("FinishRunReported: %v", err)
 	}
 	h.publish(run, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished, OutcomeUnseen: true})
-	phone.expect(t, notification{Title: "Upgrade the linter", Body: "Finished: review the result", Run: id})
-	if got := phone.urgency.Load(); got != urgencyNormal {
-		t.Errorf("finished urgency = %v, want %s", got, urgencyNormal)
+	phone.expectNone(t, testQuiet)
+	if items := h.digestItems(h.ada); len(items) != 0 {
+		t.Fatalf("success queued for a digest: %+v", items)
 	}
 }
 

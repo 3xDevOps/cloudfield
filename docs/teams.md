@@ -975,14 +975,17 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 The dashboard shows each session as **Needs you**, **Finished: review the
 result**, **Working**, **Paused**, **Done** or **Failed**. **Needs you** means
 something blocks the session that you can resolve, such as a permission or
-question or a stalled session of yours. A session whose agent reported success
+question or a stalled session of yours. Questions that can use a default
+without blocking work are under **Optional** and do not count. A session whose agent reported success
 is **Finished: review**: it blocks nothing, so check its work before
 you close it. Everyone else sees that session as **Working** with
 "Waiting for Alice" ([failure-handling.md](failure-handling.md#needs-you)).
 
 To point a teammate at something in a session, mention them in one of its
-notes: it waits in their **Needs you** until they have seen it
-([Notes for people](terminal.md#notes-for-people)).
+notes ([Notes for people](terminal.md#notes-for-people)) or, in an Enhanced
+session, in a message to the agent
+([The composer](enhanced-sessions.md#the-composer)): it waits in their
+**Needs you** until they have seen it.
 
 Answer an agent's plan or permission prompt in the session's Chat view
 (Enhanced) or its terminal (Standard).

@@ -203,11 +203,14 @@ func (r *Run) ParkedOn(prefix string) bool {
 	return r.Status == RunNeedsAttention && !r.Activity.ShowsSummary() && strings.HasPrefix(r.Reason, prefix)
 }
 
+// InterruptedReason marks an Enhanced turn cut off by a lost connection.
+// The run waits, but the interruption itself asks nothing of a member.
+const InterruptedReason = "turn interrupted"
+
 // These start the reasons of a needs-you run an error stopped: an Enhanced
-// turn interrupted or ended early, a usage limit Aether does not resume
-// from, or a wait whose wake was never delivered.
+// turn ended early, a usage limit Cloudfield does not resume from, or a
+// wait whose wake was never delivered.
 const (
-	InterruptedReason        = "turn interrupted"
 	StoppedShortReasonPrefix = "turn ended: "
 	UsageLimitReasonPrefix   = "Usage limit reached on "
 	WaitBrokenReasonPrefix   = "wait broken: "
@@ -338,7 +341,10 @@ func (r *Run) NeedsAttention(paused bool) bool {
 	switch {
 	case paused, !r.Status.Live():
 		return false
-	case r.Activity == ActivityNeedsYou, r.Activity == ActivityDisconnected:
+	case r.Activity == ActivityNeedsYou:
+		// Older servers marked a routine interruption as a human request.
+		return r.Reason != InterruptedReason
+	case r.Activity == ActivityDisconnected:
 		return true
 	}
 	return !r.OutcomeHeld() && r.Activity == ActivityFailed && r.OutcomeUnseen

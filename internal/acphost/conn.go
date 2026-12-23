@@ -291,10 +291,27 @@ type agentAnswer struct{ error }
 
 func (e agentAnswer) Unwrap() error { return e.error }
 
+// NoAnswerError is a request the agent had not answered when its deadline
+// passed.
+type NoAnswerError struct {
+	Method string
+	After  time.Duration
+}
+
+func (e *NoAnswerError) Error() string {
+	return fmt.Sprintf("acphost: the agent did not answer %s within %s", e.Method, e.After)
+}
+
+func (e *NoAnswerError) Unwrap() error { return context.DeadlineExceeded }
+
 func call[T any](c *Conn, ctx context.Context, method string, params any) (T, error) {
+	sent := time.Now()
 	res, err := acp.SendRequest[T](c.rpc, ctx, method, params)
 	c.touch()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return res, &NoAnswerError{Method: method, After: time.Since(sent).Round(time.Second)}
+		}
 		select {
 		case <-c.rpc.Done():
 		default:

@@ -72,8 +72,9 @@ func TestEndedNeedsInputQuestionIsListed(t *testing.T) {
 	if _, err := e.store.UpdateRunStatus(t.Context(), run.ID, domain.RunCompleted, "", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	asks, _ := asksOf(attentionResult(t, e, e.member.ID).Items)
-	if got := asks[q.ID].Question; got == nil || !got.Ended || got.ToParent || got.Answers {
+	list := attentionResult(t, e, e.member.ID)
+	asks, _ := asksOf(list.Optional)
+	if got := asks[q.ID].Question; len(list.Items) != 0 || got == nil || !got.Ended || got.ToParent || got.Answers {
 		t.Fatalf("ended session's needs-input question = %+v, want it listed, ended, with nothing to answer", got)
 	}
 }
@@ -128,6 +129,26 @@ func (r *deliveringRooms) Post(ctx context.Context, in collab.MessageInput) (col
 		r.during()
 	}
 	return result, err
+}
+
+// A prompt delivered after its sender's client went away takes the
+// question's place too.
+func TestAPromptWhoseSenderLeftSupersedesTheQuestion(t *testing.T) {
+	e, _ := newQuestionEnv(t)
+	run, q := waitingRun(t, e)
+	ctx, leave := context.WithCancel(t.Context())
+	e.srv.cfg.Services.Rooms = &deliveringRooms{during: leave, handlerRoomService: &handlerRoomService{postResult: collab.Result{Receipt: collab.ReceiptSent, Message: &store.RoomMessage{
+		ID: "rm-1", WorkspaceID: e.ws.ID, RunID: run.ID, Kind: store.RoomMessageSteerRequest, Body: "postgres"}}}}
+	raw, err := json.Marshal(protocol.RunInjectParams{RunID: string(run.ID), Message: "postgres", IdempotencyKey: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodRunInject, raw); perr != nil {
+		t.Fatalf("run.inject: %v", perr)
+	}
+	if got, err := e.db.QuestionByID(t.Context(), q.ID); err != nil || got.State != protocol.QuestionSuperseded {
+		t.Fatalf("question = %+v, %v; want superseded", got, err)
+	}
 }
 
 // A prompt that reaches a session waiting on its needs-input question

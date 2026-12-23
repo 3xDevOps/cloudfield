@@ -1284,9 +1284,13 @@ report, or it went silent) and a message continues it, 5 when its wait broke
 (a condition resolved and the wake never reached the agent, or its source
 went unread for an hour), and 124 on
 timeout. `cloudfield sessions --needs-you` prints on stdout a table of the
-sessions waiting on a member, then on stderr what each needs from you, since
-when (`since <time>`: when a request or a message was sent, when a finished
-session's result became ready for review, when the server found a session
+sessions waiting on a member, excluding paused sessions. A finished result
+ready for review does not need a reply. Questions with an automatic default
+are optional unless marked blocking or asked in a needs-input report.
+`cloudfield sessions <session-id>` lists optional questions and how to answer
+them; they do not end a wait. `cloudfield sessions --needs-you` prints on
+stderr what each listed session needs from you, since when (`since <time>`:
+when a request or a message was sent, when the server found a session
 [stalled](failure-handling.md#stalled), else the session's last status
 change; a request has no time from a server older than v0.11.0-nightly.2, or
 when the server does not know it) and the command that answers

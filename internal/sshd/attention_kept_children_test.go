@@ -1,7 +1,6 @@
 package sshd
 
 import (
-	"slices"
 	"testing"
 	"time"
 
@@ -80,10 +79,7 @@ func (f keptFamily) items() map[domain.RunID]protocol.AttentionItem {
 	return attentionItems(f.t, f.testEnv, f.member.ID, protocol.AttentionListParams{})
 }
 
-// A subsession's kept checkout is its open parent's to settle: the person
-// has no row for it. A detached subsession's is the person's, as any other
-// session's is.
-func TestAKeptCheckoutOfASubsessionIsItsOpenParents(t *testing.T) {
+func TestKeptCheckoutsStayInSessionHistory(t *testing.T) {
 	f := newKeptFamily(t)
 	attached, detached := f.child("attached"), f.child("detached")
 	// A handoff detaches a subsession, and handing it back leaves it so.
@@ -100,103 +96,18 @@ func TestAKeptCheckoutOfASubsessionIsItsOpenParents(t *testing.T) {
 	if it, ok := items[f.parent.ID]; ok {
 		t.Errorf("the open parent is listed: %+v", it)
 	}
-	if it := items[detached.ID]; it.Kind != protocol.AttentionKindCheckoutKept || it.Reason != "Checkout kept for branch cloudfield/detached: a stash holds work" {
-		t.Errorf("a detached subsession = %+v, want its own checkout-kept row", it)
+	if _, ok := items[detached.ID]; ok {
+		t.Errorf("detached subsession listed: %+v", items)
 	}
-}
-
-// Once the parent ended, the person has one row for it that lists each of
-// its subsessions' kept checkouts, in place of a row for each and of the
-// parent's own; one its member archived is left out.
-func TestAnEndedParentsKeptCheckoutsAreOneRow(t *testing.T) {
-	f := newKeptFamily(t)
-	first, second, shelved := f.child("first"), f.child("second"), f.child("shelved")
-	now := time.Now()
-	if _, err := f.db.SetRunArchived(t.Context(), shelved.ID, &now); err != nil {
-		t.Fatal(err)
-	}
-	f.end(f.parent)
-	want := []protocol.AttentionKept{
-		{RunID: string(first.ID), Title: "first", Branch: "cloudfield/first", Reason: "a stash holds work"},
-		{RunID: string(second.ID), Title: "second", Branch: "cloudfield/second", Reason: "a stash holds work"},
-	}
-	check := func(reason string) {
-		t.Helper()
-		items := f.items()
-		it := items[f.parent.ID]
-		if it.Kind != protocol.AttentionKindCheckoutKept || it.Title != "lead" || it.Reason != reason || it.Since == "" || !slices.Equal(it.Kept, want) {
-			t.Errorf("the ended parent = %+v, want its checkout-kept row %q listing %+v", it, reason, want)
-		}
-		if len(items) != 1 {
-			t.Errorf("items = %+v, want the parent's alone", items)
-		}
-	}
-	check("Checkouts kept for 2 subsessions")
-	f.keep(f.parent)
-	check("Checkout kept for branch cloudfield/lead: a stash holds work, and for 2 subsessions")
-}
-
-// A deleted parent has no page to open, so the oldest of its subsessions
-// carries the one row.
-func TestADeletedParentsKeptCheckoutsAreOneRow(t *testing.T) {
-	f := newKeptFamily(t)
-	first, second := f.child("first"), f.child("second")
-	f.end(f.parent)
-	if err := f.store.DeleteRun(t.Context(), f.parent.ID); err != nil {
-		t.Fatal(err)
-	}
-	items := f.items()
-	it := items[first.ID]
-	if len(items) != 1 || it.Reason != "Checkouts kept for 2 subsessions" || len(it.Kept) != 2 ||
-		it.Kept[0].RunID != string(first.ID) || it.Kept[1].RunID != string(second.ID) {
-		t.Errorf("items = %+v, want one row under the oldest subsession that lists both", items)
-	}
-}
-
-// Two repositories of one subsession can have the same branch name, so
-// each of its entries names its repository.
-func TestAKeptRepositoryIsNamed(t *testing.T) {
-	f := newKeptFamily(t)
-	docs := &domain.Workspace{Name: "docs", BaseBranch: "main"}
-	if err := f.store.CreateWorkspace(t.Context(), docs); err != nil {
-		t.Fatal(err)
-	}
-	run := f.child("both")
-	key := domain.RepoKey(run.ID, 1)
-	if err := f.db.SetRunRepos(t.Context(), run.ID, []domain.RunRepo{{WorkspaceID: docs.ID, Name: "docs", Path: "/repos/docs", Branch: run.Branch, BaseBranch: "main"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.SetPublishRefusal(t.Context(), domain.PublishRefusal{Run: run.ID, Key: key, Workspace: docs.ID, Branch: run.Branch,
-		Outcome: domain.PublishCheckoutKept, Failure: "a dirty worktree", UpdatedAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	f.end(f.parent)
-	want := []protocol.AttentionKept{
-		{RunID: string(run.ID), Title: "both", Repository: f.ws.Name, Branch: run.Branch, Reason: "a stash holds work"},
-		{RunID: string(run.ID), Title: "both", Repository: "docs", Branch: run.Branch, Reason: "a dirty worktree"},
-	}
-	if it := f.items()[f.parent.ID]; !slices.Equal(it.Kept, want) || it.Reason != "Checkouts kept for 1 subsession" {
-		t.Fatalf("item = %+v, want both repositories of the one subsession named: %+v", it, want)
-	}
-}
-
-// Archiving the ended parent puts away its own row and not its subsessions'
-// checkouts, which are then listed as a deleted parent's are.
-func TestAnArchivedParentsKeptCheckoutsAreOneRow(t *testing.T) {
-	f := newKeptFamily(t)
-	shelved, first, second := f.child("shelved"), f.child("first"), f.child("second")
 	f.end(f.parent)
 	f.keep(f.parent)
-	now := time.Now()
-	for _, run := range []*domain.Run{f.parent, shelved} {
-		if _, err := f.db.SetRunArchived(t.Context(), run.ID, &now); err != nil {
-			t.Fatal(err)
-		}
+	if got := f.items(); len(got) != 0 {
+		t.Fatalf("after parent ended: %+v", got)
 	}
-	items := f.items()
-	it := items[first.ID]
-	if len(items) != 1 || it.Title != "first" || it.Reason != "Checkouts kept for 2 subsessions" || len(it.Kept) != 2 ||
-		it.Kept[0].RunID != string(first.ID) || it.Kept[1].RunID != string(second.ID) {
-		t.Errorf("items = %+v, want one row under the oldest unarchived subsession that lists both", items)
+	for _, run := range []*domain.Run{f.parent, attached, detached} {
+		record := assistantRun(t, f.testEnv, f.member.ID, run.ID)
+		if len(record.PublishRefusals) != 1 || !record.PublishRefusals[0].Kept || record.PublishRefusals[0].Branch != run.Branch {
+			t.Errorf("run.get lost the retained checkout of %s: %+v", run.ID, record.PublishRefusals)
+		}
 	}
 }

@@ -90,6 +90,8 @@ type Config struct {
 	// An agent that declared neither session/resume nor session/load at
 	// initialize restores none: it is not asked, and a new session starts.
 	SessionID string
+	// AgentChange starts a new epoch even if the previous agent took no turns.
+	AgentChange *AgentChange
 	// ReplaceLost starts a new session where Start would fail with a
 	// RestoreError.
 	ReplaceLost bool
@@ -141,6 +143,12 @@ type Config struct {
 	// args belong to it.
 	AgentCommand string
 
+	// Lost is asked once when the connection ends or stops taking input
+	// without Close or Detach, before that end is recorded. True says the
+	// agent may still run out of reach: the end is as silent as after
+	// Detach, and the session that adopts the agent goes on with its turn.
+	Lost func() bool
+
 	// OnFirstProgress reports the first live agent work in this connection.
 	OnFirstProgress func(time.Time)
 	OnState         func(TurnState)
@@ -168,6 +176,11 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// Files, when set, records the checkout's files as a turn starts and
+	// returns their git tree, empty for none. The agent is already at work:
+	// ctx ends with its first tool call, which can change them, or the next
+	// turn.
+	Files func(ctx context.Context) string
 	// Take, when set, records that the prompt sent with WithTag(tag) is
 	// handed to the agent, right before each write of it to the agent; its
 	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the
@@ -329,8 +342,10 @@ type Session struct {
 	proj       *projector
 	turn       int64
 	turnActive bool
-	starting   *turnAck
-	queue      []queuedPrompt
+	// stopFiles ends the latest Config.Files.
+	stopFiles context.CancelFunc
+	starting  *turnAck
+	queue     []queuedPrompt
 	// steeringWaiting says steerWaitingLocked's goroutine runs: a later steer
 	// joins its line rather than pass it.
 	steeringWaiting bool
@@ -342,10 +357,13 @@ type Session struct {
 	// a detached connection ended and what it delivered is recorded, and
 	// stops every item and callback after.
 	detached, silent bool
-	state            State
-	actAt            time.Time
-	actNext          *[2]string
-	actTimer         *time.Timer
+	// lost is set when Config.Lost said so, which lostOnce asks.
+	lost     bool
+	lostOnce sync.Once
+	state    State
+	actAt    time.Time
+	actNext  *[2]string
+	actTimer *time.Timer
 	// prompted is the latest prompt's text as the agent got it, with
 	// whitespace collapsed; message is that prompt as the member wrote it.
 	prompted string
@@ -665,14 +683,21 @@ func (s *Session) openConversation(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cfg.SessionID == "" || restoreErr != nil {
+	if s.cfg.AgentChange != nil {
+		// The switch commits its zero baseline with the new conversation.
+		// A failed switch must not zero the previous agent's running cost.
+		s.spend, s.spendDue = Spend{}, false
+	} else if s.cfg.SessionID == "" || restoreErr != nil {
 		s.spend, s.spendDue = Spend{FromZero: true}, true
 		s.reportSpendLocked()
 	}
 	// A session that follows another's turns opens a new epoch: what the
 	// log records before it is not the new conversation's.
-	if restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
-		s.emitLocked(Item{Kind: KindReset})
+	if s.cfg.AgentChange != nil || restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
+		s.emitLocked(Item{Kind: KindReset, AgentChange: s.cfg.AgentChange})
+		if s.cfg.AgentChange != nil && s.unrecorded != nil {
+			return fmt.Errorf("record the agent change: %w", s.unrecorded)
+		}
 	}
 	if restoreErr != nil {
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{
@@ -965,6 +990,8 @@ func (s *Session) emitLocked(it Item) {
 				s.reportSpendLocked()
 			}
 		}
+	case KindTurnStart:
+		s.stopFilesLocked()
 	case KindTurnEnd:
 		s.reportSpendLocked()
 	case KindSessionInfo:
@@ -972,6 +999,7 @@ func (s *Session) emitLocked(it Item) {
 			s.callback(func() { s.cfg.OnTitle(it.Title) })
 		}
 	case KindToolCall:
+		s.stopFilesLocked()
 		s.trackTaskCallLocked(&it)
 		s.wakeups.note(it.ToolCall, time.Now())
 	}
@@ -1201,6 +1229,9 @@ func (s *Session) requestOpened(r Request) {
 }
 
 func (s *Session) requestClosed(r Request) {
+	if r.Status == RequestCancelled {
+		s.askLost()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.detached && r.Status == RequestCancelled {
@@ -1216,10 +1247,57 @@ func (s *Session) requestClosed(r Request) {
 	s.settleLocked()
 }
 
+// askLost has the end of the connection taken as Detach's when Config.Lost
+// says that the agent was only lost from sight.
+func (s *Session) askLost() {
+	if s.cfg.Lost == nil || !s.conn.closed() && !s.conn.inputBroken() {
+		return
+	}
+	s.mu.Lock()
+	known := s.hostClosed || s.detached || s.closed
+	s.mu.Unlock()
+	if known {
+		return
+	}
+	s.lostOnce.Do(func() {
+		if !s.cfg.Lost() {
+			return
+		}
+		s.mu.Lock()
+		s.detached, s.lost = true, true
+		s.mu.Unlock()
+	})
+}
+
+// Lost reports, once Done is closed, whether Config.Lost took the end of the
+// connection for the loss of an agent that may still run.
+func (s *Session) Lost() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lost
+}
+
+// WaitLost is Lost for a session whose connection may be ending: it waits
+// for that end, or for ctx's, and is false at once for one that is not.
+func (s *Session) WaitLost(ctx context.Context) bool {
+	s.mu.Lock()
+	closing := s.closingLocked()
+	s.mu.Unlock()
+	if !closing {
+		return false
+	}
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+	}
+	return s.Lost()
+}
+
 // watch records the end of the connection: an interrupted turn, cancelled
 // requests, undelivered queued prompts, cleared inputs and an idle state.
 func (s *Session) watch() {
 	<-s.conn.Done()
+	s.askLost()
 	s.conn.delivered()
 	s.mu.Lock()
 	s.silent = s.detached
@@ -1247,7 +1325,12 @@ func (s *Session) watch() {
 		s.stateLocked(TurnState{Reason: "interrupted"})
 	}
 	s.turnActive, s.autonomous, s.compacting = false, false, false
-	for _, queued := range s.queue {
+	var unsent []queuedPrompt
+	if !s.lost {
+		// A lost session's are Detach's to return.
+		unsent, s.queue = s.queue, nil
+	}
+	for _, queued := range unsent {
 		if queued.delivered != nil {
 			s.callback(func() { queued.delivered(ErrClosed) })
 		}
@@ -1259,7 +1342,6 @@ func (s *Session) watch() {
 	}
 	s.closed = true
 	s.turnEnded.Broadcast()
-	s.queue = nil
 	for ch := range s.subs {
 		delete(s.subs, ch)
 		close(ch)

@@ -319,20 +319,24 @@ into its terminal. **Close** ends the session.
 
 #### Notes for people
 
-Notes are for people only: the agent never sees them. Write one under
+Notes are for people only: the agent never sees them. To mention a teammate in
+a message that the agent gets too, use the message box of an
+[Enhanced session](enhanced-sessions.md#the-composer). Write a note under
 **Details → Notes → Add a note**. **Enter** or **Add note** adds it,
 **Shift+Enter** starts a new line. If **Show older** fails, **Retry** asks for
 the same page of notes.
 
 To bring a teammate to a note, type `@` in it and pick them with **Enter**,
 **Tab** or a click. Or type the name and go on, or add the note: `@bob can you
-check` mentions Bob Tran when no other teammate's name starts with "bob". Among
+check` mentions Bob Tran when no other teammate is called Bob. Among
 those who can open the session, a whole name goes first. Type accents as the
 name has them. The list holds everyone else who can open the
 session. A picked name takes its owner's color. Edit the name, or close the
 list with **Escape**, and it is plain text that tells nobody.
 
-The teammate finds the note in their **Needs you**, under **Mentions**, at once.
+The teammate finds the note in their **Needs you**, under **Mentions**, at once,
+and their phone, browser and desktop app
+[notify them](networking.md#notifications).
 **Open** brings them to it in the session's **Details**, however old it is. The
 mention leaves **Needs you** when they open it, press **Mark as read** or read
 the note in the session, and when the note is completed or deleted.
@@ -472,10 +476,17 @@ reads **Not sent**: send it again. **Take back** on your own waiting message
 withdraws it and puts its text back in the message box. Mail from other
 sessions waits in the inbox and starts no turn until the agent runs.
 
+You can switch agents by hand in the same checkout. For example, after
+exiting Claude Code, type `agent` in that shell to run Cursor if it is
+installed. The **Agent not running** notice above the terminal hides when
+Cloudfield sees a program in the foreground and returns at the shell prompt.
+While connected, the dashboard shows **Terminal in use** instead of asking
+you to restart the original agent.
+
 Cloudfield does not track an agent you start by hand, in that shell, in a
-session shell or over `ssh`: it gets no status reports and no messages, its
-conversation is not recorded, and the session still reads **Agent not
-running**. Quit it before you choose **Resume**.
+session shell or over `ssh`: it gets no status reports and no messages, and
+its conversation is not recorded. Chat still explains why messages wait.
+Quit the program before you choose **Resume** to bring the original agent back.
 
 ### After the sandbox starts again
 

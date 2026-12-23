@@ -121,7 +121,7 @@ function SteerCard({ steer, name, harness, agent, room, openTerminal }: {
       avatar={mail ? <IconTile aria-hidden><AgentGlyph agent={harness} className="size-4" /></IconTile> : <MemberAvatar id={steer.actor_id} name={name} />}
       title={mail ? 'Unread agent mail' : own && !steer.via ? 'Your queued message' : <><SenderName via={steer.via}>{name}</SenderName> sent the agent a message</>}
       meta={deliveryText(remaining, mail)}
-      description={<Clamped className="max-h-[6lh]">{steer.body}</Clamped>}
+      description={<Clamped className="max-h-[6lh]"><MessageText id={steer.id} body={steer.body} mentions={steer.mentions} /></Clamped>}
       timeBar={remaining > 0 && total > 0 && <RequestTimeBar left={remaining * 1000} total={total} />}
       footer={(agent.localControl || (agent.steerable && agent.hasAgentTerminal)) && (
         <RequestFooter>

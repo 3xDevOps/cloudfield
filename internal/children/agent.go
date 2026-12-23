@@ -616,7 +616,10 @@ func childState(r *domain.Run) string {
 	case domain.ActivityFailed:
 		return protocol.ChildFailed
 	case domain.ActivityNeedsYou:
-		return protocol.ChildNeedsYou
+		if r.NeedsAttention(false) {
+			return protocol.ChildNeedsYou
+		}
+		return protocol.ChildWaiting
 	case domain.ActivityDisconnected:
 		return protocol.ChildDisconnected
 	case domain.ActivityWaiting, domain.ActivityWaitingAgents, domain.ActivityIdle:

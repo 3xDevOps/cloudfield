@@ -1,14 +1,16 @@
 import { toast } from 'sonner'
 import { ApiError, type Api } from '@/lib/api'
-import { runClearDone } from '@/lib/commands'
+import { clearDonePlan, runClearDone } from '@/lib/commands'
 import { archiveState } from '@/lib/idle-archive'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { run } from '@/test/fixtures'
+import { alice, run } from '@/test/fixtures'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 beforeEach(() => vi.clearAllMocks())
+
+const checkout = { branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'local work' } as const
 
 const finished = (n: number) =>
   Array.from({ length: n }, (_, i) => toRecord(run({ id: `run_${i}`, status: 'merged' })))
@@ -27,6 +29,24 @@ function deferredApi() {
 }
 
 describe('archive closed runs', () => {
+  it('leaves a finished session with a kept checkout in history', () => {
+    const done = toRecord(run({ id: 'done', member_id: alice.id, status: 'merged' }))
+    const kept = { ...done, id: 'kept', publish_refusals: [checkout] }
+    const cap = { hasMethod: () => true, hasLocal: () => false, hasWS: () => true }
+    const plan = clearDonePlan([{ run: kept }, { run: done }], cap, alice)
+    expect(plan.eligible).toEqual([done])
+    expect(plan.notAllowed).toBe(0)
+  })
+
+  it('does not archive a checkout kept after the dialog opened', async () => {
+    const chosen = toRecord(run({ id: 'late', status: 'merged' }))
+    useStore.setState({ runs: { late: { ...chosen, publish_refusals: [checkout] } } })
+    const api = { runArchive: vi.fn() } as unknown as Api
+    await runClearDone([chosen], { api, removeRun: vi.fn() })
+    expect(api.runArchive).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('Archived 0, 1 failed', expect.anything())
+  })
+
   it('keeps six archives in flight and names the first failure in list order', async () => {
     const runs = finished(8)
     const ids = runs.map((r) => r.id)
@@ -89,6 +109,19 @@ describe('archive closed runs', () => {
 })
 
 describe('close before archive', () => {
+  it('keeps the closed session in history if closing it kept its checkout', async () => {
+    const chosen = toRecord(run({ id: 'idle', status: 'running', state: 'answered' }))
+    useStore.setState({ runs: { idle: chosen } })
+    const api = {
+      runClose: vi.fn(async () => run({ id: chosen.id, status: 'abandoned', publish_refusals: [checkout] })),
+      runArchive: vi.fn(),
+    } as unknown as Api
+    await runClearDone([chosen], { api, removeRun: vi.fn() }, new Map([[chosen.id, { outcome: 'abandoned' as const, asked: archiveState(chosen, undefined) }]]))
+    expect(api.runClose).toHaveBeenCalledWith(chosen.id, 'abandoned')
+    expect(api.runArchive).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('Archived 0, 1 failed', expect.anything())
+  })
+
   it('skips a close whose session changed since the member chose it, naming it, and archives nothing of it', async () => {
     const chosen = toRecord(run({ id: 'run_moved', status: 'running', task: 'Moved on', status_seq: 4 }))
     useStore.setState({ runs: { [chosen.id]: { ...chosen, status_seq: 5, state: 'working' } } })

@@ -7,7 +7,7 @@ import { followUpTask, useAnswerRefusals } from '@/routes/needs-you/ask-card'
 import { asking, refreshAttention, useAttention, wentAhead } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { hydrate } from '@/store/sync'
-import { bob, fakeApi, run, workspace } from '@/test/fixtures'
+import { alice, bob, fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
 
 Element.prototype.scrollIntoView = vi.fn()
@@ -32,12 +32,12 @@ const ask = (run_id: string, q: AttentionQuestion, reason = 'Asks you, and works
 
 const lookedKey = () => `cloudfield.needs-you.looked.${useStore.getState().info!.member.id}`
 
-async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] = [], width = 1280, { looked, focus, readAt, cold }: { looked?: string; focus?: string; readAt?: string; cold?: boolean } = {}) {
+async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] = [], width = 1280, { looked, focus, readAt, cold, member = alice }: { looked?: string; focus?: string; readAt?: string; cold?: boolean; member?: typeof alice } = {}) {
   atViewport(width, width < 768 ? { pointer: 'coarse' } : undefined)
   localStorage.clear()
   useAnswerRefusals.setState({}, true)
   useStore.getState().setOnboarded(true)
-  await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
+  await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]), serverInfo: vi.fn(async () => ({ ...serverInfo, member })) }))
   if (looked) localStorage.setItem(lookedKey(), looked)
   const { info } = useStore.getState()
   if (cold) useStore.setState({ info: null })
@@ -52,10 +52,26 @@ async function showNeedsYou(items: AttentionItem[], defaulted: AttentionItem[] =
     useAttention.setState({ items: null, defaulted: undefined, readAt: undefined, readCutoff: undefined, error: undefined })
   })
   render(<AppShell />)
-  return { cards: within(await screen.findByRole('list', { name: 'Needs you' })), list, info }
+  const cards = within(await screen.findByRole('list', { name: 'Needs you' }))
+  if (defaulted.length) fireEvent.mouseDown(screen.getByRole('tab', { name: 'Optional' }), { button: 0 })
+  return { cards, list, info }
 }
 
 describe('a session\'s question in Needs you', () => {
+  it('keeps asynchronous decisions answerable without adding a waiting card or count', async () => {
+    const answer = vi.spyOn(api, 'questionAnswer').mockResolvedValue({ state: 'answered' })
+    onTestFinished(() => answer.mockRestore())
+    const { list } = await showNeedsYou([ask('run_a', question({ urgency: 'blocking' }))], [], 1280, { member: bob })
+    list.mockResolvedValue({ items: [], optional: [ask('run_b', question({ id: 'q-optional' }))] })
+    await act(() => refreshAttention())
+    expect(screen.getByText('Nothing needs you')).toBeDefined()
+    expect(screen.queryByRole('list', { name: 'Needs you' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Waiting' })).toBeDefined()
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Optional' }), { button: 0 })
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer: Merge now' }))
+    await waitFor(() => expect(answer).toHaveBeenCalledWith('q-optional', { option_id: 'merge' }))
+  })
+
   it('shows what the viewer’s own Assistant recommends beside the session’s pick, by label or none', async () => {
     const { cards } = await showNeedsYou([ask('run_a', question({ recommends: 'wait' })), ask('run_b', question({ id: 'q-2', recommends: 'none' }))])
     const first = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))

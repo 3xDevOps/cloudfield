@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // maxSocketPath is the longest path a Unix socket is bound at.
@@ -63,6 +64,10 @@ func (ls *Listeners) folder(key listening) string {
 
 const socketsFile = "sockets.json"
 
+// listens reports whether run names a VM that may have sockets: a
+// session's or a sign-in's.
+func listens(run string) bool { return stagedRun.MatchString(run) || vmkind.IsSignIn(run) }
+
 // Listen has each path of sockets, by port, carry the connections of the
 // VM of exactly the create b names to its controller. Each path is
 // listening when it returns, and is written down so Reattach finds it.
@@ -78,7 +83,7 @@ const socketsFile = "sockets.json"
 // is removed.
 func (ls *Listeners) Listen(_ context.Context, b hostvm.Binding, sockets map[uint32]string) error {
 	key := listening{b.Team, b.Run, b.Generation}
-	if !b.Team.Valid() || !stagedRun.MatchString(b.Run) || b.Generation < 1 {
+	if !b.Team.Valid() || !listens(b.Run) || b.Generation < 1 {
 		return errors.New("fleet sessions: a VM's sockets are of a team, a session and a generation")
 	}
 	ls.mu.Lock()
@@ -144,7 +149,7 @@ func socketDir(path string) error {
 // generation that never listened is nil.
 func (ls *Listeners) Unlisten(_ context.Context, team teamkey.Key, run string, generation int64) error {
 	key := listening{team, run, generation}
-	if !team.Valid() || !stagedRun.MatchString(run) || generation < 1 {
+	if !team.Valid() || !listens(run) || generation < 1 {
 		return errors.New("fleet sessions: a VM's sockets are of a team, a session and a generation")
 	}
 	ls.mu.Lock()

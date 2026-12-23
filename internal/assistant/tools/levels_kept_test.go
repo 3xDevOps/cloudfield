@@ -491,7 +491,7 @@ var outsidePaths = func() map[string][]string {
 			question.pictures_requested.at question.state
 			question.urgency reason request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
-			hold.error kept[].branch kept[].reason kept[].repository kept[].run_id kept[].title`
+			hold.error`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
 		workspace = "base_branch branch_prefix created_at icon origin role steer_others"
@@ -539,9 +539,9 @@ var outsidePaths = func() map[string][]string {
 			notifications[].deliveries[].run_id notifications[].deliveries[].status notifications[].link notifications[].title`,
 		protocol.MethodWatchCreate: under("watch.", watch) + " receipt",
 		protocol.MethodWatchUpdate: under("watch.", watch) + " receipt",
-		protocol.MethodAttentionList: under("items[].", attention) + " " + under("defaulted[].", attention) +
+		protocol.MethodAttentionList: under("items[].", attention) + " " + under("optional[].", attention) + " " + under("defaulted[].", attention) +
 			// A person's own read alone carries mentions.
-			" " + under("mentions[].", `message_id kind run_id workspace_id title harness from body since ended
+			" " + under("mentions[].", `message_id first_message_id kind run_id workspace_id title harness from body since ended
 				mentions[].member_id mentions[].start mentions[].length`),
 		protocol.MethodAttentionRequest: "answer_id kind title",
 		protocol.MethodRunCloseCheck: `runs[].error.code runs[].error.data runs[].error.message runs[].idle_since runs[].warnings[].detail

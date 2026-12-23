@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -164,5 +165,112 @@ func TestATimerLoopNeedsAPerson(t *testing.T) {
 	}
 	if row, err = e.db.GetRun(ctx, run.ID); err != nil || row.Activity != domain.ActivityAnswered {
 		t.Fatalf("session = %s %q, %v; want answered", row.Activity, row.Reason, err)
+	}
+}
+
+// timerLoop launches a session whose turn in flight only re-set a timer,
+// reported at the time it returns.
+func (e *testEnv) timerLoop(t *testing.T) (*domain.Run, time.Time) {
+	t.Helper()
+	run := e.launchClaudeACP(t, acpmock.PromptWait)
+	e.waitAgentWorking(t, run.ID)
+	at := time.Now()
+	if err := e.sched.ReportTimerLoop(t.Context(), run.ID, "loop-1", at); err != nil {
+		t.Fatal(err)
+	}
+	return run, at
+}
+
+func (e *testEnv) cutOff(t *testing.T, run domain.RunID) {
+	t.Helper()
+	if err := e.sched.ReportAgentState(t.Context(), run, agentstatus.Report{State: agentstatus.Idle, Reason: acpInterruptedReason}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *testEnv) shows(t *testing.T, run domain.RunID, activity domain.RunActivity, reason string) {
+	t.Helper()
+	if r, err := e.db.GetRun(t.Context(), run); err != nil || r.Activity != activity || r.Reason != reason {
+		t.Fatalf("session = %s %q, %v; want %s %q", r.Activity, r.Reason, err, activity, reason)
+	}
+}
+
+// A turn cut off or cancelled after the session only re-set a timer still
+// needs a person, as nothing else wakes it.
+func TestATimerLoopNeedsAPersonAfterACutOffTurn(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(*testing.T, *testEnv, *domain.Run){
+		"cut off": func(t *testing.T, e *testEnv, run *domain.Run) { e.cutOff(t, run.ID) },
+		"cancelled": func(t *testing.T, e *testEnv, run *domain.Run) {
+			if err := e.interrupt(t, run); err != nil {
+				t.Fatal(err)
+			}
+			waitItems(t, e.sched, run.ID, "cancelled turn", turnEnded("cancelled", 1))
+			e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := newACPEnv(t)
+			run, _ := e.timerLoop(t)
+			end(t, e, run)
+			e.shows(t, run.ID, domain.ActivityNeedsYou, domain.TimerLoopReason)
+		})
+	}
+}
+
+// A person's message that reached the agent after the timer was stopped
+// answers it; one sent before does not.
+func TestAMessageAnswersATimerLoop(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run, at := e.timerLoop(t)
+	if err := e.sched.answerReached(run.ID, at.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	e.cutOff(t, run.ID)
+	e.shows(t, run.ID, domain.ActivityNeedsYou, domain.TimerLoopReason)
+
+	e, _ = newACPEnv(t)
+	run, at = e.timerLoop(t)
+	if err := e.sched.answerReached(run.ID, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	e.cutOff(t, run.ID)
+	e.shows(t, run.ID, domain.ActivityWaiting, acpInterruptedReason)
+}
+
+// A report that lands after the stopped timer shows takes its place: a
+// quiet one leaves the turn's own end, one that asks a person shows.
+func TestANewerReportReplacesAShownTimerLoop(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		report   func(*Scheduler, context.Context, domain.RunID, time.Time) error
+		activity domain.RunActivity
+		reason   string
+	}{
+		"answered": {func(s *Scheduler, ctx context.Context, run domain.RunID, at time.Time) error {
+			return s.ReportAnswered(ctx, run, "next-1", "the build is stuck", at)
+		}, domain.ActivityWaiting, acpInterruptedReason},
+		"waiting": {func(s *Scheduler, ctx context.Context, run domain.RunID, at time.Time) error {
+			return s.ReportWaiting(ctx, run, "next-1", "ci", "on the build", at)
+		}, domain.ActivityWaiting, acpInterruptedReason},
+		"blocked": {func(s *Scheduler, ctx context.Context, run domain.RunID, at time.Time) error {
+			return s.ReportBlocked(ctx, run, "next-1", "no access", at)
+		}, domain.ActivityNeedsYou, "blocked: no access"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := newACPEnv(t)
+			run, at := e.timerLoop(t)
+			e.cutOff(t, run.ID)
+			e.sched.refreshActivities(t.Context())
+			e.shows(t, run.ID, domain.ActivityNeedsYou, domain.TimerLoopReason)
+			if err := tc.report(e.sched, t.Context(), run.ID, at.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			e.sched.refreshActivities(t.Context())
+			e.shows(t, run.ID, tc.activity, tc.reason)
+		})
 	}
 }

@@ -867,7 +867,8 @@ type serverNode struct {
 	// empty.
 	edge string
 	// provisioning is the server's provisioning-file option.
-	provisioning string
+	provisioning     string
+	recordFirstOwner bool
 	// firstOwnerLost, when set, has the next start lose the answer of the
 	// call that makes the first member, as a stop right after it would.
 	firstOwnerLost error
@@ -953,7 +954,7 @@ func (s *serverNode) start() {
 	}
 	agentCfg := edgeagent.Config{EdgeURL: edgeURL, DataDir: s.dir, HostKey: hostKey, SSH: srv, HTTP: mcp}
 	if s.provisioning != "" {
-		agentCfg.FirstOwner = srv.FirstOwner(s.provisioning)
+		agentCfg.FirstOwner = srv.FirstOwner(s.provisioning, s.recordFirstOwner)
 	}
 	if lost := s.firstOwnerLost; lost != nil {
 		s.firstOwnerLost = nil

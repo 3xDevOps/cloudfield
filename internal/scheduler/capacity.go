@@ -346,6 +346,9 @@ func (s *Scheduler) rescueMemory() uint64 {
 // fitMemory refuses claim unless available memory covers the floor, claim
 // and what admitted claims have yet to take. Caller holds capacityGate.
 func (s *Scheduler) fitMemory(ctx context.Context, available, floor uint64, claim *memoryClaim) error {
+	if s.cfg.ControllerOnly {
+		return nil
+	}
 	if claim.spare {
 		floor *= 2
 	}
@@ -430,10 +433,10 @@ func (s *Scheduler) measureCapacity(ctx context.Context) ([]runtime.FilesystemCa
 }
 
 // runtimeCapacity returns the runtime's capacity and filesystems, when the
-// runtime reports them.
+// runtime reports them. A controller's sandboxes take none of its own.
 func (s *Scheduler) runtimeCapacity(ctx context.Context) ([]runtime.FilesystemCapacity, *runtime.HostCapacity, error) {
 	provider, ok := s.cfg.Runtime.(runtime.CapacityRuntime)
-	if !ok {
+	if !ok || s.cfg.ControllerOnly {
 		return nil, nil, nil
 	}
 	capacity, err := provider.Capacity(ctx)

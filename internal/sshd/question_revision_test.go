@@ -121,11 +121,11 @@ func TestNeedsYouListsTheCurrentRevision(t *testing.T) {
 	}
 	listed := func() listing {
 		t.Helper()
-		item := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{WorkspaceID: string(e.ws.ID)})[e.run.ID]
-		if item.Question == nil || item.Question.ID != id {
-			t.Fatalf("Needs you lists %+v, want question %s", item, id)
+		q := listedQuestion(t, e, e.member.ID, id)
+		if q == nil {
+			t.Fatalf("missing optional question %s", id)
 		}
-		return listing{item.Question.CurrentRevision, item.Question.CurrentDirty}
+		return listing{q.CurrentRevision, q.CurrentDirty}
 	}
 
 	reads := e.observe(gitengine.CheckoutObservation{Head: "c2", Clean: true}, nil, 0)
@@ -291,12 +291,12 @@ func TestOthersCannotShapeTheRecordedCheckout(t *testing.T) {
 	if _, perr := callJSON(t, e, bob.ID, protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: "ws-made-up"}); perr == nil || reads.Load() != 0 {
 		t.Fatalf("Bob's list on a made-up workspace = %v after %d reads, want it refused with none", perr, reads.Load())
 	}
-	if item := attentionItems(t, e, bob.ID, protocol.AttentionListParams{})[e.run.ID]; item.Question != nil || reads.Load() != 0 {
-		t.Fatalf("Bob's list = %+v after %d reads, want no question and no read", item, reads.Load())
+	if list := attentionResult(t, e, bob.ID); len(list.Optional) != 0 || reads.Load() != 0 {
+		t.Fatalf("Bob's list = %+v after %d reads, want no question and no read", list, reads.Load())
 	}
 	e.observe(gitengine.CheckoutObservation{Head: "c3", Clean: true}, nil, 0)
-	if item := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[e.run.ID]; item.Question == nil || item.Question.CurrentRevision != "c3" {
-		t.Fatalf("the owner's list = %+v, want the session's question at c3", item)
+	if q := listedQuestion(t, e, e.member.ID, refused); q == nil || q.CurrentRevision != "c3" {
+		t.Fatalf("the owner's list = %+v, want the session's question at c3", q)
 	}
 	if _, perr := answerVersioned(t, owner, protocol.QuestionAnswerParams{QuestionID: refused, OptionID: "merge", Version: 2, ShownCheckout: &protocol.ShownCheckout{Revision: "c3"}}); perr != nil {
 		t.Fatal(perr)
@@ -386,7 +386,7 @@ func TestNeedsYouWaitsOneBudgetForAllWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		revisions := map[string]string{}
-		for _, item := range result.Items {
+		for _, item := range result.Optional {
 			if item.Question != nil {
 				revisions[item.Question.ID] = item.Question.CurrentRevision
 			}
@@ -628,7 +628,7 @@ func TestTheListAndTheRecordAgree(t *testing.T) {
 		if row.seen != nil {
 			e.observe(*row.seen, nil, 0)
 		}
-		listed := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[e.run.ID].Question
+		listed := listedQuestion(t, e, e.member.ID, id)
 		if listed == nil || listed.CurrentRevision != row.revision || listed.CurrentDirty != row.dirty {
 			t.Fatalf("%s: listed %+v, want current_revision %q, current_dirty %v", row.name, listed, row.revision, row.dirty)
 		}
@@ -685,10 +685,10 @@ func TestTheListShowsTheCheckoutOnlyToWhoAnswersAfterTheRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.observe(gitengine.CheckoutObservation{Head: "c1", Clean: true}, nil, 0)
-			if list := attentionResult(t, e, e.member.ID); !slices.ContainsFunc(list.Items, func(it protocol.AttentionItem) bool {
+			if list := attentionResult(t, e, e.member.ID); !slices.ContainsFunc(list.Optional, func(it protocol.AttentionItem) bool {
 				return it.Question != nil && it.Question.ID == open
 			}) || len(list.Defaulted) != 1 {
-				t.Fatalf("before the change the owner lists %+v, defaulted %+v; want both questions", list.Items, list.Defaulted)
+				t.Fatalf("before the change the owner lists %+v, defaulted %+v; want both questions", list.Optional, list.Defaulted)
 			}
 			reads := e.observe(gitengine.CheckoutObservation{Head: "c2"}, nil, 0)
 			o := e.srv.cfg.Git.(observingGit)
@@ -698,7 +698,7 @@ func TestTheListShowsTheCheckoutOnlyToWhoAnswersAfterTheRead(t *testing.T) {
 			if reads.Load() == 0 {
 				t.Fatal("the list read no checkout")
 			}
-			for _, it := range slices.Concat(list.Items, list.Defaulted) {
+			for it := range list.All() {
 				if it.Question != nil {
 					t.Errorf("the owner lists %+v after Bob came to answer the session during the read, want no question", it.Question)
 				}
@@ -747,8 +747,8 @@ func TestTheListKeepsTheRecipientThroughAHandoff(t *testing.T) {
 	if reads.Load() == 0 {
 		t.Fatal("the list read no checkout")
 	}
-	if !slices.ContainsFunc(list.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == asked }) {
-		t.Fatalf("Bob's list during the handoff to him = %+v, want his question", list.Items)
+	if !slices.ContainsFunc(list.Optional, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == asked }) {
+		t.Fatalf("Bob's list during the handoff to him = %+v, want his question", list.Optional)
 	}
 }
 
@@ -780,10 +780,10 @@ func TestTheListDropsTheQuestionsOfAWorkspaceDeletedDuringTheRead(t *testing.T) 
 	e.srv.cfg.Git = o
 	list := attentionResult(t, e, e.member.ID)
 	has := func(id string) bool {
-		return slices.ContainsFunc(list.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == id })
+		return slices.ContainsFunc(list.Optional, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == id })
 	}
 	if has(pictured) || !has(plain) {
-		t.Fatalf("list after its workspace went = %+v, want the plain question only", list.Items)
+		t.Fatalf("list after its workspace went = %+v, want the plain question only", list.Optional)
 	}
 }
 
@@ -859,8 +859,8 @@ func TestABusySessionDoesNotHoldOtherAnswersBehindAList(t *testing.T) {
 	if l.perr != nil {
 		t.Fatalf("the list = %v", l.perr)
 	}
-	i := slices.IndexFunc(l.result.Items, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == listed })
-	if i < 0 || l.result.Items[i].Question.CurrentRevision != "" || l.result.Items[i].Question.CurrentDirty {
-		t.Fatalf("the list = %+v, want the busy session's question with no checkout", l.result.Items)
+	i := slices.IndexFunc(l.result.Optional, func(it protocol.AttentionItem) bool { return it.Question != nil && it.Question.ID == listed })
+	if i < 0 || l.result.Optional[i].Question.CurrentRevision != "" || l.result.Optional[i].Question.CurrentDirty {
+		t.Fatalf("the list = %+v, want the busy session's question with no checkout", l.result.Optional)
 	}
 }

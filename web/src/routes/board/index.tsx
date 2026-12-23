@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChartGantt, Columns3, Ellipsis, Layers2, List, Network, type LucideIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { OwnerFilter } from '@/components/owner-filter'
@@ -26,13 +26,13 @@ import { BoardLanes } from '@/routes/board/lanes/board-lanes'
 import { BoardOverlaps } from '@/routes/board/overlaps/overlaps-view'
 import { ListHeader } from '@/routes/board/run-row'
 import { quietToggle, SummaryRow } from '@/routes/board/summary'
-import { ProposalsReadError, useOpenProposals } from '@/routes/members/sign-ins'
+import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { EmptyBoard } from '@/routes/board/empty-board'
 import { registerRoute } from '@/routes/registry'
 import { finishedRuns, useBoard, workspaceRuns, type BoardCard, type BoardColumn } from '@/routes/board/selectors'
 import { useStore } from '@/store'
-import { useCapability, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
+import { useAccountNeeds, useCapability, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
 import { useOlderRuns } from '@/store/run-history'
 import type { BoardView } from '@/store/ui'
 
@@ -83,9 +83,8 @@ export function Board() {
     if (archivedCount === 0) setShowArchived(false)
   }, [archivedCount])
 
-  const { toAccept, unplanned } = useOpenProposals()
+  const { merges } = useAccountNeeds()
   const mergeError = useStore((s) => s.mergeProposalsError)
-  const merges = useMemo(() => [...toAccept, ...unplanned], [toAccept, unplanned])
   const total = columns.reduce((n, c) => n + c.cards.length, 0) + olderFinished.left + archivedCount + merges.length
   const unreachable = error !== null
   const loading = useDelayed(!hydrated && !unreachable && total === 0)

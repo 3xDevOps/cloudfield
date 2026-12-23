@@ -294,9 +294,7 @@ func TestRunReviewFinishedHandedOffAtTheLock(t *testing.T) {
 	}
 }
 
-// ready_only takes exactly the sessions Needs you lists under Finished:
-// one asked a teammate's question shows that row instead.
-func TestRunReviewFinishedReadyOnlyIsNeedsYousGroup(t *testing.T) {
+func TestRunReviewFinishedReadyOnlyExcludesSessionsWithRequests(t *testing.T) {
 	e := newTestEnv(t, nil)
 	ctx := t.Context()
 	_, teammate := addMember(t, e, "teammate", domain.RoleCollaborator, false)
@@ -307,8 +305,8 @@ func TestRunReviewFinishedReadyOnlyIsNeedsYousGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
-	if listed[plain.ID].Kind != protocol.AttentionKindReady || listed[asked.ID].Kind != protocol.AttentionKindRoomQuestion {
-		t.Fatalf("attention.list = %+v, want plain finished and asked a room question", listed)
+	if listed[plain.ID].Kind != "" || listed[asked.ID].Kind != protocol.AttentionKindRoomQuestion {
+		t.Fatalf("attention.list = %+v, want only the room question", listed)
 	}
 	got := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{ReadyOnly: true})
 	if _, ok := got[plain.ID]; !ok || len(got) != 1 {
@@ -364,9 +362,7 @@ func TestRunReviewFinishedLeavesOutAnEndingSession(t *testing.T) {
 	if _, ok := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[run.ID]; !ok {
 		t.Fatal("a session whose end is gone, still awaiting review, was not offered again")
 	}
-	if item := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[run.ID]; item.Kind != protocol.AttentionKindReady {
-		t.Fatalf("attention.list after the end is gone = %+v, want Finished: review", item)
-	}
+
 }
 
 // A connector's bulk close records each session it named as run.review

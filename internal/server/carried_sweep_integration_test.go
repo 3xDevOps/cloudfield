@@ -218,6 +218,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunGitLog:               protocol.RunGitLogParams{},
 	protocol.MethodRunGitPush:              protocol.RunGitPushParams{},
 	protocol.MethodRunGitStatus:            protocol.RunGitStatusParams{},
+	protocol.MethodRunHarnessSwitch:        protocol.RunHarnessSwitchParams{Harness: "fake", CarryContext: true},
 	protocol.MethodRunHeld:                 sweepIDs{},
 	protocol.MethodRunInject:               protocol.RunInjectParams{Message: "zebu message"},
 	protocol.MethodRunCaptureFeedback:      protocol.RunCaptureFeedbackParams{EvidencePacketID: "evp-zebu", ArtifactID: "art-zebu", Note: "zebu note", IdempotencyKey: "zebu-notes"},
@@ -553,8 +554,9 @@ var sweepWrites = map[string]string{
 	protocol.MethodRunArchive: "lifecycle", protocol.MethodRunReview: "lifecycle", protocol.MethodRunPause: "lifecycle",
 	protocol.MethodRunResume: "lifecycle", protocol.MethodRunWake: "lifecycle", protocol.MethodRunRelaunch: "lifecycle",
 	protocol.MethodRunInterrupt: "lifecycle", protocol.MethodRunACPCancel: "lifecycle", protocol.MethodRunWaitCancel: "lifecycle",
-	protocol.MethodRunModeSwitch: "lifecycle", protocol.MethodRunUnwind: "lifecycle", protocol.MethodRunSubscriptionSwitch: "lifecycle",
-	protocol.MethodRunOptionSet: "lifecycle", protocol.MethodRunACPSetOption: "lifecycle",
+	protocol.MethodRunModeSwitch: "lifecycle", protocol.MethodRunHarnessSwitch: "lifecycle", protocol.MethodRunUnwind: "lifecycle",
+	protocol.MethodRunSubscriptionSwitch: "lifecycle",
+	protocol.MethodRunOptionSet:          "lifecycle", protocol.MethodRunACPSetOption: "lifecycle",
 	protocol.MethodQuestionAnswer: "answers", protocol.MethodQuestionDismiss: "answers", protocol.MethodRunInputAnswer: "answers",
 	protocol.MethodRunInputRespond: "answers", protocol.MethodRunRoomDecide: "answers", protocol.MethodRunRoomResolve: "answers",
 	protocol.MethodRunRoomTakeBack: "answers", protocol.MethodAssistantConfirm: "answers",
@@ -789,10 +791,10 @@ func TestCarriedTextSweep(t *testing.T) {
 	if err := srv.srv.db.SetWorkspaceQuestions(ctx, e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	// The controller's pushes wait in their digest, due a day from now,
-	// where the sweep reads them.
+	// Quiet hours keep the blocking question in the controller's digest for inspection.
+	quiet := time.Now().UTC()
 	if err := srv.srv.db.PutNotifyPrefs(ctx, di.ID, store.NotifyPrefs{Push: true, Level: protocol.NotifyBlockers,
-		DigestAt: time.Now().UTC().Add(-time.Minute).Format("15:04"), DigestTZ: "UTC"}); err != nil {
+		QuietStart: quiet.Add(-time.Hour).Format("15:04"), QuietEnd: quiet.Add(time.Hour).Format("15:04"), QuietTZ: "UTC"}); err != nil {
 		t.Fatal(err)
 	}
 	ada, _ := srv.control(t, e.ada.key)
@@ -947,7 +949,7 @@ func TestCarriedTextSweep(t *testing.T) {
 			{Text: question, CoordQuestionChoice: protocol.CoordQuestionChoice{
 				Options: []protocol.CoordQuestionOption{{ID: "quokkawait", Label: "quokkawait"}, {ID: "quokkago", Label: "quokkago"}},
 				Pick:    "quokkago", Default: "quokkawait",
-				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyBlocking,
 			}},
 			// A question that took its default: its controller reads that
 			// it went ahead on its default, its owner the default's label.

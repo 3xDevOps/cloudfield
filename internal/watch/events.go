@@ -133,7 +133,7 @@ func (s *Service) stallEvent(member domain.MemberID, run *domain.Run, stall doma
 // and does not announce it, as for a message behind a turn: no notice
 // fires for it, and its event is recorded without one.
 func (s *Service) quietStall(run *domain.Run) domain.Stall {
-	if !run.Status.Live() || !run.NeedsAttention(false) || run.Review == domain.ReviewReady || push.AttentionBody(run) != "" {
+	if !run.Status.Live() || !run.NeedsAttention(false) || push.AttentionBody(run) != "" {
 		return ""
 	}
 	return s.stalled(run)

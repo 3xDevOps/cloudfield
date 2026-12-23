@@ -282,7 +282,7 @@ The page then shows only over the session's chat card. The rest of the session i
 | --- | --- | --- |
 | Landed | `animate-pop-in`: fade and scale from 0.5 over 250ms on `--ease-pop` | The check on a file chip or attachment that finished |
 | Refused | `animate-shake`: 3px each way over 360ms on `--ease-in-out`, once | A file row that failed |
-| Brought here | `flash` (`web/src/lib/motion.ts`): `--selection` over the whole item for 1600ms, at full strength for the first 40% while the eye arrives, then fading on `--ease-standard` | The note a jump lands on in Details and in Memory |
+| Brought here | `flash` (`web/src/lib/motion.ts`): `--selection` over the whole item for 1600ms, at full strength for the first 40% while the eye arrives, then fading on `--ease-standard` | The note a jump lands on in Details and in Memory, the bubble of a message in Chat |
 | Drop here | `animate-bob`: 3px up and back over 450ms, alternating | The arrow in a drop zone while a file is dragged over it |
 
 Landed, refused and brought here play once; bob runs only while the drag is over the zone.

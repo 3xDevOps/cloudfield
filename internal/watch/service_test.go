@@ -833,16 +833,57 @@ func TestReportedSuccessIsAnnouncedOnceAfterTheOwnerClearsReview(t *testing.T) {
 	}
 }
 
+func TestDigestDropsOnlyTheOwnersHandledReports(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.subscribe(h.ada)
+	h.subscribe(h.bob)
+	opened, later, failed := h.run(h.ada, "Opened"), h.run(h.ada, "Later"), h.run(h.ada, "Failed")
+	other := h.watch(h.bob, runTarget(opened)).Watch
+	for _, run := range []*domain.Run{opened, later, failed} {
+		w := h.watch(h.ada, runTarget(run)).Watch
+		status, reason, activity := domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished
+		if run == failed {
+			status, reason, activity = domain.RunFailed, domain.ReportedFailureReason, ""
+		}
+		if _, err := h.db.FinishRunReported(h.ctx, run.ID, status, reason, activity, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(run.ID, events.RunStatusPayload{To: status, Activity: activity, OutcomeUnseen: true})
+		h.eventually("the report batched", func() bool { return h.pushStatus(w.ID) == protocol.WatchStatusBatched })
+		if run == later {
+			if _, ok, err := h.db.SetRunReview(h.ctx, run.ID, domain.ReviewLater, domain.ReviewReady); err != nil || !ok {
+				t.Fatalf("put off review = %v, %v", ok, err)
+			}
+		} else if ok, err := h.db.ClearRunOutcomeUnseen(h.ctx, run.ID, h.ada.ID); err != nil || !ok {
+			t.Fatalf("open report = %v, %v", ok, err)
+		}
+		h.digest(h.ada.ID)
+		if got := h.pushStatus(w.ID); got != protocol.WatchStatusCleared {
+			t.Errorf("%s push = %s, want cleared", run.Task, got)
+		}
+	}
+	h.queued(h.bob.ID, 1)
+	h.digest(h.bob.ID)
+	if got := h.pushStatus(other.ID); got != protocol.WatchStatusDelivered {
+		t.Fatalf("other member's push = %s, want delivered", got)
+	}
+}
+
 func TestASuccessAfterResumedWorkIsAnnouncedAgain(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	h.subscribe(h.ada)
 	run := h.run(h.ada, "Port the parser")
 	w := h.watch(h.ada, runTarget(run)).Watch
 	if _, err := h.db.FinishRunReported(h.ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.publish(run.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished})
-	h.eventually("the first success", func() bool { return len(h.notices(w.ID)) == 1 })
+	h.queued(h.ada.ID, 1)
+	if ok, err := h.db.ClearRunOutcomeUnseen(h.ctx, run.ID, h.ada.ID); err != nil || !ok {
+		t.Fatalf("open first report = %v, %v", ok, err)
+	}
 
 	// The run goes back to work and completes on a second report before
 	// the watch reads the turn between them.
@@ -856,6 +897,12 @@ func TestASuccessAfterResumedWorkIsAnnouncedAgain(t *testing.T) {
 	h.eventually("the second success", func() bool { return len(h.notices(w.ID)) == 2 })
 	if got := bodies(h.notices(w.ID)); got[0] != "finished: Agent reported done" || got[1] != "finished: Agent reported done" {
 		t.Fatalf("notices = %q, want Agent reported done twice", got)
+	}
+	h.queued(h.ada.ID, 2)
+	h.digest(h.ada.ID)
+	notes := h.notices(w.ID)
+	if pushOf(notes[0]).Status != protocol.WatchStatusCleared || pushOf(notes[1]).Status != protocol.WatchStatusDelivered {
+		t.Fatalf("pushes = %+v, %+v; want only the second report delivered", pushOf(notes[0]), pushOf(notes[1]))
 	}
 }
 
@@ -1111,10 +1158,18 @@ func TestRestartWaitsForTheSchedulerToRecoverRuns(t *testing.T) {
 	h.start()
 	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "turn interrupted")
 	close(h.recovered)
-	h.eventually("the interrupted turn", func() bool { return len(h.notices(w.ID)) == 2 })
+	h.eventually("the recovered state", func() bool {
+		var o protocol.WatchObserved
+		return json.Unmarshal(h.watchState(w.ID).Observed, &o) == nil && o.RunStatus == string(domain.RunNeedsAttention) && o.Need == ""
+	})
 	h.settle()
-	if got := bodies(h.notices(w.ID)); len(got) != 2 || got[1] != "needs_you: Turn interrupted, send a message to continue" {
-		t.Fatalf("notices = %q, want the question, then the interrupted turn once", got)
+	if got := bodies(h.notices(w.ID)); len(got) != 1 {
+		t.Fatalf("notices = %q, want only the original question", got)
+	}
+	h.status(run, domain.RunNeedsAttention, domain.ActivityNeedsYou, "turn ended: max_tokens")
+	h.eventually("the hard stop", func() bool { return len(h.notices(w.ID)) == 2 })
+	if got := bodies(h.notices(w.ID)); got[1] != "needs_you: Turn ended (max_tokens), send a message to continue" {
+		t.Fatalf("notices = %q, want the hard stop", got)
 	}
 }
 

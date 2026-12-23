@@ -26,7 +26,7 @@ takes the target's defaults, marked *.
 
 | Target | Condition | Notified when |
 | --- | --- | --- |
-| `run` | `needs_you`* | The session waits on a person: a permission request, a question, a blocked report, a usage limit, a disconnected agent, a turn cut short, or a live failure nobody has seen. This is the rule the **Needs you** list uses (`domain.Run.NeedsAttention`). A session waiting on subsessions, on CI, on tools or on nothing, an answered session, and a turn that ended without a report never notify. One notice per distinct need, and each open permission request or question is a need of its own; an unchanged question is never repeated. |
+| `run` | `needs_you`* | The session waits on a person: a permission request, a question, a blocked report, a usage limit, a disconnected agent, or a live failure nobody has seen. This is the rule the **Needs you** list uses (`domain.Run.NeedsAttention`). A session waiting on subsessions, on CI, on tools or on nothing, an answered session, and a turn that was interrupted or ended without a report never notify. One notice per distinct need, and each open permission request or question is a need of its own; an unchanged question is never repeated. |
 | `run` | `finished`* | `Agent reported done`: the agent reported success and no subsession of it is open; nothing is merged. While a subsession opened after the success is open, the watch reads `Reported success; waiting for 1 open subsession` (`2 open subsessions`) and announces nothing; when the last one ends with the session still on that success, it announces the success unless it already did. `Failed: <reason>`. `Stopped`: the session was interrupted. `Completed`: the session ended completed without a success report, because the agent exited with its results committed or a member or its parent session closed it as completed. A session that is resumed and completes again is announced again. A member accepting or closing a reported success is not announced again, but a success reported after the session went back to work is. `Closed as merged` and `Closed as abandoned`: a member's disposition. |
 | `run` | `pr_merged`, `ci` | Every pull request the session recorded: `PR #N merged on GitHub`, or its checks finished. See [Pull requests and CI](#pull-requests-and-ci). |
 | `pr` | `ci`*, `review`*, `merged`*, `closed` | See [Pull requests and CI](#pull-requests-and-ci). |
@@ -163,7 +163,7 @@ the notice is recorded and updated in place as the push resolves:
 | `push` | `held_quiet_hours` | Quiet hours hold it for the digest sent when they end; `detail` says until when. |
 | `push` | `batched` | Your [notification level](#notification-levels) holds it for your next digest. |
 | `push` | `failed` | No device took it after 5 attempts with backoff; `detail` is the push service's error. Each attempt is counted before it is sent, so a server that stops mid-send retries it rather than sending it more than 5 times. |
-| `push` | `cleared` | Dropped unsent: a `needs_you` push whose need was resolved (answered, dismissed, granted) first, or that `watch.update` stopped watching for (`detail` reads `You stopped watching for needs you`), a push of a watch paused until it expired, or a notice waiting for a digest whose need was resolved or whose watch you paused or deleted first (`detail` says which). |
+| `push` | `cleared` | Dropped unsent: a report from your own session that you opened, put off or accepted, a `needs_you` push whose need was resolved (answered, dismissed, granted) first, or that `watch.update` stopped watching for (`detail` reads `You stopped watching for needs you`), a push of a watch paused until it expired, or a notice waiting for a digest whose need was resolved or whose watch you paused or deleted first (`detail` says which). |
 | `push` | `withdrawn` | A delivered `needs_you` push whose target then needed nothing more from you. Your devices got a silent replacement reading `No longer needs you` under the same notification, the way a session's own need notification is cleared; it is sent through quiet hours and while you use a dashboard. A watch's needs have a notification of their own, apart from the session's, so the session's own clears never replace them. Removing `needs_you` with `watch.update` withdraws its delivered pushes the same way, with `detail` `Withdrawn: You stopped watching for needs you`; every `watch.update` that leaves `needs_you` out does this, so retrying one whose cleanup failed finishes it. When a newer need of the same target is open by then, no replacement is sent, since that need's push shares the notification, and `detail` reads `Replaced by a newer need`. A push sent inside a digest or a burst's summary (`detail` starts `Sent in one push with other notices`) has no notification of its own and is not withdrawn. If no device takes the replacement after 5 attempts, the row is `failed` and `detail` says the push was delivered and why withdrawing it failed. |
 | `push` | `skipped` | `detail` is `The session notification already sent it`: the session's own notification pushes this to you; see [No double pushes](#no-double-pushes). |
 | `assistant` | `pending`, `delivered`, `failed` | Only on watches whose `source` is `assistant`: the notice written into your assistant conversation. `failed` carries the error; `delivered` with a `detail` means it is in the conversation but its toast could not be raised. One still pending when the server stops is written after it starts again; one of a paused watch waits until you resume it. |
@@ -188,25 +188,11 @@ tell when they end.
 
 ### No double pushes
 
-Your own session already pushes you when it needs you
-([push notifications](networking.md#notifications)). A watch on a session you own
-therefore records push `skipped` instead of
-pushing, when you have a device to push to (with none it is
-`no_destination`):
-
-- every `needs_you` notice;
-- `Agent reported done` while the result waits for your review, which the
-  session's notification announces as `Finished: review the result`. Once
-  you chose **Review later** or accepted it, the watch pushes it. A
-  subsession's result is never the session's notification, so a watch you
-  set on a subsession pushes it;
-- `Failed: ...` while you have not opened the failed session, which the session's
-  notification announces as `Failed, review the result`, unless it is a
-  subsession's.
-
-Every other notice is pushed: the session closed as merged or abandoned, stopped,
-completed, its pull request merged or its checks finished. A watch on someone
-else's session pushes every notice.
+A session already [pushes its own requests](networking.md#notifications)
+to its owner. A watch on your session records `skipped` instead of sending
+the same request again (`no_destination` if you have no subscribed device).
+An explicit watch can still notify you when a session finishes. A watch on
+someone else's session pushes each notice.
 
 ## Assistant watches
 
@@ -223,9 +209,13 @@ failed at once, has that end announced. A watch you keep on the same
 session from the dashboard is separate and notifies on its own, unless an
 `aether_watch` call made it an assistant watch: then it is the one watch.
 
-Each notice of an assistant watch is also written into your assistant
-conversation, with a link to the watch, and raises the assistant's toast and
-badge.
+Asking the Assistant to watch a session it already follows makes that watch
+explicit. You can get notified of the next finish, not one that happened
+before you asked. This applies to subsessions too.
+
+Each notice appears in your assistant conversation with a link to the
+watch. On an automatic watch, finishes stay in the conversation without a
+push or toast. Requests and blockers still notify you.
 
 While you have [the assistant turned off](assistant.md#turn-it-off), the
 watches it made still check their sessions, and one that reaches its end is
@@ -319,7 +309,7 @@ result counts your subscribed devices.
 
 | `level` | Pushed at once | In a digest |
 | --- | --- | --- |
-| `blockers` (**Needs you now, the rest daily**) | What needs you: a session's [Needs you](failure-handling.md#needs-you) push, a watch's `needs_you` notice and an [assistant card](#assistant-cards) | Everything else, daily at `digest.at` (default `09:00`) |
+| `blockers` (**Needs you now, the rest daily**) | What needs you: a session's [Needs you](failure-handling.md#needs-you) push, a watch's `needs_you` notice, an [assistant card](#assistant-cards) and a [message that mentions you](networking.md#notifications) | Everything else, daily at `digest.at` (default `09:00`) |
 | `batched` (**Needs you now, the rest every 30 minutes**, the default) | The same | Everything else, on the next half hour in `digest.tz` |
 | `all` (**Everything at once**) | Everything | Nothing |
 
@@ -346,9 +336,11 @@ workspace, the title cut at 40 characters, the notice's text on one line, and
 the action. `+N <kind>` counts the items not shown. Agent text is plain text.
 
 Before a digest is sent, each item is checked again. A need that was answered,
-a result you opened or put off on any device, and a notice whose watch you
-paused or deleted are dropped; a digest left empty is not sent. A need of a paused
-session waits until it resumes. While you use a dashboard the digest waits, as
+a report you opened, put off or accepted on any device, a mention you have
+seen, and a notice whose watch you paused or deleted are dropped. Opening
+your own session's result does not cancel another member's watch notice.
+An empty digest is not sent.
+A need of a paused session waits until it resumes. While you use a dashboard the digest waits, as
 other pushes do. When no device takes it, it is tried again every minute, 5
 times in all; each watch notice in it reads `pending` with the push service's
 error while it is tried again, then the result. A server that
@@ -662,7 +654,9 @@ may not see. Members other than the session's owner and admins read only its
 first line, which names no condition. A wake the agent had not acknowledged by
 then is withdrawn from the inbox, and the message says how many were; one it
 had acknowledged stays in the conversation. A condition set after the handover
-is checked against what the new owner may see.
+is checked against what the new owner may see. Handing the session to the
+member who already owns it, or repeating a handoff already made, ends and
+withdraws nothing.
 
 Deleting the session deletes its waits. The
 receipt and the conditions commit in one transaction, and accepting the

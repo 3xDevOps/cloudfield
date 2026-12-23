@@ -11,7 +11,8 @@
 // once they have been away from it for DefaultQuiet.
 //
 // It also tells every admin, the same way, when a workspace's spend rises
-// past its budget's warning or its cap.
+// past its budget's warning or its cap, and a member of their assistant's
+// cards and of the messages that mention them.
 package push
 
 import (
@@ -56,15 +57,17 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
 	ListMembers(ctx context.Context) ([]*domain.Member, error)
+	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
+	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
+	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*store.RoomMessage, error)
+	MentionOrigins(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[string]string, error)
 	RunQuestions(ctx context.Context, runs []domain.RunID, defaultedSince time.Time) ([]*store.Question, error)
 	WithdrawnQuestions(ctx context.Context, run domain.RunID, since time.Time) (int, error)
 	GetCarryRequest(ctx context.Context, id string) (*store.CarryRequest, error)
 	NewestCarryStart(ctx context.Context, run domain.RunID, since time.Time) (*store.CarryRequest, error)
 	SetCarryRequestPushes(ctx context.Context, id string, pushes int, first time.Time) error
-	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	CheckoutRefusal(ctx context.Context, run domain.RunID) (store.CheckoutRefusal, bool, error)
 	TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, since, at time.Time) error
-	TellKeptCheckouts(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error
 	UntoldCheckouts(ctx context.Context) ([]domain.RunID, error)
 	store.PushStore
 }
@@ -190,9 +193,9 @@ type Service struct {
 	// to send, what hands its watcher the state to announce.
 	notices map[budgetKey]chan budgetDue
 	bursts  map[domain.MemberID][]*burst
-	// cardPushes has a lock of its own: reading cards and pushing them
-	// must not hold mu.
-	cardPushes cardPushes
+	// waitingPushes has a lock of its own: reading cards and mentions and
+	// pushing them must not hold mu.
+	waitingPushes waitingPushes
 	// digestRetry and digestAttempts hold, for a member whose digest no
 	// device took, when to try again and how often it was tried.
 	digestRetry    map[domain.MemberID]time.Time
@@ -228,12 +231,8 @@ type Answer struct {
 	Deny    string `json:"deny"`
 }
 
-// clearedBody is what a device shows in place of a need that ended, and
-// clearedFinishedBody in place of a finished session's notice.
-const (
-	clearedBody         = "No longer needs you"
-	clearedFinishedBody = "No longer awaiting review"
-)
+// clearedBody is what a device shows in place of a need that ended.
+const clearedBody = "No longer needs you"
 
 // New loads the server's VAPID key, creating it on first use; call Start to
 // begin consuming events.
@@ -275,7 +274,7 @@ func New(cfg Config) (*Service, error) {
 		notices:   map[budgetKey]chan budgetDue{},
 		bursts:    map[domain.MemberID][]*burst{},
 
-		cardPushes: cardPushes{cards: map[domain.MemberID]map[string]announced{}, held: map[domain.MemberID]bool{}, members: map[domain.MemberID]*sync.Mutex{}},
+		waitingPushes: waitingPushes{known: map[domain.MemberID]map[string]announced{}, held: map[domain.MemberID]bool{}, members: map[domain.MemberID]*sync.Mutex{}},
 
 		digestRetry:    map[domain.MemberID]time.Time{},
 		digestAttempts: map[domain.MemberID]int{},
@@ -293,7 +292,8 @@ func (s *Service) Start(ctx context.Context) error {
 		events.TypeRunStatus, events.TypeRunInput, events.TypeRunOutcomeSeen, events.TypeRunFinishOpened,
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
 		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
-		events.TypeRunDiff, events.TypeRunChildren,
+		events.TypeRunDiff, events.TypeRunChildren, events.TypeRoomMention, events.TypeMemberAccess,
+		events.TypeMemberMerged,
 	}}})
 	if err != nil {
 		return fmt.Errorf("push: subscribe: %w", err)
@@ -302,18 +302,13 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	s.sub, s.stop, s.started, s.loop = sub, cancel, time.Now(), loopCtx
 	s.mu.Unlock()
-	restored := s.restoreCards(ctx)
 	s.wg.Go(func() { s.consume(loopCtx, sub) })
 	s.wg.Go(func() { s.digests(loopCtx) })
 	if s.holds != nil {
 		s.wg.Go(func() { s.recheckOwed(loopCtx) })
 	}
 	s.wg.Go(func() { s.untold(loopCtx) })
-	s.wg.Go(func() {
-		for _, member := range restored {
-			s.cardsChanged(loopCtx, member)
-		}
-	})
+	s.wg.Go(func() { s.checkEveryone(loopCtx) })
 	return nil
 }
 
@@ -353,7 +348,16 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 			case events.BudgetPayload:
 				s.budget(ctx, e, p)
 			case events.AssistantCardsPayload:
-				s.wg.Go(func() { s.cardsChanged(ctx, p.MemberID) })
+				s.wg.Go(func() { s.waitingChanged(ctx, p.MemberID) })
+			case events.RoomMentionPayload:
+				s.wg.Go(func() { s.waitingChanged(ctx, p.MemberID) })
+			case events.MemberAccessPayload:
+				s.wg.Go(func() { s.waitingChanged(ctx, p.MemberID) })
+			case events.MemberMergedPayload:
+				s.wg.Go(func() { s.waitingChanged(ctx, p.SurvivorID) })
+			case events.RunArchivedPayload, events.RunDeletedPayload:
+				s.changed(ctx, e.RunID)
+				s.wg.Go(func() { s.recheckTold(ctx) })
 			case events.RunDiffPayload:
 				// Only a refusal can start a need; any other diff can end only
 				// one a watcher already follows.
@@ -606,13 +610,9 @@ func (s *Service) pick(ctx context.Context, run *domain.Run, needs []*need, anno
 // another try. run is nil when it was deleted.
 func (s *Service) withdraw(ctx context.Context, run *domain.Run, id domain.RunID, offered map[[2]string]domain.MemberID, keep domain.MemberID, stays string) error {
 	devices := map[domain.MemberID]map[string]bool{}
-	body := clearedFinishedBody
 	for device, member := range offered {
 		if member == "" || member == keep || stays != "" && strings.HasPrefix(device[0], stays) {
 			continue
-		}
-		if !strings.HasPrefix(device[0], string(member)+"|finished:") {
-			body = clearedBody
 		}
 		if devices[member] == nil {
 			devices[member] = map[string]bool{}
@@ -622,7 +622,7 @@ func (s *Service) withdraw(ctx context.Context, run *domain.Run, id domain.RunID
 	if len(devices) == 0 {
 		return nil
 	}
-	message := notification{Body: body, Run: string(id), Clear: true}
+	message := notification{Body: clearedBody, Run: string(id), Clear: true}
 	if run != nil {
 		message.Title = RunTitle(run)
 	}
@@ -742,7 +742,7 @@ func (s *Service) offer(ctx context.Context, run *domain.Run, n *need, offered m
 			continue
 		}
 		offered[device] = n.member
-		if err := s.send(ctx, sub, payload, topicOf(string(run.ID)), n.urgency); err != nil {
+		if err := s.send(ctx, sub, payload, topicOf(string(run.ID)), urgencyHigh); err != nil {
 			slog.Warn("push: notification not delivered", "member", n.member, "error", err)
 			if !errors.As(err, new(unsure)) {
 				offered[device] = ""
@@ -757,11 +757,6 @@ func (s *Service) offer(ctx context.Context, run *domain.Run, n *need, offered m
 // their last push, and reports whether it did either. One it could not
 // queue is pushed at once.
 func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
-	kind := needKind(run, n)
-	if kind != KindNeed {
-		// The run stopped asking: a question it had in a summary goes.
-		s.unjoin(ctx, string(run.ID), "")
-	}
 	prefs, err := s.store.GetNotifyPrefs(ctx, n.member)
 	if err != nil {
 		slog.Warn("push: read notification settings; pushing at once", "member", n.member, "error", err)
@@ -772,20 +767,20 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 	// member's dashboard held it past their end, and one held into them
 	// waits for them to end.
 	now := s.now()
-	route := RouteOf(prefs, kind, now)
+	route := RouteOf(prefs, KindNeed, now)
 	if !n.since.IsZero() && n.since.Before(now) {
-		route = max(route, RouteOf(prefs, kind, n.since))
+		route = max(route, RouteOf(prefs, KindNeed, n.since))
 	}
 	if n.digest && route == RouteNow {
 		route = RouteDigest
 	}
 	if route != RouteNow {
-		if err = s.queueNeed(ctx, run, n, kind, route == RouteOvernight); err == nil {
+		if err = s.queueNeed(ctx, run, n, route == RouteOvernight); err == nil {
 			return true
 		}
 		slog.Warn("push: queue a notification for the digest; pushing at once", "run", run.ID, "error", err)
 	}
-	sum, err := s.join(n.member, string(run.ID), string(run.ID), topicOf(string(run.ID)), RunTitle(run), lineBody(n), kind == KindNeed, false)
+	sum, err := s.join(n.member, string(run.ID), string(run.ID), topicOf(string(run.ID)), RunTitle(run), lineBody(n), true, false)
 	if err != nil || sum == nil {
 		return false
 	}
@@ -795,16 +790,13 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 	return true
 }
 
-// read is the run as it stands and what it needs, if anything, in the
-// dashboard's order: its own requests, then its status. The need is keyed to the member it waits on: a run handed to
-// another member is theirs to hear about. held is whether the same read
-// found the run's needs held.
-func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need, bool, error) {
-	run, needs, _, held, err := s.readInputs(ctx, id)
+// read returns the first need in notification order and whether delivery is held.
+func (s *Service) read(ctx context.Context, id domain.RunID) (*need, bool, error) {
+	_, needs, _, held, err := s.readInputs(ctx, id)
 	if len(needs) == 0 {
-		return run, nil, held, err
+		return nil, held, err
 	}
-	return run, needs[0], held, err
+	return needs[0], held, err
 }
 
 // readInputs is each need read reads, in its order, with the run's open
@@ -852,27 +844,20 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 			needs[0].due = run.StatusChangedAt.Add(startAskSettle)
 		}
 	}
-	// A question follows the agent's own requests and the run's status,
-	// and comes before a finished run's notice.
+	// A question follows the agent's own requests and the run's status.
 	if !held {
 		if needs, err = s.asked(ctx, run, needs); err != nil {
 			return nil, nil, nil, false, err
 		}
 	}
-	var first *need
-	if len(needs) > 0 {
-		first = needs[0]
-	}
-	checkout, err := s.checkoutNeed(ctx, run, first, held)
-	if err != nil {
-		return nil, nil, nil, false, err
-	}
-	switch {
-	case checkout == first:
-	case first == nil:
-		needs = []*need{checkout}
-	default:
-		needs[0] = checkout
+	if !held && len(needs) == 0 && run.Status.Live() {
+		checkout, refusalErr := s.checkoutNeed(ctx, run)
+		if refusalErr != nil {
+			return nil, nil, nil, false, refusalErr
+		}
+		if checkout != nil {
+			needs = []*need{checkout}
+		}
 	}
 	if len(needs) == 0 {
 		return run, nil, inputs, held, nil

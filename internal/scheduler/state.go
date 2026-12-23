@@ -517,17 +517,19 @@ type sidecar struct {
 	Stalled domain.Stall `json:"stalled,omitempty"`
 	// StalledReason is the public reason the stall shows: the marker
 	// stands for a row with that reason and no other.
-	StalledReason    string     `json:"stalled_reason,omitempty"`
-	StalledOver      string     `json:"stalled_over,omitempty"`
-	RelaunchedAt     *time.Time `json:"relaunched_at,omitempty"`
-	ExitObserved     bool       `json:"exit_observed"`
-	ExitCode         int        `json:"exit_code"`
-	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
-	BridgeDigest     string     `json:"bridge_digest,omitempty"`
-	WorkerLayout     string     `json:"worker_layout,omitempty"`
-	BridgePath       string     `json:"bridge_path,omitempty"`
-	CoordDir         string     `json:"coord_dir,omitempty"`
-	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
+	StalledReason    string         `json:"stalled_reason,omitempty"`
+	StalledOver      string         `json:"stalled_over,omitempty"`
+	RelaunchedAt     *time.Time     `json:"relaunched_at,omitempty"`
+	ExitObserved     bool           `json:"exit_observed"`
+	ExitCode         int            `json:"exit_code"`
+	EvidenceIdentity string         `json:"evidence_identity,omitempty"`
+	BridgeDigest     string         `json:"bridge_digest,omitempty"`
+	WorkerLayout     string         `json:"worker_layout,omitempty"`
+	BridgePath       string         `json:"bridge_path,omitempty"`
+	CoordDir         string         `json:"coord_dir,omitempty"`
+	GitAuthorEmail   string         `json:"git_author_email,omitempty"`
+	AdapterHarness   string         `json:"adapter_harness,omitempty"`
+	HarnessIntent    *harnessIntent `json:"harness_intent,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports. AgentCost copies that session's charged
 	// cost from the session's row (store.RunAgentCost) for an older server
@@ -721,6 +723,8 @@ func (e *supervised) sidecar() sidecar {
 		BridgePath:          e.bridgePath,
 		CoordDir:            e.coordDir,
 		GitAuthorEmail:      e.gitAuthorEmail,
+		AdapterHarness:      e.adapterHarness,
+		HarnessIntent:       e.harnessIntent,
 		AgentSessionID:      e.agentSessionID,
 		SideBoundary:        e.sideBoundary,
 		ConversationError:   e.conversationErr,

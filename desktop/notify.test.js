@@ -60,11 +60,14 @@ const runs = new Map()
 let readFails = false
 const watches = new Map()
 let cards = []
+let mentions = []
 let useAssistant = true
 const decided = []
 globalThis.fetch = async (url, init) => {
   if (url.endsWith('/server.info')) return { ok: true, json: async () => ({ member: { id: 'me' } }) }
   if (url.endsWith('/assistant.status')) return { ok: true, json: async () => ({ confirmations: cards, use_assistant: useAssistant }) }
+  if (url.endsWith('/attention.list')) return { ok: true, json: async () => ({ items: [], mentions }) }
+  if (url.endsWith('/member.list')) return { ok: true, json: async () => ({ members: [{ id: 'me', display_name: 'Me' }, { id: 'ada', display_name: '\u202eAda' }] }) }
   if (url.endsWith('/assistant.confirm')) {
     const params = JSON.parse(init.body)
     decided.push(params)
@@ -112,6 +115,7 @@ let linked = []
 beforeEach(() => {
   linked = []
   cards = []
+  mentions = []
   useAssistant = true
   decided.length = 0
   watches.clear()
@@ -158,6 +162,131 @@ test('a need notifies once with the server reason, and clears when it ends', asy
   assert.equal(badge, 0)
 })
 
+test('the filtered Waiting count supersedes the live tail, including zero and after a socket gap', async () => {
+  const run = lead('filtered')
+  await status(run, { state: 'needs-you', reason: 'blocked: credentials' })
+  notify.setNeedsYouCount(0)
+  assert.equal(badge, 0)
+  await status(lead('other'), { state: 'disconnected' })
+  assert.equal(badge, 0)
+  notify.setNeedsYouCount(3)
+  mentions = [mention('already-counted')]
+  await mentionsChanged()
+  assert.equal(badge, 3, 'the dashboard already counted this mention')
+  for (const value of [-1, 1.2, '2', Number.MAX_SAFE_INTEGER]) notify.setNeedsYouCount(value)
+  await status(run, { state: 'working' })
+  assert.equal(badge, 3)
+  socket.onclose()
+  assert.equal(badge, 3)
+  notify.stop()
+  assert.equal(badge, 0)
+})
+
+test('Ignore survives a new process and port, not a different server or member, and Restore removes it', () => {
+  const identity = 'http://127.0.0.1:1\0host\0me'
+  const keys = [JSON.stringify(['run', 'blocked', null, null, '2026-10-16T00:00:00.456Z']), 'merge:one']
+  notify.saveIgnored(identity, keys)
+  notify.saveIgnored(identity, [{ summary: 'not a key' }])
+  notify.saveIgnored(identity, ['x'.repeat(1025)])
+  notify.saveIgnored(identity, Array(4097).fill('merge:two'))
+  notify.stop()
+  delete require.cache[require.resolve('./notify')]
+  const next = require('./notify')
+  next.start('127.0.0.1:2', 'http://127.0.0.1:2/?token=t', () => {}, () => {})
+  try {
+    next.saveIgnored(identity, [])
+    assert.equal(next.readIgnored(identity), undefined)
+    assert.deepEqual(next.readIgnored('http://127.0.0.1:2\0host\0another'), [])
+    assert.deepEqual(next.readIgnored('http://127.0.0.1:2\0another\0me'), [])
+    const current = 'http://127.0.0.1:2\0host\0me'
+    assert.deepEqual(next.readIgnored(current), keys)
+    next.saveIgnored(current, [])
+    assert.deepEqual(next.readIgnored(current), [])
+  } finally {
+    next.stop()
+    notify.saveIgnored(identity, [])
+  }
+})
+
+test('a repeated ignored status stays quiet after launch, not a new blocker in the same second', async (t) => {
+  const run = lead('ignored-status')
+  const identity = 'http://127.0.0.1:1\0\0me'
+  let since = '2026-10-16T00:00:00.123456789Z'
+  notify.saveIgnored(identity, [JSON.stringify([run.id, 'blocked', null, null, since])])
+  t.after(() => notify.saveIgnored('http://127.0.0.1:2\0\0me', []))
+  const fetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!url.endsWith('/attention.list')) return fetch(url, init)
+    const item = { run_id: run.id, kind: 'blocked', status_seq: run.status_seq, since }
+    return { ok: true, json: async () => ({ items: [item] }) }
+  })
+  notify.start('127.0.0.1:2', 'http://127.0.0.1:2/?token=t', () => {}, () => {})
+  await status(run, { state: 'needs-you', reason: 'blocked: credentials' })
+  assert.equal(shown.length, 0)
+  since = '2026-10-16T00:00:00.987654321Z'
+  await status(run, {})
+  assert.equal(shown.length, 1)
+  const current = 'http://127.0.0.1:2\0\0me'
+  notify.saveIgnored(current, [...notify.readIgnored(current), JSON.stringify([run.id, 'blocked', null, null, since])])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(shown[0].closed)
+})
+
+test('a held start uses the real failure time, not the unchanged first hold time', async (t) => {
+  const run = lead('held-start')
+  const identity = 'http://127.0.0.1:1\0\0me'
+  const since = '2026-10-15T00:00:00Z'
+  let changed = '2026-10-16T00:00:00.123Z'
+  const fetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!url.endsWith('/attention.list')) return fetch(url, init)
+    const item = { run_id: run.id, kind: 'needs-input', status_seq: run.status_seq, since, status_changed_at: changed }
+    return { ok: true, json: async () => ({ items: [item] }) }
+  })
+  notify.saveIgnored(identity, [JSON.stringify([run.id, 'needs-input', null, null, changed])])
+  t.after(() => notify.saveIgnored(identity, []))
+  await status(run, { state: 'needs-you', reason: 'sandbox did not start: first' })
+  assert.equal(shown.length, 0)
+  changed = '2026-10-16T00:00:00.456Z'
+  await status(run, { reason: 'sandbox did not start: second' })
+  assert.deepEqual(shown.map((n) => n.options.body), ['Sandbox did not start: second'])
+})
+
+for (const kind of ['permission', 'question', 'ask']) {
+  test(`Ignore closes a ${kind} and silences repeats across launch, not a new decision`, async (t) => {
+    const run = lead(`ignored-${kind}`)
+    const identity = 'http://127.0.0.1:1\0\0me'
+    const since = '2026-10-16T00:00:00.123Z'
+    const decision = kind === 'ask' ? { question: { id: 'q1', version: 1 } } : { request: { id: 'q1' } }
+    const items = [{ run_id: run.id, kind, since, ...decision }]
+    const fetch = globalThis.fetch
+    const calls = []
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      calls.push(url.split('/').at(-1))
+      if (!url.endsWith('/attention.list')) return fetch(url, init)
+      return { ok: true, json: async () => ({ items }) }
+    })
+    await status(run, { state: 'needs-you', reason: 'waiting for input' })
+    assert.equal(shown.length, 1)
+    notify.saveIgnored(identity, [JSON.stringify([run.id, kind, 'q1', decision.question?.version, since])])
+    t.after(() => notify.saveIgnored(identity, []))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.ok(shown[0].closed)
+    await status(run, { reason: 'stalled: no output or file changes for 30m' })
+    assert.equal(badge, 0)
+    notify.start('127.0.0.1:1', 'http://127.0.0.1:1/?token=t', () => {}, () => {})
+    await status(run, {})
+    assert.equal(shown.length, 1)
+    assert.ok(calls.every((method) => ['run.get', 'server.info', 'attention.list'].includes(method)))
+    if (kind === 'ask') decision.question.version++
+    else if (kind === 'permission') items.push({ run_id: run.id, kind, since, request: { id: 'q2' } })
+    else items[0].since = '2026-10-16T00:00:00.456Z'
+    await status(run, {})
+    assert.equal(shown.length, 2)
+    assert.equal(badge, 1)
+  })
+}
+
 test('a paused run never notifies', async () => {
   const paused = lead('r3')
   paused.paused = true
@@ -165,7 +294,7 @@ test('a paused run never notifies', async () => {
   assert.equal(shown.length, 0)
 })
 
-test('an interrupted or stopped turn asks for a message; a cancelled one stays quiet', async () => {
+test('interrupted and cancelled turns stay quiet; hard stops and stalls need a person', async () => {
   const cancelled = lead('r10')
   await status(cancelled, { status: 'needs-attention', state: 'idle', reason: 'turn cancelled' })
   assert.equal(shown.length, 0)
@@ -176,12 +305,11 @@ test('an interrupted or stopped turn asks for a message; a cancelled one stays q
   await status(stopped, { status: 'needs-attention', state: 'needs-you', reason: 'turn ended: max_tokens' })
   const stranded = lead('r13')
   await status(stranded, { status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', reason: 'wait broken: run:run-1:finished resolved, but the agent was not woken' })
-  // A message behind a turn is shown in Needs you and not announced.
   await status(lead('r14'), { status: 'needs-attention', state: 'needs-you', cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })
   assert.deepEqual(shown.map((n) => n.options.body), [
-    'Turn interrupted, send a message to continue',
     'Turn ended (max_tokens), send a message to continue',
     'Wait broken, send a message to continue: run:run-1:finished resolved, but the agent was not woken',
+    'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it',
   ])
 })
 
@@ -195,28 +323,13 @@ test('an unseen failure needs you until the owner sees it', async () => {
   assert.equal(badge, 0)
 })
 
-test('a success ready for review notifies once, quietly, outside the badge, until it is put off', async () => {
+test('a success ready for review clears the previous blocker without a replacement', async () => {
   const run = lead('r6')
-  await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
+  await status(run, { status: 'needs-attention', state: 'needs-you', reason: 'blocked: credentials' })
+  await status(run, { state: 'finished', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
   assert.equal(shown.length, 1)
-  assert.equal(shown[0].options.body, 'Finished: review the result')
-  assert.equal(shown[0].options.silent, true)
-  assert.equal(badge, 0, 'a finished run asks nothing, so the badge does not count it')
-  await status(run, {})
-  assert.equal(shown.length, 1)
-
-  await review(run, 'later')
   assert.ok(shown[0].closed)
-  await status(run, {})
-  assert.equal(shown.length, 1, 'a success put off for later stays quiet')
-
-  await status(run, { status: 'running', state: 'working', reason: '', review: '' })
-  const now = Date.now()
-  mock.method(Date, 'now', () => now + 6000)
-  await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready', status_changed_at: '2026-10-16T00:02:00Z' })
-  assert.equal(shown.length, 2, 'a new success report is announced again')
   assert.equal(badge, 0)
-  mock.restoreAll()
 })
 
 test('a run waiting on subsessions, CI or a process never notifies or counts', async () => {
@@ -230,24 +343,10 @@ test('a run waiting on subsessions, CI or a process never notifies or counts', a
   assert.equal(badge, 0)
 })
 
-test('a completed success notifies until accepted; an old finished run never does', async () => {
-  const run = lead('r9')
-  await status(run, { status: 'completed', state: '', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
-  assert.equal(shown.length, 1)
-  assert.equal(badge, 0)
-  await review(run, 'accepted')
-  assert.ok(shown[0].closed)
-
-  const old = lead('r10')
-  await status(old, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', outcome_unseen: true })
-  assert.equal(shown.length, 1)
-})
-
-test('a success put off while its run is read never notifies', async () => {
-  const run = lead('r11')
-  const read = status(run, { status: 'completed', state: '', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
-  await review(run, 'later')
-  await read
+test('terminal results stay quiet even if unseen', async () => {
+  await status(lead('r9'), { status: 'completed', state: '', reason: 'agent reported success', outcome_unseen: true, review: 'ready' })
+  await status(lead('r10'), { status: 'failed', state: 'failed', reason: 'agent failed', outcome_unseen: true })
+  await status(lead('r11'), { status: 'interrupted', state: 'needs-you', reason: 'server restarted', outcome_unseen: true })
   assert.equal(shown.length, 0)
   assert.equal(badge, 0)
 })
@@ -341,6 +440,37 @@ test("a watch notice shows natively and opens its link; another member's never d
   await watchChanged({ watch_id: 'wat-1', member_id: 'someone-else', notification_id: 'not-1' })
   await watchChanged({ watch_id: 'wat-1', member_id: 'me' })
   assert.equal(shown.length, 1, 'only a new notice for this member shows')
+})
+
+test('Ignore covers watch and assistant alerts for the same request, not another account or a new blocker', async (t) => {
+  const run = lead('watched-request')
+  const identity = 'http://127.0.0.1:1\0\0me'
+  const since = '2026-10-16T00:00:00Z'
+  const items = [{ run_id: run.id, kind: 'permission', request: { id: 'p1' }, since }]
+  const keys = [JSON.stringify([run.id, 'permission', 'p1', null, since])]
+  const fetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!url.endsWith('/attention.list')) return fetch(url, init)
+    return { ok: true, json: async () => ({ items }) }
+  })
+  const other = 'http://127.0.0.1:1\0\0other'
+  notify.saveIgnored(other, keys)
+  t.after(() => {
+    notify.saveIgnored(identity, [])
+    notify.saveIgnored(other, [])
+  })
+  await status(run, { state: 'needs-you' })
+  assert.equal(shown.length, 1)
+  notify.saveIgnored(identity, keys)
+  await new Promise((resolve) => setImmediate(resolve))
+  watchWith('wat-request', { kind: 'run', run_id: run.id }, { condition: 'needs_you' })
+  await watchChanged({ watch_id: 'wat-request', member_id: 'me', notification_id: 'not-1' })
+  socket.onmessage({ data: JSON.stringify({ type: 'assistant.notice', payload: { kind: 'needs_attention', run_id: run.id, member_id: 'me' } }) })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(shown.length, 1)
+  items.push({ run_id: run.id, kind: 'blocked', since })
+  await status(run, { reason: 'blocked: credentials' })
+  assert.deepEqual(shown.map((n) => n.options.body), ['Waiting for your reply', 'Blocked: credentials'])
 })
 
 test('a watched need and the same run.status need show once', async () => {
@@ -545,41 +675,31 @@ test('a detached subsession notifies like any session', async () => {
   assert.equal(badge, 1)
 })
 
-test('a finished notice closes when a follow-up restarts the run', async () => {
-  const run = lead('r27')
-  await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
-  assert.equal(shown.length, 1)
-  await status(run, { status: 'running', state: 'working', reason: '', review: '' })
-  assert.ok(shown[0].closed)
-})
-
-test("a follow-up closes the session's own finished notice but not a watch's", async () => {
+test("a follow-up leaves a requested watch's finish visible", async () => {
   const run = lead('r28')
   watchWith('wat-28', { kind: 'run', run_id: 'r28' }, { condition: 'finished', title: 'Agent reported done', link: '/?run=r28' })
   await watchChanged({ watch_id: 'wat-28', member_id: 'me', notification_id: 'not-1' })
   const now = Date.now()
   mock.method(Date, 'now', () => now + 6000)
   await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
-  assert.equal(shown.length, 2)
+  assert.equal(shown.length, 1)
   await status(run, { status: 'running', state: 'working', reason: '', review: '' })
-  assert.ok(shown[1].closed, "the session's own notice closes")
   assert.ok(!shown[0].closed, "the watch's notice stays")
   mock.restoreAll()
 })
 
-test("a disconnect after a success closes the session's own success notice", async () => {
+test('a disconnect after a success still needs a person', async () => {
   const run = { ...lead('r29'), acp: true }
   await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
-  assert.equal(shown.length, 1)
   await status(run, { state: 'disconnected', reason: 'enhanced session ended: exit code 1' })
-  assert.ok(shown[0].closed)
-  assert.equal(shown.length, 2)
+  assert.equal(shown.length, 1)
+  assert.equal(shown[0].options.body, 'Agent disconnected: exit code 1')
   assert.equal(badge, 1)
 })
 
-test("a handoff closes the former owner's success notice", async () => {
+test("a handoff closes the former owner's need", async () => {
   const run = { ...lead('r30'), acp: true }
-  await status(run, { status: 'needs-attention', state: 'finished', reason: 'agent reported success', review: 'ready' })
+  await status(run, { status: 'needs-attention', state: 'needs-you', reason: 'blocked: no credentials' })
   assert.equal(shown.length, 1)
   run.member_id = 'someone-else'
   await status(run, { state: 'disconnected', reason: 'enhanced session ended: exit code 1' })
@@ -637,6 +757,20 @@ test('a preference card or one too long to show whole opens the card instead of 
   assert.equal(shown[2].options.actions, undefined)
 })
 
+test('an ignored pending card closes and does not replay on the next launch', async (t) => {
+  cards = [{ id: 'ignored-card', state: 'pending', summary: 'First' }]
+  await cardsChanged()
+  const identity = 'http://127.0.0.1:1\0\0me'
+  notify.saveIgnored(identity, [JSON.stringify(['', 'assistant_card', 'ignored-card', null, '2026-10-16T00:00:00Z'])])
+  t.after(() => notify.saveIgnored(identity, []))
+  assert.ok(shown[0].closed)
+  cards.push({ id: 'next-card', state: 'pending', summary: 'Second' })
+  notify.start('127.0.0.1:1', 'http://127.0.0.1:1/?token=t', () => {}, () => {})
+  socket.onmessage({ data: JSON.stringify({ ok: true }) })
+  await cardsChanged()
+  assert.deepEqual(shown.map((n) => n.options.body), ['First', 'Second'])
+})
+
 test('cards pending when the app connects show once', async () => {
   cards = [{ id: 'c6', state: 'pending', summary: 'Stop run-8x2' }]
   socket.onmessage({ data: JSON.stringify({ ok: true }) })
@@ -653,4 +787,114 @@ test('a card decided on another device closes here, and another member’s cards
   cards = []
   await cardsChanged()
   assert.ok(shown[0].closed)
+})
+
+function mention(id, fields) {
+  return { message_id: id, kind: 'comment', run_id: 'run-1', workspace_id: 'ws', title: 'Fix the login redirect', from: 'ada', body: 'Me is this\nthe right table?', ...fields }
+}
+
+async function mentionsChanged(member = 'me') {
+  socket.onmessage({ data: JSON.stringify({ type: 'room.mention', payload: { member_id: member } }) })
+  for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve))
+}
+
+test('a mention shows once, opens the session at its message, and closes when it is seen anywhere', async () => {
+  mentions = [mention('m1')]
+  await mentionsChanged('someone-else')
+  assert.equal(shown.length, 0, "another member's mention never shows")
+  await mentionsChanged()
+  assert.deepEqual(shown[0].options, { title: 'Ada mentioned you', body: 'Fix the login redirect: Me is this the right table?' })
+  assert.equal(badge, 1)
+  mentions = [...mentions, mention('m2', { kind: 'steer_request', from: 'gone' })]
+  await mentionsChanged()
+  assert.equal(shown.length, 2, 'one already shown is not shown again')
+  assert.equal(shown[1].options.title, 'A teammate mentioned you')
+  assert.equal(badge, 2)
+  shown[0].handlers.click()
+  shown[1].handlers.click()
+  assert.deepEqual(linked, ['/?run=run-1&message=m1&kind=comment', '/?run=run-1&message=m2&kind=steer_request&view=session'])
+
+  mentions = [mentions[1]]
+  await mentionsChanged()
+  assert.ok(shown[0].closed)
+  assert.ok(!shown[1].closed)
+  assert.equal(badge, 1)
+})
+
+test('a mention made while the app was away shows when it connects, and a reconnect does not alert again', async () => {
+  mentions = [mention('m1'), mention('m2', { body: 'Me too' })]
+  const connected = async () => {
+    socket.onmessage({ data: JSON.stringify({ ok: true }) })
+    await mentionsChanged()
+  }
+  await connected()
+  assert.equal(shown.length, 2)
+
+  socket.onclose()
+  assert.ok(!shown[0].closed)
+  mentions = [mentions[1]]
+  await connected()
+  assert.equal(shown.length, 2)
+  assert.ok(shown[0].closed, 'one seen meanwhile closes')
+  assert.ok(!shown[1].closed)
+
+  notify.stop()
+  assert.ok(shown[1].closed)
+  assert.equal(badge, 0)
+})
+
+for (const [name, event] of Object.entries({
+  'its session is archived': { type: 'run.archived', run_id: 'run-1', payload: { archived_at: '2026-12-23T00:00:00Z' } },
+  'its session is deleted': { type: 'run.deleted', run_id: 'run-1', payload: {} },
+  'the member loses access': { type: 'member.access', payload: { member_id: 'me', workspace_id: 'ws', action: 'revoked' } },
+})) {
+  test(`a mention closes and leaves the badge when ${name}`, async () => {
+    mentions = [mention('m1')]
+    await mentionsChanged()
+    assert.equal(badge, 1)
+    mentions = []
+    socket.onmessage({ data: JSON.stringify(event) })
+    for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve))
+    assert.ok(shown[0].closed)
+    assert.equal(badge, 0)
+  })
+}
+
+test('a message sent again after it failed alerts once, and the same words in a new note alert again', async () => {
+  mentions = [mention('m1', { kind: 'steer_request' })]
+  await mentionsChanged()
+  mentions = [mention('m2', { kind: 'steer_request', first_message_id: 'm1' })]
+  await mentionsChanged()
+  assert.equal(shown.length, 1)
+  assert.ok(!shown[0].closed)
+  shown[0].handlers.click()
+  assert.deepEqual(linked, ['/?run=run-1&message=m2&kind=steer_request&view=session'])
+
+  mentions = [mention('m3')]
+  await mentionsChanged()
+  assert.ok(shown[0].closed)
+  assert.equal(shown.length, 2)
+  mentions = [...mentions, mention('m4')]
+  await mentionsChanged()
+  assert.equal(shown.length, 3)
+})
+
+test('a mention older than a full list stays, and does not alert again when it is back in it', async () => {
+  const at = (i) => new Date(Date.UTC(2026, 11, 23, 0, 0, i)).toISOString()
+  const oldest = mention('m0', { since: at(0) })
+  mentions = [oldest]
+  await mentionsChanged()
+  const newer = Array.from({ length: 100 }, (_, i) => mention(`m${i + 1}`, { since: at(i + 1) }))
+  mentions = newer
+  await mentionsChanged()
+  assert.equal(shown.length, 101)
+  assert.ok(!shown[0].closed)
+  assert.equal(badge, 101)
+  mentions = [oldest, ...newer.slice(1)]
+  await mentionsChanged()
+  assert.equal(shown.length, 101)
+  mentions = newer.slice(1)
+  await mentionsChanged()
+  assert.ok(shown[0].closed)
+  assert.equal(badge, 99)
 })

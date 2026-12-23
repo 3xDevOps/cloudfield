@@ -19,7 +19,13 @@ func unwindEnv(t *testing.T, messages ...string) (*testEnv, *acpRuntime, domain.
 	t.Helper()
 	e, rt := newACPEnv(t)
 	installInHome(t, e, "claude-agent-acp")
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, messages[0], "claude", domain.LaunchACP)
+	return e, rt, e.converse(t, "claude", messages...)
+}
+
+// converse launches an Enhanced session of agent with a turn for each message.
+func (e *testEnv) converse(t *testing.T, agent string, messages ...string) domain.RunID {
+	t.Helper()
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, messages[0], agent, domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +34,7 @@ func unwindEnv(t *testing.T, messages ...string) (*testEnv, *acpRuntime, domain.
 	for i, m := range messages[1:] {
 		e.say(t, run.ID, m, i+2)
 	}
-	return e, rt, run.ID
+	return run.ID
 }
 
 // say sends text and waits for the log's nth finished turn.
@@ -73,7 +79,7 @@ func TestUnwindGoesOnInACopyAndUndoes(t *testing.T) {
 	original := e.sched.acp.session(run).SessionID()
 	first := lastExec(rt)
 	sub := e.subscribe(t)
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	if !first.exited() {
@@ -89,7 +95,7 @@ func TestUnwindGoesOnInACopyAndUndoes(t *testing.T) {
 	if note := agentNote(t, sub, run, "unwound the conversation"); !strings.Contains(note, "by 2 messages") {
 		t.Fatalf("the timeline says %q", note)
 	}
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.sched.acp.session(run).SessionID(); got != original {
@@ -107,7 +113,7 @@ func TestUnwindToTheFirstMessageStartsClean(t *testing.T) {
 	t.Parallel()
 	e, rt, run := unwindEnv(t, "say pong", "second")
 	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"clean"}`)
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.sched.acp.session(run).SessionID(); got != "clean" {
@@ -128,7 +134,7 @@ func TestAnUnwindToTheFirstMessageStaysCleanAfterARestart(t *testing.T) {
 	t.Parallel()
 	e, rt, run := unwindEnv(t, "say pong")
 	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"clean"}`)
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.sched.acp.stopAdapter(t.Context(), run); err != nil {
@@ -147,12 +153,12 @@ func TestAFailedUndoOfAnUnwindToTheFirstMessageKeepsTheAgentOpen(t *testing.T) {
 	t.Parallel()
 	e, rt, run := unwindEnv(t, "say pong")
 	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"clean"}`)
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	rt.fixture.LoseSessions = new(atomic.Bool)
 	rt.fixture.LoseSessions.Store(true)
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err == nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err == nil {
 		t.Fatal("the undo succeeded")
 	}
 	if e.sched.acp.session(run) == nil {
@@ -165,10 +171,10 @@ func TestUndoOfAnUnwindToTheFirstMessage(t *testing.T) {
 	e, rt, run := unwindEnv(t, "say pong")
 	original := e.sched.acp.session(run).SessionID()
 	rt.fixture.SessionNew = json.RawMessage(`{"sessionId":"clean"}`)
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("say pong")), false, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.sched.acp.session(run).SessionID(); got != original {
@@ -190,7 +196,7 @@ func TestAnUnwindThatDoesNotOpenPutsTheConversationBack(t *testing.T) {
 			rt.fixture.LoseSessions.Store(opens.Add(1) == 1)
 		}
 	}
-	err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, admitNow)
+	err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, false, admitNow)
 	if err == nil || !strings.Contains(err.Error(), "Session not found") {
 		t.Fatalf("unwind = %v, want the agent's error", err)
 	}
@@ -210,7 +216,7 @@ func TestAnUndoThatDoesNotOpenKeepsTheUnwind(t *testing.T) {
 	t.Parallel()
 	e, rt, run := unwindEnv(t, "say pong", "second")
 	original := e.sched.acp.session(run).SessionID()
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	fork := e.sched.acp.session(run).SessionID()
@@ -221,7 +227,7 @@ func TestAnUndoThatDoesNotOpenKeepsTheUnwind(t *testing.T) {
 			rt.fixture.LoseSessions.Store(opens.Add(1) == 1)
 		}
 	}
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err == nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err == nil {
 		t.Fatal("the undo succeeded")
 	}
 	if got := e.sched.acp.session(run).SessionID(); got != fork {
@@ -230,7 +236,7 @@ func TestAnUndoThatDoesNotOpenKeepsTheUnwind(t *testing.T) {
 	if removed, err := e.sched.unwoundFrom(run); err != nil || !removed.Prompt("second") {
 		t.Fatalf("the message does not count as removed: %+v, %v", removed, err)
 	}
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, isUnwind), true, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.sched.acp.session(run).SessionID(); got != original {
@@ -257,7 +263,7 @@ func TestAnUnwindIsRecordedBeforeItsConversationOpens(t *testing.T) {
 			recorded <- row.HarnessSessionID
 		}
 	}
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, admitNow); err != nil {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("second")), false, false, admitNow); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-recorded; !strings.HasPrefix(got, "fork-") {
@@ -295,7 +301,7 @@ func TestUnwindRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitAgentWorking(t, run)
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, seq, false, admitNow); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "interrupt it first") {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, seq, false, false, admitNow); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "interrupt it first") {
 		t.Fatalf("unwind mid-turn = %v", err)
 	}
 	if err := e.sched.ACPCancel(t.Context(), run); err != nil {
@@ -303,17 +309,17 @@ func TestUnwindRefusals(t *testing.T) {
 	}
 	waitItems(t, e.sched, run, "the interrupted turn", turnEnded("cancelled", 1))
 	denied := errors.New("denied")
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, seq, false, func(func() error) error { return denied }); !errors.Is(err, denied) {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, seq, false, false, func(func() error) error { return denied }); !errors.Is(err, denied) {
 		t.Fatalf("unwind without admission = %v", err)
 	}
-	if err := e.sched.Unwind(t.Context(), run, e.member.ID, seq+1000, false, admitNow); !errors.Is(err, acphost.ErrUnwind) {
+	if err := e.sched.Unwind(t.Context(), run, e.member.ID, seq+1000, false, false, admitNow); !errors.Is(err, acphost.ErrUnwind) {
 		t.Fatalf("unwind to no message = %v", err)
 	}
 	if len(rt.all()) != execs || e.sched.Switching(run) != "" {
 		t.Fatal("a refused unwind replaced the agent or left the session switching")
 	}
 	fake := e.launchACP(t, "say pong")
-	if err := e.sched.Unwind(t.Context(), fake.ID, e.member.ID, 1, false, admitNow); !errors.Is(err, ErrNotUnwindable) {
+	if err := e.sched.Unwind(t.Context(), fake.ID, e.member.ID, 1, false, false, admitNow); !errors.Is(err, ErrNotUnwindable) {
 		t.Fatalf("unwind of an agent without it = %v", err)
 	}
 }

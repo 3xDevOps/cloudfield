@@ -394,32 +394,38 @@ and to every admin when a workspace's spend rises past its
 | needs you another way | `Waiting for your reply`, or the usage-limit reason |
 | loses its Enhanced session | `Enhanced could not start: <error>`, `Conversation not restored: <error>` or `Agent disconnected: <cause>` |
 | fails a turn or reports failure | `Turn failed: <error>`, `Agent failed` or `Agent reported failure, review the result`; never for an attached subsession |
-| reports success | `Finished: review the result`, once and quietly, and once more when its last open subsession ends ([failure-handling.md](failure-handling.md#needs-you)); never for an attached [subsession](teams.md#subsessions), whose outcome is for its parent agent |
-| ends `failed` with a result nobody has seen | `Failed, review the result` |
 | *(admins, titled with the workspace)* spend reaches the budget's warning or cap | `Budget warning: $8.50 of $10.00 spent` or `Budget reached: $21.00 of $20.00 spent, new sessions are refused` |
 
-A working, waiting or stalled session does not notify. A Background session does not notify for a
+A working or waiting session does not notify. A Background session does not notify for a
 question. One notification per
 session or workspace budget: a newer one replaces the older, and tapping it opens
 the session or the workspace's budget. When a session stops needing you, its
-notification is replaced, silently, by `No longer needs you`, or `No longer
-awaiting review` for a finished session's; a push must
+notification is replaced, silently, by `No longer needs you`; a push must
 show something or Safari drops the subscription. While you use a dashboard on any device,
 notifications wait until you have left every dashboard alone for a minute and
 the session still needs you, or the budget is still where it was.
 How often you are notified is your [notification level](watches.md#notification-levels)
 in **Settings → Notifications**: by default what needs you is pushed at once
-and a finished or failed session waits for a digest every 30 minutes. Pushes
+and other notices wait for a digest every 30 minutes. Pushes
 within 2 minutes of another join it as one quiet summary, and
 [quiet hours](watches.md#notification-preferences) hold every push for a digest
 sent when they end. A session's [question to its owner](coordination.md#where-a-person-sees-a-question)
-is pushed, to whoever may answer it, as a need unless it is `fyi` or the session's questions keep
-taking their default, which go to the digest. An [assistant card](watches.md#assistant-cards) is pushed with
+notifies its recipient only if it needs a decision. Optional questions are
+not pushed or added to a digest. An [assistant card](watches.md#assistant-cards) is pushed with
 **Review…**, which opens the card where you approve it, and **Decline**,
-where the device shows them. Sessions the
-[assistant](assistant.md#notifications) launched for you also notify you when
-they finish, through the [watch](watches.md#assistant-watches) it keeps on
-them.
+where the device shows them. For a notification on completion, set a
+[watch](watches.md). Successes, interruptions and retained checkouts
+do not notify on their own.
+
+A message that mentions you notifies you as soon as it is sent, whoever owns
+the session, even while the message still waits for the agent. It is titled
+`<name> mentioned you` and shows the session's title and the start of the
+message; tapping it opens the session at that message. Every level pushes
+it at once, and quiet hours and an open dashboard hold it as they hold what
+needs you. Each message has a notification of its own, beside the session's.
+It is not sent, or is replaced by `No longer needs you`, once you have seen
+the message on any device, its author took it back, its note is done or
+deleted, or you can no longer open the session.
 
 It needs:
 
@@ -489,7 +495,7 @@ notification goes away; a card
 decided or withdrawn elsewhere is replaced, silently, by how it ended, such as
 `Approved: <summary>`.
 
-Sessions, watches and cards that need you, and summaries of them, arrive on
+Sessions, watches, cards and mentions that need you, and summaries of them, arrive on
 the **Sessions that need you** channel; assistant notices, budgets and test
 notifications on **Assistant updates**, which you can quiet separately in
 Android's settings for the app.

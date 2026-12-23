@@ -7,7 +7,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestNeedOf(t *testing.T) {
@@ -58,7 +57,8 @@ func TestNeedOf(t *testing.T) {
 		{name: "enhanced turn ended", run: parked(waiting, "turn ended without a report", enhanced)},
 		{name: "stalled", run: parked(waiting, "stalled: no output for 10m0s", enhanced)},
 		{name: "stale wait", run: parked(waiting, "no update for 30m", enhanced)},
-		{name: "turn interrupted", run: parked(needsYou, "turn interrupted", enhanced), want: "Turn interrupted, send a message to continue"},
+		{name: "turn interrupted", run: parked(needsYou, "turn interrupted", enhanced)},
+		{name: "permission survives interruption", run: parked(needsYou, "turn interrupted", enhanced), inputs: permission, want: "Permission requested"},
 		{name: "turn stopped short", run: parked(needsYou, "turn ended: max_tokens", enhanced), want: "Turn ended (max_tokens), send a message to continue"},
 		{name: "a reason that holds the old in-band warning", run: parked(needsYou, "turn interrupted; Codex dismissed questions that could not be recorded for you to see: no space left on device", enhanced),
 			want: "Waiting for your reply"},
@@ -67,12 +67,13 @@ func TestNeedOf(t *testing.T) {
 		{name: "agent failed", run: parked(domain.ActivityFailed, "agent failed", unseen), want: "Agent failed"},
 		{name: "failure seen", run: parked(domain.ActivityFailed, "agent failed")},
 		{name: "usage limit", run: parked(needsYou, "Usage limit reached on Ada's account; no fallback has usage left"), want: "Usage limit reached on Ada's account; no fallback has usage left"},
+		{name: "only re-set a timer", run: parked(needsYou, domain.TimerLoopReason, enhanced), want: "This session has only re-set a timer 3 times"},
 		{name: "carried session cannot start", run: parked(needsYou, domain.SandboxNotStartedReasonPrefix+carriedOnly), want: "Sandbox did not start: " + carriedOnly},
 		{name: "carried subsession refused at wake", run: parked(needsYou, domain.SandboxNotStartedReasonPrefix+carriedChild), want: "Sandbox did not start: " + carriedChild},
 		{name: "carried subsession refused at launch", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened), want: carriedChild},
 		{name: "carried subsession refused at launch, opened", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus)},
 		{name: "carried subsession refused at launch, archived", run: parked(domain.ActivityFailed, "provisioning: "+carriedChild, failedStatus, unopened, archived)},
-		{name: "other launch failure", run: parked(domain.ActivityFailed, "provisioning: create checkout: exit status 128", failedStatus, unseen), want: "Failed, review the result"},
+		{name: "other launch failure", run: parked(domain.ActivityFailed, "provisioning: create checkout: exit status 128", failedStatus, unseen)},
 		{name: "paused", run: parked(needsYou, "blocked: need the staging API key"), paused: true},
 		{name: "reported waiting", run: parked(domain.ActivityWaitingAgents, "waiting on 3 workers", enhanced)},
 		{name: "waiting for CI", run: parked(domain.ActivityWaitingCI, "CI on PR 12", enhanced)},
@@ -88,8 +89,8 @@ func TestNeedOf(t *testing.T) {
 		{name: "enhanced failure", run: parked(domain.ActivityDisconnected, "enhanced session failed: not logged in", background), want: "Enhanced could not start: not logged in"},
 		{name: "conversation not restored", run: parked(domain.ActivityDisconnected, "enhanced session failed: open the agent conversation: restore conversation c1: Session not found", enhanced), want: "Conversation not restored: restore conversation c1: Session not found"},
 		{name: "adapter exited", run: parked(domain.ActivityDisconnected, "enhanced session ended: exit code 1", enhanced), want: "Agent disconnected: exit code 1"},
-		{name: "reported success", run: parked(domain.ActivityFinished, "agent reported success", unseen, review(domain.ReviewReady)), want: "Finished: review the result"},
-		{name: "reported success seen, still to review", run: parked(domain.ActivityFinished, "agent reported success", review(domain.ReviewReady)), want: "Finished: review the result"},
+		{name: "reported success", run: parked(domain.ActivityFinished, "agent reported success", unseen, review(domain.ReviewReady))},
+		{name: "reported success seen, still to review", run: parked(domain.ActivityFinished, "agent reported success", review(domain.ReviewReady))},
 		{name: "reported success for later", run: parked(domain.ActivityFinished, "agent reported success", unseen, review(domain.ReviewLater))},
 		{name: "subsession success", run: parked(domain.ActivityFinished, "agent reported success", unseen, review(domain.ReviewReady), child)},
 		{name: "subsession failure", run: parked(domain.ActivityFailed, "agent reported failure", enhanced, unseen, child)},
@@ -102,10 +103,10 @@ func TestNeedOf(t *testing.T) {
 		{name: "reported success disconnected", run: parked(domain.ActivityDisconnected, "enhanced session ended: exit code 1", review(domain.ReviewReady)), want: "Agent disconnected: exit code 1"},
 		{name: "reported failure", run: parked(domain.ActivityFailed, "agent reported failure", enhanced, unseen), want: "Agent reported failure, review the result"},
 		{name: "finished before reviews", run: parked(domain.ActivityFinished, "agent reported success", unseen)},
-		{name: "background success", run: &domain.Run{Mode: domain.LaunchHeadless, Status: domain.RunCompleted, OutcomeUnseen: true, Review: domain.ReviewReady}, want: "Finished: review the result"},
+		{name: "background success", run: &domain.Run{Mode: domain.LaunchHeadless, Status: domain.RunCompleted, OutcomeUnseen: true, Review: domain.ReviewReady}},
 		{name: "background success accepted", run: &domain.Run{Mode: domain.LaunchHeadless, Status: domain.RunCompleted, OutcomeUnseen: true, Review: domain.ReviewAccepted}},
 		{name: "finished without a report", run: &domain.Run{Mode: domain.LaunchHeadless, Status: domain.RunCompleted, OutcomeUnseen: true}},
-		{name: "failed", run: &domain.Run{Mode: domain.LaunchTUI, Status: domain.RunFailed, OutcomeUnseen: true}, want: "Failed, review the result"},
+		{name: "failed", run: &domain.Run{Mode: domain.LaunchTUI, Status: domain.RunFailed, OutcomeUnseen: true}},
 		{name: "finished and seen", run: &domain.Run{Mode: domain.LaunchTUI, Status: domain.RunCompleted}},
 		{name: "closed by a member", run: &domain.Run{Mode: domain.LaunchTUI, Status: domain.RunAbandoned}},
 	} {
@@ -115,30 +116,6 @@ func TestNeedOf(t *testing.T) {
 			t.Errorf("%s: no need, want %q", tc.name, tc.want)
 		case got != nil && got.body != tc.want:
 			t.Errorf("%s: body = %q, want %q", tc.name, got.body, tc.want)
-		}
-	}
-}
-
-// A subsession refused at launch waits on its owner as a refused wake does,
-// so every level pushes both at once.
-func TestCarriedRefusalsArePushedAtOnceAtEveryLevel(t *testing.T) {
-	t.Parallel()
-	refusal := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
-	runs := map[string]*domain.Run{
-		"refused at wake":   {Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: domain.SandboxNotStartedReasonPrefix + refusal, ParentRunID: "run-parent"},
-		"refused at launch": {Mode: domain.LaunchACP, ACP: true, Status: domain.RunFailed, Activity: domain.ActivityFailed, Reason: "provisioning: " + refusal, ParentRunID: "run-parent", FinishUnopened: true},
-	}
-	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	for _, level := range []string{protocol.NotifyBlockers, protocol.NotifyBatched, protocol.NotifyAll} {
-		for name, run := range runs {
-			n := needOf(run, nil, false)
-			if n == nil {
-				t.Fatalf("%s: no need", name)
-			}
-			n.key = "mem-ada|" + n.key
-			if got := RouteOf(store.NotifyPrefs{Level: level}, needKind(run, n), now); got != RouteNow {
-				t.Errorf("%s at %s = %v, want pushed at once", name, level, got)
-			}
 		}
 	}
 }
@@ -176,22 +153,6 @@ func TestNeedKeyFollowsTheStandingState(t *testing.T) {
 	}
 	if needOf(blocked, first, false).key == needOf(blocked, second, false).key {
 		t.Error("two different questions share a key")
-	}
-
-	finished := *blocked
-	finished.Activity, finished.Reason, finished.OutcomeUnseen, finished.Review = domain.ActivityFinished, "agent reported success", true, domain.ReviewReady
-	failed := finished
-	failed.Activity, failed.Reason, failed.Review = domain.ActivityFailed, "agent reported failure", ""
-	for _, tc := range []struct {
-		run  *domain.Run
-		want string
-	}{{blocked, urgencyHigh}, {&failed, urgencyHigh}, {&finished, urgencyNormal}} {
-		if got := needOf(tc.run, nil, false).urgency; got != tc.want {
-			t.Errorf("%s: urgency = %q, want %q", tc.run.Activity, got, tc.want)
-		}
-	}
-	if key := needOf(&finished, nil, false).key; !strings.HasPrefix(key, "finished:") {
-		t.Errorf("a success ready for review has key %q, want a finished: key, never a need's", key)
 	}
 }
 
@@ -240,30 +201,6 @@ func TestRunTitle(t *testing.T) {
 	} {
 		if got := RunTitle(&tc.run); got != tc.want {
 			t.Errorf("%s: runTitle = %q, want %q", name, got, tc.want)
-		}
-	}
-}
-
-// A session that stopped and waits for its owner to start it again needs
-// them at once; only an ended session's unseen failure is a failed result.
-func TestAStoppedSessionIsANeedAndAnEndedFailureIsFailed(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		run  *domain.Run
-		want string
-	}{
-		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunNeedsAttention, Activity: domain.ActivityWaiting, Reason: "agent not running: the agent exited with code 1"}, KindNeed},
-		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: "sandbox did not start: fake runtime: no room to start"}, KindNeed},
-		{&domain.Run{Mode: domain.LaunchACP, ACP: true, Status: domain.RunNeedsAttention, Activity: domain.ActivityNeedsYou, Reason: "VM stopped: its disk is full"}, KindNeed},
-		{&domain.Run{Mode: domain.LaunchTUI, Status: domain.RunFailed, OutcomeUnseen: true}, KindFailed},
-	} {
-		n := needOf(tc.run, nil, false)
-		if n == nil {
-			t.Fatalf("%q: no need", tc.run.Reason)
-		}
-		n.key = "member-1|" + n.key
-		if got := needKind(tc.run, n); got != tc.want {
-			t.Errorf("%s %q: kind %q, want %q", tc.run.Status, tc.run.Reason, got, tc.want)
 		}
 	}
 }

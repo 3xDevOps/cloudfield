@@ -77,6 +77,11 @@ contextBridge.exposeInMainWorld('aetherDesktop', {
   },
   // An OS notification for an available update while the window is unfocused.
   notifyUpdate: (update) => ipcRenderer.send('updates:notify', update),
+  readIgnored: (identity) => ipcRenderer.sendSync('attention:read-ignored', identity),
+  saveIgnored: (identity, keys) => {
+    if (Array.isArray(keys)) ipcRenderer.send('attention:save-ignored', identity, keys.length > 4096 ? keys.slice(-4096) : keys)
+  },
+  setNeedsYouCount: (count) => ipcRenderer.send('attention:count', count),
   ...(shellVersion ? { shellVersion } : {}),
   ...(controls ? { controls } : {}),
 })

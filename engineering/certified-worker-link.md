@@ -90,6 +90,29 @@ A call with both keys, or with either more than once, is answered
 `INVALID_ARGUMENT`. A call with neither is a call on a VM the controller
 already has on the worker.
 
+### A sign-in's VM
+
+A sign-in runs in a VM of its own, with the member's sign-in home and no
+checkout, state disk or socket. Its statement has the kind `sign-in`, a
+name of 32 characters of `0-9` and `a-z`, and an end at most 35 minutes
+after it was issued. The worker takes the same create and first boot for
+it as for a session, under the same limits.
+
+No release removes it. The controller sends an ordinary `Host.Call` with
+the operation `destroy`, which the worker takes for a sign-in alone. It
+answers `done` once the VM, its streams and its record are gone. For a
+name it has no record of, it first writes the name down as spent, so a
+create that arrives later makes nothing. Any other answer, such as an
+older worker's `refused`, means that the VM may still exist.
+
+`server.WorkerSessions.SignIns` has a controller run its members'
+sign-ins this way. It is off by default, and no server option sets it yet.
+The controller writes each attempt down under `workers/sign-ins` before it
+asks for a worker, and forgets it only on the worker's `done`.
+
+Once a sign-in's end has come, the worker removes it by itself, with or
+without a link.
+
 ## Guest streams
 
 | Payload | Stream |
@@ -156,6 +179,26 @@ unimplemented.
 
 A stream to any other port connects to that port in the VM, for a session
 the worker records as the link's controller's at that generation.
+
+### Commands and recovery
+
+The server starts the agent, terminals and one-off commands through the
+VM helper. Each stream belongs to one session, worker and VM generation.
+A client of a replaced VM cannot open a stream to its replacement.
+
+The worker lists a secret by name. The server keeps its value in memory.
+After a restart or move, a new managed command that needs a missing value fails
+and names the variable. The server can still recover or stop a running
+command.
+
+A lost link leaves the agent running. The server retries the connection
+before deciding whether to start another agent. After a restart, it
+checks the worker's record of the VM and the state of its agent. Retries
+start one second apart and back off to 30 seconds. A sleeping session
+stays asleep. If its VM is running, the server pauses it again.
+
+Recovery skips sessions in the middle of launch, handover or shutdown,
+and sessions whose VM ended while the server was down.
 
 ## Changing a controller key or epoch
 

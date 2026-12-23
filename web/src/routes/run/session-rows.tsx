@@ -15,7 +15,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { RequestCard } from '@/components/ui/request-card'
 import { RequestAction, RequestActions, RequestFooter, StaleReason } from '@/components/ui/request-choice'
 import { ChartGantt, Info, Undo2 } from '@/components/icons'
-import { AssistantRow, EventRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
+import { AssistantRow, EventRow, LandedRow, LiveActivityRow, MessageRow, TurnAuthor, TurnOutcome } from '@/components/ui/timeline'
 import { SenderLine, SenderName } from '@/components/via-mark'
 import { api } from '@/lib/api'
 import { clockTime, errorSentence } from '@/lib/format'
@@ -24,13 +24,14 @@ import { memberColor, memberName, resolveMember } from '@/lib/member-name'
 import { agentNotRunning } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import type { RoomMessage } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 import { inputHint } from '@/lib/run-requests'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { restoreDraft } from '@/routes/run/composer-state'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteMessage } from '@/routes/run/note-thread'
+import { useLandOn } from '@/routes/run/note-landing'
 import type { RunRoom } from '@/routes/run/room'
 import { DeliveryCountdown, mailWakeAnswers, requestCardID } from '@/routes/run/requests'
 import { hasDetail, MoreSteps, StepDetail, StepsBlockHeader, StepView } from '@/routes/run/session-steps'
@@ -49,7 +50,7 @@ import type { Step, StepsRow, WorkItem } from '@/store/session-steps'
 
 export type FlatRow = (
   /** `author` marks the agent row that opens a turn, which names the agent. */
-  | { kind: 'row'; key: string; row: SessionRow; open: boolean; author?: true }
+  | { kind: 'row'; key: string; row: SessionRow; open: boolean; author?: true | string }
   | { kind: 'step'; key: string; step: Step; live: boolean }
   | { kind: 'detail'; key: string; entry: WorkItem }
   | { kind: 'more'; key: string; hidden: number; open: boolean }
@@ -75,7 +76,16 @@ const endsTurn = (row: SessionRow) => row.kind === 'user' || row.kind === 'finis
 export function flattenRows(rows: SessionRow[], expanded: Record<string, boolean> | undefined, policy: OpenPolicy = openWhileCurrent, tailAt = foldAt): FlatRow[] {
   const out: FlatRow[] = []
   let turnStart = true
+  let agentStart = 0
   for (const row of rows) {
+    if (row.kind === 'event' && row.previousAgent) {
+      for (let i = agentStart; i < out.length; i++) {
+        const prior = out[i]!
+        if (prior.kind === 'row' && prior.author) prior.author = row.previousAgent
+      }
+      agentStart = out.length
+      turnStart = true
+    }
     const author = turnStart && (row.kind === 'steps' || row.kind === 'assistant') ? { author: true as const } : {}
     const unwound = row.unwound && { unwound: row.unwound }
     if (author.author) turnStart = false
@@ -345,7 +355,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
           {row.delivery && (
             <>
               <span className={cn('shrink-0', (row.delivery === 'Not sent' || row.delivery === 'Denied' || refused) && 'text-state-failed')}>
-                {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery}
+                {row.delivery === 'Queued' && row.deliverAfter ? <DeliveryCountdown deliverAfter={row.deliverAfter} /> : row.delivery === 'Queued' && row.mentions?.length ? 'Queued for the agent' : row.delivery}
               </span>
               {row.delivery !== 'Sent' && <span aria-hidden>/</span>}
             </>
@@ -357,7 +367,7 @@ function UserRow({ row, ctx, name }: { row: Extract<SessionRow, { kind: 'user' }
     >
       {(body || row.failure) && (
         <>
-          <span ref={text}>{body}</span>
+          <span ref={text}><MessageText id={row.id} body={body} mentions={row.mentions} /></span>
           {row.failure && <span className="mt-1 block text-ui-sm text-muted">{row.failure}</span>}
         </>
       )}
@@ -432,12 +442,13 @@ function AnswerRow({ row, ctx }: { row: Extract<SessionRow, { kind: 'assistant' 
 }
 
 /** An agent row that opens a turn carries the agent's name above it. */
-function Row({ row, open, author, ctx }: { row: SessionRow; open: boolean; author?: true; ctx: RowContext }) {
+function Row({ row, open, author, ctx }: { row: SessionRow; open: boolean; author?: true | string; ctx: RowContext }) {
   const body = <RowBody row={row} open={open} ctx={ctx} />
   if (!author || !ctx.author) return body
+  const { agent, name } = author === true ? ctx.author : { agent: author, name: author }
   return (
     <div className="flex flex-col gap-2.5">
-      <TurnAuthor agent={ctx.author.agent} name={ctx.author.name} at={row.at} />
+      <TurnAuthor agent={agent} name={name} at={row.at} />
       {body}
     </div>
   )
@@ -548,9 +559,9 @@ const arrivalWindow = 600
 
 /**
  * The list's row box. A row that arrived since the last list plays its
- * entrance once, on the mount that shows it.
+ * entrance once, on the mount that shows it. `land` is set while a jump ends at it.
  */
-export function EnteringRow({ arrivals, itemKey, className, children, ...props }: React.ComponentProps<'div'> & { arrivals: Arrivals; itemKey: string }) {
+export function EnteringRow({ arrivals, itemKey, land, className, children, ...props }: React.ComponentProps<'div'> & { arrivals: Arrivals; itemKey: string; land?: (row: HTMLElement) => void }) {
   const node = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const index = arrivals.keys.get(itemKey)
@@ -558,7 +569,8 @@ export function EnteringRow({ arrivals, itemKey, className, children, ...props }
     arrivals.keys.delete(itemKey)
     if (node.current && performance.now() - arrivals.at < arrivalWindow) playEntrance(node.current, { ...rowEnter, index })
   }, [])
-  return <div ref={node} className={className} {...props}>{children}</div>
+  useLandOn(node, land)
+  return <div ref={node} className={cn(focusRingInset, className)} {...props}><LandedRow value={land !== undefined}>{children}</LandedRow></div>
 }
 
 const burstCap = 8

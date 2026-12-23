@@ -1351,7 +1351,7 @@ that the caller opened the session, which clears up to two flags on it:
   when it changes nothing else, the server publishes `run.finish_opened`.
   `run.release` removes a sandbox without dismissing the session and leaves the
   flag as it was. A `run.seen` call from any member who may view the session
-  clears it, and with it the owner's `ended` item in `attention.list`. Sessions that finished before the server had this flag never carry
+  clears it, including a blocked start notice. Sessions that finished before the server had this flag never carry
   it.
 
 One call publishes at most one event, with an empty payload:
@@ -1454,7 +1454,7 @@ is ending: Cloudfield is saving its work and removing its sandbox`.
 it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","status_seq":N,"warnings":[...],"acknowledge":["messages#1"]}],"others":N}`,
 one row for each of your own sessions in Finished: review and, in `others`,
 the count of other members' sessions in the group; `"ready_only":true`
-lists only the sessions Needs you shows under Finished. `warnings` are
+excludes deferred reviews and sessions showing a request instead. `warnings` are
 `run.close_check`'s for `completed`, without the session's own
 `pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
 Cloudfield has not published or kept a checkout for; a check that fails is
@@ -1627,7 +1627,7 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session is asleep, while the session is paused, ended, switching or moving, has its conversation open or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
-| `run.unwind` | `{run_id, seq, undo, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
+| `run.unwind` | `{run_id, seq, undo, restore_files, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; `restore_files` (optional) also puts the files back as they were at that message, for which its turn must hold a `files` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
 | `run.side.ask` | `{run_id, question, idempotency_key}`, `question` at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
 | `run.side.list` | `{run_id}` (View) | `{side_questions: [...]}`, the session's newest 100, oldest first |
 
@@ -1750,7 +1750,8 @@ the agent once `run.conversation` opens one. On a server with the `sandbox`
 feature a message the session holds carries `cause`: `sandbox` while it has
 no sandbox up, `agent_not_running` while a Standard session's agent is not
 running, or `conversation_not_open`. Such a message is held again after a
-server restart, and is `not_sent` once the session ends.
+server restart, or wakes its session and is delivered when it was waiting for
+[that wake](#mention-a-teammate). It is `not_sent` once the session ends.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
@@ -1778,7 +1779,8 @@ failed part-way; or a server that stopped after it claimed the message.
 Nothing settles an `uncertain` message later, so a failure the server sees
 before the write does not leave one: it is stored `not_sent` with the error.
 A sleeping session that cannot be woken fails a `run.inject` that delivers
-at once, with the error and no stored message; a message delivered after
+at once, with the error and no stored message, unless the message
+[mentions a teammate](#mention-a-teammate); a message delivered after
 its delay is stored `not_sent` for it, as above.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
@@ -1832,9 +1834,11 @@ that was deleted answers without its text, mentions and attachments.
 
 #### Mention a teammate
 
-A message posted with `run.room.post` can mention teammates. Each one is told
-at once, whether or not the message has reached the agent, and finds it in
-`attention.list`. `mentions` says which part of `body` names which member:
+A message posted with `run.room.post` or `run.inject` can mention teammates.
+Each one is told at once, whether or not the message has reached the agent, by
+a [notification](networking.md#notifications) on their devices, and finds it in
+`attention.list`. `mentions` says which part of `body`, for `run.inject` of
+`message`, names which member:
 
 ```json
 {"workspace_id":"ws_...","run_id":"run_...","kind":"comment",
@@ -1847,6 +1851,15 @@ at once, whether or not the message has reached the agent, and finds it in
 `body` holds the name without an `@`, which the dashboard draws in front of
 it. Every result that returns the message returns its `mentions`, in the order
 of `body`.
+
+A `run.inject` with mentions to a sleeping session is stored before the session
+wakes, and delivered after. Until then it reads `sent` with
+`agent_delivery: "queued"` and `cause: "sandbox"`, or `queued` when it is held
+for the member in control. If the server stops meanwhile, its next start wakes
+the session and delivers the message. If the session does not wake, the result
+is the stored message, `not_sent` with the wake's error. When its author's next
+message has the same text and mentions, under a new `idempotency_key`, it takes
+over the mentions, seen or not, and the one not sent has none.
 
 | Method | Params | Result |
 | --- | --- | --- |
@@ -1865,10 +1878,13 @@ stored message without these checks. Only a person's own client may mention:
 
 `attention.list` returns the caller's unseen mentions in `mentions`, oldest
 first and apart from `items`. It holds the newest 100, and older ones as those
-are seen. Each is `{message_id, kind, run_id, workspace_id, title,
-harness, from, body, mentions, since, ended}`. `title` and `harness` are the
-session's, `from` is the author's member id, and `ended` says that the session
-has ended. The Assistant and connectors get no `mentions`. A mention is listed
+are seen. Each is `{message_id, first_message_id, kind, run_id, workspace_id,
+title, harness, from, body, mentions, since, ended}`. `title` and `harness` are
+the session's, `from` is the author's member id, and `ended` says that the
+session has ended. `first_message_id` is there only when the message took the
+mention over from one that was not sent, and is that first message's id: a
+client that notified the member of it need not do so again. The Assistant and
+connectors get no `mentions`. A mention is listed
 until the member marks it seen, the note is completed or deleted, or the author
 takes the message back. A message that was denied, was not delivered, or was
 cancelled by protecting the session keeps its mentions. While the session is
@@ -1946,7 +1962,7 @@ These serve a client with no dashboard and no stream, such as the
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate) |
+| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, for requests and blockers. Optional questions and recent defaults are separate arrays, `optional` and `defaulted`. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate). |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
@@ -1955,57 +1971,41 @@ These serve a client with no dashboard and no stream, such as the
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
-harness, reason, since}` plus what answering it needs. A
+harness, reason, since}` plus what answering it needs. Each pending request
+and room decision has its own item. A status item carries `status_seq` so a
+client can distinguish two occurrences even in the same second. A held
+start also supplies `status_changed_at` to identify the attempt while
+`since` still gives the first hold. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
 that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
 and its `since` is when the server found the rule to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept`,
-`checkout-refused` or `ask`. `checkout-kept` is an ended, unarchived session
-of the caller's whose checkout the server keeps (reason `Checkout kept for
-branch <branch>: <reason>`), in place of its `ended` or `ready` item;
-`run.resume` takes the checkout up and `run.discard` deletes it. The item of
-a session with subsessions also carries `kept: [{run_id, title,
-repository, branch, reason}]`, one entry for each checkout kept of them, with
-`repository` for a subsession that has more than one; its reason is then
-`Checkouts kept for <n> subsessions`, or ends `, and for <n> subsessions`
-after the session's own. A subsession whose parent is open has no item.
+`blocked`, `needs-input`, `failed`, `checkout-refused`, `assistant_card`
+or `ask`. Reviews, interruptions and kept checkouts are session records,
+not requests. `run.resume` takes a kept checkout up; `run.discard` deletes it.
 `checkout-refused` is an open session of the caller's whose diff a refused
 object of its checkout stopped. Its reason is `Diff not current: <error>`,
-and its time is when the refusal began. While the session has a `failed` or
-`ready` item, that item is listed instead. `ask` is an
+and its time is when the refusal began. A `failed` item takes precedence. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,
 default, deadline, urgency, in_person, state, ended, to_parent, answers}`.
 `answers` is true when `question.answer` takes an answer now: while the
 session is live, or after it ended when the answer goes to its live parent
-(`to_parent`); otherwise `question.dismiss` closes it. Questions that took
+(`to_parent`); otherwise `question.dismiss` closes it. Questions that cannot
+be answered and nonblocking questions with defaults are in `optional`, not
+`items`. Questions that took
 their default while nobody answered are not in `items` but in the result's
 `defaulted` array, as `ask` items with `state` `defaulted`, from the last
-24 hours or since `defaulted_since`. The server ignores `shown`; the
-Assistant's tool socket keeps the question versions of a reply marked
-`shown`, as `aether_needs_attention` marks the rows it returns, and raises
-an answer card for a replaced question only for one of those.
+24 hours or since `defaulted_since`. The server ignores `shown` and
+`shown_run_id`. The Assistant keeps the question versions shown by
+`aether_needs_attention` and by `aether_get_session` for the named session.
 `conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
-answered with `run.conversation`. `ready` is a finished session
-whose success awaits review (reason `Finished: review the result`); it blocks
-nothing and is not Needs you. `ended` is a session of the caller's, ended in
-the last 7 days, that a server restart interrupted or that failed with no
-report from its agent, and that no member has opened, closed or archived
-since. Its reason is `Ended by a server restart with unmerged work on
-<branch> · open it to continue from the branch` when the server recorded a
-commit on the session's own branch that is not merged, by the rule of
-`run.close_check`'s `merged_pull_request` without the fetch, and `Ended by a
-server restart before it finished · open it to see where it stopped`
-otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
-reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has
-ended too. It has no `request` or `message`: opening the session is the
-answer. `permission` and
+answered with `run.conversation`. `permission` and
 `question` carry `request: {id, kind, title, options, schema}`; an enhanced
 session's `options` are `{id, label, kind}`, `kind` being `allow_once`,
 `allow_always`, `reject_once` or `reject_always` for a permission, and a
@@ -4456,7 +4456,9 @@ does not run its agent over ACP`. Every frame is JSON text.
    `acphost.Item` kinds `message`, `thought`, `tool_call`, `plan`, `request`,
    `mode_change`, `config_options`, `commands`, `usage`, `auth_status`,
    `session_info`, `notice`, `turn_start`, `turn_end`, `background`,
-   `reset` and `unwind`; skip kinds you do not know. An `unwind` item takes the
+   `reset`, `unwind` and `files`; skip kinds you do not know. A `files` item
+   records the checkout's files as its turn's message found them, for
+   `restore_files` of `run.unwind`. An `unwind` item takes the
    items from seq `unwind.from` up to itself, with `unwind.messages` messages
    among them, out of the agent's conversation; one with `unwind.undo` puts
    back what the `unwind` item at `unwind.from` took. `turn_start`, `turn_end` and

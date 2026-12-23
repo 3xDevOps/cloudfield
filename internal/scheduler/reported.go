@@ -376,7 +376,7 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		}
 		return fmt.Errorf("scheduler: record idle report for %s: %w", entry.runID, err)
 	}
-	if entry.outcomeDue() && !entry.atPrompt() {
+	if entry.outcomeDue(entry.agentReport) && !entry.atPrompt() {
 		return s.parkIdleReportLocked(ctx, entry)
 	}
 	return nil
@@ -569,7 +569,7 @@ func (s *Scheduler) finishOverdueReports() {
 			s.startReportedFinishLocked(entry)
 		}
 		if entry.idleReason != "" && !entry.idleShown &&
-			(entry.outcomeDue() || (reportedIdleReason(entry.idleReason) && ready &&
+			(entry.outcomeDue(entry.agentReport) || (reportedIdleReason(entry.idleReason) && ready &&
 				now.Sub(entry.idleReportAt) >= reportFinishDeadline)) {
 			if err := s.parkIdleReportLocked(s.superCtx, entry); err != nil {
 				slog.Warn("scheduler: park reported outcome", "run", entry.runID, "error", err)
@@ -626,11 +626,21 @@ func (s *Scheduler) promptTaken(run domain.RunID, sent time.Time) {
 	}
 }
 
-// outcomeDue reports whether the turn the outcome belongs to ended. A
-// question shows once its turn ended even while background tasks run, since
-// they may run long after it. The caller must hold s.mu.
-func (e *supervised) outcomeDue() bool {
-	return e.turnEnded() || (e.betweenTurns && e.asks())
+// outcomeDue reports whether the agent's state settles the pending outcome.
+// A question can show while background tasks continue. An interruption is
+// not a clean turn end, but must not hide an outstanding request for help.
+// A stopped timer shows after a cancelled turn too, as nothing else wakes
+// the run. The caller must hold s.mu.
+func (e *supervised) outcomeDue(report agentstatus.Report) bool {
+	if report.State == agentstatus.Idle && e.idleReason == domain.TimerLoopReason &&
+		(report.Reason == acpInterruptedReason || report.Reason == acpCancelledReason) {
+		return true
+	}
+	if report.State == agentstatus.Idle && report.Reason == acpInterruptedReason {
+		return strings.HasPrefix(e.idleReason, blockedReasonPrefix) ||
+			(e.asks() && !e.idleReportAt.Before(e.answeredAt))
+	}
+	return turnEnd(report) || (e.betweenTurns && backgroundWork(report) && e.asks())
 }
 
 // outcomeHeld reports whether a shown question or success outranks the
@@ -781,21 +791,21 @@ func (s *Scheduler) Reopen(run domain.RunID, sent time.Time) error {
 	return s.answerReached(run, sent)
 }
 
-// answerReached clears the run's question once a member's message sent after
-// it was asked reached the agent, whether or not the question shows yet, and
-// returns a run working under a shown question to running. A question asked
-// after the message was sent stays. It clears a reported success the same
-// way, but one reported in the turn in flight still shows at its end: a
-// message that turn took leaves it, and one it did not take starts a turn
-// that clears it (outcomeHeld). The outcome stays cleared when persisting
-// that fails: the agent has the message, and the next sidecar write or
-// agent report repairs the rest.
+// answerReached clears the run's question, or its stopped timer, once a
+// member's message sent after it was reported reached the agent, whether or
+// not it shows yet, and returns a run working under a shown question to
+// running. A question asked after the message was sent stays. It clears a
+// reported success the same way, but one reported in the turn in flight
+// still shows at its end: a message that turn took leaves it, and one it
+// did not take starts a turn that clears it (outcomeHeld). The outcome
+// stays cleared when persisting that fails: the agent has the message, and
+// the next sidecar write or agent report repairs the rest.
 func (s *Scheduler) answerReached(run domain.RunID, sent time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
 	success := entry != nil && entry.idleReason == reportedSuccessReason
-	if entry == nil || !entry.asks() && !success || !entry.idleReportAt.Before(sent) {
+	if entry == nil || !entry.asks() && entry.idleReason != domain.TimerLoopReason && !success || !entry.idleReportAt.Before(sent) {
 		return nil
 	}
 	shown := entry.idleShown

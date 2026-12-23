@@ -45,6 +45,11 @@ describe('route in the query string', () => {
     expect(routeFromQuery(new URLSearchParams('run=run_9'))).toEqual({ name: 'run', params: { runId: 'run_9' } })
   })
 
+  it('reads a link to a message to the agent as Chat, whatever view it names or leaves out', () => {
+    const route = { name: 'run', params: { runId: 'run_9', view: 'session', message: 'm1', kind: 'steer_request' } }
+    for (const view of ['', '&view=changes&main=trace']) expect(routeFromQuery(new URLSearchParams(`run=run_9${view}&message=m1&kind=steer_request`))).toEqual(route)
+  })
+
   it('reads the old diff view as Changes and drops a view, or a main view, it does not know', () => {
     expect(routeFromQuery(new URLSearchParams('run=run_9&view=diff'))).toEqual({ name: 'run', params: { runId: 'run_9', view: 'changes' } })
     expect(routeFromQuery(new URLSearchParams('run=run_9&view=events'))).toEqual({ name: 'run', params: { runId: 'run_9' } })

@@ -145,7 +145,7 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 		return fmt.Errorf("store: transfer session events: %w", err)
 	}
 	if err = endTransferredHolds(ctx, tx, h.RunID, h.ToMemberID, time.Now()); err != nil {
-		return fmt.Errorf("store: transfer session watches and waits: %w", err)
+		return fmt.Errorf("store: transfer session watches: %w", err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
@@ -154,6 +154,11 @@ func (d *DB) TransferRunWithHandoff(ctx context.Context, h *HandoffOutbox) error
 	if affected > 0 {
 		if _, err = tx.ExecContext(ctx, autoAllowOffAtHandoff, h.RunID, updated); err != nil {
 			return fmt.Errorf("store: transfer session: %w", err)
+		}
+	}
+	if affected > 0 && h.FromMemberID != h.ToMemberID {
+		if err = endTransferredWaits(ctx, tx, h.RunID, h.ToMemberID, time.Now()); err != nil {
+			return fmt.Errorf("store: transfer session waits: %w", err)
 		}
 	}
 	if affected == 0 {

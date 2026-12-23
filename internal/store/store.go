@@ -283,6 +283,7 @@ type Store interface {
 	// ErrNotFound.
 	LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (LatestReport, error)
 	SetRunMode(ctx context.Context, id domain.RunID, mode domain.LaunchMode, acp bool) error
+	SetRunHarness(ctx context.Context, id domain.RunID, owner domain.MemberID, harness, conversation string, perUse bool) error
 	SetRunAccount(ctx context.Context, id domain.RunID, account domain.Account, perUse bool, reason string, at time.Time) (int, error)
 	ListRunAccountSegments(ctx context.Context, id domain.RunID) ([]*RunAccountSegment, error)
 	SetRunModel(ctx context.Context, id domain.RunID, model string) error

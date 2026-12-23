@@ -17,6 +17,8 @@ export interface DecisionGroup {
   name?: string
   /** Blockers first, then the server's order. */
   items: AttentionItem[]
+  /** Full membership when the group is split across inbox tabs. */
+  batch?: AttentionItem[]
 }
 
 const hasPictures = (q: AttentionQuestion) => (q.options ?? []).some((option) => (option.pictures?.length ?? 0) > 0)

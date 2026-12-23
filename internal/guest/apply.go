@@ -2,6 +2,7 @@ package guest
 
 import (
 	"context"
+	"errors"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -15,4 +16,16 @@ func (g *Git) ApplyTree(ctx context.Context, key, head, tree string) error {
 		return gitErr("apply tree", key, err)
 	}
 	return nil
+}
+
+// ErrGuestRestoreOutdated reports a VM whose guest predates RestoreTree.
+var ErrGuestRestoreOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot restore the checkout's files. " +
+	"The work is not lost: close the session and relaunch it, so its VM boots the current guest")
+
+// RestoreTree brings the checkout's files from the tree from to the tree to,
+// as the server's RestoreFiles does for a checkout on its own disk, or with
+// plan answers what its PlanRestore does.
+func (g *Git) RestoreTree(ctx context.Context, key, from, to string, plan bool) (before, after string, err error) {
+	reply, err := g.api.RestoreTree(ctx, &guestpb.RestoreTreeRequest{Key: key, From: from, To: to, Plan: plan})
+	return reply.GetBefore(), reply.GetAfter(), newerCallErr("restore files", key, err, ErrGuestRestoreOutdated)
 }

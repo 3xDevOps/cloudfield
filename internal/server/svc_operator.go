@@ -47,9 +47,13 @@ func (s *operatorService) reload(ctx context.Context) error {
 	if !ok {
 		return errors.New("audit store unavailable")
 	}
-	return s.d.Config.Operator.Reload(func(field, delta string) error {
+	return s.d.Config.Operator.Reload(auditOperator(ctx, audit))
+}
+
+func auditOperator(ctx context.Context, audit store.AuditStore) func(field, delta string) error {
+	return func(field, delta string) error {
 		return audit.AddAudit(ctx, &store.AuditEntry{At: time.Now().UTC(), Via: "operator", Method: "operator." + field, Target: delta, Security: true})
-	})
+	}
 }
 
 func (s *operatorService) Start(ctx context.Context) error {
@@ -97,6 +101,9 @@ func (s *operatorService) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /v1/sessions/{run}/release", s.releaseSession)
 	mux.HandleFunc("GET /v1/sessions/holds", s.listHolds)
 	mux.HandleFunc("POST /v1/sessions/{run}/pause-unattended", s.pauseUnattended)
+	if s.d.Config.OperatorFirstOwner {
+		mux.HandleFunc("POST /v1/first-owner/acceptance", s.firstOwnerAcceptance)
+	}
 	if s.d.Config.OperatorMembership {
 		mux.HandleFunc("POST /v1/membership", s.membership)
 	}

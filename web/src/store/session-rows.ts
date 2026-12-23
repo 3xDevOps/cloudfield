@@ -26,6 +26,7 @@ export type SessionRow = (
       id: string
       at: string
       body: string
+      mentions?: RoomMention[]
       images?: MessageImageRef[]
       /** Container paths of attached files that are not images. */
       files?: string[]
@@ -81,11 +82,11 @@ export type SessionRow = (
       via?: string
       reply?: { id: string; authorID: string; via?: string; body: string; mentions?: RoomMention[] }
     }
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: NoticeTone; report?: true; full?: true; plain?: true }
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: NoticeTone; report?: true; full?: true; plain?: true; previousAgent?: string }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
   | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
-  | { kind: 'unwound'; id: string; at: string; seq: number; messages: number; undoable: boolean }
+  | { kind: 'unwound'; id: string; at: string; seq: number; messages: number; undoable: boolean; files: boolean }
 ) & {
   /** An unwind took it out of the agent's conversation. */
   unwound?: true
@@ -205,7 +206,7 @@ function seconds(ms: number): string {
 
 type Slot =
   | { kind: 'step'; step: Step }
-  | { kind: 'reset'; id: string; at: string }
+  | { kind: 'reset'; id: string; at: string; change?: SessionItem['agent_change'] }
   | { kind: 'message'; id: string; role: string; first: SessionItem; last: SessionItem; text: string; pictures?: ReplyImage[]; images: MessageImageRef[]; files: string[]; complete: boolean }
   | { kind: 'tool'; id: string }
   | { kind: 'agent'; id: string }
@@ -345,7 +346,7 @@ export function turnRows(turn: Turn): SessionRow[] {
         if (item.screen) slots.push({ kind: 'step', step: { kind: 'screen', id: `screen:${item.screen.request_id || item.seq}`, at: item.time, seq: item.seq, screen: item.screen } })
         break
       case 'reset':
-        slots.push({ kind: 'reset', id: `ev:${item.seq}`, at: item.time })
+        slots.push({ kind: 'reset', id: `ev:${item.seq}`, at: item.time, change: item.agent_change })
         plan = null
         break
     }
@@ -375,7 +376,8 @@ export function turnRows(turn: Turn): SessionRow[] {
       continue
     }
     if (slot.kind === 'reset') {
-      parts.push({ kind: 'boundary', row: { kind: 'event', id: slot.id, at: slot.at, text: 'New agent conversation' } })
+      const text = slot.change ? `Switched from ${slot.change.previous} to ${slot.change.harness}` : 'New agent conversation'
+      parts.push({ kind: 'boundary', row: { kind: 'event', id: slot.id, at: slot.at, text, previousAgent: slot.change?.previous } })
       continue
     }
     if (slot.kind === 'step') {

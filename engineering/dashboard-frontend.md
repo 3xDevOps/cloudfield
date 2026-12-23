@@ -625,9 +625,7 @@ since it finished (`finish_unopened`, see [Session state](#session-state)): its 
 stays `text-unread` at weight 500 and its accessible name says "Not opened yet" before
 the age. A finished subsession listed under its parent follows the same rule. Once
 any member opens the session, the row recedes in every member's dashboard.
-An interrupted session, or a failed one with no report from its agent, is
-listed in Needs you instead while it is unopened, as the server's `ended`
-item is ([Session state](#session-state)).
+An interruption stays in history without an attention row.
 
 Every subsession in the list is indented beneath its parent and joined to it
 by tree connectors: a vertical trunk under the parent's status mark and a
@@ -732,20 +730,8 @@ one's name, muted, after the title.
 
 On a phone the Sessions list is regrouped by `attention.list` (`byAttention`
 in `src/routes/needs-you/attention.ts`): its Needs you group has the badge's
-count and order, and a session the server lists as finished moves to the
-review group, newest change first. A session only the dashboard's copy of the
-rule puts in Needs you stays listed, last, and is not counted. The session
-list, here and in the desktop sidebar, reads the session of each `ended` item
-that the store does not hold, with the sessions it is listed under
-(`useEndedRuns`), since a session the server ended may be older than the
-first page of finished sessions a load reads, or a subsession. A desktop
-window that has not read `attention.list` reads it once for this, and again
-when a session ends, reopens or is archived or its kept checkout changes
-(`useKeptRefresh`), since only the list groups subsessions' kept checkouts
-under their ended parent. A read
-that answers after the run list was replaced (a change of access) or the
-identity changed is dropped, and one that answers after a
-`run.finish_opened` for its session leaves the session opened. An archive
+count and order. The shell holds sessions for blocking questions and
+blocked starts. Finished sessions stay in Review or history. An archive
 clears `finish_unopened` in the store, as the server does.
 
 A phone that opens the dashboard with no `run` or `page` in the address lands
@@ -792,13 +778,8 @@ of them, as the sidebar's Needs you
 does; the proposals' board cards (`MergeProposalCard`) sit above the session cards. Cards are ranked by kind in
 the order the server checks them (`needsYouConditions` in
 `src/lib/needs-you.ts`): permission, question, queued message, room question,
-conversation, disconnected, blocked, needs input, failed, ended, and a kind this dashboard
-does not know last. An `ended` card has the Interrupted tone, the server's
-reason and **Open**; one whose 7 days ran out leaves at the next read. A dashboard older than the `ended` kind shows the card
-in the Needs you tone after every other card and counts it in the badge, but
-its desktop sidebar does not list the session, its phone list counts it with
-no row when the session is not loaded, and opening the session does not read
-the list again, so a phone's count can stay until the next change. Within a kind the server's order holds, oldest first. Each card is
+conversation, disconnected, blocked, needs input, failed and a blocked diff.
+Within a kind the server's order holds, oldest first. Each card is
 a `RequestCard`. Its title, at most two lines, opens the session's view the
 condition names; the request's detail is clamped to five lines with **Show
 more**. Then comes its inline answer:
@@ -870,18 +851,12 @@ says **Answered** until the list drops the request, so a second tap is never
 sent. While another member controls the session, a permission or question card
 names them and offers only the session, because `run.input.respond` would
 refuse with `-32003`. Any other refusal shows the server's error on the card.
-Below the cards, **Finished: review the result** lists the `ready` items as
-plain rows. They never count toward the badge and have no Mark complete;
-opening one opens the session. A row whose session the store holds shows
-**Resume** where the session can resume.
-
-On a gateway with `question.history` the page has two tabs under its header:
-**Waiting**, everything above, and **Past questions** (`history.tsx`), which
-holds questions only, not command or merge approvals. **Waiting**
-carries no count, since the **Needs you** button counts sessions, not
-requests. The tab is the route's `tab` param
-(`/?page=needs-you&tab=history`), so Back and a reload keep it; a link with
-a question id opens **Waiting**. An empty **Waiting** offers **See past
+**Waiting** counts visible decisions. **Ignore** hides a single notification
+without answering it. **Ignored** offers **Restore**. **Optional** lists
+asynchronous questions with automatic defaults, follow-ups and recent
+defaults. The tab is the route's `tab` param (`/?page=needs-you&tab=history`);
+a question link opens the tab that holds it. An empty **Waiting** offers
+**View ignored** if anything was hidden, otherwise **See past
 questions**. **Past questions** reads `question.history` when it opens and
 again on each `run.question` event while it shows: the closed questions of
 the viewer's sessions, newest closed first, under day headings (Today,
@@ -936,28 +911,28 @@ text with its chips from the stored ranges.
   or back from the archive takes its mentions along without that event, so
   those bump it too, and both read again when access changes.
 - **Seen.** Landing on the message and **Mark as read** mark it, and so does
-  reading it where it is. `MessageText` (`src/components/mentions/message-text.tsx`)
-  draws the text of a note, a question or a reply everywhere but in a list of
+  reading it where it is. `MessageText`
+  (`src/components/mentions/message-text.tsx`) draws the text of a note, a
+  question, a reply or a message to the agent everywhere but in a list of
   mentions. While it holds a mention the viewer has not seen, it marks it on
   their next pointer move, wheel, touch or key press during which the middle of
   the text is the topmost thing at its place on the page. So a note that is
   scrolled away, folded, in a view or panel behind another or under a dialog
   does not count, and neither does one that was only drawn. One the server
-  refused to mark is left to **Mark as read**.
-  `markMentionsSeen` is the one write. The mention leaves every
-  surface at once, and `run.room.mention_seen` tells the server. A read that
-  started before the mark and answers after it brings nothing back, since
-  nothing makes a mention unseen again. When the call fails the mention
-  returns with the server's error on its card; a sidebar row says it in a
-  toast.
+  refused to mark is left to **Mark as read**. `markMentionsSeen` is the one
+  write. The mention leaves every surface at once, and `run.room.mention_seen`
+  tells the server. A read that started before the mark and answers after it
+  brings nothing back, since nothing makes a mention unseen again. When the call
+  fails the mention returns with the server's error on its card; a sidebar row
+  says it in a toast.
 - **Opening one** (`openMention`) goes to the session with `message` and
   `kind` in the route and the [address](#url-state). The focused frame reads
   them once: it puts them in `messageLandings` (`landOnMessage`) for whatever
   draws the message to serve, replaces the address without them, and opens
-  Details unless the message is in the chat (`steer_request`). So Back and a
-  reload do not land again. A session the store does not hold keeps them in
-  its address until it has loaded.
-- **Landing on a note** (`useNoteLanding` in `src/routes/run/note-landing.ts`)
+  Details, or for a message in the chat (`steer_request`) closes the panels that
+  cover Chat. So Back and a reload do not land again. A session the store does
+  not hold keeps them in its address until it has loaded.
+- **Landing on a note** (`useMessageLanding` in `src/routes/run/note-landing.ts`)
   is served by the **Notes** of the tile the route opened, once its panel shows.
   The thread shows every loaded note, **Done** too when the note is there. A
   note it does not hold is looked for in a fresh read of the newest messages,
@@ -969,6 +944,33 @@ text with its chips from the stored ranges.
   **Notes** says "This note is no longer here." until **Dismiss** or the next
   landing. That marks nothing seen: a link can name another session's message,
   and the server lists no mention of a deleted one.
+- **Landing on a chat message** is served by the Chat of the tile the route
+  opened, once no view or panel hides it, through the same hook. The row needs
+  the message, which `run.room.list` pages, and its place in the agent's log,
+  which `run.acp.history` pages apart. Chat reads the message first, then the
+  log until it reaches back to it. Meanwhile it holds the list at its top, where
+  **Loading earlier…** shows. The row then centres in the room above the message
+  box, or starts at the top when it is taller, takes focus and its bubble wears
+  `--selection` as a note does; a clamp that hides the viewer's name in it opens
+  (`LandedRow`). Chat no longer follows the end. When the landing is near the
+  end of a running turn, the reply does not push the message away, and **Jump to
+  latest** shows once something is below it. The person's own next message pins
+  Chat to its end again, unless they scrolled away first. A message that is
+  nowhere, or that its author took back, leaves Chat at its end under "This
+  message is no longer here.", and marks nothing seen. Trace's **Show in Chat**
+  ends the same way, at a row the store always holds.
+- **The message box** of an Enhanced session offers people beside files
+  ([Chat view](#chat-view)). A message with a mention goes to the agent and the
+  teammate alike.
+- **Notifications.** `internal/push/mentions.go` pushes each unseen mention
+  under a tag of its own, by the rules of an Assistant card
+  (`internal/push/cards.go`), and links to the address `openMention` goes to.
+  The tag is `mention:` and the id of the message the mention was made in
+  (`first_message_id`), so a message that takes over a mention does not notify
+  again. Push reads the newest 100, as `attention.list` does, and the ids of
+  all: one that newer ones crowd out keeps its notification and does not notify
+  again when it is back. The desktop shell shows its own; see
+  [Push notifications](#push-notifications).
 
 ### Phone session
 
@@ -1533,7 +1535,8 @@ it, so there the words rise in at once.
 `&view=diff` reads as `changes`; `changes` also takes `&repo=<workspace id>|all` on a
 [multi-repo session](#multi-repo-sessions); on a desktop a view open as a
 [panel](#panels) also takes `&main=<view>`, the main view beside it) and `&message=<id>&kind=<kind>` for a message to
-[land on](#mentions), dropped once read; any other
+[land on](#mentions), dropped once read, which opens Chat for a message to
+the agent (`steer_request`) whatever the view; any other
 view is `?page=<name>`, plus `&id=<id>` for a workspace page, a
 Settings section or the selected template (`?page=templates&id=<name>`);
 the name is the route's, so Activity is `?page=timeline`. The board is the
@@ -2276,7 +2279,7 @@ both show:
 
 | Condition | Action |
 | --- | --- |
-| Enhanced turn interrupted or stopped short, an `owed-wake` or `ready-not-queued` stall, or a `needs input:` question | **Reply**: on the card a popover composer whose message goes through `run.inject` (`Mod+Enter` sends), and which keeps its draft with "Message not sent: <the server's reason>" when the server does not send it; a composer left open when the session turns to a stall a message does not answer reads "A message no longer answers what this session needs. Open it instead." and sends nothing; in the sidebar it opens the session's Chat view with the composer focused |
+| Enhanced turn stopped short, an `owed-wake` or `ready-not-queued` stall, or a `needs input:` question | **Reply**: on the card a popover composer whose message goes through `run.inject` (`Mod+Enter` sends), and which keeps its draft with "Message not sent: <the server's reason>" when the server does not send it; a composer left open when the session turns to a stall a message does not answer reads "A message no longer answers what this session needs. Open it instead." and sends nothing; in the sidebar it opens the session's Chat view with the composer focused |
 | Native permission or question on a Standard session; blocked, held, or an Enhanced failure | **Open terminal** |
 | Native permission or question on an Enhanced session, or teammate question | **Answer** |
 | Usage limit with no account to move to | **Open** |
@@ -2892,15 +2895,8 @@ share ([failure-handling.md](../docs/failure-handling.md)): a live session (`run
 `needs-attention`) that is not paused, with `state` `needs-you`,
 `disconnected`, or `failed` while `outcome_unseen`. Waiting, every Waiting
 for state, Working, a reported success awaiting review (`review` `ready` or
-`later`) and a finished session never count, but for one the server ended:
-the `ended` condition holds for an `interrupted` or `failed` session that
-is `finish_unopened` and not archived, and that the last `attention.list`
-read names as `ended` (the store's `endedItems`), in the item's words.
-Without an item the rule stands in for `endedItem` in
-`internal/sshd/attention.go`: the owner's session, not `failed` with
-`outcome_unseen`, ended within 7 days of `status_changed_at` on the
-server's clock, and an attached subsession only once the store holds its
-parent as ended and until the list is read. Only the item can say the branch holds unmerged work. An attached subsession's
+`later`) and a finished session never count, except for a refused carried
+start that only the owner can unblock. An attached subsession's
 success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](../docs/failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
@@ -2911,9 +2907,8 @@ list's Needs you rows come from the same `runRows`, so they always agree. The re
 too.
 Needs you means the viewer can resolve it.
 
-The queued message and teammate question rows are the dashboard's own:
-they come from the room, which the session's `state` does not cover, so push and
-`cfd sessions --needs-you` do not announce them.
+Queued messages and teammate questions come from the room, not the session
+`state`. They are also listed by `cfd sessions --needs-you`.
 `src/lib/needs-you.ts` holds the conditions as one table, checked in order;
 `needsYou(run, ctx)` returns the first that applies:
 
@@ -2922,7 +2917,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | Pending sudo command of a Default session | owner or an admin | Permission requested |
 | Pending native permission | owner or terminal controller | Permission: … (enhanced: Permission requested) |
 | Pending native question | owner or terminal controller | Question: answer in the terminal (enhanced: Question from the agent) |
-| Question the session asked its owner (`attention.list` item with a `question`; in a workspace with questions on, the default, a needs-input report files one and this row replaces that report's) | owner or terminal controller | the item's reason: Waits on your answer (a needs-input report) / Asks you / Asks you, and works on with its default meanwhile / Went ahead on its default: … / Asked you before it ended, with **Answer** |
+| Decision the session asked its owner to make (`attention.list` item with a `question`; in a workspace with questions on, the default, a needs-input report files one and this row replaces that report's) | owner or terminal controller | the item's reason: Waits on your answer (a needs-input report) / Asks you / Asked you before it ended, with **Answer** |
 | Queued message from another member | terminal controller | Bob sent a message, approve to deliver; the sender reads Bob's Assistant or Bob (ChatGPT connector) when Bob's Assistant or a connector sent it |
 | Held [typed wake](../docs/harnesses.md#typed-wake): a queued message whose `via` is `agent mail`, written as the owner | terminal controller, the owner included | The agent has unread mail. Cloudfield will type a line telling it to read its inbox. |
 | Teammate question to the owner | owner | Bob asked you: …, with the same sender words |
@@ -2933,13 +2928,12 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a `needs input: <question>` reason, in a workspace with questions off or with no open needs-input question | owner | Agent asks: …, with **Reply** |
 | `state` `needs-you` with a usage limit Cloudfield will not resume | owner | Usage limit reached on …, with **Open** |
 | `state` `needs-you` after an `account share revoked: ` or `login share revoked: ` stop | owner | the server's reason, with **Open** |
-| `state` `needs-you` with an Enhanced `turn interrupted` or `turn ended: <stop reason>` reason | owner | Turn interrupted · reply to continue / Stopped: the reply reached its token limit · reply to continue, with **Reply** |
+| `state` `needs-you` with an Enhanced `turn ended: <stop reason>` reason | owner | Stopped: the reply reached its token limit · reply to continue, with **Reply** |
 | `state` `needs-you` with `stalled` set ([stalled](../docs/failure-handling.md#stalled)) | owner | Stalled: <the reason without `wait broken: ` or `Stalled: `>. `owed-wake` adds " · reply to continue" and gets **Reply**; `ready-not-queued` ends with what to do and gets **Reply**, a message that can ask the agent to queue the pull request; `message-behind-turn` gets **Open**, because a message would wait behind the same turn (on the session's own page, whose header and Details card have no button for a session-wide **Open**, Chat's composer has **Interrupt** while the turn runs); a rule the dashboard does not know, and any stalled Background session, get **Open** and no instruction of their own. A `wait broken: ` or `Stalled: ` reason that ends with one of those rules' instructions reads as that rule while `stalled` is missing. On the Needs you page a stalled row's action follows the `attention.list` item's `stalled`, or the rule its reason names, as its words do; it is **Open** too when the loaded session is held on a rule a message does not answer, and for a `ready-not-queued` item whose session is not loaded yet (the item does not say whether the session is Background). A row that offers **Open** drops " · reply to continue" from the server's reason, and a reply typed before the row turned so stays in sight with "A message no longer answers what this session needs. Open it instead." and is not sent. A needs-input item that names no stall keeps the action it had before stalls |
 | `state` `needs-you` with a `disk limit: ` reason, which only an older server wrote when it removed a sandbox at its disk limit | owner | the reason as written, with **Open**, which **Resume** replaces where the session can resume |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
-| An ended, unarchived session the server's `checkout-kept` item names (the store's `keptItems`), or a top-level or detached one with a kept checkout; an attached subsession without an item only until the list is read, once the store holds its parent as ended | owner | the item's reason: Checkout kept for branch …: … / Checkouts kept for 3 subsessions, with **Open** |
-| `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
+| A carried start that only a person can unblock | owner | The refusal, until opened |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
 Needs you row does.
@@ -5506,8 +5500,11 @@ being sent, the box holds text or files (a draft is never replaced), or you do
 not hold control of the session.
 
 An unsent prompt is a per-session draft held by `composer-state.ts`: the text, the
-attached files with their uploaded paths, and the idempotency key of the last
-attempt to send them, so sending the same prompt again delivers it once. The
+people picked in it, the attached files with their uploaded paths, and the
+idempotency key of the last attempt to send all of it, so sending the same
+prompt again delivers it once. `saveComposerDraft` moves the picked names with
+whatever writes the text, so dictation, a template and typing keep them;
+**Take back** and `ArrowUp` bring a message's back (`draftOf`). The
 Standard and Enhanced composers read the same draft, so it survives opening
 another session or page, an event-log restart that remounts the session, and a switch
 between Standard and Enhanced. A sent prompt empties the draft; deleting the
@@ -5598,15 +5595,25 @@ Picking a model closes the picker; picking an effort leaves it open. An agent th
 option gets the effort as a menu of its own. Selections use
 `run.acp.set_option`; `/` completes the agent's commands, led by the
 dashboard's own `/btw` ([Side questions](#side-questions)) and `/unwind`
-([Unwind](#unwind)), and `@` paths from
-the Files tree cache. It closes with one line of reason while switching, for a
-Background session, while connecting, or while the controller has a pending
-request (keeping **Interrupt**). An authorized non-controller can **Send**
-through the existing 45-second moderated path even while an agent request
-waits for an answer; model and mode menus stay disabled and the hint explains
-controller approval. A press or first edit in the composer asks for free
-control, never a takeover. A send during that request waits for this tab's
-grant, not just a controller event naming the same person. `useImplicitControl`
+([Unwind](#unwind)). `@` lists the people of `run.room.mentionable` first
+(`useMentionable`, as the note box does), at most three until a letter follows,
+then paths from the Files tree cache; only paths once the text holds "/" or
+".". Rows that arrive late never move the highlight (`useMentionMenu`). A name
+typed out counts as picked once the text after it is no longer a name's
+(`completeTyped`) or the message is sent (`completeAtEnd`), unless the root of
+the checkout has a file or folder of that name (`namesFile`), a member who
+cannot open the session shares it, or **Escape** closed the list for that "@".
+A `/btw` draft, a Standard session's box and the launch page offer no people.
+`run.inject` gets the text without the "@" and the ranges in `mentions`
+(`sentMessage`), so what the agent logs pairs with the message by its text. The
+composer closes with one line of reason while switching, for a Background
+session, while connecting, or while the controller has a pending request
+(keeping **Interrupt**). An authorized non-controller can **Send** through the
+existing 45-second moderated path even while an agent request waits for an
+answer; model and mode menus stay disabled and the hint explains controller
+approval. A press or first edit in the composer asks for free control, never a
+takeover. A send during that request waits for this tab's grant, not just a
+controller event naming the same person. `useImplicitControl`
 (`agent-terminal.ts`) lets the owner of a session nobody controls act in one step
 on any screen: Send, the Standard composer's Send and a request's options
 request the lease and run the action once it is held (given up after 10
@@ -7914,6 +7921,12 @@ matched to rows: a removed message would otherwise come back as one still to
 deliver. `foldUnwound` then moves everything between the first removed row and
 the **Unwound** row behind it. A range whose start is not loaded yet folds
 from the first loaded row.
+
+The confirmation offers to restore files when the message's turn holds a
+`files` item. The server records it beside the prompt, so that no message waits
+for it, and drops it at the agent's first tool call, which can change files. The
+restore is off while a turn runs: the dashboard interrupts that turn before it
+asks for the unwind, so a refusal would come too late.
 
 ### Side questions
 
@@ -11215,13 +11228,18 @@ announces only sessions the signed-in member owns, as push does. When `run.get`
 fails it announces nothing. It notifies once per need, keyed on the session's status, state, reason and `status_changed_at`, and
 words it as `internal/push/need.go` does. An event whose `status_seq` is not
 above the last one seen is ignored. `waiting`, `waiting-*` and `working`
-never notify. A need counts toward the dock badge and its notification
-closes when the need ends, including on `run.outcome_seen` for an unseen
-failure and on a `run.review` event that sets `later` or `accepted`. A
-review `ready` gets one silent, low-urgency notice per entry into `ready`,
-counted in the badge; an unseen failure of a session that already ended gets
-one outside it.
+never notify. The dashboard supplies the dock badge with the same filtered
+count as Waiting. Electron keeps ignored notification identifiers by server
+and member across launches. Review does not notify or count toward the badge.
 It also shows watch notices; see [Watches](#watches).
+On `room.mention` and `member.access`, when it connects, and, while it shows
+one, on `run.archived` and `run.deleted`, it reads the member's
+[mentions](#mentions) from `attention.list` and shows each unseen one once, by
+its `first_message_id` or else `message_id`, in push's words. They count
+toward the badge, close when seen anywhere, and stay through a lost
+connection, so a reconnect alerts only for new ones. One older than a full list
+stays too, since it may still wait. As for Assistant cards, a focused window
+does not hold them back.
 `cd desktop && node --test` runs `desktop/notify.test.js`; `make
 test-scripts` includes it.
 Clicking it pushes `?run=<id>` onto the page's history and dispatches

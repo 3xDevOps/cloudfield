@@ -6,6 +6,8 @@ import {
   memberName,
   needsYou,
   outcomeHeld,
+  sessionContext,
+  terminalInUse,
   waitingOn,
   waitsForSubsessions,
   type NeedsYouCondition,
@@ -32,7 +34,7 @@ type Outcome = 'completed' | 'merged' | 'closed' | 'interrupted'
  * stall whose reason names the turn's phase: the turn may still be in flight, so it did not end.
  */
 /** `reported` is a subsession's success, which is for its parent agent only (outcomeHeld). `closing`: the session's end is saving its work and removing its sandbox. */
-export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported' | 'closing'
+export type PresentationState = LiveState | Outcome | 'paused' | 'stalled' | 'reported' | 'closing' | 'terminal'
 
 export type RunGroup = 'needs-you' | 'working' | 'review' | 'finished'
 
@@ -81,7 +83,7 @@ const liveActivities = new Set<string>(['working', 'waiting-agents', 'waiting-ci
 export function liveStateOf(status: 'running' | 'needs-attention', state: string | undefined, reason?: string): LiveState {
   if (reason?.startsWith(agentNotRunningPrefix)) return 'not-running'
   if (state === 'finished') return 'ready'
-  if (state === 'idle' || state === 'waiting') return 'ended'
+  if (state === 'idle' || state === 'waiting' || (state === 'needs-you' && reason === 'turn interrupted')) return 'ended'
   if (state && liveActivities.has(state)) return state as LiveState
   return status === 'needs-attention' ? 'ended' : 'running'
 }
@@ -146,6 +148,7 @@ function liveState(run: RunRecord, ctx: StateContext, surface?: StateSurface): O
   if (waiter !== undefined) {
     return { state: state === 'needs-you' || state === 'ended' ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
   }
+  if (state === 'needs-you' && ctx.ignoredItems?.[run.id]?.length) return { state: 'waiting', reason: 'Waiting: ignored on this device' }
   if (state === 'working' && run.toolActivity && surface !== 'status') {
     return { state, reason: `${run.toolActivity.verb} ${run.toolActivity.target}`.trimEnd() }
   }
@@ -187,6 +190,7 @@ export function finishedReason(run: RunRecord): string {
 }
 
 export function presentRun(run: RunRecord, ctx: StateContext, surface?: StateSurface): RunPresentation {
+  if (surface) ctx = sessionContext(run, ctx)
   const shown = presentation(run, ctx, surface)
   // The cause and the wait explain the server's state only: none where the dashboard shows another.
   // A request the viewer answers still shows the wait; one that waits on someone else names them instead.
@@ -224,11 +228,11 @@ function presentation(run: RunRecord, ctx: StateContext, surface?: StateSurface)
   // Nothing the session asks of anyone applies once its end has started.
   if (run.sandbox?.state === 'ending') return { state: 'closing', reason: run.sandbox.step || 'Saving work' }
   const condition = needsYou(run, ctx)
-  // The header has its own checkout callout, separate from review or the final outcome.
-  if (condition && !(surface && condition.id === 'checkout-kept')) {
+  if (condition) {
     const state = condition.state(run)
     return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
   }
+  if (terminalInUse(run, ctx)) return { state: 'terminal', reason: 'Terminal in use', next: 'Cloudfield does not track programs you start here.' }
   if (waitsForSubsessions(run) && !isPaused(run, ctx)) {
     return { state: 'waiting-agents', reason: subsessionsWaited(run.open_subsessions!), next: 'It reported success with subsessions still open.' }
   }
@@ -417,6 +421,7 @@ export const stateLabel: Record<PresentationState, string> = {
   running: 'Running',
   stalled: 'Possibly stalled',
   'not-running': 'Agent not running',
+  terminal: 'Terminal in use',
   closing: 'Closing',
 }
 
@@ -442,6 +447,7 @@ export const stateTone: Record<PresentationState, Tone> = {
   running: 'neutral',
   stalled: 'waiting',
   'not-running': 'disconnected',
+  terminal: 'neutral',
   closing: 'closed',
 }
 
@@ -467,6 +473,7 @@ export const stateMark: Record<PresentationState, Mark> = {
   running: 'slide',
   stalled: 'stall',
   'not-running': 'sleep',
+  terminal: 'slide',
   closing: 'finish',
 }
 

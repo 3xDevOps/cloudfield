@@ -686,12 +686,6 @@ func (s *Scheduler) removeConversations(ctx context.Context, run domain.RunID) e
 	if err != nil {
 		return err
 	}
-	profile, _ := harness.Lookup(r.Harness)
-	// An isolated session's agent wrote a throwaway copy of the home, so
-	// the ids it reported name nothing there that is its own.
-	if s.cfg.Homes == nil || r.Permission == domain.PermissionIsolated || len(profile.ConversationFiles) == 0 {
-		return nil
-	}
 	ids := []string{r.HarnessSessionID}
 	err = s.withItemLog(run, func(log *acphost.Log) error {
 		left, logErr := acphost.UnwoundConversations(log)
@@ -704,37 +698,39 @@ func (s *Scheduler) removeConversations(ctx context.Context, run domain.RunID) e
 	}
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
-		if !domain.ValidAgentSessionID(id) {
-			continue
-		}
-		// A CLI's picker can open one session's conversation in another.
-		shared, err := s.cfg.Store.AgentSessionRecordedElsewhere(ctx, run, id)
-		if err != nil {
-			return err
-		}
-		if shared {
-			continue
-		}
-		home := r.HomeMember()
-		// As loginMounts: on Docker the account owner's whole omp
-		// directory, conversations included, is mounted over the
-		// launcher's.
-		if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
-			home = r.AccountMember()
-		}
-		if r.Harness == "codex" && r.AccountLogin.Added() {
-			if s.cfg.Logins == nil {
-				return ErrNoAddedLogins
-			}
-			err = s.cfg.Logins.RemoveConversation(r.Account(), profile, id, r.CreatedAt)
-		} else {
-			err = s.cfg.Homes.RemoveConversation(home, profile, id, r.CreatedAt)
-		}
-		if err != nil {
+		if err = s.removeConversation(ctx, r, r.Harness, id, r.CreatedAt); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// removeConversation deletes the files of agent's conversation id, which it
+// had in r, unless it is older than since.
+func (s *Scheduler) removeConversation(ctx context.Context, r *domain.Run, agent, id string, since time.Time) error {
+	profile, _ := harness.Lookup(agent)
+	// An isolated session's agent wrote a throwaway copy of the home, so
+	// the ids it reported name nothing there that is its own.
+	if s.cfg.Homes == nil || r.Permission == domain.PermissionIsolated || len(profile.ConversationFiles) == 0 || !domain.ValidAgentSessionID(id) {
+		return nil
+	}
+	// A CLI's picker can open one session's conversation in another.
+	if shared, err := s.cfg.Store.AgentSessionRecordedElsewhere(ctx, r.ID, id); err != nil || shared {
+		return err
+	}
+	if agent == "codex" && r.AccountLogin.Added() {
+		if s.cfg.Logins == nil {
+			return ErrNoAddedLogins
+		}
+		return s.cfg.Logins.RemoveConversation(r.Account(), profile, id, since)
+	}
+	home := r.HomeMember()
+	// As loginMounts: on Docker the account owner's whole omp directory,
+	// conversations included, is mounted over the launcher's.
+	if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
+		home = r.AccountMember()
+	}
+	return s.cfg.Homes.RemoveConversation(home, profile, id, since)
 }
 
 // reconcileRetainedSidecarForDelete atomically checks for a concurrently
@@ -1307,6 +1303,19 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	return "", fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession)
+}
+
+// MessageWakes reports whether Inject would wait for run to wake: it
+// sleeps, falls asleep or wakes, and Inject does not hold the message or
+// refuse it instead. Inject runs within the run's control admission, which
+// a wake must not hold, so its caller wakes such a run first.
+func (s *Scheduler) MessageWakes(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention) &&
+		!entry.gone && !entry.shellLocked() && !entry.endingLocked() &&
+		(entry.sleeping || !entry.asleepSince.IsZero() || entry.waking != nil)
 }
 
 // movingError refuses a message to run, which a move holds.

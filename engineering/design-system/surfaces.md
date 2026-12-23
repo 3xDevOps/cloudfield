@@ -149,7 +149,7 @@ page until it gets it.
   on a touch screen and in the phone layout, where no key is at hand, and wherever Escape would not keep it: while the
   action runs, and on an alert that ignores Escape, such as a request for control that passes when its countdown ends
   (`AlertDialogFooter escapeHint={false}`). An alert with a second choice or long button labels takes 480px, so the
-  hint and the buttons share one row.
+  hint and the buttons share one row. With two actions beside Cancel, the hint is left out.
 - A delete started from a row or a menu asks in a 400px alert. A confirm popover is only for a second step inside a
   dialog or a form, where a second dialog may not open.
 - Body: padding 16px; form rows 16px apart and other blocks 14px ([forms.md](forms.md#form-layout)). Facts are rows or

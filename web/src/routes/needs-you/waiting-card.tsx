@@ -7,7 +7,6 @@ import { leadLine } from '@/routes/needs-you/lead-line'
 import { AttentionCard, attentionKey } from '@/routes/needs-you/request'
 import { useStore } from '@/store'
 
-/** The list's key for an item: a question, a card and a carried request are their own, any other request its session's. */
 export const keyOf = (item: AttentionItem) => item.question?.id ?? item.card?.id ?? attentionKey(item)
 
 export function DecisionCard({ group }: { group: DecisionGroup }) {

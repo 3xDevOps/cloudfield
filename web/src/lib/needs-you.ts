@@ -3,6 +3,7 @@ import { memberName as storeMemberName } from '@/lib/member-name'
 import { diskLimitPrefix, guestStoppedPrefix, needsInputPrefix, plainReason, sandboxNotStartedPrefix, timerLoopReason } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
+  AttentionItem,
   EdgeNotice,
   EdgePending,
   Member,
@@ -14,6 +15,7 @@ import type {
 } from '@/lib/types'
 import { agentMailVia, heldFor, sentVia, unansweredQuestions } from '@/store/collaboration'
 import { isTerminal, type RunRecord } from '@/store/runs'
+import type { TerminalState } from '@/store/terminal'
 
 export interface StateContext {
   viewerID: string | null
@@ -25,16 +27,16 @@ export interface StateContext {
   roomMessages: Record<string, RoomMessage[]>
   roomStatus: Record<string, RoomStatusResult | undefined>
   pausedRuns: Record<string, boolean>
+  terminals?: Record<string, TerminalState>
   /** Runs whose open session's agent has not started yet. */
   startingRuns: Record<string, true>
-  /** The server's ended items, by run ID, with its words; null or absent until attention.list is read. */
-  endedItems?: Record<string, string> | null
-  /** The sessions with a question to the viewer, by run ID, with the server's words for the oldest; absent until attention.list is read. */
+  /** Oldest visible blocking question for each session. */
   askItems?: Record<string, AskItem> | null
-  /** The server's checkout-kept items, by run ID, with its words; null or absent until attention.list is read. */
-  keptItems?: Record<string, string> | null
-  /** Server time minus this device's, in ms. */
-  serverOffset?: number
+  /** Visible blockers, including a refused launch that is not live. */
+  blockedItems?: Record<string, AttentionItem> | null
+  /** Still-open notifications this viewer ignored, not the requests themselves. */
+  ignoredItems?: Record<string, AttentionItem[]> | null
+  attentionCounts?: Record<string, number>
   now: number
 }
 
@@ -59,8 +61,6 @@ export type NeedsYouID =
   | 'needs-input'
   | 'checkout-refused'
   | 'failed'
-  | 'checkout-kept'
-  | 'ended'
 
 export interface PrimaryAction {
   kind: 'reply' | 'open'
@@ -70,7 +70,7 @@ export interface PrimaryAction {
 export const openAction: PrimaryAction = { kind: 'open', label: 'Open' }
 
 /** How a row in Needs you is labelled: a request, or a run that needs intervention. */
-export type AttentionState = 'needs-you' | 'failed' | 'disconnected' | 'interrupted' | 'not-running'
+export type AttentionState = 'needs-you' | 'failed' | 'disconnected' | 'not-running'
 
 export interface NeedsYouCondition {
   id: NeedsYouID
@@ -91,12 +91,8 @@ interface Spec {
   resolvers: (run: RunRecord, ctx: StateContext) => (string | undefined)[]
   admins?: boolean
   background?: boolean
-  /** Holds for a completed run too. */
-  completed?: boolean
-  /** Holds for a failed or interrupted run too. */
-  ended?: boolean
-  /** Holds whatever the run's status: the server decides. */
-  always?: boolean
+  /** Without a wider scope a condition only holds on live, unpaused sessions. */
+  scope?: 'all' | 'live-or-failed'
   reason: (run: RunRecord, ctx: StateContext) => string
   since?: (run: RunRecord, ctx: StateContext) => string | undefined
   target: NeedsYouTarget | ((run: RunRecord | undefined) => NeedsYouTarget)
@@ -104,13 +100,13 @@ interface Spec {
 }
 
 const isLive = (run: Pick<Run, 'status'>) => run.status === 'running' || run.status === 'needs-attention'
-const endedStatus = (run: Pick<Run, 'status'>) => run.status === 'failed' || run.status === 'interrupted'
 
 function condition(spec: Spec): NeedsYouCondition {
   const holds = (run: RunRecord, ctx: StateContext) =>
-    (spec.always || (isLive(run) && !isPaused(run, ctx)) || (spec.completed && run.status === 'completed') || (spec.ended && endedStatus(run))) &&
+    (spec.scope === 'all' || (isLive(run) && !isPaused(run, ctx)) || (spec.scope === 'live-or-failed' && run.status === 'failed')) &&
     (spec.background || run.mode !== 'headless') &&
-    spec.holds(run, ctx)
+    spec.holds(run, ctx) &&
+    !ctx.ignoredItems?.[run.id]?.some((item) => ignoredStatus(item, spec.id, run, ctx))
   return {
     id: spec.id,
     state: (run) => (typeof spec.state === 'function' ? spec.state(run) : spec.state ?? 'needs-you'),
@@ -135,6 +131,12 @@ function isEnhanced(run: Pick<Run, 'acp'>): boolean {
 /** A Standard session whose terminal runs a login shell, not the agent Cloudfield started. */
 export function agentNotRunning(run: Pick<Run, 'mode' | 'conversation_error'>): boolean {
   return run.mode === 'tui' && Boolean(run.conversation_error)
+}
+
+/** A foreground process is local to a live viewer, not a managed agent. */
+export function terminalInUse(run: RunRecord, ctx: Pick<StateContext, 'terminals' | 'pausedRuns'>): boolean {
+  const terminal = ctx.terminals?.[run.id]
+  return terminal?.connection === 'live' && terminal.foregroundProgram === true && agentNotRunning(run) && !isPaused(run, ctx) && !run.asleep_since && !isTerminal(run.status)
 }
 
 export const terminalAction: PrimaryAction = { kind: 'open', label: 'Open terminal' }
@@ -182,19 +184,36 @@ export function memberName(memberID: string, ctx: Pick<StateContext, 'members' |
   return storeMemberName(ctx, memberID)
 }
 
-const nativeRequests = (run: RunRecord, kinds: string[]) =>
-  (run.pending_inputs ?? []).filter((request) => !isSudo(request) && kinds.includes(request.kind))
+/** Ignore changes lists and badges, not what can be answered on the session itself. */
+export function sessionContext(run: RunRecord, ctx: StateContext): StateContext {
+  const ignored = ctx.ignoredItems?.[run.id]
+  if (!ignored?.length) return ctx
+  const ask = ignored.find((item) => item.question)
+  const askItems = ask?.question && !ctx.askItems?.[run.id]
+    ? { [run.id]: { reason: ask.reason, question: ask.question.id } }
+    : ctx.askItems
+  const blocked = run.status === 'failed' && ignored.find((item) => item.kind === 'blocked')
+  const blockedItems = blocked && !ctx.blockedItems?.[run.id] ? { [run.id]: blocked } : ctx.blockedItems
+  return { ...ctx, askItems, blockedItems, ignoredItems: null }
+}
 
-const questionKinds = ['question', 'form', 'extension_ui']
+function pending(run: RunRecord, ctx: StateContext, kind: 'sudo' | 'permission' | 'question'): boolean {
+  return run.pending_inputs?.some((request) => {
+    const type = isSudo(request) ? 'sudo' : request.kind === 'permission' ? 'permission' : 'question'
+    return type === kind && !ctx.ignoredItems?.[run.id]?.some((item) => item.request?.id === request.id)
+  }) ?? false
+}
 
 function openRoomQuestions(run: RunRecord, ctx: StateContext): RoomMessage[] {
   return unansweredQuestions(ctx.roomMessages[run.id] ?? []).filter(
-    (message) => message.actor_id !== run.member_id,
+    (message) => message.actor_id !== run.member_id && !ctx.ignoredItems?.[run.id]?.some((item) => item.message?.id === message.id),
   )
 }
 
 function queuedMessages(run: RunRecord, ctx: StateContext): RoomMessage[] {
-  return heldFor(ctx.roomMessages[run.id] ?? [], controller(run, ctx))
+  const messages = heldFor(ctx.roomMessages[run.id] ?? [], controller(run, ctx))
+  const ignored = ctx.ignoredItems?.[run.id]
+  return ignored ? messages.filter((message) => !ignored.some((item) => item.message?.id === message.id)) : messages
 }
 
 const blockedPrefix = 'blocked: '
@@ -209,19 +228,12 @@ const diskLimited = (run: RunRecord) => run.reason?.startsWith(diskLimitPrefix) 
 const guestStopped = (run: RunRecord) => run.reason?.startsWith(guestStoppedPrefix) === true
 const sandboxNotStarted = (run: RunRecord) => run.reason?.startsWith(sandboxNotStartedPrefix) === true
 const timerLoop = (run: RunRecord) => run.reason === timerLoopReason
-// Mirrors acpInterruptedReason and acpStoppedReason in internal/scheduler/acp_turn.go.
-const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || run.reason?.startsWith('turn ended: ') === true
+// Mirrors acpStoppedReason in internal/scheduler/acp_turn.go.
+const turnCutShort = (run: RunRecord) => run.reason?.startsWith('turn ended: ') === true
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
 const behindTurn = (run: RunRecord) => run.reason !== undefined && stallInReason(run.reason) === 'message-behind-turn'
-// Mirrors endedShownFor in internal/sshd/attention.go.
-const endedShownForMs = 7 * 24 * 60 * 60 * 1000
-// Only a parent the store holds says it ended: the server reads the parent, so a guess could list one the server does not.
-const parentEnded = (run: RunRecord, ctx: StateContext) => {
-  const parent = ctx.runs[run.parent_run_id!]
-  return parent !== undefined && isTerminal(parent.status)
-}
 // Mirrors domain.InterruptOrWait, domain.LegacyInterruptOrWait and stallReadyNotQueued: these reasons end with what to do.
 const stallSuffixes: [string, string][] = [['. Interrupt the turn, or wait for it.', 'message-behind-turn'], [': interrupt the turn, or wait for it', 'message-behind-turn'], [': merge or queue it', 'ready-not-queued']]
 
@@ -250,8 +262,54 @@ export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
 /** The branch whose checkout the server keeps for the session, which Resume takes up and Discard deletes. */
 export const keptCheckout = (run: Pick<Run, 'publish_refusals'>) => run.publish_refusals?.find((refusal) => refusal.kept)
 
-// An unpublished branch can also keep the checkout, but it isn't a checkout-kept attention item.
-const checkoutAttention = (run: RunRecord) => run.publish_refusals?.find((refusal) => refusal.outcome === 'checkout-kept' && refusal.kept)
+function inputReason(run: RunRecord): string | undefined {
+  if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
+  const stalled = stallOf(run)
+  // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
+  if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
+  if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
+  if (asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || timerLoop(run)) return plainReason(run.reason!)
+}
+
+// A notification can also appear as its session's less specific wire state. Never mute
+// a different blocker underneath it, or the next occurrence of the same status.
+function sameStanding(item: AttentionItem, run: RunRecord): boolean {
+  // run.finish_opened increments the sequence without sending it to the
+  // dashboard. Only a newer run can supersede the listed notification.
+  return item.status_seq !== undefined ? item.status_seq >= run.status_seq : item.since === run.stateChangedAt || run.stateChangedAtEstimated === true
+}
+
+function ignoredStatus(item: AttentionItem, id: NeedsYouID, run: RunRecord, ctx: StateContext): boolean {
+  switch (id) {
+    case 'sudo':
+    case 'permission':
+    case 'question':
+      return false // pending checks individual request IDs
+    case 'ask':
+      return item.question?.id === ctx.askItems?.[run.id]?.question
+    case 'queued-message':
+    case 'room-question':
+      // Until the room loads we only know how many requests are open.
+      return item.kind === id && !ctx.roomMessages[run.id] &&
+        (id === 'room-question' ? run.unanswered_questions : ctx.roomStatus[run.id]?.queued_steers) === ctx.ignoredItems?.[run.id]?.filter((ignored) => ignored.kind === id).length
+    case 'checkout-refused':
+      return item.kind === id && item.since === run.checkout_refused?.since
+    case 'needs-input': {
+      if (item.question?.source === 'needs-input') return run.reason === needsInputPrefix + item.question.text
+      const { request, message } = item
+      if (request && (!inputReason(run) || (request.carry_kind === 'unconfined_start' && sandboxNotStarted(run)))) {
+        if (run.pending_inputs?.length) return run.pending_inputs.some((input) => input.id === request.id)
+        return !!item.since && (item.since === run.needs_you_since || item.since === run.stateChangedAt)
+      }
+      if (message && !inputReason(run)) {
+        return ctx.roomMessages[run.id]?.some((candidate) => candidate.id === message.id) ??
+          (item.kind === 'room-question' ? run.unanswered_questions : ctx.roomStatus[run.id]?.queued_steers) === 1
+      }
+    }
+  }
+  const sameStatus = item.kind === id || (id === 'disconnected' && item.kind === 'conversation' && !!run.conversation_error)
+  return sameStatus && sameStanding(item, run)
+}
 
 // A request can open in a running turn, which moves no status.
 const requestOpened = (run: RunRecord) => run.needs_you_since
@@ -263,7 +321,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     target: 'request',
     background: true,
     admins: true,
-    holds: (run) => (run.pending_inputs ?? []).some(isSudo),
+    holds: (run, ctx) => pending(run, ctx, 'sudo'),
     resolvers: (run) => [run.member_id],
     reason: () => 'Permission requested',
     action: () => ({ kind: 'open', label: 'Answer' }),
@@ -273,7 +331,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     id: 'permission',
     target: 'request',
     background: true,
-    holds: (run) => nativeRequests(run, ['permission']).length > 0,
+    holds: (run, ctx) => pending(run, ctx, 'permission'),
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Permission requested' : 'Permission: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
@@ -282,7 +340,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
   condition({
     id: 'question',
     target: 'request',
-    holds: (run) => nativeRequests(run, questionKinds).length > 0,
+    holds: (run, ctx) => pending(run, ctx, 'question'),
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run) => (isEnhanced(run) ? 'Question from the agent' : 'Question: answer in the terminal'),
     action: (run) => answerIn(run, 'Answer'),
@@ -295,7 +353,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     id: 'ask',
     target: 'question',
     background: true,
-    always: true,
+    scope: 'all',
     holds: (run, ctx) => ctx.askItems?.[run.id] !== undefined,
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
     reason: (run, ctx) => ctx.askItems?.[run.id]?.reason ?? '',
@@ -344,7 +402,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     state: (run) => (agentNotRunning(run) ? 'not-running' : 'disconnected'),
     // A Standard session's page offers Resume and Start a new conversation in its header.
     target: (run) => (run && agentNotRunning(run) ? 'run' : 'chat'),
-    holds: (run) => Boolean(run.conversation_error),
+    holds: (run, ctx) => Boolean(run.conversation_error) && !terminalInUse(run, ctx),
     resolvers: (run) => [run.member_id],
     reason: (run) => `${agentNotRunning(run) ? 'Agent not running' : 'Conversation not restored'}: ${run.conversation_error}`,
     action: (run) => (agentNotRunning(run) ? openAction : { kind: 'open', label: 'Open chat' }),
@@ -361,12 +419,18 @@ export const needsYouConditions: NeedsYouCondition[] = [
   }),
   condition({
     id: 'blocked',
-    target: 'terminal',
+    target: (run) => run?.status === 'failed' ? 'run' : 'terminal',
     background: true,
-    holds: (run) => run.state === 'needs-you' && run.reason?.startsWith(blockedPrefix) === true,
+    scope: 'live-or-failed',
+    holds: (run, ctx) => {
+      if (run.status !== 'failed') return run.state === 'needs-you' && run.reason?.startsWith(blockedPrefix) === true
+      // Only the server identifies refused carried launches. An open or archive supersedes the list.
+      const blocked = ctx.blockedItems?.[run.id]
+      return !!blocked && !!run.finish_unopened && !run.archived_at && sameStanding(blocked, run)
+    },
     resolvers: (run) => [run.member_id],
-    reason: (run) => `Blocked: ${run.reason?.slice(blockedPrefix.length)}`,
-    action: () => terminalAction,
+    reason: (run, ctx) => run.status === 'failed' ? ctx.blockedItems![run.id].reason : `Blocked: ${run.reason?.slice(blockedPrefix.length)}`,
+    action: (run) => run.status === 'failed' ? openAction : terminalAction,
   }),
   condition({
     id: 'needs-input',
@@ -374,16 +438,9 @@ export const needsYouConditions: NeedsYouCondition[] = [
     background: true,
     // Any other needs-you is a request not loaded here yet, so it reads neutrally. With questions on, a
     // needs-input report is a question for whoever answers it: the member in control, else the owner.
-    holds: (run) => run.state === 'needs-you',
+    holds: (run) => run.state === 'needs-you' && run.reason !== 'turn interrupted' && !run.reason?.startsWith(blockedPrefix),
     resolvers: (run, ctx) => [asks(run) && ctx.workspaces[run.workspace_id]?.questions === true ? controller(run, ctx) ?? run.member_id : run.member_id],
-    reason: (run) => {
-      if (turnCutShort(run)) return `${plainReason(run.reason!)} · reply to continue`
-      const stalled = stallOf(run)
-      // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
-      if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
-      if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-      return asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || timerLoop(run) ? plainReason(run.reason!) : 'Open the session to see its request'
-    },
+    reason: (run) => inputReason(run) ?? 'Open the session to see its request',
     // A Background run takes no input.
     action: (run) => {
       const stalled = stallOf(run)
@@ -404,66 +461,18 @@ export const needsYouConditions: NeedsYouCondition[] = [
         ? plainReason(run.reason)
         : 'Agent reported failure; review the result. Session remains open for follow-up.',
   }),
-  // Mirrors the checkout-refused row in internal/sshd/attention.go and push.RefusedReason: after the
-  // failed row, and not while a success awaits review, which the server lists as ready.
+  // The server only sets checkout_refused for a live diff that cannot retry on its own.
   condition({
     id: 'checkout-refused',
     target: 'changes',
     background: true,
-    holds: (run) => run.checkout_refused !== undefined && !(run.review === 'ready' && run.state === 'finished' && !run.open_subsessions && !outcomeHeld(run)),
+    holds: (run) => run.checkout_refused !== undefined,
     resolvers: (run) => [run.member_id],
     reason: (run) => {
       const refused = run.checkout_refused!
       return `Diff not current: ${refused.error}${refused.reported ? ` Reported by the session: ${refused.reported}` : ''}`
     },
     since: (run) => run.checkout_refused?.since,
-    action: () => openAction,
-  }),
-  // Mirrors keptItems in internal/sshd/attention_checkout.go: it stands in for the session's ended or finished row.
-  condition({
-    id: 'checkout-kept',
-    target: 'run',
-    background: true,
-    always: true,
-    // An item lists an ended parent for its subsessions' checkouts, which no record of its own says.
-    holds: (run, ctx) =>
-      isTerminal(run.status) &&
-      !run.archived_at &&
-      (ctx.keptItems?.[run.id] !== undefined ||
-        (checkoutAttention(run) !== undefined && (!outcomeHeld(run) || (!ctx.keptItems && parentEnded(run, ctx))))),
-    resolvers: (run) => [run.member_id],
-    reason: (run, ctx) => {
-      const item = ctx.keptItems?.[run.id]
-      if (item !== undefined) return item
-      const kept = checkoutAttention(run)!
-      return `Checkout kept for branch ${kept.branch}${kept.error ? `: ${kept.error}` : ''}`
-    },
-    since: (run) => run.stateChangedAt,
-    action: () => openAction,
-  }),
-  // Mirrors endedItem in internal/sshd/attention.go, which alone can tell
-  // unmerged work on the branch apart.
-  condition({
-    id: 'ended',
-    state: (run) => (run.status === 'failed' ? 'failed' : 'interrupted'),
-    target: 'run',
-    background: true,
-    ended: true,
-    // A server item decides; without one the rule stands in, on the server's clock. An open or an
-    // archive this dashboard has heard of is newer than the list.
-    holds: (run, ctx) =>
-      endedStatus(run) &&
-      run.finish_unopened === true &&
-      !run.archived_at &&
-      (ctx.endedItems?.[run.id] !== undefined ||
-        (!(run.status === 'failed' && run.outcome_unseen === true) &&
-          ctx.now + (ctx.serverOffset ?? 0) - Date.parse(run.stateChangedAt) <= endedShownForMs &&
-          (!outcomeHeld(run) || (!ctx.endedItems && parentEnded(run, ctx))))),
-    resolvers: (run) => [run.member_id],
-    reason: (run, ctx) =>
-      ctx.endedItems?.[run.id] ??
-      `${run.status === 'failed' ? `Ended: ${(run.reason && plainReason(run.reason)) || 'failed'}` : 'Ended by a server restart'} before it finished · open it to see where it stopped`,
-    since: (run) => run.stateChangedAt,
     action: () => openAction,
   }),
 ]

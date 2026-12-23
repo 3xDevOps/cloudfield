@@ -240,7 +240,7 @@ describe('run presentation', () => {
   it.each(['ready', 'later'] as const)('keeps a %s review visible alongside a kept checkout', (review) => {
     const kept = { branch: 'preview', outcome: 'checkout-kept', kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'a stash holds work' } as const
     const session = toRecord(run({ status: 'completed', review, publish_refusals: [kept] }))
-    expect(presentRun(session, ctx).needsYou?.id).toBe('checkout-kept')
+    expect(groupOf(presentRun(session, ctx))).toBe('review')
     expect(presentRun(session, ctx, 'header').state).toBe('ready')
     expect(presentRun({ ...session, parent_run_id: 'parent' }, ctx, 'header').state).toBe('reported')
   })
@@ -324,17 +324,17 @@ describe('run presentation', () => {
     expect(Object.values(stateLabel)).toEqual([
       'Working', 'Waiting for agents', 'Waiting for CI', 'Waiting for process', 'Turn ended', 'Waiting', 'Answered', 'Needs you', 'Finished: review',
       'Failed', 'Disconnected', 'Completed', 'Finished: reported to its parent', 'Merged', 'Closed', 'Interrupted', 'Paused', 'Running', 'Possibly stalled',
-      'Agent not running', 'Closing',
+      'Agent not running', 'Terminal in use', 'Closing',
     ])
     expect(stateTone).toMatchObject({
       'waiting-agents': 'waiting', 'waiting-ci': 'waiting', 'waiting-tools': 'waiting', ended: 'ended', waiting: 'ended',
       'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting', 'not-running': 'disconnected',
-      closing: 'closed',
+      terminal: 'neutral', closing: 'closed',
     })
     expect(stateMark).toMatchObject({
       working: 'slide', running: 'slide', 'needs-you': 'ask', stalled: 'stall', 'waiting-agents': 'wait', waiting: 'wait', paused: 'pause',
       disconnected: 'sleep', 'not-running': 'sleep', ended: 'reply', answered: 'reply', ready: 'finish', closed: 'finish', completed: 'check',
-      reported: 'check', merged: 'merge', failed: 'cross', interrupted: 'cross',
+      reported: 'check', merged: 'merge', failed: 'cross', interrupted: 'cross', terminal: 'slide',
     })
   })
 

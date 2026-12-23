@@ -147,6 +147,12 @@ func TestACarriedSessionsStatusReasonReadsByKind(t *testing.T) {
 
 			written := attentionItems(t, e.testEnv, e.member.ID, protocol.AttentionListParams{})
 			agent, _ := assistantItems(t, e.testEnv, e.member.ID)
+			if finished != nil {
+				if len(written)+len(agent) != 0 {
+					t.Fatalf("ended sessions appear in attention: %+v, %+v", written, agent)
+				}
+				return
+			}
 			for _, run := range []*domain.Run{carried, ordinary} {
 				if strings.Contains(written[run.ID].Reason, "quokka") != tc.wrote || agent[run.ID].Reason != written[run.ID].Reason {
 					t.Errorf("the owner reads the item %q and their Assistant %q, want both as written", written[run.ID].Reason, agent[run.ID].Reason)

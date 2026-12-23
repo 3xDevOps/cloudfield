@@ -603,7 +603,7 @@ when it is your own session and no one controls it. Otherwise it waits about 45
 seconds for the member in control to approve or deny it. The assistant holds
 no control lease: a message, room post or mode switch from it that sets
 `control_session_id` or `control_generation` to a non-empty value is refused
-before any card. So is a room post from it that
+before any card. So is a message or room post from it that
 [mentions a teammate](local-gateway.md#mention-a-teammate).
 
 A message the assistant sends into a session (`run.inject`), or posts to its
@@ -1493,11 +1493,12 @@ not ask for updates. You are told when the session:
 | --- | --- |
 | Finished | The session's agent reported done, the session completed, failed or was stopped, or a member closed it as merged or abandoned |
 | Needs input | The agent asks for a permission, or asks a question or a form in a session that is not Background |
-| Needs attention | The session [needs you](failure-handling.md#needs-you) with no question pending: it reports `needs-input` or `blocked`, hit a usage limit, had its turn interrupted, disconnected, or failed and you have not seen it. Waiting on agents, CI or a process never notifies. The reason is worded as in [push notifications](networking.md#notifications) |
+| Needs attention | The session [needs you](failure-handling.md#needs-you) with no question pending: it reports `needs-input` or `blocked`, hit a usage limit, disconnected, or failed and you have not seen it. Waiting on agents, CI or a process never notifies. The reason is worded as in [push notifications](networking.md#notifications) |
 
-A notice appears in the assistant's transcript with a link to its watch, as a
-toast with a badge on the **Assistant** button, as an OS notification in the
-desktop app, and as a phone push. Your own sessions already push you when they need
+The assistant records finishes in the conversation without a toast or push.
+Set an explicit [watch](watches.md) to be notified on completion.
+Requests and blockers also raise a toast, a badge and a device notification.
+Your own sessions already push you when they need
 you, so the watch does not push those again
 ([no double pushes](watches.md#no-double-pushes)). Each state is announced
 once; a need the session stood in when the assistant acted on it is not

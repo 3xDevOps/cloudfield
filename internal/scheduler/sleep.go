@@ -78,11 +78,14 @@ type SleepState struct {
 	// can start a Standard session's agent on the recorded conversation.
 	ConversationError     string
 	ConversationResumable bool
+	// Changing says the run is neither asleep nor awake: it is falling
+	// asleep, or its wake is about to end.
+	Changing bool
 }
 
 // Sleep reports run's sleep state; a run that is awake, or still falling
-// asleep, has none but its ConversationError. One whose halted VM is being
-// saved to disk stays asleep in memory meanwhile.
+// asleep, has none but its ConversationError and Changing. One whose halted
+// VM is being saved to disk stays asleep in memory meanwhile.
 func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -91,7 +94,7 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 		return SleepState{}
 	}
 	if !entry.asleep() {
-		return SleepState{ConversationError: entry.conversationErr, ConversationResumable: entry.resumable}
+		return SleepState{ConversationError: entry.conversationErr, ConversationResumable: entry.resumable, Changing: entry.sleeping || entry.waking != nil}
 	}
 	since := entry.asleepSince
 	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil || entry.sleeping && entry.wakeWaits, ConversationError: entry.conversationErr, ConversationResumable: entry.resumable}

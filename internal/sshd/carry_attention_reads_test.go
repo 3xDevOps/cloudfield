@@ -65,12 +65,14 @@ func TestCarriedRequestsAndAsksReadByKind(t *testing.T) {
 	}
 
 	find := func(list protocol.AttentionListResult) (request *protocol.AttentionRequest, asked, went *protocol.AttentionItem) {
-		for i, it := range list.Items {
-			switch {
-			case it.RunID == string(run.ID) && it.Request != nil:
+		for _, it := range list.Items {
+			if it.RunID == string(run.ID) && it.Request != nil {
 				request = it.Request
-			case it.Question != nil && it.Question.ID == open:
-				asked = &list.Items[i]
+			}
+		}
+		for i, it := range list.Optional {
+			if it.Question != nil && it.Question.ID == open {
+				asked = &list.Optional[i]
 			}
 		}
 		for i, it := range list.Defaulted {
@@ -263,7 +265,7 @@ func TestCarriedAskGroupAndPicturesReadByKind(t *testing.T) {
 	c := newLiftEnv(t)
 	run, id := carriedAsk(t, c)
 	find := func(list protocol.AttentionListResult) *protocol.AttentionQuestion {
-		for _, it := range list.Items {
+		for _, it := range list.Optional {
 			if it.Question != nil && it.Question.ID == id {
 				return it.Question
 			}
@@ -408,7 +410,6 @@ func TestAnItemReadsByTheStatusItWasBuiltFrom(t *testing.T) {
 	}
 	working := status{domain.RunRunning, "", domain.ActivityWorking}
 	blocked := status{domain.RunNeedsAttention, "blocked: quokka later", domain.ActivityNeedsYou}
-	const stopped = " before it finished · open it to see where it stopped"
 	for _, tc := range []struct {
 		name, kind     string
 		built, later   status
@@ -418,10 +419,8 @@ func TestAnItemReadsByTheStatusItWasBuiltFrom(t *testing.T) {
 		{"disconnected, the server's reason", protocol.AttentionKindDisconnected, status{domain.RunNeedsAttention, "enhanced session ended: eof", domain.ActivityDisconnected}, blocked, "Agent disconnected: eof", "Agent disconnected: eof"},
 		{"blocked", protocol.AttentionKindBlocked, status{domain.RunNeedsAttention, "blocked: quokka", domain.ActivityNeedsYou}, working, "Blocked: quokka", line},
 		{"needs-input, the session's reason", protocol.AttentionKindNeedsInput, status{domain.RunNeedsAttention, "needs input: quokka", domain.ActivityNeedsYou}, working, "Agent asks: quokka", line},
-		{"needs-input, the server's reason", protocol.AttentionKindNeedsInput, status{domain.RunNeedsAttention, "turn interrupted", domain.ActivityNeedsYou}, blocked, "Turn interrupted · reply to continue", "Turn interrupted · reply to continue"},
+		{"needs-input, the server's reason", protocol.AttentionKindNeedsInput, status{domain.RunNeedsAttention, "turn ended: max_tokens", domain.ActivityNeedsYou}, blocked, "Stopped: the reply reached its token limit · reply to continue", "Stopped: the reply reached its token limit · reply to continue"},
 		{"failed, the session's reason", protocol.AttentionKindFailed, status{domain.RunNeedsAttention, "agent: quokka", domain.ActivityFailed}, working, "agent: quokka", line},
-		{"ended, the session's reason", protocol.AttentionKindEnded, status{domain.RunFailed, "agent: quokka", ""}, working, "Ended: agent: quokka" + stopped, line},
-		{"ended, the server's reason", protocol.AttentionKindEnded, status{domain.RunInterrupted, "server restarted", ""}, blocked, "Ended by a server restart" + stopped, "Ended by a server restart" + stopped},
 	} {
 		for _, ordinary := range []bool{false, true} {
 			name, want := tc.name, tc.agent
@@ -557,7 +556,7 @@ func TestAnItemsTitleFollowsTheStoredTitle(t *testing.T) {
 // TestAnItemWhoseSessionIsGoneFailsTheList: a list whose item's session is
 // deleted once the item is built is refused, whatever run the item was
 // built from, also when the session goes as the list asks who reads its
-// text; an entry of Kept whose session goes then leaves the item.
+// text.
 func TestAnItemWhoseSessionIsGoneFailsTheList(t *testing.T) {
 	c := newLiftEnv(t)
 	f := keptFamily{testEnv: c.testEnv, t: t}
@@ -581,7 +580,7 @@ func TestAnItemWhoseSessionIsGoneFailsTheList(t *testing.T) {
 
 	agent := context.WithValue(t.Context(), assistantCallKey{}, true)
 	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
-	for _, kept := range []bool{false, true} {
+	{
 		gone := f.session("typed")
 		if err := c.store.CreateRun(t.Context(), gone); err != nil {
 			t.Fatal(err)
@@ -595,13 +594,7 @@ func TestAnItemWhoseSessionIsGoneFailsTheList(t *testing.T) {
 			}
 		}}
 		c.srv.cfg.Carry = carry.NewService(asked, c.marks, &carrytest.Sink{})
-		if kept {
-			items = []protocol.AttentionItem{{Kind: protocol.AttentionKindCheckoutKept, RunID: string(other.ID), Reason: "Checkout kept for 1 subsession",
-				Kept: []protocol.AttentionKept{{RunID: string(gone.ID), Title: "quokka", Reason: "quokka"}}}}
-			if err := c.srv.attentionReads(agent, bob.ID, nil, items); err != nil || len(items[0].Kept) != 0 {
-				t.Errorf("the item reads %+v, %v, want no entry", items, err)
-			}
-		} else {
+		{
 			items = []protocol.AttentionItem{{Kind: protocol.AttentionKindBlocked, RunID: string(gone.ID), Reason: "Blocked: quokka"}}
 			if err := c.srv.attentionReads(agent, bob.ID, map[domain.RunID]*domain.Run{gone.ID: gone}, items); !errors.Is(err, store.ErrNotFound) {
 				t.Errorf("the list reads %+v, %v, want the session not found", items, err)

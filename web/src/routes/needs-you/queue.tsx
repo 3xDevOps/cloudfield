@@ -5,25 +5,42 @@ import { Kbd } from '@/components/ui/kbd'
 import { cn } from '@/lib/utils'
 
 /** The Waiting list's keys: the request they act on, and how a request moves to the end of the list. */
-export const Queue = createContext<{ current?: string; onCurrent: (key: string) => void; onLater: (key: string) => void } | null>(null)
+export const Queue = createContext<{ current?: string; onCurrent: (key: string) => void; onLater: (key: string) => void; onIgnore: (key: string) => void; restoring: boolean } | null>(null)
 
 /**
  * Where a request card stands in the Waiting list. `held`: the keys act on it. `item` goes on its list item, which
  * takes the keys when anything in it gets focus. `later` puts it off; outside the list there is none.
  */
-export function useQueued(key: string) {
+export function useQueued(key: string, group = false) {
   const queue = useContext(Queue)
   const held = queue?.current === key
   return {
     held,
     item: queue ? { 'data-queue-key': key, onFocus: () => queue.onCurrent(key) } : {},
-    later: queue && (
-      <Button type="button" variant="ghost" size="sm" className="ml-auto max-md:flex-none!" aria-keyshortcuts={held ? 'Escape' : undefined} onClick={() => queue.onLater(key)}>
-        Later
-        {held && <Kbd aria-hidden className="coarse:hidden">Esc</Kbd>}
-      </Button>
+    later: queue && !(group && queue.restoring) && (
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1 max-md:flex-none!">
+        {!queue.restoring && (
+          <Button type="button" variant="ghost" size="sm" aria-keyshortcuts={held ? 'Escape' : undefined} onClick={() => queue.onLater(key)}>
+            Later
+            {held && <Kbd aria-hidden className="coarse:hidden">Esc</Kbd>}
+          </Button>
+        )}
+        {!group && <IgnoreButton id={key} />}
+      </span>
     ),
   }
+}
+
+export function IgnoreButton({ id, label }: { id: string; label?: string }) {
+  const queue = useContext(Queue)
+  if (!queue) return null
+  const action = queue.restoring ? 'Restore' : 'Ignore'
+  return (
+    <Button type="button" variant="ghost" size="sm" aria-label={label && `${action}: ${label}`}
+      title={queue.restoring ? 'Return to Waiting' : 'Hide on this device without answering'} onClick={() => queue.onIgnore(id)}>
+      {action}
+    </Button>
+  )
 }
 
 /** What an answer did, once the server took it, until the list drops the request; a second tap could only be refused. */

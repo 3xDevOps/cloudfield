@@ -464,8 +464,7 @@ const roomMessageCols = `id, workspace_id, run_id, actor_id, actor_display_name,
 
 // roomMessageSelect is what scanRoomMessage reads: roomMessageCols and the
 // message's mentions. id is the message's, since room_mentions has none.
-const roomMessageSelect = roomMessageCols + `, (SELECT json_group_array(json_object('member_id', member_id, 'start', start, 'length', length) ORDER BY start)
-	FROM room_mentions WHERE message_id = id)`
+const roomMessageSelect = roomMessageCols + `, ` + roomMentionsJSON
 
 const evidencePacketCols = `id, workspace_id, run_id, origin_kind, origin_id, owner_id, creator_id, publication_owner, trigger, objective, captured_at, expires_at, availability, expired_at, event_boundary, base_revision, retained_revision, changed_files, sources, related_room_message_ids, unresolved_facts, next_action, provenance, idempotency_key, created_at, updated_at, captures, verification_notes`
 
@@ -562,11 +561,8 @@ func (d *DB) createRoomMessage(ctx context.Context, m *RoomMessage, steerState R
 		if inserted, txErr = res.RowsAffected(); txErr != nil || inserted == 0 {
 			return txErr
 		}
-		for _, mention := range m.Mentions {
-			if _, txErr = tx.ExecContext(ctx, `INSERT INTO room_mentions (message_id, member_id, start, length) VALUES (?, ?, ?, ?)`,
-				id, mention.MemberID, mention.Start, mention.Length); txErr != nil {
-				return mapConstraint(txErr, ErrNotFound)
-			}
+		if txErr = saveMentions(ctx, tx, id, m); txErr != nil {
+			return txErr
 		}
 		return markMessage(ctx, tx, m.RunID, m.ActorID, m.Via != "", created)
 	})

@@ -289,15 +289,16 @@ func needLines(it protocol.AttentionItem, r protocol.Run) []string {
 			add("%s", line)
 		}
 	case protocol.AttentionKindNeedsInput, protocol.AttentionKindBlocked:
+		if domain.CarriedRefusal(it.Reason) {
+			add("resolve the launch refusal before starting again")
+			break
+		}
 		if it.Stalled == string(domain.StallMessageBehindTurn) {
 			// A message would wait behind the same turn.
 			add(named("cloudfield interrupt %s"), run)
 			break
 		}
 		add(named("cloudfield message %s \"<reply>\""), run)
-	case protocol.AttentionKindReady:
-		add(named("cloudfield publish %s"), run)
-		add(named("cloudfield close %s --outcome merged"), run)
 	case protocol.AttentionKindFailed:
 		add(named("cloudfield logs %s"), run)
 		add(named("cloudfield message %s \"<reply>\""), run)
@@ -522,10 +523,12 @@ func pending(c *protocol.Client, r protocol.Run, id string) (*protocol.Attention
 	if err := c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: r.WorkspaceID, DefaultedSince: r.CreatedAt}, &listed); err != nil {
 		return nil, err
 	}
-	items := slices.Concat(listed.Items, slices.DeleteFunc(listed.Defaulted, func(it protocol.AttentionItem) bool { return it.Question.Ended }))
-	for i := range items {
-		if items[i].RunID == r.ID && answerID(items[i]) == id {
-			return &items[i], nil
+	for it := range listed.All() {
+		if it.RunID == r.ID && answerID(it) == id {
+			if q := it.Question; q != nil && q.Ended && q.State == protocol.QuestionDefaulted {
+				break
+			}
+			return &it, nil
 		}
 	}
 	if slices.ContainsFunc(r.PendingInputs, func(in domain.RunInputRequest) bool { return in.ID == id }) {
