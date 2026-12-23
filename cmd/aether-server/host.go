@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 
@@ -27,13 +30,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+
+	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 )
 
 const hostUsage = `usage: cloudfield-server host join-code [--address <host:port>] [--config <file>]
-       cloudfield-server host join <server host:port> [--data-dir <dir>] [--yes] [--no-service] [--bare-vms]
+       cloudfield-server host join <server host:port> [--name <name>] [--data-dir <dir>] [--yes] [--no-service] [--bare-vms]
        cloudfield-server host serve [--data-dir <dir>]
        cloudfield-server host status [--data-dir <dir>]
+       cloudfield-server host drain [--data-dir <dir>] [--cancel]
+       cloudfield-server host discard-sessions [--data-dir <dir>] [--yes]
        cloudfield-server host list [--config <file>]
        cloudfield-server host remove <host-id> [--config <file>]
        cloudfield-server host freeze-group [--data-dir <dir>] [--reason stopped|sleep]`
@@ -44,8 +52,7 @@ const workerPreviewEnv = "CLOUDFIELD_WORKER_PREVIEW"
 
 const hostPreviewUsage = `
        cloudfield-server host join --fleet <file> [--token-file <file>] [--data-dir <dir>] [--no-service]
-       cloudfield-server host selftest [--data-dir <dir>] [--profile shared|control|own]
-       cloudfield-server host drain [--data-dir <dir>] [--cancel]`
+       cloudfield-server host selftest [--data-dir <dir>] [--profile shared|control|own]`
 
 func workerPreview() bool { return os.Getenv(workerPreviewEnv) == "1" }
 
@@ -82,15 +89,16 @@ func hostCmd(args []string) error {
 	fset := flag.NewFlagSet("host "+sub, flag.ExitOnError)
 	dataDir := fset.String("data-dir", server.DefaultDataDir, "this machine's host data directory: its key, its link and the link's status")
 	preview := workerPreview()
-	if !preview && (sub == "selftest" || sub == "drain") {
+	if !preview && sub == "selftest" {
 		return unknownHostCommand(sub)
 	}
 	var yes, noService, cancel, bareVMs *bool
-	fleet, tokenFile, profile := new(string), new(string), new(string)
+	fleet, tokenFile, profile, name := new(string), new(string), new(string), new(string)
 	switch sub {
 	case "join":
 		bareVMs = fset.Bool("bare-vms", false, "also run bare VMs for the server: VMs made from an image by its digest, with no home, login or network, each ended at a time this machine enforces")
 		yes = fset.Bool("yes", false, "join without asking; the code is still read from stdin")
+		fset.StringVar(name, "name", "", "what people see this machine as, such as build-box; asked for without it, and this machine's hostname with --yes")
 		noService = fset.Bool("no-service", false, "do not install and start "+serversetup.HostServiceName+".service; run `"+selfupdate.ServerCommand()+" host serve` yourself")
 		if preview {
 			fset.StringVar(fleet, "fleet", "", "join the fleet service this JSON file names (url, pin, identity) instead of one server")
@@ -98,6 +106,8 @@ func hostCmd(args []string) error {
 		}
 	case "drain":
 		cancel = fset.Bool("cancel", false, "end a drain that this command started")
+	case "discard-sessions":
+		yes = fset.Bool("yes", false, "delete them without asking")
 	case "selftest":
 		fset.StringVar(profile, "profile", "", "the host profile to hold this machine to: shared, control or own (the default); a machine that joined a fleet uses the fleet's")
 	}
@@ -119,13 +129,13 @@ func hostCmd(args []string) error {
 		if *fleet != "" {
 			return hostFleetJoin(context.Background(), os.Stdout, os.Stdin, dir, *fleet, *tokenFile, *noService)
 		}
-		return hostJoin(context.Background(), os.Stdout, os.Stdin, dir, primary, *yes, *noService, *bareVMs)
+		return hostJoin(context.Background(), os.Stdout, os.Stdin, dir, primary, *name, *yes, *noService, *bareVMs)
 	case "serve":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if _, err := fleetlink.ReadJoined(dir); err == nil {
+		if joined, err := fleetlink.ReadJoined(dir); err == nil && !joined.OfServer {
 			return hostFleetServe(ctx, dir)
-		} else if !errors.Is(err, fleetlink.ErrNotJoined) {
+		} else if err != nil && !errors.Is(err, fleetlink.ErrNotJoined) {
 			return err
 		}
 		return hostServe(ctx, dir)
@@ -133,6 +143,15 @@ func hostCmd(args []string) error {
 		return hostStatus(os.Stdout, dir, time.Now())
 	case "selftest":
 		return hostSelfTest(context.Background(), os.Stdout, fleetMachine(dir), *profile)
+	case "discard-sessions":
+		if os.Geteuid() != 0 {
+			return errors.New("deleting this machine's sessions needs root: run it with sudo")
+		}
+		ask := askYes(os.Stdin)
+		if *yes {
+			ask = nil
+		}
+		return discardSessions(context.Background(), os.Stdout, dir, ask)
 	case "drain":
 		if *cancel {
 			return hostDrainCancel(os.Stdout, dir)
@@ -144,9 +163,9 @@ func hostCmd(args []string) error {
 
 func unknownHostCommand(sub string) error {
 	if workerPreview() {
-		return fmt.Errorf("unknown host command %q (want join-code, join, serve, status, selftest, drain or freeze-group)", sub)
+		return fmt.Errorf("unknown host command %q (want join-code, join, serve, status, drain, discard-sessions, list, remove, selftest or freeze-group)", sub)
 	}
-	return fmt.Errorf("unknown host command %q (want join-code, join, serve, status or freeze-group)", sub)
+	return fmt.Errorf("unknown host command %q (want join-code, join, serve, status, drain, discard-sessions, list, remove or freeze-group)", sub)
 }
 
 func hostJoinCodeCmd(args []string) error {
@@ -257,7 +276,11 @@ func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now
 // hostJoin joins this machine to the primary at addr with a code read
 // from the terminal, input hidden, or from stdin: never an argument, which
 // would leave it in the shell's history and the process list.
-func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr string, yes, noService, bareVMs bool) error {
+//
+// Without noService the machine is to run the server's sessions: it is
+// checked before the code is used up, given what session VMs need, and its
+// service is started and waited for until it says what it can do.
+func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr, name string, yes, noService, bareVMs bool) error {
 	if _, _, err := hostproto.ParseJoinCode(addr); err == nil {
 		return errors.New("that is the join code, not the server's address: give the host:port `cloudfield-server host join-code` printed, and paste the code when asked")
 	}
@@ -272,6 +295,18 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	}
 	if !noService && os.Geteuid() != 0 {
 		return fmt.Errorf("installing %s.service needs root: run it with sudo, or add --no-service and run `%s host serve` yourself", serversetup.HostServiceName, selfupdate.ServerCommand())
+	}
+	if err := checkMachineName(name); err != nil {
+		return err
+	}
+	if err := clearRemovedJoin(ctx, w, dataDir, noService); err != nil {
+		return err
+	}
+	sessions := !noService && !bareVMs
+	if sessions {
+		if err := checkSessionHost(dataDir); err != nil {
+			return err
+		}
 	}
 	file, isFile := stdin.(*os.File)
 	tty := isFile && term.IsTerminal(int(file.Fd()))
@@ -297,15 +332,33 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "this machine joins the Cloudfield server at %s, server id %s, as a host: a machine that runs session VMs for it\n", addr, serverID)
-	if !yes {
-		if !tty {
-			return errors.New("add --yes to join without asking when the code comes from stdin")
+	if !yes && !tty {
+		return errors.New("add --yes to join without asking when the code comes from stdin")
+	}
+	lines := bufio.NewReader(stdin)
+	if !yes && name == "" {
+		_, _ = fmt.Fprintf(os.Stderr, "name for this machine [%s]: ", hostlink.MachineName())
+		answer, _ := lines.ReadString('\n')
+		name = strings.TrimSpace(answer)
+		if err = checkMachineName(name); err != nil {
+			return err
 		}
+	}
+	name = cmp.Or(name, hostlink.MachineName())
+	_, _ = fmt.Fprintf(w, "this machine joins the Cloudfield server at %s, server id %s, as %q: sessions of that server run here\n", addr, serverID, name)
+	if sessions {
+		_, _ = fmt.Fprintln(w, "it installs the packages session VMs need that are missing, Cloud Hypervisor and the guest kernel, and follows the server's updates by itself")
+	}
+	if !yes {
 		_, _ = fmt.Fprint(os.Stderr, "join? [y/N] ")
-		answer, _ := bufio.NewReader(stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+		answer, _ := lines.ReadString('\n')
+		if !isYes(answer) {
 			return errors.New("not joined")
+		}
+	}
+	if sessions {
+		if err = prepareVMHost(ctx, w, selfupdate.DefaultChecker().BaseURL(), server.DefaultVMKernel, dataDir); err != nil {
+			return fmt.Errorf("nothing was joined and the join code is not used up: %w", err)
 		}
 	}
 	unlock, err := fleetlink.LockJoin(dataDir)
@@ -318,7 +371,7 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 	if err = refuseFleetWorker(dataDir); err != nil {
 		return err
 	}
-	joined, err := hostlink.Join(ctx, dataDir, addr, code, "", bareVMs)
+	joined, err := hostlink.Join(ctx, dataDir, addr, code, name, bareVMs)
 	if err != nil {
 		return err
 	}
@@ -339,12 +392,176 @@ func hostJoin(ctx context.Context, w io.Writer, stdin io.Reader, dataDir, addr s
 		return fmt.Errorf("joined, but %w", err)
 	}
 	_, _ = fmt.Fprintf(w, "this machine's key: %s\nkeep it: a super admin compares it with the key the server holds for this host before turning this machine on\n", joined.Fingerprint)
+	if sessions {
+		return awaitSessionHost(ctx, w, dataDir)
+	}
 	return nil
 }
 
-// refuseFleetWorker is nil on a machine that joined no fleet.
+// checkMachineName is nil for a name the server lists a machine under.
+// None at all is this machine's hostname.
+func checkMachineName(name string) error {
+	if utf8.RuneCountInString(name) > 64 || strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("--name %q: a machine's name is at most 64 characters on one line", name)
+	}
+	return nil
+}
+
+func isYes(answer string) bool {
+	a := strings.ToLower(strings.TrimSpace(answer))
+	return a == "y" || a == "yes"
+}
+
+func askYes(stdin io.Reader) func(string) (bool, error) {
+	return func(question string) (bool, error) {
+		if file, ok := stdin.(*os.File); !ok || !term.IsTerminal(int(file.Fd())) {
+			return false, errors.New("add --yes to go on without a terminal to ask on")
+		}
+		_, _ = fmt.Fprint(os.Stderr, question)
+		answer, _ := bufio.NewReader(stdin).ReadString('\n')
+		return isYes(answer), nil
+	}
+}
+
+// clearRemovedJoin makes a machine its server removed ready to join again:
+// it forgets the join and the key, which the server refuses for good. A
+// machine that is still listed, or still holds sessions, is not touched.
+func clearRemovedJoin(ctx context.Context, w io.Writer, dataDir string, noService bool) error {
+	link, err := hostlink.ReadLink(dataDir)
+	if errors.Is(err, hostlink.ErrNotJoined) || err == nil && link.Pinned() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	joined, err := fleetlink.ReadJoined(dataDir)
+	if err != nil && !errors.Is(err, fleetlink.ErrNotJoined) {
+		return err
+	}
+	if err == nil && !joined.OfServer {
+		return nil
+	}
+	enrolled := err == nil
+	removed, err := hostlink.Removed(ctx, dataDir)
+	switch {
+	case err != nil && !enrolled:
+		return nil
+	case err != nil:
+		return fmt.Errorf("this machine already joined the Cloudfield server at %s, which cannot be asked whether it removed it: %w", link.Primary, err)
+	case !removed:
+		return fmt.Errorf("this machine already joined the Cloudfield server at %s as host %s; see `%s host status`. To join again or elsewhere, first remove it on that server: sudo %s host remove %s",
+			link.Primary, link.HostID, selfupdate.ServerCommand(), selfupdate.ServerCommand(), link.HostID)
+	}
+	held, err := heldSessions(dataDir)
+	if err != nil {
+		return err
+	}
+	if len(held) > 0 {
+		return fmt.Errorf("the server at %s removed this machine, and it still holds %d sessions of that server. Delete them first, with the work in them that was not saved: sudo %s host discard-sessions", link.Primary, len(held), selfupdate.ServerCommand())
+	}
+	if !noService {
+		if err = stopHostService(ctx); err != nil {
+			return err
+		}
+	}
+	if err = forgetJoin(dataDir); err != nil {
+		return fmt.Errorf("forget the join the server at %s ended: %w", link.Primary, err)
+	}
+	_, _ = fmt.Fprintf(w, "the server at %s had removed this machine: it joins as a new one, with a new key\n", link.Primary)
+	return nil
+}
+
+// forgetJoin deletes this machine's key and everything `host join` and
+// `host serve` keep of a server, but the lock of a join and the log of
+// freezes.
+func forgetJoin(dataDir string) error {
+	host := filepath.Join(dataDir, "host")
+	entries, err := os.ReadDir(host)
+	if err != nil {
+		return err
+	}
+	// link.json goes last: with it there, a forget that was cut short is
+	// begun again by the next join.
+	for _, e := range entries {
+		if n := e.Name(); n == "join.lock" || n == "freeze.jsonl" || n == filepath.Base(hostlink.LinkPath(dataDir)) {
+			continue
+		}
+		if err = os.RemoveAll(filepath.Join(host, e.Name())); err != nil {
+			return err
+		}
+	}
+	if err = os.Remove(hostlink.LinkPath(dataDir)); err != nil {
+		return err
+	}
+	if err = os.Remove(hostlink.KeyPath(dataDir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// stopHostService stops host serve, where its unit is installed.
+func stopHostService(ctx context.Context) error {
+	if _, err := os.Stat(serversetup.HostUnitPath); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	_, err := runSystemctl(ctx, "stop", serversetup.HostServiceName)
+	return err
+}
+
+// joinWait is how long host join waits for the service it started to
+// finish this machine's checks.
+var joinWait = 90 * time.Second
+
+// awaitSessionHost waits until host serve said what this machine can do,
+// and prints it. What it says goes on being true or not after that: the
+// service keeps trying whatever is missing.
+func awaitSessionHost(ctx context.Context, w io.Writer, dataDir string) error {
+	_, _ = fmt.Fprintln(w, "checking this machine with the server ...")
+	began := time.Now()
+	for time.Since(began) < joinWait {
+		st, err := fleetlink.ReadStatus(dataDir)
+		if err == nil && st.Accepted && st.State != fleetv1.StateTesting {
+			if st.State == fleetv1.StateReady {
+				_, _ = fmt.Fprintln(w, "done: this machine can run sessions. It takes none until a super admin turns it on in the dashboard, under Machines")
+				return nil
+			}
+			break
+		}
+		if state, stateErr := readOwnState(dataDir); stateErr == nil && state.Enrol == hostlink.ErrNoFleet.Error() {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	_, _ = fmt.Fprintf(w, "joined, but this machine cannot run sessions yet. It keeps trying; see how it goes with: sudo %s host status\n", selfupdate.ServerCommand())
+	return ownStatus(w, dataDir)
+}
+
+// removedStatus says what is left on a machine its server removed, and
+// what to do with it.
+func removedStatus(w io.Writer, dataDir string) error {
+	held, err := heldSessions(dataDir)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(w, "the server removed this machine")
+	if len(held) > 0 {
+		_, _ = fmt.Fprintf(w, "it still holds %d sessions, which stay stopped. Delete them, with the work in them that was not saved: sudo %s host discard-sessions\n", len(held), selfupdate.ServerCommand())
+	}
+	_, _ = fmt.Fprintf(w, "to join again, make a new code on the server and run: sudo %s host join <address>\n", selfupdate.ServerCommand())
+	return nil
+}
+
+// refuseFleetWorker is nil on a machine that joined no fleet but the server
+// it is a host of.
 func refuseFleetWorker(dataDir string) error {
 	joined, err := fleetlink.ReadJoined(dataDir)
+	if err == nil && joined.OfServer {
+		return nil
+	}
 	if err == nil {
 		return fmt.Errorf("this machine is worker %s of the fleet at %s and cannot also be a host of one Cloudfield server: use another machine", joined.WorkerID, joined.URL)
 	}
@@ -374,9 +591,9 @@ func startHostService(w io.Writer, dataDir string) error {
 
 // hostStatus prints the link as `host serve` last wrote it.
 func hostStatus(w io.Writer, dataDir string, now time.Time) error {
-	if joined, err := fleetlink.ReadJoined(dataDir); err == nil {
+	if joined, err := fleetlink.ReadJoined(dataDir); err == nil && !joined.OfServer {
 		return fleetStatus(w, dataDir, joined, now)
-	} else if !errors.Is(err, fleetlink.ErrNotJoined) {
+	} else if err != nil && !errors.Is(err, fleetlink.ErrNotJoined) {
 		return err
 	}
 	link, err := hostlink.ReadLink(dataDir)
@@ -422,6 +639,14 @@ func hostStatus(w io.Writer, dataDir string, now time.Time) error {
 		_, _ = fmt.Fprintf(w, ", mode %s", st.Mode)
 	}
 	_, _ = fmt.Fprintln(w)
+	if err = ownStatus(w, dataDir); err != nil {
+		return err
+	}
+	if st.State == hostlink.StateRefused && st.Error == sshd.BannerNotAHost {
+		if err = removedStatus(w, dataDir); err != nil {
+			return err
+		}
+	}
 	if u := hostfreeze.Unconfirmed(dataDir); u != "" {
 		_, _ = fmt.Fprintf(w, "session VMs: freeze not confirmed, %s\n", u)
 	}

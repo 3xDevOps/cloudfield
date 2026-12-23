@@ -126,7 +126,7 @@ func TestHostJoinRefusals(t *testing.T) {
 		{"no code", t.TempDir(), "server.example:2222", "", true, "join code"},
 	} {
 		var out bytes.Buffer
-		err := hostJoin(ctx, &out, strings.NewReader(c.stdin), c.dir, c.addr, c.yes, true, false)
+		err := hostJoin(ctx, &out, strings.NewReader(c.stdin), c.dir, c.addr, "", c.yes, true, false)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v; want %q", c.name, err, c.want)
 		}
@@ -148,7 +148,7 @@ func TestHostJoinBareVMs(t *testing.T) {
 		p := testprimary.Start(t, "127.0.0.1:0")
 		dir := t.TempDir()
 		var out bytes.Buffer
-		if err := hostJoin(t.Context(), &out, strings.NewReader(p.Code), dir, p.Addr(), true, true, c.bare); err != nil {
+		if err := hostJoin(t.Context(), &out, strings.NewReader(p.Code), dir, p.Addr(), "", true, true, c.bare); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		if says := strings.Contains(out.String(), "bare VMs"); says != c.bare || !strings.Contains(out.String(), c.want) {

@@ -72,6 +72,9 @@ type workerParts struct {
 	// state disk holds: the name a controller gives it, and where it
 	// appears in the VM.
 	StateName, StateTarget string
+	// Own is set on a machine that belongs to one team: its fleet service
+	// is that team's server, which is asked again soon after it refused.
+	Own bool
 }
 
 func (p workerParts) check() error {
@@ -342,6 +345,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	}
 	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.List) }
 	opts.Released = func() error { return workerNeverHeld(dir) }
+	if parts.Own {
+		// The one server of the machine releases each VM itself, or
+		// removes the machine: an empty one is drained.
+		opts.Released = func() error { return nil }
+	}
 	// A machine that cannot put in force what it stored settles first,
 	// with the group still frozen: it serves its fleet link alone and
 	// takes only limits and settings until they are in force.
@@ -496,10 +504,14 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Vsock:    engine.VsockPath,
 	})
 
+	refused := fleetsession.RefusedRetry
+	if parts.Own {
+		refused = ownRefusedRetry
+	}
 	return serveWithWorkerFence(ctx, sessions.KeepFence, freezer.Feed, func(serving context.Context) error {
 		background, stop := context.WithCancel(serving)
 		var running sync.WaitGroup
-		running.Go(func() { sessions.KeepLinks(background, connect) })
+		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
 		running.Go(func() { sendInventory(background, dir, sender) })
 		defer func() {
 			stop()
