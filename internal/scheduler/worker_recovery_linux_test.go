@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,6 +51,7 @@ type linkedRuntime struct {
 	inspects, attaches int
 	asks               []bool
 	lostSupervisor     runtime.ExecIdentity
+	missedSignals      int
 	inspected, asked   int
 	destroyed          []runtime.ID
 	// sandbox is the session's, and swept the container that the sweep of
@@ -444,6 +446,66 @@ func TestATurnRunsOnThroughACutConnection(t *testing.T) {
 	}
 	if prompts := all[agents-1].wire.prompts(t); len(prompts) != 1 {
 		t.Errorf("the agent got %d prompts, want the one the member sent", len(prompts))
+	}
+}
+
+func (r *linkedRuntime) Signal(ctx context.Context, id runtime.ID, sig syscall.Signal) error {
+	if r.drop(&r.missedSignals) {
+		return errLinkDown
+	}
+	return r.acpRuntime.Signal(ctx, id, sig)
+}
+
+func (r *linkedRuntime) WorkerSignal(id runtime.ID, sig syscall.Signal) func(context.Context) error {
+	return func(ctx context.Context) error { return r.Signal(ctx, id, sig) }
+}
+
+func TestWorkerCompletionSurvivesALostSignal(t *testing.T) {
+	for _, tc := range []struct {
+		sig    syscall.Signal
+		status domain.RunStatus
+	}{
+		{syscall.SIGUSR1, domain.RunCompleted},
+		{syscall.SIGUSR2, domain.RunFailed},
+	} {
+		t.Run(tc.sig.String(), func(t *testing.T) {
+			t.Parallel()
+			link := &linkedRuntime{missedSignals: 1}
+			s, run, _ := restartTaskOnWorkers(t, link, &recoveringWorkers{}, nil, acpmock.PromptWait, domain.LaunchHeadless)
+			waitFor(t, "the recovered turn", func() bool { return inFlight(s, run) })
+			s.mu.Lock()
+			entry := s.runs[run]
+			s.mu.Unlock()
+			ok := tc.sig == syscall.SIGUSR1
+			s.acp.endOneShot(entry, s.acp.current(run), ok, turnEndReport("cancelled"))
+			waitFor(t, "completion after a lost signal", func() bool {
+				row, err := s.cfg.Store.GetRun(t.Context(), run)
+				return err == nil && row.Status == tc.status
+			})
+			if sent := link.sent(); len(sent) != 1 || sent[0] != tc.sig {
+				t.Errorf("sent %v, want only %v", sent, tc.sig)
+			}
+		})
+	}
+}
+
+func TestWorkerMessagesWaitUntilAdoptionIsPublished(t *testing.T) {
+	entry := &supervised{keeperAdopted: true, agentKeeper: &keeperRecord{}}
+	s := &Scheduler{
+		runs:             map[domain.RunID]*supervised{"run": entry},
+		workerRecovering: map[domain.RunID]bool{"run": true},
+	}
+	if _, got := s.Reattached("run"); got != collab.Undecided {
+		t.Errorf("during adoption: got %v, want Undecided", got)
+	}
+	delete(s.workerRecovering, "run")
+	entry.workerReopening = true
+	if _, got := s.Reattached("run"); got != collab.Undecided {
+		t.Errorf("during reconnect: got %v, want Undecided", got)
+	}
+	entry.workerReopening = false
+	if _, got := s.Reattached("run"); got != collab.Adopted {
+		t.Errorf("published: got %v, want Adopted", got)
 	}
 }
 

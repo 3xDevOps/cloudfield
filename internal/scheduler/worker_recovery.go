@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -67,6 +68,36 @@ func (s *Scheduler) recoverOnWorkers(active []*domain.Run) {
 			})
 		}
 	}
+}
+
+// retryCompletion waits outside the run's operation lock so a stop or
+// move can proceed while the worker is away. send names only the old VM.
+func (d *acpDriver) retryCompletion(entry *supervised, r *acpRun, cid runtime.ID, send func(context.Context) error, err error) {
+	s := d.s
+	s.goMove(func() {
+		wait := cmp.Or(s.cfg.workerRetry, workerRetryInitial)
+		for err != nil && !errors.Is(err, runtime.ErrNotFound) && !errors.Is(err, guest.ErrVMNotRunning) {
+			slog.Warn("scheduler: retry the background run's completion", "run", entry.runID, "error", err, "after", wait)
+			select {
+			case <-s.superCtx.Done():
+				return
+			case <-time.After(wait):
+			}
+			unlock := d.lockOp(entry.runID)
+			s.mu.Lock()
+			owned := s.runs[entry.runID] == entry && entry.containerID == cid && !entry.killRequested && !entry.finalizing && entry.end == nil && !entry.moving
+			s.mu.Unlock()
+			if now := d.current(entry.runID); !owned || now != nil && now != r || s.superCtx.Err() != nil {
+				unlock()
+				return
+			}
+			ctx, cancel := context.WithTimeout(s.superCtx, workerProofTimeout)
+			err = send(ctx)
+			cancel()
+			unlock()
+			wait = min(2*wait, workerRetryMax)
+		}
+	})
 }
 
 // reopenOnWorker starts opening entry's conversation again once its worker

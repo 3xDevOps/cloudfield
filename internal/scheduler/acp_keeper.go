@@ -329,13 +329,14 @@ func (s *Scheduler) Reattached(run domain.RunID) (delivered []string, state coll
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch entry := s.runs[run]; {
-	case entry != nil && entry.keeperAdopted:
-		return entry.keeperDelivered, collab.Adopted
-	case s.workerRecovering[run]:
+	// The keeper answers before the session can accept redelivery.
+	case s.workerRecovering[run] || entry != nil && entry.workerReopening:
 		return nil, collab.Undecided
 	case entry == nil:
 		return nil, collab.Restored
-	case (entry.paused || entry.resuming || entry.waking != nil || entry.workerReopening) && entry.agentKeeper != nil:
+	case entry.keeperAdopted:
+		return entry.keeperDelivered, collab.Adopted
+	case (entry.paused || entry.resuming || entry.waking != nil) && entry.agentKeeper != nil:
 		return nil, collab.Undecided
 	}
 	return nil, collab.Restored
