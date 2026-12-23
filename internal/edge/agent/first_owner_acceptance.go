@@ -10,9 +10,22 @@ import (
 
 // A transfer or a later claim replaces the whole account file. Even a
 // transfer back to the same principal cannot recreate the original mark.
-type originalOwner struct {
+type ownerRecord struct {
 	edgeproto.Account
 	ProvisioningSHA256 string `json:"provisioning_sha256,omitempty"`
+}
+
+func (s *State) ownerRecord() (*ownerRecord, error) {
+	name, err := s.ownerName()
+	if err != nil || name == "" {
+		return nil, err
+	}
+	var record ownerRecord
+	ok, err := s.read(name, &record)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &record, nil
 }
 
 // OriginalFirstOwner never finishes a partial claim or creates a lock file.
@@ -30,11 +43,6 @@ func (s *State) OriginalFirstOwner(statementID, digest string, principal edgepro
 		digest == "" || use.ProvisioningSHA256 != digest {
 		return false, err
 	}
-	name, err := s.ownerName()
-	if err != nil || name == "" {
-		return false, err
-	}
-	var owner originalOwner
-	ok, err = s.read(name, &owner)
-	return ok && owner.ProvisioningSHA256 == digest && edgeproto.AccountPrincipal(owner.Account) == principal, err
+	owner, err := s.ownerRecord()
+	return owner != nil && owner.ProvisioningSHA256 == digest && edgeproto.AccountPrincipal(owner.Account) == principal, err
 }

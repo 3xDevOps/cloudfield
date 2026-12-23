@@ -414,16 +414,11 @@ func (s *State) refuseEarlierPins() error {
 // the pinned key, by a claim or a transfer, nil when it has none or no
 // key is pinned.
 func (s *State) Owner() (*edgeproto.Account, error) {
-	name, err := s.ownerName()
-	if err != nil || name == "" {
+	record, err := s.ownerRecord()
+	if err != nil || record == nil {
 		return nil, err
 	}
-	var a edgeproto.Account
-	ok, err := s.read(name, &a)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return &a, nil
+	return &record.Account, nil
 }
 
 // ClearOwner forgets the owner, which leaves the server unclaimed at the
@@ -616,10 +611,10 @@ func (s *State) writeNotices(p pin, n StoredNotices) error {
 
 // writeOwner records owner for the pinned key.
 func (s *State) writeOwner(owner edgeproto.Account) error {
-	return s.writeOriginalOwner(owner, "")
+	return s.writeOwnerRecord(ownerRecord{Account: owner})
 }
 
-func (s *State) writeOriginalOwner(owner edgeproto.Account, digest string) error {
+func (s *State) writeOwnerRecord(record ownerRecord) error {
 	name, err := s.ownerName()
 	if err != nil {
 		return err
@@ -627,10 +622,7 @@ func (s *State) writeOriginalOwner(owner edgeproto.Account, digest string) error
 	if name == "" {
 		return errors.New("edgeagent: no edge key is pinned, so no owner can be recorded")
 	}
-	if digest == "" {
-		return s.write(name, owner)
-	}
-	return s.write(name, originalOwner{Account: owner, ProvisioningSHA256: digest})
+	return s.write(name, record)
 }
 
 // FirstOwnerUse is the one use a server a program made makes of an owner
@@ -727,7 +719,7 @@ func (s *State) finishFirstOwner(owner edgeproto.Account) error {
 	if cur != nil {
 		return fmt.Errorf("edgeagent: this server already has the owner %s %s", cur.Provider, cur.Subject)
 	}
-	if err = s.writeOriginalOwner(owner, use.ProvisioningSHA256); err != nil {
+	if err = s.writeOwnerRecord(ownerRecord{Account: owner, ProvisioningSHA256: use.ProvisioningSHA256}); err != nil {
 		return err
 	}
 	use.Taken = true
@@ -858,18 +850,27 @@ func (s *State) transferOwner(origin string, owner edgeproto.Account, report fun
 		return err
 	}
 	defer unlock()
-	prev, err := s.Owner()
+	prev, err := s.ownerRecord()
 	if err != nil {
 		return err
 	}
 	if prev == nil {
 		return fmt.Errorf("this server has no owner at %s; its administrator gives it one with a claim code from `%s edge claim-code`", origin, selfupdate.ServerCommand())
 	}
-	if err := s.writeOwner(owner); err != nil {
+	next := ownerRecord{Account: owner}
+	if edgeproto.AccountPrincipal(owner) == edgeproto.AccountPrincipal(prev.Account) {
+		next.ProvisioningSHA256 = prev.ProvisioningSHA256
+	}
+	if err := s.writeOwnerRecord(next); err != nil {
 		return err
 	}
 	if err := report(); err != nil {
-		return errors.Join(fmt.Errorf("report the new owner to %s: %w", origin, err), s.writeOwner(*prev))
+		// A lost answer, unlike an explicit refusal, can mean the
+		// edge recorded a different owner.
+		if _, refused := err.(transferRefusal); !refused {
+			prev.ProvisioningSHA256 = next.ProvisioningSHA256
+		}
+		return errors.Join(fmt.Errorf("report the new owner to %s: %w", origin, err), s.writeOwnerRecord(*prev))
 	}
 	return nil
 }

@@ -199,6 +199,10 @@ func TestOriginalFirstOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
+	if err := s.transferOwner("example", testOwner, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
 	other := testOwner
 	other.Subject = "9012345"
 	for _, account := range []edgeproto.Account{other, testOwner} {
@@ -206,5 +210,28 @@ func TestOriginalFirstOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(false)
+	}
+}
+
+func TestOriginalFirstOwnerAfterUnconfirmedTransfer(t *testing.T) {
+	s := pinnedState(t)
+	use := testUse
+	use.ProvisioningSHA256 = strings.Repeat("a", 64)
+	if err := s.beginFirstOwner(use); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.finishFirstOwner(testOwner); err != nil {
+		t.Fatal(err)
+	}
+	other := testOwner
+	other.Subject = "9012345"
+	if err := s.transferOwner("example", other, func() error { return errors.New("no answer") }); err == nil {
+		t.Fatal("expected a transfer error")
+	}
+	if owner, err := s.Owner(); err != nil || owner == nil || *owner != testOwner {
+		t.Fatalf("local owner = %+v, %v", owner, err)
+	}
+	if ok, err := s.OriginalFirstOwner(use.StatementID, use.ProvisioningSHA256, use.Owner); err != nil || ok {
+		t.Fatalf("unconfirmed transfer returned %v, %v", ok, err)
 	}
 }

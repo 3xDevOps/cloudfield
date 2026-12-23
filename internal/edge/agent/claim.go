@@ -1,7 +1,6 @@
 package edgeagent
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -123,6 +122,10 @@ func (a *Agent) EdgeState() string {
 	return a.edgeState
 }
 
+type transferRefusal string
+
+func (e transferRefusal) Error() string { return string(e) }
+
 // transfer reports owner as the new owner and waits for the edge's answer
 // to this report.
 func (s *session) transfer(owner edgeproto.Principal) error {
@@ -148,7 +151,7 @@ func (s *session) transfer(owner edgeproto.Principal) error {
 			return fmt.Errorf("the edge answered report %s for owner %s %s, not %s %s",
 				id, r.Owner.Provider, r.Owner.Subject, owner.Provider, owner.Subject)
 		case r.Error != "":
-			return errors.New(r.Error)
+			return transferRefusal(r.Error)
 		}
 		return nil
 	case <-timeout.C:
