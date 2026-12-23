@@ -552,7 +552,7 @@ var sweepWrites = map[string]string{
 	protocol.MethodRunArchive: "lifecycle", protocol.MethodRunReview: "lifecycle", protocol.MethodRunPause: "lifecycle",
 	protocol.MethodRunResume: "lifecycle", protocol.MethodRunWake: "lifecycle", protocol.MethodRunRelaunch: "lifecycle",
 	protocol.MethodRunStartElsewhere: "lifecycle",
-	protocol.MethodRunInterrupt: "lifecycle", protocol.MethodRunACPCancel: "lifecycle", protocol.MethodRunWaitCancel: "lifecycle",
+	protocol.MethodRunInterrupt:      "lifecycle", protocol.MethodRunACPCancel: "lifecycle", protocol.MethodRunWaitCancel: "lifecycle",
 	protocol.MethodRunModeSwitch: "lifecycle", protocol.MethodRunUnwind: "lifecycle", protocol.MethodRunSubscriptionSwitch: "lifecycle",
 	protocol.MethodRunOptionSet: "lifecycle", protocol.MethodRunACPSetOption: "lifecycle",
 	protocol.MethodQuestionAnswer: "answers", protocol.MethodQuestionDismiss: "answers", protocol.MethodRunInputAnswer: "answers",
