@@ -351,6 +351,7 @@ type Scheduler struct {
 	images    checkoutImages
 	parks     checkoutParks
 	capture   workCapturer
+	saves     savedPublisher
 	captures  captureStore
 	parkIndex parkIndex
 
@@ -499,6 +500,8 @@ type Scheduler struct {
 
 	mu   sync.Mutex
 	runs map[domain.RunID]*supervised
+	// leaving is the sessions being taken from a machine that was removed.
+	leaving map[domain.RunID]bool
 	// guestsNeeded counts, by VM, the recoveries that need its guest to
 	// answer, which keeps the memory brake off it.
 	guestsNeeded map[runtime.ID]int
@@ -1436,6 +1439,7 @@ func New(cfg Config) (*Scheduler, error) {
 		s.images, _ = cfg.Git.(checkoutImages)
 		s.parks, _ = cfg.StatePoints.(checkoutParks)
 		s.capture, _ = cfg.Git.(workCapturer)
+		s.saves, _ = cfg.Git.(savedPublisher)
 		s.captures, _ = cfg.StatePoints.(captureStore)
 	}
 	s.parkIndex, _ = cfg.Store.(parkIndex)

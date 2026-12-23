@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -235,6 +236,59 @@ func (e *Engine) LastSave(_ context.Context, run *domain.Run) (time.Time, error)
 		return time.Time{}, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
 	}
 	return m.At, nil
+}
+
+// PublishSaved makes run's branch what its last save holds, as
+// PublishCaptured does for a proof, for a session whose machine is gone: a
+// commit of the saved files on the saved HEAD, in message's name. It moves
+// the branch only forward from where the save found it. A branch that has
+// newer commits stays, and the saved work is in the session's next checkout
+// under refs/carried. at is when the save was made, and the zero time where
+// there is none: nothing is then published, and commit is where the branch
+// is.
+func (e *Engine) PublishSaved(ctx context.Context, run *domain.Run, message string, author domain.GitIdentity, signingKey []byte) (commit string, at time.Time, err error) {
+	fail := func(err error) (string, time.Time, error) {
+		return "", time.Time{}, fmt.Errorf("gitengine: publish the last save of session %s: %w", run.ID, err)
+	}
+	c := captured{key: run.ID}
+	if c.meta, err = e.readRunMeta(run.ID); err != nil {
+		return fail(err)
+	}
+	if c.meta.Workspace != run.WorkspaceID || c.meta.Spare || len(run.Extras) != 0 {
+		return fail(errors.New("its record is not of the session's one checkout"))
+	}
+	if c.repo, err = e.existingRepoPath(run.WorkspaceID); err != nil {
+		return fail(err)
+	}
+	c.archive = savedRepo(c.repo, run.ID)
+	latest, err := os.ReadFile(filepath.Join(captureDir(c.archive, run.ID), carryLatest))
+	if err == nil {
+		c.digest = string(latest)
+		if c.m, err = e.verifiedCapture(ctx, run.ID, c.archive, c.digest); err != nil {
+			return fail(err)
+		}
+		if c.m.Workspace != run.WorkspaceID || c.m.Base != c.meta.Base {
+			return fail(errors.New("it is of another checkout"))
+		}
+		if commit, err = e.capturedCommit(ctx, c, message, author, signingKey); err == nil {
+			err = e.publishCapturedCommit(ctx, c, commit)
+		}
+		if err != nil {
+			return fail(err)
+		}
+		at = c.m.At
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fail(err)
+	}
+	_, ref, err := publishRefs(run.ID, c.meta)
+	if err != nil {
+		return fail(err)
+	}
+	tip, err := e.refTip(ctx, c.repo, ref)
+	if err != nil {
+		return fail(err)
+	}
+	return cmp.Or(tip, commit, c.meta.Base), at, ctx.Err()
 }
 
 // stageCapture stages key's checkout as a commit of its files would, over a
