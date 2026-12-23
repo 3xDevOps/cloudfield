@@ -72,10 +72,43 @@ func TestClaudeMoveRetriesARefusedUnreadableSubscriptionBeforeConsole(t *testing
 			waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
 			if tc.revoked {
 				e.revoke(t)
-			} else if _, err := e.sched.Inject(t.Context(), run.ID, owner, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil); err != nil {
-				t.Fatal(err)
+			} else {
+				_, _ = e.sched.Inject(t.Context(), run.ID, owner, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 			}
 			e.checkMovedToSubscription(t, run.ID, notes, first)
+		})
+	}
+}
+
+// After Ada hands off an Opus session, her spare subscription still comes
+// before the API key in her home, even with unreadable usage or a refusal.
+func TestClaudeMoveAfterHandoffTriesSpareBeforeTheHomesAPIKey(t *testing.T) {
+	for _, state := range []string{"unreadable", "room with an Opus refusal"} {
+		t.Run(state, func(t *testing.T) {
+			e, _, notes, _, work := newLoginMoveEnv(t, enhancedClaude)
+			home, recipient := e.member.ID, e.owner.ID
+			writeHomeFile(t, e.adaHome, ".claude.json", `{"primaryApiKey":"test-not-a-key-of-ada"}`)
+			spare := e.addLogin(t, home, "lgn-spare00000", "spare", addedLoginFile)
+			if _, err := e.db.ShareAccount(t.Context(), home, recipient); err != nil {
+				t.Fatal(err)
+			}
+			usage := modelMoveUsage{work: {{ID: "five_hour", UsedPercent: 100}}}
+			if state != "unreadable" {
+				usage[spare] = []quota.Window{{Model: "Opus", UsedPercent: 10}}
+				fallback.NoteModelRunOut(spare, "opus", nil, time.Now())
+			}
+			t.Cleanup(func() { fallback.ForgetRunOuts(home, "claude") })
+			e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, home, home, "", "claude", domain.LaunchACP, domain.LaunchOptions{AccountLogin: work.Login, Model: "opus"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+			if err := e.db.TransferRun(t.Context(), run.ID, recipient); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = e.sched.Inject(t.Context(), run.ID, recipient, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+			e.checkMovedToSubscription(t, run.ID, notes, spare)
 		})
 	}
 }

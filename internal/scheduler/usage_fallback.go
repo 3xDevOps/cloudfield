@@ -676,7 +676,10 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		s.noteCreditsSpent(ctx, run, from)
 	}
 	if m.actor == "" && run.Harness == "claude" {
-		asked.UsageUnknown = s.LoginUsageUnknown
+		home := run.HomeMember()
+		asked.UsageUnknown = func(ctx context.Context, _ domain.MemberID, login domain.Account, agent string) (bool, error) {
+			return s.LoginUsageUnknown(ctx, home, login, agent)
+		}
 		if run.Model != "" {
 			asked.Model = run.Model
 			asked.Payer = sync.OnceValues(func() (string, error) {
@@ -684,7 +687,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 				if run.ACP {
 					mode = domain.LaunchACP
 				}
-				return s.LoginPayer(ctx, run.WorkspaceID, run.HomeMember(), run.Harness, mode)
+				return s.LoginPayer(ctx, run.WorkspaceID, home, run.Harness, mode)
 			})
 		}
 	}
