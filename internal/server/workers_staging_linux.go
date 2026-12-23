@@ -390,7 +390,7 @@ func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r wor
 		Source:     workerrecovery.Session{Team: s.placing.Team, Worker: src.Worker, Run: run, Generation: src.Generation},
 		Controller: s.placing.Controller, Create: create,
 		Operation: src.Operation, Wake: src.Wake,
-		Worker: r.Worker, Generation: r.Request.Generation, Kept: s.kept,
+		Worker: r.Worker, Generation: r.Request.Generation, Kept: s.kept, Blocks: s.joined,
 	}, func(ctx context.Context, to workerrecovery.Target, disks workerrecovery.Restore) error {
 		if to.Worker != r.Worker || to.Generation != r.Request.Generation || to.Source.Run != run {
 			return fmt.Errorf("the saved disks are for generation %d of session %s on %s, not the create that is reserved", to.Generation, to.Source.Run, to.Worker)

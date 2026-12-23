@@ -323,70 +323,92 @@ func TestAStateDiskIsRefusedWhereOnlyOneCopyFits(t *testing.T) {
 	}
 }
 
-// A disk that comes in blocks books room for what it holds and not for its
-// length, a step at a time: what is on the disk already is booked for the
-// copy alone. Where that runs short the machine says so, with nothing kept
-// and all of its room given back.
-func TestADiskInBlocksBooksWhatItHolds(t *testing.T) {
+// A checkout that comes in blocks books room for what it holds and not for
+// its length, a step at a time: what is on the disk already is booked for
+// the copy alone. Where that runs short the machine says so, with nothing
+// kept and all of its room given back. One that is not of its blocks is
+// refused, and a whole one is given away as the file it was received in.
+func TestACheckoutInBlocksBooksWhatItHolds(t *testing.T) {
 	const step = 256 << 20
-	const holds, size = step + artifact.BlockSize, 4 * step
-	disk := func() io.Reader {
-		return io.MultiReader(io.LimitReader(repeated(1), holds), io.LimitReader(repeated(0), size-holds))
+	const holds, size = step + artifact.BlockSize, 128 << 30
+	full := bytes.Repeat([]byte{1}, artifact.BlockSize)
+	disk := filepath.Join(t.TempDir(), "disk")
+	f, err := os.Create(disk)
+	if err != nil {
+		t.Fatal(err)
 	}
-	sum := sha256.New()
-	if _, err := io.Copy(sum, disk()); err != nil {
+	defer func() { _ = f.Close() }()
+	for at := int64(0); at < holds; at += artifact.BlockSize {
+		if _, err = f.WriteAt(full, 2*at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := artifact.FileBlocks(t.Context(), f)
+	if err != nil {
 		t.Fatal(err)
 	}
 	e := newTeamEndWith(t, nil, func(s *teamend.Stage) { s.Blocks = true })
-	if err := e.b.Limit(); err != nil {
+	if err = e.b.Limit(); err != nil {
 		t.Fatal(err)
 	}
 	e.b.Sessions().LocalReady(true)
-	e.disks.unread = true
-	send := func() (ssh.Channel, string) {
+	e.b.Residents().BindStages(filepath.Join(e.b.Dir(), "staged"), func(context.Context, hostvm.Binding) error { return nil })
+	pack, state := []byte("the pack of the session's base commit\n"), []byte("the session's state disk\n")
+	h := e.freshHeader(t, "create-a", pack)
+	h.Op, h.Dirs, h.Blocks = linkwire.OpStage, []string{"var/lib/state"}, artifact.BlockSize
+	h.State = linkwire.ImageOf(int64(len(state)), sha256.Sum256(state))
+	send := func(named artifact.Digest) (ssh.Channel, string) {
+		t.Helper()
+		h.Park = linkwire.ImageOf(size, named)
 		ch := e.open(t, linkwire.StageStream)
-		if err := linkwire.WriteHeader(ch, linkwire.Header{
-			Op: linkwire.OpStage, Run: stagedRun, Generation: 1, Create: "create-a",
-			State: linkwire.ImageOf(size, [sha256.Size]byte(sum.Sum(nil))), Blocks: artifact.BlockSize,
-		}); err != nil {
+		if err := linkwire.WriteHeader(ch, h); err != nil {
 			t.Fatal(err)
 		}
 		// A machine out of room reads no further.
-		_ = linkwire.SendBlocks(ch, disk(), size, nil)
+		_ = linkwire.SendBlocks(ch, bytes.NewReader(state), int64(len(state)), nil)
+		_ = linkwire.SendBlocks(ch, io.NewSectionReader(f, 0, size), size, nil)
+		_, _ = ch.Write(pack)
 		line, err := linkwire.ReadLine(ch)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return ch, line
 	}
-
-	e.room.holds(3*step - 1)
-	if _, got := send(); got != linkwire.NoRoom {
-		t.Fatalf("a disk that does not fit was answered %q", got)
-	}
-	e.room.released(t)
-	if left, err := os.ReadDir(e.scratch); err != nil || len(left) != 0 || e.disks.staged() != 0 {
-		t.Fatalf("the refused disk left %d files and staged %d: %v", len(left), e.disks.staged(), err)
+	nothing := func(what string) {
+		t.Helper()
+		e.room.released(t)
+		if left, err := os.ReadDir(e.scratch); err != nil || len(left) != 0 || e.disks.staged() != 0 {
+			t.Fatalf("%s left %d files and staged %d: %v", what, len(left), e.disks.staged(), err)
+		}
 	}
 
-	e.room.holds(3 * step)
-	ch, got := send()
-	if _, held := e.room.booked(); got != linkwire.Taken || held != 3*step {
-		t.Fatalf("a disk of %d bytes that holds %d was answered %q with %d booked", size, holds, got, held)
+	room := uint64(3*step + len(pack))
+	e.room.holds(room - 1)
+	if _, got := send(blocks); got != linkwire.NoRoom {
+		t.Fatalf("a checkout that does not fit was answered %q", got)
 	}
-	if err := linkwire.WriteLine(ch, linkwire.Commit); err != nil {
+	nothing("a checkout that does not fit")
+	e.room.holds(room)
+	if _, got := send(artifact.Digest{1}); got != linkwire.Refused {
+		t.Fatalf("a checkout of other blocks was answered %q", got)
+	}
+	nothing("a checkout of other blocks")
+
+	ch, got := send(blocks)
+	if _, held := e.room.booked(); got != linkwire.Taken || held != room {
+		t.Fatalf("a checkout of %d bytes that holds %d was answered %q with %d booked", size, holds, got, held)
+	}
+	if err = linkwire.WriteLine(ch, linkwire.Commit); err != nil {
 		t.Fatal(err)
 	}
-	if kept := answered(t, ch); kept != linkwire.Taken || e.disks.staged() != 1 || e.disks.file == "" {
-		t.Fatalf("the commit was answered %q with %d staged, given as %q", kept, e.disks.staged(), e.disks.file)
+	if kept := answered(t, ch); kept != linkwire.Taken {
+		t.Fatalf("the commit was answered %q", kept)
+	}
+	if c := e.disks.checkout; c.File == "" || !c.Blocks || c.Digest != blocks || c.Size != size {
+		t.Fatalf("the checkout was staged as %+v", c)
 	}
 	e.room.released(t)
-}
-
-// repeated reads as its one byte without end.
-type repeated byte
-
-func (r repeated) Read(p []byte) (int, error) {
-	copy(p, bytes.Repeat([]byte{byte(r)}, len(p)))
-	return len(p), nil
 }

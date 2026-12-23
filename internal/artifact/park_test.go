@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -84,5 +86,75 @@ func TestParkRestoresOnlyTheRecordedCheckout(t *testing.T) {
 	files, err := os.ReadDir(dir)
 	if err != nil || len(files) != 0 {
 		t.Fatalf("left partial checkout: %v, %v", files, err)
+	}
+}
+
+// A checkout restored without its whole SHA-256 is named by its blocks: the
+// file has that digest however its zeros are kept, and no other file has.
+func TestARestoredCheckoutIsOfItsBlocks(t *testing.T) {
+	store, err := OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, BlockSize*4+7)
+	copy(data[BlockSize:], "checkout")
+	p, err := store.SavePark(t.Context(), Park{Point: Point{
+		Capture: Capture{Run: "session", Generation: 1, Wake: 2, At: time.Now()}, Disk: sha256.Sum256(data), Size: int64(len(data)),
+	}, Checkout: "tree"}, bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path, want, err := store.RestoreParkBlocks(t.Context(), p, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, readErr := os.ReadFile(path); readErr != nil || !bytes.Equal(got, data) {
+		t.Fatalf("restored %d bytes: %v", len(got), readErr)
+	}
+	of := func(path string) Digest {
+		f, openErr := os.Open(path)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		defer func() { _ = f.Close() }()
+		got, sumErr := FileBlocks(t.Context(), f)
+		if sumErr != nil {
+			t.Fatal(sumErr)
+		}
+		return got
+	}
+	file := func(data []byte) string {
+		name := filepath.Join(t.TempDir(), "disk")
+		if writeErr := os.WriteFile(name, data, 0o600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		return name
+	}
+	if of(path) != want || of(file(data)) != want {
+		t.Fatal("the restored checkout, or the same with its zeros written, is not of the blocks it was saved with")
+	}
+	moved := bytes.Clone(data)
+	copy(moved[BlockSize:], make([]byte, 8))
+	copy(moved[2*BlockSize:], "checkout")
+	for name, other := range map[string][]byte{
+		"one byte": append(bytes.Clone(data[:len(data)-1]), 1), "a block at another place": moved,
+		"longer by a zero": append(bytes.Clone(data), 0), "shorter by a block": data[:3*BlockSize],
+	} {
+		if of(file(other)) == want {
+			t.Errorf("a disk with another %s has the same digest", name)
+		}
+	}
+	if d, ok := ParseBlocksName(BlocksName(want)); !ok || d != want {
+		t.Fatal("the name of a digest does not name it")
+	}
+	if _, ok := ParseBlocksName(hex.EncodeToString(want[:])); ok {
+		t.Fatal("a SHA-256 was read as a digest of blocks")
+	}
+	if err = os.Remove(store.path(sha256.Sum256(data[BlockSize : 2*BlockSize]))); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = store.RestoreParkBlocks(t.Context(), p, dir); err == nil {
+		t.Fatal("restored without a block")
 	}
 }

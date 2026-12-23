@@ -162,6 +162,34 @@ func (b *Blocks) Read(p []byte) (int, error) {
 	return 0, err
 }
 
+// WriteFile writes the disk to f, which is empty, with a hole for each zero
+// block, and leaves f as long as the disk. take is asked before the bytes
+// of any other block are written.
+func (b *Blocks) WriteFile(f *os.File, take func(n uint64) error) error {
+	size, buf := b.left, make([]byte, artifact.BlockSize)
+	for at := int64(0); b.left > 0; {
+		block := buf[:min(b.left, artifact.BlockSize)]
+		if err := b.open(); err != nil {
+			return err
+		}
+		if len(b.rest) > 0 && &b.rest[0] == &zeroBlock[0] {
+			b.rest = nil
+		} else {
+			if _, err := io.ReadFull(b, block); err != nil {
+				return err
+			}
+			if err := take(uint64(len(block))); err != nil {
+				return err
+			}
+			if _, err := f.WriteAt(block, at); err != nil {
+				return err
+			}
+		}
+		at += int64(len(block))
+	}
+	return f.Truncate(size)
+}
+
 func (b *Blocks) open() error {
 	size, i := min(b.left, artifact.BlockSize), b.next
 	var kind [1]byte

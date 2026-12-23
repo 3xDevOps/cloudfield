@@ -947,7 +947,7 @@ func TestMemoryUseIsWhatTheUnitHolds(t *testing.T) {
 
 // createWithCheckoutDisk starts session VM key with its checkout on a disk
 // of its own.
-func (h *harness) createWithCheckoutDisk(key string, mounts ...runtime.Mount) *record {
+func (h *harness) createWithCheckoutDisk(key string, mounts ...runtime.Mount) {
 	h.t.Helper()
 	spec := sessionSpec(key)
 	spec.Mounts = mounts
@@ -962,7 +962,6 @@ func (h *harness) createWithCheckoutDisk(key string, mounts ...runtime.Mount) *r
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return rec
 }
 
 func TestPauseFreezesTheSessionOfAVMWithACheckoutDisk(t *testing.T) {

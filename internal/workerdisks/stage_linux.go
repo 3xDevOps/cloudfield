@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
@@ -25,7 +26,9 @@ import (
 // Data reads, where the caller has checked its bytes and gives it away: it
 // is moved and not read again.
 type Image struct {
-	File   string
+	File string
+	// Blocks says that Digest is the image's artifact.BlocksDigest.
+	Blocks bool
 	Data   io.Reader
 	Size   int64
 	Digest [sha256.Size]byte
@@ -53,7 +56,10 @@ func (p *Provider) receive(dir string, b hostvm.Binding, image Image) (path stri
 	if image.File != "" && os.Rename(image.File, tmp.Name()) == nil {
 		return tmp.Name(), remove, tmp.Close()
 	}
-	// Not on one filesystem.
+	if image.Blocks {
+		// Only such a file is given, and its digest is checked at its use.
+		return "", nil, errors.New("worker disks: an image named by its blocks is a file on this filesystem")
+	}
 	sum := sha256.New()
 	// One byte more than the image has is read, so a longer one is seen.
 	n, copyErr := copySparse(tmp, sum, io.LimitReader(image.Data, image.Size+1))
@@ -184,9 +190,13 @@ func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Im
 	if branch != c.GetBranch() || checkout != checkoutPath(root, key) {
 		return fmt.Errorf("worker disks: the checkout of session %s was made on %q at %s", b.Run, branch, checkout)
 	}
+	digest := hex.EncodeToString(image.Digest[:])
+	if image.Blocks {
+		digest = artifact.BlocksName(image.Digest)
+	}
 	// No VM of this create exists: its disks are not bound yet.
 	if err = p.whileStopped(domain.RunID(key), func() error {
-		return g.RestoreVMCheckoutDisk(ctx, domain.RunID(key), received, hex.EncodeToString(image.Digest[:]), "", "")
+		return g.RestoreVMCheckoutDisk(ctx, domain.RunID(key), received, digest, "", "")
 	}); err != nil {
 		return fmt.Errorf("worker disks: install the checkout of session %s: %w", b.Run, err)
 	}

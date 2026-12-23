@@ -260,11 +260,10 @@ type prepared struct {
 	mu     sync.Mutex
 	fresh  []hostvm.Binding
 	states int
-	// state is the bytes of the last state disk staged, unless unread.
-	state  []byte
-	unread bool
-	// file is the file the last one was given away as.
-	file string
+	// state is the bytes of the last state disk staged.
+	state []byte
+	// checkout is the last checkout staged.
+	checkout workerdisks.Image
 }
 
 func (p *prepared) Prepare(_ context.Context, b hostvm.Binding) error {
@@ -284,10 +283,6 @@ func (p *prepared) StageState(_ context.Context, _ hostvm.Binding, _ []string, i
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.states++
-	p.file = image.File
-	if p.unread {
-		return nil
-	}
 	var err error
 	p.state, err = io.ReadAll(image.Data)
 	return err
@@ -299,8 +294,11 @@ func (p *prepared) staged() int {
 	return p.states
 }
 
-func (*prepared) StageCheckout(context.Context, hostvm.Binding, workerdisks.Image) error {
-	return errors.New("no checkout is staged in this test")
+func (p *prepared) StageCheckout(_ context.Context, _ hostvm.Binding, image workerdisks.Image) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.checkout = image
+	return nil
 }
 
 func (*prepared) Discard(context.Context, hostvm.Binding) error {

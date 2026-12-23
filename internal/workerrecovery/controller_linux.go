@@ -43,6 +43,9 @@ type Restore struct {
 	State    io.Reader
 	Park     *artifact.Park
 	Checkout io.Reader
+	// CheckoutBlocks is the artifact.BlocksDigest of Checkout, where it was
+	// asked for.
+	CheckoutBlocks artifact.Digest
 }
 
 // Install must consume both supplied streams through EOF before returning.
