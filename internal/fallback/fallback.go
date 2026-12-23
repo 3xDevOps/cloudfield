@@ -485,7 +485,7 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 		return *credits, errors.Join(failures...), nil
 	case unknown != nil:
 		return *unknown, errors.Join(failures...), nil
-	case held != nil && (*held != requested || m.spent == "" || measured[requested] != 100):
+	case held != nil && measured[*held] < ExhaustedPercent:
 		// A refusal can reorder subscriptions, never authorize a charge.
 		// Only a current exhausted reading rules one out before per-use.
 		return *held, errors.Join(failures...), nil
