@@ -1016,6 +1016,14 @@ Their logins and other files stay shared:
 | `copilot` | `~/.copilot` | mounted over the home's, seeded |
 | `antigravity` | `~/.gemini/antigravity-cli` | mounted over the home's, seeded |
 
+A Codex with a new database first reads every conversation saved in
+`~/.codex/sessions`, which can take minutes, and answers nothing until it has.
+So before a Standard or Enhanced session's first Codex start, Cloudfield runs
+its app-server once against an empty home, without your login, to fill the new
+databases. Old conversations are therefore not indexed in the session's
+database, but resuming one still works: Codex finds its file by its id. If
+that run fails or takes over 40 seconds, Codex starts as it would without it.
+
 The agent's history and indexes in those databases belong to that session
 only. A variable the workspace already sets is kept, and then the agent
 shares that database again; so does Codex when `~/.codex/config.toml` sets
