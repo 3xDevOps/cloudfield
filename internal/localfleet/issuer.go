@@ -221,21 +221,32 @@ func (i *Issuer) Withdrawn(machineID string) (at time.Time, ok bool, err error) 
 	return *m.WithdrawnAt, true, nil
 }
 
-// Settle withdraws every machine the server's own record says is gone and
-// this issuer still assigns: a removal that was cut short is finished.
+// Settle withdraws every machine this issuer still assigns and the server's
+// own record says is gone, or no longer lists: a removal that was cut short,
+// or made by another process, is finished.
 func (i *Issuer) Settle(ctx context.Context) error {
 	machines, err := i.cfg.Machines.List(ctx)
 	if err != nil {
 		return err
 	}
-	var failed error
+	gone := map[string]time.Time{}
+	i.mu.Lock()
+	for id, m := range i.st.Machines {
+		if m.WithdrawnAt == nil {
+			gone[id] = i.cfg.Now()
+		}
+	}
+	i.mu.Unlock()
 	for _, m := range machines {
 		if m.Gone == nil {
-			continue
+			delete(gone, m.ID)
+		} else if _, ours := gone[m.ID]; ours {
+			gone[m.ID] = *m.Gone
 		}
-		if _, done, _ := i.Withdrawn(m.ID); !done {
-			failed = errors.Join(failed, i.Withdraw(ctx, m.ID, *m.Gone))
-		}
+	}
+	var failed error
+	for id, at := range gone {
+		failed = errors.Join(failed, i.Withdraw(ctx, id, at))
 	}
 	return failed
 }

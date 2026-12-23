@@ -53,6 +53,14 @@ func joinedMissing(cfg Config) []string {
 	return missing
 }
 
+// joinedFailed logs why sessions on joined machines did not start and is
+// what a machine that joins is told. A server with no machine starts all
+// the same: it is not held back by what only machines need.
+func joinedFailed(err error) string {
+	slog.Error("server: sessions on joined machines are off", "error", err)
+	return "This server cannot run sessions on joined machines; its log says why."
+}
+
 // openJoined opens the server's own fleet service for the machines joined
 // to it, and the worker sessions that run on them. What it asks of the
 // server is read only once a machine calls or a session is launched, which
