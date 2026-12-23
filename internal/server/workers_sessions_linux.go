@@ -72,6 +72,11 @@ func (h workerHosts) SameBuild(ctx context.Context) error {
 	if err := h.s.oneBuild(ctx); err != nil {
 		return err
 	}
+	if h.s.build.Current != nil {
+		// Workers come and go: one that cannot be shown to run the build
+		// keeps no session off another, and is refused as itself in shown.
+		return nil
+	}
 	for _, worker := range h.s.build.Eligible {
 		if err := h.s.shown(ctx, worker); err != nil {
 			return err
@@ -108,7 +113,7 @@ func (s *workerSessions) oneBuild(ctx context.Context) error {
 // disk as this server's own configuration has it.
 func (s *workerSessions) shown(ctx context.Context, worker string) error {
 	b := s.build
-	if b == nil || worker == "" || !slices.Contains(b.Eligible, worker) {
+	if b == nil || worker == "" || !slices.Contains(b.workers(), worker) {
 		return fmt.Errorf("server: worker %q is not one a create may be staged on", worker)
 	}
 	e, err := b.Worker(ctx, worker)

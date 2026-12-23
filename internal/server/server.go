@@ -358,8 +358,11 @@ type Server struct {
 	// is the connector handler the edge serves, which it asks for holds.
 	lifecycle *lifecycle
 	connector sleepHolder
-	// workers is nil without Config.Workers.
+	// workers is nil without Config.Workers and where joinedOff says why.
 	workers workerLinks
+	// issuer is the fleet service of the machines joined to this server,
+	// nil where workers is not theirs.
+	issuer *localfleet.Issuer
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -512,6 +515,26 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 		stateObjects.Ledger = ledger
 		statePoints = s.db
+	}
+	off := joinedOff(cfg)
+	if cfg.Workers == nil && cfg.Runtime == nil && goruntime.GOOS == "linux" {
+		joined, hostsErr := s.db.ListHosts(ctx)
+		if hostsErr != nil {
+			return nil, fmt.Errorf("server: read the joined machines: %w", hostsErr)
+		}
+		if off == "" {
+			if cfg.Workers, err = s.openJoined(cfg); err != nil && len(joined) != 0 {
+				return nil, fmt.Errorf("server: sessions on joined machines: %w", err)
+			}
+			if err != nil {
+				// A server with no machine is not held back by what only
+				// machines need.
+				off = "this server cannot run sessions on joined machines; its log says why"
+				slog.Error("server: sessions on joined machines are off", "error", err)
+			}
+		} else if len(joined) != 0 {
+			slog.Warn("server: " + off)
+		}
 	}
 	if cfg.Workers != nil {
 		if !cfg.DurableCommits || stateObjects == nil {
@@ -876,6 +899,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		if cfg.Workers.Joined {
 			sshCfg.MachineGone, sshCfg.LastSave = s.workers.machineGone, s.workers.lastSave
 		}
+	}
+	if s.issuer != nil {
+		sshCfg.HostFleet = s.serveFleet
+	} else {
+		sshCfg.HostFleetOff = off
 	}
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
@@ -1430,6 +1458,9 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	if s.workers != nil {
 		wg.Go(func() { s.workers.run(runCtx) })
+	}
+	if s.issuer != nil {
+		wg.Go(func() { s.issuer.Run(runCtx) })
 	}
 	wg.Add(1)
 	go func() {

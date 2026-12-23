@@ -152,6 +152,29 @@ func (l *Links[C]) Open(p Presented, conn C, shut func()) (*Link[C], error) {
 	return k, nil
 }
 
+// Renew has the open link of worker carry certificate from now on: a link
+// may outlive the machine certificate it opened with, and takes no create
+// past that one's end. The certificate is checked as Open checks one, for
+// the key the connection proved, and names the same worker. What does not
+// hold changes nothing.
+func (l *Links[C]) Renew(worker, certificate string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	k := l.links[worker]
+	if k == nil {
+		return fmt.Errorf("%w: %s", ErrNoLink, worker)
+	}
+	m, err := machineCertificate(certificate, k.presented.PeerKey, l.cfg.Identity(l.cfg.Now()))
+	switch {
+	case err != nil:
+		return err
+	case m.worker != worker || m.operator != k.candidate.WorkerOperator || m.cell != k.candidate.WorkerCell:
+		return fmt.Errorf("%w: the certificate is worker %s's", ErrScope, m.worker)
+	}
+	k.presented.MachineCertificate, k.candidate.WorkerCert = certificate, m.valid
+	return nil
+}
+
 // Close ends k, for a connection that ended or is to end.
 func (l *Links[C]) Close(k *Link[C]) {
 	l.mu.Lock()

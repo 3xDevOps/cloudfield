@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +58,25 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 		kind := nc.ChannelType()
 		switch {
 		case kind == hostproto.ChannelControl || kind == hostproto.ChannelBulk:
+		case kind == hostproto.ChannelFleet && s.cfg.HostFleet == nil:
+			// The type a server without the endpoints does not know either:
+			// the host keeps its link and asks again.
+			_ = nc.Reject(ssh.UnknownChannelType, cmp.Or(s.cfg.HostFleetOff, "unsupported channel type"))
+			continue
+		case kind == hostproto.ChannelFleet && refused == "":
+			if c.fleet.Add(1) > maxFleetChannels {
+				c.fleet.Add(-1)
+				_ = nc.Reject(ssh.ResourceShortage, "too many fleet channels are open on this connection")
+				continue
+			}
+			s.spawn(func() {
+				defer c.fleet.Add(-1)
+				s.hostFleet(ctx, id, c, nc)
+			})
+			continue
+		case kind == hostproto.ChannelFleet:
+			_ = nc.Reject(ssh.Prohibited, refused)
+			continue
 		case kind == hostproto.ChannelDown || kind == hostproto.ChannelStream && s.cfg.HostStreams != nil:
 			if refused != "" {
 				_ = nc.Reject(ssh.Prohibited, refused)
@@ -95,6 +115,33 @@ func (s *Server) serveHost(ctx context.Context, id domain.HostID, sconn *ssh.Ser
 		s.spawn(func() { s.serveHostControl(ctx, id, c, ch, abort) })
 	}
 }
+
+// maxFleetChannels is how many fleet channels one connection holds open.
+const maxFleetChannels = 8
+
+// hostFleet serves the fleet endpoints on one channel the host opened. It
+// asks for no mode: a host nobody turned on enrols and reports, and is sent
+// no order.
+func (s *Server) hostFleet(ctx context.Context, id domain.HostID, c *hostConn, nc ssh.NewChannel) {
+	if !s.hosts.isCurrent(id, c) {
+		_ = nc.Reject(ssh.Prohibited, errHostChannelEarly)
+		return
+	}
+	key := (&HostConn{c: c}).PeerKey()
+	if key == nil {
+		_ = nc.Reject(ssh.Prohibited, "this machine's key is no Ed25519 key")
+		return
+	}
+	ch, chReqs, err := nc.Accept()
+	if err != nil {
+		return
+	}
+	s.spawn(func() { ssh.DiscardRequests(chReqs) })
+	s.cfg.HostFleet(ctx, id, key, chanconn.New(ch, c.sconn.LocalAddr(), c.sconn.RemoteAddr()))
+}
+
+// HostState is what this server holds of host's link now.
+func (s *Server) HostState(host domain.HostID) HostLinkState { return s.hosts.State(host) }
 
 // errHostChannelEarly refuses a down channel or tunnel stream opened
 // anywhere but on a control connection whose Hello was accepted.

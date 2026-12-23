@@ -50,7 +50,7 @@ type Issuer struct {
 	st *state
 	// live, claims and uploads are of this process only.
 	live    map[string]live
-	claims  map[string]claim
+	claims  []claim
 	uploads map[string]*upload
 	sources []*source
 	renewed func(machine, certificate string)
@@ -64,7 +64,7 @@ func Open(cfg Config) (*Issuer, error) {
 		m.List == nil || m.Placed == nil || m.Measured == nil || m.Linked == nil || m.Here == nil {
 		return nil, errors.New("sessions on joined machines: incomplete config")
 	}
-	i := &Issuer{cfg: cfg, path: filepath.Join(cfg.Dir, "state.json"), live: map[string]live{}, claims: map[string]claim{}, uploads: map[string]*upload{}}
+	i := &Issuer{cfg: cfg, path: filepath.Join(cfg.Dir, "state.json"), live: map[string]live{}, uploads: map[string]*upload{}}
 	var err error
 	if i.st, err = readState(i.path); err != nil {
 		return nil, fmt.Errorf("sessions on joined machines: %w", err)
@@ -83,7 +83,12 @@ func Open(cfg Config) (*Issuer, error) {
 		}
 		i.st = &state{Version: stateVersion, Operator: operatorName, Cell: cellName, Team: team, Controller: controller}
 	}
-	if i.st.Controller != controller {
+	switch {
+	case i.st.Controller == controller:
+	case len(i.st.Machines) == 0:
+		// Nothing was issued to anyone: the server is known by its new key.
+		i.st = &state{Version: stateVersion, Operator: i.st.Operator, Cell: i.st.Cell, Team: i.st.Team, Controller: controller}
+	default:
 		return nil, fmt.Errorf("sessions on joined machines: %s is of a server with another SSH host key", i.path)
 	}
 	if err = i.commit(func(*state) error { return nil }); err != nil {
@@ -101,6 +106,17 @@ func (i *Issuer) Scope() workeradmission.Scope {
 
 // Anchor is the root key the server's controller pins.
 func (i *Issuer) Anchor() ed25519.PublicKey { return i.keys.public(rootKey) }
+
+// Certificate is the certificate issued to machine last, empty where none
+// is.
+func (i *Issuer) Certificate(id string) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if m := i.st.Machines[id]; m != nil {
+		return m.Certificate.Envelope
+	}
+	return ""
+}
 
 // OnRenewed has renewed told each machine certificate once it is stored.
 // It is set before any machine is served.

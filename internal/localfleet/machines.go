@@ -12,9 +12,6 @@ const Class = "standard"
 
 // Need is what a new session asks of the place it is to run.
 type Need struct {
-	// Session is the whole run ID. A repeated Pick for one session counts
-	// its room once.
-	Session string
 	// CPUMillis and MemoryBytes are the ceilings of the session's VM.
 	CPUMillis, MemoryBytes int64
 	// Pin is what the person asked for: a machine's id,
