@@ -1312,9 +1312,11 @@ must know which copy answers checks that separately.
 
 #### Confirm the first owner
 
-To check a [provisioned server’s first owner](edge.md#a-server-a-program-made)
-after a restart, set `operator-file` and `provisioning-file`, then run this
-before the server first connects to the edge.
+A program that [installed the server](edge.md#a-server-a-program-made)
+can later confirm whether the server accepted its first owner and when.
+
+Set `operator-file` and `provisioning-file`, then enable recording before
+the server first connects to the edge.
 
 ```sh
 sudo cfd-server config set operator-first-owner true
@@ -1341,9 +1343,11 @@ create or renew one. Check installation and restore continuity separately.
 
 A `400` means the request is malformed. A `404` means the lookup is off.
 For a `409`, check the original file and team, completed enrollment and
-current owner. A transfer or a change to the original super admin’s role,
-approval, merge state or account binding invalidates confirmation, even
-if the same account later becomes a super admin again.
+current owner. A change to the original super admin’s role, approval,
+merge state or account binding invalidates confirmation, even if undone.
+Transferring ownership to another account also ends confirmation. An
+explicit refusal from the edge preserves it. If the transfer outcome is
+unknown, the server withholds confirmation.
 
 ### Keep the server reachable under load
 
