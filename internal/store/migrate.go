@@ -5077,6 +5077,11 @@ CREATE INDEX idx_run_machines_machine ON run_machines(machine);
 ALTER TABLE host_members ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
 ALTER TABLE host_workspaces ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
 `,
+	// v217: the recovery points a kept save of a checkout goes with, which
+	// no later point replaces (KeepStatePoints).
+	`
+ALTER TABLE state_points ADD COLUMN kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

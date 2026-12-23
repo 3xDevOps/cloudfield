@@ -58,7 +58,7 @@ var errLeftOut = errors.New("server: the session has work no save holds")
 type savedSessions struct {
 	mu     sync.Mutex
 	text   map[domain.RunID]string
-	paused map[domain.RunID]int64
+	paused map[domain.RunID]workerlifecycle.Pause
 }
 
 func (f *savedSessions) set(run domain.RunID, text string) {
@@ -80,20 +80,20 @@ func (f *savedSessions) of(run domain.RunID) string {
 	return f.text[run]
 }
 
-// under notes the pause run was saved under, and 0 for one saved running.
-func (f *savedSessions) under(run domain.RunID, pause int64) {
+// under notes the pause run was saved under, and none for one saved running.
+func (f *savedSessions) under(run domain.RunID, pause workerlifecycle.Pause) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.paused == nil {
-		f.paused = map[domain.RunID]int64{}
+		f.paused = map[domain.RunID]workerlifecycle.Pause{}
 	}
 	f.paused[run] = pause
 }
 
-func (f *savedSessions) keptUnder(run domain.RunID, pause int64) bool {
+func (f *savedSessions) keptUnder(run domain.RunID, pause workerlifecycle.Pause) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return pause != 0 && f.paused[run] == pause
+	return pause != (workerlifecycle.Pause{}) && f.paused[run] == pause
 }
 
 // saveRunning saves the sessions on joined machines until ctx ends.
@@ -148,7 +148,7 @@ func (s *workerSessions) toSave(ctx context.Context) ([]workerpoint.Awake, error
 				}
 				if vm.GetPaused() {
 					last, callErr := s.db.LastWorkerCall(ctx, run, p.Generation)
-					if callErr == nil && s.saved.keptUnder(run, last) {
+					if callErr == nil && s.saved.keptUnder(run, workerlifecycle.Pause{Generation: p.Generation, Call: last}) {
 						continue
 					}
 				}
@@ -172,12 +172,12 @@ func (s *workerSessions) save(ctx context.Context, run domain.RunID) error {
 	}
 	pause, err := s.lifecycle.Save(ctx, run, copied)
 	switch {
-	case err == nil || errors.Is(err, workerrecovery.ErrTooSoon):
+	case err == nil:
 		s.saved.under(run, pause)
 		if s.saved.set(run, ""); !whole {
 			s.saved.set(run, saveReason(errLeftOut))
 		}
-	case errors.Is(err, workerlifecycle.ErrState), errors.Is(err, context.Canceled):
+	case errors.Is(err, workerrecovery.ErrTooSoon), errors.Is(err, workerlifecycle.ErrState), errors.Is(err, context.Canceled):
 	default:
 		s.saved.set(run, saveReason(err))
 	}
@@ -191,8 +191,8 @@ func (s *workerSessions) copyOf(ctx context.Context, run domain.RunID, leftOut f
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context, c artifact.Capture) error {
-		left, saveErr := s.saveFiles(ctx, r, c)
+	return func(ctx context.Context, c artifact.Capture, state artifact.Digest) error {
+		left, saveErr := s.saveFiles(ctx, r, c, state)
 		if len(left) > 0 {
 			slog.Info("server: a save of a session on a joined machine left work out", "session", run, "count", len(left), "left_out", strings.Join(left[:min(len(left), maxLeftOutLogged)], "; "))
 			leftOut()
@@ -269,13 +269,14 @@ func (r *removals) of(host string) bool {
 	return r.hosts[host]
 }
 
-// removalNote is what a removal changed before it withdrew the machine, for
-// the server that starts after one that stopped meanwhile: the machine's
-// mode, and by session the number of the call before the pause.
+// removalNote is what a removal changed before it withdrew the machine and
+// did not put back yet, for the server that starts after one that stopped
+// meanwhile: the mode the machine had, empty once it has it again, and the
+// pause of each session that is not resumed.
 type removalNote struct {
-	Host   string                 `json:"host"`
-	Mode   domain.HostMode        `json:"mode"`
-	Paused map[domain.RunID]int64 `json:"paused"`
+	Host   string                                 `json:"host"`
+	Mode   domain.HostMode                        `json:"mode,omitempty"`
+	Paused map[domain.RunID]workerlifecycle.Pause `json:"paused"`
 }
 
 func (s *workerSessions) removalPath(host string) string {
@@ -306,7 +307,7 @@ func (s *workerSessions) readRemoval(host string) (n removalNote, err error) {
 		return n, fmt.Errorf("server: read the note of machine %s's removal: %w", host, err)
 	}
 	if n.Paused == nil {
-		n.Paused = map[domain.RunID]int64{}
+		n.Paused = map[domain.RunID]workerlifecycle.Pause{}
 	}
 	return n, nil
 }
@@ -344,11 +345,13 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 	var (
 		mu   sync.Mutex
 		held = map[domain.RunID]func(context.Context, bool) error{}
-		note = removalNote{Host: id, Mode: h.Mode, Paused: map[domain.RunID]int64{}}
+		note = removalNote{Host: id, Mode: h.Mode, Paused: map[domain.RunID]workerlifecycle.Pause{}}
 	)
 	// What an earlier removal changed and could not put back is still owed.
 	if earlier, readErr := s.readRemoval(id); readErr == nil {
-		note = earlier
+		if note.Paused = earlier.Paused; earlier.Mode != "" {
+			note.Mode = earlier.Mode
+		}
 	} else if !errors.Is(readErr, fs.ErrNotExist) {
 		return readErr
 	}
@@ -358,32 +361,22 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 	withdrawn := false
 	defer func() {
 		after := context.WithoutCancel(ctx)
-		var left []error
 		for run, let := range held {
 			if letErr := let(after, !withdrawn); letErr != nil {
-				left = append(left, fmt.Errorf("resume session %s: %w", run, letErr))
+				slog.Warn("server: a session held for a removal is not resumed yet", "session", run, "error", letErr)
 			}
 		}
 		if withdrawn {
 			return
 		}
-		for run, last := range note.Paused {
-			if resumeErr := s.lifecycle.ResumeAfter(after, run, last); resumeErr != nil {
-				left = append(left, fmt.Errorf("resume session %s: %w", run, resumeErr))
-			}
-		}
-		if modeErr := s.restoreMode(after, note); modeErr != nil {
-			left = append(left, modeErr)
-		}
-		// What could not be put back is, once the machine is back.
-		if len(left) == 0 {
-			s.forgetRemoval(id)
-		} else {
-			slog.Warn("server: a machine that was not removed is not as it was yet", "machine", id, "error", errors.Join(left...))
+		if undoErr := s.undoRemoval(after, note, true); undoErr != nil {
+			slog.Warn("server: a machine that was not removed is not as it was yet", "machine", id, "error", undoErr)
 		}
 	}()
 	off := domain.HostOff
-	if h.Mode != off {
+	// One that was never turned on takes no session as it is, and could not
+	// be set back.
+	if h.Mode != off && h.Mode != domain.HostJoined {
 		if _, err = s.db.UpdateHost(ctx, host, domain.HostChange{Mode: &off}, by, time.Now()); err != nil {
 			return err
 		}
@@ -395,11 +388,11 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 	if err != nil {
 		return err
 	}
-	pausing := func(run domain.RunID) func(int64) error {
-		return func(after int64) error {
+	pausing := func(run domain.RunID) func(workerlifecycle.Pause) error {
+		return func(pause workerlifecycle.Pause) error {
 			mu.Lock()
 			defer mu.Unlock()
-			note.Paused[run] = after
+			note.Paused[run] = pause
 			return s.noteRemoval(note)
 		}
 	}
@@ -455,15 +448,15 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 
 // holdSaved is workerlifecycle.Lifecycle.Hold of run with all of its work
 // copied, asked again while another operation has the session.
-func (s *workerSessions) holdSaved(ctx context.Context, run domain.RunID, pausing func(int64) error) (func(context.Context, bool) error, error) {
+func (s *workerSessions) holdSaved(ctx context.Context, run domain.RunID, pausing func(workerlifecycle.Pause) error) (func(context.Context, bool) error, error) {
 	whole := true
 	copied, err := s.copyOf(ctx, run, func() { whole = false })
 	if err != nil {
 		return nil, err
 	}
 	for {
-		let, holdErr := s.lifecycle.Hold(ctx, run, pausing, func(ctx context.Context, c artifact.Capture) error {
-			if copyErr := copied(ctx, c); copyErr != nil {
+		let, holdErr := s.lifecycle.Hold(ctx, run, pausing, func(ctx context.Context, c artifact.Capture, state artifact.Digest) error {
+			if copyErr := copied(ctx, c, state); copyErr != nil {
 				return copyErr
 			}
 			if !whole {
@@ -530,13 +523,35 @@ func (s *workerSessions) settledOn(ctx context.Context, machine string) (runs, o
 	}
 }
 
-func (s *workerSessions) restoreMode(ctx context.Context, n removalNote) error {
-	h, err := s.db.GetHost(ctx, domain.HostID(n.Host))
-	if err != nil || h.RemovedAt != nil || h.Mode != domain.HostOff || n.Mode == domain.HostOff {
-		return err
+// undoRemoval puts back what n says a removal changed, each once: what is
+// put back leaves the note, and the note goes with the last of it. The
+// sessions are resumed only where the machine is linked.
+func (s *workerSessions) undoRemoval(ctx context.Context, n removalNote, linked bool) error {
+	if n.Mode != "" {
+		h, err := s.db.GetHost(ctx, domain.HostID(n.Host))
+		if err == nil && h.RemovedAt == nil && h.Mode == domain.HostOff && n.Mode != domain.HostOff {
+			_, err = s.db.UpdateHost(ctx, h.ID, domain.HostChange{Mode: &n.Mode}, "", time.Now())
+		}
+		if err != nil {
+			return err
+		}
+		n.Mode = ""
 	}
-	_, err = s.db.UpdateHost(ctx, h.ID, domain.HostChange{Mode: &n.Mode}, "", time.Now())
-	return err
+	var left []error
+	if linked {
+		for run, pause := range n.Paused {
+			if err := s.lifecycle.ResumeFrom(ctx, run, pause); err != nil {
+				left = append(left, fmt.Errorf("resume session %s: %w", run, err))
+				continue
+			}
+			delete(n.Paused, run)
+		}
+	}
+	if len(n.Paused) == 0 {
+		s.forgetRemoval(n.Host)
+		return nil
+	}
+	return errors.Join(append(left, s.noteRemoval(n))...)
 }
 
 // settleRemovals ends the removals an earlier server began and did not
@@ -549,10 +564,13 @@ func (s *workerSessions) settleRemovals(ctx context.Context, linked string) {
 	}
 	for _, f := range files {
 		host := strings.TrimSuffix(f.Name(), ".json")
-		if host == f.Name() || s.removing.of(host) {
+		// One that is under way has the machine, and none begins meanwhile.
+		if host == f.Name() || !s.removing.begin(host) {
 			continue
 		}
-		if err = s.settleRemoval(ctx, host, host == linked); err != nil {
+		err = s.settleRemoval(ctx, host, host == linked)
+		s.removing.end(host)
+		if err != nil {
 			slog.Warn("server: a removal an earlier server began is not settled yet", "machine", host, "error", err)
 		}
 	}
@@ -560,6 +578,9 @@ func (s *workerSessions) settleRemovals(ctx context.Context, linked string) {
 
 func (s *workerSessions) settleRemoval(ctx context.Context, host string, linked bool) error {
 	n, err := s.readRemoval(host)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -572,20 +593,7 @@ func (s *workerSessions) settleRemoval(ctx context.Context, host string, linked 
 		s.forgetRemoval(host)
 		return nil
 	}
-	if err = s.restoreMode(ctx, n); err != nil {
-		return err
-	}
-	if !linked && len(n.Paused) > 0 {
-		return nil
-	}
-	var left []error
-	for run, after := range n.Paused {
-		left = append(left, s.lifecycle.ResumeAfter(ctx, run, after))
-	}
-	if err = errors.Join(left...); err == nil {
-		s.forgetRemoval(host)
-	}
-	return err
+	return s.undoRemoval(ctx, n, linked)
 }
 
 // mayRemove is nil while host is still joined and by, where it is a member,
