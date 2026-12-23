@@ -165,7 +165,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodSlackStatus:              keepPaths("configured connected"),
 	protocol.MethodAgentLoginList: keepPaths("share_new sign_in.console sign_in.ends_at",
 		under("logins[].", "per_use automatic shared usage_credits usage_limit position credits_refused_until using_credits_at")),
-	protocol.MethodHostList: keepPaths(under("hosts[].", `id session_cap protocol round_trip_ms needs_update home_allowed
+	protocol.MethodHostList: keepPaths(under("hosts[].", `id sessions session_cap protocol round_trip_ms needs_update home_allowed
 		link_since refusal_at second_connection_at report_at joined_at
 		report.mem_total_bytes report.mem_available_bytes report.mem_floor_bytes report.stall_avg60 report.stall_measured
 		report.disk_total_bytes report.disk_free_bytes report.disk_floor_bytes report.cpu_count report.load1

@@ -2303,8 +2303,6 @@ export interface EdgeLinkResult {
   server_id: string
   /** Set by the Link step for a server it linked from the edge's list. */
   server_name?: string
-  /** Why no session runs on any of them, and what turns that on. */
-  machines_off?: string
   edge: string
   addr?: string
   user: string
@@ -3106,6 +3104,8 @@ export interface Host {
 export interface HostList {
   hosts: Host[]
   server_name?: string
+  /** Why no session runs on any of them, and what turns that on. */
+  machines_off?: string
 }
 
 /** host.join_code: the only time the code is shown. */

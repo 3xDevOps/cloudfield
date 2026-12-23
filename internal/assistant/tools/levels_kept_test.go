@@ -455,6 +455,7 @@ var outsidePaths = func() map[string][]string {
 			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
 			conversation_error effort fallback_account_member_ids[] harness last_commit last_interruption.at
 			last_interruption.console_until last_interruption.evidence last_interruption.reason linear_issue linear_issue_url liveness.connected_at
+			machine.id machine.name machine.save_error machine.saved_at machine.since machine.state
 			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for
 			pending_inputs[].id pending_inputs[].kind pending_inputs[].session_id pending_inputs[].title permission
 			publish_refusals[].branch publish_refusals[].command publish_refusals[].error publish_refusals[].head
@@ -630,7 +631,7 @@ var outsidePaths = func() map[string][]string {
 			logins[].organization_id logins[].organization_name logins[].plan logins[].problem paid_by sign_in.login_id
 			sign_in.replaces`,
 		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
-			hosts[].report.vm_host_error hosts[].workspaces[]`,
+			hosts[].report.vm_host_error hosts[].workspaces[] machines_off server_name`,
 	}
 	paths := map[string][]string{}
 	for m, l := range out {

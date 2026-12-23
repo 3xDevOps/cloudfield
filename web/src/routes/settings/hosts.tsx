@@ -47,22 +47,23 @@ const failure = cn(verbatim, 'max-h-48')
 function useChange() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [reason, setReason] = useState<string>()
+  // The server named sessions it could not save, and removed nothing.
+  const [unsaved, setUnsaved] = useState(false)
   const run = async (call: () => Promise<unknown>, done: () => void) => {
     setBusy(true)
     setError('')
-    setReason(undefined)
+    setUnsaved(false)
     try {
       await call()
       done()
     } catch (err) {
       setError(message(err))
-      setReason(err instanceof ApiError ? err.data?.reason : undefined)
+      setUnsaved(err instanceof ApiError && err.data?.reason === 'unsaved_sessions')
     } finally {
       setBusy(false)
     }
   }
-  return { busy, error, reason, run }
+  return { busy, error, unsaved, run }
 }
 
 export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
@@ -429,8 +430,6 @@ function RemoveRow({ host: h, client, saved, joined }: { host: Host; client: Hos
   const change = useChange()
   const [asking, setAsking] = useState(false)
   const sessions = h.sessions ?? 0
-  // The server names the sessions it could not save; only then may the person give those up.
-  const unsaved = change.reason === 'unsaved_sessions'
   const remove = (force: boolean) => void change.run(() => client.hostRemove(h.id, force), () => saved(null))
   return (
     <SettingRow
@@ -456,10 +455,10 @@ function RemoveRow({ host: h, client, saved, joined }: { host: Host; client: Hos
             <li>Nothing on that machine is erased. To use it again, join it with a new code.</li>
           </ul>
           {change.error && <p role="alert" className={failure}>{change.error}</p>}
-          {unsaved && <p className="text-ui text-text">Remove anyway gives up what could not be saved. That cannot be undone.</p>}
+          {change.unsaved && <p className="text-ui text-text">Remove anyway gives up what could not be saved. That cannot be undone.</p>}
           <DialogFooter>
             <Button variant="secondary" disabled={change.busy} onClick={() => setAsking(false)}>Cancel</Button>
-            {unsaved
+            {change.unsaved
               ? <Button variant="danger" busy={change.busy} onClick={() => remove(true)}>Remove anyway</Button>
               : <Button variant="danger" busy={change.busy} onClick={() => remove(false)}>Remove machine</Button>}
           </DialogFooter>
