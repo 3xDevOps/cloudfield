@@ -329,7 +329,7 @@ func appendRunMessage(ctx context.Context, tx *sql.Tx, m *RunMessage, maxUnacked
 
 	if m.Claim != nil {
 		w := m.Claim.Wait
-		if err := setRunWaitDelivery(ctx, tx, &w, m.Claim.Delivery); errors.Is(err, ErrConflict) {
+		if err = setRunWaitDelivery(ctx, tx, &w, m.Claim.Delivery); errors.Is(err, ErrConflict) {
 			return false, fmt.Errorf("store: append session message: %w", ErrWaitClaimLost)
 		} else if err != nil {
 			return false, err

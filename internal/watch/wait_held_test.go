@@ -127,8 +127,10 @@ func TestOnlyResettingATimerStopsAtThreeAcrossARestart(t *testing.T) {
 	owner := h.run(h.ada, "Look again")
 	for n := range store.MaxTimerResets {
 		// Reporting again before it fires, as after peer mail, is no re-set.
-		if h.timer(owner, true, "time:20m") || h.timer(owner, true, "time:20m") || h.only(owner.ID).State != protocol.WaitPending {
-			t.Fatalf("after %d timers fired: wait = %+v, want a timer set", n, h.only(owner.ID))
+		for range 2 {
+			if h.timer(owner, true, "time:20m") || h.only(owner.ID).State != protocol.WaitPending {
+				t.Fatalf("after %d timers fired: wait = %+v, want a timer set", n, h.only(owner.ID))
+			}
 		}
 		h.fires(owner)
 		h.restart()
