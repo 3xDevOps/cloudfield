@@ -655,16 +655,13 @@ func TestACallEndsASaveThatIsUnderWay(t *testing.T) {
 	f.workers["worker-a"].export = func(ctx context.Context) error {
 		close(started)
 		<-ctx.Done()
-		if _, err := f.life.Save(t.Context(), testRun); !errors.Is(err, ErrState) {
+		if err := f.life.Save(t.Context(), testRun, nil); !errors.Is(err, ErrState) {
 			t.Errorf("a second save of a held session: %v; want ErrState", err)
 		}
 		return ctx.Err()
 	}
 	saved := make(chan error, 1)
-	go func() {
-		_, err := f.life.Save(t.Context(), testRun)
-		saved <- err
-	}()
+	go func() { saved <- f.life.Save(t.Context(), testRun, nil) }()
 	<-started
 	if err := f.life.Resume(t.Context(), testRun); err != nil {
 		t.Fatalf("a call during a save: %v", err)

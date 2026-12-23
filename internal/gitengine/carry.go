@@ -508,15 +508,17 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	if _, err = e.verifiedCarry(ctx, key, archive, digest); err != nil {
 		return carryManifest{}, nil, err
 	}
-	// The pack can take long enough for the session's processes to move a
-	// ref or leave more work. Never retire the checkout on the earlier
-	// listing.
-	again, err := list()
-	if err != nil {
-		return carryManifest{}, nil, err
-	}
-	if after, marshalErr := json.Marshal(again); marshalErr != nil || string(after) != string(data) {
-		return carryManifest{}, nil, errors.New("gitengine: the checkout changed while its git work was carried")
+	if capture == nil || !capture.Live {
+		// The pack can take long enough for the session's processes to move
+		// a ref or leave more work. Never retire the checkout on the earlier
+		// listing.
+		again, listErr := list()
+		if listErr != nil {
+			return carryManifest{}, nil, listErr
+		}
+		if after, marshalErr := json.Marshal(again); marshalErr != nil || string(after) != string(data) {
+			return carryManifest{}, nil, errors.New("gitengine: the checkout changed while its git work was carried")
+		}
 	}
 	settled := []string{dir}
 	if len(ids) > 0 {

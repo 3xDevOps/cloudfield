@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
@@ -476,5 +478,92 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	}
 	if got, err = s.e.PrepareWorkerGit(ctx, run, g); err == nil || got != "" {
 		t.Fatalf("accepted incomplete commit: %s, %v", got, err)
+	}
+}
+
+// A machine lost in the middle of work leaves nothing but the last save of
+// its running session: staged, unstaged and untracked files and stashes
+// come back from it, and what was changed since does not.
+func TestRecoverFromTheLastSaveOfARunningSession(t *testing.T) {
+	ctx := t.Context()
+	s := newCarriedSession(t)
+	leaveUncommitted(t, s.checkout)
+	writeCarryFile(t, filepath.Join(s.checkout, "untracked.txt"), "never added")
+	const key domain.RunID = "run1"
+	run := capturedRun(s)
+	live := artifact.Capture{Run: key, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000, 0), Live: true}
+	if _, err := s.e.CaptureWork(ctx, run, live); err == nil {
+		t.Fatal("a running session's copy was taken for the proof a removal needs")
+	}
+	staged := gitOutput(t, s.checkout, "write-tree")
+	tree, head, _, err := s.e.StageCommit(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.e.SaveRunning(ctx, run, live); err != nil {
+		t.Fatal(err)
+	}
+	// Work after the save, which only the lost machine had.
+	writeCarryFile(t, filepath.Join(s.checkout, "untracked.txt"), "changed since")
+	meta, err := s.e.readRunMeta(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.VM = true
+	if err = s.e.writeRunMeta(key, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(s.checkout, s.checkout+".lost"); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := filepath.Join(t.TempDir(), "replacement")
+	gitOutput(t, t.TempDir(), "clone", "-q", "-b", "main", "--no-local", "--single-branch", "--no-tags", s.repo, dir)
+	g := &recoveryCheckout{t: t, dir: dir}
+	got, err := s.e.PrepareWorkerGit(ctx, run, g)
+	if err != nil || got != head {
+		t.Fatalf("prepare: %q, %v; want %s", got, err, head)
+	}
+	gitOutput(t, dir, "switch", "-q", "-c", meta.Branch, got)
+	if err = s.e.RestoreWorkerGit(ctx, run, g, func(_ context.Context, _ domain.RunID, at, files string) error {
+		tmp := filepath.Join(t.TempDir(), "index")
+		g.git(tmp, nil, "read-tree", at)
+		g.git(tmp, nil, "read-tree", "--reset", "-u", files)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stage, _ := g.StageCommit(ctx, string(key)); stage.Head != head || stage.Tree != tree {
+		t.Fatalf("restored %+v; want tree %s at %s", stage, tree, head)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(dir, "untracked.txt")); readErr != nil || string(data) != "never added" {
+		t.Fatalf("the untracked file came back as %q, %v", data, readErr)
+	}
+	if l, _ := g.Carry(ctx, string(key)); !slices.Equal(l.Stashes, []string{s.stashNew, s.stashOld}) {
+		t.Fatalf("stashes %v", l.Stashes)
+	}
+	if refs := carriedRefs(t, dir); refs["staged"] != staged {
+		t.Fatalf("what was staged came back as %q; want %s", refs["staged"], staged)
+	}
+
+	// Files the watch recorded after the save are newer, and are taken in
+	// place of the save's until the watch falls behind.
+	store, err := s.e.snapshotStorePath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, store, "fetch", "-q", s.checkout+".lost", head+":refs/heads/"+meta.Branch)
+	if err = recordVMHead(key, store, head); err != nil {
+		t.Fatal(err)
+	}
+	newer := gitOutput(t, store, "rev-parse", head+"^{tree}")
+	gitOutput(t, store, "update-ref", snapshotPublishedRef, newer)
+	gitOutput(t, store, "update-ref", snapshotPublishedHeadRef, head)
+	if w, workErr := s.e.workerWork(ctx, run); workErr != nil || w.tree != newer {
+		t.Fatalf("with newer files recorded: tree %s, %v; want %s", w.tree, workErr, newer)
+	}
+	writeCarryFile(t, filepath.Join(store, notCurrentFile), "{}")
+	if w, workErr := s.e.workerWork(ctx, run); workErr != nil || w.tree != tree {
+		t.Fatalf("with the watch behind: tree %s, %v; want the save's %s", w.tree, workErr, tree)
 	}
 }

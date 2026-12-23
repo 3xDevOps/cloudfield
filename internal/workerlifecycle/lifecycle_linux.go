@@ -1045,21 +1045,27 @@ func (l *Lifecycle) Point(ctx context.Context, run domain.RunID, take func(worke
 	return take(l.points, ctx, s)
 }
 
-// Save stores the optional point of run's running sandbox
-// (workerpoint.Points.Live). It is refused while another operation holds
-// the session, and any other operation ends it: a person who pauses or
-// stops the session never waits for its disk to cross the link.
-func (l *Lifecycle) Save(ctx context.Context, run domain.RunID) (artifact.Point, error) {
+// Save stores what run's sandbox holds while it runs: the optional point
+// of its state disk (workerpoint.Points.Live), and then its checkout, which
+// work copies under the capture it is given. It is refused while another
+// operation holds the session, and any other operation ends it: a person
+// who pauses or stops the session never waits for a save to cross the link.
+func (l *Lifecycle) Save(ctx context.Context, run domain.RunID, work func(context.Context, artifact.Capture) error) error {
 	ctx, giveUp := context.WithCancel(ctx)
 	defer giveUp()
 	held, release := l.take(run, giveUp)
 	if held != nil {
-		return artifact.Point{}, fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
+		return fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
 	}
 	defer release()
 	p, err := l.placed(ctx, run)
 	if err != nil {
-		return artifact.Point{}, err
+		return err
 	}
-	return l.takePoint(context.WithValue(ctx, heldKey{}, run), run, p, l.points.Live)
+	at := l.cfg.Now()
+	point, err := l.takePoint(context.WithValue(ctx, heldKey{}, run), run, p, l.points.Live)
+	if err != nil {
+		return err
+	}
+	return work(ctx, artifact.Capture{Run: run, Generation: p.Generation, Wake: point.Wake, At: at, Live: true})
 }

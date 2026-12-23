@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -18,16 +21,21 @@ type recoveryGuest interface {
 	Carry(context.Context, string) (guest.CarryListing, error)
 }
 
+func (e *Engine) workerMeta(run *domain.Run) (runMeta, error) {
+	meta, err := e.readRunMeta(run.ID)
+	if err == nil && (!meta.VM || meta.Spare || meta.Workspace != run.WorkspaceID || !validObjectID(meta.Base) || meta.Branch == "" ||
+		meta.Base != run.BaseCommit || meta.Branch != run.Branch) {
+		err = errors.New("gitengine: inconsistent session checkout metadata")
+	}
+	return meta, err
+}
+
 // workerHead resolves the session's own staged commit. A workspace branch
 // may have moved or disappeared while the worker was unavailable.
 func (e *Engine) workerHead(ctx context.Context, run *domain.Run) (runMeta, string, string, error) {
-	meta, err := e.readRunMeta(run.ID)
+	meta, err := e.workerMeta(run)
 	if err != nil {
 		return meta, "", "", err
-	}
-	if !meta.VM || meta.Spare || meta.Workspace != run.WorkspaceID || !validObjectID(meta.Base) || meta.Branch == "" ||
-		meta.Base != run.BaseCommit || meta.Branch != run.Branch {
-		return meta, "", "", errors.New("gitengine: inconsistent session checkout metadata")
 	}
 	store, head, reported, err := e.stagedHead(ctx, run.ID, meta)
 	if err != nil {
@@ -46,7 +54,103 @@ func (e *Engine) workerHead(ctx context.Context, run *domain.Run) (runMeta, stri
 	return meta, store, head, nil
 }
 
-// PrepareWorkerGit installs the staged commit above the replacement's
+// workerWork is what a session's replacement is made from, all of it on
+// this server: repo holds head, the commit its checkout starts at, and
+// tree, its files, and archive the carry digest of the rest of its git
+// work.
+type workerWork struct {
+	meta             runMeta
+	repo, head, tree string
+	carry            carryManifest
+	archive, digest  string
+}
+
+// workerWork is the newest work of run held here as one whole: the last
+// file snapshot its watch recorded, where that is current and was taken at
+// the commit staged here, and else the last save (SaveRunning). After an
+// error head is still the staged commit, where there is one.
+func (e *Engine) workerWork(ctx context.Context, run *domain.Run) (workerWork, error) {
+	published, current, err := e.publishedWork(ctx, run)
+	if err == nil && current {
+		return published, nil
+	}
+	saved, savedErr := e.savedWork(ctx, run)
+	switch {
+	case savedErr == nil:
+		return saved, nil
+	case errors.Is(savedErr, fs.ErrNotExist):
+		return published, err
+	}
+	return published, errors.Join(err, savedErr)
+}
+
+// publishedWork is run's work as its watch recorded it. current is false
+// where the watch could not record the newest files.
+func (e *Engine) publishedWork(ctx context.Context, run *domain.Run) (w workerWork, current bool, err error) {
+	if w.meta, w.repo, w.head, err = e.workerHead(ctx, run); err != nil {
+		return w, false, err
+	}
+	if w.tree, err = e.refTip(ctx, w.repo, snapshotPublishedRef); err != nil {
+		return w, false, err
+	}
+	if !validObjectID(w.tree) {
+		return w, false, errors.New("gitengine: missing published file snapshot")
+	}
+	observed, err := e.refTip(ctx, w.repo, snapshotPublishedHeadRef)
+	if err != nil {
+		return w, false, err
+	}
+	if observed != w.head {
+		return w, false, errors.New("gitengine: published files do not match the staged session head")
+	}
+	if err = e.requireSnapshotTree(ctx, w.repo, w.tree); err != nil {
+		return w, false, err
+	}
+	repo, err := e.existingRepoPath(w.meta.Workspace)
+	if err != nil {
+		return w, false, err
+	}
+	if w.carry, w.archive, w.digest, err = e.latestCarry(ctx, run.ID, repo); err != nil {
+		return w, false, err
+	}
+	if w.digest == "" || w.carry.Base != w.meta.Base {
+		return w, false, errors.New("gitengine: missing carry for the session's fork point")
+	}
+	_, err = os.Stat(filepath.Join(w.repo, notCurrentFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return w, true, nil
+	}
+	return w, false, err
+}
+
+// savedWork is run's work as its last save holds it, and wraps
+// fs.ErrNotExist where it has none.
+func (e *Engine) savedWork(ctx context.Context, run *domain.Run) (w workerWork, err error) {
+	if w.meta, err = e.workerMeta(run); err != nil {
+		return w, err
+	}
+	repo, err := e.existingRepoPath(w.meta.Workspace)
+	if err != nil {
+		return w, err
+	}
+	w.archive = savedRepo(repo, run.ID)
+	latest, err := os.ReadFile(filepath.Join(captureDir(w.archive, run.ID), carryLatest))
+	if err != nil {
+		return w, fmt.Errorf("gitengine: read the last save of session %s: %w", run.ID, err)
+	}
+	m, err := e.verifiedCapture(ctx, run.ID, w.archive, string(latest))
+	if err != nil {
+		return w, err
+	}
+	if m.Workspace != run.WorkspaceID || m.Base != w.meta.Base || m.Generation > run.VMGeneration {
+		return w, fmt.Errorf("gitengine: the last save of session %s is of another checkout", run.ID)
+	}
+	w.repo, w.head, w.tree, w.digest = w.archive, m.Head.ID, m.Tree, m.Carry
+	w.carry, err = e.verifiedCarry(ctx, run.ID, w.archive, m.Carry)
+	return w, err
+}
+
+// PrepareWorkerGit installs the commit the replacement starts at above its
 // known base, before the guest first sets up its checkout.
 func (e *Engine) PrepareWorkerGit(ctx context.Context, run *domain.Run, g recoveryGuest) (string, error) {
 	lock := e.snapshotLock(run.ID)
@@ -54,10 +158,11 @@ func (e *Engine) PrepareWorkerGit(ctx context.Context, run *domain.Run, g recove
 		return "", err
 	}
 	defer lock.Unlock()
-	meta, store, head, err := e.workerHead(ctx, run)
-	if err != nil {
+	work, err := e.workerWork(ctx, run)
+	if err != nil && work.head == "" {
 		return "", err
 	}
+	meta, store, head := work.meta, work.repo, work.head
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if err != nil {
 		return "", err
@@ -86,44 +191,18 @@ func (e *Engine) RestoreWorkerGit(ctx context.Context, run *domain.Run, g recove
 	}
 	defer lock.Unlock()
 
-	meta, store, head, err := e.workerHead(ctx, run)
+	work, err := e.workerWork(ctx, run)
 	if err != nil {
 		return err
 	}
+	meta, store, head, tree := work.meta, work.repo, work.head, work.tree
+	m, archive, digest := work.carry, work.archive, work.digest
 	clean, err := e.refTip(ctx, store, head+"^{tree}")
 	if err != nil {
 		return err
 	}
 	if !validObjectID(clean) {
 		return errors.New("gitengine: session head has no tree")
-	}
-	tree, err := e.refTip(ctx, store, snapshotPublishedRef)
-	if err != nil {
-		return err
-	}
-	if !validObjectID(tree) {
-		return errors.New("gitengine: missing published file snapshot")
-	}
-	observed, err := e.refTip(ctx, store, snapshotPublishedHeadRef)
-	if err != nil {
-		return err
-	}
-	if observed != head {
-		return errors.New("gitengine: published files do not match the staged session head")
-	}
-	if err = e.requireSnapshotTree(ctx, store, tree); err != nil {
-		return err
-	}
-	repo, err := e.existingRepoPath(meta.Workspace)
-	if err != nil {
-		return err
-	}
-	m, archive, digest, err := e.latestCarry(ctx, key, repo)
-	if err != nil {
-		return err
-	}
-	if digest == "" || m.Base != meta.Base {
-		return errors.New("gitengine: missing carry for the session's fork point")
 	}
 
 	before, err := g.StageCommit(ctx, string(key))

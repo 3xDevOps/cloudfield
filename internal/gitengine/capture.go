@@ -111,13 +111,33 @@ func (e *Engine) CaptureWork(ctx context.Context, run *domain.Run, c artifact.Ca
 	}
 	var receipts []artifact.Receipt
 	for _, key := range keys {
-		proofs, captureErr := e.captureCheckout(ctx, key, workspaces[key], keys, c)
+		proofs, _, captureErr := e.captureCheckout(ctx, key, workspaces[key], keys, c)
 		if captureErr != nil {
 			return nil, fmt.Errorf("gitengine: capture checkout %s: %w", key, captureErr)
 		}
 		receipts = append(receipts, proofs...)
 	}
 	return receipts, ctx.Err()
+}
+
+// SaveRunning is CaptureWork for a session that goes on running: what its
+// next checkout is made from if its machine is lost (RestoreWorkerGit). A
+// change made during the copy is left for the next save. It gives no
+// receipt, so nothing is ever removed on its word, and answers what it
+// left out: work of a kind no carry takes, which refuses no save.
+func (e *Engine) SaveRunning(ctx context.Context, run *domain.Run, c artifact.Capture) (leftOut []string, err error) {
+	if !e.cfg.CarryGitWork {
+		return nil, fmt.Errorf("gitengine: save session %s: this server does not carry git work", run.ID)
+	}
+	if c.Run != run.ID || c.Generation != run.VMGeneration || c.Generation < 1 || c.At.IsZero() || !c.Live || len(run.Extras) != 0 {
+		return nil, fmt.Errorf("gitengine: save session %s: the save does not name its running sandbox", run.ID)
+	}
+	c.At = c.At.UTC()
+	_, leftOut, err = e.captureCheckout(ctx, run.ID, run.WorkspaceID, []domain.RunID{run.ID}, c)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: save session %s: %w", run.ID, err)
+	}
+	return leftOut, nil
 }
 
 // stageCapture stages key's checkout as a commit of its files would, over a
@@ -150,33 +170,43 @@ func (e *Engine) stageCapture(ctx context.Context, key domain.RunID, meta runMet
 	return stage, nil
 }
 
-func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domain.WorkspaceID, keys []domain.RunID, c artifact.Capture) ([]artifact.Receipt, error) {
+func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domain.WorkspaceID, keys []domain.RunID, c artifact.Capture) (proofs []artifact.Receipt, leftOut []string, err error) {
 	meta, err := e.readRunMeta(key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if meta.Workspace != ws || meta.Spare {
-		return nil, errors.New("workspace or checkout changed")
+		return nil, nil, errors.New("workspace or checkout changed")
 	}
 	repo, err := e.existingRepoPath(ws)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	found, checked, err := e.uncarried(ctx, key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !checked {
-		return nil, errors.New("its checkout could not be listed")
+		return nil, nil, errors.New("its checkout could not be listed")
 	}
 	for _, w := range found {
-		if !slices.Contains(carriedKinds, w.Kind) {
-			return nil, fmt.Errorf("it holds work no carry takes: %s", describeUncarried(w))
+		switch {
+		case slices.Contains(carriedKinds, w.Kind):
+		case c.Live:
+			leftOut = append(leftOut, describeUncarried(w))
+		default:
+			return nil, nil, fmt.Errorf("it holds work no carry takes: %s", describeUncarried(w))
 		}
 	}
 	stage, err := e.stageCapture(ctx, key, meta)
+	if c.Live && errors.Is(err, ErrStagingUnkept) {
+		// An index with conflicts is no tree. The files are, with the
+		// conflicts as they read in them.
+		leftOut = append(leftOut, "what is staged, since the index has conflicts")
+		stage.Index, stage.IndexError, err = stage.Tree, "", nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// As a commit of the files records it: the index when the files' tree
 	// is another, else what an earlier commit on this HEAD found.
@@ -194,103 +224,106 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 		e.pruneUnissued(ctx, archive, carryPrefix(key), carryDir(archive, key)),
 		e.pruneUnissued(ctx, archive, capturePrefix(key), dir),
 	); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if work.Head.ID != stage.Head {
-		return nil, errCaptureChanged
+		return nil, nil, errCaptureChanged
 	}
 	lock := e.repoLock(ws)
 	lock.RLock()
 	defer lock.RUnlock()
 	headTree, err := e.git(ctx, archive, "rev-parse", "--verify", stage.Head+"^{tree}")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The capture before this one, when it is of the same files, already
 	// put them here.
 	var kept string
 	if latest, readErr := os.ReadFile(filepath.Join(dir, carryLatest)); readErr == nil {
 		if kept, err = e.refTip(ctx, archive, capturePrefix(key)+string(latest)+captureTree); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var packed int64
 	if stage.Tree != headTree && stage.Tree != kept {
 		bound, boundErr := e.carryBound(ctx, repo, meta)
 		if boundErr != nil {
-			return nil, boundErr
+			return nil, nil, boundErr
 		}
 		// A have that is a commit leaves none of its tree out of a pack
 		// of a tree, so the have is HEAD's tree itself.
 		if packed, err = e.saveBranchPack(ctx, key, meta, archive, []string{stage.Tree}, []string{headTree}, bound, false); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	_, ref, err := publishRefs(key, meta)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tip, err := e.refTip(ctx, repo, ref)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m := captureManifest{Capture: c, Checkout: key, Checkouts: keys, Workspace: ws, Base: meta.Base, Head: work.Head, Tree: stage.Tree, Carry: carry.Digest, Ref: ref, Tip: tip}
 	data, err := json.Marshal(m)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	if _, err = e.git(ctx, archive, "update-ref", capturePrefix(key)+digest+captureTree, stage.Tree); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = writeDurable(filepath.Join(dir, digest+".json"), data); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err = e.verifiedCapture(ctx, key, archive, digest); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = e.syncUnder(archive, pinsPath(archive, capturePrefix(key)+digest), dir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// The pack can take long. Processes that ran meanwhile leave no proof.
-	again, err := e.stageCapture(ctx, key, meta)
-	if err != nil {
-		return nil, err
-	}
-	if again != stage {
-		return nil, errCaptureChanged
+	if !c.Live {
+		// The pack can take long. Processes that ran meanwhile leave no
+		// proof.
+		again, stageErr := e.stageCapture(ctx, key, meta)
+		if stageErr != nil {
+			return nil, nil, stageErr
+		}
+		if again != stage {
+			return nil, nil, errCaptureChanged
+		}
 	}
 	// Both are on disk and verified. The carry goes first: between the two
 	// the earlier capture is refused as stale, never published half new.
 	if err = writeDurable(filepath.Join(carryDir(archive, key), carryLatest), []byte(carry.Digest)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = writeDurable(filepath.Join(dir, carryLatest), []byte(digest)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = errors.Join(
 		e.pruneArchive(ctx, archive, carryPrefix(key), carryDir(archive, key), carry.Digest),
 		e.pruneArchive(ctx, archive, capturePrefix(key), dir, digest),
 	); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	carried, err := receiptDigest(carry.Digest)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	proof := artifact.Receipt{Run: c.Run, Generation: c.Generation, Wake: c.Wake, Checkout: key, At: c.At, Clean: c.Clean}
 	tree, held := proof, proof
 	tree.Kind, tree.Manifest, tree.Size = "tree", artifact.Digest(sum), packed+int64(len(data))
 	held.Kind, held.Manifest, held.Size = "carry", carried, carry.Size
-	return []artifact.Receipt{tree, held}, nil
+	return []artifact.Receipt{tree, held}, leftOut, nil
 }
 
 // readCapture reads key's capture digest from archive when its bytes hash

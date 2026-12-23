@@ -51,6 +51,9 @@ type RunMachine struct {
 	// SavedAt is when the session's work on that machine was last saved to
 	// this server, absent before the first save.
 	SavedAt *time.Time `json:"saved_at,omitempty"`
+	// SaveError is why the newest save failed, in one sentence, absent once
+	// one succeeds: SavedAt then stays at the last good one.
+	SaveError string `json:"save_error,omitempty"`
 }
 
 // HostJoinCodeParams are the params of host.join_code. Address is what the
@@ -160,7 +163,15 @@ type HostSetParams struct {
 // HostRemoveParams are the params of host.remove.
 type HostRemoveParams struct {
 	HostID string `json:"host_id"`
+	// Force removes a host although the newest work of its sessions could
+	// not be saved.
+	Force bool `json:"force,omitempty"`
 }
+
+// ErrorReasonUnsavedSessions is the data.reason of the -32002 host.remove
+// answers while the newest work of the host's sessions cannot be saved. Its
+// message names them. The same call with Force goes on.
+const ErrorReasonUnsavedSessions = "unsaved_sessions"
 
 // HostWorkspaceSetParams are the params of host.workspace.set.
 type HostWorkspaceSetParams struct {
