@@ -359,33 +359,52 @@ func TestATurnRunsOnThroughACutConnection(t *testing.T) {
 	}
 }
 
-// A Background session's only turn runs on through a cut connection, and
-// its agent is not told to carry on beside it.
+// A Background session's only turn runs on through a cut connection: its
+// agent is not told to carry on beside it, and the session is not ended,
+// also when the cut comes while the open that took the agent up is still
+// deciding what the session does next.
 func TestABackgroundTurnRunsOnThroughACutConnection(t *testing.T) {
 	t.Parallel()
-	link := &linkedRuntime{}
-	s, run, agents := restartTaskOnWorkers(t, link, &recoveringWorkers{}, nil, acpmock.PromptWait, domain.LaunchHeadless)
-	waitFor(t, "the turn after the restart", func() bool { return inFlight(s, run) })
-	link.cut()
-	waitFor(t, "the lost connection", func() bool { return errors.Is(s.acp.openError(run), errKeeperUnreached) })
-	link.restore()
-	waitFor(t, "the conversation again", func() bool { return s.acp.session(run) != nil })
-	if !inFlight(s, run) {
-		t.Fatal("the turn the agent still runs is recorded as over")
-	}
-	if err := s.ACPCancel(t.Context(), run); err != nil {
-		t.Fatal(err)
-	}
-	items := waitItems(t, s, run, "the turn's own end", turnEnded("cancelled", 1))
-	if interrupted(items) {
-		t.Errorf("the cut interrupted the turn: %+v", items)
-	}
-	all := link.all()
-	if len(all) != agents {
-		t.Fatalf("%d agents were started, want %d", len(all), agents)
-	}
-	if prompts := all[agents-1].wire.prompts(t); len(prompts) != 1 {
-		t.Errorf("the agent got %d prompts, want its task alone", len(prompts))
+	for _, opened := range []bool{true, false} {
+		t.Run(fmt.Sprintf("open ended %v", opened), func(t *testing.T) {
+			t.Parallel()
+			link := &linkedRuntime{}
+			s, run, agents := restartTaskOnWorkers(t, link, &recoveringWorkers{}, nil, acpmock.PromptWait, domain.LaunchHeadless)
+			waitFor(t, "the turn after the restart", func() bool { return inFlight(s, run) })
+			if opened {
+				// The open holds the run's op lock to its end.
+				s.acp.lockOp(run)()
+			}
+			link.cut()
+			waitFor(t, "the lost connection", func() bool {
+				if s.acp.current(run) != nil && errors.Is(s.acp.openError(run), errKeeperUnreached) {
+					return true
+				}
+				if all := link.all(); all[agents-1].exited() {
+					t.Fatal("the cut ended the session and its agent")
+				}
+				return false
+			})
+			link.restore()
+			waitFor(t, "the conversation again", func() bool { return s.acp.session(run) != nil })
+			if !inFlight(s, run) {
+				t.Fatal("the turn the agent still runs is recorded as over")
+			}
+			if err := s.ACPCancel(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			items := waitItems(t, s, run, "the turn's own end", turnEnded("cancelled", 1))
+			if interrupted(items) {
+				t.Errorf("the cut interrupted the turn: %+v", items)
+			}
+			all := link.all()
+			if len(all) != agents {
+				t.Fatalf("%d agents were started, want %d", len(all), agents)
+			}
+			if prompts := all[agents-1].wire.prompts(t); len(prompts) != 1 {
+				t.Errorf("the agent got %d prompts, want its task alone", len(prompts))
+			}
+		})
 	}
 }
 
