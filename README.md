@@ -9,7 +9,7 @@
 [![Latest release](https://img.shields.io/github/v/release/3xDevOps/cloudfield?include_prereleases&style=flat-square&color=4A6FA5)](https://github.com/3xDevOps/cloudfield/releases)
 ![Status: beta](https://img.shields.io/badge/status-beta-FF9D6B?style=flat-square)
 
-[Quickstart](docs/quickstart.md) · [Install](docs/install.md) · [Docs](docs/) · [Contributing](CONTRIBUTING.md)
+[Quickstart](user-docs/quickstart.md) · [Install](docs/install.md) · [Docs](docs/) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -24,20 +24,18 @@ Cloudfield installs in two places:
 - A **desktop control surface client** & CLI for your laptop/PC
   - Builds exist for MacOS, Windows & Linux
 - A **server framework** for where you intend to run your agents - a server, PC, or an old laptop repurposed to be on all day long.
-> [!WARNING] 
-> Your server needs to be running **Linux**. **WSL2** is also supported (see below).
+> [!IMPORTANT]
+> Each session runs in its own virtual machine, so your server needs:
+> - An x64 machine, or a cloud server with nested virtualization, where `/dev/kvm` exists
+> - **Linux** with a kernel from 6.8 to 6.14, such as Ubuntu Server 24.04
+> - [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) running (not the snap), `git` and `openssh-client`
+> - 8 GB of memory and 20 GiB of free disk
+>
+> **WSL2** ships kernel 6.6 or 6.18, so it is not a fit for the server today.
 
-> [!NOTE]
-> For **WSL2** users:  
-> - `systemd` needs to be enabled. [See guide](https://learn.microsoft.com/en-us/windows/wsl/systemd#how-to-enable-systemd)  
-> - Install git & openssh-client: 
-> ```sh
-> sudo apt update
-> sudo apt install -y git openssh-client
-> ```
-> - Lastly, install the Docker Engine. [Docker Ubuntu installation guide](https://docs.docker.com/engine/install/ubuntu/)
+**On your server**, follow the [Quickstart](user-docs/quickstart.md). It checks the machine, installs the server and turns on virtual machines.
 
-Run the installer command on **both** your remote server & your client computer **(MacOS/Linux Clients)**
+**On your computer** (macOS or Linux), run the installer and answer `client`:
 ```sh
 # MacOS & Linux
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh
@@ -50,7 +48,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xD
 > See the [Windows install guide](docs/install.md#windows-install-script) for supported releases and script-policy requirements.
 
 
-**Next, see [docs/quickstart.md](docs/quickstart.md) to set up your first workspace and link your codebase, tools, and CLI agents.**   
+**Next, go on with the [Quickstart](user-docs/quickstart.md#2-connect-from-your-computer) to link your computer, codebase and CLI agents.**   
 For manual installation or uninstallation, see [install.md](docs/install.md#manual-install).
 >[!TIP]
 > Cloudfield can also be accessed on the go! You can use any mobile AI chatbot that supports MCP connectors. That way you can directly use the Claude or ChatGPT
@@ -84,10 +82,9 @@ your phone or the desktop app. **Not only can you observe and steer your agents,
 ## An all in one shared development environment for agents. 
 - Several people can share one server. Everyone can watch and message each other's
   agents live, and every action is attributed to the person who took it.
-- Agents run in containers on the server, so they keep working after you close
-  your laptop.
-- Each **session**, one agent working on one task, has its own container and
-  git branch. Pull the branch and review it, or let the agent
+- Agents run on the server, so they keep working after you close your laptop.
+- Each **session**, one agent working on one task, has its own virtual
+  machine and git branch. Pull the branch and review it, or let the agent
   push it and open a pull request.
 - You bring your own agent CLIs and logins: Claude Code, Codex, OpenCode and
   [others](docs/harnesses.md). Their configuration and logins live in a
@@ -100,7 +97,7 @@ your phone or the desktop app. **Not only can you observe and steer your agents,
 ```mermaid
 flowchart LR
     you["Your laptop, phone<br>or desktop app"] -->|"SSH, a tailnet<br>or an edge"| server["Cloudfield server"]
-    server -->|"one container<br>per session"| run["Agent session"]
+    server -->|"one virtual machine<br>per session"| run["Agent session"]
     run -->|"commits to"| branch["A git branch<br>you review"]
 ```
 
@@ -110,7 +107,7 @@ flowchart LR
 terms.  
 
 Common documentation:
-- [Quickstart](docs/quickstart.md): from install to your first reviewed session.
+- [Quickstart](user-docs/quickstart.md): from install to your first reviewed session.
 - [Install](docs/install.md): every platform, upgrades and removal.
 - [Agents](docs/harnesses.md): which agent CLIs work, how to sign in, and their
   limits.

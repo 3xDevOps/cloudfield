@@ -1,8 +1,8 @@
 # Run and steer a task
 
-A session gives one coding agent a task, a separate copy of your project
-and a Git branch. Choose a workspace, the project and starting branch
-you want to work from.
+A session gives one coding agent a task and its own virtual machine, with
+a separate copy of your project and a Git branch. Choose a workspace, the
+project and starting branch you want to work from.
 
 ## Give the agent a clear finish line
 

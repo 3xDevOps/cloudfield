@@ -457,7 +457,7 @@ Open Cloudfield from your applications to connect your server, or connect here:
   1. cfd login                          # sign in with GitHub
   2. cfd link --claim <code>            # your server, with the code its setup printed
      cfd servers                        # or join a server you were invited to
-Guide: https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md
+Guide: https://github.com/3xDevOps/cloudfield/blob/main/user-docs/quickstart.md
 ```
 
 In a terminal the commands are orange and `Done:` is green; `NO_COLOR=1` or
