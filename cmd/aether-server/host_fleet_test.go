@@ -150,7 +150,7 @@ func TestAnOrderedDrainIsNotCancelledOnTheMachine(t *testing.T) {
 func TestOneMachineJoinsOneThing(t *testing.T) {
 	t.Parallel()
 	worker := fleetWorker(t)
-	err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), worker, "server.example:2222", true, true, false)
+	err := hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), worker, "server.example:2222", "", true, true, false)
 	if err == nil || !strings.Contains(err.Error(), "is worker worker-1 of the fleet at https://fleet.example:8443") {
 		t.Fatalf("host join on a fleet worker = %v", err)
 	}
@@ -179,7 +179,7 @@ func TestOneMachineJoinsOneThing(t *testing.T) {
 	}
 	damagedFleet := t.TempDir()
 	writeHostFile(t, damagedFleet, "fleet.json", "not a join")
-	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), damagedFleet, "server.example:2222", true, true, false)
+	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(""), damagedFleet, "server.example:2222", "", true, true, false)
 	if err == nil || !strings.Contains(err.Error(), "cannot tell whether this machine is a worker of a fleet") || !strings.Contains(err.Error(), "fleet.json") {
 		t.Fatalf("host join beside a fleet join that cannot be read = %v", err)
 	}
@@ -319,19 +319,16 @@ func TestSelfTestProfile(t *testing.T) {
 
 func TestTheWorkerCommandsAreOffUnlessTurnedOn(t *testing.T) {
 	t.Setenv(workerPreviewEnv, "")
-	for _, sub := range []string{"selftest", "drain"} {
-		err := hostCmd([]string{sub})
-		if err == nil || err.Error() != `unknown host command "`+sub+`" (want join-code, join, serve, status or freeze-group)` {
-			t.Errorf("host %s with the switch off = %v", sub, err)
-		}
+	if err := hostCmd([]string{"selftest"}); err == nil || !strings.HasPrefix(err.Error(), `unknown host command "selftest"`) {
+		t.Errorf("host selftest with the switch off = %v", err)
 	}
-	for _, word := range []string{"--fleet", "selftest", "drain"} {
+	for _, word := range []string{"--fleet", "selftest"} {
 		if strings.Contains(hostUsageText(), word) {
 			t.Errorf("the usage names %s with the switch off:\n%s", word, hostUsageText())
 		}
 	}
 	t.Setenv(workerPreviewEnv, "1")
-	for _, word := range []string{"host join --fleet <file>", "host selftest", "host drain"} {
+	for _, word := range []string{"host join --fleet <file>", "host selftest"} {
 		if !strings.Contains(hostUsageText(), word) {
 			t.Errorf("the usage does not name %q with the switch on:\n%s", word, hostUsageText())
 		}

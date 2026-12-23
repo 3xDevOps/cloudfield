@@ -68,7 +68,7 @@ func TestAJoinChecksTheOtherRegistrationAgain(t *testing.T) {
 			"settings": map[string]any{"profile": "shared"},
 		})
 	}}
-	err := hostJoin(t.Context(), &bytes.Buffer{}, stdin, dir, noServer, true, true, false)
+	err := hostJoin(t.Context(), &bytes.Buffer{}, stdin, dir, noServer, "", true, true, false)
 	if err == nil || !strings.Contains(err.Error(), "is worker worker-1 of the fleet at https://fleet.example:8443") {
 		t.Fatalf("host join on a machine that joined a fleet while it read the code = %v", err)
 	}
@@ -105,7 +105,7 @@ func TestAServerJoinIsRefusedDuringAnotherJoin(t *testing.T) {
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(testJoinCode(t)+"\n"), dir, noServer, true, true, false)
+	err = hostJoin(t.Context(), &bytes.Buffer{}, strings.NewReader(testJoinCode(t)+"\n"), dir, noServer, "", true, true, false)
 	if err == nil || !strings.Contains(err.Error(), "join.lock") {
 		t.Fatalf("host join during another join of the directory = %v", err)
 	}

@@ -58,6 +58,9 @@ type fakePrimary struct {
 	controls chan *ssh.ServerConn
 	downs    chan hostpb.HostClient
 	streams  chan ssh.NewChannel
+	// noFleet has the primary know no fleet channel, as an older server.
+	// Where it does, it echoes what comes on one.
+	noFleet bool
 	// bulks gets each bulk connection the same way.
 	bulks chan *ssh.ServerConn
 }
@@ -114,6 +117,10 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 			give(p.streams, nc)
 			continue
 		}
+		if nc.ChannelType() == hostproto.ChannelFleet && p.noFleet {
+			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
+			continue
+		}
 		ch, chReqs, err := nc.Accept()
 		if err != nil {
 			return
@@ -128,6 +135,11 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 			give(p.controls, sconn)
 		case hostproto.ChannelBulk:
 			give(p.bulks, sconn)
+		case hostproto.ChannelFleet:
+			go func() {
+				_, _ = io.Copy(ch, ch)
+				_ = ch.Close()
+			}()
 		case hostproto.ChannelDown:
 			gc, err := chanconn.Client(conn)
 			if err != nil {
