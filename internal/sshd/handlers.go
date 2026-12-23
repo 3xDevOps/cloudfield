@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -680,6 +681,12 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	}
 	if run.ChosenMachine != "" {
 		out.Machine = s.runMachine(ctx, run)
+		// Nothing here knows what an agent does on a machine out of reach.
+		if out.Machine.State != protocol.RunMachineConnected && slices.Contains([]domain.RunActivity{
+			domain.ActivityWorking, domain.ActivityWaitingTools, domain.ActivityWaitingAgents, domain.ActivityWaitingCI,
+		}, domain.RunActivity(out.Activity)) {
+			out.Activity = string(domain.ActivityDisconnected)
+		}
 	}
 	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {
