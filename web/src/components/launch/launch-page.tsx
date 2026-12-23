@@ -14,13 +14,15 @@ import { useModelSelection } from '@/components/launch/model-picker'
 import { note, NotesDrawer, quickAction, type Note } from '@/components/launch/launch-note'
 import { PermissionTrack, permissionFeature, permissionLabel, permissionTone } from '@/components/launch/permission-control'
 import { PermissionPromptsControl, permissionPromptSelection, promptTone } from '@/components/launch/permission-prompts-control'
+import { conversationBegun } from '@/components/launch/conversation-begun'
 import { ExtraRepos } from '@/components/launch/extra-repos'
-import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
+import { handLaunchImages, hasLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { LaunchBox } from '@/components/launch/launch-box'
 import { beginLeave, endLeave, fieldLeave, useLaunchHeld, useLaunchLeave } from '@/components/launch/launch-leave'
 import { needsTask, useAgentChoice } from '@/components/launch/run-fields'
 import { LaunchStations } from '@/components/launch/launch-stations'
+import { PageTrack, type Press } from '@/components/launch/launch-track'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
@@ -35,6 +37,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { ViewHeader } from '@/components/view-header'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
 import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
+import { sendLaunchImages } from '@/routes/run/launch-images'
 import { autoAllowFeature, permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
 import { useClock } from '@/lib/clock'
 import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
@@ -52,7 +55,6 @@ import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/sto
 import { useLoginUsage } from '@/components/agents/agent-usage'
 import { useCapability, useCommandName, useIsWorkspaceAdmin, useLoginsServer, useSelf } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
-import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 // A launch refused because an added login is signed out names it (internal/scheduler/agent_logins_launch.go).
 const signedOutLogin = /\blogin is signed out: login ([^:\s]+): /
@@ -203,7 +205,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const isAdmin = useIsWorkspaceAdmin(unadopted?.workspace)
   const cli = useCommandName()
   const [launching, setLaunching] = useState(false)
-  const late = usePastDeadline(launching)
+  const [press, setPress] = useState<Press | null>(null)
   const handingOver = useLaunchHeld()
   // Held over its session after a launch, the page keeps showing what it showed when Launch was accepted.
   const showing = open || handingOver
@@ -390,8 +392,10 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 
   const restoreClosed = (id: string) => {
     if (useStore.getState().identityKey !== identityKey) return
+    // Its session has the task while the agent starts.
+    const launched = ended.current
     ended.current = true
-    const failure = useStore.getState().restoreClosedLaunchDraft(id, task.trim() ? current() : null)
+    const failure = useStore.getState().restoreClosedLaunchDraft(id, task.trim() && !launched ? current() : null)
     if (failure) toast.error(`Draft could not be saved in this browser: ${failure}`)
   }
 
@@ -482,6 +486,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       ...(childRunsOffered && childRuns && mode !== 'headless' ? { children: childRuns } : {}),
       ...(Object.keys(parsedLimits.limits).length ? { limits: parsedLimits.limits } : {}),
     }
+    // Sent again, a launch joins the session its first try may have made, so it keeps that press.
+    if (sent.current?.params !== JSON.stringify(params)) setPress({ began: Date.now(), known: useStore.getState().runs })
     // A server that keeps a launch it has no room for is asked to: the
     // launch then waits, with the server's refusal, instead of failing.
     const { run, waiting, limits: given, limits_asked: asked } = launchWaits ? await launchOnce(params) : { run: await api.runLaunch(params) }
@@ -490,29 +496,52 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
     if (imagesOffered && mode === 'acp') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
-    // X or a restore during the launch moved this form to the closed drafts.
-    if (useStore.getState().closedLaunchDrafts.some((kept) => kept.id === draftID)) discardClosed(draftID)
-    if (useStore.getState().launchDraft?.id === draftID) discard(false)
-    ended.current = true
-    const session = { name: 'run', params: { runId: run?.id ?? waiting?.id ?? '' } }
-    // The session takes the page's place in history, so Back from it returns to where New session was opened from.
-    if (shown.current) window.history.replaceState({ ...window.history.state, entered: historyDepth() }, '', hrefFor(window.location.href, session))
-    if (run && shown.current && page.current) beginLeave(page.current, run.id, mode)
-    navigate(session.name, session.params)
-    const lowered = asked && given ? loweredText(asked, given) : ''
-    const held = lowered ? `, within the server limit: ${lowered}` : ''
-    if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')
-    else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
-    else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
     // A waiting launch may still end without starting, so its question stays open until the person dismisses it.
     if (run && followUp) {
       api.questionDismiss(followUp.question).catch((err: unknown) => toast.error(`Session launched, but question ${followUp.question} stays in Needs you: ${message(err)}`))
     }
+    // X or a restore during the launch moved this form to the closed drafts.
+    if (useStore.getState().closedLaunchDrafts.some((kept) => kept.id === draftID)) discardClosed(draftID)
+    if (useStore.getState().launchDraft?.id === draftID) {
+      // Closed and restored during the launch, the task is on another form by now, which goes with it.
+      const restored = ended.current
+      discard(false)
+      if (restored) useStore.setState((s) => ({ launchDraftRestores: s.launchDraftRestores + 1 }))
+    }
+    ended.current = true
+    const session = { name: 'run', params: { runId: run?.id ?? waiting?.id ?? '' } }
+    const enhanced = mode === 'acp' && (!run || run.acp === true)
+    const release = run && enhanced && shown.current ? await conversationBegun(run.id) : undefined
+    // The session's page has the stream by then.
+    if (release) setTimeout(release, 2000)
+    if (!signedIn()) return
+    // Left while its session started, New session leaves the person where they went.
+    const left = enhanced && (!shown.current || useStore.getState().route.name !== 'launch')
+    const { runId } = session.params
+    if (left && hasLaunchImages(runId)) {
+      void conversationBegun(runId, true).then(async (done) => {
+        if (signedIn()) await sendLaunchImages(runId)
+        done()
+      })
+    }
+    if (!left) {
+      // The session takes the page's place in history, so Back from it returns to where New session was opened from.
+      if (shown.current) window.history.replaceState({ ...window.history.state, entered: historyDepth() }, '', hrefFor(window.location.href, session))
+      if (run && shown.current && page.current) beginLeave(page.current, run.id, mode)
+      navigate(session.name, session.params)
+    }
+    const lowered = asked && given ? loweredText(asked, given) : ''
+    const held = lowered ? `, within the server limit: ${lowered}` : ''
+    const offer = left ? { action: { label: 'Open', onClick: () => navigate(session.name, session.params) } } : undefined
+    if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched', ...(offer ? [offer] : []))
+    else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal, ...offer })
+    else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`, ...(offer ? [offer] : []))
   }
 
   const submit = async () => {
     const signedInIdentity = sameIdentity()
     setLaunching(true)
+    if (!sent.current) setPress(null)
     setError(null)
     setSetup(null)
     setHolding(null)
@@ -744,7 +773,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const summary = harness && agents && !agentError && (
     <LaunchSummary id={summaryID} choice={choice} permission={permissionOffered ? permission : undefined} prompts={promptSelection?.label} />
   )
-  const status = launching ? (late ? stillWaiting : <span className="sr-only">Launching…</span>) : blocked
+  const status = launching ? <span className="sr-only">Launching…</span> : blocked
   const enter = shortcutLabel('composer-send')
   const launch = (
     <Tip content={blocked ?? `Launch / ${enter}, or ${shortcutLabel('launch-submit')} anywhere on the page`}>
@@ -759,7 +788,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       {reopened
         ? <Button type="button" size="sm" variant="danger" onClick={() => { discard(false); leave() }} disabled={launching}>Delete draft</Button>
         : <Button type="button" size="sm" variant="secondary" className="max-md:hidden" onClick={() => { discard(false); leave() }}>Cancel</Button>}
-      <Button type="button" variant="ghost" size="icon" label="Close" hint="Close, keeping a task among the closed drafts" onClick={() => { discard(true); leave() }}>
+      <Button type="button" variant="ghost" size="icon" label="Close" hint="Close, keeping a task among the closed drafts" onClick={() => { if (!ended.current) discard(true); leave() }}>
         <X />
       </Button>
     </>
@@ -775,62 +804,70 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
         subtitle={<span className="flex items-center gap-1.5 coarse:hidden"><Kbd>Esc</Kbd>leaves and keeps the draft</span>}
         actions={actions}
       />
-      <div className="@container/chat relative isolate min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
+      {/* The field lies behind the scroller, so a task longer than the page never scrolls it or shows its end. */}
+      <div className="relative isolate min-h-0 flex-1">
         <PageField page={page} />
-        {/* Placed by the window's size alone, so a note or error appearing below never moves the box. */}
-        <form
-          id="launch-form"
-          className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 launch-stacked:pt-5"
-          onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
-        >
-          <h2 data-slot="launch-heading" className="mb-6 text-center text-page-title text-text max-md:mb-4">What should the agent do?</h2>
-          <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
-            {offers}
-          </div>
-          <div className="rounded-composer border border-seam bg-canvas shadow-field">
-            <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">
-              <LaunchBox
-                mode={mode}
-                task={task}
-                onTask={setTask}
-                shared={shared}
-                images={imagesOffered ? pictures : undefined}
-                chips={link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
-                status={status}
-                launch={launch}
-                disabled={launching}
-                onEnter={submitIfReady}
-                onEscape={escape}
-              />
+        <div className="@container/chat relative h-full overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
+          {/* Placed by the window's size alone, so a note or error appearing below never moves the box. */}
+          <form
+            id="launch-form"
+            className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 launch-stacked:pt-5"
+            onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
+          >
+            <div data-slot="launch-heading" className="mb-6 max-md:mb-4">
+              <h2 className="text-center text-page-title text-text">What should the agent do?</h2>
+              {launching && press && <PageTrack key={press.began} press={press} task={task.trim()} workspaceID={workspaceID} harness={harness} mode={mode} agent={{ glyph: choice.agent?.glyph ?? harness, name: agentLabel(choice.agent, harness) }} />}
             </div>
-            <LaunchStations
-              workspace={workspace}
-              where={{
-                workspace: allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} disabled={launching} />,
-                branch: branchStart,
-                name: branchChoice,
-                repos: reposChoice,
-              }}
-              agent={{
-                choice, onSetUp: setUp, onChoice: edited, disabled: launching,
-                owner: sharedAccount ? accountName : undefined,
-                picked: codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem },
-                account: accountChoice ? { label: sharedAccount ? accountName : 'Your account', member: accounts.find((member) => member.id === account), content: accountChoice } : undefined,
-                login: codex.pill ?? claudePill,
-              }}
-              guardrails={{
-                sandbox: permissionChoice, sandboxTone: permissionTone(permission), prompts: promptsChoice, promptsTone: promptSelection ? promptTone(promptSelection) : 'plain',
-                subsessions: childRunsChoice, limits: limitsChoice,
-                agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
-              }}
-              choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
-              onKeyDownCapture={optionKeyDown}
-            >
-              <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />
-            </LaunchStations>
-          </div>
-          {summary}
-        </form>
+            <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
+              {offers}
+            </div>
+            <div data-slot="launch-panel" className="relative rounded-composer border border-seam bg-canvas shadow-field">
+              {/* The empty box's place, which never sticks. The field parts around it, so a longer task moves no line. */}
+              <div aria-hidden data-slot="launch-rest" className="pointer-events-none absolute inset-x-1 top-1 h-26" />
+              <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">
+                <LaunchBox
+                  mode={mode}
+                  task={task}
+                  onTask={setTask}
+                  shared={shared}
+                  images={imagesOffered ? pictures : undefined}
+                  chips={link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
+                  status={status}
+                  launch={launch}
+                  disabled={launching}
+                  onEnter={submitIfReady}
+                  onEscape={escape}
+                />
+              </div>
+              <LaunchStations
+                workspace={workspace}
+                where={{
+                  workspace: allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} disabled={launching} />,
+                  branch: branchStart,
+                  name: branchChoice,
+                  repos: reposChoice,
+                }}
+                agent={{
+                  choice, onSetUp: setUp, onChoice: edited, disabled: launching,
+                  owner: sharedAccount ? accountName : undefined,
+                  picked: codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem },
+                  account: accountChoice ? { label: sharedAccount ? accountName : 'Your account', member: accounts.find((member) => member.id === account), content: accountChoice } : undefined,
+                  login: codex.pill ?? claudePill,
+                }}
+                guardrails={{
+                  sandbox: permissionChoice, sandboxTone: permissionTone(permission), prompts: promptsChoice, promptsTone: promptSelection ? promptTone(promptSelection) : 'plain',
+                  subsessions: childRunsChoice, limits: limitsChoice,
+                  agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
+                }}
+                choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
+                onKeyDownCapture={optionKeyDown}
+              >
+                <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />
+              </LaunchStations>
+            </div>
+            {summary}
+          </form>
+        </div>
       </div>
     </section>
   )
@@ -839,7 +876,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 /** The page's field, its own component so the hand-off renders only it. */
 function PageField({ page }: { page: React.RefObject<HTMLElement | null> }) {
   const { leave } = useLaunchLeave()
-  return <StreamField around={() => page.current?.querySelector<HTMLElement>('[data-slot=launch-box] [data-slot=composer]') ?? null} strength="full" enter leave={fieldLeave(leave)} />
+  return <StreamField around={() => page.current?.querySelector<HTMLElement>('[data-slot=launch-rest]') ?? null} strength="full" enter leave={fieldLeave(leave)} />
 }
 
 /** What Launch starts with, read out as its description. */

@@ -958,9 +958,11 @@ sandbox a closed session kept. This server sends none; the event log keeps
 the old events. Against such a server the dashboard still reads them to
 offer **Resume** of a kept sandbox through `run.relaunch`.
 
-A `run.sleep` event with `reread: true` reports no change of state, only
-a newer measure of the sandbox's size; `workspace.timeline` returns it
-only to a `types` filter that names `run.sleep`.
+A `run.sleep` event with `reread: true` reports a newer measure of the
+sandbox's size, or where a launch is: each step it reaches, then the sandbox
+`awake` once the session runs, or gone after a launch that failed.
+`workspace.timeline` returns it only to a `types` filter that names
+`run.sleep`.
 
 On a server whose `server.info` lists the `sandbox` feature, session
 snapshots and `run.sleep` events carry `sandbox`: `state` (`awake`,
@@ -968,7 +970,10 @@ snapshots and `run.sleep` events carry `sandbox`: `state` (`awake`,
 work and removes its sandbox, or `releasing` while an open session's
 release does that and leaves the session open), `step` while a start runs (`Saving earlier
 work`, `Starting sandbox`, `Checking out the branch`, `Running setup` or
-`Reopening the conversation`) or an end or release runs (`Saving work`,
+`Reopening the conversation`; a launch, `starting` while its session is
+`provisioning`, goes through `Checking out the branch`, `Starting sandbox`,
+`Running setup` with a [setup script](environments.md#setup-script), and
+`Starting the agent`) or an end or release runs (`Saving work`,
 `Removing the sandbox`, or, for an end that waits to go on, `Waiting for memory to save
 work` and `Waiting to save earlier work`;
 [How a session ends](failure-handling.md#how-a-session-ends)), `error`, why

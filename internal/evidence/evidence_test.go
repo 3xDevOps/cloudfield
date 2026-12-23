@@ -575,6 +575,34 @@ func TestCaptureTruncatesAndMarksUnavailableSources(t *testing.T) {
 		}
 	}
 }
+func TestKeptTextEndsBetweenLetters(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, want string
+		limit            int
+	}{
+		{"under the limit", "aé", "aé", 4},
+		{"at the limit", "aé", "aé", 3},
+		{"two-byte letter across the limit", "abé", "ab", 3},
+		{"three-byte letter across the limit", "a日本", "a日", 6},
+		{"four-byte letter across the limit", "ab😀", "ab", 5},
+		{"letter ends at the limit", "日本", "日", 3},
+		{"first letter over the limit", "日本", "", 2},
+		{"ASCII", "abcdef", "abcd", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cleanText(tc.text, tc.limit); got != tc.want {
+				t.Errorf("cleanText(%q, %d) = %q, want %q", tc.text, tc.limit, got, tc.want)
+			}
+		})
+	}
+	ascii := strings.Repeat("a", 127)
+	for id, want := range map[string]string{ascii + "é": ascii, ascii + "bc": ascii + "b"} {
+		if got := cleanObjectID(id); got != want {
+			t.Errorf("cleanObjectID(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
 func TestCaptureMarksChangedFilesTruncatedSource(t *testing.T) {
 	svc, _, git := newEvidenceTestService(t, &evidenceTestTranscript{data: []byte("one")}, time.Now)
 	git.changedTruncated = true

@@ -5,6 +5,7 @@ import { VList, type CacheSnapshot, type VListHandle } from 'virtua'
 import { ArrowDown, ChevronUp } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
 import { useLanding } from '@/components/launch/launch-leave'
+import { LaunchTrack, useCheckpoint } from '@/components/launch/launch-track'
 import type { Tone } from '@/components/ui/status-dot'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -212,26 +213,32 @@ function useAnnouncement(run: RunRecord, rows: SessionRow[], session: AcpSession
   return text
 }
 
-function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string }) {
+/** An empty conversation: the session's facts, or the checkpoint its first start is at (`checkpoint`) in their place. */
+function SessionWelcome({ run, agentName, checkpoint }: { run: RunRecord; agentName: string; checkpoint: number | null }) {
   const branch = branchLabel(run)
   const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name ?? run.workspace_id)
   const owner = useStore((s) => memberName(s, run.member_id))
+  const started = checkpoint === null
   return (
     <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-[calc(var(--composer-height)+1.5rem)] [scrollbar-gutter:stable_both-edges]">
-      <div className="field-plate m-auto flex w-full min-w-0 max-w-sm flex-col items-center gap-6">
-        <div
-          aria-hidden="true"
-          className="h-36 max-h-[24vh] w-52 shrink-0 bg-text/(--tone-soft)"
-          style={{ mask: 'url(/cloudfield-mark.svg) center / contain no-repeat' }}
-        />
+      <div className={cn('field-plate m-auto flex w-full min-w-0 flex-col items-center gap-6', started ? 'max-w-sm' : 'max-w-120')}>
+        {started && (
+          <div
+            aria-hidden="true"
+            className="h-36 max-h-[24vh] w-52 shrink-0 bg-text/(--tone-soft)"
+            style={{ mask: 'url(/cloudfield-mark.svg) center / contain no-repeat' }}
+          />
+        )}
         <h2 className="line-clamp-3 max-w-full text-center text-title break-words text-muted">{runLabel(run)}</h2>
-        <dl className="flex w-full min-w-0 flex-col gap-2 text-center text-ui-sm text-muted">
-          <div className="flex flex-wrap justify-center gap-x-2"><dt>Workspace</dt><dd className="min-w-0 break-words">{workspace}</dd></div>
-          <div className="flex flex-wrap justify-center gap-x-2"><dt>Agent</dt><dd className="min-w-0 break-words">{agentName} / {modeLabel[run.mode] ?? run.mode}</dd></div>
-          {branch && <div className="flex flex-wrap justify-center gap-x-2"><dt>Branch</dt><dd className="min-w-0 font-code break-all">{branch}</dd></div>}
-          <div className="flex flex-wrap justify-center gap-x-2"><dt>Owner</dt><dd className="min-w-0 break-words">{owner}</dd></div>
-          <div className="flex flex-wrap justify-center gap-x-2"><dt>Created</dt><dd><RelativeTime at={run.created_at} /></dd></div>
-        </dl>
+        {started ? (
+          <dl className="flex w-full min-w-0 flex-col gap-2 text-center text-ui-sm text-muted">
+            <div className="flex flex-wrap justify-center gap-x-2"><dt>Workspace</dt><dd className="min-w-0 break-words">{workspace}</dd></div>
+            <div className="flex flex-wrap justify-center gap-x-2"><dt>Agent</dt><dd className="min-w-0 break-words">{agentName} / {modeLabel[run.mode] ?? run.mode}</dd></div>
+            {branch && <div className="flex flex-wrap justify-center gap-x-2"><dt>Branch</dt><dd className="min-w-0 font-code break-all">{branch}</dd></div>}
+            <div className="flex flex-wrap justify-center gap-x-2"><dt>Owner</dt><dd className="min-w-0 break-words">{owner}</dd></div>
+            <div className="flex flex-wrap justify-center gap-x-2"><dt>Created</dt><dd><RelativeTime at={run.created_at} /></dd></div>
+          </dl>
+        ) : <LaunchTrack id={run.id} at={checkpoint} agent={{ glyph: run.harness, name: agentName }} className="w-full" />}
       </div>
     </section>
   )
@@ -362,8 +369,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   const enhanced = run.acp === true
   const showMessages = useStore((s) => !s.hiddenAgentMessages[run.id])
   const { rows, session, missingRoomImages } = useRows(run, enhanced, showMessages)
-  // Until the stream's first replay lands there is nothing to place the people's messages against.
-  const firstLoad = enhanced && !run.switching && !session?.seq && !session?.state && (!session || session.stream === 'connecting')
+  // Until the stream's first replay lands there is nothing to place the people's messages against. A stream opened before
+  // its agent started reconnects once the agent is up, which can be after the session's first turn.
+  const firstLoad = enhanced && !run.switching && !session?.seq && !session?.state && (!session || session.stream === 'connecting' || session.stream === 'reconnecting')
   const loaded = useRef(false)
   if (!firstLoad) loaded.current = true
   const loading = firstLoad && !loaded.current
@@ -445,6 +453,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   const ctx = useRowContext(run, agent, nav, room)
 
   const count = flat.length + (older ? 1 : 0)
+  const reached = useCheckpoint(run)
+  const checkpoint = enhanced && count === 0 ? reached : null
   const jumpToLatest = () => {
     pin(true)
     list.current?.scrollToIndex(count - 1, { align: 'end', smooth: !prefersReducedMotion() })
@@ -561,7 +571,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   // The log's first row is the view's top unless a notice sits above it.
   return (
     <div ref={view} className="@container/chat relative isolate flex h-full min-h-0 flex-col" {...drop.handlers}>
-      <EmptyField runID={run.id} empty={enhanced && !loading && count === 0} entering={entering} view={view} />
+      <EmptyField runID={run.id} empty={enhanced && (checkpoint !== null || !loading) && count === 0} entering={entering} view={view} />
       {session?.truncatedBefore && (
         <div className={cn(sessionColumn, 'shrink-0 pt-2')}>
           <Callout tone="warning" role="status">
@@ -597,7 +607,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
             )}
           </div>
         )}
-        {loading ? skeleton && <LoadingChat /> : enhanced && count === 0 && <SessionWelcome run={run} agentName={agentName} />}
+        {enhanced && count === 0 && (checkpoint !== null || !loading)
+          ? <SessionWelcome run={run} agentName={agentName} checkpoint={checkpoint} />
+          : loading && skeleton && <LoadingChat />}
         <VList
           ref={list}
           cache={cache}
@@ -675,7 +687,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         <SessionNotices key={run.id}>
           {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
           {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
-          <SleepCallout run={run} opensUp />
+          {checkpoint === null && <SleepCallout run={run} opensUp />}
           {!changesBeside && <ChangesNote run={run} go={nav.go} />}
           <FinishBox run={run} />
         </SessionNotices>

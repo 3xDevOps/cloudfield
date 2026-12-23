@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -159,6 +160,9 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		}
 		if c := e.rt.byName(string(reserved.RunID)); c != nil {
 			t.Fatalf("the held child has the container %s", c.id)
+		}
+		if got := e.sched.Sandbox(reserved.RunID); got.State != protocol.SandboxNone || got.Step != "" {
+			t.Fatalf("the held child's sandbox = %+v, want none", got)
 		}
 	})
 

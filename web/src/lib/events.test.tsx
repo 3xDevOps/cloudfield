@@ -67,6 +67,11 @@ describe('event words', () => {
     expect(words('run.sleep', { reread: true, sandbox: { state: 'awake', disk: { bytes: 2 ** 30 } } })).toBe('Sandbox measured: 1.0 GB')
   })
 
+  it('reads the steps of a launch asked for by type, and claims no size at its end', () => {
+    expect(words('run.sleep', { reread: true, sandbox: { state: 'starting', step: 'Starting the agent' } })).toBe('Starting sandbox: starting the agent')
+    expect(words('run.sleep', { reread: true, sandbox: { state: 'awake' } })).toBe('Sandbox up')
+  })
+
   it('does not claim an answer when the set of open questions is empty', () => {
     expect(words('run.input', { pending_inputs: [] })).toBe('The agent is not waiting on an answer')
   })

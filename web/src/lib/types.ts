@@ -1602,7 +1602,7 @@ export interface RunSleepPayload {
   /** Set for a Standard session only: its agent stopped, or runs again. */
   agent?: 'stopped' | 'running'
   sandbox?: RunSandbox
-  /** Only the sandbox's measured size is new: nothing woke or fell asleep. */
+  /** Only the sandbox's measured size, or the step a launch is at, is new: nothing woke or fell asleep. */
   reread?: boolean
 }
 export interface RunResumeWaitingPayload {
