@@ -16,9 +16,9 @@ import (
 func TestCodexPolicyRefusalEndsTheTurnAsRefusal(t *testing.T) {
 	t.Parallel()
 	for _, refusal := range policyRefusals {
-		continued := "refusal"
-		if refusal.whole {
-			continued = "end_turn"
+		message := refusal.text
+		if refusal.end != "" {
+			message += " A stand-in for the middle, " + refusal.end
 		}
 		for _, tc := range []struct {
 			name, fixture string
@@ -26,14 +26,16 @@ func TestCodexPolicyRefusalEndsTheTurnAsRefusal(t *testing.T) {
 			messages      []string
 			stop          string
 		}{
-			{"the text alone", "codex", false, []string{refusal.text + "\n\n"}, "refusal"},
-			{"the line continues", "codex", false, []string{refusal.text + " More on the same line.\n\n"}, continued},
-			{"another line follows", "codex", false, []string{refusal.text + "\nHere is the answer."}, "end_turn"},
-			{"another message follows", "codex", false, []string{refusal.text, "Here is the answer."}, "end_turn"},
-			{"quoted in a reply", "codex", false, []string{"Codex replied: " + refusal.text}, "end_turn"},
-			{"a healthy reply that opens with the banner", "codex", false, []string{"This content was flagged for possible cybersecurity risk. That is the banner our test should expect."}, "end_turn"},
-			{"after a tool call", "codex", true, []string{refusal.text}, "end_turn"},
-			{"another agent", "claude", false, []string{refusal.text}, "end_turn"},
+			{"the message alone", "codex", false, []string{message + "\n\n"}, "refusal"},
+			{"the line continues", "codex", false, []string{message + " More on the same line."}, "end_turn"},
+			{"another ending", "codex", false, []string{refusal.text + " More on the same line."}, "end_turn"},
+			{"another line follows", "codex", false, []string{message + "\nHere is the answer."}, "end_turn"},
+			{"another message follows", "codex", false, []string{message, "Here is the answer."}, "end_turn"},
+			{"quoted in a reply", "codex", false, []string{"Codex replied: " + message}, "end_turn"},
+			{"a healthy reply that opens with one sentence", "codex", false, []string{"This content was flagged for possible cybersecurity risk. That is the banner our test should expect."}, "end_turn"},
+			{"a healthy reply that opens with two sentences", "codex", false, []string{"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. That is the banner our test should expect."}, "end_turn"},
+			{"after a tool call", "codex", true, []string{message}, "end_turn"},
+			{"another agent", "claude", false, []string{message}, "end_turn"},
 		} {
 			t.Run(refusal.text+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()

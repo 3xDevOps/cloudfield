@@ -8,17 +8,15 @@ const codexBinary = "read from the Codex CLI 0.172.0 binary codex-acp 2.13.0 ins
 
 // policyRefusals are the messages of a provider's policy errors. codex-acp
 // sends such an error as agent text in a turn it ends with end_turn, and
-// drops the error's type. A whole row is the complete message; any other is
-// the start of one whose full text is not known.
+// drops the error's type. text is the complete message, or, in a row with an
+// end, the start of one whose middle is not known.
 var policyRefusals = []struct {
-	provider, source string
-	whole            bool
-	text             string
+	provider, source, text, end string
 }{
-	{"OpenAI", "provider message seen 2026-12 through codex-acp 2.13.0", false, "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request."},
-	{"OpenAI", codexBinary, true, "This request has been flagged for possible cybersecurity risk."},
-	{"OpenAI", codexBinary, true, "This content was flagged for possible biological risk."},
-	{"OpenAI", codexBinary, true, "This request was blocked due to a misalignment policy violation."},
+	{"OpenAI", "provider message seen 2026-12 through codex-acp 2.13.0", "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.", "before retrying."},
+	{"OpenAI", codexBinary, "This request has been flagged for possible cybersecurity risk.", ""},
+	{"OpenAI", codexBinary, "This content was flagged for possible biological risk.", ""},
+	{"OpenAI", codexBinary, "This request was blocked due to a misalignment policy violation.", ""},
 }
 
 // policyRefusal reports whether the log's newest turn ran no tool call and
@@ -54,7 +52,8 @@ func policyRefusal(log *Log) bool {
 		return false
 	}
 	for _, refusal := range policyRefusals {
-		if reply == refusal.text || !refusal.whole && strings.HasPrefix(reply, refusal.text) {
+		if reply == refusal.text && refusal.end == "" ||
+			refusal.end != "" && strings.HasPrefix(reply, refusal.text) && strings.HasSuffix(reply, refusal.end) {
 			return true
 		}
 	}
