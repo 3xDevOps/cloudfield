@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -25,6 +26,13 @@ func TestMailToASessionItsProviderRefuses(t *testing.T) {
 	asked, rpcErr := h.svc.Ask(ctx, b, protocol.CoordAskParams{ToRunID: string(a), Body: "which port", IdempotencyKey: "ask-1"})
 	if rpcErr != nil {
 		t.Fatal(rpcErr)
+	}
+	healthy, rpcErr := h.svc.Reply(ctx, a, protocol.CoordReplyParams{QuestionID: asked.QuestionID, Body: "8080", IdempotencyKey: "reply-0"})
+	if rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if got, err := json.Marshal(healthy); err != nil || string(got) != `{"message_id":"`+healthy.MessageID+`"}` {
+		t.Fatalf("a reply to a healthy session returns %s, %v, want its message_id alone", got, err)
 	}
 	waker.endTurn(b)
 	if _, rpcErr = h.svc.Send(ctx, a, sendParams(b, "first")); rpcErr != nil {
