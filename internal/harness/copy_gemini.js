@@ -35,7 +35,7 @@ const sent = (records) => {
   return [...messages.values()]
 }
 // Gemini does not load a conversation without a message, which interrupted
-// turns leave: it takes them back.
+// turns leave: it takes them back. It ignores commands and context there.
 const isEmpty = (records) => {
   const left = new Map()
   for (const { record } of records) {
@@ -43,7 +43,7 @@ const isEmpty = (records) => {
       const ids = [...left.keys()]
       ids.slice(Math.max(0, ids.indexOf(record.$rewindTo))).forEach((id) => left.delete(id))
     } else if (record.$patch) (record.$patch.removeIds ?? []).forEach((id) => left.delete(id))
-    else if ('id' in record) left.set(record.id, (record.type === 'user' && !textOf(record).startsWith('<session_context>')) || (record.type === 'gemini' && !!(textOf(record).trim() || record.toolCalls?.length)))
+    else if ('id' in record) left.set(record.id, (record.type === 'user' && !/^(\/|\?|<session_context>|<hook_context>|$)/.test(textOf(record).trim())) || (record.type === 'gemini' && !!(textOf(record).trim() || record.toolCalls?.length)))
   }
   return ![...left.values()].includes(true)
 }

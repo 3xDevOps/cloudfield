@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -148,13 +149,23 @@ func TestUnwindCopiesWithTheAgentsCLI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			stray := filepath.Join(home, ".omp/agent/sessions/w/1_"+strayConversation+".jsonl")
+			// Of what omp opens instead, a copy it makes goes, and a
+			// conversation somebody had already stays.
+			made, older := ".omp/agent/sessions/w/2_"+strayConversation+".jsonl", ".omp/agent/sessions/w/1_"+strayConversation+".jsonl"
+			writeHomeFile(t, home, older, "{}")
+			time.Sleep(20 * time.Millisecond)
 			if agent == "omp" {
 				store.opens = strayConversation
-				writeHomeFile(t, home, ".omp/agent/sessions/w/1_"+strayConversation+".jsonl", "{}")
 			}
 			side.mu.Lock()
-			side.serve = func(in io.Reader, out, stderr io.Writer) { tc.serve(store, in, out, stderr) }
+			side.serve = func(in io.Reader, out, stderr io.Writer) {
+				if agent == "omp" {
+					// A file's birth time runs a tick behind the clock.
+					time.Sleep(20 * time.Millisecond)
+					writeHomeFile(t, home, made, "{}")
+				}
+				tc.serve(store, in, out, stderr)
+			}
 			side.mu.Unlock()
 			if err = e.sched.Unwind(t.Context(), run, e.member.ID, e.seqOf(t, run, prompted("again")), false, admitNow); err != nil {
 				t.Fatal(err)
@@ -165,8 +176,11 @@ func TestUnwindCopiesWithTheAgentsCLI(t *testing.T) {
 			if cost, _, costErr := e.db.RunAgentCost(t.Context(), run); costErr != nil || cost != tc.cost {
 				t.Fatalf("the copy counts on from %v, %v, want %v", cost, costErr, tc.cost)
 			}
-			if _, err = os.Stat(stray); !os.IsNotExist(err) {
-				t.Fatalf("the conversation omp left: %v", err)
+			if _, err = os.Stat(filepath.Join(home, made)); !os.IsNotExist(err) {
+				t.Fatalf("the copy omp left: %v", err)
+			}
+			if _, err = os.Stat(filepath.Join(home, older)); err != nil {
+				t.Fatalf("a conversation from before the copy: %v", err)
 			}
 			page, err := e.sched.ACPHistory(run, 0, 0)
 			if err != nil {

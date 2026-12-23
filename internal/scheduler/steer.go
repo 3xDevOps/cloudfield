@@ -698,7 +698,7 @@ func (s *Scheduler) removeConversations(ctx context.Context, run domain.RunID) e
 	}
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
-		if err = s.removeConversation(ctx, r, r.Harness, id); err != nil {
+		if err = s.removeConversation(ctx, r, r.Harness, id, r.CreatedAt); err != nil {
 			return err
 		}
 	}
@@ -706,8 +706,8 @@ func (s *Scheduler) removeConversations(ctx context.Context, run domain.RunID) e
 }
 
 // removeConversation deletes the files of agent's conversation id, which it
-// had in r.
-func (s *Scheduler) removeConversation(ctx context.Context, r *domain.Run, agent, id string) error {
+// had in r, unless it is older than since.
+func (s *Scheduler) removeConversation(ctx context.Context, r *domain.Run, agent, id string, since time.Time) error {
 	profile, _ := harness.Lookup(agent)
 	// An isolated session's agent wrote a throwaway copy of the home, so
 	// the ids it reported name nothing there that is its own.
@@ -722,7 +722,7 @@ func (s *Scheduler) removeConversation(ctx context.Context, r *domain.Run, agent
 		if s.cfg.Logins == nil {
 			return ErrNoAddedLogins
 		}
-		return s.cfg.Logins.RemoveConversation(r.Account(), profile, id, r.CreatedAt)
+		return s.cfg.Logins.RemoveConversation(r.Account(), profile, id, since)
 	}
 	home := r.HomeMember()
 	// As loginMounts: on Docker the account owner's whole omp directory,
@@ -730,7 +730,7 @@ func (s *Scheduler) removeConversation(ctx context.Context, r *domain.Run, agent
 	if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
 		home = r.AccountMember()
 	}
-	return s.cfg.Homes.RemoveConversation(home, profile, id, r.CreatedAt)
+	return s.cfg.Homes.RemoveConversation(home, profile, id, since)
 }
 
 // reconcileRetainedSidecarForDelete atomically checks for a concurrently

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -51,7 +52,8 @@ type conversationCopy struct {
 	// File is where the agent keeps the copy, set when Cost is to be read
 	// from it.
 	File string `json:"-"`
-	// Stray is a conversation the agent's CLI left beside the copy.
+	// Stray is a conversation the agent's CLI opened in place of the one
+	// asked for.
 	Stray string `json:"-"`
 	// Empty is a copy the agent could not open, as nothing before the
 	// message is left in its conversation.
@@ -78,6 +80,7 @@ func (s *Scheduler) copyConversation(ctx context.Context, r *domain.Run, profile
 	if err != nil {
 		return made, err
 	}
+	started := time.Now()
 	exec, err := managed.StartExecPipe(ctx, live.ContainerID, runtime.ExecSpec{
 		Argv: profile.CopyCommand(conversation), WorkingDir: s.cfg.WorktreeMount,
 		Env: slices.Clone(enhancedExecEnv), CreationKey: "copy-" + rand.Text(),
@@ -100,7 +103,9 @@ func (s *Scheduler) copyConversation(ctx context.Context, r *domain.Run, profile
 		return copied, copyErr
 	})
 	if made.Stray != "" {
-		if strayErr := s.removeConversation(context.WithoutCancel(ctx), r, r.Harness, made.Stray); strayErr != nil {
+		// omp also opens a conversation somebody went on with elsewhere,
+		// which is older and stays.
+		if strayErr := s.removeConversation(context.WithoutCancel(ctx), r, r.Harness, made.Stray, started); strayErr != nil {
 			slog.Warn("scheduler: remove the conversation the agent's CLI left", "run", r.ID, "conversation", made.Stray, "error", strayErr)
 		}
 	}
