@@ -1012,7 +1012,7 @@ func TestAFailedSessionFreezeLeavesTheSessionRunning(t *testing.T) {
 
 func TestAVMWithACheckoutDiskLingersAfterMainExits(t *testing.T) {
 	h := newHarness(t)
-	rec := h.createWithCheckoutDisk("run-a")
+	h.createWithCheckoutDisk("run-a")
 	if err := h.engine.stop(t.Context(), "run-a", time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -1025,6 +1025,24 @@ func TestAVMWithACheckoutDiskLingersAfterMainExits(t *testing.T) {
 	if _, _, _, err := h.engine.exec(t.Context(), "run-a", []string{"true"}, ""); err == nil {
 		t.Error("exec in a VM whose main process exited succeeded")
 	}
+	// Overdue while its slice is frozen, as when its server is out of
+	// reach, it stays: the guest could write nothing.
+	freezeGroup(t, h.units, "1")
+	rec, err := h.engine.load("run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.ExitedAt = time.Now().Add(-2 * lingerTimeout)
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.settle(t.Context())
+	for stop := time.Now().Add(300 * time.Millisecond); time.Now().Before(stop); time.Sleep(10 * time.Millisecond) {
+		if h.units.vmm("run-a") == nil {
+			t.Fatal("a VM whose slice is frozen was powered off")
+		}
+	}
+	freezeGroup(t, h.units, "0")
 	h.engine.endLinger("run-a", rec.Boots, 0)
 	deadline := time.Now().Add(5 * time.Second)
 	for h.units.vmm("run-a") != nil {

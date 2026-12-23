@@ -48,6 +48,8 @@ const (
 	// exited: long enough for the server to finish the session's checkout,
 	// which is on the VM's disk.
 	lingerTimeout = 10 * time.Minute
+	// lingerPoll is how often a linger looks whether the VM is frozen.
+	lingerPoll = 30 * time.Second
 )
 
 func (e *engine) running(ctx context.Context, key string) (bool, error) {
@@ -242,13 +244,23 @@ func (e *engine) powerOffExited(ctx context.Context, key string) error {
 
 // endLinger powers the VM off after d unless a new boot started or it went
 // down clean before: a power-off of a VM that is down reports it as not
-// clean, and what was stored of its disks says it was.
+// clean, and what was stored of its disks says it was. While the slice of
+// the VM is frozen its server is out of reach, and the guest could write
+// nothing: the linger begins again once it is thawed.
 func (e *engine) endLinger(key string, boot int, d time.Duration) {
-	time.AfterFunc(d, func() {
+	step := min(d, lingerPoll)
+	time.AfterFunc(step, func() {
 		unlock := e.lock(key)
 		defer unlock()
 		rec, err := e.load(key)
 		if err != nil || !rec.Exited || rec.Boots != boot || rec.CacheSynced {
+			return
+		}
+		if e.groupFrozen(key) {
+			d, step = lingerTimeout, 0
+		}
+		if d > step {
+			e.endLinger(key, boot, d-step)
 			return
 		}
 		if err = e.shutDown(context.Background(), rec, true); err != nil {
