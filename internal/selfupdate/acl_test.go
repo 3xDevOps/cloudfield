@@ -3,8 +3,7 @@ package selfupdate
 import "testing"
 
 // The first three are one sample, from one Mac: `ls -lde ~ ~/.local
-// ~/.local/bin` with the user's name replaced. The rest are made from it;
-// the "@" mark is from the source deniesOnly cites.
+// ~/.local/bin` with the user's name replaced. The rest are made from it.
 func TestDeniesOnlyReadsMacLists(t *testing.T) {
 	const (
 		home = "/Users/USER"
@@ -21,10 +20,8 @@ func TestDeniesOnlyReadsMacLists(t *testing.T) {
 		"local":               {home + "/.local", "drwxr-xr-x   4 USER  staff  128 Sep 13 01:44 /Users/USER/.local\n", true},
 		"bin":                 {home + "/.local/bin", "drwxr-xr-x   5 USER  staff  160 Dec 21 18:50 /Users/USER/.local/bin\n", true},
 		"two denials":         {home, plus + deny + " 1: user:other deny add_file,write\n", true},
-		"attribute":           {home, attr, true},
-		"attribute, denial":   {home, attr + deny, true},
-		"attribute, allow":    {home, attr + " 0: user:other allow add_file\n", false},
-		"attribute, garbled":  {home, attr + "?\n", false},
+		"attribute":           {home, attr, false},
+		"attribute, denial":   {home, attr + deny, false},
 		"allow":               {home, plus + " 0: user:other allow add_file\n", false},
 		"deny then allow":     {home, plus + deny + " 1: user:other allow add_file\n", false},
 		"extra word":          {home, plus + " 0: group:everyone inherited deny delete\n", false},
