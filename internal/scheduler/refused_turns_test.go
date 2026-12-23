@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
+	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -371,4 +373,44 @@ func TestTheBriefLeavesOutOnlyPromptsOfRefusedTurns(t *testing.T) {
 	}
 	waitItems(t, e.sched, run, "the answered message", turnEnded("end_turn", 1))
 	check(id, "the same text answered later", 1)
+}
+
+// A new conversation in place of an open one waits for the member in
+// control, awake or asleep.
+func TestANewConversationIsRefusedWhileAnotherMemberControlsTheSession(t *testing.T) {
+	t.Parallel()
+	for name, asleep := range map[string]bool{"awake": false, "asleep": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctl := control.New(control.Config{})
+			e, rt := newACPEnv(t, func(cfg *Config) {
+				cfg.Control = ctl
+				if asleep {
+					cfg.RunSleepAfter, cfg.sleepAnyAgent = 10*time.Millisecond, true
+				}
+			})
+			rt.fixture.ProviderRefuses = new(atomic.Bool)
+			run, conversation := e.launchTalked(t)
+			refuseTurns(t, e, rt, run)
+			if asleep {
+				e.sleepRun(t, run)
+			}
+			if _, _, err := ctl.Acquire(string(run), "mem-other", "tab", false); err != nil {
+				t.Fatal(err)
+			}
+			_, err := e.sched.OpenConversation(t.Context(), run, e.member.ID, true)
+			var held *ControlHeldError
+			if !errors.As(err, &held) || held.Holder != "mem-other" {
+				t.Fatalf("a new conversation while another member is in control: %v, want it refused with their name", err)
+			}
+			row, err := e.db.GetRun(t.Context(), run)
+			turns, _ := e.sched.ProviderRefused(run)
+			if err != nil || row.HarnessSessionID != conversation || turns != 3 || startedAnew(rt) != 1 || e.asleep(run) != asleep {
+				t.Fatalf("the session records %q, %v, after %d refused turns, asleep %t; want %s as it was", row.HarnessSessionID, err, turns, e.asleep(run), conversation)
+			}
+			if _, err = e.sched.OpenConversation(t.Context(), run, "mem-other", true); err != nil {
+				t.Fatalf("a new conversation by the member in control: %v", err)
+			}
+		})
+	}
 }

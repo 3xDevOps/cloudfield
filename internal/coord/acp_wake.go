@@ -422,7 +422,8 @@ func (s *Service) MailOwedAgain(run domain.RunID) {
 }
 
 // TellRefusedSenders tells each session whose mail run has not read that the
-// model provider refused run's last turns, once for each since.
+// model provider refused run's last turns, once for each since. One whose
+// owner no longer reaches run's workspace is not told.
 func (s *Service) TellRefusedSenders(ctx context.Context, run domain.RunID, turns int, since time.Time) error {
 	mail, ok := s.cfg.Mail.(store.UnreadSendersStore)
 	if !ok {
@@ -432,9 +433,21 @@ func (s *Service) TellRefusedSenders(ctx context.Context, run domain.RunID, turn
 	if err != nil {
 		return err
 	}
+	self, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
 	body := fmt.Sprintf("Session %s could not read your message: the model provider refused its last %d turns.", run, turns)
 	var errs []error
 	for _, sender := range senders {
+		from, err := s.cfg.Store.GetRun(ctx, sender)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if s.reachable(ctx, protocol.MethodCoordSend, from, self) != nil {
+			continue
+		}
 		// A sender that ended reads no mail.
 		if _, err := s.notifyRun(ctx, run, sender, "", body, "", "provider-refused:"+since.UTC().Format(time.RFC3339Nano)+":"+string(sender), true, true); err != nil {
 			errs = append(errs, err)

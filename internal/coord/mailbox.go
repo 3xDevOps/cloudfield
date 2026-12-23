@@ -464,6 +464,17 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 	if err != nil {
 		return protocol.CoordReplyResult{}, internalError(method, err)
 	}
+	if refused != "" {
+		asker, rpcErr := s.resolvePeer(ctx, method, question.FromRun)
+		if rpcErr != nil {
+			return protocol.CoordReplyResult{}, rpcErr
+		}
+		// The question lets the reply through; the asker's state is told only
+		// to a session that may message it.
+		if s.reachable(ctx, method, self, asker) != nil {
+			refused = ""
+		}
+	}
 	return protocol.CoordReplyResult{MessageID: msg.ID, RecipientStatus: refused}, nil
 }
 

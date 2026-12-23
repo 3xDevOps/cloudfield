@@ -8,6 +8,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // Mail to a session its model provider keeps refusing wakes nothing and
@@ -116,5 +117,63 @@ func TestMailOfRefusedTurnsWakesTheSessionAgain(t *testing.T) {
 	h.svc.WakeIdle(b)
 	if again := waker.next(t); again != first {
 		t.Fatalf("the wake after the refusals is %q, want %q", again, first)
+	}
+}
+
+// A session whose owner no longer reaches the refused session's workspace
+// is told nothing of its state, by a reply's receipt or a notice.
+func TestARefusedSessionsStateIsToldOnlyWithinReach(t *testing.T) {
+	waker := newFakeWaker()
+	h := newHarness(t, 1, func(c *Config) {
+		c.Store = c.Mail.(*store.DB)
+		c.WakeAdmission = allowHookWake
+		c.Waker = waker
+	})
+	ctx := t.Context()
+	home := &domain.Workspace{Name: "home", BaseBranch: domain.DefaultBaseBranch}
+	if err := h.db.CreateWorkspace(ctx, home); err != nil {
+		t.Fatal(err)
+	}
+	owner := h.runs[0].MemberID
+	other := h.member(domain.RoleCollaborator)
+	for _, grant := range []struct {
+		ws domain.WorkspaceID
+		m  domain.MemberID
+	}{{h.workspace, owner}, {home.ID, owner}, {home.ID, other.ID}, {h.workspace, other.ID}} {
+		if err := h.db.GrantWorkspace(ctx, grant.ws, grant.m, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	peer := &domain.Run{WorkspaceID: home.ID, MemberID: other.ID, Task: "peer", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := h.db.CreateRun(ctx, peer); err != nil {
+		t.Fatal(err)
+	}
+	refused := h.run(0)
+	asked, rpcErr := h.svc.Ask(ctx, refused, protocol.CoordAskParams{ToRunID: string(peer.ID), Body: "why", IdempotencyKey: "ask"})
+	if rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if _, rpcErr = h.svc.Send(ctx, peer.ID, sendParams(refused, "hello")); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if err := h.db.RevokeWorkspaceGrant(ctx, h.workspace, other.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	waker.mu.Lock()
+	waker.refused = 3
+	waker.mu.Unlock()
+	reply, rpcErr := h.svc.Reply(ctx, peer.ID, protocol.CoordReplyParams{QuestionID: asked.QuestionID, Body: "because", IdempotencyKey: "reply"})
+	if rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if got, err := json.Marshal(reply); err != nil || string(got) != `{"message_id":"`+reply.MessageID+`"}` {
+		t.Fatalf("the reply returns %s, %v, want its message_id alone", got, err)
+	}
+	if err := h.svc.TellRefusedSenders(ctx, refused, 3, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	inbox, rpcErr := h.svc.Inbox(ctx, peer.ID, protocol.CoordInboxParams{})
+	if rpcErr != nil || len(inbox.Messages) != 1 || inbox.Messages[0].Kind != protocol.CoordMessageKindQuestion {
+		t.Fatalf("the sender's inbox = %+v, %v, want only the question", inbox.Messages, rpcErr)
 	}
 }
