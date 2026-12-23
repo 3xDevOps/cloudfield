@@ -55,7 +55,9 @@ the same way. Two rules hold only there:
   still recovered and stopped.
 - A worker out of reach does not show that its command ended. The server
   then fails the open instead of starting a second agent. Only a VM that
-  its worker reports ended or gone counts as an ended command.
+  its worker reports ended or gone counts as an ended command. A connection
+  that is cut leaves the agent running and recorded. The server opens the
+  conversation again, with that agent, once the worker answers.
 
 After a restart the server takes up a running session only once its worker
 shows the VM, at one generation, and says whether its agent still runs. A

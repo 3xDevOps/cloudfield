@@ -794,14 +794,13 @@ func (unprovedRuntime) RecoverExec(context.Context, runtime.ExecIdentity) (runti
 	return nil, fmt.Errorf("%w: the machine is out of reach", runtime.ErrExecUnavailable)
 }
 
-// After a restart, a server whose sessions may be on workers starts no
-// second agent while a worker out of reach may still run the first. Any
-// other server starts the agent again, as before.
-func TestARestartStartsNoSecondAgentWhileAWorkerMayRunTheFirst(t *testing.T) {
+// After a restart a session of this server whose agent cannot be found gets
+// its agent started again, also on a server that has sessions on workers.
+func TestARestartStartsAnAgentOfThisServerAgain(t *testing.T) {
 	t.Parallel()
-	for _, onWorkers := range []bool{false, true} {
+	for _, workers := range []bool{false, true} {
 		e, rt := newACPEnv(t, func(cfg *Config) {
-			if onWorkers {
+			if workers {
 				cfg.WorkerSessions = &fakeWorkerSessions{}
 			}
 		})
@@ -823,14 +822,7 @@ func TestARestartStartsNoSecondAgentWhileAWorkerMayRunTheFirst(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = s2.Close() })
 		startScheduler(t, s2)
-		if !onWorkers {
-			waitFor(t, "an agent started again", func() bool { return len(rt.all()) == before+1 })
-			continue
-		}
-		waitFor(t, "the open that could not reach the agent", func() bool { return errors.Is(s2.acp.openError(run.ID), errKeeperUnreached) })
-		if n := len(rt.all()); n != before {
-			t.Fatalf("%d agents were started beside one that may still run", n-before)
-		}
+		waitFor(t, "an agent started again", func() bool { return len(rt.all()) == before+1 })
 	}
 }
 

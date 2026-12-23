@@ -20,20 +20,25 @@ const (
 	workerRetryMax     = 30 * time.Second
 	// workerProofTimeout bounds what one try asks a worker.
 	workerProofTimeout = 30 * time.Second
+	// workerSettled is how long a conversation opened again must last for
+	// the next loss of its worker to be a new one.
+	workerSettled = time.Minute
 )
 
 // errWorkerLeft ends the tries to take a session up: it stays as its
 // record has it.
 var errWorkerLeft = errors.New("the session is left as its record has it")
 
-// workerRecovery takes up one session on workers after a restart. Its
-// worker connects in its own time, so each try first proves the sandbox,
-// its generation and its agent, and a try that proves nothing changes
-// nothing. No try destroys a sandbox or ends a session.
+// workerRecovery takes up one session on workers after a restart, or its
+// conversation after its worker went out of reach. The worker connects in
+// its own time, so each try first proves the sandbox, its generation and
+// its agent, and a try that proves nothing changes nothing. No try destroys
+// a sandbox or ends a session.
 type workerRecovery struct {
 	s   *Scheduler
 	run domain.RunID
-	// taken is the owner a try installed.
+	// taken is the owner whose conversation is opened again; nil has a try
+	// take the session up.
 	taken *supervised
 }
 
@@ -53,25 +58,68 @@ func (s *Scheduler) recoverOnWorkers(active []*domain.Run) {
 	}
 }
 
-func (w *workerRecovery) retry(ctx context.Context, placements WorkerPlacements, slots chan struct{}) {
+// reopenOnWorker starts opening entry's conversation again once its worker
+// answers, unless that is under way.
+func (s *Scheduler) reopenOnWorker(entry *supervised) {
+	placements, ok := s.cfg.WorkerSessions.(WorkerPlacements)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	if entry.workerReopening {
+		s.mu.Unlock()
+		return
+	}
+	entry.workerReopening = true
+	// A conversation that ends as soon as it is opened is opened less often.
+	if time.Since(entry.workerReopened) > workerSettled {
+		entry.workerReopenWait = 0
+	} else {
+		entry.workerReopenWait = min(max(2*entry.workerReopenWait, workerRetryInitial), workerRetryMax)
+	}
+	wait := entry.workerReopenWait
+	s.mu.Unlock()
+	s.goMove(func() {
+		opened := false
+		select {
+		case <-time.After(wait):
+			w := &workerRecovery{s: s, run: entry.runID, taken: entry}
+			opened = w.retry(s.superCtx, placements, make(chan struct{}, 1))
+		case <-s.superCtx.Done():
+		}
+		s.mu.Lock()
+		entry.workerReopening = false
+		if opened {
+			entry.workerReopened = time.Now()
+		}
+		s.mu.Unlock()
+		// The worker may have gone out of reach again before the mark went.
+		if opened && errors.Is(s.acp.openError(entry.runID), errKeeperUnreached) {
+			s.reopenOnWorker(entry)
+		}
+	})
+}
+
+// retry tries until one succeeds, which it reports, or none can.
+func (w *workerRecovery) retry(ctx context.Context, placements WorkerPlacements, slots chan struct{}) bool {
 	wait, said := cmp.Or(w.s.cfg.workerRetry, workerRetryInitial), ""
 	for {
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
-			return
+			return false
 		}
 		err := w.try(ctx, placements)
 		<-slots
 		switch {
 		case ctx.Err() != nil:
-			return
+			return false
 		case err == nil:
 			slog.Info("scheduler: recovery: took up a session on a worker", "run", w.run)
-			return
+			return true
 		case errors.Is(err, errWorkerLeft):
 			slog.Info("scheduler: recovery: a session on a worker is not taken up", "run", w.run, "reason", err)
-			return
+			return false
 		case err.Error() != said:
 			said = err.Error()
 			slog.Warn("scheduler: recovery: a session on a worker is not taken up yet; trying again", "run", w.run, "error", err)
@@ -79,7 +127,7 @@ func (w *workerRecovery) retry(ctx context.Context, placements WorkerPlacements,
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
-			return
+			return false
 		}
 		wait = min(2*wait, workerRetryMax)
 	}
@@ -129,12 +177,12 @@ func (w *workerRecovery) try(ctx context.Context, placements WorkerPlacements) e
 	}
 	s.attachAndSupervise(ctx, r, sc, cid)
 	s.mu.Lock()
-	w.taken = s.runs[r.ID]
+	taken := s.runs[r.ID] != nil
 	s.mu.Unlock()
-	if w.taken == nil {
+	if !taken {
 		return errors.New("its sandbox was not attached to")
 	}
-	return w.reopen(ctx, placements)
+	return nil
 }
 
 // sandboxOn is the worker and generation a proof was given for.
@@ -166,7 +214,7 @@ func (w *workerRecovery) prove(ctx context.Context, placements WorkerPlacements,
 		return sandboxOn{}, fmt.Errorf("%w: its sandbox on worker %s exited with code %d while no server ran", errWorkerLeft, worker, info.ExitCode)
 	}
 	if managed, ok := w.s.cfg.Runtime.(runtime.ManagedExecRuntime); ok && agent != nil {
-		if _, err = managed.RecoverExec(ctx, *agent); w.s.unproved(err) || ctx.Err() != nil {
+		if _, err = managed.RecoverExec(ctx, *agent); unproved(err) || ctx.Err() != nil {
 			return sandboxOn{}, fmt.Errorf("ask worker %s about its agent: %w", worker, errors.Join(err, ctx.Err()))
 		}
 	}
@@ -229,34 +277,48 @@ func (w *workerRecovery) keepAsleep(ctx context.Context, placements WorkerPlacem
 	return nil
 }
 
-// reopen opens the conversation again when the worker went out of reach
-// between the proof and the open. The agent was not started again then, so
-// the one it had may still run.
+// reopen opens the conversation again when its worker went out of reach.
+// The agent was not started again then, so the one it had may still run.
 func (w *workerRecovery) reopen(ctx context.Context, placements WorkerPlacements) error {
 	s, d := w.s, w.s.acp
-	if !errors.Is(d.openError(w.run), errKeeperUnreached) {
-		return nil
+	cid, agent, err := w.owes()
+	if err != nil || cid == "" {
+		return err
 	}
-	s.mu.Lock()
-	cid, agent := w.taken.containerID, w.taken.agentExec
-	s.mu.Unlock()
-	if _, err := w.prove(ctx, placements, cid, agent); err != nil {
+	if _, err = w.prove(ctx, placements, cid, agent); err != nil {
 		return err
 	}
 	defer d.lockOp(w.run)()
-	s.mu.Lock()
-	e := w.taken
-	current := s.runs[w.run] == e && e.containerID == cid && !e.paused && !e.sleeping && e.asleepSince.IsZero() && !e.killRequested && !e.finalizing && e.end == nil
-	s.mu.Unlock()
 	// A person may have opened it, or it may sleep or end, since.
-	if !current || !errors.Is(d.openError(w.run), errKeeperUnreached) {
-		return nil
+	now, _, err := w.owes()
+	if err != nil || now == "" {
+		return err
 	}
-	d.connectLocked(ctx, e, openRestore)
-	if err := d.openError(w.run); errors.Is(err, errKeeperUnreached) {
+	if now != cid {
+		return errors.New("its sandbox changed")
+	}
+	defer d.needGuest(w.taken)()
+	d.connectLocked(ctx, w.taken, openRestore)
+	if err = d.openError(w.run); errors.Is(err, errKeeperUnreached) {
 		return err
 	}
 	return nil
+}
+
+// owes is the sandbox and agent of a conversation still to be opened again,
+// no sandbox once it is open, and errWorkerLeft when its session is no
+// longer one a server opens on its own.
+func (w *workerRecovery) owes() (runtime.ID, *runtime.ExecIdentity, error) {
+	if !errors.Is(w.s.acp.openError(w.run), errKeeperUnreached) {
+		return "", nil, nil
+	}
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	e := w.taken
+	if w.s.runs[w.run] != e || e.paused || e.sleeping || !e.asleepSince.IsZero() || e.killRequested || e.finalizing || e.end != nil || e.containerID == "" {
+		return "", nil, fmt.Errorf("%w: it sleeps, ends or was opened elsewhere", errWorkerLeft)
+	}
+	return e.containerID, e.agentExec, nil
 }
 
 // letGoOfRecovery drops the owner a try to take up a session on a worker
