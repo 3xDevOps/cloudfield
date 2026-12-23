@@ -453,7 +453,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		if err = checkController(cfg); err != nil {
 			return nil, err
 		}
-		if err = cfg.Operator.UseWorkerCPUs(cfg.Workers.CPUs); err != nil {
+		if err = cfg.Operator.UseWorkers(cfg.Workers.CPUs, cfg.VMUnloadAfter); err != nil {
 			return nil, fmt.Errorf("server: Workers.CPUs: %w", err)
 		}
 		if cfg.RunCPULimit == 0 {
@@ -480,6 +480,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	if s.db, err = openDB(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
+	}
+	if cfg.ControllerOnly {
+		if err = cfg.Operator.RestoreForWorkers(auditOperator(ctx, s.db)); err != nil {
+			return nil, fmt.Errorf("server: %w", err)
+		}
 	}
 	s.db.SetAssistantMemory(cfg.AssistantMemory)
 	memoryNeverOn := false
