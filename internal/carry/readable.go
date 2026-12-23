@@ -55,6 +55,7 @@ var serverStop = regexp.MustCompile(`^(?:` +
 	`Remote VM or main process exited with code 255; cause unknown|` +
 	`Guest requested a reboot; cause unknown|` +
 	`Guest kernel panic stopped the VM|` +
+	`VM stopped answering for 5 minutes; Cloudfield stopped it|` +
 	`(?:Host out-of-memory killer \(oom-kill\); )?(?:VM file service stopped; |VM powered off; )?(?:` +
 	`VM stopped; cause unknown|` +
 	`(?:Cloud Hypervisor|VM monitor) killed by signal \d+(?: \(SIG[A-Z0-9]+\))?|` +

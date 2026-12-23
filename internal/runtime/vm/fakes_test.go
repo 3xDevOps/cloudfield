@@ -594,6 +594,11 @@ type fakeVMM struct {
 	resumeHold     chan struct{}
 	events         string
 	killed         atomic.Bool
+	// moving is the device whose counters grow with every read of them, and
+	// onNMI runs at each NMI.
+	moving string
+	moved  int
+	onNMI  func()
 }
 
 func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
@@ -685,11 +690,23 @@ func startVMM(socket string, args []string, exit func()) (*fakeVMM, error) {
 			// setting it was restored with.
 			_ = os.WriteFile(filepath.Join(dir, "config.json"), fmt.Appendf(nil, `{"disks":[{"path":%q}],"memory":{"size":%d,"shared":%t,"thp":true}}`, disk, fakeRAM, !v.restored), 0o600)
 		case "vm.counters":
-			_ = json.NewEncoder(w).Encode(map[string]map[string]any{
+			counters := map[string]map[string]any{
 				"net0": {"device_type": "net", "rx_bytes": 10, "tx_bytes": 20},
 				"root": {"device_type": "block", "read_bytes": 1, "write_bytes": 2},
 				"data": {"device_type": "block", "read_bytes": 3, "write_bytes": 4},
-			})
+			}
+			v.moved++
+			switch v.moving {
+			case "net0":
+				counters["net0"]["tx_bytes"] = 20 + v.moved
+			case "root":
+				counters["root"]["read_bytes"] = 1 + v.moved
+			}
+			_ = json.NewEncoder(w).Encode(counters)
+		case "vm.nmi":
+			if v.onNMI != nil {
+				v.onNMI()
+			}
 		case "vmm.shutdown":
 			exit()
 		default:
@@ -759,6 +776,7 @@ type fakeHelper struct {
 	// unresponsive makes calls fail as a guest that stopped answering does.
 	unresponsive bool
 	stats        guest.Stats
+	statsErr     error
 	// sockets makes Connect reach the control sockets of running
 	// supervisors, as a helper that has the call does.
 	sockets bool
@@ -994,7 +1012,16 @@ func (g *fakeHelper) spawned() []guest.ProcessSpec {
 	return out
 }
 
-func (g *fakeHelper) Stats(context.Context) (guest.Stats, error) { return g.stats, nil }
+func (g *fakeHelper) Stats(ctx context.Context) (guest.Stats, error) {
+	g.mu.Lock()
+	unresponsive := g.unresponsive
+	g.mu.Unlock()
+	if unresponsive {
+		<-ctx.Done()
+		return guest.Stats{}, ctx.Err()
+	}
+	return g.stats, g.statsErr
+}
 
 func (g *fakeHelper) SyncClock(_ context.Context, t time.Time) error {
 	g.mu.Lock()

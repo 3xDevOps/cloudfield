@@ -70,13 +70,11 @@ func (e *engine) freeze(key string) (bool, error) {
 	if e.flag(e.captured, key) {
 		return false, fmt.Errorf("vm runtime: freeze VM %s: it commits its session's work", key)
 	}
-	l := e.keyLock(key)
-	select {
-	case l <- struct{}{}:
-	default:
+	unlock, ok := e.tryLock(key)
+	if !ok {
 		return false, fmt.Errorf("vm runtime: freeze VM %s: it is starting, stopping, saving or restoring", key)
 	}
-	defer func() { <-l }()
+	defer unlock()
 	if e.frozen(key) {
 		return false, nil
 	}

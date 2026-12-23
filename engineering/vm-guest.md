@@ -1443,6 +1443,25 @@ was running out of memory
 is saved with neither `Sync` nor the wait, which would let its guest run:
 its saved state holds its page cache too.
 
+### A guest that stops answering
+
+Beside its wait for a session's main process, the server calls `Stats` every
+30 seconds (`internal/runtime/vm/silent.go`). A call counts as silent only
+when it timed out after 30 seconds, the unit was not frozen and Cloud
+Hypervisor reported the VM `Running` before and after it, and the bytes
+moved on all disks and sent on the network device are those of the silent
+call before. Received bytes do not count: the host can cause them. The next
+call follows a silent one at once. After five in a row the VM gets one NMI
+([Paravirtual spinlocks](#paravirtual-spinlocks)); after ten it is stopped
+and recorded as lost. An error reply is an answer. When another operation
+holds the VM's lock at that point, the count starts over. A guest that
+thrashes in swap moves disk bytes and is left alone, as is a VM on another
+machine, which has no such wait.
+
+The guest kernel's own lockup, hung task and RCU stall panics stay off: the
+memory brake freezes a VM's vCPUs without telling the guest, which would
+read the gap as a lockup when it runs again.
+
 ## The disk limit
 
 The server holds a session to its
