@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
@@ -90,5 +92,71 @@ func TestADiskCrossesAsItsChangedBlocks(t *testing.T) {
 		if _, err := io.ReadAll(NewBlocks(bytes.NewReader(wire), full, nil, read)); err == nil {
 			t.Errorf("%s was read as a disk", name)
 		}
+	}
+}
+
+// holed is a disk whose holes cannot be read.
+type holed struct {
+	t    *testing.T
+	disk []byte
+	at   int64
+	hole func(at, n int64) bool
+}
+
+func (h *holed) SkipHole(n int64) bool {
+	if !h.hole(h.at, n) {
+		return false
+	}
+	h.at += n
+	return true
+}
+
+func (h *holed) Read(p []byte) (int, error) {
+	if h.hole(h.at, 1) {
+		h.t.Errorf("read at %d, in a hole", h.at)
+	}
+	n := copy(p, h.disk[h.at:])
+	h.at += int64(n)
+	return n, nil
+}
+
+// A hole of a disk is sent as zero without being read, and the disk arrives
+// as it was, also as a section of a sparse file.
+func TestAHoleCrossesUnread(t *testing.T) {
+	const full = artifact.BlockSize
+	now := make([]byte, 5*full+100)
+	copy(now[2*full+7:], "data")
+	got := func(source io.Reader) []byte {
+		t.Helper()
+		var wire bytes.Buffer
+		if err := SendBlocks(&wire, source, int64(len(now)), nil); err != nil {
+			t.Fatal(err)
+		}
+		if wire.Len() > 5+full/100 {
+			t.Fatalf("%d bytes crossed", wire.Len())
+		}
+		disk, err := io.ReadAll(NewBlocks(&wire, int64(len(now)), nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return disk
+	}
+	if !bytes.Equal(got(&holed{t: t, disk: now, hole: func(at, n int64) bool { return at+n <= 2*full || at >= 3*full }}), now) {
+		t.Fatal("a disk with holes came back as another")
+	}
+	f, err := os.Create(filepath.Join(t.TempDir(), "disk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	const before = 3 * full
+	if err = f.Truncate(before + int64(len(now))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteAt([]byte("data"), before+2*full+7); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got(io.NewSectionReader(f, before, int64(len(now)))), now) {
+		t.Fatal("a section of a sparse file came back as another disk")
 	}
 }

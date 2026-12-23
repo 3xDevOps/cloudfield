@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/disk"
 )
 
 // Before each block of artifact.BlockSize bytes, the last one shorter, the
@@ -30,10 +32,44 @@ const ExportMaxBlocks = ExportMaxState / artifact.BlockSize
 
 var zeroBlock [artifact.BlockSize]byte
 
-// SendBlocks writes the size bytes of disk to w as blocks, without the
+// HoleSkipper is a disk that passes over its next n bytes unread, and says
+// so, where its file has a hole for all of them.
+type HoleSkipper interface{ SkipHole(n int64) bool }
+
+// fileSection is a part of a file, as an export gives a disk.
+type fileSection struct {
+	*io.SectionReader
+	file       *os.File
+	base, data int64
+}
+
+func (s *fileSection) SkipHole(n int64) bool {
+	at, err := s.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return false
+	}
+	if at += s.base; s.data <= at {
+		s.data = disk.NextData(s.file, at)
+	}
+	if s.data < at+n {
+		return false
+	}
+	_, err = s.Seek(n, io.SeekCurrent)
+	return err == nil
+}
+
+// SendBlocks writes the size bytes of source to w as blocks, without the
 // bytes of a block that is all zero or whose digest is have's at the same
-// place.
-func SendBlocks(w io.Writer, disk io.Reader, size int64, have []artifact.Digest) error {
+// place. A hole of its file is not read.
+func SendBlocks(w io.Writer, source io.Reader, size int64, have []artifact.Digest) error {
+	if section, ok := source.(*io.SectionReader); ok {
+		if outer, base, _ := section.Outer(); outer != nil {
+			if file, isFile := outer.(*os.File); isFile {
+				source = &fileSection{SectionReader: section, file: file, base: base}
+			}
+		}
+	}
+	holes, _ := source.(HoleSkipper)
 	pack, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		return err
@@ -43,7 +79,14 @@ func SendBlocks(w io.Writer, disk io.Reader, size int64, have []artifact.Digest)
 	var packed []byte
 	for i := 0; size > 0; i++ {
 		block := buf[:min(size, artifact.BlockSize)]
-		if _, err := io.ReadFull(disk, block); err != nil {
+		if holes != nil && holes.SkipHole(int64(len(block))) {
+			size -= int64(len(block))
+			if _, err := w.Write([]byte{blockZero}); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := io.ReadFull(source, block); err != nil {
 			return fmt.Errorf("read block %d: %w", i, err)
 		}
 		size -= int64(len(block))
