@@ -2859,6 +2859,42 @@ export interface ServerLiveSessionLimit {
   most_live: number
 }
 
+/** The settings for sessions awake at once, from
+ * internal/protocol/run_limits.go. 0 keeps what the server does without
+ * the setting. */
+export interface AwakeSettings {
+  max_awake_sessions: number
+  max_waiting_starts: number
+  start_wait_seconds: number
+  cpu_floor: number
+  host_cpu_reserve: number
+  session_slice_weight: number
+  max_spares: number
+  start_brakes: boolean
+}
+
+/** server.awake_settings: `effective` has each default filled in, `awake`
+ * is the sessions awake now and `cores` what the CPU floor divides: the
+ * server's physical cores, or with `cores_are_threads` its logical CPUs. */
+export interface ServerAwakeSettings {
+  settings: AwakeSettings
+  effective: AwakeSettings
+  awake: number
+  cores: number
+  cores_are_threads?: boolean
+  /** The operator owns the settings: `effective` is what to show, and a set is refused. */
+  managed?: boolean
+}
+
+/** server.awake: the awake sessions the caller may read, the one awake
+ * longest first, and the rest counted by owner. `limit` 0 is no limit. */
+export interface ServerAwake {
+  awake: number
+  limit: number
+  holding: { run_id: string; title: string; owner: string; working: boolean; may_pause: boolean }[]
+  others: { owner: string; count: number }[]
+}
+
 /** server.capacity, from internal/protocol/capacity.go: the one machine the
  * server runs on. A failed measurement leaves its figures zero and sets its
  * error. */
@@ -3665,6 +3701,30 @@ export const resumeBackgroundFeature = 'resume-background'
 
 /** The `server.info` feature of a server that serves run.discard and marks a refusal whose checkout it keeps with `kept`. */
 export const discardFeature = 'discard'
+
+/** The `server.info` feature of a server that parks a checkout it could not verify and serves run.parks to the session's own member. */
+export const parkedCheckoutsFeature = 'parked-checkouts'
+
+/** One checkout the server keeps whole as a raw disk image. `manifest` names the exact image; an action sends it back. */
+export interface ParkedCheckout {
+  checkout: string
+  /** The extra repository's name; absent for the session's own. */
+  repo?: string
+  manifest: string
+  size: number
+  sha256: string
+  at: string
+  reason: string
+  /** False for an image no reader could open: Resume then starts from the last recorded commit. */
+  readable: boolean
+}
+
+/** What run.parks answers: the parked checkouts of a session with no sandbox, and a release that waits on a park that did not finish. */
+export interface RunParks {
+  parked: ParkedCheckout[]
+  /** `reason` is the server's own error for the park that did not finish, safe to show the session's member. */
+  incomplete?: { retry_at?: string; retrying?: boolean; reason?: string }
+}
 
 /** The `server.info` feature of a server whose run.release frees an open session's sandbox; an older one refuses an open session. */
 export const releaseFeature = 'release'

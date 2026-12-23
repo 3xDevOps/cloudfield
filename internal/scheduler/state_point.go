@@ -16,6 +16,7 @@ import (
 )
 
 type StatePointStore interface {
+	RecoveryManifests(context.Context) ([]artifact.Digest, error)
 	CaptureState(context.Context, *artifact.Folder, artifact.Capture, []string, io.Reader) (artifact.Point, error)
 	StatePoints(context.Context, domain.RunID) ([]artifact.Point, error)
 }
@@ -47,6 +48,15 @@ type stateDestroyer interface {
 }
 
 func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid runtime.ID) error {
+	s.mu.Lock()
+	var req *parkRequest
+	if entry := s.runs[run]; entry != nil && entry.end != nil {
+		req = entry.end.Park
+	}
+	s.mu.Unlock()
+	if req != nil && (s.cfg.StateObjects == nil || s.parks == nil || s.images == nil) {
+		return errors.New("scheduler: checkout parking is unavailable")
+	}
 	if s.cfg.StateObjects == nil {
 		return s.cfg.Runtime.Destroy(ctx, cid)
 	}
@@ -54,7 +64,10 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 	if !ok {
 		return errors.New("scheduler: runtime cannot capture state disks on removal")
 	}
-	return vm.DestroyWithState(ctx, cid, func(disk *os.File, wake uint64, clean bool) error {
+	err := vm.DestroyWithState(ctx, cid, func(disk *os.File, wake uint64, clean bool) error {
+		if disk == nil && req == nil {
+			return nil
+		}
 		r, err := s.cfg.Store.GetRun(ctx, run)
 		if err != nil {
 			return err
@@ -65,8 +78,25 @@ func (s *Scheduler) destroyWithState(ctx context.Context, run domain.RunID, cid 
 		if elsewhere(r) {
 			return errors.New("scheduler: cannot capture local state for a session on another machine")
 		}
-		return s.stateCapture(ctx, r)(disk, wake, clean)
+		if disk != nil {
+			if err = s.stateCapture(ctx, r)(disk, wake, clean); err != nil {
+				return err
+			}
+		}
+		if req != nil {
+			return s.parkCheckouts(ctx, r, *req, wake, clean)
+		}
+		return nil
 	})
+	if req == nil {
+		return err
+	}
+	if err != nil && !errors.Is(err, runtime.ErrNotFound) {
+		return err
+	}
+	// A restart can find the VM gone. Only the complete selection made
+	// for this intent lets checkout cleanup proceed.
+	return s.checkParkSelection(ctx, run, *req)
 }
 
 func (s *Scheduler) stateCapture(ctx context.Context, r *domain.Run) func(*os.File, uint64, bool) error {
@@ -117,6 +147,7 @@ func (s *Scheduler) restoreMissingState(ctx context.Context, run *domain.Run) er
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return statErr
 	}
+	defer s.cfg.StateObjects.Hold()()
 	points, err := s.cfg.StatePoints.StatePoints(ctx, run.ID)
 	if err != nil || len(points) == 0 {
 		return err
@@ -230,7 +261,7 @@ func (s *Scheduler) takeLivePoint(ctx context.Context, entry *supervised) (time.
 }
 
 func (s *Scheduler) cloneState(ctx context.Context, run domain.RunID, cid runtime.ID) (*os.File, []string, artifact.Capture, error) {
-	c := artifact.Capture{Run: run, At: time.Now().UTC()}
+	c := artifact.Capture{Run: run, At: time.Now().UTC(), Live: true}
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil || r.Spare || elsewhere(r) {
 		return nil, nil, c, err
@@ -260,4 +291,15 @@ func (s *Scheduler) cloneState(ctx context.Context, run domain.RunID, cid runtim
 		return nil, nil, c, err
 	}
 	return disk, dirs, c, nil
+}
+
+func (s *Scheduler) sweepRecovery() {
+	if s.cfg.StateObjects == nil {
+		return
+	}
+	s.goMove(func() {
+		if err := s.cfg.StateObjects.Sweep(s.superCtx, time.Now(), s.cfg.StatePoints.RecoveryManifests); err != nil && s.superCtx.Err() == nil {
+			slog.Warn("scheduler: sweep recovery blocks", "err", err)
+		}
+	})
 }

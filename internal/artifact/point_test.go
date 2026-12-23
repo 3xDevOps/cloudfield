@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/disk"
 )
 
 func TestStateRecovery(t *testing.T) {
@@ -134,5 +136,47 @@ func TestLocalKeyFollowsTheController(t *testing.T) {
 	}
 	if _, err := OpenLocal(dir); err == nil {
 		t.Fatal("created a replacement key over existing objects")
+	}
+}
+
+func TestStateRecoveryDiskReserve(t *testing.T) {
+	ctx := t.Context()
+	objects, err := OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = 64 << 30
+	lines := disk.LinesFor(total, 0, 8<<30)
+	free := lines.Reclaim
+	objects.Ledger = disk.NewLedger(func() (disk.Usage, error) {
+		return disk.Usage{TotalBytes: total, FreeBytes: free}, nil
+	}, 0, 8<<30)
+	c := Capture{Run: "session", At: time.Now(), Wake: 1, Live: true}
+	capture := func(data string) error {
+		t.Helper()
+		_, saveErr := objects.SaveState(ctx, c, []string{"state"}, bytes.NewReader([]byte(data)))
+		if objects.Ledger.Booked() != 0 {
+			t.Fatal("left recovery space booked")
+		}
+		return saveErr
+	}
+	var short *disk.Shortage
+	if err = capture("live"); !errors.As(err, &short) || short.Class != disk.Optional {
+		t.Errorf("live point at reclaim threshold: %v", err)
+	}
+	c.Live = false
+	if err = capture("stopped"); err != nil {
+		t.Fatal(err)
+	}
+	free = lines.Reserve
+	if err = capture("stopped"); err != nil {
+		t.Fatalf("charged existing objects: %v", err)
+	}
+	if err = capture("other"); !errors.As(err, &short) || short.Class != disk.Save {
+		t.Errorf("stopped point at reserve: %v", err)
+	}
+	c.At = c.At.Add(time.Minute)
+	if err = capture("stopped"); !errors.As(err, &short) {
+		t.Errorf("new manifest at reserve: %v", err)
 	}
 }

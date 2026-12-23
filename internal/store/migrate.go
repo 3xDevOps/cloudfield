@@ -4789,7 +4789,23 @@ ALTER TABLE launch_intents ADD COLUMN in_person INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN continued_branch TEXT NOT NULL DEFAULT '';
 UPDATE runs SET continued_branch = working_branch
 	WHERE working_branch <> '' AND (start_pr <> '' OR branch_source = 'launch');`,
-	// v200: verified session recovery points.
+	// v200: the settings of sessions awake at once (store/awake_settings.go).
+	// 0 in a column keeps what the server does without the setting.
+	`
+CREATE TABLE awake_settings (
+	id                   INTEGER PRIMARY KEY CHECK (id = 1),
+	max_awake_sessions   INTEGER NOT NULL DEFAULT 0 CHECK (max_awake_sessions >= 0),
+	max_waiting_starts   INTEGER NOT NULL DEFAULT 0 CHECK (max_waiting_starts >= 0),
+	start_wait_seconds   INTEGER NOT NULL DEFAULT 0 CHECK (start_wait_seconds >= 0),
+	cpu_floor_millis     INTEGER NOT NULL DEFAULT 0 CHECK (cpu_floor_millis >= 0),
+	host_reserve_millis  INTEGER NOT NULL DEFAULT 0 CHECK (host_reserve_millis >= 0),
+	session_slice_weight INTEGER NOT NULL DEFAULT 0 CHECK (session_slice_weight = 0 OR session_slice_weight BETWEEN 1 AND 10000),
+	max_spares           INTEGER NOT NULL DEFAULT 0 CHECK (max_spares >= 0),
+	start_brakes         INTEGER NOT NULL DEFAULT 0 CHECK (start_brakes IN (0, 1)),
+	slice_weight_before  INTEGER NOT NULL DEFAULT 0 CHECK (slice_weight_before >= 0)
+);
+`,
+	// v201: verified session recovery points.
 	`
 CREATE TABLE state_points (
 	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -4799,6 +4815,18 @@ CREATE TABLE state_points (
 	point BLOB NOT NULL,
 	PRIMARY KEY (run_id, generation, captured_at)
 );
+`,
+	// v202: parked checkout images.
+	`
+CREATE TABLE parked_checkouts (
+	run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	checkout TEXT NOT NULL,
+	manifest BLOB NOT NULL CHECK(length(manifest) = 32),
+	park BLOB NOT NULL,
+	selected INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (run_id, checkout, manifest)
+);
+CREATE UNIQUE INDEX selected_park ON parked_checkouts(run_id, checkout) WHERE selected = 1;
 `,
 }
 

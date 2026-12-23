@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -21,6 +22,7 @@ type Capture struct {
 	Generation int64        `json:"generation"`
 	Wake       uint64       `json:"wake"`
 	At         time.Time    `json:"at"`
+	Live       bool         `json:"live,omitempty"`
 	Clean      bool         `json:"clean"`
 }
 
@@ -50,7 +52,11 @@ func (s *Folder) SaveState(ctx context.Context, c Capture, dirs []string, disk i
 	return s.saveDisk(ctx, diskManifest{Capture: c, Kind: "state", Dirs: dirs}, disk)
 }
 
-func (s *Folder) saveDisk(ctx context.Context, m diskManifest, disk io.Reader) (Point, error) {
+func (s *Folder) saveDisk(ctx context.Context, m diskManifest, source io.Reader) (Point, error) {
+	class := disk.Save
+	if m.Live {
+		class = disk.Optional
+	}
 	m.At = m.At.UTC()
 	buf := make([]byte, BlockSize)
 	h := sha256.New()
@@ -59,7 +65,7 @@ func (s *Folder) saveDisk(ctx context.Context, m diskManifest, disk io.Reader) (
 		if err := ctx.Err(); err != nil {
 			return Point{}, err
 		}
-		n, err := io.ReadFull(disk, buf)
+		n, err := io.ReadFull(source, buf)
 		if err == io.EOF {
 			break
 		}
@@ -69,7 +75,7 @@ func (s *Folder) saveDisk(ctx context.Context, m diskManifest, disk io.Reader) (
 		block := buf[:n]
 		id := Digest(sha256.Sum256(block))
 		if !saved[id] {
-			if putErr := s.Put(ctx, id, block); putErr != nil {
+			if putErr := s.put(ctx, id, block, class); putErr != nil {
 				return Point{}, putErr
 			}
 			saved[id] = true
@@ -90,7 +96,7 @@ func (s *Folder) saveDisk(ctx context.Context, m diskManifest, disk io.Reader) (
 		return Point{}, err
 	}
 	id := Digest(sha256.Sum256(raw))
-	if err := s.Put(ctx, id, raw); err != nil {
+	if err := s.put(ctx, id, raw, class); err != nil {
 		return Point{}, err
 	}
 	return Point{Capture: m.Capture, Manifest: id, Size: m.Size, Disk: m.Disk}, nil
@@ -183,6 +189,20 @@ func (s *Folder) diskManifest(ctx context.Context, p Point, kind string, key dom
 }
 
 func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File) error {
+	err := s.walkDisk(ctx, m, func(block []byte, offset int64, hole bool) error {
+		if hole {
+			return nil
+		}
+		_, err := dst.WriteAt(block, offset)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return dst.Truncate(m.Size)
+}
+
+func (s *Folder) walkDisk(ctx context.Context, m diskManifest, visit func([]byte, int64, bool) error) error {
 	h := sha256.New()
 	left := m.Size
 	var zero []byte
@@ -207,8 +227,8 @@ func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File
 		if int64(len(block)) != min(left, BlockSize) {
 			return errors.New("artifact: disk block length mismatch")
 		}
-		if zero == nil || id != empty {
-			if _, err := dst.WriteAt(block, m.Size-left); err != nil {
+		if visit != nil {
+			if err := visit(block, m.Size-left, zero != nil && id == empty); err != nil {
 				return err
 			}
 		}
@@ -218,5 +238,5 @@ func (s *Folder) restoreBlocks(ctx context.Context, m diskManifest, dst *os.File
 	if Digest(h.Sum(nil)) != m.Disk {
 		return errors.New("artifact: disk digest mismatch")
 	}
-	return dst.Truncate(m.Size)
+	return nil
 }

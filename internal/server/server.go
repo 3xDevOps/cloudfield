@@ -162,6 +162,9 @@ type Config struct {
 	// the actions behind the assistant-actions option; it needs
 	// AssistantAccess.
 	AssistantActions bool
+	// AwakeSettings serves the settings for sessions awake at once, the
+	// awake-settings option.
+	AwakeSettings bool
 	// ConfigPath is the options file the server read at start; server.edge
 	// reads its edge-url again to tell a move waiting for a restart.
 	ConfigPath string
@@ -236,7 +239,13 @@ type Config struct {
 	VMSleepAfter     time.Duration
 	VMUnloadAfter    time.Duration
 	RunReleaseAfter  time.Duration
-	MinFreeDiskBytes int64
+	// FinishedReleaseAfter and HelperReleaseAfter release the sandbox of a
+	// session that long after its agent reported finished, and of a
+	// subsession that long after its parent's agent read its report (zero
+	// never does).
+	FinishedReleaseAfter time.Duration
+	HelperReleaseAfter   time.Duration
+	MinFreeDiskBytes     int64
 	// Run budgets apply to runs and member environments. Zero selects
 	// automatic up-to-8 CPUs, 8 GiB memory, and 4096 processes.
 	RunCPULimit    float64
@@ -632,6 +641,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
 		}
+		stateObjects.Ledger = ledger
 		statePoints = s.db
 	}
 	if s.sched, err = scheduler.New(scheduler.Config{
@@ -675,6 +685,8 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		VMSleepAfter:         cfg.VMSleepAfter,
 		VMUnloadAfter:        cfg.VMUnloadAfter,
 		RunReleaseAfter:      cfg.RunReleaseAfter,
+		FinishedReleaseAfter: cfg.FinishedReleaseAfter,
+		HelperReleaseAfter:   cfg.HelperReleaseAfter,
 		MinFreeBytes:         cfg.MinFreeDiskBytes,
 		Ledger:               ledger,
 		RunCPULimit:          cfg.RunCPULimit,
@@ -861,6 +873,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		slog.Warn("server: " + protocol.CarryAnswersNoRules)
 	}
 	sshCfg.AssistantActions = cfg.AssistantActions
+	sshCfg.AwakeSettings = cfg.AwakeSettings
 	sshCfg.ConfigPath = cfg.ConfigPath
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {

@@ -382,6 +382,7 @@ unavailable identity service is reported as `-32004`.
 | `GET` | `/api/v1/run/<run_id>/patch` | `run.patch` |
 | `GET` | `/api/runs/<run_id>/terminal-history` | non-dashboard compatibility stream of the complete retained raw ANSI archive |
 | `POST` | `/api/runs/<run_id>/terminal-history` | legacy form compatibility for that raw archive; not a dashboard action |
+| `POST` | `/api/runs/<run_id>/parks/<checkout>/<manifest>` | form download of one [parked checkout](failure-handling.md#a-parked-checkout) as a raw disk image, for the session's own member |
 | `GET` | `/api/v1/disk` | `server.disk` |
 | `GET` | `/api/v1/capabilities` | what this gateway can do |
 | `GET` | `/ws/events` | event subscription (WebSocket) |
@@ -1141,6 +1142,30 @@ set, including an empty set after the last close. Clients must preserve
 events received after a snapshot request began when merging that response,
 so an older `run.get`/`run.list` response cannot resurrect closed input.
 
+
+`run.parks` accepts `{"run_id":"..."}` and answers only the session's own
+member, in person: anyone else, the Assistant and every connector get
+`-32001` ([A parked checkout](failure-handling.md#a-parked-checkout)). A
+server that parks nothing answers `-32601`. The result is
+`{"parked":[{"checkout","repo","manifest","size","sha256","at","reason","readable"}],"incomplete":{"reason","retry_at","retrying"}}`:
+`parked` is listed while the session has no sandbox, `repo` is set for an
+extra repository, `size` and `sha256` are of the raw image, and
+`incomplete` is present while a release waits on a park that did not
+finish. Its `reason` reports the last failed step. `run.parks.discard` accepts
+`{"run_id":"...","parked":[{"checkout":"...","manifest":"..."}]}` and
+deletes the session's parked images only when `parked` is exactly the set
+the server holds; otherwise it changes nothing and answers `-32003`, or
+`-32002` while the session has a sandbox. `run.parks.retry` accepts
+`{"run_id":"..."}` and runs the waiting release again now; with no
+unfinished park it answers `-32002`. All three return `{}` or the result
+above under the same owner rule.
+
+`POST /api/runs/<run_id>/parks/<checkout>/<manifest>` takes a form body of
+`token=<bearer>` and answers the image as
+`Content-Disposition: attachment; filename="parked-checkout-<checkout>.raw"`
+with its exact `Content-Length`. The server rebuilds the image and checks
+it against its digest before the first byte. A stream that ends short
+aborts the response.
 
 `run.discard` accepts `{"run_id":"..."}` and returns `{}`, with the `Kill`
 permission. It deletes every checkout the server keeps for the session,
@@ -1948,6 +1973,8 @@ The dashboard also calls these methods through the same route:
 | `run.held` | `RunIDParams` (`{"run_id":"..."}`) | `RunHeld` - `{"lines":["..."],"window_seconds":60,"periods":600,"throttled_periods":120,"limit_cpus":2,"cpu_waited_percent":38.2}`; refused exactly as `run.get` for a session the caller cannot reach. What held the session's VM back for CPU over about the last minute, read from its unit's cgroup every 10 s: `periods` and `throttled_periods` from `cpu.stat`, `limit_cpus` from `cpu.max` (absent without a limit), and `cpu_waited_percent`, the share of the window `cpu.pressure` counts as `some`, absent without pressure. `lines` are the sentences to show, empty when nothing held it back ([A session held back for CPU or memory](failure-handling.md#a-session-held-back-for-cpu-or-memory)). Until the server has 30 s of readings, while the session is paused or its VM asleep, from the first reading after the VM was frozen or stopped (at most 10 s later), and when the last reading is over 30 s old, there is no CPU line or figure, and never for a Docker session. A VM started again begins a new window. For memory, also while the VM is asleep: `frozen_since` while the memory brake keeps the VM frozen, or `frozen_before_restart` for one a server before this one froze; `memory_saved_at` while it sleeps saved to disk for memory; `last_frozen` and `last_memory_save` (`from`, `to`) for the last brake freeze and save for memory that ended within the last hour. Times are RFC 3339 |
 | `server.run_limits` | optional `cpus`, `memory_bytes`, `pids` (`0` clears one); setting any is admin only | `{"limits":{...},"default":{...},"effective":{...}}` - what an admin set, what an unset field gets (the flag or automatic value), and what a session with no override of its own gets. New containers only. `run.launch` takes `limits` `{cpus,memory_bytes,pids}` to override them for one session |
 | `server.live_session_limit` | optional `max_live_sessions_per_member` (`0` is no limit); super admin only, to read or set | `{"max_live_sessions_per_member":8,"most_live":5}` - the most live sessions, subsessions included, a member may have when they start or resume one (a handoff is not checked), and how many the member with the most owns now; an open session with no sandbox does not count. A launch or the resume of an ended session past it is refused with `-32002` and `<member> has 8 live sessions, the limit; close one or ask a super admin`, with `data` `{"holding":[{"run_id":"...","title":"..."}]}`, the member's sessions that hold a sandbox and the caller may kill, least recently used first, the title falling back to the task; the start of a sandbox for an open session fails as a start, with that message as its sandbox error ([environments.md](environments.md#live-sessions-per-member)) |
+| `server.awake_settings` | none to read, or `settings` with all eight fields to replace them; super admin only, on a server with the [`awake-settings` option](install.md#server-options) (without it `-32002` and the command that turns it on) | `{"settings":{"max_awake_sessions":2,"max_waiting_starts":0,"start_wait_seconds":0,"cpu_floor":0.5,"host_cpu_reserve":2,"session_slice_weight":0,"max_spares":0,"start_brakes":false},"effective":{...},"awake":1,"cores":16}` - the settings for [awake sessions](environments.md#awake-sessions). `effective` is `settings` under the [operator file](install.md#operator-managed-servers), where the server has one, with the default in place of each `0` that has one; `"managed":true` says the operator owns the settings, and a set is then refused with `-32001` `set by your operator`; `awake` the sessions awake now and `cores` the server's physical cores (with `"cores_are_threads":true` its logical CPUs, where the cores could not be counted). A negative number, a `start_wait_seconds` above 2592000, a CPU figure above `cores` or a `session_slice_weight` outside 1 to 10000 is `-32602`. Settings that are saved and that the server could not put in force answer `-32603` with the reason |
+| `server.awake` | none; needs the `awake-settings` option as above | `{"awake":2,"limit":2,"holding":[{"run_id":"...","title":"...","owner":"Ada","working":true,"may_pause":true}],"others":[{"owner":"Grace","count":1}]}` - the sessions awake now: in `holding` those the caller may read, the one awake longest first, with `working` (a turn, a request or an operation keeps it awake) and `may_pause` (the caller may pause it with `run.pause`); in `others` the rest, counted by owner. `limit` is `0` with no limit |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo cloudfield-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
 | `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}` |

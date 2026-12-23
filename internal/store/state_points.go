@@ -18,11 +18,8 @@ import (
 // This is the local durability boundary. A controller with replication
 // must also wait for the remote copy before issuing the receipt.
 func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artifact.Capture, dirs []string, disk io.Reader) (artifact.Point, error) {
+	defer objects.Hold()()
 	point, err := objects.SaveState(ctx, c, dirs, disk)
-	if err != nil {
-		return artifact.Point{}, err
-	}
-	data, err := json.Marshal(point)
 	if err != nil {
 		return artifact.Point{}, err
 	}
@@ -30,29 +27,58 @@ func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artif
 	if err != nil {
 		return artifact.Point{}, err
 	}
-	// Read the disk outside the write transaction. A transient I/O error
-	// must not retire a good point.
-	var invalid []byte
-	if len(previous) == 2 && previous[0].Manifest != point.Manifest {
-		check := objects.CheckState(ctx, previous[0])
-		switch {
-		case errors.Is(check, fs.ErrNotExist), errors.Is(check, artifact.ErrCorrupt):
-			invalid = previous[0].Manifest[:]
-		case check != nil:
-			return artifact.Point{}, check
+	if err = d.retainStatePoint(ctx, objects, point, previous); err != nil {
+		return artifact.Point{}, fmt.Errorf("store: record state point: %w", err)
+	}
+	return point, nil
+}
+
+func (d *DB) retainStatePoint(ctx context.Context, objects *artifact.Folder, point artifact.Point, previous []artifact.Point) error {
+	for {
+		// Read the disk outside the write transaction. A transient I/O error
+		// must not retire a good point.
+		var invalid []byte
+		if len(previous) == 2 && previous[0].Manifest != point.Manifest {
+			check := objects.CheckState(ctx, previous[0])
+			switch {
+			case errors.Is(check, fs.ErrNotExist), errors.Is(check, artifact.ErrCorrupt):
+				invalid = previous[0].Manifest[:]
+			case check != nil:
+				return check
+			}
+		}
+
+		err := d.commitStatePoint(ctx, point, previous, invalid)
+		if !errors.Is(err, errStateHeadChanged) {
+			return err
+		}
+		// A live save finished while we checked the fallback. Check the
+		// new head without reading the incoming disk again.
+		previous, err = d.StatePoints(ctx, point.Run)
+		if err != nil {
+			return err
 		}
 	}
-	commitErr := d.inTx(ctx, func(tx *sql.Tx) error {
+}
+
+var errStateHeadChanged = errors.New("store: latest state point changed")
+
+func (d *DB) commitStatePoint(ctx context.Context, point artifact.Point, previous []artifact.Point, invalid []byte) error {
+	data, err := json.Marshal(point)
+	if err != nil {
+		return err
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
 		if syncErr := requireDurableWriter(ctx, tx); syncErr != nil {
 			return syncErr
 		}
 		var current []byte
 		if readErr := tx.QueryRowContext(ctx, `SELECT (SELECT manifest FROM state_points WHERE run_id = ?
-			ORDER BY generation DESC, captured_at DESC LIMIT 1)`, c.Run).Scan(&current); readErr != nil {
+			ORDER BY generation DESC, captured_at DESC LIMIT 1)`, point.Run).Scan(&current); readErr != nil {
 			return readErr
 		}
 		if len(previous) == 0 && current != nil || len(previous) > 0 && !bytes.Equal(current, previous[0].Manifest[:]) {
-			return ErrConflict
+			return errStateHeadChanged
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO state_points (run_id, generation, captured_at, manifest, point)
 			SELECT id, vm_generation, ?, ?, ? FROM visible_runs r WHERE r.id = ? AND r.vm_generation = ?
@@ -75,10 +101,6 @@ func (d *DB) CaptureState(ctx context.Context, objects *artifact.Folder, c artif
 		)`, point.Run, point.Run, invalid)
 		return err
 	})
-	if commitErr != nil {
-		return artifact.Point{}, fmt.Errorf("store: record state point: %w", commitErr)
-	}
-	return point, nil
 }
 
 func (d *DB) StatePoints(ctx context.Context, run domain.RunID) ([]artifact.Point, error) {
@@ -116,4 +138,24 @@ func requireDurableWriter(ctx context.Context, tx *sql.Tx) error {
 		return errors.New("recovery records require synchronous commits")
 	}
 	return nil
+}
+
+func (d *DB) RecoveryManifests(ctx context.Context) ([]artifact.Digest, error) {
+	rows, err := d.db.QueryContext(ctx, "SELECT manifest FROM state_points UNION ALL SELECT manifest FROM parked_checkouts")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []artifact.Digest
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if len(raw) != len(artifact.Digest{}) {
+			return nil, errors.New("store: invalid recovery manifest digest")
+		}
+		ids = append(ids, artifact.Digest(raw))
+	}
+	return ids, rows.Err()
 }

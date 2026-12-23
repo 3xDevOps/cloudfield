@@ -869,6 +869,9 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     runRelaunch: vi.fn(async () => run({ id: 'run_2' })),
     runRepublish: vi.fn(async () => []),
     runDiscard: vi.fn(async () => ({})),
+    runParks: vi.fn(async () => ({ parked: [] })),
+    runParksDiscard: vi.fn(async () => ({})),
+    runParksRetry: vi.fn(async () => ({})),
     runRelease: vi.fn(async () => ({})),
     runSeen: vi.fn(async (runID: string) => run({ id: runID, status: 'completed' })),
     pushStatus: vi.fn(async () => ({ public_key: 'BA', subscribed: false })),
@@ -1007,6 +1010,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     hostMemberSet: vi.fn<Api['hostMemberSet']>(async () => needsOverride('hostMemberSet')),
     serverRunLimits: vi.fn<Api['serverRunLimits']>(async () => ({ limits: {}, default: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 }, effective: { cpus: 8, memory_bytes: 8 * 2 ** 30, pids: 4096 } })),
     serverLiveSessionLimit: vi.fn<Api['serverLiveSessionLimit']>(async () => ({ max_live_sessions_per_member: 0, most_live: 0 })),
+    serverAwakeSettings: vi.fn<Api['serverAwakeSettings']>(async () => needsOverride('serverAwakeSettings')),
+    serverAwake: vi.fn<Api['serverAwake']>(async () => ({ awake: 0, limit: 0, holding: [], others: [] })),
     serverReleaseChannelSet: vi.fn<Api['serverReleaseChannelSet']>(async (channel) => ({
       channel,
       previous: 'beta' as const,

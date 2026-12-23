@@ -76,6 +76,7 @@ import type {
   MergeProposal,
   Overlap,
   PresenceEntry,
+  ParkedCheckout,
   PublishRefusal,
   PullResult,
   PullSwitchResult,
@@ -100,6 +101,7 @@ import type {
   RoomMessageKind,
   UsageResult,
   RunHeld,
+  RunParks,
   KnowledgeDeliveryResult,
   WaitCondition,
   Watch,
@@ -161,6 +163,9 @@ import type {
   Host,
   HostMode,
   ServerLiveSessionLimit,
+  AwakeSettings,
+  ServerAwake,
+  ServerAwakeSettings,
   ServerRunLimits,
   SysboxStatus,
   ServerUpdateWhen,
@@ -446,6 +451,38 @@ export async function call<T>(method: string, params: unknown = {}, signal?: Abo
   })
   if (!res.ok) throw await refusal(res, method)
   return (await res.json()) as T
+}
+
+const exportFrame = 'park-export'
+
+/**
+ * Starts the browser's own download of one parked checkout: a form POST into a hidden frame, the bearer in its body and
+ * never the URL. A download leaves the frame alone; a refusal loads there as JSON, and `refused` gets its message.
+ */
+export function exportPark(runID: string, park: Pick<ParkedCheckout, 'checkout' | 'manifest'>, refused: (message: string) => void): void {
+  const frame = document.querySelector<HTMLIFrameElement>(`iframe[name="${exportFrame}"]`) ?? document.body.appendChild(
+    Object.assign(document.createElement('iframe'), { name: exportFrame, hidden: true }))
+  frame.onload = () => {
+    const text = frame.contentDocument?.body?.textContent
+    if (!text || frame.contentWindow?.location.href === 'about:blank') return
+    let said = text
+    try {
+      said = (JSON.parse(text) as { error?: { message?: string } }).error?.message ?? text
+    } catch {
+      // Not the gateway's JSON, such as a proxy's own page: show it as it came.
+    }
+    refused(said)
+  }
+  const form = document.createElement('form')
+  form.method = 'post'
+  form.target = exportFrame
+  form.action = `/api/runs/${encodeURIComponent(runID)}/parks/${encodeURIComponent(park.checkout)}/${encodeURIComponent(park.manifest)}`
+  form.hidden = true
+  const token = bearer()
+  if (token) form.append(Object.assign(document.createElement('input'), { type: 'hidden', name: 'token', value: token }))
+  document.body.append(form)
+  form.submit()
+  form.remove()
 }
 
 async function getResponse(path: string, signal?: AbortSignal): Promise<Response> {
@@ -1067,6 +1104,11 @@ export const api = {
   /** Super admin only. Reads max_live_sessions_per_member, or sets it; 0 is no limit. */
   serverLiveSessionLimit: (params: { max_live_sessions_per_member?: number } = {}) =>
     call<ServerLiveSessionLimit>('server.live_session_limit', params),
+  /** Super admin only. Reads the settings for sessions awake at once, or replaces them. */
+  serverAwakeSettings: (settings?: AwakeSettings) =>
+    call<ServerAwakeSettings>('server.awake_settings', settings ? { settings } : {}),
+  /** The sessions awake now, for a member whose start waits for one. */
+  serverAwake: (signal?: AbortSignal) => call<ServerAwake>('server.awake', {}, signal),
   /** Admin only. Whether runs can run Docker inside their containers. */
   sysboxStatus: () => call<SysboxStatus>('server.sysbox.status'),
   /** Admin only. Starts the install in the background; poll sysboxStatus. */
@@ -1305,6 +1347,13 @@ export const api = {
     call<{ publish_refusals: PublishRefusal[] }>('run.republish', { run_id: runID }).then((r) => r.publish_refusals),
   /** Deletes the checkouts the server keeps for a session with no sandbox, and the unpublished work in them. */
   runDiscard: (runID: string) => call<Record<string, never>>('run.discard', { run_id: runID }),
+  /** What the server keeps parked for a session; it answers the session's own member only. */
+  runParks: (runID: string, signal?: AbortSignal) => call<RunParks>('run.parks', { run_id: runID }, signal),
+  /** Deletes a session's parked checkouts when `parked` is exactly what the server holds for it now. */
+  runParksDiscard: (runID: string, parked: Pick<ParkedCheckout, 'checkout' | 'manifest'>[]) =>
+    call<Record<string, never>>('run.parks.discard', { run_id: runID, parked: parked.map(({ checkout, manifest }) => ({ checkout, manifest })) }),
+  /** Runs again now a release whose park did not finish. */
+  runParksRetry: (runID: string) => call<Record<string, never>>('run.parks.retry', { run_id: runID }),
   /** Saves an open session's work to its branch and removes its sandbox; the session stays open. */
   runRelease: (runID: string) => call<Record<string, never>>('run.release', { run_id: runID }),
   runSeen: (runID: string) =>

@@ -36,7 +36,7 @@ import { ThisComputerSections } from '@/routes/settings/this-computer'
 import { UsageSection } from '@/routes/settings/usage'
 import { WatchesSection } from '@/routes/settings/watches'
 import { useStore } from '@/store'
-import { useAssistantMemory, useAssistantRules, useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
+import { useAssistantMemory, useAssistantRules, useAwakeSettings, useCapability, useIsAdmin, useIsSuperAdmin } from '@/store/hooks'
 
 const connectionEntries = entries.filter((e) => e.id === 'assistant-connections' || e.id === 'saved-connection-signins')
 
@@ -149,7 +149,8 @@ export function SettingsRoute({ params, client = api }: RouteProps & { client?: 
   const target = params.section
   const access = useConnectionSettings(client, hydrated && assistant && member && cap.hasMethod('assistant.settings') && cap.hasMethod('connection.catalog'), target)
   const connections = access.mode
-  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers])
+  const awakeSettings = useAwakeSettings()
+  const shown = useMemo(() => visibleEntries({ cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers, awakeSettings }), [cap, admin, superAdmin, assistant, onboarding, member, workspace, autoUpdate, branchPrefix, connections, memory, rules, carryAnswers, awakeSettings])
   const visible = visibleCategories(shown)
   const linked = target ? categoryOf(target, shown) : undefined
   const current = linked ?? (phone ? undefined : visible[0])

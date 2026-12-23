@@ -59,7 +59,12 @@ func (b backend) Artifact(ctx context.Context, req protocol.DevArtifactDownloadR
 	return b.local.Artifact(ctx, req)
 }
 
+func (b backend) ParkExport(ctx context.Context, req protocol.ParkExportRequest) (io.ReadCloser, protocol.ParkExport, error) {
+	return b.local.ParkExport(ctx, req)
+}
+
 var (
+	_ webgate.ParkBackend        = backend{}
 	_ webgate.DevelopmentBackend = backend{}
 	_ webgate.ACPBackend         = backend{}
 	_ webgate.AssistantBackend   = backend{}
