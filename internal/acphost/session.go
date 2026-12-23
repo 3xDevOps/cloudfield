@@ -181,6 +181,10 @@ type Config struct {
 	// ctx ends with its first tool call, which can change them, or the next
 	// turn.
 	Files func(ctx context.Context) string
+	// OnTurnEnd reports the stop reason of every prompt turn, one cut off by
+	// the connection's end included, before the state that follows it. A turn a queued prompt follows at once has no
+	// state of its own.
+	OnTurnEnd func(stop string)
 	// Take, when set, records that the prompt sent with WithTag(tag) is
 	// handed to the agent, right before each write of it to the agent; its
 	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the
@@ -505,7 +509,11 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	if openTurn && adopt == nil {
 		s.mu.Lock()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection ended before the turn finished."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		if LastItem(log, KindTurnStart).Autonomous {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		} else {
+			s.promptTurnEndedLocked("interrupted")
+		}
 		s.mu.Unlock()
 	}
 	if cfg.ClaudeCode {
@@ -766,6 +774,18 @@ func (s *Session) Close() error {
 	s.hostClosed = true
 	s.mu.Unlock()
 	return s.conn.Close()
+}
+
+// CloseIdle has an idle session take no more prompts and reports whether it
+// did: not while a turn runs or a prompt waits for one. Close follows.
+func (s *Session) CloseIdle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turnActive || s.autonomous || len(s.queue) > 0 || s.closingLocked() {
+		return false
+	}
+	s.hostClosed = true
+	return true
 }
 
 // Cancel stops the running turn and answers every pending request
@@ -1319,7 +1339,11 @@ func (s *Session) watch() {
 	if s.turnActive || s.autonomous {
 		s.proj.endTurn()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection closed before the turn finished."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted", Autonomous: s.autonomous})
+		if s.turnActive {
+			s.promptTurnEndedLocked("interrupted")
+		} else {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted", Autonomous: true})
+		}
 	}
 	if s.turnActive || s.backgroundLocked() {
 		s.stateLocked(TurnState{Reason: "interrupted"})

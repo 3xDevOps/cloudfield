@@ -288,7 +288,12 @@ func (d *acpDriver) Deliver(ctx context.Context, run *domain.Run, _ *domain.Memb
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ptyhost.ErrNoSession, err)
 	}
-	return d.prompt(ctx, sess, run, prompt, steer, delivered)
+	outcome, err := d.prompt(ctx, sess, run, prompt, steer, delivered)
+	// A new conversation took the session's place before it had the prompt.
+	if errors.Is(err, acphost.ErrPromptUnsent) && d.hold(ctx, run, prompt, steer, delivered) {
+		return acphost.OutcomeQueued, nil
+	}
+	return outcome, err
 }
 
 func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
@@ -1619,6 +1624,11 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 				c.svc.ConversationCleared(runID)
 			}
 		},
+		OnTurnEnd: func(stop string) {
+			if !oneShot {
+				d.turnEnded(entry, stop)
+			}
+		},
 		Files:       d.s.turnFiles(run, profile),
 		OnPart:      func(name string) { runtime.Part(ctx, name) },
 		Adopt:       adopt,
@@ -1784,6 +1794,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	var brief string
 	firstMessage := task == ""
 	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) {
+		var notCarried string
 		last, readErr := sess.Log().LastAgentChange()
 		// A replacement agent never got the launch instructions, even
 		// if the sandbox was rebuilt. A mode switch resumes the same agent.
@@ -1799,10 +1810,15 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			// A subsequent recovery can summarize work since the opt-out,
 			// never the earlier task, reports or messages.
 			if sess.Log().TurnStartSeq() > last.Seq && acphost.LastItem(sess.Log(), acphost.KindReset).Seq > last.Seq {
-				brief = d.s.conversationBrief(ctx, run, last.Time)
+				brief, notCarried = d.s.conversationBrief(ctx, run, last.Time)
 			}
 		case chosen && unwound == nil || last.AgentChange != nil || acphost.EarlierTurn(sess.Log()):
-			brief = d.s.conversationBrief(ctx, run, time.Time{})
+			brief, notCarried = d.s.conversationBrief(ctx, run, time.Time{})
+		}
+		if started && notCarried != "" {
+			if err := sess.Notice("info", "Started a new agent conversation", notCarried); err != nil {
+				slog.Warn("scheduler: record what the new conversation leaves out", "run", runID, "error", err)
+			}
 		}
 	}
 	if reopened, built := d.takeRebuilt(runID); built && !oneShot {
@@ -1871,6 +1887,9 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// After the session is published: a prompt sent meanwhile is parked
 	// behind those the open hands on, or finds the session.
 	d.s.setConversationError(entry, "", false)
+	if started {
+		d.s.refusalsOver(entry)
+	}
 	if held == nil {
 		go d.watch(entry, r)
 	}

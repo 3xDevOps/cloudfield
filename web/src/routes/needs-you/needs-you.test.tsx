@@ -154,6 +154,18 @@ describe('Needs you cards', () => {
     expect(card.queryByRole('button', { name: 'Open' })).toBeNull()
   })
 
+  it('offers Open, not Resume, on a session with no sandbox whose model provider keeps refusing', async () => {
+    const reason = 'The model provider refused 3 turns in a row'
+    const cards = await showNeedsYou([{ ...base, kind: 'needs-input', run_id: 'run_r', title: 'keeps being refused', reason }])
+    act(() => {
+      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] } }))
+      useStore.getState().upsertRun(run({ id: 'run_r', task: 'keeps being refused', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason, sandbox: { state: 'none' } }))
+    })
+    const card = within(cards.getByLabelText('keeps being refused'))
+    expect(await card.findByRole('button', { name: 'Open' })).toBeTruthy()
+    expect(card.queryByRole('button', { name: 'Resume' })).toBeNull()
+  })
+
   it('opens a Standard request on Terminal and keeps the chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'question', run_id: 'run_q', title: 'pick a port', reason: 'Question: answer in the terminal',

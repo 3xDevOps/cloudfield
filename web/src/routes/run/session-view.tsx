@@ -32,6 +32,7 @@ import type { RunNavigation } from '@/routes/run/header'
 import { useMessageLanding } from '@/routes/run/note-landing'
 import { GoneLine } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
+import { RefusedCallout } from '@/routes/run/refused-callout'
 import { SessionFailureCallout } from '@/routes/run/session-failure'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { StallCallout } from '@/routes/run/stall-recovery'
@@ -775,6 +776,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         <SessionNotices key={run.id}>
           {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
           {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
+          {enhanced && <RefusedCallout run={run} session={session} />}
           {checkpoint === null && <SleepCallout run={run} opensUp />}
           {!changesBeside && <ChangesNote run={run} go={nav.go} />}
           <FinishBox run={run} />

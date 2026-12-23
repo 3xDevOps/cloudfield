@@ -630,7 +630,9 @@ type Scheduler struct {
 	// holders to the next under way, and transfersEnded counts those of
 	// every run that ended. transferMu guards them; it is taken under a
 	// holder's lock, and no lock is taken under it.
-	transferMu     sync.Mutex
+	transferMu sync.Mutex
+	// refused holds the refusals of each run mail starts no turn in.
+	refused        sync.Map
 	transfers      map[domain.RunID]*transfer
 	transfersEnded int
 	holdChanged    func(domain.RunID, []string) error
@@ -907,6 +909,10 @@ type supervised struct {
 	// Enhanced host started and the agent's terminal never held: the item
 	// log shows every prompt it was sent.
 	ownConversation string
+	// refusedTurns counts the prompt turns in a row the model provider
+	// refused, and refusedSince is when they reached refusedTurnsStop.
+	refusedTurns int
+	refusedSince time.Time
 	// agentCost is the agent's running cost the session was last charged,
 	// which each Enhanced open reads from the session's row.
 	// agentCostUnknown says the row has none, from before the server

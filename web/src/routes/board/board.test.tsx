@@ -703,6 +703,13 @@ describe('Resume on a card', () => {
     expect(api.runResume).toHaveBeenCalledWith('run_agent')
   })
 
+  it('keeps Open on a session whose model provider keeps refusing, though it has no sandbox', () => {
+    seed([run({ id: 'run_refused', task: 'keeps being refused', mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason: 'The model provider refused 3 turns in a row', sandbox: { state: 'none' } })])
+    serveSandboxes()
+    renderBoard()
+    expect(cardOf('keeps being refused').getAllByRole('button').map((button) => button.textContent)).toEqual(['keeps being refused', 'Open'])
+  })
+
   it("toasts a refused Resume in the server's words", async () => {
     vi.mocked(api.runResume).mockRejectedValueOnce(new Error('run.resume: host capacity unavailable'))
     seed([{ ...merged, sandbox: { state: 'none' } }])

@@ -1148,6 +1148,7 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	if err != nil {
 		return failed(err)
 	}
+	refusalsEnded := s.endRefusals(entry)
 	billed, perUse := s.billedPerUse(ctx, run.HomeMember(), to, run.Harness)
 	if run.ACP {
 		description := m.because(fromName) + "."
@@ -1277,6 +1278,9 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 	}
 	s.unpark(run.ID)
+	if refusalsEnded {
+		s.showRefusalsOver(entry)
+	}
 	if run.ACP {
 		if err := s.acp.openError(run.ID); err != nil {
 			if s.superCtx.Err() != nil {

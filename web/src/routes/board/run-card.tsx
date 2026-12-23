@@ -11,7 +11,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { Shimmer } from '@/components/ui/shimmer'
 import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
-import { useCanResume } from '@/lib/resume'
+import { useRowResumes } from '@/lib/resume'
 import { groupLabel, markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
 import { cn } from '@/lib/utils'
@@ -28,7 +28,7 @@ export const wideIndent = '@min-[365px]:pl-6.5'
 export function useSessionFacts(card: BoardCard) {
   const { run } = card
   const now = useClock()
-  const resumes = useCanResume(run)
+  const resumes = useRowResumes(run)
   const mine = useStore((s) => s.info?.member.id === run.member_id)
   const needsYou = card.group === 'needs-you'
   const state = needsYou && !card.needsYou ? 'needs-you' : card.state

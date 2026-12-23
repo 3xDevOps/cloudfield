@@ -348,6 +348,26 @@ const failedTitle: Record<ConversationAction, string> = {
   new: 'New conversation failed',
 }
 
+/** Asks before an Enhanced session's conversation is replaced: the earlier one cannot be restored after it. */
+export function ConfirmNewConversation({ open, onOpenChange, onConfirm }: { open: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void }) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Start a new conversation?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel className={focusRingShown}>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm}>Start a new conversation</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
 /** The agent's error for the conversation it did not restore, Retry, and Start a new conversation once the person confirms it. */
 function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: RunRecord; error: string; maySteer: boolean; opensUp: boolean }) {
   const [busy, setBusy] = useState<ConversationAction>()
@@ -409,20 +429,7 @@ function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: Run
             : ' A member who may steer the session can retry or start a new conversation.'}
         </p>
       </CalloutRow>
-      <AlertDialog open={confirm} onOpenChange={setConfirm}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Start a new conversation?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The agent starts over in this sandbox with a brief of what the session did. It does not see the earlier conversation, and that one cannot be restored after this. Your files and this timeline stay.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className={focusRingShown}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void act('new')}>Start a new conversation</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmNewConversation open={confirm} onOpenChange={setConfirm} onConfirm={() => void act('new')} />
     </>
   )
 }

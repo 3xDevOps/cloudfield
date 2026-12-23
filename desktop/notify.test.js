@@ -303,11 +303,17 @@ test('interrupted and cancelled turns stay quiet; hard stops and stalls need a p
   await status(interrupted, { status: 'needs-attention', state: 'needs-you', reason: 'turn interrupted' })
   const stopped = lead('r12')
   await status(stopped, { status: 'needs-attention', state: 'needs-you', reason: 'turn ended: max_tokens' })
+  const refused = lead('r15')
+  await status(refused, { status: 'needs-attention', state: 'needs-you', reason: 'turn ended: refusal' })
+  const refusing = lead('r16')
+  await status(refusing, { status: 'needs-attention', state: 'needs-you', reason: 'The model provider refused 3 turns in a row' })
   const stranded = lead('r13')
   await status(stranded, { status: 'needs-attention', state: 'needs-you', cause: 'wait-fault', reason: 'wait broken: run:run-1:finished resolved, but the agent was not woken' })
   await status(lead('r14'), { status: 'needs-attention', state: 'needs-you', cause: 'stall', reason: 'wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it' })
   assert.deepEqual(shown.map((n) => n.options.body), [
     'Turn ended (max_tokens), send a message to continue',
+    'Turn ended (refusal), send a message to continue',
+    'The model provider refused 3 turns in a row',
     'Wait broken, send a message to continue: run:run-1:finished resolved, but the agent was not woken',
     'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it',
   ])
