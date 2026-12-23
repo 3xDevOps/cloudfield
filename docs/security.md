@@ -1327,16 +1327,42 @@ member's session, Assistant or connector, reads this line instead: "Only
 <your name> and this session's own sessions' agents can read what a
 carried session writes." A title the session set reads as "<your
 name>'s carried session". The rule covers its reports, status, titles,
-subsession tasks, questions, requests, mail and transcripts. It also
-covers what the session wrote before its tree was carried, except team
-memory and knowledge, which stay as they were written. It holds
-after the tree stops being carried. After a handoff, the new owner reads
-the text in person, but only the first owner's agents read it. An agent
-that uses your teammate's signed-in CLI on their own machine reads as
-that teammate. In the API, the field holds the line and a
-`<field>_redacted` flag beside it is `true`. That agent's search skips
-the words, and its live streams are refused. A carried session writes no
-team memory note or knowledge item.
+subsession tasks, questions, requests, mail and transcripts, and why its
+conversation is not open, in its record, on Needs you and in the answer
+to a retry. It also covers what the session wrote before its tree was
+carried, except team memory and knowledge, which stay as they were
+written. It holds after the tree stops being carried. After a handoff,
+the new owner reads the text in person, but only the first owner's agents
+read it. An agent that uses your teammate's signed-in CLI on their own
+machine reads as that teammate. That agent's search skips the words, and
+its live streams are refused. A carried session writes no team memory note
+or knowledge item.
+
+In the API, these fields have a `<field>_redacted` flag, `true` when the
+field holds the line or the replacement title, or, for a branch, when it is
+empty:
+
+- a session record's `title`, `reason`, `task` and `branch`;
+  `task_redacted` also covers `child_purpose`, and `branch_redacted` every
+  `repos[].branch`
+- a subsession's `purpose`, `error` and `branch`, and its report's `summary`
+- a stored report's `summary`
+- a message's `body`, marked by `summary_redacted`, and its `summary` when
+  it is a report
+- a coordination peer's `task` and `reason`
+- a running container's `title`
+- a recent session's `title` and `reason` in insights
+- a change entry's `summary` and `reason`
+- in event payloads, a title event's `title`, a status event's `reason` and
+  a report entry's `summary`
+
+Other fields have no flag. For such an agent:
+
+- `conversation_error` holds the line, or the server's own words as written,
+  such as `the agent exited with code 1`.
+- A Needs you item's fields hold the line where it applies. Its request's
+  `tool_kind` and its options' `kind` are left out when the Agent Client
+  Protocol (ACP) does not define them.
 
 ## Workspace secrets
 

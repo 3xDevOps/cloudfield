@@ -216,6 +216,14 @@ func agentPrinted(reason string) bool {
 		slices.ContainsFunc(agentOutput, func(mark string) bool { return strings.Contains(reason, mark) })
 }
 
+// serverConversationError matches a reason no conversation is open that
+// holds the server's own words alone (domain.AgentExited).
+var serverConversationError = func() *regexp.Regexp {
+	why := `(?:` + strings.Join([]string{domain.ConversationUnrecorded, domain.ConversationLost, domain.ConversationNoResume + `\S+`,
+		domain.ConversationInvalidID, domain.ConversationNewAsked}, `|`) + `)`
+	return regexp.MustCompile(`^(?:` + why + `|(?:` + domain.AgentExited + `-?\d+|` + domain.TerminalShell + `)(?:; ` + why + `)?)$`)
+}()
+
 // Reads is what one reader reads of what sessions wrote. It reads each
 // session's answer once; a long-lived reader takes a new Reads per read.
 type Reads struct {
@@ -301,6 +309,17 @@ func (v *Reads) Reason(ctx context.Context, run domain.RunID, reason string, act
 		return reason, false
 	}
 	return v.Text(ctx, run, reason)
+}
+
+// ConversationError is why run has no conversation open as reader reads it:
+// the server's own words (serverConversationError) as written, and any
+// other, which can hold what the agent process answered, as run's text.
+func (v *Reads) ConversationError(ctx context.Context, run domain.RunID, why string) string {
+	if serverConversationError.MatchString(why) {
+		return why
+	}
+	why, _ = v.Text(ctx, run, why)
+	return why
 }
 
 // Task is a session's task or purpose as reader reads it: a subsession's
@@ -434,16 +453,18 @@ func (v *Reads) Wait(ctx context.Context, run domain.RunID, w *domain.RunWait) *
 	return &read
 }
 
-// WireRefusals is WireRun on r's wait (Wait), its unpublished branches and
-// its refused checkout, read after WireRun: git's error and the note that
-// gives it, which a commit hook writes, and what a session VM reported
-// read as the line, and a branch only as WireRun left r's branches.
+// WireRefusals is WireRun on r's wait (Wait), its conversation error
+// (ConversationError), its unpublished branches and its refused checkout,
+// read after WireRun: git's error and the note that gives it, which a
+// commit hook writes, and what a session VM reported read as the line, and
+// a branch only as WireRun left r's branches.
 func (v *Reads) WireRefusals(ctx context.Context, r *protocol.Run) {
 	line := v.Line(ctx, domain.RunID(r.ID))
 	if line == "" {
 		return
 	}
 	r.Wait = v.Wait(ctx, domain.RunID(r.ID), r.Wait)
+	r.ConversationError = v.ConversationError(ctx, domain.RunID(r.ID), r.ConversationError)
 	r.PublishRefusals = slices.Clone(r.PublishRefusals)
 	for i := range r.PublishRefusals {
 		p := &r.PublishRefusals[i]
@@ -662,8 +683,8 @@ func (v *Reads) Hold(ctx context.Context, r *domain.Run) {
 
 // Event is ev as reader reads it: a report or a status reason a carried
 // session wrote becomes the line, marked as such, and so does an activity
-// detail its agent wrote, its agent's usage-limit message, its wait (Wait)
-// and, where the wait reads as the line, the start of a hold of its start,
+// detail its agent wrote, its agent's usage-limit message, its conversation
+// error as ConversationError reads it, its wait (Wait) and, where the wait reads as the line, the start of a hold of its start,
 // a note that names what its agent chose and its diff's text (diffRead).
 // An Assistant notice about such a session reads as its carried title and
 // the line. Its branch reads as Branch reads it, its agent events as
@@ -690,6 +711,9 @@ func (v *Reads) Event(ctx context.Context, ev events.Event) events.Event {
 		if p.HeldSince != nil && v.Line(ctx, ev.RunID) != "" {
 			p.HeldSince = nil
 		}
+		ev.Payload = p
+	case events.RunSleepPayload:
+		p.ConversationError = v.ConversationError(ctx, ev.RunID, p.ConversationError)
 		ev.Payload = p
 	case events.RunTitlePayload:
 		if title, hidden := v.Title(ctx, ev.RunID, p.Title); hidden {

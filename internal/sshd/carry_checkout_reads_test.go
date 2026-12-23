@@ -245,7 +245,7 @@ func TestCheckoutItemsOfAnOrdinarySessionReadAsWritten(t *testing.T) {
 	ordinary := it.Kept[0]
 	it.Kept = []protocol.AttentionKept{ordinary, {RunID: string(carried.ID), Title: "quokka-lead-title", Repository: "docs", Branch: carried.Branch, Reason: "a stash holds work"}}
 	reason, items := it.Reason, []protocol.AttentionItem{it}
-	if err := c.srv.attentionReads(context.WithValue(t.Context(), assistantCallKey{}, true), c.member.ID, items); err != nil {
+	if err := c.srv.attentionReads(context.WithValue(t.Context(), assistantCallKey{}, true), c.member.ID, nil, items); err != nil {
 		t.Fatal(err)
 	}
 	want := []protocol.AttentionKept{ordinary, {RunID: string(carried.ID), Title: fmt.Sprintf(carry.HiddenTitle, "Ada"), Repository: "docs", Reason: fmt.Sprintf(carry.HiddenLine, "Ada")}}
@@ -283,7 +283,7 @@ func TestAKeptEntryWhoseSessionIsGoneLeavesTheList(t *testing.T) {
 		t.Fatal(err)
 	}
 	items := []protocol.AttentionItem{group, unrelated}
-	if err := c.srv.attentionReads(context.WithValue(t.Context(), assistantCallKey{}, true), c.member.ID, items); err != nil {
+	if err := c.srv.attentionReads(context.WithValue(t.Context(), assistantCallKey{}, true), c.member.ID, nil, items); err != nil {
 		t.Fatalf("read the items: %v", err)
 	}
 	title := fmt.Sprintf(carry.HiddenTitle, "Ada")

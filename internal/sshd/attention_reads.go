@@ -1,11 +1,14 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -23,21 +26,42 @@ var sessionReasonKinds = map[string]bool{
 	protocol.AttentionKindEnded:        true,
 }
 
+// toolKinds and optionKinds are the kinds ACP defines of a tool call and of
+// a permission option.
+var (
+	toolKinds = []acp.ToolKind{acp.ToolKindRead, acp.ToolKindEdit, acp.ToolKindDelete, acp.ToolKindMove, acp.ToolKindSearch,
+		acp.ToolKindExecute, acp.ToolKindThink, acp.ToolKindFetch, acp.ToolKindSwitchMode, acp.ToolKindOther}
+	optionKinds = []acp.PermissionOptionKind{acp.PermissionOptionKindAllowOnce, acp.PermissionOptionKindAllowAlways,
+		acp.PermissionOptionKindRejectOnce, acp.PermissionOptionKindRejectAlways}
+)
+
+// knownKind is kind when known holds it, else "".
+func knownKind[K ~string](kind string, known []K) string {
+	if slices.Contains(known, K(kind)) {
+		return kind
+	}
+	return ""
+}
+
 // attentionReads puts in each item, in place of what a carried session
 // wrote that member's agent does not read, what it reads: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
 // reason of its refused checkout or of its own kept one (keptForBranch), the
-// words of an ended item with no branch where Reads gives none, the
+// words of an ended item with no branch where Reads gives none, why a
+// conversation item's is not open as Reads.ConversationError gives it, the
 // question it asks (hideQuestion) and the label of a default it
 // took, and its agent's request: its id and its options' ids as
 // Reads.RequestID and Reads.OptionID give them, its title and its
-// options' labels, with no form or link. A request the
+// options' labels, with no form or link, and its tool kind and its options'
+// kinds where ACP defines them (knownKind). A request the
 // server raised for it reads as the server wrote it, a carried session's
 // to its person as Name. An entry of Kept reads by its own session: its
 // title as an item's, its branch as Reads.Head and its reason as Reads.Text
 // read them; one whose session is deleted since the item was built is left
-// out.
-func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lists ...[]protocol.AttentionItem) error {
+// out. built holds, by id, the runs the items were built from: an item's
+// reason reads by that run, or by the stored one where built holds none,
+// and its title by the stored one.
+func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, built map[domain.RunID]*domain.Run, lists ...[]protocol.AttentionItem) error {
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	if reads.HidesNothing() {
 		return nil
@@ -58,15 +82,20 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 		for i := range items {
 			it := &items[i]
 			id := domain.RunID(it.RunID)
-			run, err := get(id)
+			// Check, after the line is read, that the session still exists
+			// before using its saved status.
+			line := reads.Line(ctx, id)
+			stored, err := get(id)
 			if err != nil {
 				return err
 			}
-			read := *run
-			reads.DomainRun(ctx, &read)
-			it.Title = push.RunTitle(&read)
+			titled := *stored
+			reads.DomainRun(ctx, &titled)
+			it.Title = push.RunTitle(&titled)
 			kept := it.Kept[:0]
 			for _, k := range it.Kept {
+				// Asked before the run is read, as for the item.
+				reads.Line(ctx, domain.RunID(k.RunID))
 				of, getErr := get(domain.RunID(k.RunID))
 				if errors.Is(getErr, store.ErrNotFound) {
 					continue
@@ -81,10 +110,12 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 				kept = append(kept, k)
 			}
 			it.Kept = kept
-			line := reads.Line(ctx, id)
 			if line == "" {
 				continue
 			}
+			run := cmp.Or(built[id], stored)
+			read := *run
+			reads.DomainRun(ctx, &read)
 			if read.Reason != run.Reason && sessionReasonKinds[it.Kind] {
 				it.Reason = line
 			}
@@ -93,6 +124,10 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 			}
 			if it.Kind == protocol.AttentionKindCheckoutRefused || it.Kind == protocol.AttentionKindCheckoutKept && strings.HasPrefix(it.Reason, keptForBranch) {
 				it.Reason = line
+			}
+			if it.Kind == protocol.AttentionKindConversation {
+				lead, why, _ := strings.Cut(it.Reason, ": ")
+				it.Reason = lead + ": " + reads.ConversationError(ctx, id, why)
 			}
 			if q := it.Question; q != nil {
 				hideQuestion(q, line)
@@ -109,8 +144,10 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 			default:
 				r.ID = reads.RequestID(id, r.ID)
 				r.Title, r.Schema, r.URL = line, nil, ""
-				for o := range r.Options {
-					r.Options[o].ID, r.Options[o].Label = reads.OptionID(id, r.Options[o].ID), line
+				r.ToolKind = knownKind(r.ToolKind, toolKinds)
+				for i := range r.Options {
+					o := &r.Options[i]
+					o.ID, o.Label, o.Kind = reads.OptionID(id, o.ID), line, knownKind(o.Kind, optionKinds)
 				}
 			}
 		}
