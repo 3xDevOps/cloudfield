@@ -277,10 +277,17 @@ func DialServed(ctx context.Context, vsockPath string, port uint32) (net.Conn, e
 	if err != nil {
 		return nil, fmt.Errorf("guest: served socket: %w", err)
 	}
+	return Served(ctx, conn, port)
+}
+
+// Served is conn, a new stream to a port the helper serves, once the socket
+// in the VM accepted. It closes conn where it did not.
+func Served(ctx context.Context, conn net.Conn, port uint32) (net.Conn, error) {
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 	var b [1]byte
-	if _, err = io.ReadFull(conn, b[:]); err == nil && b[0] != 0 {
+	_, err := io.ReadFull(conn, b[:])
+	if err == nil && b[0] != 0 {
 		err = fmt.Errorf("the helper sent %d before the stream", b[0])
 	}
 	if err == nil {

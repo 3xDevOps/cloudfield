@@ -136,6 +136,7 @@ type remoteVM struct {
 	// groupFrozen is the host's last answer that its VM group is frozen, so a
 	// routed exec would stall on a frozen monitor; set from each List.
 	groupFrozen bool
+	browser     *remoteBrowser
 	helper      helper
 	git         *guest.Git
 }
@@ -256,7 +257,11 @@ func closeGuest(v *remoteVM) {
 	if v.git != nil {
 		_ = v.git.Close()
 	}
-	v.helper, v.git = nil, nil
+	if v.browser != nil && v.browser.relay != nil {
+		// A relay that still dials takes the lock this is called with.
+		go v.browser.relay.close()
+	}
+	v.helper, v.git, v.browser = nil, nil, nil
 }
 
 // dialer opens streams to port of v alone: once the session's VM is made
