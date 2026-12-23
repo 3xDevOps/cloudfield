@@ -35,6 +35,9 @@ type CoordStateReport struct {
 	// DropWaits ends the conditions the session registered before this
 	// report once it is applied.
 	DropWaits bool
+	// CheckBack is set by the caller on a waiting report that names no
+	// condition and gets the server's own check-back.
+	CheckBack bool
 	// Member is set by the caller on a waiting report to the session's
 	// owner as it read them: a new receipt fails ErrNotOwned once the
 	// session is another's. With NeedsHeld it fails ErrNothingHeld unless
@@ -147,13 +150,17 @@ func checkWaiting(ctx context.Context, db queryExecer, report *CoordStateReport)
 
 // What a state report's receipt says of its timer.
 const (
-	timerOnly    = "only"
-	timerStopped = "stopped"
+	timerOnly      = "only"
+	timerStopped   = "stopped"
+	timerCheckBack = "check-back"
 )
 
 // timerDecision is the timer column of a new receipt.
 func timerDecision(ctx context.Context, db queryExecer, report *CoordStateReport) (string, error) {
-	if !report.OnlyTimers {
+	switch {
+	case report.CheckBack:
+		return timerCheckBack, nil
+	case !report.OnlyTimers:
 		return "", nil
 	}
 	if len(report.Until) == 0 {
@@ -175,9 +182,10 @@ func timerDecision(ctx context.Context, db queryExecer, report *CoordStateReport
 func countTimer(ctx context.Context, tx *sql.Tx, run domain.RunID, timer string, sets bool) error {
 	set := `timer_resets = 0, timer_fired = 0`
 	switch {
-	case timer != "" && !sets:
+	case timer == "" || timer == timerCheckBack:
+	case !sets:
 		return nil
-	case timer != "":
+	default:
 		set = `timer_resets = timer_resets + timer_fired, timer_fired = 0`
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE runs SET `+set+` WHERE id = ?`, run); err != nil {

@@ -144,7 +144,7 @@ const MaxWaitReportsPerHour = 30
 
 // ErrRunWaitLimit refuses a run's waiting report with conditions past
 // MaxWaitReportsPerHour.
-var ErrRunWaitLimit = fmt.Errorf("store: this run recorded %d waiting reports with conditions in the last hour; wait on the conditions it has, or report waiting without them", MaxWaitReportsPerHour)
+var ErrRunWaitLimit = fmt.Errorf("store: this run recorded %d waiting reports with conditions in the last hour; wait on the conditions it has, or report again later", MaxWaitReportsPerHour)
 
 // ErrWaitClaimLost refuses the message of a wait that changed since its
 // delivery was claimed, as when its run was handed over.
@@ -159,14 +159,14 @@ func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, 
 		return false, fmt.Errorf("store: record waiting report: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	if _, err = getCoordStateReport(ctx, tx, report.RunID, report.IdempotencyKey); errors.Is(err, ErrNotFound) && len(report.Until) > 0 {
+	if _, err = getCoordStateReport(ctx, tx, report.RunID, report.IdempotencyKey); errors.Is(err, ErrNotFound) && len(waits) > 0 {
 		since, encodeErr := encodeTime(report.CreatedAt.Add(-time.Hour))
 		if encodeErr != nil {
 			return false, fmt.Errorf("store: record waiting report: %w", encodeErr)
 		}
 		var recent int
 		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM coord_state_reports
-			WHERE run_id = ? AND until_conditions <> '' AND created_at > ?`, report.RunID, since).Scan(&recent); err != nil {
+			WHERE run_id = ? AND (until_conditions <> '' OR timer = 'check-back') AND created_at > ?`, report.RunID, since).Scan(&recent); err != nil {
 			return false, fmt.Errorf("store: record waiting report: %w", err)
 		}
 		if recent >= MaxWaitReportsPerHour {

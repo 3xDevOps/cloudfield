@@ -159,7 +159,7 @@ func (s *Service) backWaiting(ctx context.Context, receipt *store.CoordStateRepo
 		switch {
 		case receipt.NeedsHeld:
 		case children > 0:
-			specs = []protocol.WaitSpec{protocol.CheckBackSpec()}
+			specs, receipt.CheckBack = []protocol.WaitSpec{protocol.CheckBackSpec()}, true
 		default:
 			return nil, invalidParams(method, waitingNeedsCondition)
 		}
