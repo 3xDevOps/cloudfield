@@ -100,6 +100,7 @@ func (s *Service) Resolve(ctx context.Context, id string, by domain.MemberID, ou
 	if err != nil {
 		return nil, err
 	}
+	s.publishMentions(ctx, resolved.Mentions)
 	if err := s.publishMessage(ctx, resolved); err != nil {
 		return resolved, err
 	}

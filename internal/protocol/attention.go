@@ -82,6 +82,10 @@ type AttentionListParams struct {
 type AttentionListResult struct {
 	Items     []AttentionItem `json:"items"`
 	Defaulted []AttentionItem `json:"defaulted,omitempty"`
+	// Mentions are the caller's unseen mentions, oldest first, on a person's
+	// own read alone. They are no items: a client that waits on Items keeps
+	// ignoring them.
+	Mentions []AttentionMention `json:"mentions,omitempty"`
 	// ReadAt is the server time the read began (RFC 3339), set when a
 	// workspace read has the questions setting on: a caller that showed
 	// this result has seen every default up to it.

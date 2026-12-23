@@ -32,6 +32,7 @@ type RoomService interface {
 	Resolve(context.Context, string, domain.MemberID, store.RoomResolution) (*store.RoomMessage, error)
 	Protect(context.Context, domain.RunID, domain.MemberID) error
 	TakeBack(context.Context, domain.WorkspaceID, domain.RunID, string, domain.MemberID) (*store.RoomMessage, error)
+	SeeMentions(context.Context, domain.MemberID, []string) error
 }
 
 // EvidenceService is the transport seam for retained evidence metadata and
@@ -207,7 +208,7 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 		if msg.Resolution == store.RoomResolutionDeleted {
 			// A deleted comment is left out of the room; its key answers
 			// with what remains of it.
-			msg.Body, msg.Attachments = "", nil
+			msg.Body, msg.Mentions, msg.Attachments = "", nil, nil
 		}
 		messages := []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}
 		s.markBehindTurn(ctx, messages, time.Now())
@@ -324,6 +325,9 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	if perr = assistantLease(ctx, protocol.MethodRunRoomPost, protocol.ACPLease{ControlSessionID: p.ControlSessionID, ControlGeneration: p.ControlGeneration}); perr != nil {
 		return nil, perr
 	}
+	if perr = refuseAgentMentions(ctx, member, protocol.MethodRunRoomPost, p.Mentions); perr != nil {
+		return nil, perr
+	}
 	if p.WorkspaceID == "" || p.RunID == "" || p.Body == "" || p.IdempotencyKey == "" {
 		return nil, invalidParams("workspace_id, run_id, body, and idempotency_key are required")
 	}
@@ -366,7 +370,7 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	}
 	input := collab.MessageInput{
 		WorkspaceID: domain.WorkspaceID(p.WorkspaceID), RunID: domain.RunID(p.RunID), ActorID: member,
-		Kind: store.RoomMessageKind(p.Kind), Body: p.Body, Attachments: append([]string(nil), p.Attachments...),
+		Kind: store.RoomMessageKind(p.Kind), Body: p.Body, Mentions: p.Mentions, Attachments: append([]string(nil), p.Attachments...),
 		CorrelationID: p.CorrelationID, IdempotencyKey: p.IdempotencyKey,
 		ControllerSessionID: p.ControlSessionID, ControllerGeneration: p.ControlGeneration,
 	}
@@ -667,6 +671,8 @@ func collaborationRPCError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: "collaboration operation denied"}
 	case errors.Is(err, collab.ErrInvalidRequest), errors.Is(err, collab.ErrInvalidAttachment), errors.Is(err, collab.ErrInvalidAnchor):
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "invalid collaboration request"}
+	case errors.Is(err, collab.ErrInvalidMention):
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
 	case errors.Is(err, collab.ErrWakeNotTyped):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 	case errors.Is(err, store.ErrRoomMessageResolveConflict):
