@@ -18,8 +18,10 @@ import (
 const (
 	// sqliteDir is where a session VM mounts Codex's own database disk
 	// (harness.Profile.VMState).
-	sqliteDir   = ".codex/vm-sqlite"
-	prepareWait = 20 * time.Second
+	sqliteDir = ".codex/vm-sqlite"
+	// prepareWait is most of the minute a start has: on a busy host the time
+	// goes to loading Codex, which the start that follows finds loaded.
+	prepareWait = 40 * time.Second
 	// ReadsSaved is what a Codex that does not answer may be doing.
 	ReadsSaved = "a Codex whose database is new reads every conversation saved in ~/.codex/sessions before it answers"
 )
