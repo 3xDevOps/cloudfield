@@ -2680,7 +2680,10 @@ A Codex terminal that needs an answer in such a turn shows **Needs you** with
 In a Standard session, a person's message is one sent from the dashboard or a
 line submitted with Enter in its terminal. One sent while the agent still
 works on the turn that reports the success reopens the session if the agent
-takes it up in a new turn.
+takes it up in a new turn. An answer to a question or an approval in the
+terminal is no message. For an agent without [status
+reporting](harnesses.md#status-reporting), only a line sent after the report
+counts.
 
 ### Report an outcome
 

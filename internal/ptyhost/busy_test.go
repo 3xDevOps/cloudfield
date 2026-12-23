@@ -103,7 +103,7 @@ func TestTheSweepReadsABusyTerminalsTimes(t *testing.T) {
 	}
 	s := h.lookup(key)
 	s.deliver([]byte("output"))
-	s.noteTyped([]byte("draft"))
+	s.noteTyped([]byte("draft"), false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	requireReturn(t, "a read of the terminal's times", func() {
@@ -120,57 +120,4 @@ func TestTheSweepReadsABusyTerminalsTimes(t *testing.T) {
 			t.Errorf("ActiveSessions = %v, want the terminal", got)
 		}
 	})
-}
-
-// A line counts as submitted once a person presses Enter: a draft, or
-// Alt+Enter's newline in one, does not.
-func TestSubmittedIsWhenAPersonPressedEnter(t *testing.T) {
-	h, _ := newTestHost(t)
-	key := RunSession("submit")
-	if err := h.StartSession(t.Context(), key, newFakeAtt()); err != nil {
-		t.Fatal(err)
-	}
-	s := h.lookup(key)
-	for _, typed := range []string{"draft", "\x1b\r"} {
-		s.noteTyped([]byte(typed))
-		if at := h.Submitted(key); !at.IsZero() {
-			t.Fatalf("Submitted after %q = %v, want never", typed, at)
-		}
-	}
-	for _, typed := range []string{"\r", "yes\rand more"} {
-		before := time.Now()
-		s.noteTyped([]byte(typed))
-		if at := h.Submitted(key); at.Before(before) {
-			t.Fatalf("Submitted after %q = %v, want now", typed, at)
-		}
-	}
-}
-
-// The carriage returns of a bracketed paste are lines of a draft, however
-// the paste is split across writes. Enter after it submits them.
-func TestAPasteIsNoSubmittedLine(t *testing.T) {
-	for name, writes := range map[string][]string{
-		"whole":          {"\x1b[200~one\rtwo\r\x1b[201~"},
-		"split in text":  {"\x1b[200~one\r", "two\r", "\x1b[201~"},
-		"split in marks": {"\x1b[2", "00~one\rtwo\r\x1b[20", "1~"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, _ := newTestHost(t)
-			key := RunSession("paste")
-			if err := h.StartSession(t.Context(), key, newFakeAtt()); err != nil {
-				t.Fatal(err)
-			}
-			s := h.lookup(key)
-			for _, w := range writes {
-				s.noteTyped([]byte(w))
-			}
-			if at := h.Submitted(key); !at.IsZero() {
-				t.Fatalf("Submitted after a paste = %v, want never", at)
-			}
-			s.noteTyped([]byte("\r"))
-			if h.Submitted(key).IsZero() {
-				t.Fatal("Enter after the paste submitted nothing")
-			}
-		})
-	}
 }

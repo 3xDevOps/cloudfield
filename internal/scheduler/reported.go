@@ -630,7 +630,8 @@ func (e *supervised) outcomeDue() bool {
 // the agent (answerReached); a Standard run's next working report is the
 // answer, unless mail started that turn (serverTurn). Under a success they
 // go on in either until something reopens it (reopened). submitted is when a
-// member last pressed Enter in the terminal. The caller must hold s.mu.
+// member last submitted a line in the terminal (submittedLine). The caller
+// must hold s.mu.
 func (e *supervised) outcomeHeld(report agentstatus.Report, submitted time.Time) bool {
 	return report.State == agentstatus.Working &&
 		(e.idleShown && e.asks() && (e.launchMode == domain.LaunchACP || e.serverTurn) || e.successKept(submitted))
@@ -648,6 +649,34 @@ func (e *supervised) asksInTerminal() bool {
 	return e.agentReport.State == agentstatus.Idle && e.agentReport.Reason == appServerAskingReason
 }
 
+// dialogOpen reports whether the terminal shows a question or an approval,
+// which takes the next Enter. The caller must hold s.mu.
+func (e *supervised) dialogOpen() bool {
+	return e.atPrompt() || e.asksInTerminal()
+}
+
+// submittedLine is when a member last submitted a line that answers no
+// dialog, from submitted, when they last pressed Enter in the terminal. The
+// caller must hold s.mu.
+func (e *supervised) submittedLine(submitted time.Time) time.Time {
+	if e.dialogOpen() || !submitted.After(e.dialogAt) {
+		return e.lineAt
+	}
+	return submitted
+}
+
+// seeLine is submittedLine for a report that arrived at read, just after
+// submitted was read, and keeps what it saw. The caller must hold s.mu, and
+// call it before the report closes the dialog it may answer.
+func (e *supervised) seeLine(submitted, read time.Time) time.Time {
+	if e.dialogOpen() {
+		e.dialogAt = read
+	} else {
+		e.lineAt = e.submittedLine(submitted)
+	}
+	return e.submittedLine(submitted)
+}
+
 // reopened reports whether work reached the agent after it reported the
 // run's outcome: a member's message, mail that reopens a success (Reopen),
 // or a line a member submitted in a Standard run's terminal. The caller must
@@ -656,20 +685,24 @@ func (e *supervised) reopened(submitted time.Time) bool {
 	return e.idleReportAt.Before(e.answeredAt) || e.launchMode == domain.LaunchTUI && e.idleReportAt.Before(submitted)
 }
 
-// promptWaits reports whether a member's prompt still waits behind the turn
-// that last started in a Standard run, so that the next one is for it. An
-// agent that queues a prompt reports a turn start when it takes it, also
-// mid-turn. A turn of an attached app-server that the server did not start
-// is always a member's. submitted is as for outcomeHeld. The caller must
-// hold s.mu.
-func (e *supervised) promptWaits(submitted time.Time) bool {
-	if e.appServer {
+// promptWaits reports whether the turn report starts is for a member's
+// prompt that waited behind the turn before it. A turn of an attached
+// app-server that the server did not start always is. Elsewhere a message
+// the server typed, or a line submitted since the last turn start, waits
+// until a turn start takes it. Claude Code marks the start a prompt makes,
+// also mid-turn, so there a line counts for no other: it can have answered
+// a dialog no hook reported. submitted is as for outcomeHeld. The caller
+// must hold s.mu.
+func (e *supervised) promptWaits(report agentstatus.Report, submitted time.Time) bool {
+	switch {
+	case e.appServer:
 		return !e.serverTurn
+	case e.launchMode != domain.LaunchTUI:
+		return false
+	case e.injectedAt.After(e.turnStartedAt):
+		return true
 	}
-	if e.injectedAt.After(submitted) {
-		submitted = e.injectedAt
-	}
-	return e.launchMode == domain.LaunchTUI && submitted.After(e.turnStartedAt)
+	return (report.TurnStart || e.harness != "claude") && submitted.After(e.turnStartedAt)
 }
 
 // Reopen sets run's reported success aside for mail that asks it for work,

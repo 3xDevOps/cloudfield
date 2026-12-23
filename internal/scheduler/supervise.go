@@ -403,12 +403,13 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 				activity, observed = e.lastWorking, true
 			}
 			idle := now.Sub(activity)
+			submitted = e.submittedLine(submitted)
 			// A run whose harness reports both ends of a turn and has said
 			// it is waiting is released by the agent's own next report, not
 			// by anything on the terminal.
 			heldForTheMember := (e.agentReport.State == agentstatus.Idle &&
 				e.reporter == harness.ReporterFull) || e.outcomeHeld(e.agentReport, submitted) ||
-				e.successKept(submitted) && !e.promptWaits(submitted)
+				e.successKept(submitted)
 			limit := s.cfg.stallLimit(liveness.Phase, heldByTasks(e.agentReport), reminder)
 			// Released only by activity newer than what parked it.
 			released := e.status == domain.RunNeedsAttention && observed &&
@@ -437,7 +438,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 				// the next quiet threshold parks it as a stall again - and
 				// a restart must not resurrect the report this clears.
 				old := e.sidecar()
-				oldParked, oldActivity, oldTurn := e.parkedAt, e.postParkActivity, e.turnStartedAt
+				oldParked, oldActivity, oldTurn, oldAnswered := e.parkedAt, e.postParkActivity, e.turnStartedAt, e.answeredAt
 				// The resumed activity is the next turn's start: a turn-end
 				// reporter sends none.
 				e.turnStartedAt = activity
@@ -451,6 +452,9 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 				}
 				e.parkedAt, e.postParkActivity = time.Time{}, time.Time{}
 				if e.idleShown {
+					if e.idleReason == reportedSuccessReason {
+						e.answeredAt = time.Now().UTC()
+					}
 					e.idleReason, e.idleShown = "", false
 				}
 				err = s.writeSidecar(e.sidecar())
@@ -460,7 +464,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 				}
 				if err != nil {
 					e.agentReport = old.agentReport()
-					e.parkedAt, e.postParkActivity, e.turnStartedAt = oldParked, oldActivity, oldTurn
+					e.parkedAt, e.postParkActivity, e.turnStartedAt, e.answeredAt = oldParked, oldActivity, oldTurn, oldAnswered
 					e.idleReason, e.idleShown = old.IdleReason, old.IdleShown
 					err = errors.Join(err, s.writeSidecar(old))
 				}

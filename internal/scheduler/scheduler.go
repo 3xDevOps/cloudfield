@@ -956,9 +956,14 @@ type supervised struct {
 	// success reported before it is set aside by the next turn, though the
 	// agent may not have read it yet.
 	answeredAt time.Time
-	// injectedAt is when a member's message was last typed into a Standard
-	// run's terminal. In memory only.
+	// injectedAt is when the member's message last typed into a Standard
+	// run's terminal was sent. In memory only.
 	injectedAt time.Time
+	// lineAt is when a member last pressed Enter in a Standard run's
+	// terminal with no dialog open, as its reports saw it, and dialogAt when
+	// a dialog was last seen open: an Enter up to then answered it. In
+	// memory only.
+	lineAt, dialogAt time.Time
 	// workersReason is the reason Aether wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string

@@ -118,6 +118,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	if err := domain.ValidateRunInputUpdates(report.InputUpdates); err != nil {
 		return nil, err
 	}
+	read := time.Now().UTC()
 	submitted := s.cfg.PTY.Submitted(ptyhost.RunSession(run))
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,6 +166,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		}
 		entry.inputOpened = stampInputs(entry.inputOpened, entry.inputRestored, now, entry.pendingInputs, pending)
 	}
+	submitted = entry.seeLine(submitted, read)
 	execution := entry.agentReport
 	if report.State != "" {
 		execution = agentstatus.Report{State: report.State, Reason: report.Reason, Tools: report.Tools, UsageLimit: report.UsageLimit}
@@ -181,11 +183,15 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	}
 	turnStarts := execution.State == agentstatus.Working && (report.TurnStart || entry.agentReport.State != agentstatus.Working)
 	held := entry.outcomeHeld(execution, submitted)
-	if turnStarts && entry.idleReason == reportedSuccessReason && entry.promptWaits(submitted) {
+	if turnStarts && entry.idleReason == reportedSuccessReason && entry.promptWaits(report, submitted) {
 		held = false
 	}
 	settled := turnEnd(execution) || (entry.betweenTurns && entry.asks() && backgroundWork(execution))
 	switch {
+	case report.State == agentstatus.Idle && entry.agentReport.State == agentstatus.Working && entry.idleShown &&
+		entry.idleReason == reportedSuccessReason && entry.reopened(submitted):
+		// A Codex turn takes a line typed into it with no report of its own.
+		clearsIdle = true
 	case settled && len(pending) == 0 && !finishes && entry.idleReason != "":
 		reason = entry.idleReason
 		showsIdle = !entry.idleShown
@@ -206,7 +212,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	// The question already shows; the agent's own idle repeats it.
 	repeat := entry.idleShown && reason == entry.idleReason && entry.status == domain.RunNeedsAttention
 	asking := report.State == agentstatus.Idle && execution.Reason == appServerAskingReason &&
-		entry.idleShown && entry.idleReason == reportedSuccessReason
+		entry.idleShown && entry.idleReason == reportedSuccessReason && !clearsIdle
 	parks := (report.State == agentstatus.Idle || showsIdle) && !finishes && !repeat && !asking &&
 		(entry.status != domain.RunNeedsAttention || reportChanged || showsIdle)
 	// Another reason replacing a success or an Enhanced run's question ends
