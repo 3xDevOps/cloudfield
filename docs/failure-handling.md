@@ -415,7 +415,9 @@ recorded in your name. After the close the row becomes a strip with
 **Restore**, or with the reason the server would refuse to archive it.
 
 What [reopens the session](coordination.md#a-reported-success-stands) clears
-the review, and the next success report asks again.
+the review, and the next success report asks again. A turn that fails in a
+finished session shows its failure. Once a later turn ends well, the success is
+back, as put off if you had chosen **Review later**.
 
 #### Mark all complete
 
@@ -439,8 +441,8 @@ runs out of time, **Check again** repeats it; your choices clear when the new an
 server first reads the open pull requests of the listed sessions' subsessions
 again from GitHub, and checks each session
 again as it closes it, against what the dialog showed you; one that changed
-since, such as one that gained a warning, reported again, was paused or was
-reopened, is not closed, and the dialog lists it with the server's error
+since, such as one that gained a warning, reported again, was paused, was
+reopened or whose agent works again, is not closed, and the dialog lists it with the server's error
 under `Marked 44 complete. 2 were not closed:`. Each close returns before
 the session's end finishes; the result counts those still ending, as in
 `Marked 44 complete. 2 are still closing.`, and each session's page shows

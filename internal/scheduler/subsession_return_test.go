@@ -398,7 +398,7 @@ func TestASuccessStandsUntilAQuestionReopensIt(t *testing.T) {
 	r.sched.mu.Lock()
 	entry := r.sched.runs[r.lead]
 	entry.coordDir, entry.reportAsked = "x", time.Time{}
-	owed := entry.reportOwed()
+	owed := entry.reportOwed(time.Time{})
 	r.sched.mu.Unlock()
 	if !owed {
 		t.Fatal("the reopened lead owes no report")

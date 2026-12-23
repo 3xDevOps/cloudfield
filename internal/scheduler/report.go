@@ -183,7 +183,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	}
 	turnStarts := execution.State == agentstatus.Working && (report.TurnStart || entry.agentReport.State != agentstatus.Working)
 	held := entry.outcomeHeld(execution, submitted)
-	if turnStarts && entry.idleReason == reportedSuccessReason && entry.promptWaits(report, submitted) {
+	if turnStarts && entry.idleReason == reportedSuccessReason && entry.promptWaits(submitted) {
 		held = false
 	}
 	settled := turnEnd(execution) || (entry.betweenTurns && entry.asks() && backgroundWork(execution))
@@ -220,6 +220,17 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	// at the next settled turn end.
 	unshows := parks && !showsIdle && reason != entry.idleReason && entry.idleShown &&
 		(entry.asks() && entry.launchMode == domain.LaunchACP || entry.idleReason == reportedSuccessReason)
+	later := entry.laterReport
+	if unshows && entry.idleReason == reportedSuccessReason {
+		row, err := s.cfg.Store.GetRun(ctx, run)
+		if err != nil {
+			return nil, fmt.Errorf("scheduler: read the review of %s: %w", run, err)
+		}
+		later = ""
+		if row.Review == domain.ReviewLater {
+			later = entry.idleReportID
+		}
+	}
 	var oldSidecar sidecar
 	persist := inputsChanged || reportChanged || showsIdle || clearsIdle || unshows || turnStarts
 	if persist {
@@ -245,7 +256,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 			next.IdleShown = true
 		}
 		if unshows {
-			next.IdleShown = false
+			next.IdleShown, next.IdleLaterReport = false, later
 		}
 		if clearsIdle {
 			next.IdleReason, next.IdleShown = "", false
@@ -263,13 +274,13 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	priorIdle, priorShown, priorAnswered := entry.idleReason, entry.idleShown, entry.answeredAt
 	entry.agentReport, entry.pendingInputs = execution, pending
 	if turnStarts {
-		entry.turnStartedAt = turnAt
+		entry.turnStartedAt, entry.promptsLost = turnAt, false
 	}
 	switch {
 	case showsIdle:
 		entry.idleShown = true
 	case unshows:
-		entry.idleShown = false
+		entry.idleShown, entry.laterReport = false, later
 	case clearsIdle:
 		entry.idleReason, entry.idleShown = "", false
 		if reopens {

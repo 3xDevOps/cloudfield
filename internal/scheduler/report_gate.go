@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 )
 
 // heldStopGrace is how long a Standard turn whose stop was held may go
@@ -26,9 +27,10 @@ var heldStopGrace = time.Minute
 // of the reminded continuation's.
 func (s *Scheduler) HoldTurnEnd(ctx context.Context, run domain.RunID, message string) (string, error) {
 	c := s.coordinationSeam()
+	submitted := s.cfg.PTY.Submitted(ptyhost.RunSession(run))
 	s.mu.Lock()
 	entry := s.runs[run]
-	if c == nil || !c.enabled || entry == nil || !entry.reportOwed() {
+	if c == nil || !c.enabled || entry == nil || !entry.reportOwed(submitted) {
 		s.mu.Unlock()
 		return "", nil
 	}
@@ -44,7 +46,7 @@ func (s *Scheduler) HoldTurnEnd(ctx context.Context, run domain.RunID, message s
 	reminder := coordhooks.ReportReminder(s.runGuide(ctx, run, false, wake, "", ""))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.runs[run] != entry || !entry.turnStartedAt.Equal(started) || !entry.reportOwed() {
+	if s.runs[run] != entry || !entry.turnStartedAt.Equal(started) || !entry.reportOwed(submitted) {
 		return "", nil
 	}
 	entry.reportAsked = started
@@ -84,10 +86,11 @@ func (s *Scheduler) applyHeldStop(entry *supervised, started, heldAt time.Time) 
 // report. A pending request already waits on a member, and a turn under a
 // success nothing reopened owes none. A Standard run is
 // never held twice in a row: Claude Code can report the continuation of a
-// held stop as a new turn. The caller must hold s.mu.
-func (e *supervised) reportOwed() bool {
+// held stop as a new turn. submitted is as for recordIdleReportLocked. The
+// caller must hold s.mu.
+func (e *supervised) reportOwed(submitted time.Time) bool {
 	return e.coordDir != "" && e.launchMode.Interactive() && !e.turnStartedAt.IsZero() && !e.reportAsked.Equal(e.turnStartedAt) && !e.stopHeld &&
-		(!e.idleShown || e.idleReason != reportedSuccessReason) &&
+		!e.successKept(e.submittedLine(submitted)) &&
 		(e.status == domain.RunRunning || e.status == domain.RunNeedsAttention) && e.reported == "" && !e.atPrompt() &&
 		!e.killRequested && !e.finalizing && !e.destroyPending && !e.exitObserved
 }

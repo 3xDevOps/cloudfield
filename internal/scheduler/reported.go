@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -235,7 +236,7 @@ func (s *Scheduler) FinishReported(ctx context.Context, run domain.RunID, report
 	}
 	if entry.launchMode.Interactive() {
 		first := entry.idleReportID != reportID
-		err := s.recordIdleReportLocked(ctx, entry, reportID, reportedClose(outcome).reason, reportedAt)
+		err := s.recordIdleReportLocked(ctx, entry, reportID, reportedClose(outcome).reason, reportedAt, time.Time{})
 		if err == nil && first && entry.idleReportID == reportID && entry.helper != nil && s.superCtx.Err() == nil {
 			// A helper's work is in its session's VM alone until it is
 			// published; one that ends at its report is published by its end.
@@ -334,8 +335,9 @@ func quietReason(reason string) bool {
 // recordIdleReportLocked shares the blocked-report watermark and park machinery
 // with interactive outcomes. No native execution report is synthesized. Only
 // id's own retry is accepted without effect: the coord receipt guarantees it
-// carries the same inputs.
-func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervised, id, reason string, at time.Time) error {
+// carries the same inputs. submitted is when a member last pressed Enter in
+// the terminal.
+func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervised, id, reason string, at, submitted time.Time) error {
 	switch {
 	case at.Before(entry.relaunchedAt):
 		return coord.ErrReportSuperseded
@@ -358,7 +360,7 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		// Retried, or late, from before the message that put the agent back
 		// to work: it is not about this turn.
 		return coord.ErrReportSuperseded
-	case entry.idleShown && entry.idleReason == reportedSuccessReason && quietReason(reason):
+	case quietReason(reason) && entry.successKept(entry.submittedLine(submitted)):
 		// The turn ran under a success nothing reopened.
 		return nil
 	}
@@ -505,13 +507,14 @@ func (s *Scheduler) reportIdle(ctx context.Context, run domain.RunID, id, reason
 	if runes := []rune(reason); len(runes) > maxPublicRunStatusReason && !strings.HasPrefix(reason, needsInputReasonPrefix) {
 		reason = string(runes[:maxPublicRunStatusReason])
 	}
+	submitted := s.cfg.PTY.Submitted(ptyhost.RunSession(run))
 	s.mu.Lock()
 	if entry := s.runs[run]; entry != nil {
 		defer s.mu.Unlock()
 		if entry.status.Terminal() || entry.reported != "" {
 			return finished
 		}
-		return s.recordIdleReportLocked(ctx, entry, id, reason, at)
+		return s.recordIdleReportLocked(ctx, entry, id, reason, at, submitted)
 	}
 	s.mu.Unlock()
 	return s.requireFinished(ctx, run, what, finished)
@@ -685,24 +688,67 @@ func (e *supervised) reopened(submitted time.Time) bool {
 	return e.idleReportAt.Before(e.answeredAt) || e.launchMode == domain.LaunchTUI && e.idleReportAt.Before(submitted)
 }
 
-// promptWaits reports whether the turn report starts is for a member's
-// prompt that waited behind the turn before it. A turn of an attached
-// app-server that the server did not start always is. Elsewhere a message
-// the server typed, or a line submitted since the last turn start, waits
-// until a turn start takes it. Claude Code marks the start a prompt makes,
-// also mid-turn, so there a line counts for no other: it can have answered
-// a dialog no hook reported. submitted is as for outcomeHeld. The caller
-// must hold s.mu.
-func (e *supervised) promptWaits(report agentstatus.Report, submitted time.Time) bool {
+// promptWaits reports whether the turn that starts now may be for a
+// member's prompt that waited behind the turn before it. A turn of an
+// attached app-server that the server did not start always is. Elsewhere it
+// may be for a message the server typed or a line submitted since the last
+// turn start, and after a restart, which forgets lines, for any but a
+// notice's: work a person asked for is never left under a success, though a
+// turn of the agent's own can then show as work. submitted is as for
+// outcomeHeld. The caller must hold s.mu.
+func (e *supervised) promptWaits(submitted time.Time) bool {
 	switch {
 	case e.appServer:
 		return !e.serverTurn
 	case e.launchMode != domain.LaunchTUI:
 		return false
-	case e.injectedAt.After(e.turnStartedAt):
-		return true
 	}
-	return (report.TurnStart || e.harness != "claude") && submitted.After(e.turnStartedAt)
+	return submitted.After(e.turnStartedAt) || e.injectedAt.After(e.turnStartedAt) ||
+		e.promptsLost && !e.noticeAt.After(e.turnStartedAt)
+}
+
+// KeepSuccess records that mail which leaves run's reported success
+// standing reached a Standard run's agent at the given time
+// (coord.Config.KeepSuccess).
+func (s *Scheduler) KeepSuccess(run domain.RunID, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	if entry == nil || entry.launchMode != domain.LaunchTUI || entry.idleReason != reportedSuccessReason {
+		return nil
+	}
+	entry.noticeAt, entry.noticeSeen = at, at
+	if err := s.writeSidecar(entry.sidecar()); err != nil {
+		return fmt.Errorf("scheduler: keep the success of %s: %w", run, err)
+	}
+	return nil
+}
+
+// worksUnderSuccessLocked reports whether e's agent works, or waits for an
+// answer mid-turn, while the run still shows a success: what the run shows
+// says nothing of it. The turn a notice starts in an agent that reports no
+// turn starts counts until it was silent for a stall threshold. Caller
+// holds s.mu.
+func (s *Scheduler) worksUnderSuccessLocked(e *supervised) bool {
+	if !e.idleShown || e.idleReason != reportedSuccessReason {
+		return false
+	}
+	return e.agentReport.State == agentstatus.Working || e.asksInTerminal() ||
+		e.reporter != harness.ReporterFull && e.noticeAt.After(e.idleReportAt) && time.Since(e.noticeSeen) < s.cfg.StallThreshold
+}
+
+// noticeExplains reports whether activity of a Standard run whose agent
+// reports no turn starts is a notice's turn: it followed the notice with no
+// line submitted since and no silence longer than quiet. The caller must
+// hold s.mu.
+func (e *supervised) noticeExplains(activity, submitted time.Time, quiet time.Duration) bool {
+	if !e.noticeAt.After(e.idleReportAt) || !e.noticeAt.After(submitted) || !e.noticeAt.After(e.injectedAt) || activity.Sub(e.noticeSeen) > quiet {
+		return false
+	}
+	if activity.After(e.noticeSeen) {
+		e.noticeSeen = activity
+	}
+	return true
 }
 
 // Reopen sets run's reported success aside for mail that asks it for work,

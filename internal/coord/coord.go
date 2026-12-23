@@ -251,6 +251,10 @@ type Config struct {
 	// reported since stands. Nil sets none
 	// aside.
 	Reopen func(run domain.RunID, sent time.Time) error
+	// KeepSuccess tells the scheduler that mail which leaves run's reported
+	// success standing was handed to its agent at the given time, so the
+	// turn that follows is no person's.
+	KeepSuccess func(run domain.RunID, at time.Time) error
 	// CLI is the coordination command's name in run's container, for an
 	// error that tells run's agent to run it (the scheduler); nil says
 	// coordhooks.OldCLI, which every container has.

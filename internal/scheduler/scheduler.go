@@ -48,6 +48,10 @@ import (
 
 var ErrInvalidTransition = errors.New("scheduler: invalid session state transition")
 
+// ErrWorksOn refuses Mark all complete for a session whose agent works on
+// while it still shows its success.
+var ErrWorksOn = errors.New("scheduler: the session's agent is working")
+
 // ErrReviewNotReported refuses a reportedOnly complete of a live run whose
 // reported success does not await review.
 var ErrReviewNotReported = errors.New("scheduler: the session has no reported success awaiting review")
@@ -964,6 +968,15 @@ type supervised struct {
 	// a dialog was last seen open: an Enter up to then answered it. In
 	// memory only.
 	lineAt, dialogAt time.Time
+	// noticeAt is when mail that leaves a success standing was last handed
+	// to a Standard run's agent (KeepSuccess), and noticeSeen the last
+	// activity its turn explains. promptsLost marks a recovered run: a line
+	// submitted before the restart is not known.
+	noticeAt, noticeSeen time.Time
+	promptsLost          bool
+	// laterReport is the report whose success the owner had put off when
+	// another reason took its place, so that it shows as put off again.
+	laterReport string
 	// workersReason is the reason Aether wrote for a parent waiting on its
 	// child runs, so a hook's reason that reads the same is never rewritten.
 	workersReason string

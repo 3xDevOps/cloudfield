@@ -12,7 +12,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 )
 
 // A person's message queued behind an Enhanced turn before that turn
@@ -400,10 +402,6 @@ func TestWhatIsNoWaitingPromptLeavesASuccess(t *testing.T) {
 			e.pty.submit(run)
 			report(question("close"))
 		}},
-		{"an approval no hook reported", func(_ *testing.T, e *testEnv, run domain.RunID, report func(agentstatus.Report)) {
-			e.pty.submit(run)
-			report(agentstatus.Report{State: agentstatus.Working})
-		}},
 		{"a message not delivered", func(t *testing.T, e *testEnv, run domain.RunID, _ func(agentstatus.Report)) {
 			if _, err := e.sched.Inject(t.Context(), run, "mem-gone", domain.AgentPrompt{Text: "lost"}, false, nil); !errors.Is(err, domain.ErrPromptNotSent) {
 				t.Fatalf("Inject by an unknown member = %v, want it not sent", err)
@@ -442,51 +440,370 @@ func TestWhatIsNoWaitingPromptLeavesASuccess(t *testing.T) {
 }
 
 // A Standard session whose agent reports nothing keeps its success through
-// redraws after an Enter from before it. An Enter after it reopens the
-// session, and a waiting report left out before that does not come back.
-func TestAnUnreportedSuccessIsReopenedByALaterLine(t *testing.T) {
+// a redraw now and then. Output that goes on, or a file change, shows work,
+// such as a prompt queued before the report, and reopens it, unless a
+// notice's turn explains it. A waiting report left out before the
+// reopening does not come back.
+func TestWorkReopensASuccessNoStatusExplains(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(cfg *Config) {
-		cfg.StallThreshold = time.Hour
-		cfg.turnTail = time.Millisecond
-	})
-	ctx := t.Context()
-	run, container := e.launchFake(t, "native follow-up")
-	reported := time.Now().Add(-reportFinishDeadline)
-	sess := e.pty.session(run.ID)
-	sess.mu.Lock()
-	sess.submitted = reported.Add(-time.Minute)
-	sess.mu.Unlock()
-	if err := e.sched.FinishReported(ctx, run.ID, "done", domain.RunCompleted, reported); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name          string
+		notice, line  bool
+		every         time.Duration
+		file, reopens bool
+	}{
+		{name: "redraws now and then", every: 40 * time.Millisecond},
+		{name: "output that goes on", every: 2 * time.Millisecond, reopens: true},
+		{name: "a file change", file: true, reopens: true},
+		{name: "a notice's turn", notice: true, every: 2 * time.Millisecond},
+		{name: "a line in a notice's turn", notice: true, line: true, every: 2 * time.Millisecond, reopens: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, func(cfg *Config) {
+				cfg.StallThreshold = time.Hour
+				cfg.turnTail = time.Millisecond
+			})
+			// The poll loop itself is not started for this long; the test
+			// polls, and output counts as going on within 20 ms.
+			e.sched.cfg.PollInterval = 10 * time.Millisecond
+			ctx := t.Context()
+			run, container := e.launchFake(t, "queued follow-up")
+			reported := time.Now().Add(-reportFinishDeadline)
+			if err := e.sched.FinishReported(ctx, run.ID, "done", domain.RunCompleted, reported); err != nil {
+				t.Fatal(err)
+			}
+			e.sched.finishOverdueReports()
+			e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+			at := time.Now()
+			wait := func() error {
+				return e.sched.ReportWaiting(ctx, run.ID, "waiting-1", protocol.CoordWaitingForCI, "the old build", at)
+			}
+			if err := wait(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.notice {
+				if err := e.sched.KeepSuccess(run.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.line {
+				e.pty.submit(run.ID)
+			}
+			time.Sleep(5 * time.Millisecond)
+			for range 6 {
+				if tc.file {
+					e.git.mu.Lock()
+					e.git.lastFile[run.ID] = time.Now()
+					e.git.mu.Unlock()
+				} else {
+					container.output("work\r\n")
+				}
+				e.sched.checkStalls(ctx)
+				time.Sleep(tc.every)
+			}
+			row, err := e.db.GetRun(ctx, run.ID)
+			if err != nil || (row.Review == "") != tc.reopens {
+				t.Fatalf("run = %s, state %s, review %q, %v; want it reopened: %v", row.Status, row.Activity, row.Review, err, tc.reopens)
+			}
+			if !tc.reopens {
+				return
+			}
+			if err := wait(); !errors.Is(err, coord.ErrReportSuperseded) {
+				t.Fatalf("the retried waiting report = %v, want it superseded", err)
+			}
+		})
 	}
-	e.sched.finishOverdueReports()
-	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
-	redraw := func() {
-		container.output("redraw\r\n")
-		time.Sleep(5 * time.Millisecond)
-		e.sched.checkStalls(ctx)
+}
+
+// An Enter in the reporting turn that may have queued a prompt reopens the
+// success with the next turn, though it may have answered an approval no
+// hook reported: a person's work is not left under a success. So does a
+// turn after a restart, which forgets lines, unless a notice started it.
+func TestADoubtfulLineReopensASuccess(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                    string
+		line, restarted, notice bool
+		reopens                 bool
+	}{
+		{name: "a line that may wait", line: true, reopens: true},
+		{name: "a turn after a restart", restarted: true, reopens: true},
+		{name: "a notice's turn after a restart", restarted: true, notice: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newReportingEnv(t, nil)
+			ctx := t.Context()
+			run, _ := e.launchReporting(t)
+			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			sched := e.sched
+			report := func(r agentstatus.Report) {
+				t.Helper()
+				if err := sched.ReportAgentState(ctx, run.ID, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report(agentstatus.Report{State: agentstatus.Working, TurnStart: true})
+			if tc.line {
+				e.pty.submit(run.ID)
+			}
+			if err := sched.FinishReported(ctx, run.ID, "done", domain.RunCompleted, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			report(waitingForInput)
+			if tc.restarted {
+				if err := e.sched.Close(); err != nil {
+					t.Fatal(err)
+				}
+				sched = e.newScheduler(t, e.rt, newFakePTY())
+				startScheduler(t, sched)
+				waitFor(t, "the recovered session", func() bool {
+					sched.mu.Lock()
+					defer sched.mu.Unlock()
+					return sched.runs[run.ID] != nil
+				})
+			}
+			if tc.notice {
+				if err := sched.KeepSuccess(run.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report(agentstatus.Report{State: agentstatus.Working})
+			row, err := e.db.GetRun(ctx, run.ID)
+			if err != nil || (row.Review == "") != tc.reopens {
+				t.Fatalf("run in the next turn = %s, review %q, %v; want it reopened: %v", row.Status, row.Review, err, tc.reopens)
+			}
+		})
 	}
-	for range 5 {
-		redraw()
+}
+
+// A turn that fails under a success its owner put off shows the failure,
+// and the next that ends well shows the success as put off again, also over
+// a restart. Work asked for in between drops the choice with the success.
+func TestAFailedTurnKeepsReviewLater(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		restarted, line bool
+	}{{name: "next turn"}, {name: "after a restart", restarted: true}, {name: "after new work", line: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newReportingEnv(t, nil)
+			ctx := t.Context()
+			run, _ := e.launchReporting(t)
+			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			sched, pty := e.sched, e.pty
+			report := func(r agentstatus.Report) *domain.Run {
+				t.Helper()
+				if err := sched.ReportAgentState(ctx, run.ID, r); err != nil {
+					t.Fatal(err)
+				}
+				row, err := e.db.GetRun(ctx, run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}
+			working := agentstatus.Report{State: agentstatus.Working}
+			success := func(id string) {
+				t.Helper()
+				if err := sched.FinishReported(ctx, run.ID, id, domain.RunCompleted, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			success("done")
+			report(waitingForInput)
+			if _, err := sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewLater, false); err != nil {
+				t.Fatal(err)
+			}
+			report(working)
+			if row := report(agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonFailed}); row.Activity != domain.ActivityFailed || row.Review != "" {
+				t.Fatalf("run after a failed turn = state %s, review %q; want failed", row.Activity, row.Review)
+			}
+			if tc.restarted {
+				if err := e.sched.Close(); err != nil {
+					t.Fatal(err)
+				}
+				pty = newFakePTY()
+				sched = e.newScheduler(t, e.rt, pty)
+				startScheduler(t, sched)
+				waitFor(t, "the recovered session", func() bool {
+					sched.mu.Lock()
+					defer sched.mu.Unlock()
+					return sched.runs[run.ID] != nil
+				})
+			}
+			sub := e.subscribe(t)
+			want := domain.ReviewLater
+			if tc.line {
+				pty.submit(run.ID)
+				report(working)
+				success("done-again")
+				want = domain.ReviewReady
+			} else {
+				if err := sched.KeepSuccess(run.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				report(working)
+			}
+			if row := report(waitingForInput); row.Activity != domain.ActivityFinished || row.Review != want {
+				t.Fatalf("run after a turn that ended well = state %s, review %q; want finished, %q", row.Activity, row.Review, want)
+			}
+			if !tc.line {
+				for _, p := range e.runStatusEvents(sub, run.ID) {
+					if p.Review == domain.ReviewReady {
+						t.Fatalf("event %+v announced a success its owner put off", p)
+					}
+				}
+			}
+		})
 	}
-	if row, err := e.db.GetRun(ctx, run.ID); err != nil || !row.AwaitsReview(false) {
-		t.Fatalf("run after redraws = %+v, %v; want Finished: review", row, err)
+}
+
+// A finished session whose agent works on, before anything reopened it, is
+// at work for all that would sleep, stop, switch or bulk-close it, and is
+// free again once that turn ends. A person's own close still ends it.
+func TestATurnUnderASuccessIsAtWork(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"working", "asking", "a notice's turn unreported"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			e := newReportingEnv(t, nil)
+			ctx := t.Context()
+			run, _ := e.launchReporting(t)
+			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			report := func(r agentstatus.Report) {
+				t.Helper()
+				if err := e.sched.ReportAgentState(ctx, run.ID, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.sched.FinishReported(ctx, run.ID, "done", domain.RunCompleted, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			report(waitingForInput)
+			works := func(want bool) {
+				t.Helper()
+				e.sched.mu.Lock()
+				entry := e.sched.runs[run.ID]
+				busy := e.sched.factsLocked(entry, 0).busy
+				under := e.sched.worksUnderSuccessLocked(entry)
+				e.sched.mu.Unlock()
+				if (busy != "") != want || under != want || e.sched.turnPending(entry) != want || e.sched.agentAtWork(entry) != want {
+					t.Fatalf("busy %q, works %v, turn pending %v, at work %v; want all %v", busy, under, e.sched.turnPending(entry), e.sched.agentAtWork(entry), want)
+				}
+			}
+			works(false)
+			switch state {
+			case "working":
+				report(agentstatus.Report{State: agentstatus.Working})
+			case "asking":
+				e.sched.mu.Lock()
+				e.sched.runs[run.ID].appServer, e.sched.runs[run.ID].serverTurn = true, true
+				e.sched.mu.Unlock()
+				report(agentstatus.Report{State: agentstatus.Working})
+				report(agentstatus.Report{State: agentstatus.Idle, Reason: appServerAskingReason})
+			default:
+				e.sched.mu.Lock()
+				e.sched.runs[run.ID].reporter = harness.ReporterNone
+				e.sched.mu.Unlock()
+				if err := e.sched.KeepSuccess(run.ID, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if row, err := e.db.GetRun(ctx, run.ID); err != nil || !row.AwaitsReview(false) && state != "asking" {
+				t.Fatalf("run = %+v, %v; want it still in Finished: review", row, err)
+			}
+			works(true)
+			awaiting := []domain.RunReview{domain.ReviewReady, domain.ReviewLater}
+			bulk := func() error {
+				_, err := e.sched.ReviewFinished(ctx, run.ID, e.member.ID, awaiting, func(bool) error { return nil })
+				return err
+			}
+			if err := bulk(); !errors.Is(err, ErrWorksOn) {
+				t.Fatalf("Mark all complete of a working session = %v, want ErrWorksOn", err)
+			}
+			if state == "working" {
+				report(waitingForInput)
+				works(false)
+				if err := bulk(); err != nil {
+					t.Fatalf("Mark all complete once the turn ended: %v", err)
+				}
+				return
+			}
+			if _, err := e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewComplete, false); err != nil {
+				t.Fatalf("a person's own Mark complete: %v", err)
+			}
+		})
 	}
-	at := time.Now()
-	wait := func() error {
-		return e.sched.ReportWaiting(ctx, run.ID, "waiting-1", protocol.CoordWaitingForCI, "the old build", at)
-	}
-	if err := wait(); err != nil {
-		t.Fatal(err)
-	}
-	e.pty.submit(run.ID)
-	waitFor(t, "the line to reopen the session", func() bool {
-		redraw()
-		row, err := e.db.GetRun(ctx, run.ID)
-		return err == nil && row.Status == domain.RunRunning
-	})
-	if err := wait(); !errors.Is(err, coord.ErrReportSuperseded) {
-		t.Fatalf("the retried waiting report = %v, want it superseded", err)
+}
+
+// Once the owner marks a success not finished, or a real line goes into
+// its Codex turn, while that turn runs, its waiting or answered report
+// counts and a report is owed again, before the agent's next state.
+func TestAReportAfterAReopeningMidTurnCounts(t *testing.T) {
+	t.Parallel()
+	for _, by := range []string{"not yet", "line"} {
+		t.Run(by, func(t *testing.T) {
+			t.Parallel()
+			e := newReportingEnv(t, nil)
+			ctx := t.Context()
+			run, _ := e.launchReporting(t)
+			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			report := func(r agentstatus.Report) *domain.Run {
+				t.Helper()
+				if err := e.sched.ReportAgentState(ctx, run.ID, r); err != nil {
+					t.Fatal(err)
+				}
+				row, err := e.db.GetRun(ctx, run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}
+			if err := e.sched.FinishReported(ctx, run.ID, "done", domain.RunCompleted, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			report(waitingForInput)
+			e.sched.mu.Lock()
+			entry := e.sched.runs[run.ID]
+			entry.appServer, entry.serverTurn, entry.coordDir = true, true, "x"
+			e.sched.mu.Unlock()
+			report(agentstatus.Report{State: agentstatus.Working})
+			owed := func() bool {
+				submitted := e.pty.Submitted(ptyhost.RunSession(run.ID))
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				return entry.reportOwed(submitted)
+			}
+			if owed() {
+				t.Fatal("a turn under a standing success owes a report")
+			}
+			want := domain.ActivityAnswered
+			if by == "not yet" {
+				if _, err := e.sched.Review(ctx, run.ID, e.member.ID, protocol.RunReviewNotYet, false); err != nil {
+					t.Fatal(err)
+				}
+				want = domain.ActivityWaitingCI
+			} else {
+				e.pty.submit(run.ID)
+			}
+			if !owed() {
+				t.Fatal("the reopened turn owes no report")
+			}
+			var err error
+			if by == "not yet" {
+				err = e.sched.ReportWaiting(ctx, run.ID, "waiting-1", protocol.CoordWaitingForCI, "the build", time.Now())
+			} else {
+				err = e.sched.ReportAnswered(ctx, run.ID, "answered-1", "renamed", time.Now())
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row := report(waitingForInput); row.Activity != want {
+				t.Fatalf("run after the turn = state %s, reason %q; want %s", row.Activity, row.Reason, want)
+			}
+		})
 	}
 }

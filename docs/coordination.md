@@ -2678,12 +2678,14 @@ A Codex terminal that needs an answer in such a turn shows **Needs you** with
 `waiting for your answer in the terminal`, and is done again once answered.
 
 In a Standard session, a person's message is one sent from the dashboard or a
-line submitted with Enter in its terminal. One sent while the agent still
-works on the turn that reports the success reopens the session if the agent
-takes it up in a new turn. An answer to a question or an approval in the
-terminal is no message. For an agent without [status
-reporting](harnesses.md#status-reporting), only a line sent after the report
-counts.
+line submitted with Enter in its terminal, also one queued while the agent
+still worked on the turn that reports the success. An answer to a question or
+an approval that the agent reports is no message. Where Cloudfield cannot tell,
+it reopens the session, so that nothing you ask for is left under a success. A
+turn of the agent's own can then show as work. For an agent without [status
+reporting](harnesses.md#status-reporting), output that goes on or a file change
+after the report reopens the session too, unless a wait that just woke it
+explains them.
 
 ### Report an outcome
 

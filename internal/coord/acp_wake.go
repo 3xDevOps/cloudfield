@@ -455,6 +455,11 @@ func (s *Service) wakeForMail(ctx context.Context, run domain.RunID, ids []strin
 	if reopens && (err == nil || errors.Is(err, domain.ErrPromptRefused)) {
 		s.reopen(run, sent)
 	}
+	if !reopens && err == nil && s.cfg.KeepSuccess != nil {
+		if keepErr := s.cfg.KeepSuccess(run, sent); keepErr != nil {
+			slog.Warn("coord: keep a success through a notice's turn", "run", run, "error", keepErr)
+		}
+	}
 	return err
 }
 
