@@ -26,6 +26,60 @@ func (u modelMoveUsage) ReadLogin(_ context.Context, login domain.Account, _ boo
 	return nil, nil
 }
 
+func (e *loginShareEnv) checkMovedToSubscription(t *testing.T, run domain.RunID, notes *roomNotes, want domain.Account) {
+	t.Helper()
+	waitFor(t, "the move to finish", func() bool { return len(notes.all()) > 0 })
+	row, err := e.db.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Account() != want || row.AccountLoginPerUse {
+		t.Fatalf("moved to %s, billed per use %t; want subscription %s", row.Account(), row.AccountLoginPerUse, want)
+	}
+}
+
+// When Ada's second subscription runs out or Grace revokes a share, Ada's
+// session retries her unreadable first subscription before charging Console.
+func TestClaudeMoveRetriesARefusedUnreadableSubscriptionBeforeConsole(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		revoked bool
+		general float64
+	}{
+		{"usage limit", false, 100},
+		{"revoked share", true, 100},
+		{"revoked share with only Opus spent", true, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, notes, _, second := newLoginMoveEnv(t, enhancedClaude)
+			owner := e.member.ID
+			first := domain.AccountOf(owner)
+			writeHomeFiles(t, e.adaHome, claudeLogin)
+			e.addLogin(t, owner, "lgn-console000", "console", "")
+			usage := modelMoveUsage{second: {{ID: "five_hour", UsedPercent: tc.general}, {Model: "Opus", UsedPercent: 100}}}
+			e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+			t.Cleanup(func() { fallback.ForgetRunOuts(owner, "claude") })
+			fallback.NoteRunOut(first, "claude", time.Now())
+			from := second
+			if tc.revoked {
+				e.share(t)
+				from = domain.AccountOf(e.owner.ID)
+			}
+			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, owner, from.Member, "", "claude", domain.LaunchACP, domain.LaunchOptions{AccountLogin: from.Login, Model: "opus"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+			if tc.revoked {
+				e.revoke(t)
+			} else if _, err := e.sched.Inject(t.Context(), run.ID, owner, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil); err != nil {
+				t.Fatal(err)
+			}
+			e.checkMovedToSubscription(t, run.ID, notes, first)
+		})
+	}
+}
+
 func TestClaudeFirstTurnLimitMovesAndRemembersOnlyTheModel(t *testing.T) {
 	e, _, notes, _, second := newLoginMoveEnv(t, enhancedClaude)
 	owner := e.member.ID

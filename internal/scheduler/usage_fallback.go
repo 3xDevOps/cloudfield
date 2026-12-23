@@ -674,7 +674,10 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	var asked fallback.ModelLaunch
 	if usageLimit {
 		s.noteCreditsSpent(ctx, run, from)
-		if run.Harness == "claude" && run.Model != "" {
+	}
+	if m.actor == "" && run.Harness == "claude" {
+		asked.UsageUnknown = s.LoginUsageUnknown
+		if run.Model != "" {
 			asked.Model = run.Model
 			asked.Payer = sync.OnceValues(func() (string, error) {
 				mode := run.Mode
@@ -755,7 +758,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	// logins keeps it in the item log; it is empty otherwise.
 	var reported string
 	if m.revoked {
-		measured, err = fallback.MeasureAway(ctx, s.cfg.Store, f.Usage, run.MemberID, from, run.Harness, run.Fallback)
+		measured, err = asked.MeasureAway(ctx, s.cfg.Store, f.Usage, run.MemberID, from, run.Harness, run.Fallback)
 	} else {
 		var segments []*store.RunAccountSegment
 		segments, err = s.cfg.Store.ListRunAccountSegments(ctx, run.ID)
@@ -940,7 +943,6 @@ func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, fro
 		off = settings.Off
 	}
 	payer := sync.OnceValues(func() (string, error) { return s.LoginPayer(ctx, run.WorkspaceID, home, run.Harness, mode) })
-	choice.UsageUnknown = s.LoginUsageUnknown
 	to, excluded, _ := choice.Select(ctx, s.cfg.Store, measured, run.MemberID, from, run.Harness, workspaces, run.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
 		if off.Covers(run.Harness, account.Member) {
 			return false, nil

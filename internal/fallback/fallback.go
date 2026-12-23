@@ -263,9 +263,12 @@ func (m *ModelLaunch) MeasureNext(ctx context.Context, st store.Store, usage Quo
 // leave current, whose owner revoked the share it ran on: current counts as
 // exhausted, and a candidate whose usage cannot be read is Unknown for every
 // agent, so the run moves wherever its agent can run rather than stop.
-func MeasureAway(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
+func (m *ModelLaunch) MeasureAway(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
+	if err := m.begin(harness); err != nil {
+		return nil, err
+	}
 	measured := Measured{current: 100}
-	if err := new(ModelLaunch).measureCandidates(ctx, st, usage, launcher, current, harness, policy, measured, true); err != nil {
+	if err := m.measureCandidates(ctx, st, usage, launcher, current, harness, policy, measured, true); err != nil {
 		return nil, err
 	}
 	return measured, nil
