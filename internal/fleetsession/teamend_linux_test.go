@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
@@ -258,6 +260,8 @@ type prepared struct {
 	mu     sync.Mutex
 	fresh  []hostvm.Binding
 	states int
+	// state is the bytes of the last state disk staged.
+	state []byte
 }
 
 func (p *prepared) Prepare(_ context.Context, b hostvm.Binding) error {
@@ -273,11 +277,13 @@ func (p *prepared) made() []hostvm.Binding {
 	return append([]hostvm.Binding(nil), p.fresh...)
 }
 
-func (p *prepared) StageState(context.Context, hostvm.Binding, []string, workerdisks.Image) error {
+func (p *prepared) StageState(_ context.Context, _ hostvm.Binding, _ []string, image workerdisks.Image) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.states++
-	return nil
+	var err error
+	p.state, err = io.ReadAll(image.Data)
+	return err
 }
 
 func (p *prepared) staged() int {
@@ -374,5 +380,81 @@ func TestAStageStreamIsKeptOnlyWhileTheMachineTakesANewVM(t *testing.T) {
 	made := e.disks.made()
 	if len(made) != 1 || made[0].Team != fleetsession.ReleaseTeam || made[0].Run != "run-77" || made[0].Generation != 1 || made[0].Create != "create0000000002" {
 		t.Fatalf("a kept stage made %+v", made)
+	}
+}
+
+// counted counts the bytes written to it.
+type counted struct {
+	io.Writer
+	n int
+}
+
+func (c *counted) Write(p []byte) (int, error) {
+	n, err := c.Writer.Write(p)
+	c.n += n
+	return n, err
+}
+
+// A machine of its own team takes a state disk that comes in blocks, which
+// crosses the link without what is zero in it, and keeps it only where all
+// of it is of the digest the header names. A shared one refuses the header.
+func TestADiskThatIsStagedInBlocksIsKeptWhole(t *testing.T) {
+	state := make([]byte, 3*artifact.BlockSize+5)
+	copy(state[artifact.BlockSize+7:], "a conversation")
+	checkout, err := proto.Marshal(&hostpb.CheckoutStage{
+		Commit: strings.Repeat("c", 40), PackDigest: "sha256:" + strings.Repeat("ab", 32),
+		Branch: "cloudfield/run-77", BaseBranch: "main", Target: "/workspace",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := linkwire.Header{
+		Op: linkwire.OpStage, Run: "run-77", Generation: 1, Create: "create0000000002", Dirs: []string{"var/lib/state"},
+		Checkout: checkout, State: linkwire.ImageOf(int64(len(state)), sha256.Sum256(state)), Blocks: artifact.BlockSize,
+	}
+	for _, own := range []bool{false, true} {
+		e := newTeamEndWith(t, nil, func(s *teamend.Stage) { s.Blocks = own })
+		if err := e.b.Limit(); err != nil {
+			t.Fatal(err)
+		}
+		e.b.Sessions().LocalReady(true)
+		e.b.Residents().BindStages(filepath.Join(e.b.Dir(), "staged"), func(context.Context, hostvm.Binding) error { return nil })
+		send := func(disk []byte) (ch ssh.Channel, sent int) {
+			t.Helper()
+			ch = e.open(t, linkwire.StageStream)
+			if err := linkwire.WriteHeader(ch, header); err != nil {
+				t.Fatal(err)
+			}
+			w := &counted{Writer: ch}
+			if err := linkwire.SendBlocks(w, bytes.NewReader(disk), int64(len(disk)), nil); err != nil && own {
+				t.Fatal(err)
+			}
+			return ch, w.n
+		}
+		ch, sent := send(state)
+		received := answered(t, ch)
+		if !own {
+			if asked, _ := e.room.booked(); received != linkwire.Refused || len(asked) != 0 {
+				t.Fatalf("a shared machine answered blocks %q and booked %d", received, asked)
+			}
+			continue
+		}
+		if received != linkwire.Taken || sent > artifact.BlockSize/100 {
+			t.Fatalf("a disk of %d bytes that is nearly all zero took %d and was answered %q", len(state), sent, received)
+		}
+		if err := linkwire.WriteLine(ch, linkwire.Commit); err != nil {
+			t.Fatal(err)
+		}
+		if kept := answered(t, ch); kept != linkwire.Taken || !bytes.Equal(e.disks.state, state) {
+			t.Fatalf("the commit was answered %q with %d bytes staged; want the disk as it was", kept, len(e.disks.state))
+		}
+		other := bytes.Clone(state)
+		other[0] = 1
+		header.Create = "create0000000003"
+		ch, _ = send(other)
+		received = answered(t, ch)
+		if asked, _ := e.room.booked(); received != linkwire.Refused || len(asked) != 2 || e.disks.staged() != 1 {
+			t.Fatalf("a disk of another digest was answered %q, with %d booked and %d staged", received, asked, e.disks.staged())
+		}
 	}
 }

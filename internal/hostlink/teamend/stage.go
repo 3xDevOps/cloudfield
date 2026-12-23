@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
@@ -37,7 +38,7 @@ type Disks interface {
 }
 
 // Stage is this machine's end of the stage streams of its teams'
-// controllers. Every field is set.
+// controllers. Every field but Blocks is set.
 type Stage struct {
 	Sessions *fleetsession.Sessions
 	Disks    Disks
@@ -61,6 +62,9 @@ type Stage struct {
 	// refusal, on the ledger of the machine's disks, until release: its
 	// (*disk.Ledger).Book for a new session's growth.
 	Room func(n uint64, what string) (release func(), err error)
+	// Blocks takes disks that come in blocks. It is set on a machine that
+	// runs its own team's sessions alone.
+	Blocks bool
 }
 
 // serve takes one stage stream of link's connection. The team is the
@@ -201,6 +205,9 @@ func (s *Stage) header(ctx context.Context, ch io.Reader) (linkwire.Header, host
 	if err != nil {
 		return linkwire.Header{}, hostvm.Binding{}, err
 	}
+	if h.Blocks != 0 && (!s.Blocks || h.Blocks != artifact.BlockSize) {
+		return linkwire.Header{}, hostvm.Binding{}, fmt.Errorf("the disks come in blocks of %d bytes, which this machine does not take", h.Blocks)
+	}
 	checkout := &hostpb.CheckoutStage{}
 	if err = proto.Unmarshal(h.Checkout, checkout); err != nil {
 		return linkwire.Header{}, hostvm.Binding{}, err
@@ -241,8 +248,12 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 			return held, err
 		}
 		held[name] = tmp.Name()
+		body := ch
+		if h.Blocks != 0 {
+			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
+		}
 		sum := sha256.New()
-		_, copyErr := io.CopyN(io.MultiWriter(holes{tmp}, sum), ch, image.Size)
+		_, copyErr := io.CopyN(io.MultiWriter(holes{tmp}, sum), body, image.Size)
 		// A hole at the end is no byte of the file until this.
 		if err = errors.Join(copyErr, tmp.Truncate(image.Size), tmp.Close()); err != nil {
 			return held, err
