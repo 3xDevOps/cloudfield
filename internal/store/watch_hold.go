@@ -74,7 +74,7 @@ func (d *DB) ExtendHeldWatch(ctx context.Context, id string, expires time.Time) 
 
 // endTransferredHolds ends the watches the server made for other members
 // on run, which now belongs to to, held or released: a follow is for the
-// member's own sessions only. It ends run's own waits too.
+// member's own sessions only.
 func endTransferredHolds(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
 	when, err := encodeTime(at)
 	if err != nil {
@@ -83,10 +83,7 @@ func endTransferredHolds(ctx context.Context, tx *sql.Tx, run domain.RunID, to d
 	_, err = tx.ExecContext(ctx, `UPDATE watches SET state = 'expired', ended_at = ?1, updated_at = ?1, next_check_at = NULL, held = 0, version = version + 1
 		WHERE run_id = ?2 AND member_id <> ?3 AND state IN ('active', 'paused', 'error')
 			AND (held = 1 OR source = 'assistant' AND substr(idempotency_key, 1, 10) = 'assistant:')`, when, run, to)
-	if err != nil {
-		return err
-	}
-	return endTransferredWaits(ctx, tx, run, to, at)
+	return err
 }
 
 // HeldWatches lists the held watches that have not ended.

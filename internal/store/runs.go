@@ -1002,6 +1002,10 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 	if err = refuseSharedVM(ctx, tx, id); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)
 	}
+	var changed bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs WHERE id = ? AND member_id <> ?)`, id, to).Scan(&changed); err != nil {
+		return fmt.Errorf("store: transfer session: %w", err)
+	}
 	if err = notFoundOnZeroRows(tx.ExecContext(ctx, `UPDATE runs SET member_id = ?1, adoption_needed = MAX(adoption_needed, member_id <> ?1) WHERE id = ?2`, to, id)); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return err
@@ -1024,7 +1028,12 @@ func (d *DB) TransferRun(ctx context.Context, id domain.RunID, to domain.MemberI
 		return fmt.Errorf("store: transfer session events: %w", err)
 	}
 	if err = endTransferredHolds(ctx, tx, id, to, time.Now()); err != nil {
-		return fmt.Errorf("store: transfer session watches and waits: %w", err)
+		return fmt.Errorf("store: transfer session watches: %w", err)
+	}
+	if changed {
+		if err = endTransferredWaits(ctx, tx, id, to, time.Now()); err != nil {
+			return fmt.Errorf("store: transfer session waits: %w", err)
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("store: transfer session: %w", err)

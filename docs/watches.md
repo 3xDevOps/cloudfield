@@ -617,7 +617,9 @@ may not see. Members other than the session's owner and admins read only its
 first line, which names no condition. A wake the agent had not acknowledged by
 then is withdrawn from the inbox, and the message says how many were; one it
 had acknowledged stays in the conversation. A condition set after the handover
-is checked against what the new owner may see.
+is checked against what the new owner may see. Handing the session to the
+member who already owns it, or repeating a handoff already made, ends and
+withdraws nothing.
 
 Deleting the session deletes its waits. The
 receipt and the conditions commit in one transaction, and accepting the

@@ -453,7 +453,8 @@ func endRunWaitsWhere(ctx context.Context, tx *sql.Tx, where string, args []any,
 // waitHandedOver is the cause of the waits a handover ended.
 const waitHandedOver = "the session was handed to another member"
 
-// endTransferredWaits ends the waits run, which now belongs to to, set for
+// endTransferredWaits runs only in a transfer that changed run's owner: it
+// ends the waits run, which now belongs to to, set for
 // its earlier owner, those of a report not yet applied and undelivered wakes
 // included, withdraws the wakes run has not acknowledged, and writes run a
 // message that says so.
@@ -471,7 +472,7 @@ func endTransferredWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, to d
 	if err != nil {
 		return err
 	}
-	withdrawn, err := withdrawWakes(ctx, tx, run, to, at)
+	withdrawn, err := withdrawWakes(ctx, tx, run, at)
 	if err != nil || len(ended)+len(withdrawn) == 0 {
 		return err
 	}
@@ -481,17 +482,15 @@ func endTransferredWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, to d
 // withdrawWakes takes the wakes run has not acknowledged out of its inbox:
 // each lists what else its earlier owner's waits were on. They are found by
 // their key, as a later report prunes the row of a wait that woke run. A
-// message of an earlier handover stays, and so does the wake of a wait of
-// to's, which a transfer to the owner run already has leaves.
-func withdrawWakes(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) ([]*RunMessage, error) {
+// message of an earlier handover stays.
+func withdrawWakes(ctx context.Context, tx *sql.Tx, run domain.RunID, at time.Time) ([]*RunMessage, error) {
 	when, err := encodeTime(at)
 	if err != nil {
 		return nil, err
 	}
 	return readBatch(ctx, tx, `UPDATE run_messages SET retired_at = ? WHERE to_run = ? AND from_run = to_run AND `+unreadMessage+`
 		AND correlation_id <> '' AND idempotency_key LIKE 'wait:' || correlation_id || ':%'
-		AND idempotency_key <> 'wait:' || correlation_id || ':handover'
-		AND correlation_id NOT IN (SELECT id FROM watches WHERE owner_run_id = to_run AND member_id = ?) RETURNING `+runMessageCols, when, run, to)
+		AND idempotency_key <> 'wait:' || correlation_id || ':handover' RETURNING `+runMessageCols, when, run)
 }
 
 // tellHandedOver writes run the message that a handover ended waits and

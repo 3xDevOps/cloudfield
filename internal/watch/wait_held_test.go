@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -481,27 +482,45 @@ func TestAHandoverWithdrawsAWakeNotAcknowledged(t *testing.T) {
 	}
 }
 
+// wakeTwiceAndPrune wakes owner for a and b, unacknowledged, has it wait on
+// c, which prunes the wait on a, and returns the two wakes, a's first.
+func (h *waitHarness) wakeTwiceAndPrune(owner, a, b, c, held *domain.Run) []*store.ListedRunMessage {
+	h.t.Helper()
+	wake := func(target *domain.Run) *store.ListedRunMessage {
+		h.t.Helper()
+		var found *store.ListedRunMessage
+		h.status(target, domain.RunCompleted, "", "")
+		h.eventually("the wake", func() bool {
+			for _, m := range h.mail(owner.ID) {
+				if strings.Contains(m.Body, finished(target.ID)+" resolved") {
+					found = m
+				}
+			}
+			return found != nil
+		})
+		return found
+	}
+	h.mustReport(owner, finished(a.ID), finished(held.ID))
+	first := wake(a)
+	h.mustReport(owner, finished(b.ID))
+	second := wake(b)
+	h.mustReport(owner, finished(c.ID))
+	if _, err := h.db.GetRunWait(h.ctx, first.CorrelationID); !errors.Is(err, store.ErrNotFound) {
+		h.t.Fatalf("the wait on %s = %v, want it pruned", a.ID, err)
+	}
+	if _, err := h.db.GetRunWait(h.ctx, second.CorrelationID); err != nil {
+		h.t.Fatalf("the wait on %s = %v, want it kept", b.ID, err)
+	}
+	return []*store.ListedRunMessage{first, second}
+}
+
 // Later waiting reports prune the row of a wait that woke the session, and
 // a handover withdraws its wake all the same.
 func TestAHandoverWithdrawsTheWakeOfAWaitSincePruned(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
 	owner, a, b, c, d := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B"), h.run(h.ada, "C"), h.run(h.ada, "D")
-	wakes := func(target *domain.Run, n int) {
-		t.Helper()
-		h.status(target, domain.RunCompleted, "", "")
-		h.eventually("the wake", func() bool { return len(h.mail(owner.ID)) == n })
-	}
-	h.mustReport(owner, finished(a.ID), finished(d.ID))
-	wakes(a, 1)
-	h.mustReport(owner, finished(b.ID))
-	wakes(b, 2)
-	h.mustReport(owner, finished(c.ID))
-	for _, m := range h.mail(owner.ID) {
-		if _, err := h.db.GetRunWait(h.ctx, m.CorrelationID); strings.Contains(m.Body, string(a.ID)) != errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("the wait behind %+v = %v; want only the first pruned", m, err)
-		}
-	}
+	h.wakeTwiceAndPrune(owner, a, b, c, d)
 	h.handOver(owner)
 	inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
 	if err != nil {
@@ -512,23 +531,76 @@ func TestAHandoverWithdrawsTheWakeOfAWaitSincePruned(t *testing.T) {
 	}
 }
 
-func TestATransferToTheSameOwnerLeavesTheWake(t *testing.T) {
+// keepsWaits fails unless owner's inbox holds exactly the messages want and
+// its one wait is still pending.
+func (h *waitHarness) keepsWaits(owner domain.RunID, want ...string) {
+	h.t.Helper()
+	inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner, "", 10)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	got := make([]string, 0, len(inbox))
+	for _, m := range inbox {
+		got = append(got, m.ID)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		h.t.Fatalf("inbox = %v, want the messages %v alone", got, want)
+	}
+	if w := h.only(owner); w.State != protocol.WaitPending {
+		h.t.Fatalf("wait = %+v, want it still held", w)
+	}
+}
+
+func TestATransferToTheSameOwnerLeavesTheWaitsAndWakes(t *testing.T) {
+	t.Parallel()
+	for name, transfer := range map[string]func(*waitHarness, *domain.Run) error{
+		"handoff": func(h *waitHarness, run *domain.Run) error {
+			return h.db.TransferRunWithHandoff(h.ctx, &store.HandoffOutbox{ID: "handoff-1", WorkspaceID: h.ws.ID, RunID: run.ID,
+				ActorID: h.ada.ID, FromMemberID: h.ada.ID, ToMemberID: h.ada.ID})
+		},
+		"transfer": func(h *waitHarness, run *domain.Run) error { return h.db.TransferRun(h.ctx, run.ID, h.ada.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newWaitHarness(t)
+			owner, a, b, c, d := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B"), h.run(h.ada, "C"), h.run(h.ada, "D")
+			wakes := h.wakeTwiceAndPrune(owner, a, b, c, d)
+			if err := transfer(h, owner); err != nil {
+				t.Fatal(err)
+			}
+			h.keepsWaits(owner.ID, wakes[0].ID, wakes[1].ID)
+		})
+	}
+}
+
+// A handoff stored again under its id, once the new owner's session waits
+// for itself, ends and withdraws nothing more.
+func TestAReplayedHandoffLeavesTheNewOwnersWaitsAndWakes(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
-	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
-	h.mustReport(owner, finished(a.ID))
-	h.status(a, domain.RunCompleted, "", "")
-	h.awaitWake(owner.ID)
-	if err := h.db.TransferRun(h.ctx, owner.ID, h.ada.ID); err != nil {
-		t.Fatal(err)
+	owner, a, b, c, d := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B"), h.run(h.ada, "C"), h.run(h.ada, "D")
+	handoff := func() {
+		t.Helper()
+		if err := h.db.TransferRunWithHandoff(h.ctx, &store.HandoffOutbox{ID: "handoff-1", WorkspaceID: h.ws.ID, RunID: owner.ID,
+			ActorID: h.ada.ID, FromMemberID: h.ada.ID, ToMemberID: h.bob.ID}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
+	h.mustReport(owner, "time:20m")
+	handoff()
+	mail := h.mail(owner.ID)
+	if len(mail) != 1 || !strings.Contains(mail[0].Body, "handed to another member") {
+		t.Fatalf("mail = %+v, want the handover's alone", mail)
+	}
+	given, err := h.db.GetRun(h.ctx, owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inbox) != 1 || !strings.Contains(inbox[0].Body, finished(a.ID)) {
-		t.Fatalf("inbox = %+v, want the wake alone", inbox)
-	}
+	wakes := h.wakeTwiceAndPrune(given, a, b, c, d)
+	handoff()
+	h.keepsWaits(owner.ID, mail[0].ID, wakes[0].ID, wakes[1].ID)
 }
 
 // openPR answers that every pull request is open.
