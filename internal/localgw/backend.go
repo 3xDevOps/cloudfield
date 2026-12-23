@@ -603,6 +603,7 @@ var noReplay = map[string]bool{
 	protocol.MethodAgentLoginAutomatic:    true,
 	protocol.MethodAgentLoginShare:        true,
 	protocol.MethodAgentLoginUsageCredits: true,
+	protocol.MethodAgentLoginUsageLimit:   true,
 
 	protocol.MethodWorkspaceAdd:             true,
 	protocol.MethodWorkspaceDelete:          true,

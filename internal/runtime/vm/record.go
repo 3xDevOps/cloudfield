@@ -251,6 +251,9 @@ func (e *engine) reserveWake(rec *record) error {
 		if _, err := os.Lstat(e.path(rec.Key, releaseFile)); !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("vm runtime: VM %s is being removed and does not run again", rec.Key)
 		}
+		if e.quarantining(rec.Key) {
+			return fmt.Errorf("vm runtime: VM %s is being quarantined and does not run again", rec.Key)
+		}
 	}
 	if rec.WakeCount == ^uint64(0) {
 		return errors.New("vm runtime: wake counter exhausted")

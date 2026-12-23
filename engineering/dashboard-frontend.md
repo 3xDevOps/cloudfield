@@ -739,7 +739,10 @@ list, here and in the desktop sidebar, reads the session of each `ended` item
 that the store does not hold, with the sessions it is listed under
 (`useEndedRuns`), since a session the server ended may be older than the
 first page of finished sessions a load reads, or a subsession. A desktop
-window that has not read `attention.list` reads it once for this. A read
+window that has not read `attention.list` reads it once for this, and again
+when a session ends, reopens or is archived or its kept checkout changes
+(`useKeptRefresh`), since only the list groups subsessions' kept checkouts
+under their ended parent. A read
 that answers after the run list was replaced (a change of access) or the
 identity changed is dropped, and one that answers after a
 `run.finish_opened` for its session leaves the session opened. An archive
@@ -2120,7 +2123,7 @@ where a resend is deduped or refused and the eventual result still shows:
 | Composer **Send** and the Enhanced pill's Send, Steer and Queue | Sending… | Yes: the draft keeps its idempotency key, so a resend delivers once |
 | Enhanced pill's **Interrupt**, **Stop waiting** and **Resume**, and a session option | None: the pill dims | No: these carry no key, so a late interrupt could stop the turn sent after it |
 | **Create workspace** | Creating… | No: `workspace.add` carries no idempotency key |
-| **Launch** (New session) | Launching… | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, and a refusal shows as a toast |
+| **Launch** (New session) | The checkpoints of the start over the box | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, except an Enhanced one, whose toast offers **Open** instead and whose images are still sent, and a refusal shows as a toast |
 | Close dialog **Merged** / **Abandoned**, over another verb's pending prediction | Closing… | The dialog's **Cancel** closes it at any time; the answer shows as a toast |
 | Workspace settings **Save**, budget **Set** / **Clear budget** | Saving… / Clearing… | The dialog's own **Cancel** closes it at any time; the call sets values, so a repeat is harmless |
 | **Save identity** | Saving… | No: a second save could reach the server before the first and be overwritten by it |
@@ -2810,7 +2813,7 @@ Without an item the rule stands in for `endedItem` in
 `internal/sshd/attention.go`: the owner's session, not `failed` with
 `outcome_unseen`, ended within 7 days of `status_changed_at` on the
 server's clock, and an attached subsession only once the store holds its
-parent as ended. Only the item can say the branch holds unmerged work. An attached subsession's
+parent as ended and until the list is read. Only the item can say the branch holds unmerged work. An attached subsession's
 success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](../docs/failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
@@ -2848,6 +2851,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a `disk limit: ` reason, which only an older server wrote when it removed a sandbox at its disk limit | owner | the reason as written, with **Open**, which **Resume** replaces where the session can resume |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
+| An ended, unarchived session the server's `checkout-kept` item names (the store's `keptItems`), or a top-level or detached one with a kept checkout; an attached subsession without an item only until the list is read, once the store holds its parent as ended | owner | the item's reason: Checkout kept for branch …: … / Checkouts kept for 3 subsessions, with **Open** |
 | `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
@@ -2960,7 +2964,7 @@ pressing first, joined with " · "; unmerged commits use muted text:
 | --- | --- |
 | one open pull request | PR #412 open, with the checks summary the header already holds |
 | several | 3 PRs open |
-| `unmerged_work` | commits not merged into main |
+| `unmerged_work` | commits not merged into main, or "merge not confirmed" when the check ran out of time (`unconfirmed`) |
 | `messages` | 3 unread or recent messages from other sessions |
 | `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
 | `subsessions` | 2 open subsessions, or "ended subsessions with open work" when none is open |
@@ -2975,8 +2979,8 @@ the server's error and **Check again** on a red line under the row.
 The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
 warning of the check as `CloseWarningLines` writes it, with the open
 subsessions and the ended ones the warning names in `ended_run_ids` under
-headings of their own ("Open subsessions close with it:" and "Ended
-subsessions with open work:"), the line that
+headings of their own ("2 subsessions are still open. Closing stops them."
+and "Ended subsessions with open work:"), the line that
 describes the lead button ("Mark complete commits any uncommitted files to
 *branch*, closes the session and removes its sandbox with the files git
 ignores. The branch stays; Resume starts a new sandbox on it.", or "The
@@ -3540,6 +3544,8 @@ while the agent starts would reach it ahead of the task. If the send fails, a
 toast shows the error and the images wait in the composer as attachments.
 Leaving the session page before the send holds the images until you return
 to it; reloading the page drops them, since the draft does not keep images.
+A launch left before it opened its session sends them at that same point from
+wherever you are, also when it first had to wait for room.
 Where the Task box takes no images, an image pasted into it shows an info
 toast that says where images can go, naming Enhanced when the gateway
 offers images; the Assistant composer and the Message
@@ -3618,8 +3624,8 @@ A note under the pills says which of the two match that session. A workspace
 chosen here affects only this launch. If the chosen workspace is deleted
 while the page is open, Launch turns off and a callout says so; the task is
 kept. With no workspace at all a note says so and offers **Add a
-workspace**, which opens Manage workspaces. A refusal shows above the box
-and scrolls into view. While the on-screen keyboard is up the phone tab bar
+workspace**, which opens Manage workspaces. A refusal shows first among the
+notes under the options, so the box stays put, and scrolls into view. While the on-screen keyboard is up the phone tab bar
 hides, and the page pads its end by the keyboard's height, so the box and
 **Launch** can be scrolled above it.
 
@@ -3876,11 +3882,40 @@ automatic login with usage left when this one runs out.", or, for a login billed
 use, which has no usage windows, "No usage windows: it moves on only if
 Anthropic reports it out of credit; otherwise it stops with Anthropic's
 error.", or, when the dialog read it at its limit, "At its limit, so the
-session may start on your first other automatic login with usage left.", or,
-with `usage_credits` on and no live `credits_refused_until`, "At its limit,
+session may start on your first other automatic login with usage left." (at
+only its own `usage_limit`, "At its 50% limit, so the session …"; with no
+other login on Automatic, "…, but you have no other automatic login, so the
+session starts here.", or "…, and you have no other automatic login, so the
+session may start on another account with usage left." where one is ticked), or,
+with `usage_credits` on, no `usage_limit` below 100 and no live `credits_refused_until`, "At its limit,
 but set to use usage credits: the session starts here, and moves on or
-stops if Claude refuses." Automatic
-has no line while moves are on. A move goes only
+stops if Claude refuses." Where the chosen model has a window of its own
+(`model` in `account.usage`, matched by `modelWindows` in `usage.tsx` as the
+server's `quota.ModelWindows` does) and only that is reached, "limit" reads
+"Opus limit" in these lines. Three warnings, with their consequence first since
+the closed notes line cuts the end off, take the place of what a login does once
+none can serve the model (`modelOut`): every subscription login the launch could
+start on is read and at its plan limit, one of them on the model's own window
+and none on usage credits, and no other account may serve.
+
+- "Can only start on a login billed per use: no subscription login has Opus usage left."
+  when a login billed per use that the session can run on is on Automatic: an
+  Isolated session cannot run on an added Console login. It names no login,
+  since the page is not told of one that ran out; the **Billed per use** note
+  right under it, a warning too, still names every login the session can bill.
+- "Launch may be refused: no login has Opus usage left." when there is none, and
+  the login the launch starts from is itself out of the model: the picked one,
+  or the first on Automatic that has no problem and can run the session.
+- "Launch may be refused: at its Opus limit, and you have no other automatic
+  login." for a picked login that is the only one on Automatic; "at its limit"
+  where its five-hour or seven-day window is reached too.
+
+With one of them, the page lists the login notes ahead of its other warnings.
+Nothing of a model's own window shows, in these notes or in the menu, until
+`agent.login.list` with `workspace_id` answers an empty `paid_by`: it is asked
+once such a window is reached (`modelLimited`, `usePayer`). Where a variable or
+setting pays instead, the notes and the menu read as with no model chosen.
+Automatic otherwise has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
 login read "Starts on your first automatic login, even at its limit, and
@@ -3892,8 +3927,9 @@ it says what can cost and whom it charges, the login's organisation or else
 one, "Can start on <name>, billed per use to <organisation>." when the first
 automatic login is, and, while moves are on and another login with Automatic
 on that a move could reach is billed per use, "Can move to <name>, billed per
-use to <organisation>.". These lines (`LoginHelp`) sit under the options
-row, in view with **More options** shut. The one control for moves, the
+use to <organisation>.". These lines (`loginNotes`) are notes in
+the drawer under the options (`NotesDrawer`): what the choice does as one note,
+and what it can cost as another, **Billed per use**. The one control for moves, the
 **Move to another login when one runs out** box
 (**Move to another login or account when one runs out** when another account
 is shared with the caller;
@@ -3903,8 +3939,10 @@ Fallback. The menu is 288px wide and its options wrap; each shows as muted detai
 for Automatic, and for a login its kind and plan ("Subscription / pro",
 "Console · billed per use"), an Automatic that is off, and
 "At its limit (<window>), resets in …", by the same rule as the Agents
-page, when the dialog already read its usage (the default login's, read with the account's when there are several
-accounts; the dialog reads no usage per login). A teammate's account never
+page, when the dialog read its usage: with several accounts the default
+login's alone, read with the accounts'; with only the member's own account
+and several logins, each subscription login's (`account.usage`, one request a
+login). A lone default login's is not read. A teammate's account never
 shows it: only a login's owner names one.
 
 The picked login, id and name, is kept in the launch draft, so it survives
@@ -3965,10 +4003,10 @@ skips too, and "No saved login" for "Sign in after launch", whose tooltip
 says a launch may still fall back there, last, but a running session moves
 there only with an API key),
 and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "At
-95% of <owner>'s usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the
+95% of <owner>'s usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session, the
 session moves to the ticked account with the most usage left.", with "the
 first ticked account, top to bottom, with usage left" once the list was
-changed; with several logins, "Moves at 95% usage at launch, unless the login uses usage credits, or at the
+changed; with several logins, "Moves at 95% usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the
 vendor's limit mid-session.", since the caption already gives the order.
 Untouched,
 the form sends neither field and the server
@@ -4381,6 +4419,10 @@ checkouts. Expand it for the affected backup branches, Git errors with
 not boot if the timeline says. Identical checkout errors share a block.
 The details scroll independently of the summary and actions. A kept
 checkout also has an expandable summary in the owner's **Needs you** list.
+An item with `kept` is one card under the ended parent: its own checkout
+under **This session**, then **Subsessions** with their count, each with its
+branches, a summary that folds open to the reason, **Resume** and
+**Discard…**. Past five rows it offers **Show N more**.
 The header and session tree keep the session's review state or outcome.
 
 **Publish again** makes one `run.republish` call for all retryable branches
@@ -8020,9 +8062,11 @@ in **Needs you**.
   "Starting sandbox" with its step, "Sandbox did not start" with the error,
   or, in an older server's event, "Sandbox removed at its disk limit" with
   the size it reached. A `run.sleep`
-  with `reread: true` carries only a new measure of the sandbox's size: it
-  patches the session and is left out of the feed, and with **Show** set to
-  Sleep it reads "Sandbox measured" with the size. `run.retention`, which servers before this release sent, also sets
+  with `reread: true` carries only a new measure of the sandbox's size, or
+  the step a launch is at or its end: it patches the session and is left out
+  of the feed. With **Show** set to Sleep it reads "Sandbox measured" with
+  the size, "Starting sandbox" with the launch's step, or, for a launch's
+  end with no measure yet, "Sandbox up". `run.retention`, which servers before this release sent, also sets
   `container_retained_until` and `cleanup_pending` on the session, which
   Resume reads. Its older rows still read, with no business-state mark: the
   grace deadline, pending cleanup and its diagnostic. **Show** no longer
@@ -9149,9 +9193,9 @@ refusal keeps the dialog open with the server error.
 terminal socket, **Add named login** on the Claude Code row opens
 the sign-in dialog. **Sign in** still signs in the default login.
 The login count opens the list when there are several logins or a lone
-default login has a switch off or usage credits on, or its `using_credits_at`
-is set. A lone login with every switch as it starts has no **Use usage
-credits**, and with `using_credits_at` no switch at all, since the server
+default login has a switch off, usage credits on or a usage limit below 100, or its `using_credits_at`
+is set. A lone login with every setting as it starts has no **Use only up
+to** or **Use usage credits**, and with `using_credits_at` no switch at all, since the server
 refuses to change one. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
 `cfd agent logins auto default on`, since New session's
@@ -9195,11 +9239,15 @@ until **Retry** lands a list. "Logins not read" and **Retry** appear above
 the login list or on the Claude Code row when no list is visible.
 Each login shows its name, kind and plan, "Tried first" on the
 first eligible automatic login, a **Billed per use** badge,
-and, in the needs-you colour with a gauge icon, "At its limit (<window>),
+and, with a warning triangle, "At its limit (<window>),
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
 resets last: those are the windows and the read the server starts and moves
-a session on, so a per-model window or a `stale` read shows as usage only; email and
+every session on, so a `stale` read, or a model's own window, which counts
+only for a launch that asks for that model, shows as usage only. At
+only its own `usage_limit` it reads "At its 60% limit (<window>), …", muted
+with no triangle, and that alone leaves the agent's row **Ready** and out of the "needs
+attention" count (`loginLimit`, `LimitLine`); email and
 organisation; with Use for shares on, a line only where it adds a fact
 beyond the switch: whom the share serves, "Sessions of <teammates> can run
 here too." (the teammates from `account.list` `shared_with`), which for a
@@ -9214,10 +9262,20 @@ nobody, which the lead says. The other two do not wait for it.
 The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
-(`agent.login.share`) switches, and, where
+(`agent.login.share`) switches; where `server.info` lists
+`logins-usage-limit`, on a subscription login or one with `usage_limit` still
+below 100, the **Use only up to** slider (`agent.login.usage_limit`), across
+both switch columns, whose value and line follow a drag and which saves once,
+when the pointer that drags is let go (`Slider`). Its line reads "Sessions
+start on this login until its plan limit." at 100 ("Sessions start on this
+login up to its plan limit, then spend usage credits." with `usage_credits`
+on) and "From 60% used, new sessions start on another login with usage left."
+below; "Saving…" takes its place while it saves, and **How it works** in the
+list's lead says what the limit counts and lets through; and, where
 `server.info` lists `logins-usage-credits`, on a subscription login or one
 with `usage_credits` still on, **Use usage credits**
-(`agent.login.usage_credits`), across both switch columns, whose line adds
+(`agent.login.usage_credits`), across both switch columns, whose line is only "No effect while Use only up to
+is below 100%." while the limit is lower, and otherwise adds
 "Sessions of <teammates> here spend them too." while it, Automatic and Use for
 shares are on and the account is shared; "Claude refused at the limit. Passed over until
 <time>." while `credits_refused_until` is ahead; with `using_credits_at`, a
@@ -10370,7 +10428,7 @@ while one of its entries is visible, so the nav and search never disagree.
 | You | Assistant (`assistant`) | Approvals (`auto-approve`) |
 | You | Subsessions (`children`) | Subsessions (`child-runs`): the on/off switch, Limits (`child-limits`) |
 | You | Usage (`usage`) | Subscription usage (`subscription-usage`) |
-| This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Danger zone (`danger-zone`) |
+| This computer | This computer (`this-computer`) | Link (`link`); Syncing: Sync daemon (`sync-daemon`), Mirror session files (`mirror`); Updates: Update automatically (`client-auto-update`); Danger zone (`danger-zone`) |
 | Server | Server (`server`) | Status: Version (`version`), Tailnet dashboard, Disk and performance (`disk`); Admin: Live sessions per member (`live-session-limit`), Awake sessions (`awake-sessions`), Docker inside sessions (`docker`) |
 | Server | Machines (`machines`) | The server's machine (`machine`), titled This server (primary) once a host exists; one section per host; Last refusals, Last 24 hours and 14 days |
 | Server | Remote access (`remote-access`) | Edge (`edge`) |
@@ -10660,7 +10718,9 @@ Categories:
   mirror the newest live session (or the one already mirroring). **Change** edits
   the target; **Install** and **Start mirroring** are secondary buttons.
   The daemon's enable command stays across category changes until a read
-  finds no daemon.
+  finds no daemon. **Update automatically** is a switch over `update.auto`;
+  when an environment variable turns it off, the switch is off and disabled
+  and its help line names the variable.
   **Danger zone** comes last, with a red **Clear local state** button. Its
   confirmation dialog names what goes - `config.json`, the edge device key
   and tokens, and the dashboard's saved settings - and what stays: the clone
@@ -11801,6 +11861,41 @@ that runs a newer release than a client refuses that client
   reload. It reloads once per client version per tab session
   (`aether.update-gate-reloaded` in `sessionStorage`), so a server that
   keeps refusing leaves the gate up rather than looping.
+
+  **Without a click.** `src/components/auto-update.ts` starts one automatic
+  `applyClientUpdate` for each refusal when `update.check` reports
+  `auto_apply`. Otherwise, and after a failure, the gate and its button are
+  all there is, with `auto_blocked` above the button when the gateway names
+  one. That button sends a plain `update.apply`. The automatic one sends this
+  tab's id as `hold`, so the relaunch waits for `update.restart`. The page
+  sends that once `safeToRestart()` is true, and asks once a second while the
+  restart waits. That one function decides every case: the update is this
+  tab's, its build is known to have worked, and nothing is unsent. A new case
+  is a row in its table test (`src/components/auto-update.test.tsx`). The
+  gateway's half is `mayRestart` in `internal/localgw/autoupdate.go`, because
+  only the gateway knows a build's end while no page is open, and which other
+  pages have unsent work: each says so with `update.unsent` while refused. The gate then says *Update ready. Restart to finish.* with
+  **Restart now**. A page that finds a `held_update` follows it: its own to
+  the end, another tab's with the button only.
+
+  While an automatic update runs, the gate is titled *Updating Cloudfield*
+  and leaves out the terminal command. An update that another gateway on the
+  computer runs shows the same way (`installing`), then as installed
+  (`installed`).
+
+  `unsentWork()` counts the drafts, files and sends the stores keep, any
+  field on the page with text a person typed (`src/lib/unsent.ts`), and an
+  open dialog. A component whose unsent work lives only in itself registers
+  it with `useHoldRestart` or `holdWhile`.
+
+  When there is unsent work at the refusal, `updateBehindShell` keeps the
+  shell mounted, because the gate would unmount the box that holds the text.
+  The update runs under a callout (`src/components/update-callout.tsx`) with
+  the same line and button, or the real error. The gate takes over once
+  nothing is unsent, or at once when the server answers and `auto_apply` is
+  false. A held update is followed even while the server does not answer. After the
+  restart, `updated_to` raises one toast, *Updated to vX*. A rebuild that
+  failed restarts nothing: its error and **Update now** stay.
 
   The way out is always there:
   - **Copy details** copies the versions, the message, the manual command

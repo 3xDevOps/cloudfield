@@ -11,7 +11,7 @@ export const segmented = {
   item: cn(
     focusRingInset,
     'relative inline-flex h-5.5 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-chip px-2 text-ui-sm font-medium whitespace-nowrap text-muted transition-colors motion-reduce:transition-none coarse:h-9.5 coarse:min-w-11 coarse:px-3 coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-0.75',
-    'hover:text-text aria-checked:text-text aria-selected:text-text aria-checked:[&_.text-muted]:text-text aria-selected:[&_.text-muted]:text-text disabled:cursor-not-allowed disabled:opacity-muted [&_svg]:size-3.25 [&_svg]:shrink-0',
+    'hover:text-text aria-checked:text-text aria-selected:text-text aria-checked:[&_.text-muted]:text-text aria-selected:[&_.text-muted]:text-text disabled:cursor-not-allowed disabled:opacity-muted [&_img]:size-3.25 [&_svg]:size-3.25 [&_svg]:shrink-0',
   ),
   thumb: 'rounded-chip bg-chosen shadow-chosen',
 }

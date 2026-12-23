@@ -134,7 +134,7 @@ export function ClearDoneConfirm({
                   {kept.map((run) => (
                     <li key={run.id} className="flex min-w-0 shrink-0 flex-col gap-1 px-3 py-2">
                       <span className="truncate text-ui text-muted">{runLabel(run)}</span>
-                      <CloseWarningLines check={held!.get(run.id)!} run={run} onLeave={onCancel} />
+                      <CloseWarningLines check={held!.get(run.id)!} run={run} onLeave={onCancel} closed />
                     </li>
                   ))}
                 </InsetList>

@@ -488,7 +488,7 @@ var outsidePaths = func() map[string][]string {
 			question.pictures_requested.at question.state
 			question.urgency reason request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
-			hold.error`
+			hold.error kept[].branch kept[].reason kept[].repository kept[].run_id kept[].title`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
 		workspace = "base_branch branch_prefix created_at icon origin role steer_others"
@@ -541,9 +541,9 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodRunCloseCheck: `runs[].error.code runs[].error.data runs[].error.message runs[].idle_since runs[].warnings[].detail
 			runs[].warnings[].ended_run_ids[] runs[].warnings[].kind runs[].warnings[].observed_at runs[].warnings[].run_ids[] runs[].warnings[].subsession
 			runs[].warnings[].url`,
-		protocol.MethodAccountUsage: `account_member_id login providers[].checked_at providers[].error providers[].plan
+		protocol.MethodAccountUsage: `account_member_id login providers[].checked_at providers[].credit_notes[] providers[].error providers[].plan
 			providers[].provider providers[].retry_at providers[].status providers[].updated_at providers[].windows[].id
-			providers[].windows[].label providers[].windows[].resets_at`,
+			providers[].windows[].label providers[].windows[].model providers[].windows[].resets_at`,
 		protocol.MethodDailyEnvironment: "error removed[]",
 		protocol.MethodRunRoomList:      under("messages[].", message) + " next_before",
 		protocol.MethodRunRoomPost:      under("message.", message) + " " + posted,
@@ -626,8 +626,8 @@ var outsidePaths = func() map[string][]string {
 			connectors[].notice.state connectors[].notice.url connectors[].redirect_host connectors[].resource
 			connectors[].scopes[] universal_url universal_urls[] url`,
 		protocol.MethodSlackStatus: "bot error link.linked_at link.team_id link.user_id team",
-		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind
-			logins[].organization_id logins[].organization_name logins[].plan logins[].problem sign_in.login_id
+		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind logins[].model_refusals
+			logins[].organization_id logins[].organization_name logins[].plan logins[].problem paid_by sign_in.login_id
 			sign_in.replaces`,
 		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
 			hosts[].report.vm_host_error hosts[].workspaces[]`,

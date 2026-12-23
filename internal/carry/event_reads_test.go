@@ -142,6 +142,7 @@ func TestAnOutsideAgentReadsACarriedSessionsAgentEventsWithNoIdItChose(t *testin
 var eventReadsSessionText = map[string]string{
 	"TimelinePayload":         "a report: Line; a note AgentNamed marks: Text",
 	"RunStatusPayload":        "Reason",
+	"RunSleepPayload":         "ConversationError",
 	"RunTitlePayload":         "Title",
 	"RunInputPayload":         "Inputs",
 	"AgentEventPayload":       "agentEvent",
@@ -173,7 +174,7 @@ func init() {
 			"CoordMessagePayload", "CoordMessageAckedPayload", "RoomMessagePayload", "RunQuestionPayload", "RunSideQuestionPayload",
 		},
 		"a setting of the session, its account or its sandbox, and the server's own errors": {
-			"RunModePayload", "RunSleepPayload", "RunRetentionPayload", "RunAccountPayload",
+			"RunModePayload", "RunRetentionPayload", "RunAccountPayload",
 		},
 		"members, the server and workspaces; names no session's text": {
 			"MemberDevicePayload", "MemberChangedPayload", "MemberMergedPayload", "BudgetPayload", "ServerUpdatePayload",

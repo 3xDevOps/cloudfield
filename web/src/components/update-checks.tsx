@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { autoUpdate, reportUnsent } from '@/components/auto-update'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { api, onUpgradeRequired, type Api } from '@/lib/api'
 import { bareVersion } from '@/lib/format'
@@ -10,6 +11,7 @@ import {
   checkForUpdates,
   clientCheckPending,
   clientTarget,
+  gatedBy,
   readServerStatus,
   serverStatusPending,
   serverPrompt,
@@ -40,6 +42,9 @@ function jittered(): number {
 export function UpdateChecks({ client = api }: { client?: Api }) {
   const caps = useCapability()
   const serves = caps.hasLocal('update.check')
+  const applies = caps.hasLocal('update.apply')
+  const refused = useStore((s) => gatedBy(s, s.update))
+  const held = useStore((s) => s.update?.held_update !== undefined)
   const reads = caps.hasMethod('server.update_status')
   const gateway = useStore((s) => s.capabilities?.gateway)
   const serverVersion = useStore((s) => s.info?.server_version)
@@ -49,6 +54,19 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
   useEffect(() => {
     onUpgradeRequired((required) => useStore.getState().setUpdateRequired(required))
   }, [])
+
+  const mayRestart = (refused || held) && applies
+  useEffect(() => (mayRestart ? reportUnsent(client) : undefined), [mayRestart, client])
+
+  // One automatic attempt for each refusal. A held update is followed whether or not the server answers.
+  const tried = useRef('')
+  useEffect(() => {
+    const now = held ? 'held' : refused ? 'refused' : ''
+    if (now === tried.current || !serves || !applies) return
+    const before = tried.current
+    tried.current = now
+    if (now === 'held' || (now && !before)) void autoUpdate(client)
+  }, [refused, held, serves, applies, client])
 
   useEffect(() => {
     if (!serves && !reads) return
@@ -112,7 +130,7 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
     () =>
       useStore.subscribe((s, previous) => {
         const update = s.update
-        if (update === previous.update || !s.updateRequired || !update) return
+        if (update === previous.update || !s.updateRequired || !update || s.updateBehindShell) return
         if (update.client_update_required !== false || !update.server_version || update.server_error) return
         if (sessionStorage.getItem(GATE_RELOAD_KEY) === update.cli.version) return
         sessionStorage.setItem(GATE_RELOAD_KEY, update.cli.version)

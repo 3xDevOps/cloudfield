@@ -229,7 +229,7 @@ func TestStartLoginAndChildLogin(t *testing.T) {
 		t.Fatalf("Grace's own start = %q, %v; want her default", got, err)
 	}
 	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, work.Login, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
-		t.Fatalf("a subsession of a session on work = %q, %v; want work inherited", got, err)
+		t.Fatalf("a subsession with fallback disabled = %q, %v; want work", got, err)
 	}
 	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, console.Login, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
 		t.Fatalf("a subsession of a session on a Console login = %q, %v; want the first eligible, not the per-use login", got, err)
@@ -1048,6 +1048,9 @@ func TestASessionRecordsWhetherItsLoginIsBilledPerUse(t *testing.T) {
 			t.Fatal("the snapshot does not carry the stored mark")
 		}
 		return stored.AccountLoginPerUse
+	}
+	if last, err := e.sched.LoginUsageUnknown(t.Context(), e.member.ID, domain.AccountOf(e.member.ID), "claude"); err != nil || !last {
+		t.Fatalf("a lone API-key default must yield to a shared subscription: %v, %v", last, err)
 	}
 	if perUse("") {
 		t.Fatal("Ada's API-key default with no login rows is marked billed per use")

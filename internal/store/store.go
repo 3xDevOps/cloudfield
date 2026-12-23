@@ -255,6 +255,7 @@ type Store interface {
 	// The branches of ended sessions Cloudfield has not published
 	// (store/publish_refusals.go).
 	SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error
+	SetPublishRefusals(ctx context.Context, rows []domain.PublishRefusal) error
 	DeletePublishRefusal(ctx context.Context, run, key domain.RunID) error
 	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	// CheckoutRefusal is the refusal of a checkout's objects that stops a

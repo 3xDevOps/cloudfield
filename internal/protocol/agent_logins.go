@@ -41,6 +41,10 @@ const (
 	// the account's paid usage credits. It neither turns those on nor buys
 	// them.
 	MethodAgentLoginUsageCredits = "agent.login.usage_credits"
+	// MethodAgentLoginUsageLimit sets the used percent of its five-hour or
+	// seven-day window at which sessions stop choosing a Claude subscription
+	// login. It stops no session already on the login.
+	MethodAgentLoginUsageLimit = "agent.login.usage_limit"
 )
 
 // A sign-in agent.login.add reserved waits AgentLoginSignInOpenWithin for
@@ -92,6 +96,13 @@ type AgentLoginShareParams struct {
 type AgentLoginParams struct {
 	Agent   string `json:"agent"`
 	LoginID string `json:"login_id,omitempty"`
+}
+
+// AgentLoginListParams names an agent, and a workspace whose sessions the
+// caller asks PaidBy of.
+type AgentLoginListParams struct {
+	Agent       string `json:"agent"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 // AgentLoginAddParams names the agent and the new login. Codex takes
@@ -148,18 +159,29 @@ type AgentLoginUsageCreditsParams struct {
 	UsageCredits *bool  `json:"usage_credits"`
 }
 
+// AgentLoginUsageLimitParams sets a login's usage limit; UsageLimit is
+// required, a percent from 5 to 100 in steps of 5.
+type AgentLoginUsageLimitParams struct {
+	Agent      string `json:"agent"`
+	LoginID    string `json:"login_id"`
+	UsageLimit *int   `json:"usage_limit"`
+}
+
 // AgentLoginListResult lists the logins in the order Cloudfield tries them,
 // and the caller's running sign-in, if any. ShareNew is the shared choice
 // of the caller's last agent.login.add that carried one, true when none
 // did. AddedRefused, when set, is why no added login of the agent can
 // start the caller's sessions on this server, the server's words verbatim;
-// a sign-in of a new login is refused with them.
+// a sign-in of a new login is refused with them. PaidBy, set only for a
+// request that names a workspace, is what signs the agent in there whatever
+// the login, such as a workspace variable; empty when nothing does.
 type AgentLoginListResult struct {
 	Agent        string            `json:"agent"`
 	Logins       []AgentLogin      `json:"logins"`
 	SignIn       *AgentLoginSignIn `json:"sign_in,omitempty"`
 	ShareNew     bool              `json:"share_new"`
 	AddedRefused string            `json:"added_refused,omitempty"`
+	PaidBy       *string           `json:"paid_by,omitempty"`
 }
 
 // AgentLoginSignIn is a running sign-in: the login id its terminal opens
@@ -180,7 +202,10 @@ type AgentLoginSignIn struct {
 // what Claude Code recorded at sign-in, empty when it recorded none.
 // PerUse is a login billed per use rather than by a subscription's windows.
 // Shared is whether the caller's account shares reach the login.
-// UsageCredits is whether sessions keep choosing it at its plan limit.
+// UsageCredits is whether sessions keep choosing it at its plan limit, which
+// UsageLimit below 100 keeps them from reaching.
+// UsageLimit is the used percent at which sessions stop choosing it, 100
+// where its owner set none, and unset on another agent's login.
 // CreditsRefusedUntil is set while Cloudfield passes such a login over at
 // that limit, after its owner's session was refused there. UsingCreditsAt is
 // when a session last reported spending the account's usage credits, unset
@@ -199,9 +224,17 @@ type AgentLogin struct {
 	Automatic        bool   `json:"automatic"`
 	Shared           bool   `json:"shared"`
 	UsageCredits     bool   `json:"usage_credits,omitempty"`
+	UsageLimit       int    `json:"usage_limit,omitempty"`
 	Position         int    `json:"position"`
 	Problem          string `json:"problem,omitempty"`
 
-	CreditsRefusedUntil *time.Time `json:"credits_refused_until,omitempty"`
-	UsingCreditsAt      *time.Time `json:"using_credits_at,omitempty"`
+	CreditsRefusedUntil *time.Time              `json:"credits_refused_until,omitempty"`
+	UsingCreditsAt      *time.Time              `json:"using_credits_at,omitempty"`
+	ModelRefusals       map[string]ModelRefusal `json:"model_refusals,omitempty"`
+}
+
+// ModelRefusal is the remaining hold on a model the login could not serve.
+type ModelRefusal struct {
+	Until      time.Time `json:"until"`
+	KnownReset bool      `json:"known_reset,omitempty"`
 }

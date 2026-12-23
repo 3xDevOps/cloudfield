@@ -752,15 +752,15 @@ workspace, the agents that ran in it, and anything that read its timeline.
 ### Working on branches
 
 A workspace's base is a default, not a merge requirement. In **New session**,
-open **Branch** and select the starting point to search branches and
+select the starting point beside **New** and **Continue** to search branches and
 open GitHub pull requests. For a
 mirrored repository, **Workspace** identifies a branch stored on Cloudfield,
 not a branch fetched from the source. Two branches can have the same name.
 
 | Goal | Choose | CLI flags for `cloudfield session` |
 | --- | --- | --- |
-| Propose changes to a release | **New branch** from `release/2.4` | `--from release/2.4` |
-| Keep your team's branch name | **New branch name** | `--branch fix/tax` |
+| Propose changes to a release | **New** from `release/2.4` | `--from release/2.4` |
+| Keep your team's branch name | Type it in place of **auto-named** | `--branch fix/tax` |
 | Finish work on a shared branch | **Continue** on `orders` | `--continue-branch orders` |
 | Address PR feedback | Search for `#42` and select the PR | `--pr 42` |
 | Start from a Cloudfield backup instead of the source | Select the **Workspace** entry | `--from cloudfield/orders --from-workspace` |
@@ -1204,7 +1204,8 @@ One member can let a collaborator launch sessions on theirs.
 
 The owner turns on the recipient's switch under **Uses my logins** in **Members**
 (**Can use my agent logins** in a narrow window). The
-recipient picks the owner under **New session → Account**, below the agent.
+recipient picks the owner under **New session → Account**, the avatar after
+the agent logos.
 Each row there is marked **You** or **Shared** and says what a launch of the
 chosen agent on that account meets:
 
@@ -1312,7 +1313,10 @@ cfd agent logins auto work off    # owner: no new session starts on work unless 
 
 A login the owner set to [spend usage
 credits](agents.md#spend-usage-credits-at-the-plan-limit) serves you past its
-plan limit, on the owner's credits.
+plan limit, on the owner's credits. One with a [usage
+limit](agents.md#use-only-part-of-a-plan) stops being chosen for your sessions
+once its usage reads that percent; a session of yours already on it keeps
+going.
 
 The owner's order decides which login serves you: a launch on their account
 starts on the first login in their order that is on for both and can serve
@@ -1345,20 +1349,23 @@ ask the owner to fix what `<why>` names.
 - A session on a login that is off for shares is handed off only to that
   login's owner: `cannot hand off to <name>: the session is on a login its
   owner keeps out of shares`.
-- A subsession that names no account, runs its parent's agent and belongs to
-  the member whose home its parent mounts starts on its parent's login when
-  its owner owns that login or the login is on for shares, the login is automatic and can still serve
-  it, and it is not billed per use. Otherwise it starts on the first login
-  that serves it, as a launch that names none.
+- Cloudfield starts a Claude Code subsession on the owner's first login that
+  can serve its model, then tries shared accounts. A login billed per use
+  comes last. An agent does not choose or name a login.
 
 ### Usage fallback
 
 When a `claude` or `codex` launch's account has used 95% or more of its
-subscription quota, Cloudfield starts the session on another account with usage left.
+subscription quota, or its Claude Code login the lower [usage
+limit](agents.md#use-only-part-of-a-plan) its owner set, Cloudfield starts the
+session on another account with usage left.
 Other agents always launch as requested, and so does an account whose usage
 cannot be read (an API-key login, signed out, or a vendor read over 3 seconds),
-unless a launch that names no login chose a login billed per use, which yields
-to one with usage left ([agents.md](agents.md#when-a-login-runs-out)). A Claude
+unless an automatic Claude launch chose a login billed per use, which yields
+to a subscription even when its usage cannot be read ([agents.md](agents.md#when-a-login-runs-out)). A launch
+that asks for a model the plan reports a figure for goes by that figure too,
+and is refused when it leaves no login to serve the model
+([agents.md](agents.md#when-a-plan-limits-one-model)). A Claude
 Code login set to [spend usage
 credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having usage
 left. On your own account, your own login on credits is used before any
@@ -1366,7 +1373,7 @@ teammate's account, whatever the `--fallback` order; on a teammate's account,
 their other logins come first, then yours ([shares and several
 logins](#shares-and-several-logins)). Only the other accounts are ranked by usage, and only
 without `--fallback`: among them a login on credits comes after every account
-with a login below 95%. With `--fallback` it keeps its account's place.
+with a login that has plan usage left. With `--fallback` it keeps its account's place.
 
 Candidates are your own account and every account shared with you whose owner is
 logged in to the agent. The one with the most usage left wins. Where members keep
@@ -1399,7 +1406,8 @@ cfd session "triage the failures" --agent claude --no-fallback
 
 Passing both flags fails with `--fallback and --no-fallback cannot be used
 together`. With no qualifying account
-the session launches on the requested one. A session that fell back stays owned by its
+the session launches on the requested one, unless [a model's own
+limit](agents.md#when-a-plan-limits-one-model) refuses it. A session that fell back stays owned by its
 launcher. Its header reads **On `<name>`'s account (fallback)**, and `cfd
 sessions` appends ` (fallback)` to the `ACCOUNT` column.
 
@@ -1409,9 +1417,10 @@ the agent's session there. The session keeps its ID, checkout and branch, but
 processes in the old container, terminals included, end. This works for Enhanced
 and Background sessions of `claude` and `codex` and Standard `claude` sessions
 ([harnesses.md](harnesses.md#usage-limit-signals)). Cost stays with the account
-that spent it. The account that ran out is not read again: the agent's report
-counts as exhausted. The move picks an account with usage left as a launch
-does; when none has, it tries one whose usage cannot be read, in the same
+that spent it. The move skips the current login and checks the
+[requested Claude model](agents.md#when-a-plan-limits-one-model) on each
+candidate. It picks an account with usage left as a launch does. When none
+has usage left, it tries one whose usage cannot be read, in the same
 order, since the session would stop anyway. Your own account qualifies there only
 with a login or an API key Cloudfield counts for that mode:
 `ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex session
@@ -1503,9 +1512,10 @@ wrote. A subsession can orchestrate its own subagents. Agents keep most tasks
 in one session, split across their own subagents or workflows, and start a
 subsession only for a large, independent stream of work that needs its own
 branch or pull request, would run for hours, or needs another agent, model, or
-harness, and whenever you ask for subsessions. A subsession of the parent's
-agent starts on the parent's account, so a session you launched on an account shared with you delegates on it too;
-any other agent starts on your own account. A session handed to you refuses
+harness, and whenever you ask for subsessions.
+Cloudfield starts a Claude Code subsession on the owner's first login that can
+serve its model, then tries shared accounts. A login billed per use comes
+last. An agent does not choose or name a login. A session handed to you refuses
 subsessions, because it still runs the previous owner's agent on their home;
 launch a session of your own to use them. The
 agent can pick your account or any account shared with you whose owner reaches
@@ -1577,9 +1587,10 @@ cfd session "fix the login bug" --agent claude --children off   # this session o
 Subsessions may use every agent you have installed, on your own account and on
 each account shared with you. To keep them off an agent you do not want, or an
 account whose subscription no longer works, use **Subsession agents** in
-**Settings → Subsessions** or **New session → Subsessions**.
-New session shows logos for enabled agents. Switch off an agent to block it
-on every account, including future shares. For agents with several accounts,
+**Settings → Subsessions**, or the logos of the enabled agents after the
+checked **Subsessions** box in **New session**; a narrower window shows their
+count there, and a narrower one still only Settings. Switch off an agent to
+block it on every account, including future shares. For agents with several accounts,
 use the switches below the agent to block individual accounts. A single row
 for your own account controls the whole agent. A single row for a teammate
 controls only their account. Each change saves immediately and applies to
@@ -1605,8 +1616,9 @@ fallback, at launch or while it runs, never moves it onto an account you turned
 its agent off on, even one turned off after it started.
 
 A subsession uses its parent's launch fallback
-policy: when its Claude or Codex account has used 95% of its quota, the
-subsession moves to the account with the most usage left among yours and those
+policy: when its Claude or Codex account has used 95% of its quota, or its
+Claude Code login the lower [usage limit](agents.md#use-only-part-of-a-plan)
+its owner set, the subsession moves to the account with the most usage left among yours and those
 shared with you, as [usage fallback](#usage-fallback) does for every launch,
 unless the parent was launched with `--no-fallback`. The agent and model never
 change.

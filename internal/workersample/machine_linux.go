@@ -16,9 +16,9 @@ import (
 
 // Machine reads the machine for Sources.Machine: its CPUs and their idle
 // time from procRoot's stat, memory from its meminfo, and the file system
-// that holds dataDir. Each is the kernel's own figure, read apart from any
+// that holds store. Each is the kernel's own figure, read apart from any
 // team's.
-func Machine(procRoot, dataDir string) func() (MachineReading, error) {
+func Machine(procRoot, store string) func() (MachineReading, error) {
 	return func() (MachineReading, error) {
 		var m MachineReading
 		cpus, cpuTime, cpuErr := readCPU(filepath.Join(procRoot, "stat"))
@@ -30,15 +30,15 @@ func Machine(procRoot, dataDir string) func() (MachineReading, error) {
 		if memErr == nil {
 			m.MemoryBytes, m.MemoryFreeBytes = &total, &available
 		}
-		diskErr := m.readDisk(dataDir)
+		diskErr := m.readDisk(store)
 		return m, errors.Join(cpuErr, memErr, diskErr)
 	}
 }
 
-func (m *MachineReading) readDisk(dataDir string) error {
+func (m *MachineReading) readDisk(store string) error {
 	var st unix.Statfs_t
-	if err := unix.Statfs(dataDir, &st); err != nil {
-		return fmt.Errorf("statfs %s: %w", dataDir, err)
+	if err := unix.Statfs(store, &st); err != nil {
+		return fmt.Errorf("statfs %s: %w", store, err)
 	}
 	unit := uint64(st.Frsize)
 	if st.Frsize <= 0 {
@@ -47,9 +47,15 @@ func (m *MachineReading) readDisk(dataDir string) error {
 	totalHi, total := bits.Mul64(st.Blocks, unit)
 	freeHi, free := bits.Mul64(st.Bavail, unit)
 	if unit == 0 || totalHi != 0 || freeHi != 0 {
-		return fmt.Errorf("statfs %s: %d blocks of %d bytes", dataDir, st.Blocks, unit)
+		return fmt.Errorf("statfs %s: %d blocks of %d bytes", store, st.Blocks, unit)
 	}
 	m.DiskBytes, m.DiskFreeBytes = &total, &free
+	// Bfree counts the blocks kept for privileged writes and Bavail does
+	// not. Both are below Blocks, so the product fits.
+	if st.Bfree >= st.Bavail {
+		heldBack := (st.Bfree - st.Bavail) * unit
+		m.DiskHeldBackBytes = &heldBack
+	}
 	return nil
 }
 

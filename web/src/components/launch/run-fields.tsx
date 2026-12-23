@@ -4,7 +4,7 @@ import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { AgentPicker, customAgent, launchable, type PickedLogin } from '@/components/launch/agent-picker'
 import { EffortPicker } from '@/components/launch/effort-picker'
-import { ModeControl, ModeSelect } from '@/components/launch/mode-control'
+import { ModeControl } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { initialMode, modeRefusal, refusals } from '@/components/launch/modes'
 import { FormField } from '@/components/ui/form-field'
@@ -204,48 +204,6 @@ export function TaskField({ mode, task, onTask }: {
         imageNote={imageNote}
       />
     </div>
-  )
-}
-
-export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled = false }: {
-  choice: ReturnType<typeof useAgentChoice>
-  onSetUp: () => void
-  onChoice: () => void
-  owner?: string
-  picked?: PickedLogin
-  disabled?: boolean
-}) {
-  const { agents, lastAgents, agent, harness, mode, noAgents } = choice
-  const shown = agents ?? lastAgents
-  return (
-    <>
-      {shown === null ? (
-        <p role="status" className="flex h-7.5 items-center px-2 text-ui text-muted coarse:h-11">Loading agents…</p>
-      ) : (
-        <span aria-busy={agents === null} className={cn('flex min-w-0 flex-col', agents === null && 'opacity-muted')}>
-          <AgentPicker
-            look="pill"
-            label="Agent"
-            agents={shown}
-            value={harness}
-            onChange={(name) => { onChoice(); choice.choose(name) }}
-            onSetUp={noAgents ? undefined : onSetUp}
-            owner={owner}
-            picked={picked}
-            disabled={disabled || agents === null}
-          />
-        </span>
-      )}
-      {harness && (
-        <>
-          <div className="min-w-0"><ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} /></div>
-          {choice.effortLevels.length > 0 && (
-            <div className="min-w-0"><EffortPicker look="pill" aria-label="Effort" levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} /></div>
-          )}
-          <div className="min-w-0"><ModeSelect value={mode} onChange={(next) => { onChoice(); choice.setMode(next) }} refused={refusals(agent, harness)} onSetUp={onSetUp} disabled={disabled} /></div>
-        </>
-      )}
-    </>
   )
 }
 

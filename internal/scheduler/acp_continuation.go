@@ -198,7 +198,7 @@ func promptSeq(log *acphost.Log, text string) int64 {
 			return 0
 		}
 		for i := len(items) - 1; i >= 0; i-- {
-			if it := items[i]; it.Kind == acphost.KindMessage && it.Message.Role == "user" && it.Message.Text == text {
+			if it := items[i]; it.Kind == acphost.KindMessage && it.Message != nil && it.Message.Role == "user" && it.Message.Text == text {
 				return it.Seq
 			}
 		}

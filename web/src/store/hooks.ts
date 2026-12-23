@@ -249,6 +249,11 @@ export function useUsageCreditsServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes('logins-usage-credits'))
 }
 
+/** Whether the server serves agent.login.usage_limit; an older one refuses it as an unknown method. */
+export function useUsageLimitServer(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('logins-usage-limit'))
+}
+
 /** Whether the member reaches workspaces only through a grant, so an empty list waits on the workspace owner or a super admin. */
 export function waitsForGrant(info: ServerInfo | null | undefined): boolean {
   return info?.member.role === 'collaborator' && !!info.features?.includes(workspaceAccessFeature)

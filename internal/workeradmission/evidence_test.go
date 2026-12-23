@@ -581,3 +581,40 @@ func TestAHigherFloorOutlivesARefusedKey(t *testing.T) {
 		}
 	}
 }
+
+// The team certificate a worker is shown is the one that verified, as it
+// was signed, and none while no identity key in force signed it.
+func TestTheTeamCertificateShownIsTheOneThatVerified(t *testing.T) {
+	c := newCell(t)
+	identity := testKey(1)
+	store := &trustStore{}
+	tr := c.trust(store)
+	if doc, err := tr.TeamCertificate(t0); doc != "" || err == nil {
+		t.Fatalf("with no evidence: %q, %v", doc, err)
+	}
+	if _, err := tr.Apply(c.evidence(identity, 1, 1, 1), t0); err != nil {
+		t.Fatal(err)
+	}
+	for when, held := range map[string]*Trust{"after the evidence": tr, "after a restart": c.trust(store)} {
+		if doc, err := held.TeamCertificate(t0); doc != c.team(identity, 3) || err != nil {
+			t.Fatalf("%s: %q, %v", when, doc, err)
+		}
+	}
+	// Past the identity key's own dates nothing is shown.
+	doc, err := tr.TeamCertificate(t0.Add(48 * time.Hour))
+	wantErr(t, err, ErrEvidence)
+	if doc != "" {
+		t.Fatalf("a certificate no key in force signed was shown: %q", doc)
+	}
+	// A floor that retires the key retires the certificate it signed.
+	second := testKey(2)
+	e := c.evidence(second, 2, 2, 2)
+	e.TeamCertificate = c.team(identity, 3)
+	_, err = tr.Apply(e, t0)
+	wantErr(t, err, ErrEvidence)
+	doc, err = tr.TeamCertificate(t0)
+	wantErr(t, err, ErrEvidence)
+	if doc != "" {
+		t.Fatalf("the certificate of a retired key was shown: %q", doc)
+	}
+}

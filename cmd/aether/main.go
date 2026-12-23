@@ -29,13 +29,18 @@ func printError(w io.Writer, err error) {
 }
 
 func main() {
+	if isRerun = takeRerunMark(); isRerun {
+		if self, err := executablePath(); err == nil {
+			selfupdate.RemoveKept(self)
+		}
+	}
 	selfupdate.RemoveOld()
 	if err := cli.AcceptNewRunHosts(); err != nil {
 		fmt.Fprintln(os.Stderr, cli.SelfCommand()+":", err)
 	}
 	linkSecondName(os.Stderr, term.IsTerminal(int(os.Stderr.Fd())))
 	useResolvConfEnv()
-	err := dispatch(os.Args[1:])
+	err := autoUpdate(dispatch(os.Args[1:]))
 	var silent exitCode
 	if err != nil && !errors.As(err, &silent) {
 		printError(os.Stderr, err)

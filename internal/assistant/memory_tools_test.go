@@ -16,6 +16,37 @@ import (
 
 const write = protocol.MethodAssistantMyMemoryWrite
 
+func TestAnExcerptStartsBeforeItsQueryWordWhateverItsLetters(t *testing.T) {
+	for _, c := range []struct{ name, text, query, want string }{
+		{"one-byte letters", strings.Repeat("a", 3000) + " Needle", "nEEdle", "…" + strings.Repeat("a", 511) + " Needle"},
+		{"Latin excerpt A", strings.Repeat("Ⱥ", 2000) + " Needle", "needle", "…" + strings.Repeat("Ⱥ", 255) + " Needle"},
+		{"Latin excerpt B", strings.Repeat("İ", 2000) + " Needle", "needle", "…" + strings.Repeat("İ", 255) + " Needle"},
+		{"mixed case query", strings.Repeat("Ⱥ", 2000) + " ȺB", "Ⱥb", "…" + strings.Repeat("Ⱥ", 255) + " ȺB"},
+		{"no query word", strings.Repeat("Ⱥ", 2000), "needle", strings.Repeat("Ⱥ", 1024) + "…"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := excerpt(c.text, c.query); got != c.want {
+				t.Errorf("excerpt = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestExcerptKeepsWholeLetters(t *testing.T) {
+	text := "aİ" + strings.Repeat("Ⱥ", 999) + " needle " + strings.Repeat("Ⱥ", 2000)
+	want := "…" + strings.Repeat("Ⱥ", 255) + " needle " + strings.Repeat("Ⱥ", 764) + "…"
+	if got := excerpt(text, "needle"); got != want {
+		t.Errorf("excerpt = %q, want %q", got, want)
+	}
+}
+
+func TestAnExcerptOfBytesOutsideUTF8(t *testing.T) {
+	text := strings.Repeat("\x80", maxExcerptBytes+1) + " tail"
+	if got, want := excerpt(text, "needle"), "…"; got != want {
+		t.Errorf("excerpt = %q, want %q", got, want)
+	}
+}
+
 func TestMemoryRefusalTexts(t *testing.T) {
 	for _, c := range []struct {
 		got  *protocol.Error

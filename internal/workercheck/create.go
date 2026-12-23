@@ -29,6 +29,10 @@ type Request struct {
 	Shape   Shape
 	// EndsAt is when what is created ends on the worker.
 	EndsAt time.Time
+	// Call is the caller's own name for what it asks the machine first
+	// under this create, kept with the record of a first use. It is no
+	// part of what is asked: a repeat is the same request under any name.
+	Call string `json:"-"`
 }
 
 // Created is a checked and journaled create.
@@ -306,6 +310,11 @@ func (w *Worker) admit(l *Link, doc string, a authority, r Request, residents in
 		}
 		return Created{ID: a.id, Repeat: true, Admission: used.Admission}, nil
 	}
+	// A displaced record is not replaced: it goes only when its VM is
+	// removed for what it is.
+	if at >= 0 && displaced(&w.state, w.state.VMs[at]) {
+		return Created{}, fmt.Errorf("%w: session %s", ErrDisplaced, r.Session)
+	}
 	if held, _ := w.held(team); held.Action != ActionAssign {
 		return Created{}, fmt.Errorf("%w: %s", ErrWithdrawn, team)
 	}
@@ -333,7 +342,7 @@ func (w *Worker) admit(l *Link, doc string, a authority, r Request, residents in
 		}
 	}
 	a.admission.CreatedAt = signed.At(now)
-	record := VMRecord{Team: team, Session: r.Session, Controller: l.Controller, Kind: r.Kind, Class: r.Class, Generation: a.generation, Grant: a.id, Admission: a.admission, EndsAt: r.EndsAt.UTC()}
+	record := VMRecord{Team: team, Session: r.Session, Controller: l.Controller, Kind: r.Kind, Class: r.Class, Generation: a.generation, Grant: a.id, Admission: a.admission, EndsAt: r.EndsAt.UTC(), Call: r.Call}
 	if err := w.update(func(s *State) {
 		maps.DeleteFunc(s.Grants, func(_ string, u UsedGrant) bool { return now.After(u.CreateBy.Add(signed.ClockTolerance)) })
 		put(&s.Grants, entry, UsedGrant{Digest: digest, CreateBy: a.createBy, Admission: a.admission})
@@ -408,6 +417,48 @@ func (w *Worker) Destroy(l *Link, session string, generation int64) error {
 	})
 }
 
+// Unmade writes down that the machine refused the create of generation of
+// the link's own session, the one made under the grant or statement with
+// id create, before it made a VM. The caller has read that refusal as the
+// machine's recorded answer to that create. Only the record that stands
+// for exactly that create is marked, and a mark is never taken back: the
+// generation and the id stay used.
+func (w *Worker) Unmade(l *Link, session string, generation int64, create string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.live(l); err != nil {
+		return err
+	}
+	at := w.find(l, session)
+	if at < 0 {
+		return ErrNoSuchSession
+	}
+	held := w.state.VMs[at]
+	if generation < 1 || held.Generation != generation || held.Grant != create {
+		return fmt.Errorf("%w: %s is at generation %d under another create", ErrGeneration, session, held.Generation)
+	}
+	if held.Unmade {
+		return nil
+	}
+	return w.update(func(s *State) { s.VMs[at].Unmade = true })
+}
+
+// Ended is the record of a generation of the link's own session that was
+// replaced or destroyed, until Settle drops it. Any other generation
+// answers ErrNoSuchSession, as another team's does.
+func (w *Worker) Ended(l *Link, session string, generation int64) (VMRecord, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.live(l); err != nil {
+		return VMRecord{}, err
+	}
+	at := w.ended(l, session, generation)
+	if at < 0 {
+		return VMRecord{}, ErrNoSuchSession
+	}
+	return w.state.Ended[at], nil
+}
+
 // ended is the place in Ended of the link's own generation of session.
 func (w *Worker) ended(l *Link, session string, generation int64) int {
 	team := l.Team.String()
@@ -422,20 +473,26 @@ func (w *Worker) ended(l *Link, session string, generation int64) int {
 // this machine has no record of answers ErrNoSuchSession, as another
 // team's does, and one recorded before admissions were stored answers
 // ErrNoReference: nothing is made up from what the session is under now.
+// A generation whose create is written down as refused by the machine
+// before it made a VM (Unmade) answers ErrUnmade: it has no usage to name.
 func (w *Worker) Admitted(l *Link, session string, generation int64) (Admission, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.live(l); err != nil {
 		return Admission{}, err
 	}
-	var a Admission
+	var record VMRecord
 	if at := w.find(l, session); at >= 0 && w.state.VMs[at].Generation == generation {
-		a = w.state.VMs[at].Admission
+		record = w.state.VMs[at]
 	} else if at = w.ended(l, session, generation); at >= 0 {
-		a = w.state.Ended[at].Admission
+		record = w.state.Ended[at]
 	} else {
 		return Admission{}, ErrNoSuchSession
 	}
+	if record.Unmade {
+		return Admission{}, fmt.Errorf("%w: %s generation %d", ErrUnmade, session, generation)
+	}
+	a := record.Admission
 	if a.Under == "" {
 		return Admission{}, fmt.Errorf("%w: %s generation %d", ErrNoReference, session, generation)
 	}
@@ -472,6 +529,27 @@ func (w *Worker) List(l *Link) ([]VMRecord, error) {
 		}
 	}
 	return own, nil
+}
+
+// Resident names one VM record this machine holds: its team, its session
+// and its generation, and nothing of who made it.
+type Resident struct {
+	Team       string
+	Session    string
+	Generation int64
+}
+
+// Residents is every VM record this machine holds now, of every team, in
+// the order they are stored. It is the machine's own count of itself: no
+// controller is answered it, and it reads no link.
+func (w *Worker) Residents() []Resident {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	held := make([]Resident, 0, len(w.state.VMs))
+	for _, r := range w.state.VMs {
+		held = append(held, Resident{Team: r.Team, Session: r.Session, Generation: r.Generation})
+	}
+	return held
 }
 
 // Teams is every team with a VM record here.

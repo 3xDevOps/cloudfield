@@ -25,14 +25,34 @@ func (e *loginShareEnv) measureLogin(t *testing.T, usage *loginUsage, login doma
 	return measured[login]
 }
 
-// Ada's session moves to her second login, at its plan limit but on usage
-// credits. When it reports a limit there too the credits are gone: the
-// login counts as run out though its usage reads, so her next launch passes
-// it over.
+func (e *loginShareEnv) checkCreditsRefused(t *testing.T, usage *loginUsage, login domain.Account) {
+	t.Helper()
+	first := domain.AccountOf(e.member.ID)
+	start, err := e.sched.StartLogin(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "claude", domain.LaunchACP, domain.PermissionDefault)
+	if err != nil || start != first.Login {
+		t.Fatalf("starting login %q, %v; want default", start, err)
+	}
+	asked := fallback.ModelLaunch{UsageUnknown: e.sched.LoginUsageUnknown}
+	measured, err := asked.Measure(t.Context(), e.db, usage, e.member.ID, first, "claude", domain.AccountFallback{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, excluded, refusal := asked.Select(t.Context(), e.db, measured, e.member.ID, first, "claude", []domain.WorkspaceID{e.ws.ID}, domain.AccountFallback{}, nil)
+	if got != first || excluded != nil || refusal != nil {
+		t.Fatalf("next launch chose %s, excluded %v, refused %v; want the default login", got, excluded, refusal)
+	}
+	if fallback.ReadCredits(usage, login, "claude", true).RefusedUntil.IsZero() {
+		t.Fatalf("login %s shows no credit refusal", login)
+	}
+}
+
+// Ada's session moves to her second login on usage credits. Once they run
+// out, the login list shows the refusal and her next launch passes it over.
 func TestCreditsSpentInTheOwnersSessionAreNoted(t *testing.T) {
 	t.Parallel()
 	e, rt, _, usage, second := newLoginMoveEnv(t, enhancedClaude)
 	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
+	writeHomeFiles(t, e.adaHome, claudeLogin)
 	e.spendCredits(t, second)
 	usage.set(domain.AccountOf(e.member.ID), 97)
 	usage.set(second, 97)
@@ -55,18 +75,18 @@ func TestCreditsSpentInTheOwnersSessionAreNoted(t *testing.T) {
 	if got := e.waitSpent(t, run.ID); got.Account() != second || len(rt.all()) != 2 {
 		t.Fatalf("run on %s with %q after %d agents; want it left on second", got.Account(), got.Reason, len(rt.all()))
 	}
-	if got := e.measureLogin(t, usage, second); got < fallback.ExhaustedPercent {
-		t.Fatalf("second measured %v after it ran out; want it passed over as exhausted", got)
-	}
+	e.checkCreditsRefused(t, usage, second)
 }
 
-// Ada's session shares its VM with a subsession, so a limit cannot move it;
-// her login's spent credits are noted all the same.
+// Ada's session cannot move while it shares a VM with a subsession. Her
+// next launch still passes over the login shown as refused.
 func TestCreditsSpentInASharedVMAreNoted(t *testing.T) {
 	t.Parallel()
 	e, rt, _, usage, second := newLoginMoveEnv(t, enhancedClaude)
 	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
+	writeHomeFiles(t, e.adaHome, claudeLogin)
 	e.spendCredits(t, second)
+	usage.set(domain.AccountOf(e.member.ID), 97)
 	usage.set(second, 97)
 	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{AccountLogin: second.Login})
 	if err != nil {
@@ -84,9 +104,7 @@ func TestCreditsSpentInASharedVMAreNoted(t *testing.T) {
 	if got := e.waitSpent(t, run.ID); !strings.Contains(got.Reason, "shares its VM with a subsession") || len(rt.all()) != 1 {
 		t.Fatalf("run rests with %q after %d agents; want it kept beside its subsession", got.Reason, len(rt.all()))
 	}
-	if got := e.measureLogin(t, usage, second); got != 97 {
-		t.Fatalf("second measured %v after it ran out; want it exhausted at 97", got)
-	}
+	e.checkCreditsRefused(t, usage, second)
 }
 
 // With usage credits off, a limit on a login whose usage reads leaves no

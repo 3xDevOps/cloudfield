@@ -5,6 +5,7 @@ import { preloadChunks } from '@/components/lazy-chunk'
 import { Toaster } from '@/components/ui/toast'
 import { ApiError } from '@/lib/api'
 import type { FileRead, FileTreeEntry } from '@/lib/types'
+import { heldWork } from '@/lib/unsent'
 import { FilesRoute } from '@/routes/files'
 import { baseName, parentPath } from '@/routes/files/sources'
 import { useStore } from '@/store'
@@ -522,6 +523,7 @@ describe('Upload', () => {
     const column = within(screen.getByRole('complementary', { name: 'Files' }))
     await waitFor(() => expect(within(column.getByRole('status')).getByText(/^Uploading 1 of 4 to ~\/notes: a\.txt, 0 B of /)).toBeDefined())
     await waitFor(() => expect(homeUpload).toHaveBeenCalledTimes(1))
+    expect(heldWork(), 'an automatic restart waits for the upload').toBe(true)
     first.resolve({})
 
     const dialog = within(await screen.findByRole('alertdialog', { name: 'Replace 1 file in ~/notes?' }))

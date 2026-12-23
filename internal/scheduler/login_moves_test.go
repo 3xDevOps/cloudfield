@@ -354,7 +354,7 @@ func TestATeammatesSignalMovesOnlyOnAFreshRead(t *testing.T) {
 			} else {
 				usage.set(work, 40)
 			}
-			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{AccountLogin: work.Login})
+			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{AccountLogin: work.Login, Model: "opus"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -372,6 +372,9 @@ func TestATeammatesSignalMovesOnlyOnAFreshRead(t *testing.T) {
 				row, rowErr := e.db.GetRun(t.Context(), run.ID)
 				return rowErr == nil && row.Account() == domain.AccountOf(e.owner.ID) && !row.Status.Terminal()
 			})
+			if held := fallback.ModelRefusals(work); len(held) != 0 {
+				t.Fatalf("teammate marked the owner's login: %v", held)
+			}
 			if usage.freshReads(work) == 0 {
 				t.Fatal("the move did not read the work login afresh")
 			}
@@ -773,7 +776,7 @@ func TestAMoveSkipsAddedLoginsWhereAVariablePays(t *testing.T) {
 	if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"ANTHROPIC_API_KEY": "test-not-a-key"}}); err != nil {
 		t.Fatal(err)
 	}
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{Model: "opus"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -781,6 +784,9 @@ func TestAMoveSkipsAddedLoginsWhereAVariablePays(t *testing.T) {
 	first := e.rt.byName(string(run.ID))
 	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 	got := e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	if held := fallback.ModelRefusals(got.Account()); len(held) != 0 {
+		t.Fatalf("external payer marked the login: %v", held)
+	}
 	want := "Usage limit reached on Ada's account; no account that may have usage left can run claude here"
 	if got.Reason != want || got.Account() != domain.AccountOf(e.member.ID) || e.rt.byName(string(run.ID)) != first || len(notes.all()) != 0 {
 		t.Fatalf("run on %s with %q, container kept %v, notes %v; want it kept where it was with %q", got.Account(), got.Reason, e.rt.byName(string(run.ID)) == first, notes.all(), want)

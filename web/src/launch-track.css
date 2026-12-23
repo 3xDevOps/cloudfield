@@ -1,0 +1,165 @@
+/* The checkpoints of a session's start (components/launch/launch-track.tsx). Each checkpoint owns the way that leads to
+   it; the first way fades in from the start, and a last one fades out past the agent. */
+@layer components {
+  .launch-track {
+    --track-stop: --spacing(8);
+    --track-gap: --spacing(1.5);
+
+    > ol {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    li {
+      position: relative;
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    li:last-child::after {
+      content: '';
+      position: absolute;
+      top: calc(var(--track-stop) / 2 - 1px);
+      left: calc(50% + var(--track-stop) / 2 + var(--track-gap));
+      right: 0;
+      border-top: 2px dashed var(--icon-faint);
+      opacity: var(--opacity-muted);
+      mask-image: linear-gradient(to right, #000, transparent);
+    }
+  }
+
+  /* On New session the track takes the heading's place and grows upward from it, so the box never moves. Stacked, the
+     heading is close under the toolbar, and only the stops and their names fit. */
+  [data-slot='launch-heading'] {
+    position: relative;
+
+    > h2 {
+      transition: opacity var(--duration-200) var(--ease-standard);
+    }
+
+    &:has(> .launch-track) > h2 {
+      opacity: 0;
+    }
+
+    > .launch-track {
+      position: absolute;
+      inset-inline: 0;
+      bottom: --spacing(-2);
+      max-width: --spacing(120);
+      margin-inline: auto;
+      scroll-margin-top: --spacing(5);
+
+      @variant launch-stacked {
+        --track-stop: --spacing(7);
+
+        .launch-track-stop {
+          margin-bottom: --spacing(-1);
+        }
+
+        [data-slot='launch-track-time'] {
+          display: none;
+        }
+      }
+    }
+  }
+
+  .launch-track-way {
+    position: absolute;
+    top: calc(var(--track-stop) / 2 - 1px);
+    left: calc(-50% + var(--track-stop) / 2 + var(--track-gap));
+    right: calc(50% + var(--track-stop) / 2 + var(--track-gap));
+    height: 2px;
+    overflow: hidden;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-top: 2px dashed var(--icon-faint);
+      opacity: var(--opacity-muted);
+      transition: opacity var(--duration-300) var(--ease-standard);
+    }
+
+    li:first-child > & {
+      left: 0;
+      mask-image: linear-gradient(to right, transparent, #000);
+    }
+
+    [data-state='done'] > &::before {
+      opacity: 0;
+    }
+  }
+
+  .launch-track-fill,
+  .launch-track-flow {
+    position: absolute;
+    inset: 0;
+    border-radius: 1px;
+  }
+
+  .launch-track-fill {
+    background: linear-gradient(to right, var(--track-from), var(--track-ink));
+    transform: scaleX(0);
+    transform-origin: 0 50%;
+    transition: transform var(--duration-300) var(--ease-glide);
+
+    [data-state='done'] & {
+      transform: none;
+    }
+  }
+
+  .launch-track-flow {
+    right: auto;
+    width: 33.4%;
+    background: linear-gradient(to right, transparent, var(--track-ink));
+  }
+
+  .launch-track-stop {
+    display: grid;
+    width: var(--track-stop);
+    height: var(--track-stop);
+    flex: none;
+    place-items: center;
+    border: 1.5px solid var(--seam);
+    border-radius: 50%;
+    background: var(--canvas);
+    color: var(--icon-faint);
+    transition-property: color, background-color, border-color;
+    transition-duration: var(--duration-200);
+    transition-timing-function: var(--ease-standard);
+
+    > svg {
+      width: --spacing(4);
+      height: --spacing(4);
+    }
+
+    [data-state='active'] > & {
+      border-color: var(--track-ink);
+      background: color-mix(in srgb, var(--track-ink) var(--tone-ring), var(--canvas));
+      color: var(--text);
+    }
+
+    [data-state='done'] > & {
+      border-color: transparent;
+      background: color-mix(in srgb, var(--track-ink) var(--tone-ring), var(--canvas));
+      color: var(--track-ink);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot='launch-heading'] > h2,
+    .launch-track-way::before,
+    .launch-track-fill,
+    .launch-track-stop {
+      transition: none;
+    }
+  }
+}
+
+/* While the track shows, it alone is lit: Launch and the route line step back as the rest of the panel has. Outside the
+   layers, so the button's own utilities never outrank it. */
+[data-slot='launch-heading']:has(> .launch-track) ~ [data-slot='launch-panel'] :is(.route-line, [type='submit']) {
+  opacity: var(--opacity-muted);
+}

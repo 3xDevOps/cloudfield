@@ -71,7 +71,7 @@ func runEdge(args []string) error {
 	}
 	defer func() { _ = result.Conn.Close() }()
 	cfg := result.Config
-	if err = cli.Save(cfg); err != nil {
+	if err = cli.SaveLink(cfg); err != nil {
 		return err
 	}
 	who := result.Info.Member.DisplayName

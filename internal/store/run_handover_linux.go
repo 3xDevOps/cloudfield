@@ -82,6 +82,11 @@ func (d *DB) HandOverRun(ctx context.Context, h Handover) error {
 	if rows == 0 {
 		return d.notHandedOver(ctx, tx, h)
 	}
+	// A session on workers keeps the newest generation a worker made:
+	// the handover's is one.
+	if _, err = tx.ExecContext(ctx, `UPDATE worker_placements SET made = ? WHERE run_id = ?`, h.ToGeneration, h.Run); err != nil {
+		return fmt.Errorf("store: hand over %s: %w", h.Run, err)
+	}
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO run_handovers (run_id, from_machine, from_generation, to_machine, to_generation,
 			point_generation, point_wake, point_at, point_manifest, lost_at, handed_at)
@@ -139,6 +144,15 @@ const handoverQuery = `SELECT run_id, from_machine, from_generation, to_machine,
 // Its Point has the run, generation, wake, time and manifest alone.
 func (d *DB) RunHandover(ctx context.Context, run domain.RunID, generation int64) (Handover, error) {
 	return scanHandover(d.db.QueryRowContext(ctx, handoverQuery, run, generation))
+}
+
+// LastRunHandover is the newest handover recorded of run, and ErrNotFound
+// for a session that was never handed over.
+func (d *DB) LastRunHandover(ctx context.Context, run domain.RunID) (Handover, error) {
+	return scanHandover(d.db.QueryRowContext(ctx,
+		`SELECT run_id, from_machine, from_generation, to_machine, to_generation,
+			point_generation, point_wake, point_at, point_manifest, lost_at, handed_at
+		 FROM run_handovers WHERE run_id = ? ORDER BY from_generation DESC LIMIT 1`, run))
 }
 
 func scanHandover(row *sql.Row) (Handover, error) {

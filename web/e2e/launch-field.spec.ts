@@ -2,7 +2,8 @@
 // In Enhanced the session's own message box ends docked at the bottom of its
 // chat, and in Standard its terminal shows; either way New session, its field
 // and the carried task are gone after, and focus is on the session's heading.
-// Under reduced motion the page only fades.
+// Under reduced motion the page only fades. While a task is typed the field
+// holds still, line after line and once the page scrolls.
 
 import { expect, test } from './fixtures'
 import { dockerReachable } from './harness/server'
@@ -25,12 +26,9 @@ for (const { mode, reduced } of [{ mode: 'Enhanced', reduced: false }, { mode: '
     const box = launchPage.getByLabel('Task')
     await expect(box).toBeFocused()
     await expect(launchPage.locator('[data-slot="stream-field"][data-ready]')).toBeAttached({ timeout: 30_000 })
-    const modes = launchPage.getByRole('combobox', { name: 'Mode', exact: true })
-    if (mode === 'Standard') {
-      await modes.click()
-      await page.getByRole('option', { name: 'Standard' }).click()
-    }
-    await expect(modes).toContainText(mode)
+    const chosen = launchPage.getByRole('radiogroup', { name: 'Mode', exact: true }).getByRole('radio', { name: mode, exact: true })
+    if (mode === 'Standard') await chosen.click()
+    await expect(chosen).toBeChecked()
     await box.fill(task)
     await expect(launchPage.getByRole('button', { name: 'Launch', exact: true })).toBeEnabled({ timeout: 30_000 })
     await page.keyboard.press('Enter')
@@ -57,3 +55,55 @@ for (const { mode, reduced } of [{ mode: 'Enhanced', reduced: false }, { mode: '
     })).toBe(true)
   })
 }
+
+test('the field behind New session holds still while the task grows and the page scrolls', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  aether.installClaudeACPMock(await memberID(alice))
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage
+    const counted = window as unknown as { fieldLayouts: number }
+    counted.fieldLayouts = 0
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      if ((args[0] as { type?: string } | undefined)?.type === 'layout') counted.fieldLayouts++
+      return (post as (...args: unknown[]) => void).apply(this, args)
+    }
+  })
+  const layouts = () => page.evaluate(() => (window as unknown as { fieldLayouts: number }).fieldLayouts)
+
+  await page.goto(`${alice.url}&page=agents`)
+  await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }).click()
+  const launchPage = page.getByRole('region', { name: 'New session' })
+  const field = launchPage.locator('[data-slot="stream-field"]')
+  await expect(launchPage.locator('[data-slot="stream-field"][data-ready]')).toBeAttached({ timeout: 30_000 })
+  await expect(launchPage.getByRole('button', { name: 'Launch', exact: true })).toBeEnabled({ timeout: 30_000 })
+  const task = launchPage.getByLabel('Task')
+  await expect(task).toBeFocused()
+  const drawn = await layouts()
+  const place = await field.boundingBox()
+  const scroller = launchPage.locator('#launch-form').locator('..')
+  const empty = await task.evaluate((el) => el.clientHeight)
+
+  for (let line = 1; line <= 14; line++) {
+    await page.keyboard.type(`line ${line}`)
+    await page.keyboard.press('Shift+Enter')
+  }
+  expect(await task.evaluate((el) => el.clientHeight)).toBeGreaterThan(empty + 100)
+  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+
+  expect(await layouts()).toBe(drawn)
+  expect(await field.boundingBox()).toEqual(place)
+
+  // Drawn again while scrolled, it still parts around the box's place at the top.
+  await page.setViewportSize({ width: 1180, height: 720 })
+  await expect.poll(layouts).toBeGreaterThan(drawn)
+  await scroller.evaluate((el) => { el.scrollTop = 0 })
+  const off = () => field.evaluate((el) => {
+    const rest = el.parentElement!.querySelector('[data-slot="launch-rest"]')!.getBoundingClientRect()
+    return Math.round(rest.top + rest.height / 2 - el.getBoundingClientRect().top - Number.parseFloat((el as HTMLElement).style.getPropertyValue('--field-y')))
+  })
+  await expect.poll(off).toBe(0)
+})

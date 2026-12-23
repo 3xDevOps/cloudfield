@@ -98,6 +98,37 @@ func TestHostListsAHalfMadeVMThatTheServerNeverSees(t *testing.T) {
 	}
 }
 
+func TestHostListGivesUpWaitingToRecordALostVM(t *testing.T) {
+	h := newHarness(t)
+	const key = "run-a"
+	h.createStarted(key, sessionSpec(key))
+	if err := h.units.Stop(t.Context(), unitName(key)); err != nil {
+		t.Fatal(err)
+	}
+	unlock := h.engine.lock(key)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	listed := make(chan error, 1)
+	go func() {
+		_, err := (&Host{e: h.engine}).List(ctx)
+		listed <- err
+	}()
+	select {
+	case err := <-listed:
+		unlock()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("list behind a held lock = %v, want deadline exceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		unlock()
+		<-listed
+		t.Fatal("list waited for the VM lock past its deadline")
+	}
+	if rec := mustLoad(t, h.engine, key); rec.Exited || rec.Lost {
+		t.Fatal("the canceled list recorded a lost VM")
+	}
+}
+
 func TestHostEndKillsTheUnitInAFrozenGroupWithoutStoppingIt(t *testing.T) {
 	h := newHarness(t)
 	host := &Host{e: h.engine}

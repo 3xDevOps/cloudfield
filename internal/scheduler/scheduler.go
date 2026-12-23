@@ -161,6 +161,9 @@ type Config struct {
 	// Egress points a run of a workspace with egress control on at the egress
 	// proxy; nil fails such a launch.
 	Egress EgressProxy
+	// WorkerSessions has workers make the sandboxes of the sessions it
+	// takes; nil has this server make every sandbox.
+	WorkerSessions WorkerSessions
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
 	// CarryStarts asks the owner of a session held to a carried start that
@@ -848,6 +851,10 @@ type supervised struct {
 	bridgeDigest string
 	bridgePath   string
 	coordDir     string
+	// workerLayout is the layout of the spec this session's sandbox on a
+	// worker was created from, as the runtime gave it. No sandbox is made
+	// in its place on another worker without one that matches.
+	workerLayout string
 	// gitAuthorEmail is fixed at container creation, so it tells the agent's
 	// own commits apart from Aether's even after a handoff or identity edit.
 	gitAuthorEmail string
@@ -1174,6 +1181,9 @@ type supervised struct {
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
 	gone bool
+	// launchStep is the protocol.SandboxStep a launch is at, empty once it
+	// ended. Unlike starting it is no build to wait for or take over.
+	launchStep string
 	// yielding marks the next sleep as one a start that waits asked for:
 	// it does not wait out the sleep delay.
 	yielding   bool

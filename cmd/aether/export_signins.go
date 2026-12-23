@@ -20,7 +20,6 @@ import (
 )
 
 // readHidden reads a line from the terminal fd without echo.
-var readHidden = term.ReadPassword
 
 // readPassphrase reads a line from the terminal without echo, prompting on
 // stderr. It refuses unless stdin and stderr are both terminals, so a script

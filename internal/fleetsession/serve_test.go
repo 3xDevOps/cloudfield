@@ -191,10 +191,9 @@ func (f *service) assigned(teams ...string) func() fleet.ReportReply {
 	return documents(docs...)
 }
 
-// serve runs fleetlink.Serve with opts on the bench's machine, where kvm is
-// what its self-test finds. stop ends it and gives its error, and ended
-// waits until it ended by itself.
-func (f *service) serve(opts fleetlink.Options, kvm error) (stop, ended func() error) {
+// machined is opts with the bench's machine, where kvm is what its
+// self-test finds.
+func (f *service) machined(opts fleetlink.Options, kvm error) fleetlink.Options {
 	opts.Machine = fleetlink.Machine{
 		DataDir: f.dir, Host: hostprobe.Host{Root: f.t.TempDir()},
 		KVM:   func() error { return kvm },
@@ -205,6 +204,14 @@ func (f *service) serve(opts fleetlink.Options, kvm error) (stop, ended func() e
 	opts.VMs = func(context.Context) (int, error) { return 0, nil }
 	opts.Released = func() error { return nil }
 	opts.Capacity = func() (int, uint64, uint64) { return 96, 768 << 30, 2 << 40 }
+	return opts
+}
+
+// serve runs fleetlink.Serve with opts on the bench's machine, where kvm is
+// what its self-test finds. stop ends it and gives its error, and ended
+// waits until it ended by itself.
+func (f *service) serve(opts fleetlink.Options, kvm error) (stop, ended func() error) {
+	opts = f.machined(opts, kvm)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- fleetlink.Serve(ctx, f.dir, opts) }()

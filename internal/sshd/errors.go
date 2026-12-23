@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -74,6 +75,9 @@ func rpcError(err error) *protocol.Error {
 	}
 	if errors.Is(err, permissions.ErrNoAccess) {
 		return &protocol.Error{Code: protocol.CodeNotFound, Message: store.ErrNotFound.Error()}
+	}
+	if refusal := (*fallback.NoModelUsageError)(nil); errors.As(err, &refusal) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: err.Error()}
 	}
 	code := protocol.CodeInternal
 	switch mirrorKind(err) {

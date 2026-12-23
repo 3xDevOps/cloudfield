@@ -713,8 +713,13 @@ func TestAgentLoginUsageCredits(t *testing.T) {
 	}
 	e.seed(t, bo.ID, "lgn-bos0000000", "bos", "bo@work.example.test")
 
+	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
+	fallback.NoteModelRunOut(work, "fable", nil, time.Now())
 	if perr := set(e.member.ID, "claude", "lgn-work000000", true); perr != nil {
 		t.Fatal(perr)
+	}
+	if len(fallback.ModelRefusals(work)) > 0 {
+		t.Fatal("turning credits on kept the old model refusal")
 	}
 	out, raw := e.list(t, e.member.ID)
 	if out.Logins[0].UsageCredits || !out.Logins[1].UsageCredits || strings.Count(raw, "usage_credits") != 1 {
@@ -776,8 +781,12 @@ func TestAgentLoginListReportsCredits(t *testing.T) {
 		t.Fatalf("before any report: %s; want no credits state", raw)
 	}
 	fallback.NoteRunOut(work, "claude", at)
+	fallback.NoteModelRunOut(work, "fable", nil, at)
 	fallback.NoteCredits(spare, "claude", true, at)
 	out, raw := e.list(t, e.member.ID)
+	if held := out.Logins[1].ModelRefusals["fable"]; held.KnownReset || !held.Until.Equal(at.Add(30*time.Minute)) || len(out.Logins[2].ModelRefusals) != 0 {
+		t.Fatalf("want a temporary Fable refusal on work alone, got %s", raw)
+	}
 	if out.Logins[1].CreditsRefusedUntil != nil || out.Logins[2].UsingCreditsAt == nil || !out.Logins[2].UsingCreditsAt.Equal(at) || out.Logins[1].UsingCreditsAt != nil {
 		t.Fatalf("with the switch off: %s; want credits in use on spare alone", raw)
 	}
@@ -906,8 +915,8 @@ func TestNamedCodexProtocol(t *testing.T) {
 	if _, callErr := e.srv.AssistantLocal(member).Call(ctx, protocol.MethodRunLaunch, body); callErr == nil {
 		t.Fatal("assistant selected a named Codex login")
 	}
-	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginUsageCredits} {
-		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "shared": true, "usage_credits": true, "login_ids": []string{"default", id}}); perr == nil {
+	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit} {
+		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "shared": true, "usage_credits": true, "usage_limit": 60, "login_ids": []string{"default", id}}); perr == nil {
 			t.Fatal(method)
 		}
 	}

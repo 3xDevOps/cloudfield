@@ -300,6 +300,83 @@ func TestUnprompted(t *testing.T) {
 	}
 }
 
+func TestLastMessageSkipsAStoredItemWithNoMessage(t *testing.T) {
+	l := storedLog(t,
+		Item{Kind: KindTurnStart},
+		Item{Kind: KindMessage, Message: &Message{Role: "assistant", MessageID: "a", Text: "Done: "}},
+		Item{Kind: KindMessage},
+		Item{Kind: KindMessage, Message: &Message{Role: "assistant", MessageID: "a", Text: "PR #7"}},
+	)
+	if got := LastMessage(l); got != "Done: PR #7" {
+		t.Fatalf("LastMessage = %q, want %q", got, "Done: PR #7")
+	}
+}
+
+func storedLog(t *testing.T, items ...Item) *Log {
+	t.Helper()
+	l, err := OpenLog(filepath.Join(t.TempDir(), "run.items.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	for _, it := range items {
+		if err := l.Append(&it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return l
+}
+
+func TestPendingRequestsSkipAStoredItemWithNoRequest(t *testing.T) {
+	l := storedLog(t,
+		Item{Kind: KindTurnStart},
+		Item{Kind: KindRequest, Request: &Request{ID: "a", RPCID: "1", Status: RequestPending}},
+		Item{Kind: KindRequest},
+		Item{Kind: KindRequest, Request: &Request{ID: "b", RPCID: "2", Status: RequestPending}},
+	)
+	got := PendingRequests(l)
+	if len(got) != 2 || got[0].ID != "a" || got[1].ID != "b" {
+		t.Fatalf("PendingRequests = %+v, want a and b", got)
+	}
+}
+
+func TestLoggedRequestsAreIncompleteWithAStoredItemWithNoRequest(t *testing.T) {
+	l := storedLog(t,
+		Item{Kind: KindTurnStart},
+		Item{Kind: KindRequest},
+		Item{Kind: KindRequest, Request: &Request{ID: "b", RPCID: "2", Status: RequestPending}},
+	)
+	if ids, ok := LoggedRequestRPCs(l); ok || !ids["2"] {
+		t.Fatalf("LoggedRequestRPCs = %v, %v; want 2 and not ok", ids, ok)
+	}
+}
+
+func TestRestoreSettlesAnIncompleteTaskRecord(t *testing.T) {
+	l := storedLog(t,
+		Item{Kind: KindTurnStart, Turn: 1},
+		Item{Kind: KindToolCall, Turn: 1, ToolCall: &ToolCall{ID: "call-1", ToolName: "CronCreate", Status: "completed", RawInput: []byte(`{}`)}},
+		Item{Kind: KindToolCall, Turn: 1, ToolCall: &ToolCall{ID: "call-2", Status: "completed", Task: &ToolTask{ID: "bg-1", Status: "running"}}},
+		Item{Kind: KindToolCall, Turn: 1},
+		Item{Kind: KindTurnEnd, Turn: 1, StopReason: "end_turn"},
+	)
+	path := l.path
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	s, rec := startMock(t, m, Config{ClaudeCode: true, LogPath: path, SessionID: m.sessionID()})
+	rec.waitIdle(t)
+	stopped := LastItem(s.Log(), KindToolCall).ToolCall
+	if stopped == nil || stopped.ID != "call-2" || stopped.Task.Status != "stopped" {
+		t.Errorf("last tool call = %+v, want call-2 with its task stopped", stopped)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.wakeups.crons["call-1"]; !ok {
+		t.Errorf("wakeups = %v, want that of call-1", s.wakeups.crons)
+	}
+}
+
 func TestLastMessageIsTheMainAgentsLastMessageOfTheNewestTurn(t *testing.T) {
 	l, err := OpenLog(filepath.Join(t.TempDir(), "run.items.jsonl"))
 	if err != nil {

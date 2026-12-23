@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -107,5 +109,28 @@ func TestRecordWorkspaceOriginToleratesARefusal(t *testing.T) {
 	}
 	if want := "workspace origin -> " + upstream + "\n"; out != want {
 		t.Fatalf("printed %q, want %q", out, want)
+	}
+}
+
+func TestLinkKeepsASettingChangedMeanwhile(t *testing.T) {
+	info := &fakeReply{}
+	fakeLinkedServer(t, map[string]*fakeReply{protocol.MethodServerInfo: info})
+	linked, err := cli.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.byParams = func(json.RawMessage) any {
+		changed := linked
+		changed.AutoUpdate = "off"
+		if serr := cli.Save(changed); serr != nil {
+			t.Error(serr)
+		}
+		return protocol.ServerInfoResult{ServerVersion: "v1.0.0", ProtocolVersion: protocol.Version}
+	}
+	if err = runLink([]string{linked.Addr}); err != nil {
+		t.Fatal(err)
+	}
+	if saved, serr := cli.Saved(); serr != nil || saved.AutoUpdates() {
+		t.Fatalf("saved = %+v, %v, want automatic updates off", saved, serr)
 	}
 }

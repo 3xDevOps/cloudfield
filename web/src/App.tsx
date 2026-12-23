@@ -13,7 +13,9 @@ import { bindRouteToUrl, handedLink, onHandedLink, onHandedLinkForgotten } from 
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { scriptReloadKey } from '@/app/script-load-script'
 import { useStore } from '@/store'
+import { unsavedFiles } from '@/store/files'
 import { connect } from '@/store/sync'
+import { gatedBy } from '@/store/updates'
 import { SignInScreen } from '@/routes/onboarding/sign-in'
 
 // The phone tab bar's height includes the bottom inset; a page's docked bar sets its own height.
@@ -39,14 +41,14 @@ export function App() {
   const gatewayRestarting = useStore((s) => s.gatewayRestarting)
   const epoch = useStore((s) => s.connectionEpoch)
   const resetConnection = useStore((s) => s.resetConnection)
-  const dirty = useStore((s) => Object.values(s.drafts).some((draft) => draft.content !== draft.baseContent || draft.saving))
+  const dirty = useStore(unsavedFiles)
   const onboardingRoute = useStore((s) => s.route.name === 'onboarding')
   const unlinked = useStore((s) => s.hydrated && s.linkStatus?.server_configured === false)
   // The sign-in screen talks to the local gateway, which a dead token or a stopped gateway cannot reach.
   const linkingAnother = useStore((s) => s.route.name === 'onboarding' && s.route.params.link === 'another' && !s.streamDead && s.unreachable !== 'gateway')
   // The server enforces the floor; this only explains it, and it outranks
   // every other screen because the server refuses everything else.
-  const gated = useStore((s) => s.updateRequired !== null || s.update?.client_update_required === true)
+  const gated = useStore((s) => gatedBy(s, s.update) && !s.updateBehindShell)
   const [handed, setHanded] = useState(handedLink)
   useEffect(() => onHandedLink(setHanded), [])
   useEffect(() => onHandedLinkForgotten(() => setHanded(null)), [])

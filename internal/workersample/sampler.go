@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/bits"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -32,10 +34,31 @@ type Sources struct {
 	Slice func(teamkey.Key) (SliceReading, error)
 	// Disk is what one team holds on the machine's disk. It fails when it
 	// could not count all of it.
-	Disk func(context.Context, teamkey.Key) (uint64, error)
+	Disk func(context.Context, teamkey.Key, *disk.FileSet) (uint64, error)
 	// Machine reads the machine. A reading with nil fields comes with the
 	// error that explains them.
 	Machine func() (MachineReading, error)
+	// Reserve measures what the machine's own work uses outside the
+	// slices and folders of teams, the teams of the sample being built.
+	// It never reads what the other amounts leave over. A reading with
+	// nil fields comes with the error that explains them. A nil Reserve
+	// leaves the reserve out of every sample.
+	Reserve func(ctx context.Context, teams []teamkey.Key, files *disk.FileSet) (ReserveReading, error)
+}
+
+// ReserveReading is what the machine's own work has used outside every
+// team of a sample. A nil field was not measured.
+type ReserveReading struct {
+	// CPUUsec is its CPU time since boot.
+	CPUUsec *uint64
+	// CPUReadAt is when CPUUsec was read, if earlier than the return.
+	CPUReadAt time.Time
+	// MemoryBytes is the memory it holds less its file cache, which the
+	// machine reads as unused.
+	MemoryBytes *uint64
+	// DiskBytes is what it has written on the file system the machine's
+	// disk reading is of.
+	DiskBytes *uint64
 }
 
 // SliceReading is a team slice's CPU time since it was made and the
@@ -53,7 +76,11 @@ type MachineReading struct {
 	MemoryBytes     *uint64
 	MemoryFreeBytes *uint64
 	DiskBytes       *uint64
-	DiskFreeBytes   *uint64
+	// DiskFreeBytes is what a team's write can still take.
+	DiskFreeBytes *uint64
+	// DiskHeldBackBytes is free on the disk and kept from every write
+	// but a privileged one. It is no part of DiskFreeBytes.
+	DiskHeldBackBytes *uint64
 }
 
 // CPUTime is the time all CPUs of the machine spent idle, and their time
@@ -64,9 +91,9 @@ type CPUTime struct{ Idle, Total uint64 }
 type Source string
 
 const (
-	// SourceReserve is always a gap: the machine has no reading of what
-	// its own work uses outside every team, and a sample never fills it
-	// in from what the other amounts leave.
+	// SourceReserve is a gap with no error where Sources has no Reserve.
+	// A sample never fills the reserve in from what the other amounts
+	// leave.
 	SourceReserve       Source = "reserve"
 	SourceMachineCPU    Source = "machine cpu"
 	SourceMachineMemory Source = "machine memory"
@@ -93,13 +120,15 @@ const (
 	machineSeries seriesKind = iota
 	sliceSeries
 	vmSeries
+	reserveSeries
 )
 
 type seriesKey struct {
 	kind       seriesKind
 	team       teamkey.Key
-	vm         string
+	id         string
 	generation int64
+	unit       uint64
 }
 
 // point is one reading of a counter. total is set for the machine only.
@@ -152,9 +181,8 @@ func (s *Sampler) Observe(ctx context.Context) (Sample, error) {
 	return sample, err
 }
 
-// ObserveWithGaps reads every source once and returns the sample with the gaps it
-// has. It fails, with no sample, when the inventory fails or names a team,
-// a VM or a state that the sample's rules refuse.
+// ObserveWithGaps returns a sample and its gaps. It fails without a sample
+// if the inventory fails, contains invalid entries or assignments change.
 //
 // A CPU amount is present once Observe has read its counter for a whole
 // Window with no more than two Intervals between calls, and starts over
@@ -206,10 +234,24 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 		CPUWindowMS: int(Window / time.Millisecond),
 		Teams:       []Team{},
 	}
-	gaps := []Gap{{Source: SourceReserve}}
-	gaps = append(gaps, s.machine(&sample)...)
+	keys := slices.Sorted(maps.Keys(groups))
+	m, machineErr := s.src.Machine()
+	machineGaps := s.machine(&sample, m, machineErr)
+	// Reserve and team walks share one budget. Leave time for guests
+	// and the reply even when the challenge arrived late.
+	budget := time.Second
+	if end, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(end)/2)
+	}
+	walk, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	// The store owns images pinned by teams. Of files linked only
+	// between teams, the first team in key order counts each one.
+	var files disk.FileSet
+	gaps := s.reserve(walk, &sample, keys, m.DiskHeldBackBytes, &files)
+	gaps = append(gaps, machineGaps...)
 
-	for _, key := range slices.Sorted(maps.Keys(groups)) {
+	for _, key := range keys {
 		if err = ctx.Err(); err != nil {
 			return Sample{}, nil, err
 		}
@@ -218,16 +260,25 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 			gaps = append(gaps, Gap{Source: SourceSlice, Team: key, Err: sliceErr})
 		} else {
 			team.Slice.MemoryBytes = &slice.MemoryBytes
-			team.Slice.CPUMillicores = s.usecRate(seriesKey{kind: sliceSeries, team: key}, slice.CPUUsec)
+			team.Slice.CPUMillicores = s.usecRate(seriesKey{kind: sliceSeries, team: key}, slice.CPUUsec, s.now())
 		}
 		if err = ctx.Err(); err != nil {
 			return Sample{}, nil, err
 		}
-		if bytes, diskErr := s.src.Disk(ctx, key); diskErr != nil {
+		var bytes uint64
+		diskErr := walk.Err()
+		if diskErr == nil {
+			bytes, diskErr = s.src.Disk(walk, key, &files)
+		}
+		if diskErr != nil {
 			gaps = append(gaps, Gap{Source: SourceSliceDisk, Team: key, Err: diskErr})
 		} else {
 			team.Slice.DiskBytes = &bytes
 		}
+		sample.Teams = append(sample.Teams, team)
+	}
+	for i, key := range keys {
+		team := &sample.Teams[i]
 		for _, session := range groups[key] {
 			if err = ctx.Err(); err != nil {
 				return Sample{}, nil, err
@@ -244,12 +295,11 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 				vm.Helpers = use.Helpers
 				vm.Use.MemoryBytes, vm.Use.DiskBytes = use.MemoryBytes, use.DiskBytes
 				if use.CPUUsec != nil {
-					vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation}, *use.CPUUsec)
+					vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation, use.UnitInode}, *use.CPUUsec, s.now())
 				}
 			}
 			team.VMs = append(team.VMs, vm)
 		}
-		sample.Teams = append(sample.Teams, team)
 	}
 
 	if err = ctx.Err(); err != nil {
@@ -260,11 +310,41 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 			delete(s.series, key)
 		}
 	}
+	// Both the reserve and the team readings depend on this exact set.
+	if !slices.Equal(keys, slices.Sorted(slices.Values(s.src.AssignedTeams()))) {
+		return Sample{}, nil, errors.New("workersample: assignments changed during observation")
+	}
+	if err = ctx.Err(); err != nil {
+		return Sample{}, nil, err
+	}
 	return sample, gaps, nil
 }
 
-func (s *Sampler) machine(sample *Sample) []Gap {
-	m, err := s.src.Machine()
+// reserve fills in the reserve of sample from its own reading. The disk's
+// held-back room is the machine's own and no team's, so it counts here.
+func (s *Sampler) reserve(ctx context.Context, sample *Sample, teams []teamkey.Key, heldBack *uint64, files *disk.FileSet) []Gap {
+	if s.src.Reserve == nil {
+		return []Gap{{Source: SourceReserve}}
+	}
+	r, err := s.src.Reserve(ctx, teams, files)
+	sample.Reserve.MemoryBytes = r.MemoryBytes
+	if r.CPUUsec != nil {
+		// A withdrawn team's entire counter enters the sum. Only compare
+		// readings that excluded the same sorted list of team keys.
+		key := seriesKey{kind: reserveSeries, id: fmt.Sprint(teams)}
+		sample.Reserve.CPUMillicores = s.usecRate(key, *r.CPUUsec, cmp.Or(r.CPUReadAt, s.now()))
+	}
+	if r.DiskBytes != nil && heldBack != nil && *r.DiskBytes <= math.MaxUint64-*heldBack {
+		disk := *r.DiskBytes + *heldBack
+		sample.Reserve.DiskBytes = &disk
+	}
+	if r.CPUUsec == nil || r.MemoryBytes == nil || sample.Reserve.DiskBytes == nil {
+		return []Gap{{Source: SourceReserve, Err: err}}
+	}
+	return nil
+}
+
+func (s *Sampler) machine(sample *Sample, m MachineReading, err error) []Gap {
 	var gaps []Gap
 	sample.Machine = Amount{CPUMillicores: m.CPUMillicores, MemoryBytes: m.MemoryBytes, DiskBytes: m.DiskBytes}
 	sample.Free.MemoryBytes, sample.Free.DiskBytes = m.MemoryFreeBytes, m.DiskFreeBytes
@@ -287,8 +367,8 @@ func (s *Sampler) machine(sample *Sample) []Gap {
 
 // usecRate is the thousandths of a CPU that the counter of key, in
 // microseconds of CPU time, has used over the last Window, or nil.
-func (s *Sampler) usecRate(key seriesKey, usec uint64) *uint64 {
-	p := point{at: s.now(), value: usec}
+func (s *Sampler) usecRate(key seriesKey, usec uint64, at time.Time) *uint64 {
+	p := point{at: at, value: usec}
 	base, ok := s.window(key, p)
 	if !ok {
 		return nil

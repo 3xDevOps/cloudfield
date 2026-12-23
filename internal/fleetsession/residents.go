@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/wakepool"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
@@ -34,13 +35,15 @@ import (
 // An egress list is set for the generation the checks record and no
 // other, and a list gives the controller's VMs of the recorded generation
 // and reads nothing else of the machine. A session of another team, of the team's
-// other controller and one nobody has are refused alike. The machine's
-// group is not one controller's to freeze, thaw or read.
+// other controller and one nobody has are refused alike. A controller
+// freezes nothing: it thaws its own team's VMs at the machine's fence,
+// where the machine has one (Group).
 //
 // A controller pauses, resumes and stops its own VM of the
-// generation the checks and the machine both record, and is answered a
-// repeat of its own call alone. A call with no ID, a save, and a call that
-// makes, starts or removes a VM are not taken. A call on a VM the machine
+// generation the checks and the machine both record, boots it again once
+// it started and is stopped, and is answered a repeat of its own call
+// alone. A call with no ID, a save, and a call that makes a VM, starts
+// one for the first time or removes one are not taken. A call on a VM the machine
 // cannot read is neither carried out nor refused.
 //
 // Create and FirstBoot make and first start a VM under the team's serve
@@ -60,6 +63,12 @@ type Residents struct {
 	creating map[string]chan struct{}
 	// removals is set by BindRemovals.
 	removals *workerrelease.Removals
+	// stages is set by BindStages.
+	stages *stages
+	// accounts is set by BindAccounts.
+	accounts *Accounts
+	// claims is set by BindClaims.
+	claims func() ([]Staged, error)
 }
 
 // outlet opens a stream on one link's connection, which ends with ctx.
@@ -87,9 +96,9 @@ func refused(err error) error {
 }
 
 // taken is the calls a controller makes on its own VM: those that change
-// a VM that exists, start none and write none down. A save is the
-// machine's own to make.
-var taken = map[string]bool{"pause": true, "resume": true, "stop": true}
+// a VM that exists and write none down. A boot starts only a VM that
+// started before and is stopped; a save is the machine's own to make.
+var taken = map[string]bool{"pause": true, "resume": true, "stop": true, "boot": true}
 
 func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	l, err := r.sessions.link(ctx)
@@ -101,6 +110,17 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	if op := req.GetOp(); req.GetOpId() == "" || !taken[op] && op != "" {
 		reply.Error = "this machine does not take that call on a VM from a team's controller yet"
 		return reply, nil
+	}
+	// A boot waits the turn the session's exports and releases take, so
+	// none reads or removes the VM while it starts. Where the machine
+	// keeps accounts, every call that wakes a VM or puts it to sleep
+	// takes it, so the accounts are told of each in the order it happened.
+	if op := req.GetOp(); op == "boot" || op != "" && r.accounted() != nil {
+		leave, turnErr := r.turn(ctx, l.Team.String()+"/"+req.GetRunId())
+		if turnErr != nil {
+			return nil, status.FromContextError(turnErr).Err()
+		}
+		defer leave()
 	}
 	record, err := r.sessions.worker.VM(l, req.GetRunId())
 	if errors.Is(err, workercheck.ErrNoSuchSession) {
@@ -120,14 +140,48 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		reply.Error = fmt.Sprintf("the session has no VM of generation %d on this machine", req.GetGeneration())
 		return reply, nil
 	}
+	// Asking for an earlier answer is no operation on the VM.
+	if req.GetOp() != "" {
+		done, heldErr := r.during(l.Team)
+		if heldErr != nil {
+			return nil, heldErr
+		}
+		defer done()
+	}
+	if req.GetOp() == "boot" {
+		ctx = hostvm.LaterBoot(ctx, record.Generation, func() error { return r.wakes(l, record) })
+	}
 	id := callID(record.Controller, req)
+	settle := func(Outcome) {}
+	if op := req.GetOp(); (op == "boot" || op == "resume") && r.accounted() != nil {
+		// A wake this machine answered before asks for no floor again.
+		earlier, askErr := r.teams.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration()})
+		if askErr != nil {
+			return nil, errUntaken
+		}
+		if !earlier.GetRepeat() {
+			var noFloor *errNoFloor
+			if settle, err = r.floor(l.Team, req.GetRunId(), req.GetGeneration(), wakepool.Wake, id, 0); errors.As(err, &noFloor) {
+				reply.Error, reply.RefusedClass = noFloor.Error(), string(noFloor.class)
+				return reply, nil
+			} else if err != nil {
+				return nil, errUntaken
+			}
+		}
+	}
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: req.GetOp(),
 	})
+	settle(outcome(answer.GetStatus(), err))
 	if err != nil {
 		return nil, errUntaken
 	}
-	reply.Status, reply.Repeat, reply.State = answer.GetStatus(), answer.GetRepeat(), answer.GetState()
+	// Not for an answer read again from the record: the session may have
+	// woken since, and that wake's floor is not this call's to give up.
+	if op := req.GetOp(); (op == "pause" || op == "stop") && answer.GetStatus() == hostcall.StatusDone && !answer.GetRepeat() {
+		r.slept(l.Team, req.GetRunId(), req.GetGeneration())
+	}
+	reply.Status, reply.Repeat, reply.State, reply.RefusedClass = answer.GetStatus(), answer.GetRepeat(), answer.GetState(), answer.GetRefusedClass()
 	// The machine's own words name its paths and its other VMs.
 	switch {
 	case hostcall.NeverReceived(answer):
@@ -142,6 +196,25 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	return reply, nil
 }
 
+// wakes is nil while the stopped VM the checks wrote down as record may
+// start again for l's controller, asked at the moment it would: this
+// machine starts a VM for the team, the record is the session's on l
+// still, and the VM's end has not come. It asks for no order: a VM that
+// exists is woken under a withdrawal too.
+func (r *Residents) wakes(l *workercheck.Link, record workercheck.VMRecord) error {
+	if err := r.sessions.MayStart(l.Team); err != nil {
+		return err
+	}
+	held, err := r.sessions.worker.VM(l, record.Session)
+	if err != nil || held.Grant != record.Grant || held.Generation != record.Generation {
+		return errors.New("the session's record is no longer of this VM on its controller's link")
+	}
+	if !record.EndsAt.IsZero() && !r.now().Before(record.EndsAt) {
+		return errors.New("the VM's end has come")
+	}
+	return nil
+}
+
 // callID names a call in the team's record of calls and answers by who
 // made it and the VM it is on as well as its own ID, so that one ID from
 // two controllers, or for two sessions or generations, is two calls and
@@ -149,6 +222,51 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 func callID(controller string, req *hostpb.CallRequest) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %d %q", controller, req.GetRunId(), req.GetGeneration(), req.GetOpId()))
 	return hex.EncodeToString(sum[:])
+}
+
+// Admitted is the admission this machine stored when it first accepted
+// the create of generation of the link's own session, with the time on
+// this machine's clock then: the checks' own record, never rewritten, so
+// it is answered the same after a restart and on a later link of the same
+// controller. It is answered for a generation that stands, was replaced or
+// was removed, until the checks settled it. A session of another team, of
+// the team's other controller and a generation this machine has no record
+// of are refused alike, and so is a generation whose create this machine
+// refused before it made a VM. It is not a Host call, and nothing carries
+// one to it yet.
+func (r *Residents) Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return workercheck.Admission{}, refused(err)
+	}
+	admission, err := r.sessions.worker.Admitted(l, run, generation)
+	switch {
+	case errors.Is(err, workercheck.ErrNoSuchSession):
+		return workercheck.Admission{}, errNoSession
+	case errors.Is(err, workercheck.ErrNoReference):
+		return workercheck.Admission{}, status.Error(codes.FailedPrecondition, "this machine stored no admission for that generation")
+	case errors.Is(err, workercheck.ErrUnmade):
+		return workercheck.Admission{}, status.Error(codes.FailedPrecondition, "this machine refused that generation's create before it made a VM")
+	case err != nil:
+		return workercheck.Admission{}, refused(err)
+	}
+	return admission, nil
+}
+
+// Made returns the admission only when first boot would accept the
+// create. A listed VM can survive a crash before the worker records
+// that the create finished.
+func (r *Residents) Made(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return workercheck.Admission{}, refused(err)
+	}
+	if _, refusal, err := r.madeUnderOrder(ctx, l, run, generation); err != nil {
+		return workercheck.Admission{}, err
+	} else if refusal != "" {
+		return workercheck.Admission{}, status.Error(codes.FailedPrecondition, refusal)
+	}
+	return r.Admitted(ctx, run, generation)
 }
 
 func (r *Residents) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
@@ -190,13 +308,6 @@ func (r *Residents) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.Li
 		return nil, errUnread
 	}
 	return &hostpb.ListReply{Vms: vms}, nil
-}
-
-func (r *Residents) Group(ctx context.Context, _ *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
-	if _, err := r.sessions.Team(ctx); err != nil {
-		return nil, refused(err)
-	}
-	return nil, status.Error(codes.Unimplemented, "this machine's VMs are no one controller's to freeze, thaw or read as a group")
 }
 
 // Guests is the VMs a controller may open a stream into on l, for the
@@ -329,6 +440,9 @@ func (streams) Vsock(string, int64) (string, error) {
 // stream.
 func (s streams) OpenStream(run string, generation int64, extra []byte) (ssh.Channel, context.Context, error) {
 	r := s.residents
+	if f := r.sessions.fenced(); f != nil && !f.Forwarding(s.team) {
+		return nil, nil, errors.New("the team's VMs are held on this machine")
+	}
 	r.mu.Lock()
 	outlets := maps.Clone(r.outlets)
 	r.mu.Unlock()

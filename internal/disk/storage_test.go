@@ -32,17 +32,36 @@ func TestCancelDuringTreeWalkDiscardsPartialUsage(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	owner := func(name string) (string, string) {
-		switch name {
-		case "team/a":
+		if name == "team/a" || name == "team/b" {
+			if ctx.Err() != nil {
+				t.Fatal("continued to the second file after cancellation")
+			}
 			cancel()
-		case "team/b":
-			t.Fatal("continued to the second file after cancellation")
 		}
 		return "tree", name
 	}
 	u := componentTreeOwners(ctx, root.FS(), newSeen(root), owner, []string{"team"})
 	if ctx.Err() == nil || len(u.Entries) != 0 {
 		t.Fatalf("expected a cancelled walk without partial usage, got %+v", u)
+	}
+}
+
+func TestStoredTreeCancelsTopLevelListings(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "team"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".", "team"} {
+		var served int
+		ctx, cancel := context.WithCancel(t.Context())
+		tree := sessionTrees{
+			FS:  endlessStorage{FS: os.DirFS(dir), dir: name, served: &served},
+			ctx: ctx, owner: componentOwner, all: true, listed: make(map[string]int),
+		}
+		cancel()
+		if _, err := tree.ReadDir(name); !errors.Is(err, context.Canceled) || served > 1024 {
+			t.Fatalf("listing %s read %d entries, error %v", name, served, err)
+		}
 	}
 }
 

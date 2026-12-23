@@ -1059,6 +1059,10 @@ func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID,
 	return r, err
 }
 
+func (*fakeRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
+	return false, nil
+}
+
 func (*fakeRuns) WakeRefusal(string, domain.LaunchMode) error { return nil }
 
 func (*fakeRuns) AgentOverridden(string) bool { return false }

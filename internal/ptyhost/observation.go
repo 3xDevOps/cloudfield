@@ -94,33 +94,48 @@ func screenColor(mode uint32, value int) ScreenColor {
 	}
 }
 
+// observationLocked reads the session and its screen. With the screen off it
+// returns what it knows without one together with ErrSnapshotUnavailable.
 func (s *session) observationLocked() (ScreenObservation, error) {
 	if s.stopped {
 		return ScreenObservation{}, ErrNoSession
 	}
-	if s.screen == nil || s.screen.term == nil {
+	if s.screen == nil {
 		return ScreenObservation{}, ErrSnapshotUnavailable
 	}
-	t := s.screen.term
-	m := t.DecPrivateModes()
 	o := ScreenObservation{
 		Generation: s.generation, Incarnation: s.resumeID,
 		Position: s.currentPositionLocked(), Revision: s.revision,
 		GeometryRevision: s.geometryRevision, Cols: s.screen.cols, Rows: s.screen.rows,
-		Cursor:    ScreenCursor{X: t.CursorX(), Y: t.CursorY(), Visible: !t.IsCursorHidden()},
-		Alternate: t.IsAltBufferActive(), Ended: s.ended,
-		Modes: TerminalModes{ApplicationCursorKeys: m.ApplicationCursorKeys,
-			ApplicationKeypad: m.ApplicationKeypad, BracketedPaste: m.BracketedPasteMode,
-			MouseTracking: m.MouseTrackingMode, MouseEncoding: m.MouseEncoding, SendFocus: m.SendFocus},
-		Snapshot: s.screenSnapshotLocked(), Lines: make([]ScreenLine, t.Rows()),
+		Ended: s.ended,
 	}
 	if s.protocolErr != nil {
 		o.ProtocolError = s.protocolErr.Error()
 	}
-	if s.screen.palette != nil {
-		o.Palette = append([]uint32(nil), s.screen.palette.colors[:]...)
+	seen := o
+	seen.Snapshot = s.screenSnapshotLocked()
+	if s.screen.term != nil {
+		s.screen.guard(func() { s.screen.observe(&seen) })
 	}
-	o.UnsupportedGraphics = append([]string(nil), s.screen.unsupportedGraphics...)
+	if s.screen.term == nil {
+		return o, ErrSnapshotUnavailable
+	}
+	if s.screen.palette != nil {
+		seen.Palette = append([]uint32(nil), s.screen.palette.colors[:]...)
+	}
+	seen.UnsupportedGraphics = append([]string(nil), s.screen.unsupportedGraphics...)
+	return seen, nil
+}
+
+func (s *terminalScreen) observe(o *ScreenObservation) {
+	t := s.term
+	m := t.DecPrivateModes()
+	o.Cursor = ScreenCursor{X: t.CursorX(), Y: t.CursorY(), Visible: !t.IsCursorHidden()}
+	o.Alternate = t.IsAltBufferActive()
+	o.Modes = TerminalModes{ApplicationCursorKeys: m.ApplicationCursorKeys,
+		ApplicationKeypad: m.ApplicationKeypad, BracketedPaste: m.BracketedPasteMode,
+		MouseTracking: m.MouseTrackingMode, MouseEncoding: m.MouseEncoding, SendFocus: m.SendFocus}
+	o.Lines = make([]ScreenLine, t.Rows())
 	buf := t.Buffer()
 	cells := make([]ScreenCell, t.Rows()*t.Cols())
 	var text strings.Builder
@@ -150,7 +165,6 @@ func (s *session) observationLocked() (ScreenObservation, error) {
 		text.WriteString(row.Text)
 	}
 	o.Text = text.String()
-	return o, nil
 }
 
 func (h *Host) ObserveSession(key SessionKey) (ScreenObservation, error) {
@@ -285,12 +299,21 @@ func (h *Host) WaitSession(ctx context.Context, key SessionKey, request WaitRequ
 		_, missing, truncated := s.outputBoundaryLocked(request.AfterOutput)
 		outputMatch := request.AfterOutput != nil && (missing || truncated || s.currentPositionLocked() != *request.AfterOutput)
 		matched := (request.AfterRevision != 0 && s.revision != request.AfterRevision) || outputMatch || (request.Ended && s.ended)
+		noScreen := false
 		if request.Contains != "" && s.screen != nil {
-			matched = matched || strings.Contains(s.visibleTextLocked(), request.Contains)
+			text := ""
+			if s.screen.term != nil {
+				s.screen.guard(func() { text = s.screen.visibleText() })
+			}
+			noScreen = s.screen.term == nil
+			matched = matched || (!noScreen && strings.Contains(text, request.Contains))
 		}
-		if matched || timedOut || s.ended {
+		if matched || timedOut || s.ended || noScreen {
 			o, err := s.observationLocked()
 			s.mu.Unlock()
+			if request.Contains == "" && errors.Is(err, ErrSnapshotUnavailable) && o.Generation != 0 {
+				err = nil
+			}
 			return WaitObservation{Screen: o, Matched: matched && !timedOut, TimedOut: timedOut,
 				MissingCursor: request.AfterOutput != nil && missing, Truncated: request.AfterOutput != nil && truncated}, err
 		}
@@ -309,8 +332,8 @@ func (h *Host) WaitSession(ctx context.Context, key SessionKey, request WaitRequ
 	}
 }
 
-func (s *session) visibleTextLocked() string {
-	t := s.screen.term
+func (s *terminalScreen) visibleText() string {
+	t := s.term
 	buf := t.Buffer()
 	var text strings.Builder
 	for y := range t.Rows() {

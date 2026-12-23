@@ -422,7 +422,9 @@ type Profile struct {
 	// Capabilities.Status, not this map, declares a reporter.
 	StatusFiles map[string][]byte
 	// InstallScript is the vendor's install command, run in the member's
-	// terminal. It must install into ~/.local/bin.
+	// terminal. It must install into ~/.local/bin. An npm one passes --force,
+	// except OpenCode's: npm refuses to replace a launcher another installer
+	// put there.
 	InstallScript string
 	// LoginCommand is the vendor's sign-in command, run in the member's
 	// terminal. DeviceLogin marks one that prints a URL and code and then
@@ -606,7 +608,7 @@ var profiles = map[string]Profile{
 		ConversationFiles:  []string{".codex/sessions/*/*/*/" + codexRollout, ".codex/archived_sessions/" + codexRollout},
 		ConversationID:     uuidID,
 		// --prefix keeps the install inside the member's persistent home.
-		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @openai/codex; else echo \"npm is not in this environment's PATH, and codex installs through npm\" >&2; false; fi",
+		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --force --prefix \"$HOME/.local\" @openai/codex; else echo \"npm is not in this environment's PATH, and codex installs through npm\" >&2; false; fi",
 		LoginCommand:  "codex login --device-auth",
 		DeviceLogin:   true,
 		// Not "codex update": it installs into the image's global npm
@@ -636,7 +638,7 @@ var profiles = map[string]Profile{
 		StatusFiles:      map[string][]byte{agentstatus.PiExtensionName: agentstatus.PiExtension},
 		NPMPackage:       "@earendil-works/pi-coding-agent",
 		// The vendor's install instruction adds --ignore-scripts.
-		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" --ignore-scripts @earendil-works/pi-coding-agent; else echo \"npm is not in this environment's PATH, and pi installs through npm\" >&2; false; fi",
+		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --force --prefix \"$HOME/.local\" --ignore-scripts @earendil-works/pi-coding-agent; else echo \"npm is not in this environment's PATH, and pi installs through npm\" >&2; false; fi",
 		LoginCommand:  "pi",
 		// Not "pi update --self": it replaces files in place, under a
 		// running or starting pi.
@@ -734,6 +736,7 @@ var profiles = map[string]Profile{
 		// opencode-ai carries only OpenCode 1, as that installer does, and its
 		// postinstall puts the binary in place, so scripts run even where the
 		// member's npm configuration sets ignore-scripts.
+		// No --force: npm's refusal keeps an OpenCode 2 that is already there.
 		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --ignore-scripts=false --prefix \"$HOME/.local\" opencode-ai; else echo \"npm is not in this environment's PATH, and opencode installs through npm\" >&2; false; fi",
 		LoginCommand:  "opencode auth login",
 		// No UpdateScript: an upgrade can cross a major version that the
@@ -773,7 +776,7 @@ var profiles = map[string]Profile{
 		VMState:       []VMState{{Dir: ".copilot", Seed: []string{"config.json", "settings.json", "mcp-config.json"}}},
 		DenyNames:     []string{"config.json"},
 		NPMPackage:    "@github/copilot",
-		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @github/copilot; else echo \"npm is not in this environment's PATH, and copilot installs through npm\" >&2; false; fi",
+		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --force --prefix \"$HOME/.local\" @github/copilot; else echo \"npm is not in this environment's PATH, and copilot installs through npm\" >&2; false; fi",
 		// Not DeviceLogin: with no keychain, copilot login asks y/N before
 		// it stores the token.
 		LoginCommand: "copilot login --device-code",
@@ -803,7 +806,7 @@ var profiles = map[string]Profile{
 		PinnedLogins:  []string{".gemini/oauth_creds.json"},
 		DenyNames:     []string{"oauth_creds.json"},
 		NPMPackage:    "@google/gemini-cli",
-		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --prefix \"$HOME/.local\" @google/gemini-cli; else echo \"npm is not in this environment's PATH, and gemini installs through npm\" >&2; false; fi",
+		InstallScript: "if command -v npm >/dev/null 2>&1; then npm install -g --force --prefix \"$HOME/.local\" @google/gemini-cli; else echo \"npm is not in this environment's PATH, and gemini installs through npm\" >&2; false; fi",
 		LoginCommand:  "NO_BROWSER=true gemini",
 		UpdateScript:  npmUpdateScript("@google/gemini-cli", "gemini", `"$latest"`),
 	},

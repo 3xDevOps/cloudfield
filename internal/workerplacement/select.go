@@ -80,7 +80,10 @@ const maxReply = signed.MaxBytes
 // Service is a selection service reached over HTTP.
 type Service struct {
 	client *http.Client
+	base   string
 	url    string
+	// hold and finalize are empty for a service that takes no holds.
+	hold, finalize string
 }
 
 // At returns the selection service at e, which takes selections at path.
@@ -92,58 +95,73 @@ func At(e fleetlink.Endpoint, certificate tls.Certificate, path string) (Service
 	if err != nil {
 		return Service{}, err
 	}
-	var u *url.URL
-	if u, err = url.Parse(path); err != nil || !strings.HasPrefix(path, "/") || u.Path != path {
-		return Service{}, fmt.Errorf("the selection service's path %q: want /a/path, with nothing after it", path)
+	if err = servicePath(path); err != nil {
+		return Service{}, err
 	}
-	return Service{client: client, url: strings.TrimRight(e.URL, "/") + path}, nil
+	base := strings.TrimRight(e.URL, "/")
+	return Service{client: client, base: base, url: base + path}, nil
+}
+
+func servicePath(path string) error {
+	if u, err := url.Parse(path); err != nil || !strings.HasPrefix(path, "/") || u.Path != path {
+		return fmt.Errorf("the selection service's path %q: want /a/path, with nothing after it", path)
+	}
+	return nil
 }
 
 func (s Service) Select(ctx context.Context, r Request) (Reply, error) {
-	body, err := json.Marshal(r)
-	if err != nil {
-		return Reply{}, fmt.Errorf("worker placement: %w", err)
+	var reply Reply
+	if err := s.post(ctx, s.url, r, &reply); err != nil {
+		return Reply{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
+	return reply, nil
+}
+
+// post sends in to the path at to and reads the service's answer into out.
+func (s Service) post(ctx context.Context, to string, in, out any) error {
+	body, err := json.Marshal(in)
 	if err != nil {
-		return Reply{}, fmt.Errorf("worker placement: %w", err)
+		return fmt.Errorf("worker placement: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("worker placement: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return Reply{}, fmt.Errorf("%w: %w", ErrUnanswered, err)
+		return fmt.Errorf("%w: %w", ErrUnanswered, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusBadRequest:
-		return Reply{}, ErrMalformed
+		return ErrMalformed
 	case http.StatusForbidden:
-		return Reply{}, ErrDenied
+		return ErrDenied
 	case http.StatusConflict:
-		return Reply{}, ErrConflict
+		return ErrConflict
 	case http.StatusServiceUnavailable:
-		return Reply{}, ErrUnavailable
+		return ErrUnavailable
 	default:
-		return Reply{}, fmt.Errorf("%w: HTTP %d", ErrUnanswered, resp.StatusCode)
+		return fmt.Errorf("%w: HTTP %d", ErrUnanswered, resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 	if err != nil {
-		return Reply{}, fmt.Errorf("%w: %w", ErrUnanswered, err)
+		return fmt.Errorf("%w: %w", ErrUnanswered, err)
 	}
 	if len(raw) > maxReply {
-		return Reply{}, fmt.Errorf("%w: its answer is over %d bytes", ErrUnanswered, maxReply)
+		return fmt.Errorf("%w: its answer is over %d bytes", ErrUnanswered, maxReply)
 	}
-	var reply Reply
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err = dec.Decode(&reply); err != nil {
-		return Reply{}, fmt.Errorf("%w: %w", ErrUnanswered, err)
+	if err = dec.Decode(out); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnanswered, err)
 	}
 	if dec.More() {
-		return Reply{}, fmt.Errorf("%w: more follows its answer", ErrUnanswered)
+		return fmt.Errorf("%w: more follows its answer", ErrUnanswered)
 	}
-	return reply, nil
+	return nil
 }
 
 // statement is the create statement of r on worker under the serve order
@@ -154,6 +172,15 @@ func (r Request) statement(worker string, seq int64) placementv1.Statement {
 		Under: placementv1.UnderOrder, Seq: seq, Session: r.Session, Kind: r.Kind, Class: r.Class,
 		Generation: r.Generation, Shape: r.Shape, EndBy: r.EndBy, CreateID: r.CreateID, IssuedAt: r.IssuedAt, CreateBy: r.CreateBy,
 	}
+}
+
+// Statement is the create statement of r's selection, unsigned, and false
+// before a worker was selected and before its window to start was opened.
+func (r Reservation) Statement() (placementv1.Statement, bool) {
+	if !r.selected() || r.Request.IssuedAt.IsZero() {
+		return placementv1.Statement{}, false
+	}
+	return r.Request.statement(r.Worker, r.Seq), true
 }
 
 // selected returns the statement to sign for reply when reply is a

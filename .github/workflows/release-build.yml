@@ -213,6 +213,14 @@ jobs:
         env:
           BROWSER_IMAGE: ghcr.io/3xdevops/aether-browser:${{ inputs.tag }}-${{ matrix.arch }}
         run: make browser-smoke
+      # A promoted or retried release can predate the push script.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tools-commit }}
+          path: .push-tools
+          sparse-checkout: scripts/release-image-push.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
@@ -223,7 +231,7 @@ jobs:
       - name: Publish the tested architecture
         env:
           BROWSER_IMAGE: ghcr.io/3xdevops/aether-browser:${{ inputs.tag }}-${{ matrix.arch }}
-        run: docker push "$BROWSER_IMAGE"
+        run: sh .push-tools/scripts/release-image-push.sh "$BROWSER_IMAGE"
 
   browser-manifest:
     needs: browser-image
@@ -375,6 +383,13 @@ jobs:
         env:
           EDGE_IMAGE: ghcr.io/3xdevops/aether-edge:${{ inputs.tag }}-${{ matrix.arch }}
         run: sh scripts/edge-image-smoke.sh "$EDGE_IMAGE"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tools-commit }}
+          path: .push-tools
+          sparse-checkout: scripts/release-image-push.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
@@ -385,7 +400,7 @@ jobs:
       - name: Publish the tested architecture
         env:
           EDGE_IMAGE: ghcr.io/3xdevops/aether-edge:${{ inputs.tag }}-${{ matrix.arch }}
-        run: docker push "$EDGE_IMAGE"
+        run: sh .push-tools/scripts/release-image-push.sh "$EDGE_IMAGE"
 
   edge-manifest:
     needs: [release-inputs, edge-image]
@@ -887,6 +902,13 @@ jobs:
         env:
           STANDARD_IMAGE: ghcr.io/3xdevops/aether-standard:${{ inputs.tag }}-${{ matrix.arch }}
         run: sh scripts/standard-image-smoke.sh "$STANDARD_IMAGE"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tools-commit }}
+          path: .push-tools
+          sparse-checkout: scripts/release-image-push.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
@@ -895,7 +917,7 @@ jobs:
       - name: Publish the tested architecture
         env:
           STANDARD_IMAGE: ghcr.io/3xdevops/aether-standard:${{ inputs.tag }}-${{ matrix.arch }}
-        run: docker push "$STANDARD_IMAGE"
+        run: sh .push-tools/scripts/release-image-push.sh "$STANDARD_IMAGE"
 
   standard-manifest:
     needs: [release-inputs, standard-image]

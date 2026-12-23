@@ -197,12 +197,44 @@ rests in between. Each motion draws every frame from the lines and the flow's tr
 - Under reduced motion the field is a still that fades in and out over `--duration-200`: no enter, ring, streaks or
   bend.
 
+## Route line
+
+New session's [route line](screens.md#new-session) (`web/src/components/launch/route-line.tsx`,
+`web/src/route-line.css`) moves like one of the stream field's lines.
+
+| Moment | Motion |
+| --- | --- |
+| Arrives | When the page opens, the line draws from its leading end over `--duration-route-draw` (620ms) on `--ease-linear`. Each stop pops in (`--animate-pop-in`) as the line reaches it, at i / n of the draw, and its station's label and lines play the [entrance](#new-content) from `--stagger-rise` after the stop, `--stagger-row` apart |
+| Pointer | While a mouse pointer moves over the stations, the line bows toward it by the stream field's bend (at most 6px, within 104px), redrawn at most once a frame and not at all while the pointer is out of reach. The drawing's place is read once per visit, and again after a scroll, a resize or a pause in the pointer's movement (the stations can move under a still pointer); its box is contained, so a redraw lays out the drawing alone, never the page. When the pointer leaves, it glides flat over `--duration-glide` on `--ease-glide`. Not on touch |
+| A change | Once a press or key has reached the stations, the stop of the station whose value changed scales to `--scale-route-stop` (1.75) and back over `--duration-300` on `--ease-standard`, its ring turning `--accent-mark` at the peak. Once per change; saved choices loading before that, and a typed branch name or limit, pop nothing |
+| Arrives | Its brighter last stretch fades in (`--animate-fade-in`) as the draw reaches it, at 0.8 of the draw |
+| Launch | When the [hand-off](#launch-hand-off) starts, a 1.5px light runs the line from its start into the box under Launch over `--duration-300` on `--ease-in-out`. It never delays the launch |
+
+- At rest the line does no work: no timer, no frame callback, no running animation. It listens only for the pointer
+  over the stations, and a `ResizeObserver` redraws it when its size changes.
+- Under reduced motion the line and its stops are simply there.
+
+## Checkpoints
+
+The [checkpoints of a start](chat.md#a-start) (`web/src/launch-track.css`).
+
+| Moment | Motion |
+| --- | --- |
+| Arrive | On New session the heading fades out over `--duration-200` on `--ease-standard` as they fade in (`--animate-fade-in`) |
+| Under way | A streak a third of the way long crosses the way to the next stop, `--animate-progress-sweep` |
+| Passed | The way fills from its start over `--duration-300` on `--ease-glide`, the stop takes its fill over `--duration-200`, and its check pops in (`--animate-pop-in`) |
+| Handed over | They drop away with the heading's place ([launch hand-off](#launch-hand-off)) |
+
+- Under reduced motion there is no streak, fade or pop: each state is simply there.
+
 ## Launch hand-off
 
 A launch from New session hands the page over to the session it started (`web/src/components/launch/launch-leave.ts`).
 Nothing moves until the server has accepted the launch and the session is on screen under the page: a chat once its
 box and its first message or overview show, so no loading skeleton shows mid-move, and a terminal once its rows do.
-Until then the page holds still, on top and inert, as it does while the launch waits for the server, and a plain layer
+An Enhanced session is not opened before its agent has taken the task (`conversation-begun.ts`): New session waits with
+its [checkpoints](chat.md#a-start), so there is one wait, in one place, and the words always land on the message. Until
+the session is on screen the page holds still, on top and inert, and a plain layer
 over it takes the clicks that would reach the hidden session. A refused launch never starts the hand-off, so the page
 keeps its words and shows the server's reason. After 1.2s a chat whose box shows takes over without waiting for its
 first message, and any other session that has not shown gets the page's fade.
@@ -212,8 +244,8 @@ The page then shows only over the session's chat card. The rest of the session i
 
 | Part | Enhanced | Standard |
 | --- | --- | --- |
-| Heading | Drops 12px and fades over `--duration-100` on `--ease-exit` | The same |
-| Options and notes | Drop 8px and fade over `--duration-220` on `--ease-exit` | The same |
+| Heading, or the checkpoints | Drops 12px and fades over `--duration-100` on `--ease-exit` | The same |
+| Options and notes | Drop 8px and fade over `--duration-220` on `--ease-exit`, and their panel fades with them | Drop and fade the same |
 | Box | The session's own box travels from the page's box to its dock, centre to centre, by `glideFrom` (`web/src/lib/flip.ts`) over `--duration-launch-travel` (540ms) on `--ease-standard`; its contents fade in from 150ms over `--duration-200` | The page's box folds flat (`scale: 1 0.03`) and fades over `--duration-300` on `--ease-exit` |
 | Field | [Surges](#stream-field) | [Combs](#stream-field) onto the terminal's rows, measured from the terminal |
 | Task | A copy rises from the box once the heading has gone, from 100ms over `--duration-launch-rise` (420ms) on `--ease-glide`, onto the first message's own words, wrapped as they are, which show as it lands | The copy rises to the terminal's prompt line; 30% into its flight it dips to 0.3 and takes the terminal's typeface in one step, then fades as it lands |
@@ -438,6 +470,7 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Launch splash | Skipped |
 | Session entrance | The tab and toolbar items brighten in place; the card and rows hold still |
 | Stream field | A still that fades in and out over 200ms; no enter, ring, streaks or bend |
+| Route line | Line and stops still; no draw, bow, pop or light |
 | Launch hand-off | New session fades over 200ms once the session shows; nothing travels |
 
 - On a utility, add `motion-reduce:animate-none`. A state variant such as `data-[state=open]:animate-...` outranks it,

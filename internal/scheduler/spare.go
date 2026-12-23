@@ -246,7 +246,9 @@ func (s *Scheduler) SpareAhead(member domain.MemberID, workspace domain.Workspac
 func (s *Scheduler) goSpares(member domain.MemberID) {
 	_, hides := s.cfg.Bus.(runHider)
 	_, caches := s.cfg.Runtime.(runtime.CacheRuntime)
-	if !hides || !caches || s.recovering.Load() {
+	// A spare is a sandbox of this server, made before anyone knows whose
+	// session it becomes: none is kept where workers may take a session.
+	if !hides || !caches || s.recovering.Load() || s.cfg.WorkerSessions != nil {
 		return
 	}
 	s.mu.Lock()

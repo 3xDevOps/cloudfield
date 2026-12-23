@@ -92,7 +92,8 @@ export function useElementSize<T extends HTMLElement>(beforePaint = false): [(no
 
 /**
  * Whether a control that keeps one line has folded to its narrow form: true once its content overflows its box, false
- * again whenever the box's parent grows, which renders it unfolded to measure once more. A box that measures nothing,
+ * again whenever the box's parent grows, which renders it unfolded to measure once more. The parent must take the room
+ * the control has: one that wraps the control never grows, so the control never unfolds. A box that measures nothing,
  * as in jsdom, never folds; a `null` node never folds.
  */
 export function useOverflowFold(node: HTMLElement | null): boolean {

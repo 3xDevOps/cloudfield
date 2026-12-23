@@ -38,7 +38,7 @@ test('Mark all complete closes 42 finished sessions and one confirmed warned ses
       return route.fulfill({ json: { others: theirs.length, runs: [
         ...own.map((run) => ({ run_id: run.id, workspace_id: workspace, title: run.title, status_seq: run.status_seq, warnings: [] })),
         { run_id: warned.id, workspace_id: workspace, title: warned.title, status_seq: warned.status_seq, warnings: [
-          { kind: 'messages', count: 1, detail: '1 message from run-bob-1 (Profile the checkout page) is unread or arrived in the last 30 minutes' },
+          { kind: 'messages', count: 1, detail: '1 message from run-bob-1 (Profile the checkout page) is unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread', run_ids: ['run-bob-1'] },
         ], acknowledge: ['messages#1'] },
       ] } })
     }
@@ -56,11 +56,13 @@ test('Mark all complete closes 42 finished sessions and one confirmed warned ses
   await expect(dialog.getByRole('heading', { name: 'Mark 42 sessions complete?' })).toBeVisible()
   await expect(dialog).toContainText('2 sessions of other members are not included.')
   await expect(dialog.getByRole('heading', { name: '1 has a close warning and is left out' })).toBeVisible()
+  await expect(dialog).toContainText('1 message from Profile the checkout page is unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread.')
+  await expect(dialog).toContainText('Check a session to close it anyway.')
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
   await expect(dialog.getByRole('button', { name: '42 without warnings' })).toBeVisible()
 
   await dialog.getByRole('checkbox', { name: 'Rename the billing webhooks' }).click()
-  await expect(dialog).toContainText('Closing anyway.')
+  await expect(dialog.getByRole('heading', { name: '1 has a close warning and is closing anyway' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Mark 43 complete' }).click()
 
   await expect(page.getByText('Marked 43 complete.')).toBeVisible()

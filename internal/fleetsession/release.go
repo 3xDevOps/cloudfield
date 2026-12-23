@@ -102,6 +102,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 		if err = r.retire(ctx, l, req); err != nil {
 			return none, err
 		}
+		r.removed(l.Team, run, req.Generation)
 		return want, nil
 	}
 
@@ -153,6 +154,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 	if err = r.retire(ctx, l, req); err != nil {
 		return none, err
 	}
+	r.removed(l.Team, run, req.Generation)
 	return want, nil
 }
 

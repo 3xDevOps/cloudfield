@@ -354,6 +354,23 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	return s.removeCheckoutByRule(ctx, r, "cleanup:"+string(r.ID)+":"+identity)
 }
 
+// repositoryName names the repository of r whose checkout key is, "" for a
+// session of one.
+func (s *Scheduler) repositoryName(ctx context.Context, r *domain.Run, key domain.RunID) string {
+	if len(r.Extras) == 0 {
+		return ""
+	}
+	if i := slices.IndexFunc(r.Extras, func(x domain.RunRepo) bool { return x.Key == key }); i >= 0 {
+		return r.Extras[i].Name
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID)
+	if err != nil {
+		slog.Warn("scheduler: read the name of a session's repository", "run", r.ID, "error", err)
+		return ""
+	}
+	return ws.Name
+}
+
 // DiscardKept deletes, whatever they hold, the checkouts Cloudfield keeps
 // for run's unpublished branches, for a session with no sandbox and none
 // starting or ending, and notes on the session what was in them that its
@@ -361,60 +378,132 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 // only while no sandbox has started since its resume: once one has, its
 // checkout may hold work no end has committed.
 func (s *Scheduler) DiscardKept(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
-	r, release, err := s.holdKept(ctx, run)
-	if err != nil {
+	_, err := s.discardKept(ctx, run, actor, "", func() error { return nil })
+	return err
+}
+
+// DiscardKeptForParent is DiscardKept for an ended subsession on its
+// parent's say-so, noted on both sessions, and returns what was in each
+// checkout. attached is asked while the session is held, and its error
+// refuses it.
+func (s *Scheduler) DiscardKeptForParent(ctx context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKept, error) {
+	held, err := s.discardKept(ctx, run, "", parent, attached)
+	return held, keptBusyForParent(run, err)
+}
+
+// unsaved refuses to discard r's checkouts for its parent while rows name
+// work of another outcome than checkout-kept, which the parent was not told
+// of.
+func (s *Scheduler) unsaved(ctx context.Context, r *domain.Run, rows []domain.PublishRefusal) error {
+	var named []string
+	for _, row := range rows {
+		if checkoutKept(row) {
+			continue
+		}
+		name := "branch " + row.Branch + " (" + string(row.Outcome) + ")"
+		if repo := s.repositoryName(ctx, r, row.Key); repo != "" {
+			name = fmt.Sprintf("repository %q, ", repo) + name
+		}
+		named = append(named, name)
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+		"session %s also has work that was never saved, so nothing is removed: %s. A person can settle it on the session's page", r.ID, strings.Join(named, "; "))}
+}
+
+func checkoutKept(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCheckoutKept }
+
+// keptBusyForParent words errKeptBusy for the parent of run, which can only
+// try again.
+func keptBusyForParent(run domain.RunID, err error) error {
+	if !errors.Is(err, errKeptBusy) {
 		return err
 	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is still ending or is being resumed; try again in a few seconds", run)}
+}
+
+// discardKept is DiscardKept for actor or, when set, for the session by,
+// run's parent.
+func (s *Scheduler) discardKept(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) ([]protocol.ChildKept, error) {
+	r, release, err := s.holdKept(ctx, run)
+	if err != nil {
+		return nil, err
+	}
 	defer release()
+	if err = allowed(); err != nil {
+		return nil, err
+	}
+	if by != "" && !r.Status.Terminal() {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s was resumed, and its checkout is its own", run)}
+	}
 	if !r.Status.Terminal() {
 		s.mu.Lock()
 		entry := s.runs[run]
 		ran := entry == nil || entry.endedBefore == nil
 		s.mu.Unlock()
 		if ran {
-			return fmt.Errorf("%w: session %s has run since its resume, so its checkout may hold work no end has saved: close the session, whose end commits and publishes that work, then discard what it keeps", ErrInvalidTransition, run)
+			return nil, fmt.Errorf("%w: session %s has run since its resume, so its checkout may hold work no end has saved: close the session, whose end commits and publishes that work, then discard what it keeps", ErrInvalidTransition, run)
 		}
 	}
 	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run)
 	if err != nil {
-		return fmt.Errorf("scheduler: read session %s's unpublished branches: %w", run, err)
+		return nil, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", run, err)
 	}
 	if len(rows) == 0 {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout to discard", run)}
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout to discard", run)}
+	}
+	// The parent was told of a kept checkout alone, not of a commit or a
+	// publish that failed, which the server tries again.
+	if by != "" && !slices.ContainsFunc(rows, checkoutKept) {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout", run)}
+	}
+	if by != "" {
+		if err = s.unsaved(ctx, r, rows); err != nil {
+			return nil, err
+		}
 	}
 	// Discard removes every checkout, even one without a refusal row.
 	// Commit the selection change first so a restart between removals
 	// cannot restore an earlier disk. The images stay available for export.
 	selected, err := s.selectedParks(ctx, run)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(selected) != 0 {
 		if s.parks == nil {
-			return errRecoveryOff
+			return nil, errRecoveryOff
 		}
 		if err = s.parks.UnselectParks(ctx, run, slices.Collect(maps.Keys(selected))); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err = s.cfg.Git.DiscardRunCheckout(ctx, run); err != nil {
-		return fmt.Errorf("scheduler: discard session %s's kept checkout: %w", run, err)
+		return nil, fmt.Errorf("scheduler: discard session %s's kept checkout: %w", run, err)
 	}
-	lost := make([]string, 0, len(rows))
+	held := make([]protocol.ChildKept, 0, len(rows))
+	var lost strings.Builder
 	s.publishRefusedMu.Lock()
 	delete(s.publishRefused, run)
 	for _, row := range rows {
 		if deleteErr := s.cfg.Store.DeletePublishRefusal(ctx, row.Run, row.Key); deleteErr != nil {
 			err = errors.Join(err, fmt.Errorf("scheduler: drop session %s's row for branch %s: %w", run, row.Branch, deleteErr))
 		}
-		held := row.Failure
-		if held == "" {
-			held = "commit " + row.Head + ", which the branch does not hold"
+		reason := row.Failure
+		if reason == "" {
+			reason = "commit " + row.Head + ", which the branch does not hold"
 		}
-		lost = append(lost, "branch "+row.Branch+": "+held)
+		held = append(held, protocol.ChildKept{Branch: row.Branch, Reason: reason})
+		lost.WriteString("\nbranch " + row.Branch + ": " + reason)
 	}
 	s.publishRefusedMu.Unlock()
-	s.publishAgentNote(ctx, r.WorkspaceID, run, actor,
-		"Discarded the checkout Cloudfield kept for this session. What it held that the branches lack is gone:\n"+strings.Join(lost, "\n"))
-	return errors.Join(err, s.clearWorktree(ctx, r))
+	const gone = " What it held that the branches lack is gone:"
+	if by == "" {
+		s.publishAgentNote(ctx, r.WorkspaceID, run, actor, "Discarded the checkout Cloudfield kept for this session."+gone+lost.String())
+	} else {
+		s.publishAgentNote(ctx, r.WorkspaceID, run, "", fmt.Sprintf("Discarded the checkout Cloudfield kept for this session, as its parent session %s asked.", by)+gone+lost.String())
+		s.publishAgentNote(ctx, r.WorkspaceID, by, "", fmt.Sprintf("This session discarded the checkout Cloudfield kept for its subsession %s.", run)+gone+lost.String())
+	}
+	return held, errors.Join(err, s.clearWorktree(ctx, r))
 }

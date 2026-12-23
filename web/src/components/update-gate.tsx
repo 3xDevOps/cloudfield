@@ -15,7 +15,10 @@ import { savedServers, switchServer } from '@/lib/saved-servers'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
-import { applyClientUpdate, clientTarget, installTarget, manualCommand } from '@/store/updates'
+import { applyClientUpdate, clientTarget, installTarget, manualCommand, restartClient } from '@/store/updates'
+
+const updatingTitle = 'Updating Cloudfield'
+const notAutomatic = 'Not updated automatically:'
 
 const buildStep: Record<string, string> = {
   downloading: 'Downloading the desktop app…',
@@ -37,6 +40,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
   const required = useStore((s) => s.updateRequired)
   const update = useStore((s) => s.update)
   const build = useStore((s) => s.clientBuild)
+  const held = useStore((s) => s.restartHeld)
   const link = useStore((s) => s.linkStatus)
   const target = useStore(useShallow(clientTarget))
   const cancelled = useStore((s) => (s.clientApply.name === 'cancelled' ? s.clientApply.detail : ''))
@@ -65,6 +69,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
     </>
   )
   const busy = target.state === 'applying' || target.state === 'restarting'
+  const automatic = useStore((s) => s.autoUpdating) && busy
   const error = target.state === 'failed' ? target.error : ''
   const others = savedServers(link).filter((server) => !server.active)
   const details = [
@@ -99,7 +104,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
           </IconTile>
           <p className="text-ui-sm text-muted">Update required</p>
           <h1 id="update-gate-title" ref={headingRef} tabIndex={-1} className="text-page-title outline-none">
-            Update Cloudfield to keep using this server
+            {automatic ? updatingTitle : 'Update Cloudfield to keep using this server'}
           </h1>
         </header>
 
@@ -128,7 +133,12 @@ export function UpdateGate({ client = api }: { client?: Api }) {
             <ManualInstall update={update} target={release} />
           ) : (
             <div className="flex flex-col items-start gap-3">
-              {canApply && (
+              {held ? (
+                <Button onClick={() => void restartClient(useStore, client)}>
+                  <RefreshCw aria-hidden />
+                  Restart now
+                </Button>
+              ) : canApply && (
                 <Button disabled={busy} onClick={() => void applyClientUpdate(useStore, client)}>
                   {busy ? <Spinner className="text-current" /> : <ArrowUpCircle aria-hidden />}
                   {target.state === 'applying' ? 'Updating…' : target.state === 'restarting' ? 'Relaunching…' : 'Update now'}
@@ -143,7 +153,10 @@ export function UpdateGate({ client = api }: { client?: Api }) {
                   </p>
                 )}
                 {target.state === 'restarting' && (
-                  <p className="text-muted">Restarting the dashboard on the new version…</p>
+                  <p className="text-muted">{held ? 'Update ready. Restart to finish.' : 'Restarting the dashboard on the new version…'}</p>
+                )}
+                {update?.auto_blocked && target.state === 'required' && (
+                  <p className="break-words text-muted">{notAutomatic} {update.auto_blocked}</p>
                 )}
                 {error && (
                   <>
@@ -161,11 +174,15 @@ export function UpdateGate({ client = api }: { client?: Api }) {
                   </>
                 )}
               </div>
-              <p className="text-ui-sm text-muted">
-                {canApply ? 'Or update from a terminal on this computer:' : 'Update from a terminal on this computer:'}
-              </p>
-              <div className="w-full"><CopyableCommand command={command} /></div>
-              <p className="text-ui-sm text-muted">{afterTerminal}</p>
+              {!automatic && (
+                <>
+                  <p className="text-ui-sm text-muted">
+                    {canApply ? 'Or update from a terminal on this computer:' : 'Update from a terminal on this computer:'}
+                  </p>
+                  <div className="w-full"><CopyableCommand command={command} /></div>
+                  <p className="text-ui-sm text-muted">{afterTerminal}</p>
+                </>
+              )}
             </div>
           )}
 

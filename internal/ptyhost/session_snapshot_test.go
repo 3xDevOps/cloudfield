@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -608,6 +610,117 @@ func TestConcurrentOutputAndSnapshotPreserveOrdering(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertEquivalentScreen(t, s.screen.term, restored)
+}
+
+func startWithOutput(t *testing.T, h *Host, key SessionKey, output string) (*session, *fakeAtt) {
+	t.Helper()
+	att := newFakeAtt()
+	var err error
+	if _, isRun := key.Run(); isRun {
+		err = h.StartSession(context.Background(), key, att)
+	} else {
+		err = h.StartDevelopmentSession(context.Background(), key, att, 80, 24)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	att.writeOutput(t, output)
+	s := h.lookup(key)
+	waitFor(t, "the output to be taken", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.currentPositionLocked().Sequence == TerminalSequence(len(output))
+	})
+	return s, att
+}
+
+func finishedState(s *session) (int, TerminalPosition) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.finalSnapshot.Data), s.currentPositionLocked()
+}
+
+func TestFinishedShellTabKeepsPositionWithoutSnapshotData(t *testing.T) {
+	const output = "first\r\n\x1b[31msecond"
+	for _, exits := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exits=%t", exits), func(t *testing.T) {
+			h, _ := newTestHost(t)
+			key := RunShellSession("run-1", "one")
+			s, att := startWithOutput(t, h, key, output)
+			live, err := s.snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(when string) {
+				t.Helper()
+				held, position := finishedState(s)
+				if held != 0 {
+					t.Errorf("%s: final snapshot holds %d bytes, want none", when, held)
+				}
+				if position != live.Position {
+					t.Errorf("%s: position = %+v, want %+v", when, position, live.Position)
+				}
+			}
+			if exits {
+				_ = att.outW.Close()
+				waitFor(t, "the terminal to end", func() bool {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return s.ended && s.finishDone == nil
+				})
+				check("ended")
+			}
+			if err = h.StopSession(context.Background(), key); err != nil {
+				t.Fatal(err)
+			}
+			check("stopped")
+			checkpoint, err := decodeCheckpoint(checkpointPath(h.transcriptPath(key)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(checkpoint.Data, live.Data) || checkpoint.Sequence != live.Position.Sequence || checkpoint.Epoch != live.Position.Epoch {
+				t.Fatalf("checkpoint = %q at %s/%d, want %q at %+v", checkpoint.Data, checkpoint.Epoch, checkpoint.Sequence, live.Data, live.Position)
+			}
+		})
+	}
+}
+
+func TestFinishedShellTabsOfARunHoldNoSnapshotData(t *testing.T) {
+	h, _ := newTestHost(t)
+	const tabs = 20
+	total := 0
+	for i := range tabs {
+		key := RunShellSession("run-1", fmt.Sprintf("tab-%d", i))
+		s, _ := startWithOutput(t, h, key, "output")
+		if err := h.StopSession(context.Background(), key); err != nil {
+			t.Fatal(err)
+		}
+		held, _ := finishedState(s)
+		total += held
+	}
+	if total != 0 {
+		t.Fatalf("%d finished tabs hold %d bytes of final snapshots, want none", tabs, total)
+	}
+}
+
+func TestFinishedAgentTerminalKeepsItsSnapshot(t *testing.T) {
+	h, _ := newTestHost(t)
+	run := domain.RunID("run-1")
+	startWithOutput(t, h, RunSession(run), "first\r\n\x1b[31msecond")
+	live, err := h.Snapshot(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.StopSession(context.Background(), RunSession(run)); err != nil {
+		t.Fatal(err)
+	}
+	finished, err := h.Snapshot(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(finished, live) {
+		t.Fatalf("finished snapshot = %+v, want %+v", finished, live)
+	}
 }
 
 func TestStopIgnoresCheckpointDiagnostic(t *testing.T) {

@@ -114,10 +114,10 @@ func TestCloseCheckFindsASubsessionsWorkPastItsParentsBranch(t *testing.T) {
 	if want := []string{"subsessions", "lost unmerged_work", "unshared unmerged_work", "unread unmerged_work", "stacked unmerged_work"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("warnings = %q, want %q", got, want)
 	}
-	if want := "Commits on cloudfield/lost are not merged into cloudfield/lead"; check.Warnings[1].Detail != want {
+	if want := "Commits on cloudfield/lost are not merged into cloudfield/lead. The branch stays; merge it or open a pull request"; check.Warnings[1].Detail != want {
 		t.Errorf("detail = %q, want %q", check.Warnings[1].Detail, want)
 	}
-	if want := "Merge not confirmed for work on feature. Cloudfield backup: cloudfield/unshared"; check.Warnings[2].Detail != want {
+	if want := "Merge not confirmed for work on feature. Cloudfield backup: cloudfield/unshared. The branch stays; merge it or open a pull request"; check.Warnings[2].Detail != want {
 		t.Errorf("detail = %q, want %q", check.Warnings[2].Detail, want)
 	}
 }
@@ -141,21 +141,21 @@ func TestWorkMergedReadsEveryBranchInOneSessionsTime(t *testing.T) {
 	lead := leadSession(t, e, "lead")
 	run := endedSubsession(t, e, lead, "kid", "c1", nil)
 	git := &countingGit{fakeGit: e.git}
-	s := &Server{cfg: Config{Git: git, Store: e.store}}
+	s := &Server{cfg: Config{Git: git, Store: e.store, closeLimits: roomyCloseLimits}}
 	prs := []*store.RunPullRequest{
 		{State: "merged", HeadBranch: "x", BaseBranch: "main", MergedAt: &time.Time{}},
 		{State: "merged", HeadBranch: "x", BaseBranch: "release", MergedAt: &time.Time{}},
 		{State: "closed", HeadBranch: "x", BaseBranch: "dropped"},
 		{State: "merged", HeadBranch: "x", BaseBranch: "docs", RepoWorkspace: "ws-other"},
 	}
-	if s.workMerged(t.Context(), run, prs, false) {
+	if merged, _ := s.workMerged(t.Context(), run, prs, false); merged {
 		t.Fatal("work no branch holds reads as merged")
 	}
 	if want := []string{"cloudfield/lead c1", "main c1 aaaa", "release c1 aaaa"}; !reflect.DeepEqual(git.asked, want) {
 		t.Fatalf("asked %q, want each branch once: %q", git.asked, want)
 	}
-	if git.left[2] > landedBudget-40*time.Millisecond {
-		t.Fatalf("the third branch had %s, want what the first two left of %s", git.left[2], landedBudget)
+	if git.left[2] > roomyCloseLimits.session-40*time.Millisecond {
+		t.Fatalf("the third branch had %s, want what the first two left of %s", git.left[2], roomyCloseLimits.session)
 	}
 }
 
@@ -173,7 +173,8 @@ func TestCloseCheckWarnsOfASubsessionsUnpublishedWork(t *testing.T) {
 	e.runs.mu.Unlock()
 	want := []protocol.CloseWarning{
 		{Kind: protocol.CloseWarningSubsessions, RunIDs: []string{string(kept.ID)}, EndedRunIDs: []string{string(kept.ID)}, Detail: "1 subsession close with it: " + string(kept.ID) + " (kept)"},
-		{Kind: protocol.CloseWarningUnpublished, Subsession: string(kept.ID), Detail: "Checkout kept for branch cloudfield/kept: pre-commit hook failed"},
+		{Kind: protocol.CloseWarningUnpublished, Subsession: string(kept.ID),
+			Detail: "Checkout kept for branch cloudfield/kept: pre-commit hook failed. Resume the session to save what it holds, or discard it and lose that work"},
 	}
 	if check := closeCheckOf(t, e, lead); !reflect.DeepEqual(check.Warnings, want) {
 		t.Fatalf("warnings = %+v, want %+v", check.Warnings, want)

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
@@ -716,12 +718,22 @@ func excerpt(text, query string) string {
 			first = i
 		}
 	}
+	// first is an index in lower; from here on it is the index of the same
+	// letter in text.
+	lowered := 0
+	for at, r := range text {
+		if lowered >= first {
+			first = at
+			break
+		}
+		lowered += utf8.RuneLen(unicode.ToLower(r))
+	}
 	start := max(first-512, 0)
 	end := min(start+maxExcerptBytes, len(text))
-	for start > 0 && !isRuneStart(text[start]) {
+	for start > 0 && start < end && !isRuneStart(text[start]) {
 		start++
 	}
-	for end < len(text) && !isRuneStart(text[end]) {
+	for end > start && end < len(text) && !isRuneStart(text[end]) {
 		end--
 	}
 	out := text[start:end]
