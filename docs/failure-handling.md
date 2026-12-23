@@ -2136,8 +2136,8 @@ are gone, and so may be the last seconds of file writes. The session:
 3. wakes for that message as for any mail, once the host has room, and
    restores its conversation as after any start from disk
    ([Sessions in VMs](#sessions-in-vms)). Cloudfield repeats no command and
-   no prompt. It sends the session's task only when the VM died before the
-   agent got it.
+   no prompt. It sends the session's task only when the VM died before an
+   Enhanced agent got it.
 
 A session whose agent had already reported success or failure gets no message:
 it sleeps until its next use.
