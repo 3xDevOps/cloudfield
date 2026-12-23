@@ -2498,9 +2498,12 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession list` returns each subsession's `state` (`queued`, `starting`,
   `working`, `waiting`, `needs-you`, `disconnected`, `finished`, `failed`,
   `ended`, `cancelled` or `refused`), its latest report, branch, the account it
-  runs on and its cost when metered. `ended_at` is when its session ended,
-  whatever its state: it reads no mail since. `kept_open` is why one that reported success [stays open](#after-a-subsession-reports-success). `error` is why it was refused, or why a
-  started subsession stopped, such as `enhanced session ended: the agent's ACP
+  runs on and its cost when metered. `ended_at` records when the session
+  ended. A message from the parent can [open it
+  again](#after-a-subsession-reports-success). `kept_open` explains why a
+  subsession that reported success stayed open. `error` says why Cloudfield
+  refused a start or why a subsession stopped, such as
+  `enhanced session ended: the agent's ACP
   server exited with code 137`.
 - A subsession the server has no memory or disk for, or could not measure
   them for, is not refused. It
@@ -2608,18 +2611,19 @@ While a parked parent has unfinished subsessions (queued, starting, working,
 waiting or needing input), it is `waiting-agents` with the reason `waiting
 for 2 subsessions`.
 
-**A `success` report is refused while a subsession owes its parent a
-result.** Owing means queued, starting, or open with neither `success` nor
-`failure` reported: one that answered, waits or is parked still owes one.
-The refusal is `-32002` and names each one, marking those still working:
-`coord.report: success is refused while subsessions have not reported a
-result: <id> (still working), <id>. ...`. Wait for the report, end one you
-no longer need with `subsession cancel --run-id <id>`, or report another
-outcome (`waiting`, `answered`, `needs-input`, `blocked` or `failure`); none
-of those is refused. A subsession started, or resumed by a person, after the
-success report keeps the parent out of Finished: review: it shows `Waiting
-for 1 subsession` (`Waiting for 2 subsessions`) until the last one reports or
-ends, then returns to Finished: review and is announced again, once. A
+**A parent can report success as soon as all attached subsessions have
+reported success or failure, or ended.** A queued or starting subsession
+still counts. So does one that only answered, is waiting or is parked.
+Cloudfield refuses an early success report with `-32002` and names each
+subsession that still owes a result. The error begins
+`coord.report: success is refused while subsessions have not reported a result:`.
+Other outcomes are still available.
+
+If a subsession starts or resumes after the parent reported success, the
+parent shows `Waiting for 1 subsession` or the number still outstanding.
+When the last reports success or failure or ends, the parent returns to
+Finished: review. Ending a subsession that already reported a result does
+not announce the same success again. A
 subsession's report, provisional report and end notice wake the parent's
 agent only while its success does not stand: they wait unread through it,
 and wake the agent once it is set aside, as when a person sends the parent a
@@ -2661,23 +2665,19 @@ parent closes. To settle one, have it commit the work, or end it with
 `subsession cancel`, which commits its files to its branch and deletes the
 files git ignores.
 
-**Files git ignores** do not keep a subsession open. When every commit is on
-a branch and only such files are left (`.env`, `dist/`, `node_modules/`),
-the subsession ends and its sandbox goes, and the server keeps the checkout
-with all of them as a [kept
-checkout](failure-handling.md#a-kept-checkout). The parent gets one message
-that names them, and the session's page shows **Checkout kept**. The files
-come back with the subsession when a message or **Resume** opens it again.
-The setup script of the new sandbox runs without them: the server moves the
-files at each path the message names out of the checkout first, and puts
-them back once the script has ended, in place of what it made there. An
-edit inside `node_modules/` so survives `npm ci`, and a newer install at
-that path does not replace it. Where the script made a file git tracks, or a
-file in place of a folder, that stays, and the kept one gets the free name
-`<name>.cloudfield-kept`, then `-2` and so on; a note in the session names
-both. A
-script that fails leaves the checkout kept with the files, and the session
-says so like any other whose sandbox did not start. `subsession discard` deletes the checkout with the files.
+**Files Git ignores.** If all commits are on a branch and only ignored
+files remain, Cloudfield ends the subsession and removes the sandbox. It
+[keeps the checkout](failure-handling.md#a-kept-checkout) with those files.
+The parent gets a message naming the paths. **Checkout kept** on the
+session page shows the reason and the size of each checkout.
+
+On reopening, Cloudfield sets the files aside before setup and restores
+them before the agent starts. For example, a hand edit in `node_modules/`
+survives `npm ci`. If the original path now holds a tracked file or a file
+blocks a directory, the session names the alternate location, such as
+`<name>.cloudfield-kept` or `<name>.cloudfield-kept-2`.
+`subsession discard` permanently deletes the checkout and its kept files.
+
 A directory that holds a valid
 [`CACHEDIR.TAG`](https://bford.info/cachedir/), as Cargo, pytest and uv
 leave one, is a cache and no reason to keep a checkout. A subsession whose
@@ -2701,8 +2701,15 @@ work at <commit>, is gone. To go on from its saved work: ...
 Cloudfield keeps the commit the subsession was checked at, so `subsession
 fetch` brings that work even when its branch is gone or was moved.
 
-If opening it fails after the message was stored, the message is withdrawn
-and the parent gets one with the reason.
+If the server refuses to reopen the session after it queued a message,
+it tells the parent why the message could not be delivered.
+
+**If setup fails**, the subsession shows the failure and the last line of the setup
+script's output. Cloudfield tells the parent once and keeps the files and
+unread messages. A person can select **Resume**, or the parent can send
+another message. Either action retries setup. There is no timed retry.
+After setup succeeds, the subsession reads the waiting messages once,
+in order. The parent need not resend them.
 
 A subsession its parent cancels ends `completed` with the
 reason `stopped by parent session <id>`, and its page says who stopped it. When a

@@ -1539,18 +1539,20 @@ them. If a stopped subsession then stops in one of these three ways before
 it works again, its parent is told once more for each kind, with what starts
 it now. Each of these stops is recognised by the subsession's state, never by
 words in its reason, so a summary its agent reports never reads as one.
-A parent's success report is refused while a subsession has reported neither
-success nor failure. One started or resumed
-after that success report keeps the parent in **Waiting for 1 subsession**,
-not Finished: review, until it reports or ends. A subsession that reported
-success ends by itself once all its work is on a branch, and a message from
-its parent opens it again in the same conversation. One with work that is on
-no branch stays open with its sandbox, and shows why under **Subsessions** and
-on the board
-([coordination.md](coordination.md#after-a-subsession-reports-success)). A
-resumed subsession reports to its parent again while the parent is open; one
-whose parent has ended is resumed with its parent or on its own, and on its
-own it reports to no parent from then on.
+Once each attached subsession has reported success or failure or ended,
+the parent can report success. If a subsession starts or resumes later,
+**Waiting for 1 subsession** counts only outstanding results.
+
+After success, Cloudfield checks that each checkout's work is saved. It
+ends the subsession and releases its sandbox when the checks pass. Its
+report stays readable. A message from the parent opens it again in the
+same conversation. If Cloudfield cannot prove the work is saved, the
+subsession stays open with its sandbox. The parent, **Subsessions** and
+the board show why. See [what happens to ignored
+files](coordination.md#after-a-subsession-reports-success).
+
+A resumed subsession reports to its parent while the parent is open.
+Once the parent ends, resuming the subsession alone detaches it.
 Its success or failure is for the parent
 alone: it never shows as Needs you or Finished: review and never notifies
 you, though its requests of a person still do

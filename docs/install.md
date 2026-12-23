@@ -1267,21 +1267,22 @@ audit log as `operator.pause`.
 
 #### End finished subsessions from before this release
 
-A subsession that reported success before the server ended them on its own
-([After a subsession reports
-success](coordination.md#after-a-subsession-reports-success)) stays open.
-Nothing ends it later by itself. List them first; the list changes nothing:
+Upgrading leaves previously finished subsessions open. To review those
+that reported success, save a dry run from the operator socket. This
+request changes nothing.
 
 ```sh
 sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
   http://localhost/v1/subsessions/returns > returns.json
 ```
 
-Each entry names the subsession (`run_id`), its parent, the success report
-(`report_id`) and, in `saved`, the commit each of its checkouts was checked
-at. `ignored` there lists files git ignores: the server keeps that checkout
-when it ends the subsession. `skip` says why one cannot be ended, such as work on no branch. Delete
-the entries you do not want to end, then post the rest:
+Review `returns.json` before continuing. Match each `run_id` to its
+`parent_run_id` and `report_id`. Check the commit for each checkout in
+`saved`. If `ignored` lists paths, Cloudfield will keep the checkout with
+those files. An entry with `skip` stays open.
+
+Keep only entries you approve. Leave the fields of each approved entry
+unchanged. To end those subsessions, submit the reviewed array.
 
 ```sh
 sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
@@ -1289,10 +1290,11 @@ sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
   http://localhost/v1/subsessions/returns
 ```
 
-The server checks each entry again and ends it only with the same parent,
-report, commits and ignored paths. The answer is the same list, with `skip` on each entry it
-left alone. Every one it ends is written to the audit log as
-`operator.return_subsession`. The parent's next message opens it again.
+Cloudfield checks each entry again. If the parent, report, commits or
+ignored paths changed, or Cloudfield cannot prove the work is saved, the
+response gives a `skip` reason. Review those reasons before making a new
+plan. Check the audit log for `operator.return_subsession` for each
+subsession that ended. The parent's next message opens it again.
 
 #### Look up a member's role
 

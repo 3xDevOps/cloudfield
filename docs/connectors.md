@@ -451,8 +451,11 @@ errors. A session's `wait_conditions` keep the parsed spec, kind,
 repository, number, target session, state, outcome, observed checks and times
 outside it; each condition's summary, detail and the errors GitHub or delivery
 returned sit under `untrusted.wait_conditions`, by id. A list row's
-`waiting_until` holds the specs still pending; `open_subsessions` and `waiting` are set while a
-reported success waits for its open subsessions before it reads Finished: review. Untrusted text is cut to 200 characters for titles, check names, commit
+`waiting_until` holds the specs still pending. After a success report,
+`open_subsessions` counts attached subsessions that have yet to report
+success or failure or end. While the count is positive, `waiting` describes
+the delay before Finished: review.
+Untrusted text is cut to 200 characters for titles, check names, commit
 subjects, a list row's reason or last report, and a watch notice's title and body; 300 for each pull request review or
 comment; 2000 for a conversation item;
 12000 for a diff; and 600 for everything else, such as tasks, reports,

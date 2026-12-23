@@ -558,15 +558,20 @@ session leaves the success and your review choice as they are
 message that leaves the session finished stays unread, so closing the session
 can still warn about unread mail.
 
-A reported success with an open attached subsession (queued, starting, or
-live in any state, including one that reported) is not Finished: review
-yet. The dashboard and `cfd sessions` show `Waiting for 1 subsession`
-(`Waiting for 2 subsessions`), `attention.list` leaves it out, and nothing
-is announced. Its run page lists each open subsession with its state and
-offers **Close session…**, whose confirmation lists those that close with
-it. A subsession's report, provisional report or end notice reaches a
-parent whose success stands without waking its agent, so when the last one
-ends the session is back in Finished: review and is announced once more.
+An attached subsession counts toward `Waiting for 1 subsession` or
+`Waiting for 2 subsessions` until it reports success or failure or ends.
+Queued and starting subsessions count. A subsession that reported success
+and [stays open](coordination.md#after-a-subsession-reports-success) to
+protect its files does not count.
+
+While results are outstanding, `attention.list` leaves the parent's
+success out and Cloudfield sends no finished notification. The session
+page lists outstanding results. **Close session…** shows which subsessions
+would close and which would stay open. The last outstanding result returns
+the parent to Finished: review. Closing a subsession that already reported
+a result does not restart the review or send another notification.
+A subsession's report, provisional report or end notice reaches a parent
+whose success stands without waking its agent.
 The mail wakes the agent once that success is set aside, as when a person
 sends the session a message. A detached subsession never counts. When the
 last one stops counting without ending, because it was handed to another
@@ -603,7 +608,7 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
 | Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only. A subsession's makes no row while its parent is open, and is on the parent's one row once the parent ended | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). An attached subsession's sends no push, whatever its parent's state. |
 | Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`; over 240 characters, `Diff not current: Reported by the session: <the VM's error>` when a session VM reported it and that fits, else `Diff not current: open the session's Changes tab to see what to do.` Not while a check runs, or while a check past its limit waits to run again. |
-| Review ready, live or `completed`, no subsession open | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
+| Review ready, live or `completed`, no outstanding subsession results | No: Finished: review | `Finished: review the result`, quietly at normal urgency, never in the desktop badge. A new subsession can delay review again as described above. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
 | `working` or any waiting state, including `turn cancelled` | No | No. |
