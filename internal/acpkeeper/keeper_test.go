@@ -719,6 +719,58 @@ func TestOversizedClientMessageKeepsTheAttachment(t *testing.T) {
 	a.recvReq("after")
 }
 
+// oneFailedWrite fails the write after fail is set, and none after it, as
+// a link that drops under one message and comes back does.
+type oneFailedWrite struct {
+	net.Conn
+	fail atomic.Bool
+}
+
+func (c *oneFailedWrite) Write(p []byte) (int, error) {
+	if c.fail.Swap(false) {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return c.Conn.Write(p)
+}
+
+// A client whose write failed ends no agent: the close that follows does not
+// reach the keeper over the connection that came back, and the next client
+// finds the agent.
+func TestACloseAfterAFailedWriteKeepsTheAgent(t *testing.T) {
+	t.Parallel()
+	a := newAgent(t, 0)
+	near, far := net.Pipe()
+	go a.k.ServeConn(far)
+	conn := &oneFailedWrite{Conn: near}
+	c, err := Attach(t.Context(), conn, Hello{Gen: 1, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.fail.Store(true)
+	if _, err = io.WriteString(c.Writer(), req("1", "lost")+"\n"); err == nil {
+		t.Fatal("the failed write was not reported")
+	}
+	if err = c.Writer().Close(); err == nil {
+		t.Error("a close was sent after a failed write")
+	}
+	_ = c.Close()
+	near, far = net.Pipe()
+	go a.k.ServeConn(far)
+	if c, err = Attach(t.Context(), near, Hello{Gen: 2, Token: token}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err = io.WriteString(c.Writer(), req("2", "after")+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.recvReq("after")
+	select {
+	case <-a.stdinClosed:
+		t.Error("the agent's input was closed")
+	default:
+	}
+}
+
 func TestAttachedServerThatFallsBehindSlowsTheAgent(t *testing.T) {
 	t.Parallel()
 	a := newAgent(t, 4<<10)

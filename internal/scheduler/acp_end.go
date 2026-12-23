@@ -182,6 +182,15 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	}
 	var cause error
 	exit := r.exit()
+	if exit == nil && r.keeper != nil && d.s.onWorker(ctx, entry.runID) {
+		// The worker's link is all that is known to have ended. The agent
+		// runs on under its keeper, so it is neither stopped nor forgotten.
+		r.release()
+		_ = r.exec.Detach()
+		d.unreached(entry, r)
+		return
+	}
+	ended := true
 	// Keep the existing restart policy for shell-style exit codes, even
 	// when the keeper knows the process exited without a signal.
 	restartCode := exit != nil && exit.Code > 128 && exit.Code < 128+64
@@ -203,12 +212,16 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 			cause = fmt.Errorf("the agent's ACP server exited with code %d", status.Code)
 		} else {
 			cause = fmt.Errorf("the agent's ACP server closed its output: %w", err)
-			_, _ = r.exec.Stop(ctx, acpStopGrace)
+			_, stopErr := r.exec.Stop(ctx, acpStopGrace)
+			ended = stopErr == nil
 		}
 	}
 	r.release()
 	_ = r.exec.Detach()
-	d.forget(entry, r.exec)
+	// One a worker may still run stays recorded, for the next open to stop.
+	if ended || !d.s.onWorker(ctx, entry.runID) {
+		d.forget(entry, r.exec)
+	}
 	cause = adapterError(cause, r.stderr)
 	defer d.lockOp(entry.runID)()
 	d.mu.Lock()
@@ -269,6 +282,20 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		return
 	}
 	d.report(entry.runID, idle)
+}
+
+// unreached records that lost's connection to its agent ended with no word
+// of the agent's exit. The run keeps its keeper's record, and disconnected
+// has the conversation taken up again once the worker answers.
+func (d *acpDriver) unreached(entry *supervised, lost *acpRun) {
+	defer d.lockOp(entry.runID)()
+	d.mu.Lock()
+	current := d.runs[entry.runID] == lost && !lost.stopping && !lost.ended
+	d.mu.Unlock()
+	if !current {
+		return
+	}
+	d.disconnected(entry, fmt.Errorf("%w: the connection to the session's worker ended: %w", errKeeperUnreached, errors.Join(lost.keeper.Err(), errors.New("the agent may still be running"))))
 }
 
 // restartAfterExit restores the conversation under the run's op lock. Close

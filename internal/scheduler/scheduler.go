@@ -1107,6 +1107,12 @@ type supervised struct {
 	asleepHeld    bool
 	asleepHalted  bool
 	asleepCard    bool
+	// workerReopening is set while reopenOnWorker tries to open the
+	// conversation again, workerReopened is when it last did, and
+	// workerReopenWait what it waits first after a loss soon after that.
+	workerReopening  bool
+	workerReopened   time.Time
+	workerReopenWait time.Duration
 	// asleepUnstopped is set while a sleeping container's stop failed and
 	// it is not yet seen exited: its processes may run on, so it still
 	// holds its awake session.
