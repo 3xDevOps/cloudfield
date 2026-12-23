@@ -428,6 +428,7 @@ describe('needs you conditions', () => {
   it.each([
     ['turn interrupted', 'Turn interrupted · reply to continue'],
     ['turn ended: max_tokens', 'Stopped: the reply reached its token limit · reply to continue'],
+    ['turn ended: refusal', 'Stopped: the model provider refused the turn · reply to continue'],
     [
       'wait broken: pr:o/r#12:checks resolved, but the agent was not woken',
       'Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue',
@@ -604,6 +605,14 @@ describe('needs you conditions', () => {
   it("words a session whose sandbox did not start with the runtime's error", () => {
     const parked = record({ status: 'needs-attention', state: 'needs-you', reason: 'sandbox did not start: fake runtime: no room to start' })
     expect(presentRun(parked, stateContext())).toMatchObject({ state: 'needs-you', reason: 'Sandbox did not start: fake runtime: no room to start' })
+  })
+
+  it('offers Open, not a reply, for a session whose model provider keeps refusing', () => {
+    const reason = 'The model provider refused 3 turns in a row'
+    const parked = record({ mode: 'acp', acp: true, status: 'needs-attention', state: 'needs-you', reason })
+    const shown = presentRun(parked, stateContext())
+    expect(shown).toMatchObject({ state: 'needs-you', reason })
+    expect(shown.needsYou?.action(parked)).toEqual({ kind: 'open', label: 'Open' })
   })
 })
 

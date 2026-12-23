@@ -213,6 +213,14 @@ const turnCutShort = (run: RunRecord) => run.reason === 'turn interrupted' || ru
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
 const waitBrokenPrefix = 'wait broken: '
 const waitBroken = (run: RunRecord) => run.reason?.startsWith(waitBrokenPrefix) === true
+// Mirrors the reason internal/scheduler writes once the model provider refused several turns in a row.
+const refusedInARow = /^The model provider refused (\d+) turns in a row$/
+
+/** How many turns in a row the model provider refused, once that stopped the session: a reply is not the way out. */
+export function refusedTurns(run: Pick<Run, 'state' | 'reason'>): number | undefined {
+  const match = run.state === 'needs-you' ? refusedInARow.exec(run.reason ?? '') : null
+  return match ? Number(match[1]) : undefined
+}
 const behindTurn = (run: RunRecord) => run.reason !== undefined && stallInReason(run.reason) === 'message-behind-turn'
 // Mirrors endedShownFor in internal/sshd/attention.go.
 const endedShownForMs = 7 * 24 * 60 * 60 * 1000
@@ -381,7 +389,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
       if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-      return asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) ? plainReason(run.reason!) : 'Open the session to see its request'
+      return asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || refusedTurns(run) !== undefined ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
     action: (run) => {

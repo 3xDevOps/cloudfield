@@ -16,7 +16,7 @@ export const sandboxNotStartedPrefix = 'sandbox did not start: '
 const stopReasons: Record<string, string> = {
   max_tokens: 'the reply reached its token limit',
   max_turn_requests: 'too many model requests in one turn',
-  refusal: 'the agent refused',
+  refusal: 'the model provider refused the turn',
 }
 
 const stoppedBecause = (stop: string) => `Stopped: ${stopReasons[stop] ?? stop}`

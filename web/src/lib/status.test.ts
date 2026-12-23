@@ -389,7 +389,7 @@ describe('plainReason', () => {
     ['needs input: Which database?', 'Agent asks: Which database?'],
     ['turn cancelled', 'Turn cancelled'],
     ['turn interrupted', 'Turn interrupted'],
-    ['turn ended: refusal', 'Stopped: the agent refused'],
+    ['turn ended: refusal', 'Stopped: the model provider refused the turn'],
     ['turn ended: something_new', "The agent's turn ended (something_new)"],
     ['working in background: 1 task', 'Working in background: 1 task'],
     ['no update for 30m: CI on PR 12', 'No update for 30m: CI on PR 12'],

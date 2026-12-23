@@ -192,7 +192,7 @@ export const stopText: Record<string, [string, Tone]> = {
   interrupted: ['Interrupted', 'failed'],
   max_tokens: ['Stopped: the reply reached its token limit', 'failed'],
   max_turn_requests: ['Stopped: too many model requests in one turn', 'failed'],
-  refusal: ['Stopped: the agent refused', 'failed'],
+  refusal: ['The model provider refused this turn', 'failed'],
 }
 
 /** Log times are not exact: a tool call that settled faster than this is shown as instant. */
