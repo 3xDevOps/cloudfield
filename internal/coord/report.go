@@ -97,7 +97,7 @@ func parseUntil(outcome string, until []string) ([]protocol.WaitSpec, string) {
 func specTexts(specs []protocol.WaitSpec) []string {
 	out := make([]string, 0, len(specs))
 	for _, spec := range specs {
-		out = append(out, spec.Spec)
+		out = append(out, spec.Text())
 	}
 	return out
 }
@@ -211,7 +211,10 @@ func (s *Service) reportState(ctx context.Context, run domain.RunID, p protocol.
 			if w.Outcome != "" && w.Outcome != w.State {
 				nextAction += " (" + w.Outcome + ")"
 			}
-			nextAction += "; read resolved and act on it now, as no wake follows"
+			nextAction += "; read resolved and act on it now, as no wake follows for it"
+			if len(resolved) < len(specs) {
+				nextAction += "; the other conditions stay held"
+			}
 		}
 	case p.Outcome != protocol.CoordOutcomeWaiting:
 		if err = s.endWaits(ctx, run, p.Outcome, receipt.CreatedAt); err != nil {

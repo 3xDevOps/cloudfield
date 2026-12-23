@@ -17,6 +17,7 @@ func TestParseWaitSpec(t *testing.T) {
 		"checks:Acme/App@Release/v1.2":            {Spec: "checks:acme/app@Release/v1.2", Kind: WaitKindCommitChecks, Repo: "acme/app"},
 		"terminal:tab-1:exited":                   {Spec: "terminal:tab-1:exited", Kind: WaitKindTerminalExited, Terminal: "tab-1"},
 		"time:2h30m":                              {Spec: "time:2h30m", Kind: WaitKindTime, when: "2h30m"},
+		"checks:acme/app@main,deadline=2h":        {Spec: "checks:acme/app@main", Kind: WaitKindCommitChecks, Repo: "acme/app", Deadline: "2h"},
 	} {
 		got, err := ParseWaitSpec(raw)
 		if err != nil || got != want {
@@ -33,6 +34,8 @@ func TestParseWaitSpec(t *testing.T) {
 		"checks:acme/app", "checks:acme/app@", "checks:acme/app@a b", "checks:acme/app@../main", "checks:acme/app@a//b", "checks:acme/app@/a",
 		"checks:acme/app@" + strings.Repeat("a", 201), "terminal:Tab:exited", "terminal:tab-1", "terminal:tab-1:exited:0",
 		"time:", "time:soon", "time:0s", "time:-5m", "time:20", "time:25:00Z", "time:02:00", "time:2026-12-23",
+		"time:20m,deadline=1h", "run:run-x:finished,deadline=", "run:run-x:finished,deadline=soon", "run:run-x:finished,deadline=1h,deadline=2h",
+		"run:run-x:finished,", ",deadline=1h",
 	} {
 		_, err := ParseWaitSpec(raw)
 		if err == nil || !strings.Contains(err.Error(), WaitGrammar) || !strings.Contains(err.Error(), "until ") {
@@ -54,6 +57,12 @@ func TestWaitSpecDue(t *testing.T) {
 		"time:2026-12-22T05:00:00Z":      now,
 		"time:24h1s":                     {},
 		"time:2026-12-24T02:00:01Z":      {},
+
+		"run:run-x:finished":                                  now.Add(7 * 24 * time.Hour),
+		"checks:acme/app@main":                                now.Add(24 * time.Hour),
+		"checks:acme/app@main,deadline=168h":                  now.Add(7 * 24 * time.Hour),
+		"terminal:build:exited,deadline=03:00Z":               now.Add(time.Hour),
+		"terminal:build:exited,deadline=2026-12-24T02:00:00Z": now.Add(24 * time.Hour),
 	} {
 		spec, err := ParseWaitSpec(raw)
 		if err != nil {

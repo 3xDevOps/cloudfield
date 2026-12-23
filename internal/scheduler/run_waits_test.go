@@ -63,11 +63,11 @@ func TestATerminalsExitIsAnnouncedToItsWaits(t *testing.T) {
 	e.sched.UseRunWaits(waits)
 	run, _ := e.launchFake(t, "announce")
 	started := startTestTerminal(t, e, run.ID, "job")
-	term, held, err := e.sched.WaitTerminal(t.Context(), run.ID, "job")
-	if err != nil || held || term.Incarnation != started.Incarnation || term.Process.State != "running" {
-		t.Fatalf("WaitTerminal = %+v, %v, %v; want the running terminal", term, held, err)
+	term, err := e.sched.WaitTerminal(t.Context(), run.ID, "job")
+	if err != nil || term.Held || term.Command != "/bin/bash" || term.StartedAt.IsZero() || term.Incarnation != started.Incarnation || term.Process.State != "running" {
+		t.Fatalf("WaitTerminal = %+v, %v; want the running terminal, its command and start", term, err)
 	}
-	if _, _, err = e.sched.WaitTerminal(t.Context(), run.ID, "other"); !errors.Is(err, store.ErrNotFound) {
+	if _, err = e.sched.WaitTerminal(t.Context(), run.ID, "other"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("WaitTerminal of no terminal = %v, want ErrNotFound", err)
 	}
 	terminalTestProcess(t, e, run.ID, started).process.exitNow(3)
@@ -76,7 +76,7 @@ func TestATerminalsExitIsAnnouncedToItsWaits(t *testing.T) {
 		defer waits.mu.Unlock()
 		return slices.Equal(waits.exited, []domain.RunID{run.ID})
 	})
-	term, _, err = e.sched.WaitTerminal(t.Context(), run.ID, "job")
+	term, err = e.sched.WaitTerminal(t.Context(), run.ID, "job")
 	if err != nil || term.Process.ExitCode == nil || *term.Process.ExitCode != 3 {
 		t.Fatalf("WaitTerminal after the exit = %+v, %v; want exit status 3", term, err)
 	}

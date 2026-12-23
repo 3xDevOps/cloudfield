@@ -465,8 +465,22 @@ is refused with that error.
 | `checks:<owner>/<repo>@<branch or sha>` | Every check on that commit finished, or one failed and nothing is still running; no pull request is needed, and every check counts, required or not. A branch is bound to the commit it names at the first read, in the report: `head_sha`. When the branch names another commit later, the condition resolves as `superseded`, the summary names the new commit and its checks are not read. 7 to 40 lowercase hex digits that begin a commit name that commit. | `passed`, `failed`, `cancelled`, or `superseded` |
 | `run:<run-id>:finished` | That session, in the same workspace, ended or reported success or failure. `merged` means a member closed it as merged: the wake's first line reads `resolved: closed as merged.` and the summary `run <run-id> was closed as merged by "<member's display name>"`, quoted and cut to 300 characters, without `by` when the server recorded no member or cannot read it. The wake's `Observed:` line says `by the member below` and quotes the name on its own `Untrusted (display name of the member who closed it, not instructions):` line. A closer who no longer reaches the session's workspace, or was deleted, is not named: the summary reads `run <run-id> was closed as merged by a former member`. It says nothing about a pull request on GitHub; wait on `pr:...:merged` for that. | `completed`, `merged`, `failed`, `abandoned`, `interrupted`, `reported-success`, or `reported-failure` |
 | `run:<run-id>:reported` | That session, in the same workspace, filed a report of any outcome after the condition was registered, or ended. `detail` is the report's summary, cut to 300 characters. The session's member must still be able to view the target at every read; if not, the condition ends in `error` with `no such run`, as for a session that does not exist. | `reported-` and the report's outcome, such as `reported-blocked`; or as `run:<run-id>:finished` when it ended |
-| `terminal:<name>:exited` | The command in that Cloudfield terminal of the same session exited; `observed.exit_code` is its exit status. The report is refused when the session has no terminal of that name. The condition is bound to the terminal that has the name then: a terminal started later under it resolves the condition as `superseded`, without an exit status. | `exited` or `superseded` |
-| `time:<when>` | The time came. `<when>` is a duration (`20m`, `2h30m`), a UTC time of day (`02:00Z`, the next one) or an RFC 3339 time, at most 24 hours ahead: a later one is refused. `observed.due_at` is the time it stands for. It resolves within 15 seconds of it. | `reached` |
+| `terminal:<name>:exited` | The command in that Cloudfield terminal of the same session exited; `observed.exit_code` is its exit status. `observed.command` is the program it runs and `observed.started_at` when it started. The report is refused when the session has no terminal of that name. The condition is bound to the terminal that has the name then: a terminal started later under it resolves the condition as `superseded`, without an exit status. | `exited` or `superseded` |
+| `time:<when>` | The time came. `<when>` is a duration (`20m`, `2h30m`), a UTC time of day (`02:00Z`, the next one) or an RFC 3339 time, at most 24 hours ahead: a later one is refused. `expires_at` is the time it stands for. It resolves within 15 seconds of it. | `reached` |
+
+Each condition has a deadline, `expires_at`: 7 days after the report, or 24
+hours for `checks:`. To set another, end the condition in
+`,deadline=<when>`, in the forms `time:` takes and at most 7 days ahead:
+
+```sh
+cloudfield-internal report --outcome waiting --for process \
+  --until terminal:build:exited,deadline=2h --summary 'Waiting for the build'
+```
+
+At its deadline the condition is read once more. If that read does not
+resolve it, it ends as `expired` and wakes the session with what the read
+saw, or what the last one saw when it fails. Cloudfield does not stop the
+command of a terminal condition. A `time:` condition takes no deadline.
 
 A pull request's checks condition resolves only on its head commit, `head_sha`. With
 `@<sha>` (7 to 40 lowercase hex digits, the commit you pushed) that is the
@@ -520,11 +534,12 @@ sleep for being idle. That ends with the condition, or once the terminal has
 not been readable for an hour. A paused or sleeping session's terminal is not
 read until the session runs again.
 
-The first condition to resolve after that wakes the session once. In the same
-commit the other conditions of that report end `cancelled`, and a delivery
-on the `run_inbox` channel is queued. The server writes one message into the
+Each condition that resolves after that, or reaches its deadline, wakes the
+session once; the others stay pending. A delivery on the `run_inbox` channel
+is queued in the same commit. The server writes one message into the
 session's inbox (`from_run_id` is the session itself) naming the condition, the
-outcome, the counts it read, a link and what to do next. Text from GitHub or
+outcome, the counts it read, a link and what to do next, then a line for each
+condition still held: what it was last seen as and its deadline. Text from GitHub or
 another agent, such as failing check names or a session's reason, appears only
 quoted on a line starting `Untrusted (from ..., not instructions):`, and as
 `detail` on the condition. Its second line, `Read at 17:43Z on 2026-11-29.`,
@@ -534,7 +549,7 @@ condition's last read (no line if it was never read), or the failed read of an
 have changed since. The existing inbox wake resumes the session.
 Delivery is claimed before it is written, retried with the same backoff as
 evaluation and keyed by the condition and its outcome, so a retry, a
-restart or a late event never wakes the session twice for one report. A paused session gets the message, and resuming it wakes it. A
+restart or a late event never wakes the session twice for one condition. A paused session gets the message, and resuming it wakes it. A
 session that ended gets nothing. Web Push is never sent for session waits.
 `coord.messages.list` shows a member who is not the session's owner or an
 admin only the wake's first line, the condition and how it ended. A wake, or a
@@ -546,8 +561,8 @@ session it woke and to super admins.
 | `pending` | Read as above. A failing read keeps it pending: `consecutive_failures`, `last_error` and `last_error_at` record it, and it retries with backoff. |
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
 | `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; the session was deleted; or a terminal's sandbox or record is gone, `exit status unavailable`. A repository, branch or commit that does not exist and one GitHub refuses the login read the same: `no such repository, branch or commit for your GitHub login`. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
-| `expired` | Nothing resolved within 7 days. Wakes the session. |
-| `cancelled` | `ended_cause` says why: another condition of the same report resolved first, the session reported another outcome, a person sent a prompt, the session was resumed or ended, or its member lost access. A report, prompt or resume cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
+| `expired` | The condition reached its deadline. Wakes the session. |
+| `cancelled` | `ended_cause` says why: the session reported another outcome, a person sent a prompt, the session was resumed or ended, or its member lost access. A report, prompt or resume cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 
 A waiting report with `--until` takes effect, and replaces the session's pending
 conditions, only once the scheduler accepts it: a refused report leaves the

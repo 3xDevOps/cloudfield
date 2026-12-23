@@ -48,36 +48,36 @@ func (s *Scheduler) endRunWaits(ctx context.Context, run domain.RunID, cause str
 }
 
 // WaitTerminal is run's terminal name as a wait on its exit reads it, or
-// store.ErrNotFound. A paused or sleeping run is left alone: held is then
-// true and the terminal reads as it was last known.
-func (s *Scheduler) WaitTerminal(ctx context.Context, run domain.RunID, name string) (t protocol.DevTerminal, held bool, err error) {
+// store.ErrNotFound. A paused or sleeping run is left alone.
+func (s *Scheduler) WaitTerminal(ctx context.Context, run domain.RunID, name string) (protocol.WaitTerminal, error) {
 	lock := s.lockForShell(run)
 	for !lock.TryLock() {
 		select {
 		case <-ctx.Done():
-			return t, false, fmt.Errorf("scheduler: wait for run %s's terminals: %w", run, ctx.Err())
+			return protocol.WaitTerminal{}, fmt.Errorf("scheduler: wait for run %s's terminals: %w", run, ctx.Err())
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 	defer lock.Unlock()
 	s.mu.Lock()
 	entry := s.runs[run]
-	held = entry != nil && (entry.paused || entry.sleeping || !entry.asleepSince.IsZero())
+	held := entry != nil && (entry.paused || entry.sleeping || !entry.asleepSince.IsZero())
 	s.mu.Unlock()
 	set, err := s.loadRunTerminalsLocked(ctx, run)
 	if err != nil {
-		return t, held, fmt.Errorf("scheduler: read run %s's terminals: %w", run, err)
+		return protocol.WaitTerminal{}, fmt.Errorf("scheduler: read run %s's terminals: %w", run, err)
 	}
 	terminal := set.Terminals[name]
 	if terminal == nil {
-		return t, held, fmt.Errorf("scheduler: run %s's terminal %s: %w", run, name, store.ErrNotFound)
+		return protocol.WaitTerminal{}, fmt.Errorf("scheduler: run %s's terminal %s: %w", run, name, store.ErrNotFound)
 	}
 	if !held {
 		if err = s.refreshRunTerminalLocked(ctx, run, set, terminal); err != nil {
-			return t, held, fmt.Errorf("scheduler: read run %s's terminal %s: %w", run, name, err)
+			return protocol.WaitTerminal{}, fmt.Errorf("scheduler: read run %s's terminal %s: %w", run, name, err)
 		}
 	}
-	return terminalDescription(terminal), held, nil
+	return protocol.WaitTerminal{Incarnation: terminal.Incarnation, Command: terminal.Command, StartedAt: terminal.StartedAt,
+		Process: terminalDescription(terminal).Process, Held: held}, nil
 }
 
 // exitRecordWait is how long announceTerminalExit waits for a terminal's

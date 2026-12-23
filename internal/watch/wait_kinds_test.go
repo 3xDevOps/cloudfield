@@ -19,32 +19,35 @@ import (
 // fakeTerminals are the terminals of every run, by run and name.
 type fakeTerminals struct {
 	mu    sync.Mutex
-	terms map[string]protocol.DevTerminal
+	terms map[string]protocol.WaitTerminal
 	held  bool
 }
 
-func (f *fakeTerminals) WaitTerminal(_ context.Context, run domain.RunID, name string) (protocol.DevTerminal, bool, error) {
+func (f *fakeTerminals) WaitTerminal(_ context.Context, run domain.RunID, name string) (protocol.WaitTerminal, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t, ok := f.terms[string(run)+"/"+name]
 	if !ok {
-		return t, f.held, fmt.Errorf("terminal %s: %w", name, store.ErrNotFound)
+		return t, fmt.Errorf("terminal %s: %w", name, store.ErrNotFound)
 	}
-	return t, f.held, nil
+	t.Held = f.held
+	return t, nil
 }
 
 func (f *fakeTerminals) set(run domain.RunID, name, incarnation string, process protocol.DevProcessState) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.terms == nil {
-		f.terms = map[string]protocol.DevTerminal{}
+		f.terms = map[string]protocol.WaitTerminal{}
 	}
-	f.terms[string(run)+"/"+name] = protocol.DevTerminal{TerminalID: name, Name: name, Incarnation: incarnation, Process: process}
+	f.terms[string(run)+"/"+name] = protocol.WaitTerminal{Incarnation: incarnation, Command: "make", StartedAt: terminalStart, Process: process}
 }
 
 func exitedWith(code int) protocol.DevProcessState {
 	return protocol.DevProcessState{State: "exited", ExitCode: &code}
 }
+
+var terminalStart = time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)
 
 var runningProcess = protocol.DevProcessState{State: "running"}
 
@@ -83,8 +86,8 @@ func TestATimeWaitWakesWhenDueAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if due, dueErr := time.Parse(time.RFC3339Nano, w.Observed.DueAt); dueErr != nil || !due.Equal(created.Add(20*time.Minute)) {
-		t.Fatalf("due = %q, %v; want 20 minutes after %s", w.Observed.DueAt, dueErr, w.CreatedAt)
+	if due, dueErr := time.Parse(time.RFC3339Nano, w.ExpiresAt); dueErr != nil || !due.Equal(created.Add(20*time.Minute)) {
+		t.Fatalf("due = %q, %v; want 20 minutes after %s", w.ExpiresAt, dueErr, w.CreatedAt)
 	}
 	h.clock.advance(19 * time.Minute)
 	h.pending(owner.ID)
@@ -124,7 +127,9 @@ func TestATerminalWaitWakesWithTheExitStatus(t *testing.T) {
 	}
 	h.terms.set(owner.ID, "build", "b1", runningProcess)
 	h.mustReport(owner, "terminal:build:exited")
-	h.pending(owner.ID)
+	if w := h.pending(owner.ID); w.Observed.Command != "make" || w.Observed.StartedAt != stamp(&terminalStart) {
+		t.Fatalf("observed = %+v, want the command and when it started", w.Observed)
+	}
 	h.terms.set(owner.ID, "build", "b1", exitedWith(2))
 	// The clock stands still, so only the announced exit has it read.
 	h.pending(owner.ID)
@@ -325,4 +330,54 @@ func TestAQueueRemovalNamesTheJobsThatFailed(t *testing.T) {
 	})
 	h.clock.advance(2 * PRPollIdle)
 	h.wakeHas(owner.ID, "removed-from-queue", `"reason: failed_checks; failed in the queue's run on commit 2222222: e2e"`)
+}
+
+// One condition's wake leaves the others held, and says so; each wakes the
+// session with a message of its own.
+func TestEachConditionWakesByItselfAndTheOthersStayHeld(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a, b := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B")
+	h.mustReport(owner, finished(a.ID), finished(b.ID)+",deadline=3h", "time:1h")
+	h.status(a, domain.RunCompleted, "", "")
+	h.wakeHas(owner.ID, finished(a.ID)+" resolved: completed.", "Still held, and each wakes you by itself:\n",
+		"\n- "+finished(b.ID)+": run "+string(b.ID)+" is running; deadline ", "\n- time:1h: due at ", "report waiting without --until")
+	if body := h.inbox.messages(owner.ID)[0].body; strings.Contains(body, "- "+finished(a.ID)) {
+		t.Fatalf("wake =\n%s\nwant the condition that fired off the held list", body)
+	}
+	h.status(b, domain.RunAbandoned, "", "")
+	h.eventually("the second wake", func() bool { return len(h.inbox.messages(owner.ID)) == 2 })
+	h.clock.advance(2 * time.Hour)
+	h.eventually("the third wake", func() bool { return len(h.inbox.messages(owner.ID)) == 3 })
+	h.settle()
+	for _, w := range h.waits(owner.ID) {
+		if w.State != protocol.WaitResolved || w.DeliveredAt == "" {
+			t.Fatalf("wait = %+v, want every condition resolved and delivered", w)
+		}
+	}
+	for _, m := range h.inbox.messages(owner.ID) {
+		if strings.Contains(m.body, "time:1h resolved: reached.") && !strings.Contains(m.body, "holds no other condition") {
+			t.Fatalf("last wake =\n%s\nwant it to say nothing is held", m.body)
+		}
+	}
+}
+
+func TestADeadlineWakesWithWhatTheServerSees(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner := h.run(h.ada, "Build")
+	h.terms.set(owner.ID, "build", "b1", runningProcess)
+	for raw, want := range map[string]string{
+		"terminal:build:exited,deadline=169h":                 "at most 7 days ahead",
+		"terminal:build:exited,deadline=2020-01-01T00:00:00Z": "already passed",
+	} {
+		if err := h.register(owner, "k-"+raw, raw); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s = %v, want a refusal with %q", raw, err, want)
+		}
+	}
+	h.mustReport(owner, "terminal:build:exited,deadline=30m", "time:5h")
+	h.settle()
+	h.clock.advance(31 * time.Minute)
+	h.wakeHas(owner.ID, "your wait terminal:build:exited expired.", "Observed: the command in terminal build is running.",
+		"Cloudfield did not stop the command", "- time:5h: due at ")
 }

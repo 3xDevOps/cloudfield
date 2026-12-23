@@ -21,9 +21,6 @@ import (
 )
 
 const (
-	// WaitExpiry is how long a run waits on its conditions before it is
-	// woken anyway.
-	WaitExpiry = 7 * 24 * time.Hour
 	// waitRunPoll reads a run target again when no event arrived, so a
 	// deleted run is noticed.
 	waitRunPoll = 10 * time.Minute
@@ -49,9 +46,8 @@ type RunNotifier interface {
 // *scheduler.Scheduler.
 type Terminals interface {
 	// WaitTerminal is run's terminal name, or store.ErrNotFound. It never
-	// wakes the run: held is true while the run is paused or asleep, when
-	// the terminal reads as it was last known.
-	WaitTerminal(ctx context.Context, run domain.RunID, name string) (t protocol.DevTerminal, held bool, err error)
+	// wakes the run.
+	WaitTerminal(ctx context.Context, run domain.RunID, name string) (protocol.WaitTerminal, error)
 }
 
 // UseTerminals enables the terminal conditions of waits. Call it before
@@ -115,16 +111,19 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 	now := s.now()
 	waits := make([]*store.RunWait, 0, len(specs))
 	for _, spec := range specs {
+		due, err := spec.Due(now)
+		if err != nil {
+			return false, invalid("%v", err)
+		}
 		w := &store.RunWait{
 			Watch: store.Watch{
 				MemberID: owner.MemberID, WorkspaceID: owner.WorkspaceID, Repo: spec.Repo, Number: spec.Number,
 				TargetTitle: spec.Spec, Conditions: []string{spec.Kind}, Source: protocol.WatchSourceAgent,
-				CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(WaitExpiry), NextCheckAt: &now,
+				CreatedAt: now, UpdatedAt: now, ExpiresAt: due, NextCheckAt: &now,
 			},
 			Spec: spec.Spec, Kind: spec.Kind, TargetRun: domain.RunID(spec.RunID), HeadSHA: spec.HeadSHA,
 		}
 		w.TargetKind = protocol.WatchTargetRun
-		var err error
 		switch spec.Kind {
 		case protocol.WaitKindRunFinished:
 			err = s.waitTargetVisible(ctx, owner, w)
@@ -133,11 +132,6 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 				w.Observation, _, err = s.lastReport(ctx, w.TargetRun)
 			}
 		case protocol.WaitKindTime:
-			var due time.Time
-			if due, err = spec.Due(now); err != nil {
-				return false, invalid("%v", err)
-			}
-			w.Observed, err = json.Marshal(protocol.WaitObserved{DueAt: due.Format(time.RFC3339Nano)})
 		case protocol.WaitKindTerminalExited:
 			w.Observation, err = s.pinTerminal(ctx, owner.ID, spec)
 		default:
@@ -281,7 +275,7 @@ func (s *Service) pinTerminal(ctx context.Context, run domain.RunID, spec protoc
 	}
 	ctx, cancel := context.WithTimeout(ctx, waitTerminalBound)
 	defer cancel()
-	t, _, err := s.terminals.WaitTerminal(ctx, run, spec.Terminal)
+	t, err := s.terminals.WaitTerminal(ctx, run, spec.Terminal)
 	if errors.Is(err, store.ErrNotFound) {
 		return "", invalid("until %q: this session has no such terminal", spec.Spec)
 	}
@@ -362,7 +356,8 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 	if owner.Status.Terminal() {
 		return s.endWaits(ctx, w.OwnerRunID, "", "the run ended "+string(owner.Status), "", time.Time{})
 	}
-	expired := !w.ExpiresAt.After(now)
+	// A time condition resolves at its deadline.
+	expired := !w.ExpiresAt.After(now) && w.Kind != protocol.WaitKindTime
 	notDue := w.NextCheckAt != nil && now.Before(*w.NextCheckAt)
 	if why == readDue && !expired && notDue && w.TargetRun == "" {
 		return nil
@@ -374,16 +369,23 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 	}
 	before := *w
 	w.LastCheckAt, w.UpdatedAt = &now, now
-	var r waitReading
-	var readErr error
-	if expired {
-		r = waitReading{done: true, state: protocol.WaitExpired, outcome: "expired", observation: "expired",
-			summary: fmt.Sprintf("nothing resolved within %s", WaitExpiry)}
-	} else {
-		r, readErr = s.readWait(ctx, w, owner, now, inline || w.SourceCheckedAt == nil)
-	}
+	r, readErr := s.readWait(ctx, w, owner, now, inline || w.SourceCheckedAt == nil)
 	if readErr != nil && ctx.Err() != nil {
 		return ctx.Err()
+	}
+	// At its deadline the run is told what the read found, or, when it
+	// failed, what the last one did.
+	unread := expired && readErr != nil && !errors.Is(readErr, errWaitUnreadable)
+	switch {
+	case unread:
+		w.Error, w.ErrorAt = readErr.Error(), &now
+		r = waitReading{summary: strings.TrimPrefix(w.Summary+"; it cannot be read now", "; "), detail: w.Detail, link: r.link}
+		readErr = nil
+	case expired && readErr == nil && r.done:
+		expired = false
+	}
+	if expired && readErr == nil {
+		r.done, r.state, r.outcome, r.observation = true, protocol.WaitExpired, "expired", "expired"
 	}
 	if readErr != nil && !errors.Is(readErr, errWaitUnreadable) {
 		w.Failures++
@@ -395,7 +397,7 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 		}
 		next = minTime(next, w.ExpiresAt)
 		w.NextCheckAt = &next
-		if _, err = s.store.CommitRunWait(ctx, w, nil); err == nil && waitMoved(&before, w) {
+		if err = s.store.CommitRunWait(ctx, w, nil); err == nil && waitMoved(&before, w) {
 			s.waitChanged(ctx, w)
 		}
 		return err
@@ -405,11 +407,11 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 			summary: "Cloudfield cannot read the target", detail: strings.TrimPrefix(readErr.Error(), errWaitUnreadable.Error()+": "),
 			observed: r.observed, link: r.link}
 		w.Error, w.ErrorAt = readErr.Error(), &now
-	} else if !expired {
+	} else if !unread {
 		w.SourceCheckedAt = &now
 		w.Error = ""
 	}
-	if !expired {
+	if !unread {
 		observed, marshalErr := json.Marshal(r.observed)
 		if marshalErr != nil {
 			return marshalErr
@@ -439,7 +441,7 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 			w.DeliveryNextAt = &now
 		}
 		n = &store.WatchNotification{
-			Condition: w.Kind, Key: w.Outcome, Title: w.Spec, Body: waitBody(w, r.link), Link: cmp.Or(r.link, RunLink(w.OwnerRunID)),
+			Condition: w.Kind, Key: w.Outcome, Title: w.Spec, Body: waitBody(w, r.link, nil), Link: cmp.Or(r.link, RunLink(w.OwnerRunID)),
 			CreatedAt: now, PushState: store.WatchPushNone, Deliveries: []store.WatchDelivery{d},
 		}
 	} else {
@@ -447,15 +449,11 @@ func (s *Service) commitWait(ctx context.Context, w *store.RunWait, why waitRead
 		next := minTime(r.next, w.ExpiresAt)
 		w.NextCheckAt = &next
 	}
-	ended, err := s.store.CommitRunWait(ctx, w, n)
-	if err != nil {
+	if err = s.store.CommitRunWait(ctx, w, n); err != nil {
 		return err
 	}
 	if waitMoved(&before, w) {
 		s.waitChanged(ctx, w)
-	}
-	for _, e := range ended {
-		s.waitChanged(ctx, e)
 	}
 	if w.DeliveryNextAt != nil {
 		s.wake()
@@ -505,7 +503,7 @@ func (s *Service) readWait(ctx context.Context, w *store.RunWait, owner *domain.
 	case protocol.WaitKindTerminalExited:
 		return s.readWaitTerminal(ctx, w, now)
 	case protocol.WaitKindTime:
-		return readWaitTime(w, now)
+		return readWaitTime(w, now), nil
 	case protocol.WaitKindCommitChecks:
 		return s.readWaitCommit(ctx, w, owner.HomeMember(), now, fresh)
 	}
@@ -556,17 +554,12 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 	return r, nil
 }
 
-func readWaitTime(w *store.RunWait, now time.Time) (waitReading, error) {
-	r := waitReading{observed: protocol.WaitObserved{DueAt: lastObserved(w).DueAt}}
-	due, err := time.Parse(time.RFC3339Nano, r.observed.DueAt)
-	if err != nil {
-		return r, fmt.Errorf("%w: the wait's time was not kept: %w", errWaitUnreadable, err)
-	}
-	r.next, r.summary = due, "due at "+due.Format("15:04:05Z on 2006-01-02")
-	if !now.Before(due) {
+func readWaitTime(w *store.RunWait, now time.Time) waitReading {
+	r := waitReading{next: w.ExpiresAt, summary: "due at " + w.ExpiresAt.UTC().Format("15:04:05Z on 2006-01-02")}
+	if !now.Before(w.ExpiresAt) {
 		r.done, r.state, r.outcome, r.observation = true, protocol.WaitResolved, "reached", "reached"
 	}
-	return r, nil
+	return r
 }
 
 // readWaitTerminal reads a terminal_exited wait against the incarnation its
@@ -582,7 +575,7 @@ func (s *Service) readWaitTerminal(ctx context.Context, w *store.RunWait, now ti
 	}
 	ctx, cancel := context.WithTimeout(ctx, waitTerminalBound)
 	defer cancel()
-	t, held, err := s.terminals.WaitTerminal(ctx, w.OwnerRunID, spec.Terminal)
+	t, err := s.terminals.WaitTerminal(ctx, w.OwnerRunID, spec.Terminal)
 	if errors.Is(err, store.ErrNotFound) {
 		return r, fmt.Errorf("%w: exit status unavailable: the terminal's record is gone", errWaitUnreadable)
 	}
@@ -593,8 +586,11 @@ func (s *Service) readWaitTerminal(ctx context.Context, w *store.RunWait, now ti
 	if t.Incarnation != w.Observation {
 		r.done, r.state, r.outcome = true, protocol.WaitResolved, "superseded"
 		r.summary = name + " was replaced by a newer terminal of that name; the exit status of the one waited on is unavailable"
+		last := lastObserved(w)
+		r.observed.Command, r.observed.StartedAt = last.Command, last.StartedAt
 		return r, nil
 	}
+	r.observed.Command, r.observed.StartedAt = cmp.Or(t.Command, spec.Terminal), stamp(&t.StartedAt)
 	switch p := t.Process; {
 	case p.ExitCode != nil:
 		r.done, r.state, r.outcome, r.observed.ExitCode = true, protocol.WaitResolved, "exited", p.ExitCode
@@ -604,7 +600,7 @@ func (s *Service) readWaitTerminal(ctx context.Context, w *store.RunWait, now ti
 		}
 	case p.State == "exited":
 		return r, fmt.Errorf("%w: exit status unavailable: %s", errWaitUnreadable, p.Reason)
-	case held:
+	case t.Held:
 		r.summary = name + " is held while the session is paused or asleep"
 	case p.State != "running":
 		return r, fmt.Errorf("read terminal %s: %s", spec.Terminal, p.Reason)
@@ -817,17 +813,22 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	if len(notes) > 0 {
 		link = notes[0].Link
 	}
+	waits, err := s.store.RunWaitConditions(ctx, w.OwnerRunID)
+	if err != nil {
+		return err
+	}
+	held := slices.DeleteFunc(waits, func(o *store.RunWait) bool { return o.WaitState != protocol.WaitPending })
 	source, err := s.waitSource(ctx, w)
 	if err != nil {
 		return err
 	}
 	key := "wait:" + w.ID + ":" + w.Outcome
-	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, source, waitBody(w, link), w.ID, key)
+	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, source, waitBody(w, link, held), w.ID, key)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// A wake for this wait that an older server wrote, worded differently,
-	// before it settled. The key is unique per sender, not per recipient,
+	// A wake for this wait written before it settled and worded differently,
+	// by an older server or while other conditions were held. The key is unique per sender, not per recipient,
 	// so a message the run sent a peer under it does not count.
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		if prior, gerr := s.store.GetRunMessageByIdempotency(ctx, w.OwnerRunID, key); gerr == nil && prior.ToRun == w.OwnerRunID && prior.CorrelationID == w.ID {

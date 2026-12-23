@@ -2823,12 +2823,16 @@ What a report does depends on the session:
   with `CodeInvalidParams` naming it and the grammar. It also refuses
   `--until` with another outcome, a session that is not in this workspace or
   is the reporting session itself, a terminal this session does not have, a
-  time more than 24 hours ahead, a server that does not read pull
+  time more than 24 hours ahead, a deadline more than 7 days ahead or already
+  past, a server that does not read pull
   requests, and a session past 30 such reports an hour. A condition already
   resolved comes back in the result's `resolved` list, and `next_action`
-  says to act on it now. Otherwise, when the first condition resolves, fails
-  or expires (7 days), the server writes what it saw and what to do next to
-  the session's inbox once, which wakes it. A new waiting report with
+  says to act on it now. Otherwise each condition, when it resolves, fails or
+  reaches its deadline, wakes the session once: the server writes to its inbox
+  what it saw, what to do next and which conditions it still holds. The others
+  stay held. A deadline is 7 days, or 24 hours for `checks:`; to set another,
+  end the condition in `,deadline=<when>`, a duration or a UTC time at most 7
+  days ahead, as in `terminal:build:exited,deadline=2h`. A new waiting report with
   `--until` replaces the conditions; waiting without it keeps them; any
   other report, a person's prompt or a resume of the ended session cancels them
   ([session waits](watches.md#session-waits)). Session details shows them

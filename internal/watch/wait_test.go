@@ -457,24 +457,6 @@ func TestANewReportSupersedesAndAnotherOutcomeCancels(t *testing.T) {
 	}
 }
 
-func TestTheFirstConditionWakesOnceAndEndsTheOthers(t *testing.T) {
-	t.Parallel()
-	h := newWaitHarness(t)
-	owner, a, b := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B")
-	h.mustReport(owner, finished(a.ID), finished(b.ID))
-	h.status(a, domain.RunCompleted, "", "")
-	h.eventually("the wake", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
-	h.status(b, domain.RunAbandoned, "", "")
-	h.settle()
-	states := map[string]string{}
-	for _, w := range h.waits(owner.ID) {
-		states[w.RunID] = w.State
-	}
-	if states[string(a.ID)] != protocol.WaitResolved || states[string(b.ID)] != protocol.WaitCancelled || len(h.inbox.messages(owner.ID)) != 1 {
-		t.Fatalf("states = %v, %d wakes; want a resolved, b cancelled, one wake", states, len(h.inbox.messages(owner.ID)))
-	}
-}
-
 func TestAPendingWakeSurvivesARestartAndIsSentOnce(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
@@ -730,17 +712,17 @@ func TestAWaitThatNothingResolvesExpiresAndWakes(t *testing.T) {
 	h.eventually("the first read", func() bool { return h.only(owner.ID).LastCheckedAt != "" })
 	h.settle()
 	read := h.only(owner.ID)
-	h.clock.advance(WaitExpiry + time.Minute)
+	h.clock.advance(protocol.WaitMaxDeadline + time.Minute)
 	h.eventually("the wake", func() bool { return len(h.inbox.messages(owner.ID)) == 1 })
-	if w := h.only(owner.ID); w.State != protocol.WaitExpired || w.SourceCheckedAt != read.SourceCheckedAt || w.Observed.RunStatus != "running" {
-		t.Fatalf("wait = %+v, want expired keeping the last read %s of a running target", w, read.SourceCheckedAt)
+	if w := h.only(owner.ID); w.State != protocol.WaitExpired || w.SourceCheckedAt == read.SourceCheckedAt || w.Observed.RunStatus != "running" {
+		t.Fatalf("wait = %+v, want expired with a new read of a running target, not that at %s", w, read.SourceCheckedAt)
 	}
-	last, err := time.Parse(time.RFC3339, read.SourceCheckedAt)
+	last, err := time.Parse(time.RFC3339, h.only(owner.ID).SourceCheckedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if body := h.inbox.messages(owner.ID)[0].body; !strings.Contains(body, "\nRead at "+last.UTC().Format("15:04Z on 2006-01-02")+".\n") {
-		t.Fatalf("message = %q, want it read at the last read %s, not at the expiry", body, read.SourceCheckedAt)
+		t.Fatalf("message = %q, want it read at the deadline, %s", body, last)
 	}
 	if got, err := h.db.GetWatch(h.ctx, h.only(owner.ID).ID); err != nil || got.State != protocol.WatchExpired {
 		t.Fatalf("watch = %+v, %v; want expired, so it is purged", got, err)
@@ -1189,7 +1171,7 @@ func TestAWakeSaysWhichReadItReports(t *testing.T) {
 		{store.RunWait{Spec: "pr:acme/app#7:merged", WaitState: protocol.WaitError, Outcome: "unreadable", SourceCheckedAt: &read, ResolvedAt: &failed}, "\nRead at 18:02Z on 2026-11-29.\n"},
 		{store.RunWait{Spec: "pr:acme/app#7:merged", WaitState: protocol.WaitExpired, Outcome: "expired", ResolvedAt: &failed}, ""},
 	} {
-		body := waitBody(&tc.w, "")
+		body := waitBody(&tc.w, "", nil)
 		if got := strings.Contains(body, "\n"+domain.WaitNoticeRead); got != (tc.want != "") || !strings.Contains(body, tc.want) {
 			t.Fatalf("%s wake = %q, want reading line %q", tc.w.WaitState, body, tc.want)
 		}

@@ -1121,7 +1121,7 @@ func TestCarriedTextSweep(t *testing.T) {
 	resolved := time.Now()
 	prWaits[0].Detail, prWaits[0].WaitState, prWaits[0].Outcome = transcript+"check failed", protocol.WaitResolved, "failed"
 	prWaits[0].ResolvedAt, prWaits[0].DeliveryNextAt = &resolved, &resolved
-	if _, err = srv.srv.db.CommitRunWait(ctx, prWaits[0], nil); err != nil {
+	if err = srv.srv.db.CommitRunWait(ctx, prWaits[0], nil); err != nil {
 		t.Fatalf("plant the checks of the root's pull request: %v", err)
 	}
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {

@@ -65,15 +65,18 @@ type runTerminal struct {
 	StartedByAgent bool `json:"started_by_agent,omitempty"`
 	// StartedByAssistant marks a person's terminal that their Assistant
 	// started from a card; it counts among the people's shells.
-	StartedByAssistant bool                 `json:"started_by_assistant,omitempty"`
-	StartedAt          time.Time            `json:"started_at,omitzero"`
-	Identity           runtime.ExecIdentity `json:"identity"`
-	Cols               uint                 `json:"cols"`
-	Rows               uint                 `json:"rows"`
-	State              runtime.ExecState    `json:"state"`
-	Stopped            bool                 `json:"stopped"`
-	ContainerEnded     bool                 `json:"container_ended,omitempty"`
-	Unavailable        string               `json:"unavailable,omitempty"`
+	StartedByAssistant bool `json:"started_by_assistant,omitempty"`
+	// Command is argv[0], cut to maxTerminalCommand; empty in records
+	// written before it was kept.
+	Command        string               `json:"command,omitempty"`
+	StartedAt      time.Time            `json:"started_at,omitzero"`
+	Identity       runtime.ExecIdentity `json:"identity"`
+	Cols           uint                 `json:"cols"`
+	Rows           uint                 `json:"rows"`
+	State          runtime.ExecState    `json:"state"`
+	Stopped        bool                 `json:"stopped"`
+	ContainerEnded bool                 `json:"container_ended,omitempty"`
+	Unavailable    string               `json:"unavailable,omitempty"`
 	// Keeper is set for a terminal whose command runs under a keeper, which
 	// Identity names the exec of.
 	Keeper *terminalKeeper `json:"keeper,omitempty"`
@@ -490,7 +493,7 @@ func (s *Scheduler) startRunTerminalLocked(ctx context.Context, run domain.RunID
 	if err != nil {
 		return nil, fmt.Errorf("start owned terminal: %w", err)
 	}
-	terminal := &runTerminal{ID: params.Name, Incarnation: incarnation, StartedByAgent: byAgent, StartedByAssistant: starter == control.PrincipalAssistant, StartedAt: s.cfg.Now().UTC(),
+	terminal := &runTerminal{ID: params.Name, Incarnation: incarnation, StartedByAgent: byAgent, StartedByAssistant: starter == control.PrincipalAssistant, StartedAt: s.cfg.Now().UTC(), Command: terminalCommand(spec.Argv[0]),
 		Identity: execution.Identity(), Exec: execution, Keeper: keeper,
 		Cols: params.Cols, Rows: params.Rows, State: runtime.ExecState{Running: true, Attached: true}}
 	if terminal.Identity.ContainerID == "" || terminal.Identity.ExecID == "" || terminal.Identity.CreationKey == "" || terminal.Identity.ClaimToken == "" {
@@ -538,6 +541,16 @@ func (s *Scheduler) startRunTerminalLocked(ctx context.Context, run domain.RunID
 		return nil, errors.Join(err, cleanupErr, s.persistRunTerminalsLocked(run, set))
 	}
 	return terminal, nil
+}
+
+// maxTerminalCommand bounds the runes of a command a terminal's record keeps.
+const maxTerminalCommand = 100
+
+func terminalCommand(name string) string {
+	if runes := []rune(name); len(runes) > maxTerminalCommand {
+		return string(runes[:maxTerminalCommand]) + "…"
+	}
+	return name
 }
 
 func cleanupUnpublishedTerminal(execution runtime.ManagedExec) error {

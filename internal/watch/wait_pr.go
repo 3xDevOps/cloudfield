@@ -382,8 +382,8 @@ func quoteUntrusted(text string) string {
 // Text from GitHub, another agent or a member, such as failing check
 // names, a run's reason or the quoted display name its stored summary ends
 // with when a member closed it as merged, is only ever quoted on its own
-// labelled line. It is the same text on every attempt.
-func waitBody(w *store.RunWait, link string) string {
+// labelled line. held are the run's conditions still pending.
+func waitBody(w *store.RunWait, link string, held []*store.RunWait) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s %s", domain.WaitNoticeLead, w.Spec, w.WaitState)
 	if w.Outcome != "" && w.Outcome != w.WaitState {
@@ -431,14 +431,44 @@ func waitBody(w *store.RunWait, link string) string {
 		fmt.Fprintf(&b, "Link: %s\n", link)
 	}
 	fmt.Fprintf(&b, "Next: %s\n", nextStep(w))
-	b.WriteString("Any other condition of this wait was cancelled. To wait again, report waiting with --until.")
+	if len(held) == 0 {
+		b.WriteString("Cloudfield holds no other condition for you. To wait again, report waiting with --until.")
+		return b.String()
+	}
+	b.WriteString("Still held, and each wakes you by itself:\n")
+	for _, h := range held {
+		fmt.Fprintf(&b, "- %s: %s", h.Spec, heldState(h))
+		if h.Kind != protocol.WaitKindTime {
+			fmt.Fprintf(&b, "; deadline %s", h.ExpiresAt.UTC().Format("15:04Z on 2006-01-02"))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("To keep them, report waiting without --until. A waiting report with --until replaces them, and any other report cancels them.")
 	return b.String()
+}
+
+// heldState is what a pending wait was last seen as. An error's text can
+// quote GitHub, so it is only said to have happened.
+func heldState(w *store.RunWait) string {
+	state := "not read yet"
+	if w.Summary != "" {
+		state = w.Summary
+		if runes := []rune(state); len(runes) > maxUntrusted {
+			state = string(runes[:maxUntrusted]) + "…"
+		}
+	}
+	if w.Failures > 0 {
+		state += "; the last read failed and is tried again"
+	}
+	return state
 }
 
 func nextStep(w *store.RunWait) string {
 	switch {
+	case w.WaitState == protocol.WaitExpired && w.Kind == protocol.WaitKindTerminalExited:
+		return "its deadline passed and Cloudfield did not stop the command; read the terminal's output, then wait on it again, stop it or continue without it"
 	case w.WaitState == protocol.WaitExpired:
-		return "nothing resolved in time; check the condition yourself, then continue or report again"
+		return "its deadline passed before it resolved; check it yourself, then continue, or wait on it again with a later deadline"
 	case w.WaitState == protocol.WaitError && w.Kind == protocol.WaitKindTerminalExited:
 		return "read the terminal's output and what the command left behind to learn how it ended, and run it again if you must"
 	case w.WaitState == protocol.WaitError:

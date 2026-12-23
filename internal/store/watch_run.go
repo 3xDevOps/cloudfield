@@ -112,11 +112,9 @@ type RunWaitStore interface {
 	// receipts, so a retry registers them again.
 	PurgeRegisteredRunWaits(ctx context.Context, cutoff time.Time) error
 	// CommitRunWait writes w if w.Version is still stored, else returns
-	// ErrConflict. A w that wakes its run ends the revision's other pending
-	// conditions cancelled and records n with a pending run delivery, unless
-	// another condition of the revision already woke it: then w ends
-	// cancelled instead. ended lists the others it ended.
-	CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) (ended []*RunWait, err error)
+	// ErrConflict, and records n with a pending run delivery when w wakes
+	// its run. The other conditions of the revision stay as they are.
+	CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) error
 	// EndRunWaits ends run's pending conditions registered before before,
 	// or all when it is zero, or only wait when it is set, in state with
 	// cause, by the member who cancelled them if one did, and drops their
@@ -306,43 +304,27 @@ func (d *DB) PurgeRegisteredRunWaits(ctx context.Context, cutoff time.Time) erro
 	return nil
 }
 
-func (d *DB) CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) ([]*RunWait, error) {
+func (d *DB) CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("store: commit wait: %w", err)
+		return fmt.Errorf("store: commit wait: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	var ended []*RunWait
-	if w.Woke() {
-		var woken int
-		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM watches WHERE owner_run_id = ? AND wait_revision = ? AND id <> ?
-			AND wait_state IN ('resolved', 'expired', 'error')`, w.OwnerRunID, w.Revision, w.ID).Scan(&woken); err != nil {
-			return nil, fmt.Errorf("store: commit wait: %w", err)
-		}
-		if woken > 0 {
-			w.WaitState, w.Cause, w.DeliveryNextAt = "cancelled", "another condition of this wait already woke the run", nil
-		} else {
-			if ended, err = endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND wait_revision = ? AND id <> ?`,
-				[]any{w.OwnerRunID, w.Revision, w.ID}, "cancelled", w.Spec+" resolved first", "", w.UpdatedAt); err != nil {
-				return nil, err
-			}
-			if n != nil {
-				if _, err := insertWatchNotification(ctx, tx, w.ID, n); err != nil {
-					return nil, err
-				}
-			}
+	if n != nil {
+		if _, err := insertWatchNotification(ctx, tx, w.ID, n); err != nil {
+			return err
 		}
 	}
 	version := w.Version
 	if err := updateRunWait(ctx, tx, w); err != nil {
 		w.Version = version
-		return nil, err
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		w.Version = version
-		return nil, fmt.Errorf("store: commit wait: %w", err)
+		return fmt.Errorf("store: commit wait: %w", err)
 	}
-	return ended, nil
+	return nil
 }
 
 func updateRunWait(ctx context.Context, db execer, w *RunWait) error {
