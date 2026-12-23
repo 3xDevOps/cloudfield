@@ -590,6 +590,9 @@ type CoordReportParams struct {
 	Body       string   `json:"body,omitempty" jsonschema:"only with success, failure or blocked: the full result (findings, details), up to 12 KiB; a subsession's parent reads it with the report"`
 	WaitingFor string   `json:"waiting_for,omitempty" jsonschema:"only with waiting: agents (the default), ci or process"`
 	Until      []string `json:"until,omitempty" jsonschema:"only with waiting: up to 4 conditions, each of which wakes you when it resolves or at its deadline: pr:<owner>/<repo>#<n>:merged, pr:<owner>/<repo>#<n>:checks, checks:<owner>/<repo>@<branch or sha>, run:<run-id>:finished, run:<run-id>:reported, terminal:<name>:exited or time:<when>; any but time may end in ,deadline=<when>"`
+	// DropWaits ends the conditions the session still waits on. A waiting
+	// report's own until conditions stay.
+	DropWaits bool `json:"drop_waits,omitempty" jsonschema:"with any outcome: end the conditions you still wait on; without it they stay held"`
 	// Questions are filed for the session's owner once the report takes
 	// effect, with any outcome.
 	Questions []CoordQuestion `json:"questions,omitempty" jsonschema:"with any outcome: up to 3 questions for your owner, each listed until answered; a question written only in the summary reaches nobody"`
@@ -608,6 +611,9 @@ type CoordReportResult struct {
 	// Resolved are until conditions already resolved when the report was
 	// recorded: the agent learns them here, and no wake follows.
 	Resolved []WaitCondition `json:"resolved,omitempty"`
+	// HeldWaits says which conditions the session still waits on and how to
+	// drop them.
+	HeldWaits string `json:"held_waits,omitempty"`
 	// BodyBytes is the size of the body the server stored with the report.
 	// A server older than the body leaves it zero.
 	BodyBytes int `json:"body_bytes,omitempty"`

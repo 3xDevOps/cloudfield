@@ -339,7 +339,7 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		return coord.ErrRunFinished
 	case !at.After(entry.idleReportAt):
 		return coord.ErrReportSuperseded
-	case strings.HasPrefix(reason, answeredReasonPrefix) && humanReason(entry.idleReason):
+	case strings.HasPrefix(reason, answeredReasonPrefix) && humanReason(entry.idleReason) && entry.idleReason != domain.TimerLoopReason:
 		// Only after the fences: a refusal releases the report's key, which
 		// an older report must keep.
 		return coord.ErrHumanOpen
@@ -477,6 +477,12 @@ func (s *Scheduler) ReportWaiting(ctx context.Context, run domain.RunID, id, wai
 		prefix = waitingProcessReasonPrefix
 	}
 	return s.reportIdle(ctx, run, id, prefix+summary, at, "waiting report", coord.ErrRunFinished)
+}
+
+// ReportTimerLoop records a waiting report whose timer was not set: at its
+// turn end the run needs a member.
+func (s *Scheduler) ReportTimerLoop(ctx context.Context, run domain.RunID, id string, at time.Time) error {
+	return s.reportIdle(ctx, run, id, domain.TimerLoopReason, at, "waiting report", coord.ErrRunFinished)
 }
 
 // ReportAnswered records a turn that replied with nothing pending like

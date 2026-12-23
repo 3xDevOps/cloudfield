@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
@@ -18,14 +19,16 @@ import (
 // *watch.Service.
 type RunWaits interface {
 	EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error
+	// PersonPrompted is told that a person's prompt reaches run, and returns
+	// the line that tells the agent which waits it leaves held, or "".
+	PersonPrompted(ctx context.Context, run domain.RunID) (string, error)
 	// TerminalExited is told that the command of one of run's terminals
 	// exited. It does not block.
 	TerminalExited(run domain.RunID)
 }
 
-// UseRunWaits has a person's prompt and a relaunch cancel the run's wait
-// conditions, as the run is no longer waiting on them, and a terminal's
-// exit read the ones on it.
+// UseRunWaits has a relaunch cancel the run's wait conditions, a person's
+// prompt name them to the agent, and a terminal's exit read the ones on it.
 func (s *Scheduler) UseRunWaits(w RunWaits) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -45,6 +48,26 @@ func (s *Scheduler) endRunWaits(ctx context.Context, run domain.RunID, cause str
 		return fmt.Errorf("scheduler: cancel run %s's wait conditions: %w", run, err)
 	}
 	return nil
+}
+
+// withWaits is a person's prompt to run with the line that names the waits it
+// leaves held. A prompt that starts with / or ! goes without: the agent's
+// program would read the line as part of the command.
+func (s *Scheduler) withWaits(ctx context.Context, run domain.RunID, prompt domain.AgentPrompt) domain.AgentPrompt {
+	s.mu.Lock()
+	w := s.waits
+	s.mu.Unlock()
+	if w == nil {
+		return prompt
+	}
+	line, err := w.PersonPrompted(ctx, run)
+	if err != nil {
+		slog.Warn("scheduler: read the waits a prompt leaves held; the agent is not told of them", "run", run, "error", err)
+	}
+	if !strings.HasPrefix(prompt.Text, "/") && !strings.HasPrefix(prompt.Text, "!") {
+		prompt.Note = line
+	}
+	return prompt
 }
 
 // WaitTerminal is run's terminal name as a wait on its exit reads it, or

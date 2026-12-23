@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -50,6 +51,12 @@ func (s *Service) Lineage(ctx context.Context, run domain.RunID) ([]domain.RunID
 		}
 	}
 	return out, nil
+}
+
+// Unfinished counts run's attached subsessions that still owe it a report.
+func (s *Service) Unfinished(ctx context.Context, run domain.RunID) (int, error) {
+	n, _, err := s.cfg.Store.UnfinishedChildren(ctx, run, time.Time{})
+	return n, err
 }
 
 // ReportRecipient is the parent an attached child's reports go to, or

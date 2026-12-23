@@ -170,7 +170,7 @@ evidence:
 | `system_fault` | A condition resolved, errored or expired, and its wake was not delivered within 5 minutes. | `Needs you`, reason `wait broken: <condition> resolved, but the agent was not woken`. The delivery error is on the condition, `last_delivery_error`. | Yes. The agent will not move on its own. Send it a message. |
 | `system_fault` | A pending condition's source went unread for an hour. | `Needs you`, reason `wait broken: cannot read <condition> for over 1h, so the agent will not be woken`. | Yes. |
 | `system_fault` | Every read of the session's conditions failed for an hour, counted from the first failure or from the wait's report if later. A read that succeeds starts the hour over, and so does a server restart. Before that the wait is `source_unknown`. | `Needs you`, reason `wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken`. The server log has the read error. | Yes. |
-| `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
+| `unverified` | Every condition left pending before the current turn, or its wake was delivered. A session mail wakes cannot report `waiting` with nothing to check; a Background or protected one can, and so could any session before that rule. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
 The dashboard words the same evidence as "Waiting on <condition> / checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
@@ -359,7 +359,8 @@ every wake again first.
 
 Still invisible:
 
-- A session that reported `waiting` with no `--until` condition. The server
+- A Background or protected session that reported `waiting` with no `--until`
+  condition; any other is refused without one or a live subsession. The server
   was not asked to watch anything, so it holds no fact about what that
   session waits for. It goes stale as described under
   [session activity](#session-activity) and asks nobody.

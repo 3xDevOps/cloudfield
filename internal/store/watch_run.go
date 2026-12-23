@@ -53,6 +53,7 @@ const (
 	waitResolved   = "resolved"
 	waitExpired    = "expired"
 	waitError      = "error"
+	waitCancelled  = "cancelled"
 )
 
 // Woke reports whether the wait's state wakes its run.
@@ -99,7 +100,8 @@ type RunWaitStore interface {
 	// records nothing; the same key with other inputs fails
 	// ErrCoordReportIdempotencyConflict. A run that registered
 	// MaxWaitReportsPerHour reports with conditions in the last hour fails
-	// ErrRunWaitLimit.
+	// ErrRunWaitLimit. One whose TimerResets reached MaxTimerResets
+	// registers no condition.
 	RecordWaitingReport(ctx context.Context, report *CoordStateReport, waits []*RunWait) (inserted bool, err error)
 	GetRunWait(ctx context.Context, id string) (*RunWait, error)
 	// RunWaitConditions is the run's latest revision of conditions.
@@ -131,6 +133,8 @@ type RunWaitStore interface {
 	// attempts, next attempt, delivered time and error, and the delivery
 	// row d.
 	SetRunWaitDelivery(ctx context.Context, w *RunWait, d WatchDelivery) error
+	// ClearTimerResets starts run's CoordStateReport.TimerResets over.
+	ClearTimerResets(ctx context.Context, run domain.RunID) error
 }
 
 // MaxWaitReportsPerHour bounds the waiting reports with conditions one run
@@ -150,7 +154,7 @@ func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, 
 		return false, fmt.Errorf("store: record waiting report: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	if _, err = getCoordStateReport(ctx, tx, report.RunID, report.IdempotencyKey); errors.Is(err, ErrNotFound) {
+	if _, err = getCoordStateReport(ctx, tx, report.RunID, report.IdempotencyKey); errors.Is(err, ErrNotFound) && len(report.Until) > 0 {
 		since, encodeErr := encodeTime(report.CreatedAt.Add(-time.Hour))
 		if encodeErr != nil {
 			return false, fmt.Errorf("store: record waiting report: %w", encodeErr)
@@ -163,12 +167,15 @@ func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, 
 		if recent >= MaxWaitReportsPerHour {
 			return false, ErrRunWaitLimit
 		}
-	} else if err != nil {
+	} else if err != nil && !errors.Is(err, ErrNotFound) {
 		return false, err
 	}
 	inserted, err := recordCoordStateReport(ctx, tx, report)
 	if err != nil || !inserted {
 		return false, err
+	}
+	if report.TimerResets >= MaxTimerResets {
+		waits = nil
 	}
 	for _, w := range waits {
 		w.OwnerRunID, w.ReportKey, w.WaitState, w.State = report.RunID, report.IdempotencyKey, waitRegistered, "paused"
@@ -430,6 +437,31 @@ func endRunWaitsWhere(ctx context.Context, tx *sql.Tx, where string, args []any,
 		return nil, err
 	}
 	return append(ended, dropped...), nil
+}
+
+// WaitHandedOver is the cause of the waits a handover ended.
+const WaitHandedOver = "the session was handed to another member"
+
+// endTransferredWaits ends the waits run, which now belongs to to, set for
+// its earlier owner, those of a report not yet applied and undelivered wakes
+// included, and makes one of them due to tell the run.
+func endTransferredWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE watches SET wait_state = 'pending',
+		wait_revision = (SELECT COALESCE(MAX(wait_revision), 0) FROM watches WHERE owner_run_id = ?1), version = version + 1
+		WHERE owner_run_id = ?1 AND member_id <> ?2 AND wait_state = 'registered'`, run, to); err != nil {
+		return err
+	}
+	ended, err := endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND member_id <> ?`, []any{run, to}, waitCancelled, WaitHandedOver, "", at)
+	if err != nil || len(ended) == 0 {
+		return err
+	}
+	when, err := encodeTime(at)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE watches SET wait_delivery_next_at = ?, wait_delivery_attempts = 0, wait_delivery_error = '', version = version + 1
+		WHERE id = ?`, when, ended[0].ID)
+	return err
 }
 
 func (d *DB) DueRunWaitDeliveries(ctx context.Context, now time.Time) ([]*RunWait, error) {

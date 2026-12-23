@@ -182,6 +182,14 @@ func (l lazyWaits) SettleRunWaits(ctx context.Context, run domain.RunID) ([]prot
 	return w.SettleRunWaits(ctx, run)
 }
 
+func (l lazyWaits) HeldWaits(ctx context.Context, run domain.RunID) (string, error) {
+	w, err := l.service()
+	if err != nil {
+		return "", err
+	}
+	return w.HeldWaits(ctx, run)
+}
+
 func (l lazyWaits) EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error {
 	w, err := l.service()
 	if errors.Is(err, errNoWatches) {

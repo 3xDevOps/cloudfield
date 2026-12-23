@@ -24,12 +24,20 @@ type AgentPrompt struct {
 	MessageID   string
 	// Via is the room message's, which the steer's timeline entry carries.
 	Via string
+	// Note is a line the server adds for the agent. No transcript or room
+	// shows it as the sender's.
+	Note string
 }
 
 // TextWithAttachments renders references for terminal delivery. ACP delivery
 // uses native image and resource link blocks instead of this text-only
-// representation.
+// representation. The note comes last.
 func (p AgentPrompt) TextWithAttachments() string {
+	if p.Note != "" {
+		note := p.Note
+		p.Note = ""
+		return p.TextWithAttachments() + "\n\n" + note
+	}
 	if len(p.Attachments) == 0 {
 		return p.Text
 	}

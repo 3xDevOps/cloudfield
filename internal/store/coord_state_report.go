@@ -24,9 +24,20 @@ type CoordStateReport struct {
 	// Until is a waiting report's conditions, canonical.
 	Until     []string
 	CreatedAt time.Time
+	// OnlyTimers is set by the caller on a waiting report that names no
+	// condition but times, or none, from a session with no live subsession.
+	// Any other report starts TimerResets over.
+	OnlyTimers bool
+	// TimerResets is how many reports in a row, this one last, only set a
+	// timer after one of the session's timers fired.
+	TimerResets int
 	// Applied is set on a loaded receipt whose report took effect.
 	Applied bool
 }
+
+// MaxTimerResets is the CoordStateReport.TimerResets at which a report's
+// timer is not set.
+const MaxTimerResets = 3
 
 // queryExecer is a *sql.DB or a *sql.Tx.
 type queryExecer interface {
@@ -62,11 +73,15 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 	if err != nil {
 		return false, fmt.Errorf("store: record coord state report: %w", err)
 	}
+	resets, err := timerResets(ctx, db, report)
+	if err != nil {
+		return false, err
+	}
 	res, err := db.ExecContext(ctx,
-		`INSERT INTO coord_state_reports (run_id, idempotency_key, outcome, waiting_for, summary, until_conditions, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO coord_state_reports (run_id, idempotency_key, outcome, waiting_for, summary, until_conditions, created_at, timer_resets)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (run_id, idempotency_key) DO NOTHING`,
-		report.RunID, report.IdempotencyKey, report.Outcome, report.WaitingFor, report.Summary, strings.Join(report.Until, "\n"), createdAt)
+		report.RunID, report.IdempotencyKey, report.Outcome, report.WaitingFor, report.Summary, strings.Join(report.Until, "\n"), createdAt, resets)
 	if err != nil {
 		return false, fmt.Errorf("store: record coord state report: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -75,7 +90,7 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 		return false, fmt.Errorf("store: record coord state report: %w", err)
 	}
 	if inserted == 1 {
-		report.CreatedAt = ts
+		report.CreatedAt, report.TimerResets = ts, resets
 		return true, nil
 	}
 	prior, err := getCoordStateReport(ctx, db, report.RunID, report.IdempotencyKey)
@@ -90,6 +105,40 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 	return false, nil
 }
 
+// timerResets is the CoordStateReport.TimerResets of a new report: that of
+// the run's last report, plus one when the report sets only a timer and one
+// of the run's fired since.
+func timerResets(ctx context.Context, db queryExecer, report *CoordStateReport) (int, error) {
+	if !report.OnlyTimers {
+		return 0, nil
+	}
+	var (
+		resets int
+		fired  bool
+	)
+	err := db.QueryRowContext(ctx, `WITH last AS (
+		SELECT created_at, timer_resets FROM coord_state_reports WHERE run_id = ?1 AND applied_at IS NOT NULL
+		UNION ALL SELECT created_at, 0 FROM coord_reports WHERE run_id = ?1
+		ORDER BY created_at DESC LIMIT 1)
+		SELECT last.timer_resets, EXISTS (SELECT 1 FROM watches WHERE owner_run_id = ?1 AND wait_kind = 'time'
+			AND wait_state = 'resolved' AND wait_resolved_at > last.created_at) FROM last`, report.RunID).Scan(&resets, &fired)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("store: count the session's timers: %w", err)
+	}
+	if len(report.Until) > 0 && fired {
+		resets++
+	}
+	return resets, nil
+}
+
+// ClearTimerResets starts run's TimerResets over.
+func (d *DB) ClearTimerResets(ctx context.Context, run domain.RunID) error {
+	if _, err := d.db.ExecContext(ctx, `UPDATE coord_state_reports SET timer_resets = 0 WHERE run_id = ? AND timer_resets > 0`, run); err != nil {
+		return fmt.Errorf("store: start the session's timer count over: %w", err)
+	}
+	return nil
+}
+
 // GetCoordStateReport loads the receipt a run stored under key.
 func (d *DB) GetCoordStateReport(ctx context.Context, run domain.RunID, key string) (*CoordStateReport, error) {
 	return getCoordStateReport(ctx, d.db, run, key)
@@ -102,9 +151,9 @@ func getCoordStateReport(ctx context.Context, db queryExecer, run domain.RunID, 
 		until     string
 	)
 	err := db.QueryRowContext(ctx,
-		`SELECT outcome, waiting_for, summary, until_conditions, created_at, applied_at IS NOT NULL FROM coord_state_reports
+		`SELECT outcome, waiting_for, summary, until_conditions, created_at, applied_at IS NOT NULL, timer_resets FROM coord_state_reports
 		 WHERE run_id = ? AND idempotency_key = ?`, run, key,
-	).Scan(&report.Outcome, &report.WaitingFor, &report.Summary, &until, &createdAt, &report.Applied)
+	).Scan(&report.Outcome, &report.WaitingFor, &report.Summary, &until, &createdAt, &report.Applied, &report.TimerResets)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

@@ -52,7 +52,7 @@ After your first prompt, name your git branch: `aether-internal branch <short-na
 REPORT ONCE A TURN, when its work is done: aether_report (a new idempotency_key each turn), else `aether-internal report --outcome <o> [--for agents|ci|process] --summary "<one line>"`.
 Then give the result as text and stop; thinking and the summary are not a reply. Report again only if a refusal, `resolved` or new input changes it.
 - answered: you replied or discussed, nothing pending.
-- waiting: work continues; --for (waiting_for) agents (default), ci or process. Mail or prompts resume you; add --until for PR, checks, session, terminal or time wakeups (`aether-internal report --help`). Not while aether_status shows protected: wait in your turn.
+- waiting: work continues; --for (waiting_for) agents (default), ci or process. Needs a live subsession or --until <PR, checks, session, terminal or time:20m> (`aether-internal report --help`); messages do not end it. Not while aether_status shows protected: wait in your turn.
 - needs-input: only a question a human must answer; the reply comes as your next prompt.
 - blocked: a human must act, such as missing access or a broken environment; not a way to wait.
 - success | failure: the work you own is verified done or cannot be done; the session stays open for follow-up.
@@ -106,7 +106,7 @@ After your first prompt, name your git branch: `aether-internal branch <short-na
 REPORT ONCE A TURN, when its work is done: aether_report (a new idempotency_key each turn), else `aether-internal report --outcome <o> [--for agents|ci|process] --summary "<one line>"`.
 Then give the result as text and stop; thinking and the summary are not a reply. Report again only if a refusal, `resolved` or new input changes it.
 - answered: you replied or discussed, nothing pending.
-- waiting: work continues; --for (waiting_for) agents (default), ci or process. Mail or prompts resume you; add --until for PR, checks, session, terminal or time wakeups (`aether-internal report --help`). Not while aether_status shows protected: wait in your turn.
+- waiting: work continues; --for (waiting_for) agents (default), ci or process. Needs a live subsession or --until <PR, checks, session, terminal or time:20m> (`aether-internal report --help`); messages do not end it. Not while aether_status shows protected: wait in your turn.
 - needs-input: only a question a human must answer; the reply comes as your next prompt.
 - blocked: a human must act, such as missing access or a broken environment; not a way to wait.
 - success | failure: the work you own is verified done or cannot be done; the session stays open for follow-up.

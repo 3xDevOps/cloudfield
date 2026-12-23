@@ -26,6 +26,9 @@ type ChildService interface {
 	ReportRecipient(ctx context.Context, run domain.RunID) (domain.RunID, error)
 	ValidateReport(ctx context.Context, run domain.RunID, outcome store.CoordOutcome) error
 	NeedsInput(ctx context.Context, run domain.RunID, question string)
+	// Unfinished counts run's attached subsessions that still owe it a
+	// report.
+	Unfinished(ctx context.Context, run domain.RunID) (int, error)
 }
 
 func (s *Service) handleChild(ctx context.Context, run domain.RunID, method string, params json.RawMessage) (any, *protocol.Error) {
