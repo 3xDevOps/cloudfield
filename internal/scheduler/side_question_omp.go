@@ -50,19 +50,23 @@ func (s *Scheduler) sidePrompt(ctx context.Context, run *domain.Run, req SideQue
 	}
 	if run.Mode == domain.LaunchTUI {
 		since, _ := s.standardSideConversation(run.ID, run.HarnessSessionID)
+		removed, err := s.unwoundFrom(run.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read unwound messages: %w", err)
+		}
 		var chat []sideMessage
-		if since.IsZero() {
+		if since.IsZero() && !removed.Prompt(run.Task) {
 			task, _ := req.Reads.Task(ctx, run.ParentRunID, run.Task)
 			chat = append(chat, sideMessage{"task", truncateRunes(task, briefTextMax)})
 		}
-		messages, _, err := s.peopleWrote(ctx, run, since)
+		messages, _, err := s.peopleWrote(ctx, run, since, removed)
 		if err != nil {
 			return nil, fmt.Errorf("read sent messages: %w", err)
 		}
 		for _, m := range messages {
 			chat = append(chat, sideMessage{"user", truncateRunes(m.Body, briefTextMax)})
 		}
-		if report.Summary != "" && !report.CreatedAt.Before(since) {
+		if report.Summary != "" && !report.CreatedAt.Before(since) && !removed.During(report.CreatedAt) {
 			chat = append(chat, sideMessage{"latest report", truncateRunes(cmp.Or(line, report.Summary), briefTextMax)})
 		}
 		return encodeSidePrompt(chat, nil, req.Question, history)

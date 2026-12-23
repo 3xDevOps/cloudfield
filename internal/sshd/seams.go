@@ -264,6 +264,7 @@ type RunController interface {
 	WakeRefusal(agent string, mode domain.LaunchMode) error
 	SwitchMode(ctx context.Context, run domain.RunID, actor domain.MemberID, mode domain.LaunchMode, admit func(begin func() error) error) error
 	SwitchHarness(ctx context.Context, run domain.RunID, actor domain.MemberID, target string, carry bool, admit func(begin func() error) error) error
+	Unwind(ctx context.Context, run domain.RunID, actor domain.MemberID, seq int64, undo bool, admit func(begin func() error) error) error
 	SubscriptionChoices(ctx context.Context, run domain.RunID, owner domain.MemberID) ([]scheduler.Subscription, error)
 	SwitchSubscription(ctx context.Context, run domain.RunID, owner domain.MemberID, target domain.Account, admit func(func() error) error) error
 	Switching(run domain.RunID) domain.LaunchMode

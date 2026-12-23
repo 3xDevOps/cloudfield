@@ -1105,9 +1105,12 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	}
 	run, profile, adapter, command, managed, protect := a.run, a.profile, a.adapter, a.command, a.managed, a.protect
 	sessionID := cmp.Or(run.HarnessSessionID, cachedSession)
-	unwound := d.s.owedUnwind(entry.runID)
-	if unwound != nil {
-		sessionID = unwound.Conversation
+	var unwound *acphost.Unwind
+	if change == nil {
+		unwound = d.s.owedUnwind(entry.runID)
+		if unwound != nil {
+			sessionID = unwound.Conversation
+		}
 	}
 	// A session that had a turn and records no conversation gets a new one
 	// with a brief of the earlier one, never its task again; so does one a
@@ -1739,7 +1742,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			"started a new conversation: the agent restores none, as its ACP server declared neither session/resume nor session/load, so %s was not continued", sessionID))
 	case change != nil:
 		d.s.publishAgentNote(ctx, run.WorkspaceID, runID, run.MemberID, "switched from "+change.Previous+" to "+run.Harness)
-	case replaced && !left:
+	case replaced && !left && unwound == nil:
 		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, "started a new conversation: the session recorded none to restore")
 	}
 	// A conversation that took the place of an earlier one is told of it
@@ -1764,7 +1767,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			if sess.Log().TurnStartSeq() > last.Seq && acphost.LastItem(sess.Log(), acphost.KindReset).Seq > last.Seq {
 				brief = d.s.conversationBrief(ctx, run, last.Time)
 			}
-		case chosen || last.AgentChange != nil || sess.Log().TurnStartSeq() != 0 && acphost.LastItem(sess.Log(), acphost.KindReset).Seq != 0:
+		case chosen && unwound == nil || last.AgentChange != nil || acphost.EarlierTurn(sess.Log()):
 			brief = d.s.conversationBrief(ctx, run, time.Time{})
 		}
 	}

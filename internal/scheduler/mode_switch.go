@@ -32,7 +32,7 @@ var (
 	ErrAdapterNotInstalled = fmt.Errorf("%w: the agent's ACP server is not installed; install it with Enhanced selected on the Agents page", ErrInvalidTransition)
 )
 
-var ErrSwitching = errors.New("scheduler: the session is switching agents or modes")
+var ErrSwitching = errors.New("scheduler: the session is switching agents or modes, or unwinding its conversation")
 
 // tuiSettle is how long a resumed terminal must keep running for a switch to
 // Standard to count: a CLI that cannot resume the session exits at once.
@@ -50,7 +50,7 @@ func (s *Scheduler) Switching(run domain.RunID) domain.LaunchMode {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// An unwind claims the switch and keeps the mode.
-	if entry := s.runs[run]; entry != nil && entry.switching != entry.launchMode {
+	if entry := s.runs[run]; entry != nil && (entry.switching != entry.launchMode || entry.switchTarget != "") {
 		return entry.switching
 	}
 	return ""

@@ -34,6 +34,10 @@ func (f *fakeRuns) SwitchHarness(_ context.Context, run domain.RunID, actor doma
 	})
 }
 
+func (f *fakeRuns) Unwind(_ context.Context, run domain.RunID, actor domain.MemberID, seq int64, undo bool, admit func(begin func() error) error) error {
+	return admit(func() error { return f.record(fmt.Sprintf("unwind:%s:%s:%d:%t", run, actor, seq, undo)) })
+}
+
 func (f *fakeRuns) Switching(domain.RunID) domain.LaunchMode { return "" }
 
 func (f *fakeRuns) count(call string) int {

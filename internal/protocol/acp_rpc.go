@@ -43,6 +43,11 @@ const (
 	FeatureHarnessSwitch   = "harness-switch"
 	MethodRunHarnessSwitch = "run.harness.switch"
 
+	// MethodRunUnwind takes an Enhanced run's conversation back to before one
+	// of its messages, or undoes that. It needs Steer and, while anyone
+	// holds the run's control, that lease.
+	MethodRunUnwind = "run.unwind"
+
 	// MethodRunInterrupt stops the turn a run's agent is in, for a caller
 	// with no ACP stream: RunIDParams. It needs Steer, and is refused while
 	// another member holds the run's control.
@@ -69,6 +74,16 @@ type RunHarnessSwitchParams struct {
 	RunID        string `json:"run_id"`
 	Harness      string `json:"harness"`
 	CarryContext bool   `json:"carry_context,omitempty"`
+	ACPLease
+}
+
+// RunUnwindParams.Seq is the item of the message to go back to before or,
+// with Undo, of the unwind to take back. The lease may be empty while nobody
+// holds the run's control. The result is a RunResult.
+type RunUnwindParams struct {
+	RunID string `json:"run_id"`
+	Seq   int64  `json:"seq"`
+	Undo  bool   `json:"undo,omitempty"`
 	ACPLease
 }
 

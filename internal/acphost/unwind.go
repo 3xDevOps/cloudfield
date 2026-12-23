@@ -153,7 +153,7 @@ func cleared(log *Log) (bool, error) {
 }
 
 // UndoPoint is the unwind of item seq, when it can still be undone: it is the
-// newest one, and no turn started and the agent did not run in Standard since.
+// newest one, and no turn, agent switch or switch from Standard followed it.
 func UndoPoint(log *Log, seq int64) (Unwind, error) {
 	it, found, err := log.Item(seq)
 	if err != nil {
@@ -167,6 +167,9 @@ func UndoPoint(log *Log, seq int64) (Unwind, error) {
 		return Unwind{}, err
 	}
 	for _, later := range since {
+		if later.AgentChange != nil {
+			return Unwind{}, refuseUnwind("the session switched agents after this unwind")
+		}
 		if later.Kind == KindTurnStart || later.Notice != nil && later.Notice.Title == SwitchedFromStandard {
 			return Unwind{}, refuseUnwind("the conversation went on since; an unwind can be undone only until the next message")
 		}

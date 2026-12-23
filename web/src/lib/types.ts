@@ -2028,6 +2028,8 @@ export interface AgentInfo {
   switchable?: boolean
   /** This agent needs a database mount that a running VM cannot add. */
   requires_new_vm?: boolean
+  /** Whether the agent's Enhanced sessions go back to an earlier message (`/unwind`). */
+  unwindable?: boolean
   /** Whether the agent's Enhanced sessions answer side questions (`/btw`). */
   side_questions?: boolean
   /** Whether the agent's Standard sessions answer side questions from the composer (`/btw`). */

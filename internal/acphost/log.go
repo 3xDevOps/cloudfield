@@ -84,6 +84,7 @@ type logRecord struct {
 	itemHeader
 	Mode       string         `json:"mode,omitempty"`
 	Change     *AgentChange   `json:"agent_change,omitempty"`
+	Unwind     *Unwind        `json:"unwind,omitempty"`
 	Checkpoint *logCheckpoint `json:"_acphost_checkpoint,omitempty"`
 	Continues  *logContinues  `json:"_acphost_continues,omitempty"`
 }
@@ -181,7 +182,7 @@ func (l *Log) indexSize(size int64) error {
 			if record.Seq <= l.last.Seq {
 				return fmt.Errorf("acphost: non-increasing item sequence at byte %d", off)
 			}
-			l.note(record.itemHeader, record.Mode, record.Change, off)
+			l.note(record.itemHeader, record.Mode, record.Change, record.Unwind, off)
 		}
 		off += int64(len(line))
 	}
@@ -189,7 +190,7 @@ func (l *Log) indexSize(size int64) error {
 	return nil
 }
 
-func (l *Log) note(h itemHeader, mode string, change *AgentChange, off int64) {
+func (l *Log) note(h itemHeader, mode string, change *AgentChange, unwind *Unwind, off int64) {
 	l.seqs = append(l.seqs, h.Seq)
 	l.offsets = append(l.offsets, off)
 	l.last = h
@@ -254,7 +255,7 @@ func (l *Log) Append(it *Item) error {
 		}
 		return appendErr
 	}
-	l.note(itemHeader{Seq: it.Seq, Epoch: it.Epoch, Turn: it.Turn, Kind: it.Kind}, it.Mode, it.AgentChange, l.size)
+	l.note(itemHeader{Seq: it.Seq, Epoch: it.Epoch, Turn: it.Turn, Kind: it.Kind}, it.Mode, it.AgentChange, it.Unwind, l.size)
 	l.size += int64(len(b))
 	return nil
 }

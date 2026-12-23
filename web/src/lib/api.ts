@@ -988,6 +988,9 @@ export const api = {
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
   runHarnessSwitch: (runID: string, harness: string, carryContext: boolean, lease?: SessionLease) =>
     call<{ run: Run }>('run.harness.switch', { run_id: runID, harness, carry_context: carryContext, ...lease }).then((r) => r.run),
+  /** Takes the agent's conversation back to before the message of item `seq`, or with `undo` takes back the unwind of that item. */
+  runUnwind: (runID: string, seq: number, undo: boolean, lease?: SessionLease) =>
+    call<{ run: Run }>('run.unwind', { run_id: runID, seq, ...(undo ? { undo } : {}), ...lease }).then((r) => r.run),
   runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
     call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>

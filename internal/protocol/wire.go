@@ -1482,6 +1482,7 @@ type AgentInfo struct {
 	EnhancedInstalled      bool   `json:"enhanced_installed"`
 	Switchable             bool   `json:"switchable"`
 	RequiresNewVM          bool   `json:"requires_new_vm,omitempty"`
+	Unwindable             bool   `json:"unwindable,omitempty"`
 	SideQuestions          bool   `json:"side_questions,omitempty"`
 	StandardSideQuestions  bool   `json:"standard_side_questions,omitempty"`
 	AssistantSideQuestions bool   `json:"assistant_side_questions,omitempty"`

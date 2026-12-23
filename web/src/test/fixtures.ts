@@ -664,6 +664,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     runSubscriptionSwitch: vi.fn(async () => needsOverride('runSubscriptionSwitch')),
     runModeSwitch: vi.fn(async () => needsOverride('runModeSwitch')),
     runHarnessSwitch: vi.fn(async () => needsOverride('runHarnessSwitch')),
+    runUnwind: vi.fn(async () => needsOverride('runUnwind')),
     runClose: vi.fn(async () => run({ status: 'merged' })),
     runReview: vi.fn(async (runID: string, action: 'complete' | 'later' | 'not-yet') =>
       run({ id: runID, status: action === 'complete' ? 'completed' : 'needs-attention', state: action === 'complete' ? '' : 'finished', review: ({ complete: 'accepted', later: 'later', 'not-yet': '' } as const)[action] })),

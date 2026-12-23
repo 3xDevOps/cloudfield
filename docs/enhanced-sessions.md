@@ -648,8 +648,8 @@ Files stay as they are: the agent can find changes in the checkout that it no
 longer remembers making.
 
 The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
-it. **Undo** returns the agent to the original conversation, until the next
-message is sent; it does not start stopped processes again. `cloudfield logs`
+it. **Undo** returns the agent to the original conversation until you send
+another message or switch agents. It does not restart stopped processes. `cloudfield logs`
 and an exported conversation keep the removed messages and mark the unwind,
 but after an unwind to the first message `logs` starts at the new conversation.
 An unwind deletes no text: what was removed stays in the session's log and in
@@ -1415,8 +1415,8 @@ Leave **Carry over context** off for a fresh conversation. Turn it on to
 send the new agent a brief with its first prompt: the original task, last
 report, up to 10 recent messages people sent, branch and last published
 commit. Each text is limited to 2,000 characters. The brief marks these as
-background, not requests. It includes no system prompts, tool history,
-attachments or transcript of the old agent's replies. The new agent gets
+background, not requests. It leaves out [unwound messages](#unwind-to-an-earlier-message),
+system prompts, tool history, attachments and the old agent's replies. The new agent gets
 its own instructions and the usual workspace context either way.
 
 Choose **Switch agent**. This stops the current turn. The session keeps
