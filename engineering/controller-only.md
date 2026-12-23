@@ -29,7 +29,10 @@ units on the controller.
 Set `Workers.CPUs` to the verified CPU count for the worker class. With
 `RunCPULimit` at zero, a session gets that many CPUs, up to eight. The
 server rejects operator settings above the worker count for `vcpus` or
-`boot_vcpus`, including settings restored at startup.
+`boot_vcpus`, and settings that leave the unload
+time at zero. If saved settings break either rule at startup, the server
+tries a newer operator file. It audits and saves the replacement or refuses
+to start.
 
 ## What it leaves out
 
@@ -40,7 +43,10 @@ server rejects operator settings above the worker count for `vcpus` or
   KVM, guest kernel or reflink support, and sets up no network.
 - **Image disks.** `vmimage.OpenConfigs` reads an image's configuration from
   its registry and keeps it under `workers/images`. It downloads no layer.
-- **Host memory.** A start is admitted on the data filesystem alone. The
+- **Host CPU.** The controller's cores and `host_cpu_reserve` do not limit
+  worker starts. A new session still needs a CPU limit of at least
+  `cpu_floor` when set. The awake session cap still applies.
+- **Host memory.** Starts still require room on the data filesystem. The
   memory guard, which saves and freezes VMs, does not run.
 
 A session that no worker takes is refused. Nothing falls back to the
