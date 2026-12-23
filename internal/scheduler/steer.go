@@ -1253,6 +1253,9 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		return "", errWaitsInTerminal
 	}
 	if live {
+		if entry.launchMode == domain.LaunchTUI && !entry.appServer {
+			entry.injectedAt = sent
+		}
 		workspace := entry.workspaceID
 		s.mu.Unlock()
 		outcome, err := s.injectLive(ctx, entry, workspace, actor, prompt, steer, delivered)

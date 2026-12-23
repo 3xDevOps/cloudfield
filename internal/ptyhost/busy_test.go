@@ -145,3 +145,32 @@ func TestSubmittedIsWhenAPersonPressedEnter(t *testing.T) {
 		}
 	}
 }
+
+// The carriage returns of a bracketed paste are lines of a draft, however
+// the paste is split across writes. Enter after it submits them.
+func TestAPasteIsNoSubmittedLine(t *testing.T) {
+	for name, writes := range map[string][]string{
+		"whole":          {"\x1b[200~one\rtwo\r\x1b[201~"},
+		"split in text":  {"\x1b[200~one\r", "two\r", "\x1b[201~"},
+		"split in marks": {"\x1b[2", "00~one\rtwo\r\x1b[20", "1~"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newTestHost(t)
+			key := RunSession("paste")
+			if err := h.StartSession(t.Context(), key, newFakeAtt()); err != nil {
+				t.Fatal(err)
+			}
+			s := h.lookup(key)
+			for _, w := range writes {
+				s.noteTyped([]byte(w))
+			}
+			if at := h.Submitted(key); !at.IsZero() {
+				t.Fatalf("Submitted after a paste = %v, want never", at)
+			}
+			s.noteTyped([]byte("\r"))
+			if h.Submitted(key).IsZero() {
+				t.Fatal("Enter after the paste submitted nothing")
+			}
+		})
+	}
+}

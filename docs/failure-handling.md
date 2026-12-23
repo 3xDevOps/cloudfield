@@ -414,7 +414,8 @@ recorded in your name. After the close the row becomes a strip with
 **Archive**, which hides the session from the sidebar and lists until
 **Restore**, or with the reason the server would refuse to archive it.
 
-Any new turn clears the review, and a later success report asks again.
+What [reopens the session](coordination.md#a-reported-success-stands) clears
+the review, and the next success report asks again.
 
 #### Mark all complete
 
@@ -551,7 +552,9 @@ reason `Finished: review the result`, after every item that asks something.
 A reported success stays until a person's message, another session's question
 or a message from its parent session reopens it. What else reaches the
 session leaves the success and your review choice as they are
-([A reported success stands](coordination.md#a-reported-success-stands)).
+([A reported success stands](coordination.md#a-reported-success-stands)). A
+message that leaves the session finished stays unread, so closing the session
+can still warn about unread mail.
 
 A reported success with an open attached subsession (queued, starting, or
 live in any state, including one that reported) is not Finished: review

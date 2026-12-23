@@ -354,6 +354,10 @@ func (s *Scheduler) recordIdleReportLocked(ctx context.Context, entry *supervise
 		// The turn already reported success or failure, which saying it
 		// replied does not take back.
 		return nil
+	case quietReason(reason) && at.Before(entry.answeredAt):
+		// Retried, or late, from before the message that put the agent back
+		// to work: it is not about this turn.
+		return coord.ErrReportSuperseded
 	case entry.idleShown && entry.idleReason == reportedSuccessReason && quietReason(reason):
 		// The turn ran under a success nothing reopened.
 		return nil
@@ -638,12 +642,34 @@ func (e *supervised) successKept(submitted time.Time) bool {
 	return e.idleShown && e.idleReason == reportedSuccessReason && !e.reopened(submitted)
 }
 
+// asksInTerminal reports an attached app-server's turn that waits for a
+// member's answer in its terminal. The caller must hold s.mu.
+func (e *supervised) asksInTerminal() bool {
+	return e.agentReport.State == agentstatus.Idle && e.agentReport.Reason == appServerAskingReason
+}
+
 // reopened reports whether work reached the agent after it reported the
 // run's outcome: a member's message, mail that reopens a success (Reopen),
 // or a line a member submitted in a Standard run's terminal. The caller must
 // hold s.mu.
 func (e *supervised) reopened(submitted time.Time) bool {
 	return e.idleReportAt.Before(e.answeredAt) || e.launchMode == domain.LaunchTUI && e.idleReportAt.Before(submitted)
+}
+
+// promptWaits reports whether a member's prompt still waits behind the turn
+// that last started in a Standard run, so that the next one is for it. An
+// agent that queues a prompt reports a turn start when it takes it, also
+// mid-turn. A turn of an attached app-server that the server did not start
+// is always a member's. submitted is as for outcomeHeld. The caller must
+// hold s.mu.
+func (e *supervised) promptWaits(submitted time.Time) bool {
+	if e.appServer {
+		return !e.serverTurn
+	}
+	if e.injectedAt.After(submitted) {
+		submitted = e.injectedAt
+	}
+	return e.launchMode == domain.LaunchTUI && submitted.After(e.turnStartedAt)
 }
 
 // Reopen sets run's reported success aside for mail that asks it for work,

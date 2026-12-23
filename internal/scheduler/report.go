@@ -174,13 +174,16 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	finishes := entry.reported != "" && turnEnd(execution) && len(pending) == 0
 	reason := report.Reason
 	showsIdle, clearsIdle := false, false
-	held := entry.outcomeHeld(execution, submitted)
 	now := time.Now().UTC()
 	turnAt := now
 	if !report.StartedAt.IsZero() && report.StartedAt.Before(now) {
 		turnAt = report.StartedAt.UTC()
 	}
 	turnStarts := execution.State == agentstatus.Working && (report.TurnStart || entry.agentReport.State != agentstatus.Working)
+	held := entry.outcomeHeld(execution, submitted)
+	if turnStarts && entry.idleReason == reportedSuccessReason && entry.promptWaits(submitted) {
+		held = false
+	}
 	settled := turnEnd(execution) || (entry.betweenTurns && entry.asks() && backgroundWork(execution))
 	switch {
 	case settled && len(pending) == 0 && !finishes && entry.idleReason != "":
@@ -199,9 +202,12 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		// Codex turn waiting on an approval has not ended.
 		clearsIdle = true
 	}
+	reopens := clearsIdle && entry.idleReason == reportedSuccessReason
 	// The question already shows; the agent's own idle repeats it.
 	repeat := entry.idleShown && reason == entry.idleReason && entry.status == domain.RunNeedsAttention
-	parks := (report.State == agentstatus.Idle || showsIdle) && !finishes && !repeat &&
+	asking := report.State == agentstatus.Idle && execution.Reason == appServerAskingReason &&
+		entry.idleShown && entry.idleReason == reportedSuccessReason
+	parks := (report.State == agentstatus.Idle || showsIdle) && !finishes && !repeat && !asking &&
 		(entry.status != domain.RunNeedsAttention || reportChanged || showsIdle)
 	// Another reason replacing a success or an Enhanced run's question ends
 	// its hold on the agent's work; the outcome stays pending and shows again
@@ -237,6 +243,9 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		}
 		if clearsIdle {
 			next.IdleReason, next.IdleShown = "", false
+			if reopens {
+				next.IdleAnsweredAt = &now
+			}
 		}
 		if err := s.writeSidecar(next); err != nil {
 			return nil, fmt.Errorf("scheduler: persist agent report: %w", err)
@@ -245,7 +254,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 
 	// The transition derives the run's activity from the state it applies.
 	priorReport, priorPending, priorTurn := entry.agentReport, entry.pendingInputs, entry.turnStartedAt
-	priorIdle, priorShown := entry.idleReason, entry.idleShown
+	priorIdle, priorShown, priorAnswered := entry.idleReason, entry.idleShown, entry.answeredAt
 	entry.agentReport, entry.pendingInputs = execution, pending
 	if turnStarts {
 		entry.turnStartedAt = turnAt
@@ -257,6 +266,9 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		entry.idleShown = false
 	case clearsIdle:
 		entry.idleReason, entry.idleShown = "", false
+		if reopens {
+			entry.answeredAt = now
+		}
 	}
 	var transitionErr error
 	switch {
@@ -285,7 +297,7 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 	}
 	if transitionErr != nil {
 		entry.agentReport, entry.pendingInputs, entry.turnStartedAt = priorReport, priorPending, priorTurn
-		entry.idleReason, entry.idleShown = priorIdle, priorShown
+		entry.idleReason, entry.idleShown, entry.answeredAt = priorIdle, priorShown, priorAnswered
 		if showsIdle {
 			// The native boundary is still true when parking its outcome
 			// fails. Keep it durable so the poll/recovery path can retry

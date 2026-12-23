@@ -279,7 +279,7 @@ func (s *Service) wakeEnhanced(run domain.RunID) (retry bool) {
 		promptCtx, cancel := s.wakeContext(s.serveCtx, run, enhancedWakeTimeout)
 		defer cancel()
 		if !loud || reading {
-			return s.cfg.Waker.Wake(promptCtx, run, prompt.String())
+			return s.cfg.Waker.Wake(domain.WithSteerOnly(promptCtx), run, prompt.String())
 		}
 		return s.wakeForMail(promptCtx, run, ids, func() error {
 			return s.cfg.Waker.Wake(promptCtx, run, prompt.String())

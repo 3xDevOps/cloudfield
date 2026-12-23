@@ -112,7 +112,10 @@ func (d *DB) messagesWhere(ctx context.Context, ids []string, where string, args
 // was reported. No session can choose a key that starts with question:,
 // which the mail a question writes has; a default nobody answered is no
 // person's answer. GLOB matches case, as the check on a session's key does.
+// A person's decision that asks for work is mail from the run itself under
+// domain.DecisionMailPrefix.
 const reopeningMail = `((m.kind = 'question' OR m.idempotency_key GLOB 'question:*' AND m.idempotency_key NOT GLOB 'question:*:defaulted'
+		OR m.from_run = m.to_run AND m.idempotency_key GLOB '` + domain.DecisionMailPrefix + `*'
 		OR EXISTS (SELECT 1 FROM run_children rc WHERE rc.run_id = m.to_run AND rc.parent_run_id = m.from_run AND rc.detached = 0))
 	AND NOT COALESCE(m.delivered_at < (SELECT MAX(r.created_at) FROM coord_reports r
 		WHERE r.run_id = m.to_run AND r.outcome = 'success' AND r.state = 'finalized' AND r.superseded_at IS NULL), 0))`

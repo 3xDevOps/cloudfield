@@ -142,3 +142,29 @@ func TestWakesThatKeepOrReopenASuccess(t *testing.T) {
 		})
 	}
 }
+
+// Mail that starts no turn is handed to a turn in flight as a steer only,
+// so a turn that ends first starts no other for it. A question may start
+// one.
+func TestQuietMailOnlySteers(t *testing.T) {
+	ctx := context.Background()
+	waker := newFakeWaker()
+	h, _ := doneHarness(t, waker)
+	peer, done := h.run(0), h.run(1)
+	waker.steerable(done)
+	if _, err := h.svc.Send(ctx, peer, sendParams(done, "I merged my part")); err != nil {
+		t.Fatal(err)
+	}
+	waker.next(t)
+	h.svc.wg.Wait()
+	if _, err := h.svc.Ask(ctx, peer, protocol.CoordAskParams{ToRunID: string(done), Body: "ready?", IdempotencyKey: "ask-1"}); err != nil {
+		t.Fatal(err)
+	}
+	waker.next(t)
+	h.svc.wg.Wait()
+	waker.mu.Lock()
+	defer waker.mu.Unlock()
+	if len(waker.steerOnly) != 2 || !waker.steerOnly[0] || waker.steerOnly[1] {
+		t.Fatalf("steer only, message then question = %v, want true, false", waker.steerOnly)
+	}
+}

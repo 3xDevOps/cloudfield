@@ -2658,7 +2658,8 @@ allowed set, or the workspace budget.
 An interactive session that reported success stays done, with its summary and
 its owner's review choice, until one of these reaches its agent:
 
-- a person's message, or a person's answer to a question the session asked;
+- a person's message, a person's answer to a question the session asked, or a
+  person's decision that leaves it work, such as an allowed force push;
 - a question from another session (`ask`);
 - any message from the parent session it is attached to now.
 
@@ -2673,8 +2674,13 @@ agent's own background task starts leaves it done too. An `answered` or
 ends with no report is not reminded. A `failure`, `blocked` or `needs-input`
 report does replace it.
 
+A Codex terminal that needs an answer in such a turn shows **Needs you** with
+`waiting for your answer in the terminal`, and is done again once answered.
+
 In a Standard session, a person's message is one sent from the dashboard or a
-line submitted with Enter in its terminal after the report.
+line submitted with Enter in its terminal. One sent while the agent still
+works on the turn that reports the success reopens the session if the agent
+takes it up in a new turn.
 
 ### Report an outcome
 
