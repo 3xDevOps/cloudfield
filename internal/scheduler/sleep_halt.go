@@ -40,9 +40,14 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 	err := vms.Halt(ctx, cid)
 	// Nothing would run the VM again for a turn the agent started meanwhile.
 	if err == nil && s.sessionFacts(entry.runID, enhanced, true, idleFacts{}).busy != "" {
-		err = errors.Join(errStayAwake, vms.Unhalt(context.WithoutCancel(ctx), cid))
+		err = vms.Unhalt(context.WithoutCancel(ctx), cid)
+		if !errors.Is(err, runtime.ErrHaltPending) {
+			err = errors.Join(errStayAwake, err)
+		}
 	}
-	if err != nil {
+	// An unanswered pause or an outstanding disk export must be
+	// settled before the guest can be used again.
+	if err != nil && !errors.Is(err, runtime.ErrHaltPending) {
 		s.mu.Lock()
 		entry.paused = false
 		if !errors.Is(err, errStayAwake) {
@@ -51,9 +56,12 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 		s.mu.Unlock()
 		return errors.Join(err, detachErr, s.takeUpTerminals(context.WithoutCancel(ctx), entry), s.unmarkAsleep(entry))
 	}
+	// An unanswered call can have left the guest running. Count its
+	// awake slot until a fresh observation confirms the pause.
+	halted := err == nil || s.runHalted(ctx, entry.runID)
 	card := len(s.ACPPending(entry.runID)) > 0
 	s.mu.Lock()
-	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, true
+	entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = true, true, halted
 	entry.asleepCard = card || len(entry.pendingInputs) > 0
 	var recordErr error
 	if entry.asleepCard {
@@ -63,7 +71,7 @@ func (s *Scheduler) haltLive(ctx context.Context, entry *supervised, vms runtime
 	}
 	s.mu.Unlock()
 	s.endSleep(entry, true)
-	return errors.Join(detachErr, recordErr)
+	return errors.Join(err, detachErr, recordErr)
 }
 
 // runHalted reports whether run's VM is halted in memory, so its guest
@@ -122,7 +130,7 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 	s.mu.Unlock()
 	defer s.needGuest(cid)()
 	defer func() {
-		if err == nil {
+		if err == nil || errors.Is(err, runtime.ErrHaltPending) {
 			return
 		}
 		s.mu.Lock()

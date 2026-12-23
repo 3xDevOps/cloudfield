@@ -600,6 +600,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 			}
 			return woke{held: true}, nil
 		}
+		if errors.Is(err, runtime.ErrHaltPending) {
+			return woke{}, err
+		}
 		slog.Warn("scheduler: run a halted session VM again; waking it as one this server is not attached to", "run", entry.runID, "error", err)
 	}
 	// A wake from memory is never refused an awake session, nor the memory
