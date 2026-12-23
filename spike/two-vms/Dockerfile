@@ -1,0 +1,5 @@
+# The one read-only root of both guests: every program is at the same path in each.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 git iproute2 ca-certificates && mkdir /workspace
+COPY rx init.sh /
+COPY agent /opt/agent
