@@ -42,7 +42,7 @@ export function unwindsOf(turns: Turn[]): Unwinds {
   for (const item of turns.flatMap(marksOf)) {
     if (!item.unwind) {
       starts.push(item)
-      if (item.kind === 'notice') undoable = undefined
+      if (item.kind === 'notice' || item.agent_change) undoable = undefined
       continue
     }
     const { from, undo = false, messages = 0 } = item.unwind

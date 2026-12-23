@@ -382,7 +382,8 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		refusal = nil
 	case limit > 0 && len(awake) >= limit:
 		over = len(awake) - limit + 1
-	case settings.CPUFloor > 0 && (len(awake)+1)*millicores(settings.CPUFloor) > cores*1000-millicores(settings.HostCPUReserve):
+	// A controller's sessions run on workers and take none of its cores.
+	case !s.cfg.ControllerOnly && settings.CPUFloor > 0 && (len(awake)+1)*millicores(settings.CPUFloor) > cores*1000-millicores(settings.HostCPUReserve):
 		refusal.Room, over = true, 1
 	case g.firstLocked(ask, awake, now, settings.Wait(), brakes) != ask.Run:
 		refusal.Behind = true

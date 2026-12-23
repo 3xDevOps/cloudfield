@@ -61,7 +61,11 @@ func (s *Service) evaluate(ctx context.Context, id string) error {
 			return err
 		}
 		if w.OwnerRunID != "" {
-			return s.evaluateWait(ctx, id, false)
+			if slices.Equal(w.Conditions, []string{protocol.WaitKindTerminalExited}) {
+				s.readAside(ctx, id, readDue)
+				return nil
+			}
+			return s.evaluateWait(ctx, id, readDue)
 		}
 		if w.State != protocol.WatchActive && w.State != protocol.WatchError || !w.ExpiresAt.After(s.now()) {
 			return nil

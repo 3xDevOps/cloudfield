@@ -188,6 +188,71 @@ func TestTheCPUFloorRefusesAStartForRoom(t *testing.T) {
 	}
 }
 
+// A controller's sessions run on workers, so its own cores and host reserve
+// hold up no launch, resume or wake.
+func TestAControllersOwnCoresHoldUpNoStart(t *testing.T) {
+	cores := hostCores
+	hostCores = func() (int, bool) { return 1, true }
+	t.Cleanup(func() { hostCores = cores })
+	e := newTestEnv(t, func(cfg *Config) { cfg.ControllerOnly = true })
+	ctx := t.Context()
+	e.setAwake(t, domain.AwakeSettings{CPUFloor: 1, HostCPUReserve: 1})
+	first, _ := e.launchFake(t, "first")
+	e.launchFake(t, "second")
+	if err := e.sched.Pause(ctx, first.ID, e.member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Resume(ctx, first.ID, e.member.ID); err != nil {
+		t.Fatalf("resume on a controller of 1 core = %v; want it admitted", err)
+	}
+	hold, err := e.sched.admitWake(ctx, domain.StartAsk{Run: "run-wakes", Member: e.member.ID})
+	if err != nil {
+		t.Fatalf("wake on a controller of 1 core = %v; want it admitted", err)
+	}
+	if got := e.awakeRuns(); len(got) != 3 {
+		t.Errorf("awake sessions = %v; want the two sessions and the wake counted", got)
+	}
+	hold.release()
+}
+
+// A controller keeps the limits that are not its machine's: the CPU limit a
+// session needs under the floor, the start brakes and the awake limit.
+func TestAControllerKeepsItsOtherStartLimits(t *testing.T) {
+	cores := hostCores
+	hostCores = func() (int, bool) { return 1, true }
+	t.Cleanup(func() { hostCores = cores })
+	e := newTestEnv(t, func(cfg *Config) { cfg.ControllerOnly = true })
+	ctx := t.Context()
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 2, CPUFloor: 1, HostCPUReserve: 1, StartBrakes: true})
+
+	var floor *CPUFloorRefusal
+	if err := e.sched.checkCPUFloor(ctx, domain.RunLimits{CPUs: 0.5}); !errors.As(err, &floor) {
+		t.Errorf("a session limited to 0.5 cores under a floor of 1 = %v; want it refused", err)
+	}
+
+	e.sched.awake.mu.Lock()
+	e.sched.awake.starts = slices.Repeat([]time.Time{time.Now().UTC()}, 6)
+	e.sched.awake.mu.Unlock()
+	var brake *StartBrakeRefusal
+	if _, err := e.sched.admitLaunch(ctx, domain.StartAsk{Run: "run-braked", Member: e.member.ID, Unattended: true}); !errors.As(err, &brake) || brake.Began != 6 {
+		t.Errorf("unattended start with 6 begun this minute = %v; want the start limit to hold it", err)
+	}
+
+	for _, run := range []domain.RunID{"run-a", "run-b"} {
+		if _, err := e.sched.admitLaunch(ctx, domain.StartAsk{Run: run, Member: e.member.ID}); err != nil {
+			t.Fatalf("start %s at a limit of 2 = %v; want it admitted", run, err)
+		}
+	}
+	for name, admit := range map[string]func(context.Context, domain.StartAsk) (awakeHold, error){
+		"launch": e.sched.admitLaunch, "resume": e.sched.admitAwake, "wake": e.sched.admitWake,
+	} {
+		var full *AwakeRefusal
+		if _, err := admit(ctx, domain.StartAsk{Run: domain.RunID("run-" + name), Member: e.member.ID}); !errors.As(err, &full) || full.Room || full.Awake != 2 || full.Limit != 2 {
+			t.Errorf("a %s at the awake limit = %v; want it to wait for one of 2 awake sessions", name, err)
+		}
+	}
+}
+
 // A start that finds no awake session free puts to sleep at once a session
 // that only lingers, long before its sleep delay, and takes the session it
 // frees; the wake of the one that slept then waits in its turn and is made

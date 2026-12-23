@@ -218,6 +218,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunGitLog:               protocol.RunGitLogParams{},
 	protocol.MethodRunGitPush:              protocol.RunGitPushParams{},
 	protocol.MethodRunGitStatus:            protocol.RunGitStatusParams{},
+	protocol.MethodRunHarnessSwitch:        protocol.RunHarnessSwitchParams{Harness: "fake", CarryContext: true},
 	protocol.MethodRunHeld:                 sweepIDs{},
 	protocol.MethodRunInject:               protocol.RunInjectParams{Message: "zebu message"},
 	protocol.MethodRunCaptureFeedback:      protocol.RunCaptureFeedbackParams{EvidencePacketID: "evp-zebu", ArtifactID: "art-zebu", Note: "zebu note", IdempotencyKey: "zebu-notes"},
@@ -553,8 +554,9 @@ var sweepWrites = map[string]string{
 	protocol.MethodRunArchive: "lifecycle", protocol.MethodRunReview: "lifecycle", protocol.MethodRunPause: "lifecycle",
 	protocol.MethodRunResume: "lifecycle", protocol.MethodRunWake: "lifecycle", protocol.MethodRunRelaunch: "lifecycle",
 	protocol.MethodRunInterrupt: "lifecycle", protocol.MethodRunACPCancel: "lifecycle", protocol.MethodRunWaitCancel: "lifecycle",
-	protocol.MethodRunModeSwitch: "lifecycle", protocol.MethodRunUnwind: "lifecycle", protocol.MethodRunSubscriptionSwitch: "lifecycle",
-	protocol.MethodRunOptionSet: "lifecycle", protocol.MethodRunACPSetOption: "lifecycle",
+	protocol.MethodRunModeSwitch: "lifecycle", protocol.MethodRunHarnessSwitch: "lifecycle", protocol.MethodRunUnwind: "lifecycle",
+	protocol.MethodRunSubscriptionSwitch: "lifecycle",
+	protocol.MethodRunOptionSet:          "lifecycle", protocol.MethodRunACPSetOption: "lifecycle",
 	protocol.MethodQuestionAnswer: "answers", protocol.MethodQuestionDismiss: "answers", protocol.MethodRunInputAnswer: "answers",
 	protocol.MethodRunInputRespond: "answers", protocol.MethodRunRoomDecide: "answers", protocol.MethodRunRoomResolve: "answers",
 	protocol.MethodRunRoomTakeBack: "answers", protocol.MethodAssistantConfirm: "answers",
@@ -1124,7 +1126,7 @@ func TestCarriedTextSweep(t *testing.T) {
 	resolved := time.Now()
 	prWaits[0].Detail, prWaits[0].WaitState, prWaits[0].Outcome = transcript+"check failed", protocol.WaitResolved, "failed"
 	prWaits[0].ResolvedAt, prWaits[0].DeliveryNextAt = &resolved, &resolved
-	if _, err = srv.srv.db.CommitRunWait(ctx, prWaits[0], nil); err != nil {
+	if err = srv.srv.db.CommitRunWait(ctx, prWaits[0], nil); err != nil {
 		t.Fatalf("plant the checks of the root's pull request: %v", err)
 	}
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {

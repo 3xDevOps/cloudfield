@@ -116,6 +116,8 @@ func main() {
 		report(args)
 	case codexapp.Command:
 		os.Exit(codexapp.Launch(args, os.Stderr))
+	case "codex-prepare":
+		exitOn(codexapp.Prepare(context.Background()))
 	case "carry-hook":
 		os.Exit(carryHook())
 	case "codex-bridge":

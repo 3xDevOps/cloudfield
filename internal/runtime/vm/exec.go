@@ -102,8 +102,11 @@ func (e *engine) reach(ctx context.Context, key string) (helper, *record, error)
 // dialSocket connects to a Unix socket in the VM through its helper, in
 // place of an exec that would dial it.
 func (e *engine) dialSocket(ctx context.Context, place execPlace, path string) (io.ReadWriteCloser, error) {
-	h, _, err := e.reach(ctx, place.key)
+	h, rec, err := e.guestFor(ctx, place.key)
 	if err != nil {
+		return nil, err
+	}
+	if err = rec.refuseHelper(place); err != nil {
 		return nil, err
 	}
 	return connect(ctx, e, place, h, path)

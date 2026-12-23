@@ -1432,7 +1432,7 @@ closes with the session adds its own `pull_request`, `unmerged_work`,
 | `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. `unconfirmed` is true when the check failed or ran out of time. |
 | `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, without what an inbox read returned before it reported the success awaiting review, unless that is a question it never answered; or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
-| `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
+| `awaited` | Live sessions wait on `run:<session-id>:finished` or `:reported`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.

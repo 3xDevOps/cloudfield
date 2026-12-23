@@ -1501,6 +1501,7 @@ describe('the terminal on a phone', () => {
       follow: true,
       screen: true,
       interactive: true,
+      watch_foreground: true,
       cols: 80,
       rows: 24,
       control_session_id: expect.any(String),

@@ -163,7 +163,8 @@ func (d *acpDriver) restoreHome(ctx context.Context, entry *supervised) error {
 }
 
 func (d *acpDriver) watch(entry *supervised, r *acpRun) {
-	<-r.session.Done()
+	sess := r.session
+	<-sess.Done()
 	d.mu.Lock()
 	stopping := r.stopping
 	if d.runs[entry.runID] == r {
@@ -171,6 +172,7 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	}
 	d.mu.Unlock()
 	if stopping {
+		unsent(sess.Detach())
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), acpStopGrace+10*time.Second)
@@ -182,6 +184,15 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	}
 	var cause error
 	exit := r.exit()
+	if sess.Lost() {
+		// The worker's link is all that is known to have ended. The agent
+		// runs on under its keeper, so it is neither stopped nor forgotten.
+		r.release()
+		_ = r.exec.Detach()
+		d.unreached(entry, r, sess)
+		return
+	}
+	ended := true
 	// Keep the existing restart policy for shell-style exit codes, even
 	// when the keeper knows the process exited without a signal.
 	restartCode := exit != nil && exit.Code > 128 && exit.Code < 128+64
@@ -203,12 +214,16 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 			cause = fmt.Errorf("the agent's ACP server exited with code %d", status.Code)
 		} else {
 			cause = fmt.Errorf("the agent's ACP server closed its output: %w", err)
-			_, _ = r.exec.Stop(ctx, acpStopGrace)
+			_, stopErr := r.exec.Stop(ctx, acpStopGrace)
+			ended = stopErr == nil
 		}
 	}
 	r.release()
 	_ = r.exec.Detach()
-	d.forget(entry, r.exec)
+	// One a worker may still run stays recorded, for the next open to stop.
+	if ended || !d.s.onWorker(ctx, entry.runID) {
+		d.forget(entry, r.exec)
+	}
 	cause = adapterError(cause, r.stderr)
 	defer d.lockOp(entry.runID)()
 	d.mu.Lock()
@@ -244,7 +259,7 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		// An agent started on a host short of memory takes back what its
 		// kill freed, and the next kill may land on another session.
 		available, floor, err := d.s.hostMemory()
-		if err != nil || available >= floor {
+		if err != nil || available >= floor || d.s.cfg.ControllerOnly {
 			d.restartAfterExit(entry, target, exit, failure)
 			return
 		}
@@ -269,6 +284,34 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 		return
 	}
 	d.report(entry.runID, idle)
+}
+
+// unsent tells the senders of queued that no agent takes their messages.
+func unsent(queued []acphost.Queued) {
+	for _, q := range queued {
+		q.Unsent()
+	}
+}
+
+// unreached records that lost's connection to its agent ended with no word
+// of the agent's exit. The run keeps its keeper's record and its turn, and
+// disconnected has the conversation taken up again once the worker answers.
+// It tells the senders of messages that waited for the turn's end that they
+// were not delivered.
+func (d *acpDriver) unreached(entry *supervised, lost *acpRun, sess *acphost.Session) {
+	defer d.lockOp(entry.runID)()
+	d.mu.Lock()
+	current := d.runs[entry.runID] == lost && !lost.stopping && !lost.ended
+	d.mu.Unlock()
+	queued := sess.Detach()
+	if !current {
+		unsent(queued)
+		return
+	}
+	d.mu.Lock()
+	d.behind[entry.runID] = append(d.behind[entry.runID], queued...)
+	d.mu.Unlock()
+	d.disconnected(entry, fmt.Errorf("%w: the connection to the session's worker ended: %w", errKeeperUnreached, errors.Join(lost.keeper.Err(), errors.New("the agent may still be running"))))
 }
 
 // restartAfterExit restores the conversation under the run's op lock. Close

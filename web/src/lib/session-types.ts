@@ -148,6 +148,7 @@ export interface SessionItem {
   kind: SessionItemKind
   /** The log itself holds a cut-down item. */
   truncated?: boolean
+  agent_change?: { previous: string; harness: string; carry_context: boolean }
   message?: SessionMessage
   tool_call?: SessionToolCall
   plan?: { content: string; priority?: string; status?: string }[]

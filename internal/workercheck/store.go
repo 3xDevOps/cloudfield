@@ -52,6 +52,10 @@ type State struct {
 	// session, as team/session. Nothing takes an entry out: a generation
 	// that ended does not come back.
 	Generations map[string]int64 `json:"generations,omitempty"`
+	// SpentSignIns is when each sign-in was removed that this machine had
+	// no record of, as team/name: none is made under that name while it
+	// is kept (SpendSignIn).
+	SpentSignIns map[string]time.Time `json:"spent_sign_ins,omitempty"`
 	// Limits is the limits document with the highest seq taken for each
 	// team, and Settings the cell's.
 	Limits   map[string]limitsv1.Document `json:"limits,omitempty"`

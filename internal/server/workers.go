@@ -41,6 +41,10 @@ type WorkerSessions struct {
 	// Set both paths to hold a worker while staging and open its
 	// create window only when the controller is ready to send.
 	HoldPath, FinalizePath string
+	// SignIns has the workers also run the sign-ins of members' default
+	// Claude Code logins, each in a VM of its own. It needs HoldPath and
+	// FinalizePath. Off, they run where they did.
+	SignIns bool
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one
@@ -55,6 +59,11 @@ type WorkerSessions struct {
 	// worker. Neither has a default.
 	Class    string
 	Lifetime time.Duration
+	// CPUs is how many CPUs every worker of Class is verified to have: the
+	// smallest one's count, from the deployment's own configuration and
+	// never from a worker's report. Only a ControllerOnly server reads it,
+	// and it does not start without it.
+	CPUs int
 	// Build is what shows that the workers run this server's own binary.
 	// Nil, no session that has the server's binary is made on a worker.
 	Build *WorkerBuild

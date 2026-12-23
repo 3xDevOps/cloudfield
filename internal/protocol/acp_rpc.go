@@ -40,6 +40,9 @@ const (
 	ErrorReasonSessionNotReported  = "session_not_reported"
 	ErrorReasonAdapterNotInstalled = "adapter_not_installed"
 
+	FeatureHarnessSwitch   = "harness-switch"
+	MethodRunHarnessSwitch = "run.harness.switch"
+
 	// MethodRunUnwind takes an Enhanced run's conversation back to before one
 	// of its messages, or undoes that. It needs Steer and, while anyone
 	// holds the run's control, that lease.
@@ -61,6 +64,16 @@ const (
 type RunModeSwitchParams struct {
 	RunID string `json:"run_id"`
 	Mode  string `json:"mode"`
+	ACPLease
+}
+
+// RunHarnessSwitchParams starts a new Enhanced conversation in the same
+// sandbox. CarryContext sends a brief with the next message, only by request.
+// The lease may be empty while nobody holds control. The result is a RunResult.
+type RunHarnessSwitchParams struct {
+	RunID        string `json:"run_id"`
+	Harness      string `json:"harness"`
+	CarryContext bool   `json:"carry_context,omitempty"`
 	ACPLease
 }
 

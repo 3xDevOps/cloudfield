@@ -21,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -475,6 +476,29 @@ func TestEnhancedRunRunsItsKeeperAsRoot(t *testing.T) {
 	sc, err := e.sched.readSidecar(run.ID)
 	if err != nil || sc.AgentKeeper == nil || path.Dir(path.Dir(sc.AgentKeeper.Socket)) != acpkeeper.SocketRoot {
 		t.Fatalf("keeper %+v, %v; want a socket in its own directory under %s", sc.AgentKeeper, err, acpkeeper.SocketRoot)
+	}
+}
+
+func TestEnhancedCodexInAVMPreparesItsDatabasesFirst(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, func(cfg *Config) {
+		cfg.Runtime = vmACPRuntime{cfg.Runtime.(*acpRuntime)}
+		cfg.Harnesses["codex"] = HarnessSpec{TUIArgs: []string{"codex", "{task}"}, ACPArgs: []string{"codex-acp"}}
+	})
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "codex", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	rt.mu.Lock()
+	argv := rt.specs[0].Argv
+	rt.mu.Unlock()
+	want := codexapp.PrepareCommand(coordtransport.CloudfieldBinaryPath, []string{"codex-acp"})
+	if len(argv) < len(want) || !slices.Equal(argv[len(argv)-len(want):], want) {
+		t.Fatalf("the agent's command = %q, want it to end with %q", argv, want)
+	}
+	if !strings.Contains(strings.Join(argv, " "), "export CODEX_PATH") {
+		t.Fatalf("the agent's command = %q, want the Codex picked before its databases are prepared", argv)
 	}
 }
 

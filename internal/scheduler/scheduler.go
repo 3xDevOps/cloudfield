@@ -168,6 +168,9 @@ type Config struct {
 	// WorkerSessions has workers make the sandboxes of the sessions it
 	// takes; nil has this server make every sandbox.
 	WorkerSessions WorkerSessions
+	// ControllerOnly runs every sandbox on workers. Local CPU and memory
+	// capacity do not limit starts, and the memory guard stays off.
+	ControllerOnly bool
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
 	// CarryStarts asks the owner of a session held to a carried start that
@@ -302,12 +305,13 @@ type Config struct {
 	// called when Wake's wait for a wake under way ends,
 	// reattachTimeout of acpReattachTimeout, spareDepth of how many
 	// spares of a kind a member keeps, uncarriedCheck of
-	// uncarriedCheckTimeout, and cachesSwept, called when Start's first
-	// cache sweep ends.
+	// uncarriedCheckTimeout, workerRetry of workerRetryInitial, and
+	// cachesSwept, called when Start's first cache sweep ends.
 	sleepAnyAgent        bool
 	agentSettle          time.Duration
 	spareDepth           int
 	reattachTimeout      time.Duration
+	workerRetry          time.Duration
 	turnTail             time.Duration
 	captureAnswer        time.Duration
 	conversationCopy     time.Duration
@@ -524,6 +528,9 @@ type Scheduler struct {
 	// pending holds runs whose row exists but whose provisioning has not reached
 	// runs yet; Delete waits on it and Kill records its request for the handoff.
 	pending map[domain.RunID]*pendingRun
+	// A worker may answer after RecoveryReady. Until then the previous
+	// agent might still own messages queued before the restart.
+	workerRecovering map[domain.RunID]bool
 	// launchRows is held for reading from a launch's row write until the
 	// run is in pending, and for writing while recovery lists active runs,
 	// so recovery never lists a launch's row that pending does not name.
@@ -938,9 +945,14 @@ type supervised struct {
 	idleWake bool
 	// harness is the run's agent, which names how its idle wake arrives.
 	harness string
-	// switching is the mode a mode switch is moving the run to, empty when
-	// none is in flight. The switch holds lifecycleMu throughout.
+	// adapterHarness names the adapter started by a harness switch. The
+	// sandbox's original environment stays in place across switches.
+	adapterHarness string
+	harnessIntent  *harnessIntent
+	// switching is the destination mode, also ACP during an agent switch.
+	// The switch holds lifecycleMu throughout.
 	switching    domain.LaunchMode
+	switchTarget string
 	switchIntent *switchIntent
 	// coAuthorMu serializes the co-author list's read-modify-write so
 	// concurrent steers cannot leave the shorter list on disk.
@@ -1132,6 +1144,14 @@ type supervised struct {
 	asleepHeld    bool
 	asleepHalted  bool
 	asleepCard    bool
+	// asleepOnWorker is a session on a worker that recovery took up asleep.
+	asleepOnWorker bool
+	// workerReopening is set while reopenOnWorker tries to open the
+	// conversation again, workerReopened is when it last did, and
+	// workerReopenWait what it waits first after a loss soon after that.
+	workerReopening  bool
+	workerReopened   time.Time
+	workerReopenWait time.Duration
 	// asleepUnstopped is set while a sleeping container's stop failed and
 	// it is not yet seen exited: its processes may run on, so it still
 	// holds its awake session.

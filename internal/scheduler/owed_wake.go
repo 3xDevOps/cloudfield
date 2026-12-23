@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -312,10 +314,12 @@ func owedText(run domain.RunID, mail *store.OwedMail, parked, now time.Time) str
 	at := mail.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
 	first, _, _ := strings.Cut(mail.Body, "\n")
 	if wait, ok := strings.CutPrefix(first, domain.WaitNoticeLead); ok && mail.From == run && strings.HasPrefix(mail.Key, "wait:") {
-		// How it ended came from its owner's GitHub login, and the reason
-		// reaches every member of the workspace.
-		ended, _, _ := strings.Cut(strings.TrimSuffix(wait, "."), ": ")
-		return ended + "; the agent was told at " + at + " and started no turn"
+		// The reason reaches every member of the workspace, so it says
+		// neither what the condition names nor how it ended.
+		spec, state, _ := strings.Cut(strings.TrimSuffix(wait, "."), " ")
+		state, _, _ = strings.Cut(state, ": ")
+		condition, _ := protocol.ParseWaitSpec(spec)
+		return cmp.Or(waitName[condition.Kind], "a condition") + " " + state + "; the agent was told at " + at + " and started no turn"
 	}
 	return mailSender(run, mail) + " arrived at " + at + " and started no turn"
 }

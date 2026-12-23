@@ -424,7 +424,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
           ...(attachedControl?.position === undefined ? {} : { position: attachedControl.position }),
         })
         setSessionMissing(false)
-        setTerminal(runID, { message: null, refused: false, write })
+        setTerminal(runID, { message: null, refused: false, write, foregroundProgram: false })
         // A re-ask whose transport dropped before its answer is asked again on this one.
         const armed = freedAskRef.current
         if (armed?.asked && !write) {
@@ -465,6 +465,7 @@ export function useRunTerminalSession(input: RunTerminalSessionInput): RunTermin
           })
         }
       },
+      onForeground: (foregroundProgram) => setTerminal(runID, { foregroundProgram }),
       onControl: updateControl,
       onControlResult,
       onTakeover: (result) => {

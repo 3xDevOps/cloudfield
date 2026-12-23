@@ -591,7 +591,7 @@ type CoordReportParams struct {
 	// subsession's parent reads it with the report.
 	Body       string   `json:"body,omitempty" jsonschema:"only with success, failure or blocked: the full result (findings, details), up to 12 KiB; a subsession's parent reads it with the report"`
 	WaitingFor string   `json:"waiting_for,omitempty" jsonschema:"only with waiting: agents (the default), ci or process"`
-	Until      []string `json:"until,omitempty" jsonschema:"only with waiting: up to 4 conditions that wake you when any resolves: pr:<owner>/<repo>#<n>:merged, pr:<owner>/<repo>#<n>:checks or run:<run-id>:finished"`
+	Until      []string `json:"until,omitempty" jsonschema:"only with waiting: up to 4 conditions, each of which wakes you when it resolves or at its deadline: pr:<owner>/<repo>#<n>:merged, pr:<owner>/<repo>#<n>:checks, checks:<owner>/<repo>@<branch or sha>, run:<run-id>:finished, run:<run-id>:reported, terminal:<name>:exited or time:<when>; any but time may end in ,deadline=<when>"`
 	// Questions are filed for the session's owner once the report takes
 	// effect, with any outcome.
 	Questions []CoordQuestion `json:"questions,omitempty" jsonschema:"with any outcome: up to 3 questions for your owner, each listed until answered; a question written only in the summary reaches nobody"`

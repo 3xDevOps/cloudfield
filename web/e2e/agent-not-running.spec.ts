@@ -59,7 +59,7 @@ const message = 'carry on from the parser fix'
 type View = 'Chat' | 'Terminal'
 
 const callout = (page: Page, view: View) =>
-  page.getByRole('tabpanel', { name: view }).locator('[data-slot="callout"]').filter({ hasText: 'Agent not running' })
+  page.getByRole('tabpanel', { name: view, exact: true }).locator('[data-slot="callout"]').filter({ hasText: 'Agent not running' })
 
 /** Both ways to start the agent in `view`, and Resume in the header, are on screen with no menu opened and no sideways scroll. */
 async function expectWaysBack(page: Page, view: View) {
@@ -119,6 +119,18 @@ test('a Standard session whose agent quits offers Resume on desktop and phone, h
   await page.keyboard.type('printf "\\163hell-ready\\n"\n')
   await expect(terminal).toContainText('shell-ready')
   await expect(terminal).not.toContainText(message)
+
+  // Any foreground program takes the screen, not the managed conversation.
+  await page.keyboard.type('cat\n')
+  await expect(page.locator('[data-slot="pane-header"]').getByRole('status')).toHaveText('Terminal in use')
+  await expect(callout(page, 'Terminal')).toHaveCount(0)
+  await expect(page.locator('[data-slot="pane-header"]').getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0)
+  await page.keyboard.type('manual-program\n')
+  await expect(terminal).toContainText('manual-program')
+  await expect(terminal).not.toContainText(message)
+  expect((await sent())?.agent_delivery).toBe('queued')
+  await page.keyboard.press('Control+d')
+  await expectWaysBack(page, 'Terminal')
 
   const phone = await browser.newContext({ colorScheme: 'dark', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   try {

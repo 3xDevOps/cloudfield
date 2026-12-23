@@ -16,7 +16,9 @@ import (
 // consecutive failed reads, the last error and the last read; WaitState is
 // the state the run is told about: registered until its report is
 // applied. The conditions of one report share a Revision. HeadSHA is the
-// commit a checks condition resolves on, Observation what it resolved on,
+// commit a checks condition resolves on, Observation what it resolved on
+// or, while a terminal or reported condition is pending, what it was
+// registered against,
 // and Detail text from GitHub or another agent. DeliveryNextAt is set while
 // the wake is due to the run's inbox.
 type RunWait struct {
@@ -105,16 +107,19 @@ type RunWaitStore interface {
 	// RunWaitConditionsOf is RunWaitConditions of each of runs, in one
 	// read; a run with none has no entry.
 	RunWaitConditionsOf(ctx context.Context, runs []domain.RunID) (map[domain.RunID][]*RunWait, error)
+	// LastReportAt is when run's newest report of any outcome took effect,
+	// zero when it has none. NextReport is its first that took effect after
+	// after, with that time as CreatedAt, or ErrNotFound.
+	LastReportAt(ctx context.Context, run domain.RunID) (time.Time, error)
+	NextReport(ctx context.Context, run domain.RunID, after time.Time) (LatestReport, error)
 	// PurgeRegisteredRunWaits deletes the conditions of reports never
 	// applied that were registered before cutoff, with those reports'
 	// receipts, so a retry registers them again.
 	PurgeRegisteredRunWaits(ctx context.Context, cutoff time.Time) error
 	// CommitRunWait writes w if w.Version is still stored, else returns
-	// ErrConflict. A w that wakes its run ends the revision's other pending
-	// conditions cancelled and records n with a pending run delivery, unless
-	// another condition of the revision already woke it: then w ends
-	// cancelled instead. ended lists the others it ended.
-	CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) (ended []*RunWait, err error)
+	// ErrConflict, and records n with a pending run delivery when w wakes
+	// its run. The other conditions of the revision stay as they are.
+	CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) error
 	// EndRunWaits ends run's pending conditions registered before before,
 	// or all when it is zero, or only wait when it is set, in state with
 	// cause, by the member who cancelled them if one did, and drops their
@@ -229,10 +234,10 @@ func insertRunWait(ctx context.Context, tx *sql.Tx, w *RunWait) error {
 		`INSERT INTO watches (id, member_id, workspace_id, target_kind, repo, pr_number, created_at,
 		   target_title, conditions, label, state, error, failures, observed, fired, updated_at, expires_at,
 		   last_check_at, next_check_at, ended_at, source, relay_to, adopted,
-		   owner_run_id, wait_revision, wait_report_key, wait_spec, wait_kind, wait_target_run, wait_state, wait_head_sha)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   owner_run_id, wait_revision, wait_report_key, wait_spec, wait_kind, wait_target_run, wait_state, wait_head_sha, wait_observation)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		append(append([]any{id, w.MemberID, w.WorkspaceID, w.TargetKind, w.Repo, w.Number, created}, args...),
-			w.OwnerRunID, w.Revision, w.ReportKey, w.Spec, w.Kind, w.TargetRun, w.WaitState, w.HeadSHA)...); err != nil {
+			w.OwnerRunID, w.Revision, w.ReportKey, w.Spec, w.Kind, w.TargetRun, w.WaitState, w.HeadSHA, w.Observation)...); err != nil {
 		return fmt.Errorf("store: record wait: %w", mapConstraint(err, ErrNotFound))
 	}
 	w.ID, w.Version = id, 1
@@ -304,43 +309,27 @@ func (d *DB) PurgeRegisteredRunWaits(ctx context.Context, cutoff time.Time) erro
 	return nil
 }
 
-func (d *DB) CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) ([]*RunWait, error) {
+func (d *DB) CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("store: commit wait: %w", err)
+		return fmt.Errorf("store: commit wait: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	var ended []*RunWait
-	if w.Woke() {
-		var woken int
-		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM watches WHERE owner_run_id = ? AND wait_revision = ? AND id <> ?
-			AND wait_state IN ('resolved', 'expired', 'error')`, w.OwnerRunID, w.Revision, w.ID).Scan(&woken); err != nil {
-			return nil, fmt.Errorf("store: commit wait: %w", err)
-		}
-		if woken > 0 {
-			w.WaitState, w.Cause, w.DeliveryNextAt = "cancelled", "another condition of this wait already woke the run", nil
-		} else {
-			if ended, err = endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND wait_revision = ? AND id <> ?`,
-				[]any{w.OwnerRunID, w.Revision, w.ID}, "cancelled", w.Spec+" resolved first", "", w.UpdatedAt); err != nil {
-				return nil, err
-			}
-			if n != nil {
-				if _, err := insertWatchNotification(ctx, tx, w.ID, n); err != nil {
-					return nil, err
-				}
-			}
+	if n != nil {
+		if _, err := insertWatchNotification(ctx, tx, w.ID, n); err != nil {
+			return err
 		}
 	}
 	version := w.Version
 	if err := updateRunWait(ctx, tx, w); err != nil {
 		w.Version = version
-		return nil, err
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		w.Version = version
-		return nil, fmt.Errorf("store: commit wait: %w", err)
+		return fmt.Errorf("store: commit wait: %w", err)
 	}
-	return ended, nil
+	return nil
 }
 
 func updateRunWait(ctx context.Context, db execer, w *RunWait) error {
