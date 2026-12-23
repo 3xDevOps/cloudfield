@@ -130,6 +130,10 @@ func Removed(ctx context.Context, dataDir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// A key made now would be no host's anywhere, whatever this machine is.
+	if _, err = os.Stat(KeyPath(dataDir)); err != nil {
+		return false, fmt.Errorf("this machine's key: %w", err)
+	}
 	signer, err := sshd.LoadOrCreateHostKey(KeyPath(dataDir))
 	if err != nil {
 		return false, err

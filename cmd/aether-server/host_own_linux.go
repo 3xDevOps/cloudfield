@@ -271,6 +271,10 @@ func discardSessions(ctx context.Context, w io.Writer, dir string, ask func(stri
 	if err != nil {
 		return err
 	}
+	// The slice whose VMs are ended is a server's on a machine that runs one.
+	if _, err = hostfreeze.New(dir); err != nil {
+		return err
+	}
 	removed, err := hostlink.Removed(ctx, dir)
 	if err != nil {
 		return fmt.Errorf("the server at %s cannot be asked whether it removed this machine, so nothing was deleted: %w", link.Primary, err)

@@ -163,6 +163,23 @@ func TestAMachineWhoseServerCannotBeAskedIsLeftAsItIs(t *testing.T) {
 	}
 }
 
+// On a machine that holds a server's data nothing is asked, ended or
+// deleted, whatever it joined before.
+func TestSessionsAreNotDiscardedOnAServer(t *testing.T) {
+	t.Parallel()
+	dir := hostOf(t)
+	if err := os.WriteFile(filepath.Join(dir, "aether.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := discardSessions(t.Context(), &bytes.Buffer{}, dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "a Cloudfield server's data directory") {
+		t.Errorf("discard-sessions on a server = %v", err)
+	}
+	if held, heldErr := heldSessions(dir); heldErr != nil || len(held) != 1 {
+		t.Errorf("the machine holds %v, %v; want its session still", held, heldErr)
+	}
+}
+
 // A machine whose server names another browser or session image than its
 // service began with starts again for it, and otherwise goes on.
 func TestAMachineStartsAgainForItsServersImages(t *testing.T) {
