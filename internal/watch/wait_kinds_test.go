@@ -362,7 +362,7 @@ func TestEachConditionWakesByItselfAndTheOthersStayHeld(t *testing.T) {
 	h.mustReport(owner, finished(a.ID), finished(b.ID)+",deadline=3h", "time:1h")
 	h.status(a, domain.RunCompleted, "", "")
 	h.wakeHas(owner.ID, finished(a.ID)+" resolved: completed.", "Still held, and each wakes you by itself:\n",
-		"\n- "+finished(b.ID)+": run "+string(b.ID)+" is running; deadline ", "\n- time:1h: due at ", "report waiting without --until")
+		"\n- "+finished(b.ID)+": run "+string(b.ID)+" is running; deadline ", "\n- time:1h: due at ", "They stay whatever you report")
 	if body := h.inbox.messages(owner.ID)[0].body; strings.Contains(body, "- "+finished(a.ID)) {
 		t.Fatalf("wake =\n%s\nwant the condition that fired off the held list", body)
 	}

@@ -29,12 +29,23 @@ type recordingWaits struct {
 	cutoffs []time.Time
 	failEnd error
 	settled []protocol.WaitCondition
+	// held is what HeldWaits answers; resets is the count a report gets.
+	held   string
+	resets int
+	timers []bool
+}
+
+func (r *recordingWaits) HeldWaits(context.Context, domain.RunID) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.held, nil
 }
 
 func (r *recordingWaits) RegisterWait(ctx context.Context, owner *domain.Run, report *store.CoordStateReport, specs []protocol.WaitSpec) (bool, error) {
 	if r.refuse != "" {
 		return false, &InvalidWait{Reason: r.refuse}
 	}
+	timers := report.OnlyTimers
 	inserted, err := r.db.RecordCoordStateReport(ctx, report)
 	if err != nil {
 		return false, err
@@ -45,6 +56,8 @@ func (r *recordingWaits) RegisterWait(ctx context.Context, owner *domain.Run, re
 	for _, s := range specs {
 		texts = append(texts, s.Spec)
 	}
+	report.TimerResets = r.resets
+	r.timers = append(r.timers, timers)
 	r.owners, r.specs, r.receipt = append(r.owners, owner.ID), append(r.specs, texts), report.Until
 	return inserted, nil
 }
@@ -109,6 +122,7 @@ func TestUntilRegistersWaitsForTheReportingRunOnly(t *testing.T) {
 		t.Fatalf("same key with other conditions: %+v, want a conflict", rpcErr)
 	}
 
+	waits.held = "pr:acme/app#7:checks (open)"
 	if rpcErr = stateReport(h, run, protocol.CoordOutcomeWaiting, "", "still on CI", "w2"); rpcErr != nil {
 		t.Fatal(rpcErr)
 	}
@@ -119,8 +133,8 @@ func TestUntilRegistersWaitsForTheReportingRunOnly(t *testing.T) {
 		t.Fatal(rpcErr)
 	}
 	report(t, h, run, protocol.CoordOutcomeBlocked, "need the staging key", "b2")
-	if !slices.Equal(waits.ended, []string{string(run) + ": the run reported answered", string(run) + ": the run reported blocked"}) {
-		t.Fatalf("ended = %v, want answered then blocked to cancel", waits.ended)
+	if len(waits.ended) != 0 {
+		t.Fatalf("answered and blocked ended %v, want the conditions kept", waits.ended)
 	}
 
 	waits.settled = []protocol.WaitCondition{{Spec: "run:run-0000000001:finished", State: protocol.WaitResolved, Outcome: "failed", Detail: "push to main"}}
@@ -141,36 +155,116 @@ func TestUntilRegistersWaitsForTheReportingRunOnly(t *testing.T) {
 	}
 }
 
-// A report other than waiting cancels only the conditions registered before
-// it, so a retry of an older report leaves a newer wait alone, and a
-// cancellation that fails fails the report, whose retry cancels again.
-func TestOtherReportsCancelOnlyEarlierWaits(t *testing.T) {
+// Every outcome leaves the conditions held and lists them; --drop-waits ends
+// those registered before the report, and a retry only the same ones.
+func TestAReportEndsWaitsOnlyWhenItDropsThem(t *testing.T) {
+	outcomes := &recordingOutcomes{}
+	h, _ := newStateReportHarness(t, outcomes)
+	const held = "pr:acme/app#7:merged (open; deadline 14:05Z on 2026-12-30)"
+	waits := &recordingWaits{db: h.db, held: held}
+	h.svc.cfg.Until = waits
+	run := h.run(0)
+	send := func(outcome, key string, drop bool) (protocol.CoordReportResult, *protocol.Error) {
+		return h.svc.CoordReport(t.Context(), run, protocol.CoordReportParams{Outcome: outcome, Summary: "s", IdempotencyKey: key, DropWaits: drop})
+	}
+
+	for _, outcome := range []string{protocol.CoordOutcomeWaiting, protocol.CoordOutcomeAnswered, protocol.CoordOutcomeNeedsInput,
+		protocol.CoordOutcomeBlocked, protocol.CoordOutcomeSuccess} {
+		res, rpcErr := send(outcome, "keep-"+outcome, false)
+		if rpcErr != nil || len(waits.ended) != 0 ||
+			res.HeldWaits != "Cloudfield still holds "+held+". Each wakes you by itself. To end them, report with --drop-waits (drop_waits)." {
+			t.Fatalf("%s: held_waits %q, ended %v, err %v; want them kept and listed", outcome, res.HeldWaits, waits.ended, rpcErr)
+		}
+	}
+
+	waits.failEnd = errors.New("database is locked")
+	if _, rpcErr := send(protocol.CoordOutcomeAnswered, "drop", true); rpcErr == nil || !strings.Contains(rpcErr.Message, "database is locked") {
+		t.Fatalf("a drop that failed: %+v, want the error", rpcErr)
+	}
+	waits.failEnd, waits.held = nil, ""
+	for range 2 {
+		if res, rpcErr := send(protocol.CoordOutcomeAnswered, "drop", true); rpcErr != nil || res.HeldWaits != "" {
+			t.Fatalf("retry = %+v, %v", res, rpcErr)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	want := string(run) + ": the session dropped it with its answered report"
+	if !slices.Equal(waits.ended, []string{want, want}) || !waits.cutoffs[0].Equal(waits.cutoffs[1]) {
+		t.Fatalf("ended %v up to %v, want both up to the original report", waits.ended, waits.cutoffs)
+	}
+	if _, rpcErr := send(protocol.CoordOutcomeBlocked, "drop-2", true); rpcErr != nil || len(waits.ended) != 3 {
+		t.Fatalf("blocked with drop_waits: ended %v, %v", waits.ended, rpcErr)
+	}
+}
+
+// A waiting report needs something Cloudfield can check behind it, in a
+// session mail wakes.
+func TestABareWaitingReportIsRefused(t *testing.T) {
+	const refusal = "coord.report: waiting needs something Cloudfield can check. Add --until <condition>, or --until time:<when> (at most 24h) to be woken to look yourself. " +
+		"If nothing is pending, report answered or success, not waiting. Conditions: report --help"
 	outcomes := &recordingOutcomes{}
 	h, _ := newStateReportHarness(t, outcomes)
 	waits := &recordingWaits{db: h.db}
 	h.svc.cfg.Until = waits
 	run := h.run(0)
+	bare := protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "on something", IdempotencyKey: "w"}
 
-	report(t, h, run, protocol.CoordOutcomeBlocked, "need the staging key", "b1")
-	first := waits.cutoffs[0]
-	time.Sleep(10 * time.Millisecond)
-	report(t, h, run, protocol.CoordOutcomeBlocked, "need the staging key", "b1")
-	if len(waits.cutoffs) != 2 || !waits.cutoffs[1].Equal(first) {
-		t.Fatalf("cutoffs = %v, want the retry to cancel up to the original report", waits.cutoffs)
+	if _, rpcErr := h.svc.CoordReport(t.Context(), run, bare); rpcErr == nil || rpcErr.Code != protocol.CodeInvalidParams || rpcErr.Message != refusal {
+		t.Fatalf("bare waiting = %+v, want the refusal", rpcErr)
+	}
+	waits.held = "time:20m (due)"
+	dropping := bare
+	dropping.DropWaits = true
+	if _, rpcErr := h.svc.CoordReport(t.Context(), run, dropping); rpcErr == nil || rpcErr.Message != refusal || len(waits.ended) != 0 {
+		t.Fatalf("waiting that drops the last condition = %+v, ended %v; want it refused with nothing dropped", rpcErr, waits.ended)
+	}
+	if len(outcomes.recorded()) != 0 {
+		t.Fatalf("refused reports were handed off: %v", outcomes.recorded())
 	}
 
-	waits.failEnd = errors.New("database is locked")
-	if _, rpcErr := h.svc.CoordReport(t.Context(), run, protocol.CoordReportParams{
-		Outcome: protocol.CoordOutcomeAnswered, Summary: "replied", IdempotencyKey: "a1",
-	}); rpcErr == nil || rpcErr.Code != protocol.CodeInternal || !strings.Contains(rpcErr.Message, "database is locked") {
-		t.Fatalf("answered with a failed cancel: %+v, want the error", rpcErr)
+	waits.held = ""
+	h.svc.cfg.MailWakes = func(domain.RunID) bool { return false }
+	if _, rpcErr := h.svc.CoordReport(t.Context(), run, bare); rpcErr != nil || len(waits.specs) != 0 {
+		t.Fatalf("a session mail does not wake: %v, registered %v; want today's rules", rpcErr, waits.specs)
 	}
-	waits.failEnd = nil
-	if rpcErr := stateReport(h, run, protocol.CoordOutcomeAnswered, "", "replied", "a1"); rpcErr != nil {
-		t.Fatalf("retry: %v", rpcErr)
+}
+
+// With only live subsessions the server adds a check-back, once, and a
+// retry after they ended is still the same report.
+func TestLiveSubsessionsBackAWaitWithACheckBack(t *testing.T) {
+	outcomes := &recordingOutcomes{}
+	h, _ := newStateReportHarness(t, outcomes)
+	waits := &recordingWaits{db: h.db}
+	h.svc.cfg.Until = waits
+	run := h.run(0)
+	h.svc.cfg.Children = parentOf{parent: run, child: "run-child"}
+	bare := protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "on a subsession", IdempotencyKey: "w"}
+	res, rpcErr := h.svc.CoordReport(t.Context(), run, bare)
+	if rpcErr != nil || len(waits.specs) != 1 || !slices.Equal(waits.specs[0], []string{"time:24h"}) || waits.timers[0] ||
+		len(waits.read) != 1 {
+		t.Fatalf("waiting on a subsession = %+v, %v; registered %v", res, rpcErr, waits.specs)
 	}
-	if got := waits.ended[len(waits.ended)-1]; got != string(run)+": the run reported answered" {
-		t.Fatalf("ended = %v, want the retry to cancel", waits.ended)
+	h.svc.cfg.Children = nil
+	if _, rpcErr = h.svc.CoordReport(t.Context(), run, bare); rpcErr != nil || len(waits.specs) != 1 {
+		t.Fatalf("retry = %v, registered %v; want the first report's answer", rpcErr, waits.specs)
+	}
+}
+
+// The report whose timer count reaches the limit is accepted, sets nothing
+// and says the session needs a person.
+func TestTheThirdBareTimerNeedsAPerson(t *testing.T) {
+	outcomes := &recordingOutcomes{}
+	h, _ := newStateReportHarness(t, outcomes)
+	waits := &recordingWaits{db: h.db, resets: store.MaxTimerResets}
+	h.svc.cfg.Until = waits
+	run := h.run(0)
+	res, rpcErr := h.svc.CoordReport(t.Context(), run, protocol.CoordReportParams{
+		Outcome: protocol.CoordOutcomeWaiting, Summary: "look again", IdempotencyKey: "t", Until: []string{"time:20m"},
+	})
+	calls := outcomes.recorded()
+	if rpcErr != nil || len(calls) != 1 || calls[0].reason != "This session has only re-set a timer 3 times" || len(waits.read) != 0 ||
+		!waits.timers[0] || !strings.Contains(res.NextAction, "Cloudfield did not set this timer") {
+		t.Fatalf("result %+v, %v; handed off %+v, read %v", res, rpcErr, calls, waits.read)
 	}
 }
 
