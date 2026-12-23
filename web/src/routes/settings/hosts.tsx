@@ -169,7 +169,7 @@ function FingerprintRow({ host: h, superAdmin }: { host: Host; superAdmin: boole
         </>
       )}
     >
-      <Code ref={text} className="max-w-full self-start text-ui-sm [overflow-wrap:anywhere]">{h.fingerprint}</Code>
+      <Code ref={text} className="max-w-full self-start text-ui-sm break-all">{h.fingerprint}</Code>
     </SettingRow>
   )
 }
@@ -208,7 +208,7 @@ function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
               Compare this fingerprint with the one the join command printed on that machine. If they differ, remove this machine instead.
             </DialogDescription>
           </DialogHeader>
-          <Code className="max-w-full self-start text-ui [overflow-wrap:anywhere]">{h.fingerprint}</Code>
+          <Code className="max-w-full self-start text-ui break-all">{h.fingerprint}</Code>
           {asking !== 'off' && <p className="text-ui text-text">{loginsReadable}</p>}
           <DialogFooter>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>
