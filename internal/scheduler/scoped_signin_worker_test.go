@@ -329,8 +329,9 @@ func TestEveryOtherSignInIsRefusedWhereTheyRunOnWorkers(t *testing.T) {
 	if sandbox, refusal := e.sched.DefaultSignIn(ctx, member, "codex"); sandbox || !strings.Contains(refusal, only) {
 		t.Errorf("codex signs in in a sandbox: %v, refused with %q; want it refused", sandbox, refusal)
 	}
-	if refusal := e.sched.AddedLoginsRefusal(ctx, member, "claude"); !strings.Contains(refusal, only) {
-		t.Errorf("an added login is refused with %q; want %q", refusal, only)
+	// The added login the member has still starts their sessions.
+	if refusal := e.sched.AddedLoginsRefusal(ctx, member, "claude"); refusal != "" {
+		t.Errorf("sessions on an added login are refused with %q; want them allowed", refusal)
 	}
 	e.sched.cfg.ScopedSessions = false
 	if sandbox, refusal := e.sched.DefaultSignIn(ctx, member, "claude"); sandbox || !strings.Contains(refusal, "needs scoped sessions") {
