@@ -334,3 +334,35 @@ func TestAFailedStartOnAMachineIsRecordedBeforeTheRemoval(t *testing.T) {
 		return len(e.rt.containers) == 0
 	})
 }
+
+// A launch that fails with the answer to its create lost has no sandbox
+// that it knows of. What the machine made is found and removed all the
+// same, with no server restart.
+func TestASandboxWhoseCreateWasNotAnsweredIsRemoved(t *testing.T) {
+	t.Parallel()
+	for _, pinned := range []bool{false, true} {
+		workers := &returningWorkers{fakeWorkerSessions: &fakeWorkerSessions{machine: "workers:none"}, back: errors.New("its create may have made a sandbox")}
+		machines := &fakeMachines{}
+		e := newTestEnv(t, func(c *Config) { c.WorkerSessions, c.Machines = workers, machines })
+		h := joinMachine(t, e, domain.HostOn)
+		machines.answer, workers.rt = string(h.ID), e.rt
+		e.rt.createErr = errors.New("the link ended before the answer")
+		var opts domain.LaunchOptions
+		if pinned {
+			opts.Machine = string(h.ID)
+		}
+		opts.Created = func(id domain.RunID) {
+			e.rt.mu.Lock()
+			defer e.rt.mu.Unlock()
+			e.rt.containers["fc-unanswered"] = &fakeContainer{id: "fc-unanswered", spec: runtime.Spec{CreationKey: string(id)}, state: "created", done: make(chan struct{})}
+		}
+		if _, err := e.launchLimited(t, opts); err == nil || !strings.Contains(err.Error(), "the link ended") {
+			t.Fatalf("pinned %v: launch: %v; want the create's error", pinned, err)
+		}
+		waitFor(t, "the sandbox to be removed", func() bool {
+			e.rt.mu.Lock()
+			defer e.rt.mu.Unlock()
+			return len(e.rt.containers) == 0
+		})
+	}
+}

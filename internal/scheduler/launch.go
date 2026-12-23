@@ -1518,6 +1518,14 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	s.mu.Lock()
 	entry := s.runs[run.ID]
 	s.dropHeldPlaceLocked(entry)
+	if entry != nil && entry.helper == nil && entry.containerID == "" && !entry.destroyPending && run.ChosenMachine != "" {
+		// The answer to its create may be lost: the end looks for what the
+		// machine made, and finds nothing where there is nothing.
+		entry.destroyPending = true
+		if err := s.writeSidecar(entry.sidecar()); err != nil {
+			slog.Warn("scheduler: record that a failed launch may have a sandbox", "run", run.ID, "error", err)
+		}
+	}
 	// A stop that already ended the launch is not asked again.
 	killed := entry != nil && (errors.Is(cause, errKillRequested) && entry.killRequested || entry.killStandsLocked())
 	var killActor domain.MemberID
