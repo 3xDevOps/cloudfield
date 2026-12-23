@@ -164,9 +164,18 @@ has, with a new conversation.
 
 ### After you restore the main server from a backup
 
-A main server restored from a backup makes new keys for its machines, so each
-machine must join again with a new code. The sessions that were on them do not
-come back by themselves.
+A backup does not hold the keys the main server uses for its machines, so each
+machine must join again. The sessions that were on them do not come back by
+themselves.
+
+1. [Remove the machine](#remove-a-machine) on the restored server.
+2. On the machine, delete its old sessions, with any work that was not saved:
+
+   ```sh
+   sudo cfd-server host discard-sessions
+   ```
+
+3. [Add the machine](#add-a-machine) with a new code. The join makes a new key.
 
 ## What stays on the main server
 
