@@ -129,8 +129,8 @@ function Confirm({ row, later, run, agent, onDone, onClose }: { row: UserRow; la
         <div className="flex flex-col gap-1 text-ui-sm text-muted">
           <p>{working ? 'Interrupts the agent’s turn, and stops' : 'Stops'} everything the agent is running: commands, subagents and workflows.</p>
           {tasks.length > 0 && (
-            <ul className="flex flex-col gap-0.5 text-text">
-              {tasks.slice(0, 5).map((task, index) => <li key={index} className="truncate">{task}</li>)}
+            <ul className="list-disc space-y-0.5 pl-4 text-text">
+              {tasks.slice(0, 5).map((task, index) => <li key={index} className="break-words">{task}</li>)}
               {tasks.length > 5 && <li className="text-muted">and {tasks.length - 5} more</li>}
             </ul>
           )}

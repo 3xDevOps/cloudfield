@@ -5509,7 +5509,8 @@ refused the change before it, whose error stays at the composer.
 Picking a model closes the picker; picking an effort leaves it open. An agent that offers an effort option and no model
 option gets the effort as a menu of its own. Selections use
 `run.acp.set_option`; `/` completes the agent's commands, led by the
-dashboard's own `/btw` ([Side questions](#side-questions)), and `@` paths from
+dashboard's own `/btw` ([Side questions](#side-questions)) and `/unwind`
+([Unwind](#unwind)), and `@` paths from
 the Files tree cache. It closes with one line of reason while switching, for a
 Background session, while connecting, or while the controller has a pending
 request (keeping **Interrupt**). An authorized non-controller can **Send**
@@ -7771,6 +7772,22 @@ gathered for 1.5 seconds from the first, then up to three are read, Needs
 you and Failed first. Only live marks move (Working's tiles slide, Needs you nods), and rows added after the first
 render enter with `animate-entrance` (a fade and a 4px rise over 360ms); with
 reduced motion requested, neither animates.
+
+### Unwind
+
+`routes/run/unwind.tsx` holds the `/unwind` picker, the confirmation and the
+**Unwound** row of
+[an unwind](../docs/enhanced-sessions.md#unwind-to-an-earlier-message). They
+show where the `agentEntry` has `unwindable`, the server serves `run.unwind`
+and the viewer may steer. A draft that is `/unwind` never reaches the agent.
+
+The log keeps every item, so `store/session-unwind.ts` derives what is out of
+the conversation from the `unwind` items on each render. `rowsWithUnwinds`
+marks a turn's removed rows, which must happen before room messages are
+matched to rows: a removed message would otherwise come back as one still to
+deliver. `foldUnwound` then moves everything between the first removed row and
+the **Unwound** row behind it. A range whose start is not loaded yet folds
+from the first loaded row.
 
 ### Side questions
 
