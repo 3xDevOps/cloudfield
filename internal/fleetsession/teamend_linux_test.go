@@ -108,14 +108,20 @@ func newTeamEndWith(t *testing.T, checkout []byte, change func(*teamend.Stage)) 
 		if dialErr != nil {
 			return
 		}
-		conn, chans, reqs, dialErr := ssh.NewClientConn(far, "controller", &ssh.ClientConfig{
+		_, chans, reqs, dialErr := ssh.NewClientConn(far, "controller", &ssh.ClientConfig{
 			User: linkwire.UserWorker, HostKeyCallback: ssh.FixedHostKey(signer.PublicKey()),
 		})
 		if dialErr != nil {
 			return
 		}
-		client := ssh.NewClient(conn, chans, reqs)
-		for nc := range client.HandleChannelOpen(hostproto.ChannelGuest) {
+		go ssh.DiscardRequests(reqs)
+		// Not ssh.NewClient: it rejects a channel that opens before
+		// HandleChannelOpen has named its type.
+		for nc := range chans {
+			if nc.ChannelType() != hostproto.ChannelGuest {
+				_ = nc.Reject(ssh.UnknownChannelType, nc.ChannelType())
+				continue
+			}
 			go tunnel.Guest(ctx, nc)
 		}
 	}()
