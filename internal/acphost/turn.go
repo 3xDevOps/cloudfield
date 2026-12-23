@@ -867,6 +867,9 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 		s.clearedLocked()
 	}
 	s.emitLocked(Item{Kind: KindTurnEnd, StopReason: reason})
+	if s.cfg.OnTurnEnd != nil {
+		s.callback(func() { s.cfg.OnTurnEnd(reason) })
+	}
 	s.turnActive = false
 	if !s.closingLocked() {
 		if next, ok := s.nextLocked(); ok {

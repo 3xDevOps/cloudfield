@@ -49,6 +49,9 @@ func TestCapabilityLeavesAUsageLimitToAPerson(t *testing.T) {
 	if c, ok := Capability(report); ok {
 		t.Errorf("a session stopped on a usage limit before its value was recorded takes %q; want no capability", c)
 	}
+	if got := ReasonPrefix(domain.ProviderRefusedReasonPrefix + "3 turns in a row"); got != domain.ProviderRefusedReasonPrefix {
+		t.Errorf("a refused session's reason has the prefix %q", got)
+	}
 	report.Payload.ReasonPrefix = ""
 	report.UsageLimit = true
 	if c, ok := Capability(report); ok {

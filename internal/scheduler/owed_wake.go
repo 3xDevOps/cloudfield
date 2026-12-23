@@ -34,9 +34,10 @@ const behindTurnAfter = 10 * time.Minute
 // mailWakesLocked reports a run whose idle agent mail starts a turn in:
 // coordination is on and its agent takes a wake, which a Standard session
 // whose agent is not running has none to, and a session whose sandbox did
-// not start has no sandbox for. Caller holds s.mu.
+// not start has no sandbox for. One whose provider keeps refusing takes none.
+// Caller holds s.mu.
 func (s *Scheduler) mailWakesLocked(e *supervised) bool {
-	return s.coordination != nil && s.coordination.enabled && (!e.gone || e.startErr == "") &&
+	return s.coordination != nil && s.coordination.enabled && (!e.gone || e.startErr == "") && !e.refusedStop() &&
 		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer) && !e.shellLocked())
 }
 

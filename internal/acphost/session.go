@@ -181,6 +181,10 @@ type Config struct {
 	// ctx ends with its first tool call, which can change them, or the next
 	// turn.
 	Files func(ctx context.Context) string
+	// OnTurnEnd reports the stop reason of every prompt turn, before the
+	// state that follows it. A turn a queued prompt follows at once has no
+	// state of its own.
+	OnTurnEnd func(stop string)
 	// Take, when set, records that the prompt sent with WithTag(tag) is
 	// handed to the agent, right before each write of it to the agent; its
 	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the

@@ -907,6 +907,10 @@ type supervised struct {
 	// Enhanced host started and the agent's terminal never held: the item
 	// log shows every prompt it was sent.
 	ownConversation string
+	// refusedTurns counts the prompt turns in a row the model provider
+	// refused, and refusedSince is when they reached refusedTurnsStop.
+	refusedTurns int
+	refusedSince time.Time
 	// agentCost is the agent's running cost the session was last charged,
 	// which each Enhanced open reads from the session's row.
 	// agentCostUnknown says the row has none, from before the server

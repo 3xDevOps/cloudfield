@@ -533,9 +533,11 @@ type CoordReplyParams struct {
 	IdempotencyKey string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the original receipt"`
 }
 
-// CoordReplyResult is the result of coord.reply.
+// CoordReplyResult is the result of coord.reply. RecipientStatus is as in
+// CoordSendResult.
 type CoordReplyResult struct {
-	MessageID string `json:"message_id"`
+	MessageID       string `json:"message_id"`
+	RecipientStatus string `json:"recipient_status,omitempty"`
 }
 
 // CoordInboxParams are the params of coord.inbox. AckToken is the token

@@ -5775,6 +5775,11 @@ its messages `awaits_conversation`: the message box's placeholder reads
 reads **Waits for the agent** in the chat (**Sends when the agent runs
 again** from an older server, which gives no `cause`).
 
+`routes/run/refused-callout.tsx` shows **The model provider refused this
+conversation N times in a row** while `run.reason` starts with `The model
+provider refused `, except while the session is paused, closing or has a
+conversation error.
+
 A session's `sandbox` block (`run.get`, `run.list`, patched from
 `run.sleep`) says whether it has a sandbox; when the session ends it is
 dropped unless it reads `ending` or `none`, and a `none` loses the fields

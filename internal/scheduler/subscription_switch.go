@@ -262,6 +262,7 @@ func (s *Scheduler) SwitchSubscription(ctx context.Context, id domain.RunID, own
 	outcome, reason := s.moveAccount(moveCtx, entry, accountMove{target: target, actor: owner, midTurn: midTurn})
 	switch outcome {
 	case usageContinued:
+		s.refusalsOver(entry)
 		return nil
 	case usageShutdown:
 		return s.superCtx.Err()
@@ -328,5 +329,6 @@ func (s *Scheduler) switchNoSandbox(ctx context.Context, entry *supervised, owne
 		return err
 	}
 	s.publishAccount(ctx, id, from)
+	s.refusalsOver(entry)
 	return nil
 }

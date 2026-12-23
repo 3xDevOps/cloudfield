@@ -91,6 +91,9 @@ model must cover it.
   waited made quiet is held the same way. The hook wait path
   (`wakingMail`) leaves quiet mail out. With no quiet mail every step is as
   the model has it.
+- `acp_wake.go` `MailOwedAgain` deletes it once the model provider stops
+  refusing the session's turns: mail it marked woken is announced again.
+  Until then `Waker.Wakeable` is false, which the model has as a refusal.
 - `socket.go` `Release` deletes the session's wake state, and
   `wakeEnhanced` deletes it after a refusal from an earlier opening of
   the agent's session (`enhancedRefusals`).
