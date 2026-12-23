@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { CopyableCommand } from '@/components/copyable-command'
 import { ArrowUp, CircleAlert, TriangleAlert } from '@/components/icons'
+import { placementText, usePlacement } from '@/components/machine-label'
 import { MessageRow } from '@/components/messages/message-row'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -694,6 +695,7 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
   const login = runLoginName(run)
   const payer = useRunPayer(run)
   const autoAllow = autoAllowShown(run, useAutoAllowSupported())
+  const placement = usePlacement(run)
   return (
     <Section id="details-people" title="Details" inset={inset} bare>
       <dl className="text-ui">
@@ -707,6 +709,7 @@ function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: Run
         </Row>
         {autoAllow && <AutoAllowStatus run={run} />}
         <Row label="Sandbox">{container(run, parks)}</Row>
+        {placement && <Row label="Machine">{placementText(placement)}</Row>}
         <Held run={run} />
         <SandboxUse run={run} active={!covered} />
         {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}

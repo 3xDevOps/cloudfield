@@ -30,6 +30,7 @@ import { useComposerDrop } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunRoom } from '@/routes/run/room'
 import { SessionFailureCallout } from '@/routes/run/session-failure'
+import { MachineCallout, machineAway } from '@/routes/run/machine-callout'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { StallCallout } from '@/routes/run/stall-recovery'
 import { RequestDock } from '@/routes/run/request-dock'
@@ -694,7 +695,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         <SessionNotices key={run.id}>
           {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
           {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
-          {checkpoint === null && <SleepCallout run={run} opensUp />}
+          <MachineCallout run={run} opensUp />
+          {checkpoint === null && !machineAway(run) && <SleepCallout run={run} opensUp />}
           {!changesBeside && <ChangesNote run={run} go={nav.go} />}
           <FinishBox run={run} />
         </SessionNotices>

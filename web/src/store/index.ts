@@ -18,6 +18,7 @@ import { createEnvTerminalSlice, type EnvTerminalSlice } from '@/store/env-termi
 import { createLanesSlice, normalizeLaneHidden, normalizeLaneScopes, normalizeLaneWindow, type LanesSlice } from '@/store/lanes'
 import { createLinearSlice, type LinearSlice } from '@/store/linear'
 import { createLocalSlice, type LocalSlice } from '@/store/local'
+import { createMachinesSlice, type MachinesSlice } from '@/store/machines'
 import { createMembersSlice, type MembersSlice } from '@/store/members'
 import { createPaletteSlice, type PaletteSlice } from '@/store/palette'
 import { createPresenceSlice, type PresenceSlice } from '@/store/presence'
@@ -95,6 +96,7 @@ export type RootState = ServerSlice &
   CollaborationSlice &
   LocalSlice &
   LinearSlice &
+  MachinesSlice &
   UpdatesSlice &
   MessagesSlice &
   SessionsSlice &
@@ -190,6 +192,7 @@ export function createRootStore() {
         ...createCollaborationSlice(...a),
         ...createLocalSlice(...a),
         ...createLinearSlice(...a),
+        ...createMachinesSlice(...a),
         ...createUpdatesSlice(...a),
         ...createMessagesSlice(...a),
         ...createSessionsSlice(...a),

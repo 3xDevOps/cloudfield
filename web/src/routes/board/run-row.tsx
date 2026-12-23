@@ -1,4 +1,5 @@
 import { memo, useRef } from 'react'
+import { MachineLabel } from '@/components/machine-label'
 import { ProtectedMark } from '@/components/protected-mark'
 import { Slot } from '@/components/slots'
 import { Avatar } from '@/components/ui/avatar'
@@ -76,6 +77,7 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
                 <span className={cn('min-w-0 max-w-max grow basis-0 truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
               ))}
               {card.workspaceName && <span className="max-w-1/3 shrink-0 truncate text-muted">{card.workspaceName}</span>}
+              <MachineLabel run={run} className="shrink-0 text-muted" />
               {card.childRuns && <span className="shrink-0 text-muted"><ChildRunCounts summary={card.childRuns} /></span>}
               {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} className="@3xl:hidden" />}
               <SessionChanges runId={run.id} className="tabular-nums @lg:hidden" />

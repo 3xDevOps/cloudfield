@@ -44,7 +44,7 @@ type AgentStation = {
  */
 export function LaunchStations({ workspace, where, agent, guardrails, choices, onKeyDownCapture, children }: {
   workspace?: Workspace
-  where: { workspace?: ReactNode; branch?: ReactNode; name?: ReactNode; repos?: ReactNode }
+  where: { workspace?: ReactNode; machine?: ReactNode; branch?: ReactNode; name?: ReactNode; repos?: ReactNode }
   agent: AgentStation
   /** The tones say how much the chosen sandbox access and permission prompts let the agent do. */
   guardrails: { sandbox?: ReactNode; sandboxTone: LevelTone; prompts?: ReactNode; promptsTone: LevelTone; subsessions?: ReactNode; agents?: ReactNode; limits?: ReactNode }
@@ -67,7 +67,7 @@ export function LaunchStations({ workspace, where, agent, guardrails, choices, o
   }, choices)
   const stations: [string, Line[]][] = [
     ['Where', [
-      { icon: where.workspace && <WorkspaceIcon workspace={workspace} className="size-3.5" />, content: where.workspace },
+      { icon: where.workspace && <WorkspaceIcon workspace={workspace} className="size-3.5" />, content: where.workspace, end: where.machine },
       { icon: where.branch && <GitBranch />, content: where.branch },
       // The name field gives way to the repos at the line's end.
       { icon: where.name && <Pencil />, content: where.name && <span className="flex min-w-0 flex-1">{where.name}</span>, end: where.repos },

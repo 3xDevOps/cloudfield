@@ -75,12 +75,16 @@ type hostView struct {
 	superAdmin bool
 	home       []domain.HostID
 	workspaces map[domain.HostID][]domain.WorkspaceID
+	sessions   map[domain.HostID]int
 }
 
 func (s *Server) hostView(ctx context.Context, member domain.MemberID) (hostView, *protocol.Error) {
 	v := hostView{superAdmin: s.superAdmin(ctx, member)}
 	var err error
 	if v.home, err = s.cfg.Store.MemberHosts(ctx, member); err != nil {
+		return v, rpcError(err)
+	}
+	if v.sessions, err = s.cfg.Store.HostSessions(ctx); err != nil {
 		return v, rpcError(err)
 	}
 	if v.superAdmin {
@@ -94,7 +98,7 @@ func (s *Server) hostView(ctx context.Context, member domain.MemberID) (hostView
 func (v hostView) wire(h *domain.Host, link HostLinkState) protocol.Host {
 	out := protocol.Host{
 		ID: string(h.ID), Name: h.Name, Fingerprint: fingerprintOf(h.PublicKey), Mode: string(h.Mode),
-		SessionCap: h.SessionCap, Release: h.Release, Protocol: h.Protocol,
+		Sessions: v.sessions[h.ID], SessionCap: h.SessionCap, Release: h.Release, Protocol: h.Protocol,
 		Link: link.Link, LinkSince: timePtr(link.Since), RoundTripMillis: float64(link.RoundTrip) / float64(time.Millisecond),
 		NeedsUpdate: link.NeedsUpdate, SecondConnectionAt: timePtr(link.SecondConnectionAt),
 		Refusal: link.Refusal, RefusalAt: timePtr(link.RefusalAt),

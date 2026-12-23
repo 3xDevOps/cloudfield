@@ -526,6 +526,8 @@ export interface Run {
   /** Identifier of the Linear issue the run works on, such as ENG-123. */
   linear_issue?: string
   linear_issue_url?: string
+  /** Absent for a session on this server. */
+  machine?: RunMachine
   workspace_id: string
   member_id: string
   /** Account backing the run; absent on servers predating account sharing. */
@@ -3074,6 +3076,9 @@ export interface Host {
   /** SHA256 fingerprint of the host's key, as `cloudfield-server host join` printed it. */
   fingerprint: string
   mode: HostMode
+  /** Sessions whose VM is on it, also those the caller cannot see. */
+  sessions?: number
+  /** 0 is no limit. */
   session_cap: number
   release?: string
   protocol?: number
@@ -3093,6 +3098,32 @@ export interface Host {
   home_allowed: boolean
   /** Super admin only. */
   workspaces?: string[]
+}
+
+/** host.list. `server_name` is what to call this server beside its hosts, absent with none. */
+export interface HostList {
+  hosts: Host[]
+  server_name?: string
+}
+
+/** host.join_code: the only time the code is shown. */
+export interface HostJoinCode {
+  code: string
+  address: string
+  expires_at: string
+}
+
+/** The joined machine a session is on, from internal/protocol/hosts.go. */
+export interface RunMachine {
+  id: string
+  name: string
+  /** `lost`: a person removed the machine, so the session can start elsewhere. */
+  state: 'connected' | 'unreachable' | 'lost'
+  since?: string
+  /** When its work there was last saved to this server; absent before the first save. */
+  saved_at?: string
+  /** Why its newest save failed; `saved_at` stays at the last good one. */
+  save_error?: string
 }
 
 /** `joined` until a super admin compares the fingerprint and picks one of the others. */
@@ -3792,6 +3823,12 @@ export const launchWaitFeature = 'launch-wait'
 
 /** The `server.info` feature of a server that holds a launch's limits to its own. */
 export const launchLimitsFeature = 'launch-limits'
+
+/** run.launch takes machine_id; without it a server drops the field and runs the session itself. */
+export const machinesFeature = 'machines'
+
+/** `machine_id` for this server itself. */
+export const mainServer = 'server'
 
 /** The `server.info` feature of a server that reports each session's sandbox and reopens any ended session with run.resume; an older one reopens only a session that kept its sandbox, with run.relaunch. */
 export const sandboxFeature = 'sandbox'
