@@ -83,29 +83,60 @@ type Policy struct {
 	current      atomic.Pointer[Snapshot]
 	path, cache  string
 	workerCPUs   int
+	unloadAfter  time.Duration
 }
 
-// UseWorkerCPUs has the operator's file checked against n, the CPUs each
-// worker is verified to have, in place of this machine's. Call it before
-// the first Reload. It refuses a restored file that asks for more.
-func (p *Policy) UseWorkerCPUs(n int) error {
-	if n < 1 {
-		return fmt.Errorf("the verified CPU count of each worker must be positive, not %d", n)
+// UseWorkers holds the operator's file to what a controller-only server can
+// run with: cpus, the CPUs each worker is verified to have, in place of this
+// machine's, and a time above zero before a sleeping VM is unloaded, where
+// unloadAfter is the server's own. Call it before RestoreForWorkers and the
+// first Reload.
+func (p *Policy) UseWorkers(cpus int, unloadAfter time.Duration) error {
+	if cpus < 1 {
+		return fmt.Errorf("the verified CPU count of each worker must be positive, not %d", cpus)
 	}
-	if p == nil {
-		return nil
-	}
-	p.workerCPUs = n
-	if err := p.checkCPUs(p.Current()); err != nil {
-		return fmt.Errorf("saved operator file: %w", err)
+	if p != nil {
+		p.workerCPUs, p.unloadAfter = cpus, unloadAfter
 	}
 	return nil
 }
 
-func (p *Policy) checkCPUs(v Snapshot) error {
+// RestoreForWorkers refuses restored settings that UseWorkers rules out,
+// unless the operator's file now holds a newer version that Reload would
+// accept, which it then puts into force the same way.
+func (p *Policy) RestoreForWorkers(audit func(string, string) error) error {
+	if p == nil {
+		return nil
+	}
+	misfit := p.checkHost(p.Current())
+	if misfit == nil {
+		return nil
+	}
+	misfit = fmt.Errorf("operator settings: %w", misfit)
+	if p.path == "" {
+		return misfit
+	}
+	if err := p.reloadFile(audit); err != nil {
+		return fmt.Errorf("%w; the operator file does not replace them: %w", misfit, err)
+	}
+	// An operator file identical to the saved one reloads without an error.
+	if p.checkHost(p.Current()) != nil {
+		return misfit
+	}
+	return nil
+}
+
+func (p *Policy) checkHost(v Snapshot) error {
 	cpus, owner := runtime.NumCPU(), "machine"
 	if p.workerCPUs > 0 {
 		cpus, owner = p.workerCPUs, "worker"
+		unload := p.unloadAfter
+		if seconds := v.Settings.VMUnloadSeconds; seconds.Set {
+			unload = time.Duration(seconds.Value) * time.Second
+		}
+		if unload <= 0 {
+			return errors.New("a controller-only server needs vm-unload-after, or the vm_unload_seconds that overrides it, above 0")
+		}
 	}
 	if v.limits.VCPUs > cpus {
 		return fmt.Errorf("vcpus exceeds %s CPUs", owner)
@@ -397,7 +428,7 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 	if v.Seq <= old.Seq {
 		return fmt.Errorf("seq must exceed %d", old.Seq)
 	}
-	if err = p.checkCPUs(v); err != nil {
+	if err = p.checkHost(v); err != nil {
 		return err
 	}
 	for _, change := range []struct {

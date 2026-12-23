@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -15,13 +14,9 @@ import (
 )
 
 // checkController is nil only for a Config a controller-only server may
-// start with. It reads the operator's settings too: a vm_unload_seconds of
-// zero there overrides VMUnloadAfter and would have every start refused.
+// start with. The operator's settings are checked apart from it, once the
+// store can audit a newer file: operator.Policy.RestoreForWorkers.
 func checkController(cfg Config) error {
-	unload := cfg.VMUnloadAfter
-	if seconds := cfg.Operator.Current().Settings.VMUnloadSeconds; seconds.Set {
-		unload = time.Duration(seconds.Value) * time.Second
-	}
 	var missing []string
 	for _, need := range []struct {
 		what string
@@ -33,7 +28,7 @@ func checkController(cfg Config) error {
 		{"carry-git-work", cfg.CarryGitWork},
 		{"scoped-sessions", cfg.ScopedSessions},
 		{"vm-sleep-after above 0", cfg.VMSleepAfter > 0},
-		{"vm-unload-after, or the operator's vm_unload_seconds, above 0", unload > 0},
+		{"vm-unload-after, or the operator's vm_unload_seconds, above 0", cfg.VMUnloadAfter > 0 || cfg.Operator != nil},
 		{"shared-helpers off", !cfg.SharedHelpers},
 	} {
 		if !need.met {

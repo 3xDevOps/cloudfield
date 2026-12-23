@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOperatorReplacements(t *testing.T) {
@@ -166,13 +167,13 @@ func TestOperatorFileIsHeldToTheWorkersCPUs(t *testing.T) {
 	if err := p.apply(file(1, workers, workers), audit); err == nil || !strings.Contains(err.Error(), "machine") {
 		t.Fatalf("a server without workers = %v, want a refusal that names its machine", err)
 	}
-	if err := p.UseWorkerCPUs(0); err == nil {
+	if err := p.UseWorkers(0, time.Hour); err == nil {
 		t.Fatal("an unset worker CPU count was accepted")
 	}
-	if err := (*Policy)(nil).UseWorkerCPUs(0); err == nil {
+	if err := (*Policy)(nil).UseWorkers(0, time.Hour); err == nil {
 		t.Fatal("an unset worker CPU count was accepted without an operator file")
 	}
-	if err := p.UseWorkerCPUs(workers); err != nil {
+	if err := p.UseWorkers(workers, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.apply(file(1, workers, workers), audit); err != nil {
@@ -186,10 +187,75 @@ func TestOperatorFileIsHeldToTheWorkersCPUs(t *testing.T) {
 			t.Errorf("%s above the workers' CPUs = %v, seq %d", name, err, p.Current().Seq)
 		}
 	}
-	if err := open().UseWorkerCPUs(workers); err != nil {
+	restore := func(cpus int) error {
+		t.Helper()
+		restarted := open()
+		if err := restarted.UseWorkers(cpus, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		return restarted.RestoreForWorkers(audit)
+	}
+	if err := restore(workers); err != nil {
 		t.Fatalf("restart: %v", err)
 	}
-	if err := open().UseWorkerCPUs(workers - 1); err == nil {
-		t.Fatal("a saved file above smaller workers was restored")
+	if err := restore(workers - 1); err == nil || !strings.Contains(err.Error(), "vcpus exceeds worker") {
+		t.Fatalf("a saved file above smaller workers = %v, want a refusal that names vcpus", err)
+	}
+}
+
+// A file that would leave a controller-only server no time before it unloads
+// a VM is refused before it is audited or saved. Another server takes it.
+func TestOperatorFileKeepsAControllersUnloadTime(t *testing.T) {
+	file := func(seq int, settings string) []byte {
+		return fmt.Appendf(nil, `{"seq":%d,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{},"settings":{%s}}`, seq, settings)
+	}
+	for _, tt := range []struct {
+		name     string
+		workers  int
+		local    time.Duration
+		settings string
+		refused  bool
+	}{
+		{"zero", 4, time.Hour, `"vm_unload_seconds":0`, true},
+		{"unset over a local zero", 4, 0, `"spares":1`, true},
+		{"unset over a local time", 4, time.Hour, `"spares":1`, false},
+		{"zero without workers", 0, time.Hour, `"vm_unload_seconds":0`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			p, err := Open(filepath.Join(dir, "source"), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.workers > 0 {
+				if err = p.UseWorkers(tt.workers, tt.local); err != nil {
+					t.Fatal(err)
+				}
+			}
+			audits := 0
+			audit := func(string, string) error { audits++; return nil }
+			first := file(1, `"vm_unload_seconds":60`)
+			if err = p.apply(first, audit); err != nil {
+				t.Fatal(err)
+			}
+			before, audited := p.Current(), audits
+			err = p.apply(file(2, tt.settings), audit)
+			if !tt.refused {
+				if err != nil || p.Current().Seq != 2 {
+					t.Fatalf("refused: %v, seq %d", err, p.Current().Seq)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "vm_unload_seconds") || p.Current() != before || audits != audited {
+				t.Fatalf("apply = %v, %+v, %d new audit entries; want an unaudited refusal", err, p.Current(), audits-audited)
+			}
+			if saved, readErr := os.ReadFile(p.cache); readErr != nil || string(saved) != string(first) {
+				t.Fatalf("saved copy after the refusal: %s, %v", saved, readErr)
+			}
+			// The refused file spent no sequence number.
+			if err = p.apply(file(2, `"vm_unload_seconds":120`), audit); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
