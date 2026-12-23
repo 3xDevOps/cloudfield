@@ -418,6 +418,9 @@ func (s *Server) serveCall(ctx context.Context, req protocol.Request) (json.RawM
 	if rpcErr := refusedLease(req); rpcErr != nil {
 		return nil, rpcErr, ""
 	}
+	if rpcErr := refusedMentions(req); rpcErr != nil {
+		return nil, rpcErr, ""
+	}
 	relay, rpcErr := s.relayed(ctx, req)
 	if rpcErr != nil {
 		return nil, rpcErr, ""
@@ -601,6 +604,19 @@ func refusedLease(req protocol.Request) *protocol.Error {
 		return nil
 	}
 	return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": control_session_id and control_generation are not accepted from the Assistant; it holds no control lease"}
+}
+
+// refusedMentions refuses, before any card is made, a message that mentions
+// a teammate: the server accepts mentions only from a person's own client.
+func refusedMentions(req protocol.Request) *protocol.Error {
+	if req.Method != protocol.MethodRunRoomPost {
+		return nil
+	}
+	p, err := protocol.DecodeParams[protocol.RunRoomPostParams](req.Params)
+	if err != nil || len(p.Mentions) == 0 {
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeDenied, Message: req.Method + ": mentions are accepted only from a person's own client; send the message without them"}
 }
 
 // relayed is the sessions a watch.create or watch.update leaves the watch

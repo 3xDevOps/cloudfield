@@ -8,12 +8,19 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 )
 
-// Copy copies a session's checkout under the capture it is given. The
-// sandbox's git service answers it also while the session is paused.
-type Copy func(ctx context.Context, c artifact.Capture) error
+// Copy copies a session's checkout under the capture it is given, to go
+// with the state disk of the point state. The sandbox's git service answers
+// it also while the session is paused.
+type Copy func(ctx context.Context, c artifact.Capture, state artifact.Digest) error
+
+// Pause is one pause of a session: the generation of its sandbox and the
+// number of the call. The zero Pause is none.
+type Pause struct {
+	Generation int64 `json:"generation"`
+	Call       int64 `json:"call"`
+}
 
 // Save stores what run's sandbox holds: the point of its state disk, and
 // then its checkout, which work copies. Its worker says whether the session
@@ -21,56 +28,43 @@ type Copy func(ctx context.Context, c artifact.Capture) error
 // session, and any other operation ends it: a person who pauses, wakes or
 // stops the session never waits for a save to cross the link.
 //
-// paused is the number of the pause the session is saved under, and 0 for
-// one that runs. A paused session changes nothing, so both halves are then
+// paused is the pause the session is saved under, and none for one that
+// runs. A paused session changes nothing, so both halves are then
 // kept as they stay until it is resumed.
 //
 // workerrecovery.ErrTooSoon is a running session's state disk that changed
-// within two minutes of its newest point: the checkout is then copied under
-// that point's time, and the disk is as of it. Only nil says both are kept.
-func (l *Lifecycle) Save(ctx context.Context, run domain.RunID, work Copy) (paused int64, err error) {
+// within two minutes of its newest point: nothing is copied then. Only nil
+// says both halves are kept.
+func (l *Lifecycle) Save(ctx context.Context, run domain.RunID, work Copy) (paused Pause, err error) {
 	ctx, giveUp := context.WithCancel(ctx)
 	defer giveUp()
 	held, release := l.take(run, giveUp)
 	if held != nil {
-		return 0, fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
+		return Pause{}, fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
 	}
 	defer release()
 	ctx = context.WithValue(ctx, heldKey{}, run)
 	p, err := l.placed(ctx, run)
 	if err != nil {
-		return 0, err
+		return Pause{}, err
 	}
 	still, err := l.observedPause(ctx, run, p)
 	if err != nil {
-		return 0, err
+		return Pause{}, err
 	}
 	if still {
 		if err = l.savePaused(ctx, run, p, work); err != nil {
-			return 0, err
+			return Pause{}, err
 		}
-		return l.cfg.Records.LastWorkerCall(ctx, run, p.Generation)
+		call, callErr := l.cfg.Records.LastWorkerCall(ctx, run, p.Generation)
+		return Pause{p.Generation, call}, callErr
 	}
 	at := l.cfg.Now()
 	point, err := l.takePoint(ctx, run, p, l.points.Live)
-	tooSoon := errors.Is(err, workerrecovery.ErrTooSoon)
-	switch {
-	case tooSoon:
-		points, readErr := l.cfg.Points.StatePoints(ctx, run)
-		if readErr != nil || len(points) == 0 || points[0].Generation != p.Generation {
-			return 0, errors.Join(err, readErr)
-		}
-		point, at = points[0], points[0].At
-	case err != nil:
-		return 0, err
+	if err != nil {
+		return Pause{}, err
 	}
-	if err = work(ctx, artifact.Capture{Run: run, Generation: p.Generation, Wake: point.Wake, At: at, Live: true}); err != nil {
-		return 0, err
-	}
-	if tooSoon {
-		return 0, workerrecovery.ErrTooSoon
-	}
-	return 0, nil
+	return Pause{}, work(ctx, artifact.Capture{Run: run, Generation: p.Generation, Wake: point.Wake, At: at, Live: true}, point.Manifest)
 }
 
 // Busy reports whether an operation holds run now.
@@ -86,16 +80,15 @@ func (l *Lifecycle) savePaused(ctx context.Context, run domain.RunID, p store.Wo
 	if err != nil {
 		return err
 	}
-	return work(ctx, artifact.Capture{Run: run, Generation: p.Generation, Wake: point.Wake, At: at, Live: true})
+	return work(ctx, artifact.Capture{Run: run, Generation: p.Generation, Wake: point.Wake, At: at, Live: true}, point.Manifest)
 }
 
 // Hold pauses run's session, unless it is paused, stores both halves of it
 // as Save does, and keeps every other operation on it out until let is
 // called: nothing wakes, resumes or releases it meanwhile. Pausing is told
-// the number of the last call before the pause is sent, and its error sends
-// none. Let with again resumes a session Hold paused. After an error the
+// the pause before it is sent, and its error sends none. Let with again resumes a session Hold paused. After an error the
 // session is held no longer, and is resumed if Hold paused it.
-func (l *Lifecycle) Hold(ctx context.Context, run domain.RunID, pausing func(after int64) error, work Copy) (let func(ctx context.Context, again bool) error, err error) {
+func (l *Lifecycle) Hold(ctx context.Context, run domain.RunID, pausing func(Pause) error, work Copy) (let func(ctx context.Context, again bool) error, err error) {
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
 		return nil, err
@@ -116,9 +109,13 @@ func (l *Lifecycle) Hold(ctx context.Context, run domain.RunID, pausing func(aft
 	}
 	paused, err := l.observedPause(ctx, run, p)
 	if err == nil && !paused {
-		var after int64
-		if after, err = l.cfg.Records.LastWorkerCall(ctx, run, p.Generation); err == nil {
-			err = pausing(after)
+		// The call is numbered, and kept so, before it is told and sent.
+		r, _, reserveErr := l.cfg.Placer.Reservation(string(run), p.Generation)
+		if err = reserveErr; err == nil {
+			var c store.WorkerCall
+			if c, err = l.cfg.Records.NextWorkerCall(ctx, run, p.Generation, r.Boot.Seq, "pause", l.cfg.Now()); err == nil {
+				err = pausing(Pause{p.Generation, c.Seq})
+			}
 		}
 		if err == nil {
 			// What became of a pause that failed is the worker's to say.
@@ -141,10 +138,11 @@ func (l *Lifecycle) Hold(ctx context.Context, run domain.RunID, pausing func(aft
 	return let, nil
 }
 
-// ResumeAfter resumes run's session where the pause sent as the call after
-// the one numbered after is still its last one: a Hold that this controller
-// did not live to end.
-func (l *Lifecycle) ResumeAfter(ctx context.Context, run domain.RunID, after int64) error {
+// ResumeFrom resumes run's session where held, the pause a Hold sent and
+// did not end, is still the last pause asked of its sandbox, and is nil only
+// once its worker answered so. A session that was paused again since, or
+// has another sandbox, is left as it is.
+func (l *Lifecycle) ResumeFrom(ctx context.Context, run domain.RunID, held Pause) error {
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
 		return err
@@ -154,11 +152,24 @@ func (l *Lifecycle) ResumeAfter(ctx context.Context, run domain.RunID, after int
 	if errors.Is(err, ErrState) || errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
-	if err != nil {
+	if err != nil || p.Generation != held.Generation {
 		return err
 	}
-	last, state, err := l.cfg.DB.WorkerCallStatus(ctx, run, p.Generation)
-	if err != nil || last.Op != "pause" || last.Seq <= after {
+	last, state, err := l.cfg.Records.WorkerCallStatus(ctx, run, p.Generation)
+	if err == nil && last.Op == "resume" && last.Seq > held.Call && state != store.HostOpDone {
+		// A resume with no answer is the same call when it is sent again.
+		// One the worker refused is owed only while the session is paused.
+		if state != store.HostOpSent && state != store.HostOpInterrupted {
+			if paused, observeErr := l.observedPause(ctx, run, p); observeErr != nil || !paused {
+				return observeErr
+			}
+		}
+		_, err = l.call(ctx, run, "resume")
+		return err
+	}
+	// A pause its worker was interrupted in is sent once more under the next
+	// number. Any later pause comes after a resume, which takes one too.
+	if err != nil || last.Op != "pause" || last.Seq < held.Call || last.Seq > held.Call+1 {
 		return err
 	}
 	// A pause whose answer is not known is asked again before it is undone.

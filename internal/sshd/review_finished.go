@@ -282,6 +282,8 @@ func (s *Server) closeFinishedLocked(ctx context.Context, member domain.MemberID
 	case errors.Is(err, scheduler.ErrReviewNotReported) && connectorReviewReportedOnly(ctx):
 		cid, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 		return nil, scopeRefusal(cid, protocol.MethodRunReviewFinished+" of a session with no reported success awaiting review", scopeControl)
+	case errors.Is(err, scheduler.ErrWorksOn):
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is working again, so it was not closed; check again", id)}
 	case errors.Is(err, scheduler.ErrReviewNotReported):
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s is no longer in Finished: review: %v", id, err)}
 	case err != nil:

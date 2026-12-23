@@ -32,7 +32,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
-	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
@@ -41,6 +40,8 @@ import (
 type withdrawals struct {
 	at     map[string]time.Time
 	before func()
+	// asked, where set, runs at each Withdrawn.
+	asked func()
 }
 
 func (w *withdrawals) Withdraw(_ context.Context, machine string, at time.Time) error {
@@ -52,6 +53,9 @@ func (w *withdrawals) Withdraw(_ context.Context, machine string, at time.Time) 
 }
 
 func (w *withdrawals) Withdrawn(machine string) (time.Time, bool, error) {
+	if w.asked != nil {
+		w.asked()
+	}
 	at, ok := w.at[machine]
 	return at, ok, nil
 }
@@ -137,7 +141,9 @@ func newRemoving(t *testing.T) *removing {
 			return fmt.Sprintf("conversation %d", exports)
 		})
 	})
-	r.s.saveFiles = func(context.Context, *domain.Run, artifact.Capture) ([]string, error) { return r.files() }
+	r.s.saveFiles = func(context.Context, *domain.Run, artifact.Capture, artifact.Digest) ([]string, error) {
+		return r.files()
+	}
 	return r
 }
 
@@ -258,6 +264,38 @@ func TestARemovalReadsItsSubjectsAgainBeforeItWithdraws(t *testing.T) {
 	r.asItWas("a session that came meanwhile")
 }
 
+// A session whose resume never reached its machine is resumed when it is
+// asked again, and a machine that was never turned on is still that after a
+// removal that was refused.
+func TestARefusedRemovalPutsBackWhatItFound(t *testing.T) {
+	r := newRemoving(t)
+	r.files = func() ([]string, error) { return nil, errors.New("no copy") }
+	r.lost.set(func(l *linkEnd) { l.loseAnswer = "resume" })
+	if err := r.s.machineGone(r.ctx, "w0", "", false); !unsavedNames(err, r.id) {
+		t.Fatalf("the removal answered %v; want the session named as unsaved", err)
+	}
+	r.asItWas("a resume that did not arrive")
+
+	raw, err := sql.Open("sqlite", StorePath(r.e.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err = raw.Exec(`UPDATE hosts SET mode = 'joined' WHERE id = 'w0'`); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.s.machineGone(r.ctx, "w0", "", false); !unsavedNames(err, r.id) {
+		t.Fatalf("the removal answered %v; want the session named as unsaved", err)
+	}
+	h, err := r.s.db.GetHost(r.ctx, "w0")
+	if err != nil || h.Mode != domain.HostJoined || h.EnabledAt != nil || r.paused() {
+		t.Fatalf("the machine is %+v, %v, its session paused %v; want it never turned on", h, err, r.paused())
+	}
+	if _, err = os.Stat(r.s.removalPath("w0")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the note of the removal: %v; want none", err)
+	}
+}
+
 func (r *removing) workspace() domain.WorkspaceID {
 	r.t.Helper()
 	row, err := r.s.db.GetRun(r.ctx, r.run)
@@ -268,38 +306,105 @@ func (r *removing) workspace() domain.WorkspaceID {
 }
 
 // A server that starts after one that stopped during a removal puts the
-// machine and its sessions back, or finishes it where the machine was
-// withdrawn.
+// machine and its sessions back, each once, or finishes it where the
+// machine was withdrawn.
 func TestARemovalThatWasCutShortIsSettled(t *testing.T) {
 	r := newRemoving(t)
-	last, err := r.s.db.LastWorkerCall(r.ctx, r.run, 1)
-	if err != nil {
-		t.Fatal(err)
+	setMode := func(mode domain.HostMode) {
+		t.Helper()
+		if _, err := r.s.db.UpdateHost(r.ctx, "w0", domain.HostChange{Mode: &mode}, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode := func() domain.HostMode {
+		t.Helper()
+		h, err := r.s.db.GetHost(r.ctx, "w0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Mode
+	}
+	do := func(op string) {
+		t.Helper()
+		if err := r.call(op, 1, nil); err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
 	}
 	cut := func() {
 		t.Helper()
-		off := domain.HostOff
-		if err = r.s.noteRemoval(removalNote{Host: "w0", Mode: domain.HostOn, Paused: map[domain.RunID]int64{r.run: last}}); err != nil {
+		do("pause")
+		last, err := r.s.db.LastWorkerCall(r.ctx, r.run, 1)
+		if err == nil {
+			err = r.s.noteRemoval(removalNote{Host: "w0", Mode: domain.HostOn, Paused: map[domain.RunID]workerlifecycle.Pause{r.run: {Generation: 1, Call: last}}})
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = r.s.db.UpdateHost(r.ctx, "w0", domain.HostChange{Mode: &off}, "", time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		if err = r.call("pause", 1, nil); err != nil || !r.paused() {
-			t.Fatalf("pause: %v", err)
-		}
+		setMode(domain.HostOff)
 	}
 	cut()
 	r.s.settleRemovals(r.ctx, "w0")
 	r.asItWas("undone")
 
+	// The mode is put back before the machine is linked, and what a person
+	// sets afterwards stays.
 	cut()
-	if err = r.fleet.Withdraw(r.ctx, "w0", time.Now()); err != nil {
+	r.s.settleRemovals(r.ctx, "")
+	if mode() != domain.HostOn || !r.paused() {
+		t.Fatalf("before the machine is linked it is %s, its session paused %v; want it on and the session as it was", mode(), r.paused())
+	}
+	setMode(domain.HostOff)
+	r.s.settleRemovals(r.ctx, "w0")
+	if mode() != domain.HostOff || r.paused() {
+		t.Fatalf("once linked it is %s, its session paused %v; want what the person set, and the session resumed", mode(), r.paused())
+	}
+	setMode(domain.HostOn)
+	r.asItWas("undone in two steps")
+
+	// A session paused again since is somebody else's to resume.
+	cut()
+	do("resume")
+	do("pause")
+	r.s.settleRemovals(r.ctx, "w0")
+	if !r.paused() {
+		t.Fatal("a session that was paused again since was resumed")
+	}
+	do("resume")
+	r.asItWas("with a session paused again since")
+
+	// No removal begins while an earlier one is settled.
+	cut()
+	asked := 0
+	r.fleet.asked = func() {
+		asked++
+		if r.s.removing.begin("w0") {
+			t.Error("a removal could begin while an earlier one was settled")
+		}
+	}
+	if err := r.fleet.Withdraw(r.ctx, "w0", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	r.s.settleRemovals(r.ctx, "w0")
-	if h, hostErr := r.s.db.GetHost(r.ctx, "w0"); hostErr != nil || h.RemovedAt == nil || !r.paused() {
-		t.Fatalf("a machine that was withdrawn is %+v, %v, its session paused %v; want it removed", h, hostErr, r.paused())
+	if h, err := r.s.db.GetHost(r.ctx, "w0"); err != nil || h.RemovedAt == nil || !r.paused() || asked == 0 {
+		t.Fatalf("a machine that was withdrawn is %+v, %v, its session paused %v, asked %d times; want it removed", h, err, r.paused(), asked)
+	}
+}
+
+// A session is saved once for each pause: the numbers of the calls start
+// again with each sandbox.
+func TestASessionIsSavedOnceForEachPause(t *testing.T) {
+	var s savedSessions
+	first := workerlifecycle.Pause{Generation: 1, Call: 4}
+	s.under("run-a", first)
+	if !s.keptUnder("run-a", first) || s.keptUnder("run-b", first) {
+		t.Fatal("the pause a session was saved under is not told from another session's")
+	}
+	if s.keptUnder("run-a", workerlifecycle.Pause{Generation: 2, Call: 4}) || s.keptUnder("run-a", workerlifecycle.Pause{Generation: 1, Call: 6}) {
+		t.Fatal("a session was taken for saved under a later pause")
+	}
+	s.under("run-a", workerlifecycle.Pause{})
+	if s.keptUnder("run-a", workerlifecycle.Pause{}) || s.keptUnder("run-a", first) {
+		t.Fatal("a session that ran since was taken for saved")
 	}
 }
 
@@ -334,7 +439,7 @@ func TestSessionsAreSavedAsTheirMachineShowsThem(t *testing.T) {
 		t.Fatalf("awake again: %v, %d to save; want the session", err, due())
 	}
 	r.files = func() ([]string, error) { return []string{"changes in a submodule"}, nil }
-	if err = r.s.save(r.ctx, r.run); err != nil && !errors.Is(err, workerrecovery.ErrTooSoon) {
+	if err = errors.Join(r.call("pause", 1, nil), r.s.save(r.ctx, r.run)); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.s.saved.of(r.run); !strings.Contains(got, "of a kind a save cannot hold") {

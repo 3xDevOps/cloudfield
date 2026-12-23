@@ -131,6 +131,7 @@ type RoomMessage struct {
 	Via            string
 	Kind           RoomMessageKind
 	Body           string
+	Mentions       []RoomMention
 	Attachments    []string
 	Anchor         *RoomAnchor
 	CorrelationID  string
@@ -453,12 +454,19 @@ type EvidenceStagingStore interface {
 // CollaborationStore is the durable Release A collaboration surface.
 type CollaborationStore interface {
 	RoomMessageStore
+	RoomMentionStore
 	EvidencePacketStore
 }
 
 var _ CollaborationStore = (*DB)(nil)
 
 const roomMessageCols = `id, workspace_id, run_id, actor_id, actor_display_name, kind, body, attachments, anchor, correlation_id, idempotency_key, state, deliver_after, decided_by, decided_at, delivered_at, failure, created_at, updated_at, agent_delivery, via, resolved_at, resolved_by, resolution, cause`
+
+// roomMessageSelect is what scanRoomMessage reads: roomMessageCols and the
+// message's mentions. id is the message's, since room_mentions has none.
+const roomMessageSelect = roomMessageCols + `, (SELECT json_group_array(json_object('member_id', member_id, 'start', start, 'length', length) ORDER BY start)
+	FROM room_mentions WHERE message_id = id)`
+
 const evidencePacketCols = `id, workspace_id, run_id, origin_kind, origin_id, owner_id, creator_id, publication_owner, trigger, objective, captured_at, expires_at, availability, expired_at, event_boundary, base_revision, retained_revision, changed_files, sources, related_room_message_ids, unresolved_facts, next_action, provenance, idempotency_key, created_at, updated_at, captures, verification_notes`
 
 func marshalCollaborationJSON(v any, empty string) (string, error) {
@@ -554,6 +562,12 @@ func (d *DB) createRoomMessage(ctx context.Context, m *RoomMessage, steerState R
 		if inserted, txErr = res.RowsAffected(); txErr != nil || inserted == 0 {
 			return txErr
 		}
+		for _, mention := range m.Mentions {
+			if _, txErr = tx.ExecContext(ctx, `INSERT INTO room_mentions (message_id, member_id, start, length) VALUES (?, ?, ?, ?)`,
+				id, mention.MemberID, mention.Start, mention.Length); txErr != nil {
+				return mapConstraint(txErr, ErrNotFound)
+			}
+		}
 		return markMessage(ctx, tx, m.RunID, m.ActorID, m.Via != "", created)
 	})
 	if err != nil {
@@ -584,7 +598,7 @@ func nullableJSON(s string) any {
 }
 
 func (d *DB) GetRoomMessageByIdempotency(ctx context.Context, actor domain.MemberID, run domain.RunID, key string) (*RoomMessage, error) {
-	m, err := scanRoomMessage(d.db.QueryRowContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages WHERE actor_id = ? AND run_id = ? AND idempotency_key = ?`, actor, run, key))
+	m, err := scanRoomMessage(d.db.QueryRowContext(ctx, `SELECT `+roomMessageSelect+` FROM room_messages WHERE actor_id = ? AND run_id = ? AND idempotency_key = ?`, actor, run, key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -595,7 +609,7 @@ func (d *DB) GetRoomMessageByIdempotency(ctx context.Context, actor domain.Membe
 }
 
 func (d *DB) GetRoomMessage(ctx context.Context, id string) (*RoomMessage, error) {
-	m, err := scanRoomMessage(d.db.QueryRowContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages WHERE id = ?`, id))
+	m, err := scanRoomMessage(d.db.QueryRowContext(ctx, `SELECT `+roomMessageSelect+` FROM room_messages WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -619,7 +633,7 @@ func (d *DB) ListRoomMessages(ctx context.Context, workspace domain.WorkspaceID,
 	if workspace == "" {
 		return nil, errors.New("store: list room messages: workspace_id is required")
 	}
-	query := `SELECT rowid, ` + roomMessageCols + ` FROM room_messages WHERE workspace_id = ? AND resolution <> 'deleted'`
+	query := `SELECT rowid, ` + roomMessageSelect + ` FROM room_messages WHERE workspace_id = ? AND resolution <> 'deleted'`
 	args := []any{workspace}
 	if run != "" {
 		query += ` AND run_id = ?`
@@ -641,12 +655,12 @@ func (d *DB) ListDueSteerRequests(ctx context.Context, workspace domain.Workspac
 // dueSteerRequestsQuery spells out kind and state as literals: SQLite uses
 // the partial idx_room_messages_queued_steer only for a query whose terms
 // match its WHERE clause, and a bound parameter never does.
-const dueSteerRequestsQuery = `SELECT rowid, ` + roomMessageCols + ` FROM room_messages
+const dueSteerRequestsQuery = `SELECT rowid, ` + roomMessageSelect + ` FROM room_messages
 	WHERE workspace_id = ? AND kind = 'steer_request' AND state = 'queued'
 	  AND (deliver_after IS NULL OR deliver_after <= ?)`
 
 func (d *DB) ListOpenRoomRequests(ctx context.Context, run domain.RunID) ([]*RoomMessage, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages question
+	rows, err := d.db.QueryContext(ctx, `SELECT `+roomMessageSelect+` FROM room_messages question
 		WHERE question.run_id = ? AND (
 			question.kind = 'steer_request' AND question.state = 'queued'
 			OR question.kind = 'question'
@@ -875,7 +889,7 @@ func (d *DB) CancelQueuedSteerRequests(ctx context.Context, run domain.RunID, by
 	}
 	messages := make([]*RoomMessage, 0, len(ids))
 	for _, id := range ids {
-		msg, err := scanRoomMessage(tx.QueryRowContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages WHERE id = ?`, id))
+		msg, err := scanRoomMessage(tx.QueryRowContext(ctx, `SELECT `+roomMessageSelect+` FROM room_messages WHERE id = ?`, id))
 		if err != nil {
 			return nil, fmt.Errorf("store: cancel queued steer requests: read: %w", err)
 		}
@@ -1000,7 +1014,7 @@ func (d *DB) SetRunProtectedAndCancelQueuedSteerRequests(ctx context.Context, ru
 	}
 	messages := make([]*RoomMessage, 0, len(ids))
 	for _, id := range ids {
-		msg, err := scanRoomMessage(tx.QueryRowContext(ctx, `SELECT `+roomMessageCols+` FROM room_messages WHERE id = ?`, id))
+		msg, err := scanRoomMessage(tx.QueryRowContext(ctx, `SELECT `+roomMessageSelect+` FROM room_messages WHERE id = ?`, id))
 		if err != nil {
 			return nil, fmt.Errorf("store: protect session: read: %w", err)
 		}
@@ -1116,16 +1130,22 @@ func scanRoomMessage(row interface{ Scan(...any) error }) (*RoomMessage, error) 
 		resolvedAt   *int64
 		createdAt    int64
 		updatedAt    int64
+		mentions     string
 	)
 	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.RunID, &m.ActorID, &m.ActorDisplayName, &m.Kind, &m.Body, &attachments, &anchor,
 		&m.CorrelationID, &m.IdempotencyKey, &m.State, &deliverAfter, &m.DecidedBy, &decidedAt,
 		&deliveredAt, &failure, &createdAt, &updatedAt, &m.AgentDelivery, &m.Via,
-		&resolvedAt, &m.ResolvedBy, &m.Resolution, &m.Cause); err != nil {
+		&resolvedAt, &m.ResolvedBy, &m.Resolution, &m.Cause, &mentions); err != nil {
 		return nil, err
 	}
 	if attachments.Valid && attachments.String != "" {
 		if err := json.Unmarshal([]byte(attachments.String), &m.Attachments); err != nil {
 			return nil, fmt.Errorf("store: decode room message attachments: %w", err)
+		}
+	}
+	if mentions != "[]" {
+		if err := json.Unmarshal([]byte(mentions), &m.Mentions); err != nil {
+			return nil, fmt.Errorf("store: decode room message mentions: %w", err)
 		}
 	}
 	if anchor.Valid && anchor.String != "" {

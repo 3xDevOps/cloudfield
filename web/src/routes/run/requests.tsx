@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
+import { MessageText } from '@/components/mentions/message-text'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -253,7 +254,7 @@ export function NeedsYouCards({ run, agent, room, nav, docked }: {
             id={requestCardID.question(question.id)}
             avatar={<MemberAvatar id={question.actor_id} name={asker} />}
             title={<><SenderName via={question.via}>{asker}</SenderName> asked</>}
-            description={question.body}
+            description={<MessageText id={question.id} body={question.body} mentions={question.mentions} />}
             footer={<ReplyForm question={question} room={room} />}
           />
         )

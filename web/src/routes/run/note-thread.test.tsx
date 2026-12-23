@@ -34,7 +34,7 @@ function seed(messages: RoomMessage[], exhausted = true) {
 }
 
 const reveal = vi.fn()
-const thread = (props: Partial<RunRoom> = {}, wide = false) => <Notes run={record} room={room(props)} nav={{ reveal } as never} inset={false} focus={false} onFocused={vi.fn()} wide={wide} />
+const thread = (props: Partial<RunRoom> = {}, wide = false) => <Notes run={record} room={room(props)} nav={{ reveal } as never} inset={false} covered={false} focus={false} onFocused={vi.fn()} wide={wide} />
 
 afterEach(() => vi.restoreAllMocks())
 

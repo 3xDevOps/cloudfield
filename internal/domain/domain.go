@@ -150,6 +150,11 @@ const (
 // ends.
 const LegacyInterruptOrWait = ": interrupt the turn, or wait for it"
 
+// DecisionMailPrefix starts the key of mail a run gets from itself that
+// carries a person's decision asking its agent to go on. No session chooses
+// it: none can message itself.
+const DecisionMailPrefix = "decision:"
+
 // WaitNoticeLead starts the mail that tells a run its wait resolved.
 const WaitNoticeLead = "Cloudfield: your wait "
 
@@ -354,10 +359,11 @@ func (r *Run) reportedForReview(paused bool) bool {
 }
 
 // SuccessStands reports whether the run is live and rests on a success
-// its agent reported that awaits review, whether or not it waits for
-// subsessions.
+// its agent reported that nobody accepted or withdrew, whether it waits for
+// subsessions, has a request open or is an attached subsession itself. A
+// live run has a review only while it does.
 func (r *Run) SuccessStands() bool {
-	return r.Status.Live() && r.reportedForReview(false)
+	return r.Status.Live() && (r.Review == ReviewReady || r.Review == ReviewLater)
 }
 
 // ReviewSince is when the run's success last became one to review: when
@@ -1365,6 +1371,20 @@ func WithWakeApproved(ctx context.Context) context.Context {
 func WakeApproved(ctx context.Context) bool {
 	approved, _ := ctx.Value(wakeApprovedKey{}).(bool)
 	return approved
+}
+
+type steerOnlyKey struct{}
+
+// WithSteerOnly marks ctx as a wake for mail that starts no turn: it joins
+// a turn in flight, or fails with ErrPromptNotSent.
+func WithSteerOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, steerOnlyKey{}, true)
+}
+
+// SteerOnly reports whether WithSteerOnly marked ctx.
+func SteerOnly(ctx context.Context) bool {
+	only, _ := ctx.Value(steerOnlyKey{}).(bool)
+	return only
 }
 
 type wakeShownKey struct{}

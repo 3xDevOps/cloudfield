@@ -523,6 +523,7 @@ var keptReads = map[string]bool{
 	protocol.MethodCoordMessagesList:  true,
 	protocol.MethodRunRoomList:        true,
 	protocol.MethodRunRoomStatus:      true,
+	protocol.MethodRunRoomMentionable: true,
 	protocol.MethodRunACPHistory:      true,
 	protocol.MethodChangesList:        true,
 }
