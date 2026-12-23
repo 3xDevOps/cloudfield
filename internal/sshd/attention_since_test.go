@@ -46,7 +46,8 @@ func TestAttentionSinceIsWhenTheRequestOpened(t *testing.T) {
 			t.Fatal(err)
 		}
 		items := attentionResult(t, e, e.member.ID).Items
-		if len(items) != 2 || items[0].Request == nil || items[0].Request.ID != "req-b" || items[0].Since != want ||
+		if len(items) != 2 || items[0].Kind != protocol.AttentionKindPermission || items[1].Kind != protocol.AttentionKindPermission ||
+			items[0].Request == nil || items[0].Request.ID != "req-b" || items[0].Since != want ||
 			items[1].Request == nil || items[1].Request.ID != "req-a" || items[1].Since != shown {
 			t.Fatalf("parked %v: items %+v, want req-b since %s and req-a since %s", parked, items, want, shown)
 		}

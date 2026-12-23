@@ -474,7 +474,7 @@ describe('Needs you keys', () => {
     ...base, kind: 'permission', run_id: runID, title: `session ${runID}`, reason: 'Permission requested',
     request: { id: `req_${runID}`, kind: 'permission', title: 'Run go vet?', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Reject', kind: 'reject_once' }] },
   })
-  const held = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem').findIndex((item) => item.querySelector('[aria-keyshortcuts="Escape"]'))
+  const held = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem', { hidden: true }).findIndex((item) => item.querySelector('[aria-keyshortcuts="Escape"]'))
   const order = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('group', { name: /^session run_/ }).map((item) => item.getAttribute('aria-label')?.slice(8))
 
   it('ignores only this notification, never answers it, and restores it even after a refresh', async () => {

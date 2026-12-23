@@ -256,6 +256,13 @@ describe('ignoring a notification', () => {
     expect(needsYou(run, ignored(blocked))).toBeUndefined()
   })
 
+  it('keeps a failure ignored when a teammate opens it without sending the new sequence', () => {
+    const run = record({ status_seq: 7, state: 'failed', outcome_unseen: true, finish_unopened: false })
+    const ctx = ignored({ ...item, kind: 'failed', status_seq: 8 })
+    expect(needsYou(run, ctx)).toBeUndefined()
+    expect(needsYou({ ...run, status_seq: 9 }, ctx)?.id).toBe('failed')
+  })
+
   it('does not repeat a blocker as a generic request or suppress a later occurrence', () => {
     const run = record({ state: 'needs-you', reason: 'blocked: no access' })
     const ctx = ignored({ ...item, kind: 'blocked', status_seq: run.status_seq, since: '2026-08-14T10:02:00.000000019Z' })

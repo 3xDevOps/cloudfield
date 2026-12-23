@@ -273,8 +273,9 @@ function inputReason(run: RunRecord): string | undefined {
 // A notification can also appear as its session's less specific wire state. Never mute
 // a different blocker underneath it, or the next occurrence of the same status.
 function sameStanding(item: AttentionItem, run: RunRecord): boolean {
-  // Run snapshots round their timestamps; live events have a separate clock.
-  return item.status_seq !== undefined ? item.status_seq === run.status_seq : item.since === run.stateChangedAt || run.stateChangedAtEstimated === true
+  // run.finish_opened increments the sequence without sending it to the
+  // dashboard. Only a newer run can supersede the listed notification.
+  return item.status_seq !== undefined ? item.status_seq >= run.status_seq : item.since === run.stateChangedAt || run.stateChangedAtEstimated === true
 }
 
 function ignoredStatus(item: AttentionItem, id: NeedsYouID, run: RunRecord, ctx: StateContext): boolean {

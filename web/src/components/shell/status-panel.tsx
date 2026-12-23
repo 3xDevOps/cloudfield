@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
-import { AtSign, CircleCheck, Users } from '@/components/icons'
-import { statusCounts, waitingRows } from '@/components/shell/status-counts'
+import { CircleCheck } from '@/components/icons'
+import { statusCounts, waitingRows, workingTree } from '@/components/shell/status-counts'
 import { decisionGroupOf, decisionGroups } from '@/components/focus/decisions'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -152,7 +152,7 @@ export function StatusPanel() {
   const attention = useAttentionSupported()
   const navigate = useStore((s) => s.navigate)
   const waiting = waitingRows(groups)
-  const working = groups.find((group) => group.key === 'working')?.runs.filter((row) => !row.ignoredWait) ?? []
+  const working = groups.find((group) => group.key === 'working')?.runs.filter(workingTree) ?? []
   const ignored = useAttention((s) => s.ignored?.length ?? 0)
   const since = groups.flatMap((group) => (group.key === 'review' || group.key === 'finished' ? group.runs : [])).filter((tree) => tree.run.finish_unopened === true).sort(byChange)
   const counts = statusCounts(groups, useWaitingCards())

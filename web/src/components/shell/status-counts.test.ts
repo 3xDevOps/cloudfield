@@ -37,7 +37,11 @@ describe('status counts', () => {
     const rows = sidebarGroups({ workspace: '', owner: '', ctx })
     expect(rows[0]?.runs[0]?.reason).toContain('ignored on this device')
     expect(statusCounts(rows, 0)).toEqual({ needs: 0, failed: 0, working: 0 })
+    ctx.runs[working.id] = toRecord({ ...working, parent_run_id: question.id })
+    const family = sidebarGroups({ workspace: '', owner: '', ctx })
+    expect(statusCounts(family, 0)).toEqual({ needs: 0, failed: 0, working: 1 })
   })
+
   it('counts nothing when nothing works or waits', () => {
     expect(statusCounts(groups([]), 0)).toEqual({ needs: 0, failed: 0, working: 0 })
     expect(countWords({ needs: 0, failed: 0, working: 0 })).toEqual([])
