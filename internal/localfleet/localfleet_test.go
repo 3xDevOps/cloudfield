@@ -401,7 +401,7 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 		_, err := s.issuer.Report(testMachine)
 		return err
 	})
-	need := Need{CPUMillis: 8000, MemoryBytes: 32 * gib, Among: []string{testMachine}}
+	need := Need{Session: "run-1", CPUMillis: 8000, MemoryBytes: 32 * gib, Among: []string{testMachine}}
 	if why := s.issuer.TakesNone(t.Context(), testMachine); why != "" {
 		t.Fatalf("a machine nobody turned on is said to take nothing: %q", why)
 	}

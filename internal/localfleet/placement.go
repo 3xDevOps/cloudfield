@@ -218,14 +218,13 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 func (i *Issuer) Unpick(session string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return session != "" && c.session == session })
+	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return c.session == session })
 }
 
-// claimed is the index of n's claim on id, or -1. A launch that named no
-// session is known by its size. mu is held.
+// claimed is the index of n's claim on id, or -1. mu is held.
 func (i *Issuer) claimed(id string, n Need) int {
 	return slices.IndexFunc(i.claims, func(c claim) bool {
-		return c.machine == id && (c.session == n.Session || c.session == "" && c.cpu == n.CPUMillis && c.memory == n.MemoryBytes)
+		return c.machine == id && c.session == n.Session
 	})
 }
 

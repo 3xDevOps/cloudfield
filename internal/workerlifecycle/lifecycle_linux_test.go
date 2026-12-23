@@ -213,6 +213,8 @@ type placer struct {
 	selects     int
 	// settled counts the creates stored as made on a worker's record.
 	settled int
+	// abandoned counts the creates closed before they left.
+	abandoned int
 	// earlier has the reservation read as one the team's controller
 	// stored at an earlier epoch: refused, and given by Superseded alone.
 	earlier bool
@@ -226,6 +228,15 @@ func (p *placer) Superseded(string, int64) (workerplacement.Reservation, bool, e
 }
 
 func (p *placer) Close(string, int64) (workerplacement.Reservation, error) {
+	p.reservation.Closed = true
+	return p.reservation, nil
+}
+
+func (p *placer) Abandon(context.Context, string, int64) (workerplacement.Reservation, error) {
+	if p.reservation.Create.State != "" {
+		return workerplacement.Reservation{}, workerplacement.ErrUnsettled
+	}
+	p.abandoned++
 	p.reservation.Closed = true
 	return p.reservation, nil
 }

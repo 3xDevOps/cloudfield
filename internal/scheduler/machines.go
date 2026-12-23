@@ -22,6 +22,9 @@ type Machines interface {
 	// for this server. With a pin its error says why that machine takes no
 	// session.
 	Pick(ctx context.Context, need MachineNeed) (machine string, err error)
+	// Unpick gives back what Pick set aside for a session that does not go
+	// to its machine after all. It does nothing for any other session.
+	Unpick(session string)
 }
 
 // MachineNeed is what a new session asks of the machine it goes to:
@@ -261,6 +264,10 @@ const (
 // one that named its machine, one that was stopped, and one of which the
 // machine made something or may have.
 func (s *Scheduler) backFromMachine(ctx context.Context, entry *supervised, run *domain.Run, cause error) (release func(), back bool) {
+	if s.cfg.Machines != nil && run.ChosenMachine != "" {
+		// What its machine may still make is counted there by its create.
+		s.cfg.Machines.Unpick(string(run.ID))
+	}
 	returns, ok := s.cfg.WorkerSessions.(MachineReturns)
 	s.mu.Lock()
 	stays := entry.destroyPending || entry.containerID != "" || entry.killStandsLocked()

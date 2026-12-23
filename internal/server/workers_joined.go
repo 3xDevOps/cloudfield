@@ -198,5 +198,7 @@ func (s *Server) serveFleet(ctx context.Context, host domain.HostID, key ed25519
 type joinedPicker struct{ issuer *localfleet.Issuer }
 
 func (p joinedPicker) Pick(ctx context.Context, need scheduler.MachineNeed) (string, error) {
-	return p.issuer.Pick(ctx, localfleet.Need{CPUMillis: need.CPUMillis, MemoryBytes: need.MemoryBytes, Pin: need.Pin, Among: need.Among})
+	return p.issuer.Pick(ctx, localfleet.Need(need))
 }
+
+func (p joinedPicker) Unpick(session string) { p.issuer.Unpick(session) }

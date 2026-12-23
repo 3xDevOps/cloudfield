@@ -124,6 +124,7 @@ type Placer interface {
 	Reservation(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Superseded(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Close(session string, generation int64) (workerplacement.Reservation, error)
+	Abandon(ctx context.Context, session string, generation int64) (workerplacement.Reservation, error)
 	Settle(session string, generation int64) (workerplacement.Reservation, error)
 }
 
