@@ -299,11 +299,6 @@ type Profile struct {
 	// prompt, sends session_info_update only when that turn ends, and reports
 	// the title in session/list meanwhile.
 	ACPTitleLookup bool
-	// ShellPrefixEnv names the environment variable through which the
-	// agent takes a program to run each command it starts through. With it
-	// the agent can be given a lower OOM score than its commands
-	// (acpkeeper.CommandPrefixEnv).
-	ShellPrefixEnv string
 	// ResumeArgs reopens a stored session, SessionPlaceholder being its id
 	// and TaskPlaceholder, where the CLI takes one, its first prompt. Empty
 	// when the CLI cannot target one session.
@@ -498,7 +493,7 @@ var profiles = map[string]Profile{
 		Name:        "claude",
 		DisplayName: "Claude Code",
 		Capabilities: Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true,
-			EnhancedDefault: true, ModeSwitch: true, BackgroundTasks: true, Sleep: true, Pictures: true},
+			EnhancedDefault: true, ModeSwitch: true, BackgroundTasks: true, Unwind: true, Sleep: true, Pictures: true},
 		TUIArgs: []string{"claude", "--dangerously-skip-permissions", TaskPlaceholder},
 		// Claude Code refuses stream-json in print mode without --verbose.
 		HeadlessArgs:    []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", TaskPlaceholder},
@@ -507,7 +502,6 @@ var profiles = map[string]Profile{
 		ACPMode:         "bypassPermissions",
 		ACPTitleLookup:  true,
 		ACPSystemPrompt: true,
-		ShellPrefixEnv:  "CLAUDE_CODE_SHELL_PREFIX",
 		ModelArgs:       []string{"--model", ModelPlaceholder},
 		ResumeArgs:      []string{"claude", "--dangerously-skip-permissions", "--resume", SessionPlaceholder, TaskPlaceholder},
 		EffortArgs:      []string{"--effort", EffortPlaceholder},
@@ -578,7 +572,7 @@ var profiles = map[string]Profile{
 	"codex": {
 		Name:         "codex",
 		DisplayName:  "Codex",
-		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true, BackgroundACP: true, HiddenSubagents: true},
+		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true, BackgroundACP: true, HiddenSubagents: true, Unwind: true},
 		TUIArgs:      []string{"codex", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		HeadlessArgs: []string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		ACPArgs:      []string{codexACP.Binary},

@@ -254,11 +254,11 @@ export function listedRuns(workspace: string, ctx: StateContext): RunRow[] {
     .sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group) || inGroup[a.group](a, b))
 }
 
-/** `merges` counts the merge proposal cards that join the runs in Needs you. */
-export function sidebarGroups(s: RunsInput, merges = 0): SidebarGroup[] {
+/** `besides` counts what joins the runs in Needs you: merge proposals and mentions. */
+export function sidebarGroups(s: RunsInput, besides = 0): SidebarGroup[] {
   const groups = runGroups(s)
   return groupOrder
-    .filter((key) => groups[key].length > 0 || (key === 'needs-you' && merges > 0))
+    .filter((key) => groups[key].length > 0 || (key === 'needs-you' && besides > 0))
     .map((key) => ({
       key,
       label: groupLabel[key],
@@ -274,7 +274,7 @@ export function sidebarGroups(s: RunsInput, merges = 0): SidebarGroup[] {
         key === 'needs-you'
           ? groups[key].reduce(
               (n, tree) => n + Number(tree.needsYou !== undefined) + tree.children.length,
-              merges,
+              besides,
             )
           : groups[key].length,
     }))

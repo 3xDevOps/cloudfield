@@ -59,8 +59,8 @@ export function useSidebarGroups(): SidebarGroup[] {
   const ctx = useStateContext()
   const workspace = useStore((s) => s.activeWorkspace)
   const owner = useOwnerFilter()
-  const merges = useStore((s) => s.mergeProposals.filter((p) => p.minted_id === s.info?.member.id).length)
-  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, merges), [workspace, owner, ctx, merges])
+  const besides = useStore((s) => s.mergeProposals.filter((p) => p.minted_id === s.info?.member.id).length + s.mentionCount)
+  return useMemo(() => sidebarGroups({ workspace, owner, ctx }, besides), [workspace, owner, ctx, besides])
 }
 
 export function useNeedsYouByWorkspace(): Record<string, number> {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { preloadChunks } from '@/components/lazy-chunk'
 import type * as apiModule from '@/lib/api'
 import { api } from '@/lib/api'
-import { bindRouteToUrl } from '@/lib/url-state'
+import { bindRouteToUrl, routeFromQuery } from '@/lib/url-state'
 import type { Run } from '@/lib/types'
 import { ShortcutsDialog } from '@/components/shortcuts'
 import type * as xtermHostModule from '@/components/xterm-host'
@@ -94,6 +94,7 @@ beforeEach(() => {
   useStore.setState({
     hydrated: true,
     detailsOpen: false,
+    detailsFolded: {},
     runs: {},
     info: serverInfo,
     members: { [alice.id]: alice, [bob.id]: bob },
@@ -451,6 +452,17 @@ describe('run frame', () => {
     // The closing menu restores focus a task later; let it try.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' }))
+  })
+
+  it('unfolds Notes for Leave a comment and remembers it open', async () => {
+    xterm.enabled = false
+    useStore.setState({ detailsOpen: true, detailsFolded: { 'details-notes': true, 'details-context': true } })
+    open({ mode: 'acp' })
+    expect(screen.queryByRole('textbox', { name: 'Add a note' })).toBeNull()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Leave a comment…' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' })))
+    expect(useStore.getState().detailsFolded).toEqual({ 'details-context': true })
   })
 
   it('copies the session ID from More', async () => {
@@ -1272,6 +1284,67 @@ describe('run details', () => {
     expect(useStore.getState().detailsOpen).toBe(true)
   })
 
+  describe('landing on a message', () => {
+    function follows(search: string) {
+      const View = lookupRoute('run')!
+      const Routed = () => <View params={useStore((s) => s.route.params)} />
+      useStore.getState().upsertRun(run())
+      useStore.setState({ messageLandings: {}, route: { name: 'board', params: {} } })
+      onTestFinished(bindRouteToUrl(useStore))
+      act(() => useStore.getState().navigate('run', { runId: 'run_1' }))
+      const entries = window.history.length
+      const route = routeFromQuery(new URLSearchParams(search))
+      act(() => useStore.getState().navigate(route.name, route.params))
+      render(<Routed />)
+      return () => window.history.length - entries
+    }
+    const details = () => screen.queryByRole('complementary', { name: 'Session details' })
+
+    it('is read once from the address, opens Details for a note and leaves no step for Back', async () => {
+      wide()
+      const steps = follows('run=run_1&message=m1&kind=question')
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'question' } })
+      expect(useStore.getState().route.params).toEqual({ runId: 'run_1' })
+      expect(window.location.search).toBe('?run=run_1')
+      expect(steps()).toBe(0)
+      await waitFor(() => expect(details()).not.toBeNull())
+      act(() => useStore.getState().landOnMessage('run_1', undefined))
+      act(() => useStore.getState().setDetailsOpen(false))
+      expect(useStore.getState().messageLandings.run_1).toBeUndefined()
+      expect(details()).toBeNull()
+    })
+
+    it('keeps the message until the session loads, in a tab that names a view of its own', () => {
+      wide()
+      useStore.setState({ tiles: { root: { id: 't1', tabs: [{ id: 'tab_1', runId: 'run_1', view: 'session' }], active: 'tab_1' }, focused: 't1', maximized: false } })
+      vi.mocked(api.runList).mockReturnValueOnce(new Promise(() => {}))
+      const View = lookupRoute('run')!
+      const Routed = () => <View params={useStore((s) => s.route.params)} />
+      useStore.setState({ messageLandings: {}, route: { name: 'run', params: { runId: 'run_1', message: 'm1', kind: 'reply' } } })
+      render(<Routed />)
+      expect(useStore.getState().messageLandings).toEqual({})
+      act(() => useStore.getState().upsertRun(run()))
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'reply' } })
+      expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'session' })
+    })
+
+    it('lands on a chat message in Chat without Details', () => {
+      wide()
+      follows('run=run_1&view=session&message=m1&kind=steer_request')
+      expect(useStore.getState().messageLandings).toEqual({ run_1: { messageID: 'm1', kind: 'steer_request' } })
+      expect(window.location.search).toBe('?run=run_1&view=session')
+      expect(current()).toBe('Chat')
+      expect(details()).toBeNull()
+    })
+
+    it('opens the Details sheet on a phone', async () => {
+      atViewport(390, { pointer: 'coarse' })
+      follows('run=run_1&message=m1&kind=comment')
+      expect(window.location.search).toBe('?run=run_1')
+      expect(await screen.findByRole('dialog', { name: /details/i })).toBeDefined()
+    })
+  })
+
   describe('agent messages', () => {
     const mail = (n: number, over: { id?: string; body?: string; created_at?: string } = {}) => ({
       id: `msg_${n}`, workspace_id: workspace.id, from_run_id: n % 2 ? 'run_2' : 'run_1', to_run_id: n % 2 ? 'run_1' : 'run_2',
@@ -1361,7 +1434,8 @@ describe('run details', () => {
     })
   })
 
-  it('shows a failed first read of agent messages with the server message and reads again on Retry', async () => {
+  it.each([['open', {}], ['folded', { 'details-messages': true as const }]])('shows a failed first read of agent messages with the server message and reads again on Retry, %s', async (_, detailsFolded) => {
+    useStore.setState({ detailsFolded })
     let answer!: (page: { messages: [] }) => void
     vi.mocked(api.coordMessagesList)
       .mockRejectedValueOnce(new Error('coord.messages.list: server did not answer coord.messages.list within 1m0s'))
@@ -1385,11 +1459,14 @@ describe('run details', () => {
     xterm.enabled = false
     const writeText = vi.fn(async () => {})
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    useStore.setState({ detailsFolded: { 'details-branches': true, 'details-notes': true } })
     follow({ status: 'completed', sandbox: { state: 'none' }, working_branch: 'feat/share', base_branch: 'release' }, 'session')
     const tray = document.querySelector<HTMLElement>('[data-slot=composer-tray]')!
     fireEvent.click(within(tray).getByRole('button', { name: 'Branch details: feat/share' }))
     expect(document.querySelector('[data-slot=pane-header]')!.querySelector('[aria-label^="Branch details"]')).toBeNull()
     const panel = within(await screen.findByRole(width === 390 ? 'dialog' : 'complementary', { name: 'Session details' }))
+    // The jump unfolds the section it lands on, and only that one.
+    expect(useStore.getState().detailsFolded).toEqual({ 'details-notes': true })
     expect(panel.getByText('Base').nextElementSibling?.textContent).toBe('release')
     fireEvent.click(panel.getByRole('button', { name: 'Copy branch feat/share' }))
     expect(writeText).toHaveBeenCalledWith('feat/share')
@@ -1397,6 +1474,20 @@ describe('run details', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
     if (width === 390) expect(screen.getByRole('tab', { name: /Changes/, selected: true })).toBeDefined()
     else expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
+  })
+
+  it('puts Notes right under the facts, then what the session waits on, its branch, subsessions, mail and context', async () => {
+    const refused = new Error('store is closed')
+    vi.mocked(api.runChildren).mockRejectedValueOnce(refused)
+    vi.mocked(api.coordMessagesList).mockRejectedValueOnce(refused)
+    vi.mocked(api.knowledgeDelivery).mockRejectedValueOnce(refused)
+    open({
+      pending_inputs: [{ id: 'in_1', session_id: 's', kind: 'question' }],
+      wait_conditions: [{ id: 'wait_1', revision: 1, spec: 'run:run_2:finished', kind: 'run_finished', run_id: 'run_2', state: 'pending', observed: {}, summary: '', consecutive_failures: 0, delivery_attempts: 0, expires_at: '2099-08-14T10:00:00Z', created_at: '2026-08-14T10:00:00Z' }],
+    })
+    const panel = await details()
+    await waitFor(() => expect(panel.getAllByRole('region').map((section) => section.getAttribute('aria-label')))
+      .toEqual(['Needs you', 'Details', 'Notes', 'Waiting until', 'Branch and pull requests', 'Subsessions', 'Agent messages', 'Context']))
   })
 
   it('lists what waits on the viewer, the notes and the run record', async () => {
@@ -1731,7 +1822,7 @@ describe('run details', () => {
     await userEvent.type(box, 'reviewing now{Enter}')
     expect((await panel.findByRole('alert')).textContent).toContain('403 forbidden: notes are closed on this session')
     expect(box).toHaveProperty('value', 'reviewing now')
-    expect(within(panel.getByRole('region', { name: 'Notes' })).getAllByText('reviewing now')).toHaveLength(1)
+    expect(within(panel.getByRole('region', { name: 'Notes' })).getAllByText('reviewing now', { ignore: 'textarea' })).toHaveLength(1)
   })
 
   it('keeps a note refused while Details was closed, with its text and error', async () => {
@@ -1926,7 +2017,7 @@ describe('run details', () => {
       expect(panel.getByRole('button', { name: 'Retry' })).toBeDefined()
       expect(box).toHaveProperty('value', 'reviewing now')
       const notes = within(panel.getByRole('region', { name: 'Notes' }))
-      expect(notes.getAllByText('reviewing now')).toHaveLength(1)
+      expect(notes.getAllByText('reviewing now', { ignore: 'textarea' })).toHaveLength(1)
 
       await act(async () => post.resolve({ message: savedNote() }))
       act(() => useStore.getState().upsertRoomMessage(savedNote()))

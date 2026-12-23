@@ -53,7 +53,7 @@ func (s *Scheduler) agentAtWork(e *supervised) bool {
 	s.mu.Lock()
 	paused := e.personPaused
 	working := e.memorySaved > 0 || e.reporter != harness.ReporterNone && e.activity == domain.ActivityWorking ||
-		e.activity == domain.ActivityWaitingTools || e.betweenTurns
+		e.activity == domain.ActivityWaitingTools || e.betweenTurns || s.worksUnderSuccessLocked(e)
 	s.mu.Unlock()
 	if paused {
 		return false

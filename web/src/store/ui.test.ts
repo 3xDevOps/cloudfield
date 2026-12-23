@@ -551,6 +551,17 @@ describe('scoped Board preferences', () => {
     window.localStorage.setItem('aether.ui', JSON.stringify({ version: 9, state: { boardMapFolded: { a: true, b: 'yes', c: null } } }))
     expect(createRootStore().getState().boardMapFolded).toEqual({ a: true })
   })
+
+  it('keeps folded sections of Details across reloads and drops corrupt ones', () => {
+    const store = createRootStore()
+    expect(store.getState().detailsFolded).toEqual({})
+    store.getState().setDetailsFolded('details-notes', true)
+    store.getState().setDetailsFolded('details-context', true)
+    store.getState().setDetailsFolded('details-notes', false)
+    expect(createRootStore().getState().detailsFolded).toEqual({ 'details-context': true })
+    window.localStorage.setItem('aether.ui', JSON.stringify({ version: 16, state: { detailsFolded: { 'details-notes': true, 'details-context': 'yes' } } }))
+    expect(createRootStore().getState().detailsFolded).toEqual({ 'details-notes': true })
+  })
 })
 
 describe('a card notification', () => {

@@ -576,12 +576,12 @@ export function rowsForRun({ run, events, room, memberName, paused }: SessionSou
         ...base, kind: 'user', authorID: m.actor_id, via: m.via, body: m.body, images: roomImages(m), files: roomFiles(m), ...deliveryOf(m),
       } })
     } else if (m.kind === 'question' && m.actor_id === run.member_id) {
-      items.push({ at: m.created_at, order, row: { ...base, kind: 'note', authorID: m.actor_id, authorName: m.actor_display_name, via: m.via, body: m.body, question: true, pending: isProvisional(m) } })
+      items.push({ at: m.created_at, order, row: { ...base, kind: 'note', authorID: m.actor_id, authorName: m.actor_display_name, via: m.via, body: m.body, mentions: m.mentions, question: true, pending: isProvisional(m) } })
     } else if (m.kind === 'question') {
       const reply = replies.get(m.id)
       items.push({ at: m.created_at, order, row: {
-        ...base, kind: 'request', answer: 'reply', authorID: m.actor_id, via: m.via, title: `${memberName(m.actor_id)} asked`, body: m.body,
-        reply: reply && { authorID: reply.actor_id, via: reply.via, body: reply.body },
+        ...base, kind: 'request', answer: 'reply', authorID: m.actor_id, via: m.via, title: `${memberName(m.actor_id)} asked`, body: m.body, mentions: m.mentions,
+        reply: reply && { id: reply.id, authorID: reply.actor_id, via: reply.via, body: reply.body, mentions: reply.mentions },
       } })
     } else if (m.kind === 'system') {
       items.push({ at: m.created_at, order, row: { ...base, kind: 'event', text: m.body } })

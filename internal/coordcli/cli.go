@@ -245,7 +245,9 @@ siblings and sessions outside your tree included. A body file of "-" reads
 standard input.
 ` + coordhooks.PeerRule + `
 ` + coordhooks.ReceiptRule + ` recipient_status is the peer's status when the
-receipt is returned, or held while a person controls that subsession.
+receipt is returned, or held while a person controls that subsession. A
+message to a session that reported success leaves it done, and the receipt's
+hint says so, unless you are its parent session. To ask it for work, use ask.
 ` + coordhooks.UntrustedRule + `
 ` + retryUsage,
 	"inbox": `usage: aether-internal inbox [--wait <seconds>] [--ack <token>]

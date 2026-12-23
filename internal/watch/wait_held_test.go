@@ -425,21 +425,109 @@ func TestAHandoverStopsAWakeAlreadyClaimed(t *testing.T) {
 	}
 }
 
-// A wake already written is part of the conversation that is handed over: it
-// stays, and the handover does not name its wait again.
-func TestAHandoverLeavesAWakeAlreadyWritten(t *testing.T) {
+// A handover withdraws a wake the session has not acknowledged and says so;
+// one it acknowledged is part of the conversation and stays.
+func TestAHandoverWithdrawsAWakeNotAcknowledged(t *testing.T) {
+	t.Parallel()
+	const lead, withdrew = "Cloudfield: this session was handed to another member", "\n1 wake you had not acknowledged was withdrawn.\n"
+	for name, tc := range map[string]struct{ held, read, acked bool }{
+		"unread": {}, "unread beside a held wait": {held: true}, "read, not acknowledged": {read: true}, "acknowledged": {read: true, acked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newWaitHarness(t)
+			owner, a, b := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B")
+			until := []string{finished(a.ID)}
+			if tc.held {
+				until = append(until, finished(b.ID))
+			}
+			h.mustReport(owner, until...)
+			h.status(a, domain.RunCompleted, "", "")
+			h.awaitWake(owner.ID)
+			wake := h.mail(owner.ID)[0]
+			if tc.read {
+				_, token, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.acked {
+					if _, _, err = h.db.AckRunMessages(h.ctx, owner.ID, token); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			h.handOver(owner)
+			h.clock.advance(maxBackoff)
+			h.settle()
+			inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := h.db.GetRunMessage(h.ctx, wake.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.acked {
+				if len(inbox) != 0 || after.RetiredAt != nil {
+					t.Fatalf("inbox = %+v, wake = %+v; want an empty inbox and the wake kept", inbox, after)
+				}
+				return
+			}
+			if len(inbox) != 1 || !strings.HasPrefix(inbox[0].Body, lead) || !strings.Contains(inbox[0].Body, withdrew) ||
+				strings.Contains(inbox[0].Body, "- "+finished(b.ID)) != tc.held || strings.Contains(inbox[0].Body, string(a.ID)) || after.RetiredAt == nil {
+				t.Fatalf("inbox = %+v, wake = %+v; want only the handover's message, which says the wake was withdrawn", inbox, after)
+			}
+		})
+	}
+}
+
+// Later waiting reports prune the row of a wait that woke the session, and
+// a handover withdraws its wake all the same.
+func TestAHandoverWithdrawsTheWakeOfAWaitSincePruned(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, a, b, c, d := h.run(h.ada, "Integrate"), h.run(h.ada, "A"), h.run(h.ada, "B"), h.run(h.ada, "C"), h.run(h.ada, "D")
+	wakes := func(target *domain.Run, n int) {
+		t.Helper()
+		h.status(target, domain.RunCompleted, "", "")
+		h.eventually("the wake", func() bool { return len(h.mail(owner.ID)) == n })
+	}
+	h.mustReport(owner, finished(a.ID), finished(d.ID))
+	wakes(a, 1)
+	h.mustReport(owner, finished(b.ID))
+	wakes(b, 2)
+	h.mustReport(owner, finished(c.ID))
+	for _, m := range h.mail(owner.ID) {
+		if _, err := h.db.GetRunWait(h.ctx, m.CorrelationID); strings.Contains(m.Body, string(a.ID)) != errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the wait behind %+v = %v; want only the first pruned", m, err)
+		}
+	}
+	h.handOver(owner)
+	inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox) != 1 || !strings.Contains(inbox[0].Body, "\n2 wakes you had not acknowledged were withdrawn.\n") || strings.Contains(inbox[0].Body, string(d.ID)) {
+		t.Fatalf("inbox = %+v, want only the handover's message, which counts both wakes", inbox)
+	}
+}
+
+func TestATransferToTheSameOwnerLeavesTheWake(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
 	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
 	h.mustReport(owner, finished(a.ID))
 	h.status(a, domain.RunCompleted, "", "")
 	h.awaitWake(owner.ID)
-	h.eventually("the wake settled", func() bool { return h.only(owner.ID).DeliveredAt != "" })
-	h.handOver(owner)
-	h.clock.advance(maxBackoff)
-	h.settle()
-	if mail := h.mail(owner.ID); len(mail) != 1 || strings.Contains(mail[0].Body, "handed to another member") {
-		t.Fatalf("mail = %+v, want the wake alone", mail)
+	if err := h.db.TransferRun(h.ctx, owner.ID, h.ada.ID); err != nil {
+		t.Fatal(err)
+	}
+	inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox) != 1 || !strings.Contains(inbox[0].Body, finished(a.ID)) {
+		t.Fatalf("inbox = %+v, want the wake alone", inbox)
 	}
 }
 
@@ -602,7 +690,7 @@ func TestAHandoverMailOutlivesTheNextReport(t *testing.T) {
 
 // A wake is written and recorded as delivered at once, so a handover that
 // lands right after it does not name its wait again.
-func TestAHandoverRightAfterAWakeAddsNothing(t *testing.T) {
+func TestAHandoverRightAfterAWakeDoesNotNameItsWait(t *testing.T) {
 	t.Parallel()
 	h := newWaitHarness(t)
 	owner, a := h.run(h.ada, "Integrate"), h.run(h.ada, "A")
@@ -613,8 +701,12 @@ func TestAHandoverRightAfterAWakeAddsNothing(t *testing.T) {
 	h.status(a, domain.RunCompleted, "", "")
 	<-handed
 	h.settle()
-	if mail := h.mail(owner.ID); len(mail) != 1 || strings.Contains(mail[0].Body, "handed to another member") {
-		t.Fatalf("mail = %+v, want the wake alone", mail)
+	inbox, _, _, err := h.db.DeliverRunMessages(h.ctx, owner.ID, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox) != 1 || !strings.Contains(inbox[0].Body, "handed to another member.") || strings.Contains(inbox[0].Body, string(a.ID)) {
+		t.Fatalf("inbox = %+v, want only the handover's message, which names no wait", inbox)
 	}
 	if w := h.only(owner.ID); w.State != protocol.WaitResolved || w.DeliveredAt == "" {
 		t.Fatalf("wait = %+v, want it resolved and delivered", w)

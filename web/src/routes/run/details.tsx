@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { CopyableCommand } from '@/components/copyable-command'
@@ -10,6 +10,7 @@ import { PerUseBadge } from '@/components/per-use-badge'
 import { ReasonWarning } from '@/components/reason-warning'
 import { Button } from '@/components/ui/button'
 import { Code, CodeBlock } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
 import { CountBadge } from '@/components/ui/count-badge'
 import { ServerText } from '@/components/ui/server-text'
@@ -40,8 +41,8 @@ import { usePrimaryAction, type RunNavigation } from '@/routes/run/header'
 import { useResumeAction } from '@/routes/run/resume-action'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
-import { NoteComposer } from '@/routes/run/note-composer'
-import { NoteMessage, NoteThread } from '@/routes/run/note-thread'
+import type { NoteLanding } from '@/routes/run/note-landing'
+import { NoteMessage, Notes } from '@/routes/run/note-thread'
 import type { RunPullRequest } from '@/routes/run/pull-request'
 import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
@@ -51,7 +52,7 @@ import type { RunView } from '@/routes/run/views'
 import { WaitConditions } from '@/routes/run/wait-conditions'
 import { cn, focusRingInset } from '@/lib/utils'
 import { useStore } from '@/store'
-import { compareInstants, isDoneNote, isOpenNote } from '@/store/collaboration'
+import { compareInstants, isDoneNote } from '@/store/collaboration'
 import { useCapability, useCommandName, useRunPresentation, useRunSince } from '@/store/hooks'
 import { useShallow } from 'zustand/react/shallow'
 import { useParks } from '@/store/parks'
@@ -72,6 +73,46 @@ export function Section({ id, title, count, inset, children, action, bare = fals
       </h2>
       {children}
     </section>
+  )
+}
+
+/**
+ * A section that can grow long: its title folds the body away, remembered on the device under `id`. `pinned` stays in
+ * sight while it is folded, and `foldedBadge` shows after the count only then.
+ */
+export function FoldSection({ id, title, count, foldedBadge, inset, action, pinned, children }: { id: string; title: string; count?: number; foldedBadge?: React.ReactNode; inset: boolean; action?: React.ReactNode; pinned?: React.ReactNode; children: React.ReactNode }) {
+  const folded = useStore((s) => s.detailsFolded[id] === true)
+  const section = useRef<HTMLElement>(null)
+  // Only a press scrolls: a jump does its own, and a remembered section opens with the panel.
+  const pressed = useRef(false)
+  useLayoutEffect(() => {
+    if (pressed.current && !folded) section.current!.scrollIntoView({ block: 'nearest' })
+    pressed.current = false
+  }, [folded])
+  const onPress = (open: boolean) => {
+    pressed.current = true
+    useStore.getState().setDetailsFolded(id, !open)
+  }
+  return (
+    <Collapsible asChild open={!folded} onOpenChange={onPress}>
+      <section ref={section} id={id} tabIndex={-1} aria-label={title} className={cn('flex flex-col gap-2 border-b border-seam py-2.5 last:border-b-0', focusRingInset, inset && 'px-4')}>
+        <div className={cn('-ml-2.5 flex items-center gap-1.5', !action && '-mr-2.5')}>
+          <h2 className="min-w-0 flex-1">
+            <CollapsibleTrigger className="h-7.5 gap-2 px-2.5 coarse:h-11 [&>svg:first-child]:size-3.5 [&>svg:first-child]:text-icon-faint">
+              <span className="min-w-0 truncate font-medium text-text">{title}</span>{' '}
+              {count !== undefined && count > 0 && <span className="text-muted tabular-nums">{count}</span>}
+              {folded && foldedBadge && <>{' '}{foldedBadge}</>}
+            </CollapsibleTrigger>
+          </h2>
+          {action}
+        </div>
+        {pinned}
+        {/* Fades, never glides: a list here can hold hundreds of rows, and a jump to a section needs its whole height at once. */}
+        <CollapsibleContent className="flex flex-col gap-2.5 pb-1.5 motion-safe:data-[state=closed]:animate-none motion-safe:data-[state=open]:animate-fade-in">
+          {children}
+        </CollapsibleContent>
+      </section>
+    </Collapsible>
   )
 }
 
@@ -145,13 +186,13 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
     setRetrying(false)
   }
   return (
-    <Section title="Agent messages" count={messages.length} inset={inset}>
-      {error && (
+    <FoldSection id="details-messages" title="Agent messages" count={messages.length} inset={inset}
+      pinned={error && (
         <div role="alert" className="flex items-center gap-2 text-ui-sm text-state-failed">
           <span className="min-w-0 flex-1 break-words">{errorSentence(error)}</span>
           <RetryRead retrying={retrying} onRetry={() => void retry()} />
         </div>
-      )}
+      )}>
       <div role="status" className="sticky top-2 z-10 -mb-2 flex h-0 justify-center">
         {waiting > 0 && (
           <Button size="sm" variant="secondary" className="rounded-full bg-raised shadow-overlay hover:not-aria-disabled:bg-hover" onClick={showNew}>
@@ -165,7 +206,7 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
         <span ref={setAboveList} aria-hidden className="pointer-events-none invisible absolute bottom-full h-[100000px] w-px" />
         <ol ref={list} tabIndex={-1} className="flex flex-col gap-3">
           {shown.map((m) => (
-            <li key={m.id} className="scroll-mt-9">
+            <li key={m.id} className="scroll-mt-10 coarse:scroll-mt-13.5">
               <MessageRow message={m} label={label} flush />
             </li>
           ))}
@@ -182,14 +223,14 @@ function AgentMessages({ run, inset }: { run: RunRecord; inset: boolean }) {
           {hidden ? 'Show in Chat' : 'Hide from Chat'}
         </Button>
       )}
-    </Section>
+    </FoldSection>
   )
 }
 
 const recentDone = 5
 
 /** Completed comments: still viewable, per decision 3, however the Chat view shows open ones. */
-export function DoneNotes({ run, inset }: { run: RunRecord; inset: boolean }) {
+export function DoneNotes({ run, inset, landing }: { run: RunRecord; inset: boolean; landing?: NoteLanding }) {
   const messages = useStore((s) => s.roomMessages[run.id] ?? emptyMessages)
   const [all, setAll] = useState(false)
   // Newest completed first, by the same time the card shows.
@@ -199,32 +240,20 @@ export function DoneNotes({ run, inset }: { run: RunRecord; inset: boolean }) {
     [messages],
   )
   if (done.length === 0) return null
+  if (!all && done.slice(recentDone).some((m) => m.id === landing?.id)) setAll(true)
   const shown = all ? done : done.slice(0, recentDone)
   return (
     <Section title="Done" count={done.length} inset={inset}>
       <ol className="flex flex-col gap-4">
         {shown.map((m) => (
           <li key={m.id}>
-            <NoteMessage authorID={m.actor_id} authorName={m.actor_display_name} via={m.via} at={m.resolved_at ?? m.created_at} body={m.body} done />
+            <NoteMessage id={m.id} authorID={m.actor_id} authorName={m.actor_display_name} via={m.via} at={m.resolved_at ?? m.created_at} body={m.body} mentions={m.mentions} done land={m.id === landing?.id ? landing.land : undefined} />
           </li>
         ))}
       </ol>
       {!all && done.length > recentDone && (
         <Button size="sm" variant="quiet" className="self-start" onClick={() => setAll(true)}>Show all</Button>
       )}
-    </Section>
-  )
-}
-
-function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunRecord; room: RunRoom; nav: RunNavigation; inset: boolean; focus: boolean; onFocused: () => void; wide: boolean }) {
-  const messages = useStore((s) => s.roomMessages[run.id] ?? emptyMessages)
-  const count = messages.filter((m) => m.kind === 'question' || (!wide && isOpenNote(m))).length
-  return (
-    <Section title="Notes" count={count} inset={inset}>
-      <NoteThread run={run} room={room} nav={nav} wide={wide} />
-      <DoneNotes run={run} inset={false} />
-      <p className="text-ui-xs text-muted">Notes are for people. The agent never sees them.</p>
-      <NoteComposer runID={run.id} room={room} focus={focus} onFocused={onFocused} />
     </Section>
   )
 }
@@ -537,6 +566,7 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
   const reachChanges = useStore((s) => s.reachChanges)
   const [read, setRead] = useState<ContextRead>()
   const [retrying, setRetrying] = useState(false)
+  const folded = useStore((s) => s.detailsFolded['details-context'] === true)
   // Each read is numbered; only the newest one may land, so a reply a later read made stale is dropped.
   const reads = useRef(0)
   const load = useCallback(async (runID: string, text = false) => {
@@ -586,13 +616,18 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
   }
   const delivery = read.result?.delivery
   return (
-    <Section id="details-context" title="Context" inset={inset}>
-      {read.error && (
-        <div role="alert" className="flex items-center gap-2 text-ui-sm text-state-failed">
-          <span className="min-w-0 flex-1 break-words">{read.error}</span>
-          <RetryRead retrying={retrying} onRetry={() => void retry()} />
-        </div>
-      )}
+    <FoldSection id="details-context" title="Context" inset={inset}
+      pinned={(
+        <>
+          {read.error && (
+            <div role="alert" className="flex items-center gap-2 text-ui-sm text-state-failed">
+              <span className="min-w-0 flex-1 break-words">{read.error}</span>
+              <RetryRead retrying={retrying} onRetry={() => void retry()} />
+            </div>
+          )}
+          {folded && read.textError && <p role="alert" className="text-ui-sm break-words text-state-failed">{read.textError}</p>}
+        </>
+      )}>
       {read.result && (
         <p className="text-ui-sm text-muted">The context pack is what Cloudfield adds to the agent&apos;s instructions: the workspace&apos;s rules, and team memory notes to look up.</p>
       )}
@@ -609,7 +644,7 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
       {delivery && (
         <ContextPack delivery={delivery} read={read} onShow={() => void load(run.id, true)} onHide={() => setRead((r) => r && { result: r.result })} />
       )}
-    </Section>
+    </FoldSection>
   )
 }
 
@@ -773,11 +808,11 @@ export function RunDetails({ run, covered, shown, agent, agentName, room, nav, i
       )}
       {interrupted && <LastInterruption run={run} inset={inset} />}
       <Facts run={run} agent={agent} agentName={agentName} inset={inset} covered={covered} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
+      <Notes run={run} room={room} nav={nav} inset={inset} covered={covered} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
       <WaitConditions run={run} inset={inset} />
       <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />
       <AgentMessages run={run} inset={inset} />
-      <Notes run={run} room={room} nav={nav} inset={inset} focus={noteFocus} onFocused={onNoteFocused} wide={notesWide} />
       <RunContext run={run} inset={inset} />
       {!interrupted && <LastInterruption run={run} inset={inset} />}
     </div>

@@ -385,7 +385,7 @@ func RoleCard(g Guide) string {
 	if g.BranchFixed {
 		write("Keep the branch selected for this session. Check its name with `git branch --show-current`. Do not rename it or push without authorization.\n")
 	} else {
-		write("After your first prompt, name your git branch: `aether-internal branch <short-name>` or aether_branch (lowercase, hyphenated).\n")
+		write("In your first turn, before any push, pull, PR or subsession, name your git branch once with `aether-internal branch <short-name>` or aether_branch (lowercase, hyphenated).\n")
 	}
 	if g.PullRequest != 0 {
 		fmt.Fprintf(&b, "This session started from pull request #%d. Check its head repository and branch before updating it; do not open a duplicate.\n", g.PullRequest)

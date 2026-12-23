@@ -523,6 +523,7 @@ var keptReads = map[string]bool{
 	protocol.MethodCoordMessagesList:  true,
 	protocol.MethodRunRoomList:        true,
 	protocol.MethodRunRoomStatus:      true,
+	protocol.MethodRunRoomMentionable: true,
 	protocol.MethodRunACPHistory:      true,
 	protocol.MethodChangesList:        true,
 }
@@ -543,6 +544,7 @@ var noReplay = map[string]bool{
 	protocol.MethodRunHandoff:            true,
 	protocol.MethodRunSubscriptionSwitch: true,
 	protocol.MethodRunModeSwitch:         true,
+	protocol.MethodRunUnwind:             true,
 	protocol.MethodRunInputAnswer:        true,
 	protocol.MethodRunInputRespond:       true,
 	protocol.MethodQuestionAnswer:        true,

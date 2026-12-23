@@ -86,6 +86,9 @@ stay its own state's. Something waits on a member when:
 - they own it and it failed or was interrupted and nobody has opened it yet, its diff is not current, or it ended with
   a checkout kept.
 
+A message that mentions you waits on you too, until you have seen it, as an item of its own: its session keeps its state
+and its group.
+
 The Needs you count is the number of such items for you ([Needs you count](#needs-you-count)). The owner filter never
 hides them.
 
@@ -181,7 +184,8 @@ There is one size. The badge has no hover, pressed or focus look: it is never a 
 ### Needs you count
 
 The number of things waiting on you, on the **Needs you** tab, on the Needs you group in the sidebar and on each
-workspace in the switcher and its menu.
+workspace in the switcher and its menu. The tab and the group count mentions and sign-in merges with the sessions; a
+workspace's number counts only its sessions.
 
 - Above zero it is a [count](controls.md#counts-and-tags) in `text-state-needs-you` on `bg-state-needs-you-soft`
   (`CountBadge` `tone="needs-you"`): on the Needs you tab, a board column head and each workspace in the switcher. In a
@@ -336,22 +340,31 @@ and name, never by colour alone.
 - **One helper.** `memberColor` (`web/src/lib/member-name.ts`) picks it, as a CSS `light-dark()` colour that follows
   the theme without a re-render. A browser without `light-dark()` (Safari before 17.5) gets `color` on both themes. Every surface that draws a member colour takes it from there, or passes the member to
   `Avatar`; no component reads `color` or `color_dark` to draw.
+- **As text.** The server draws colours to read as a ring, at 3:1. `memberInk` beside it mixes 55% of the colour into
+  `--text`, which takes every colour the server draws to 4.5:1 on a `--tone-soft` wash of itself, in both themes; one a
+  member chose can fall short. Words take the colour from there; only a mention does.
 - **Chosen or drawn.** `color_chosen` marks a colour the member picked. Profile offers the choice
   ([screens.md](screens.md#members)); the server, never the dashboard, draws the automatic colours, and other members'
   colours that move arrive with `member.changed`.
 
 ### Where the colour shows
 
-The member colour attributes; it never fills.
+The member colour attributes; but for a mention's wash and tint, it never fills.
 
 - The ring of the member's avatar, wherever a person shows: session rows, the session toolbar's stack, lanes grouped
   by owner, comments and notes, the member list, control of a terminal or browser.
 - The swatch on Profile.
+- A mention in a message: `@name` at 500 in the mentioned member's `memberInk`, on a `--tone-soft` wash of it
+  (`MentionText`). Hovering it shows their current name when that has changed. On a sticky note the wash lies on
+  `--canvas`, since the colour falls under 4.5:1 on the note's own fill.
+- A person picked with `@` in a text box, drawn as the mention it becomes (`MentionTint`): the same colour and wash,
+  painted by a copy of the text laid over the box. The wash reaches 1px past the name as a shadow and the weight stays
+  400, since anything that takes room would move the copy off the box's text.
 - The MEMBER column of `cfd sessions` in a terminal with true colour.
 
 Do not:
 
-- Fill a surface, badge, button or bar with it, or colour a name with it. Names stay `--text`.
+- Fill a surface, badge, button or bar with it, or colour a name with it, a mention aside. Names stay `--text`.
 - Use it as a chart series. A chart split by member uses the series colours
   ([tokens.md](tokens.md#charts-agents-and-members)) and puts the member's avatar beside each swatch, since a member
   colour can sit next to a state colour.

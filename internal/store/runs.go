@@ -759,15 +759,15 @@ func (d *DB) BranchFinal(ctx context.Context, id domain.RunID) (string, error) {
 	}
 	switch {
 	case source == string(domain.BranchByAgent):
-		return "the agent named it already", nil
-	case source == string(domain.BranchFallback):
-		return "Cloudfield made it final at the end of the first turn, or when it was pulled, pushed or its session ended", nil
-	case source != "":
+		return "the agent already named it", nil
+	case source == string(domain.BranchLaunch):
 		return "it was named at launch", nil
 	case pulls:
-		return "a pull request was opened from it", nil
+		return "a pull request was recorded for this session", nil
 	case children:
 		return "a subsession was started from it", nil
+	case source != "":
+		return "Cloudfield locked the name when the first turn ended, the branch was pulled or pushed, or the session ended", nil
 	}
 	return "", nil
 }

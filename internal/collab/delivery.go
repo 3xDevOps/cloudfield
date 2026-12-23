@@ -493,6 +493,7 @@ func (s *Service) TakeBack(ctx context.Context, workspace domain.WorkspaceID, ru
 	if msg, err = s.cfg.Store.GetRoomMessage(ctx, id); err != nil {
 		return nil, err
 	}
+	s.publishMentions(ctx, msg.Mentions)
 	return msg, s.publishMessage(ctx, msg)
 }
 
@@ -524,13 +525,19 @@ func (s *Service) DeliverDue(ctx context.Context, limit int) (int, error) {
 			if err != nil {
 				return total, fmt.Errorf("list overdue room messages for workspace %q: %w", ws.ID, err)
 			}
-			for _, msg := range page.Items {
+			// A page lists the newest first; the agent gets them as written.
+			for _, msg := range slices.Backward(page.Items) {
 				run, err := s.cfg.Runs.GetRun(ctx, msg.RunID)
 				if err != nil {
 					sweepErrs = append(sweepErrs, fmt.Errorf("load overdue session %q for message %q: %w", msg.RunID, msg.ID, err))
 					continue
 				}
-				if _, err := s.deliverResult(ctx, msg, nil, run, false, "", nil, false); err != nil {
+				steer, err := s.joinsTurn(ctx, msg)
+				if err != nil {
+					sweepErrs = append(sweepErrs, fmt.Errorf("deliver overdue message %q: %w", msg.ID, err))
+					continue
+				}
+				if _, err := s.deliverResult(ctx, msg, nil, run, false, "", nil, steer); err != nil {
 					sweepErrs = append(sweepErrs, fmt.Errorf("deliver overdue message %q: %w", msg.ID, err))
 					continue
 				}

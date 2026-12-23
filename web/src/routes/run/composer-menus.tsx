@@ -5,17 +5,16 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '@/components/ui/menu'
-import { Kbd } from '@/components/ui/kbd'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Shimmer } from '@/components/ui/shimmer'
+import { SuggestionRow } from '@/components/ui/suggestion-row'
 import { TextSwap } from '@/components/ui/text-swap'
 import { api } from '@/lib/api'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
-import { shortcutLabel } from '@/lib/keybindings'
 import type { ConfigOption, ConfigValue, SessionCommand } from '@/lib/session-types'
-import { cn, focusRingInset, surface } from '@/lib/utils'
+import { cn, surface } from '@/lib/utils'
 import { toolFold } from '@/routes/run/composer-fold'
 import { btwCommand } from '@/routes/run/side-questions'
 import { useStore } from '@/store'
@@ -89,26 +88,11 @@ export function SuggestionList({ id, items, active, onPick }: {
       <SectionLabel aria-hidden className="shrink-0 px-2 pt-1.5 pb-0.5">{files ? 'Files' : 'Commands'}</SectionLabel>
       <ul id={id} role="listbox" aria-label="Suggestions" className="min-h-0 overflow-y-auto">
         {items.map((item, index) => (
-          <li
-            key={item.id}
-            id={`${id}-${index}`}
-            role="option"
-            aria-selected={index === active}
-            onMouseDown={(event) => {
-              event.preventDefault()
-              onPick(item)
-            }}
-            className={cn(
-              focusRingInset,
-              'flex h-8 min-w-0 cursor-pointer items-center gap-2.5 rounded-control px-2 text-ui text-muted coarse:h-11',
-              index === active && 'bg-hover',
-            )}
-          >
+          <SuggestionRow key={item.id} id={`${id}-${index}`} active={index === active} onPick={() => onPick(item)}>
             <SuggestionIcon item={item} />
             <span className="max-w-[60%] min-w-20 shrink-0 truncate font-code text-ui-sm text-text">{item.label}</span>
-            {item.detail && <span className="min-w-0 flex-1 truncate">{item.detail}</span>}
-            {index === active && <Kbd aria-hidden className="ml-auto coarse:hidden">{shortcutLabel('composer-send')}</Kbd>}
-          </li>
+            {item.detail && <span className="min-w-0 flex-1 truncate coarse:line-clamp-2 coarse:whitespace-normal">{item.detail}</span>}
+          </SuggestionRow>
         ))}
       </ul>
     </div>

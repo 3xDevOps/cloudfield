@@ -14,6 +14,7 @@ import { minReadableWidth, useIsMobile } from '@/lib/breakpoints'
 import { useElementSize } from '@/lib/hooks'
 import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { redirectRoute } from '@/lib/url-state'
+import type { RoomMessageKind } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { BrowserView } from '@/routes/browser'
 import { ChangesView } from '@/routes/diff'
@@ -28,6 +29,7 @@ import { RunDetails } from '@/routes/run/details'
 import { arrive, firstOpen, markOpened, settle } from '@/routes/run/first-open'
 import { ChatHead, RunHeader, type RunNavigation } from '@/routes/run/header'
 import { MultiplayerControls, useSharedPresence } from '@/routes/run/multiplayer-controls'
+import { notesSection } from '@/routes/run/note-thread'
 import { useKeyboardFold } from '@/routes/run/phone-header'
 import { useRunPullRequest } from '@/routes/run/pull-request'
 import { dockedRequestID } from '@/routes/run/request-dock'
@@ -339,12 +341,27 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     setDialog(kind)
   }
   const openCaptures = openDialog('captures')
-  const showDetails = () => (mobile ? setDetails(true) : bench.show('details'))
+  /** Opens Details for what `id` names, unfolding it when it is a section that folds. */
+  const showDetails = (id: string) => {
+    useStore.getState().setDetailsFolded(id, false)
+    if (mobile) setDetails(true)
+    else bench.show('details')
+  }
+  // Read once: the landing waits in the store for what draws the message, and the address drops it, so neither Back nor
+  // a reload lands again. Before the row is measured the tile cannot tell whether Details opens for this visit or for good.
+  useEffect(() => {
+    const { message, kind } = params
+    if (!focused || !message || underLaunch || (!mobile && !measured)) return
+    const { message: _, kind: __, ...rest } = useStore.getState().route.params
+    redirectRoute(useStore, { name: 'run', params: rest })
+    useStore.getState().landOnMessage(run.id, { messageID: message, kind: kind as RoomMessageKind | undefined })
+    if (kind !== 'steer_request') showDetails(notesSection)
+  }, [focused, params.message, underLaunch, mobile, measured])
   const nav: RunNavigation = {
     go,
     reveal: (cardID) => {
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      showDetails()
+      showDetails(cardID)
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const card = document.getElementById(cardID)
         card?.scrollIntoView({ block: 'nearest' })
@@ -541,7 +558,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         onComment={(opener) => {
           returnTo.current = opener
           setNoteFocus(true)
-          showDetails()
+          showDetails(notesSection)
         }}
         onCaptures={openCaptures}
         onEvents={openDialog('events')}
@@ -694,7 +711,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           setDialog(null)
           useStore.getState().setNoteDraft(run.id, fact)
           setNoteFocus(true)
-          showDetails()
+          showDetails(notesSection)
         }}
       />
       <RawEventsDialog

@@ -17,6 +17,7 @@ test('an Enhanced session exports every page of its history under a header of th
     frame(3, said('user', 'u1', 'fix the login bug')),
     frame(4, { kind: 'reset' }),
     frame(5, { kind: 'notice', notice: { severity: 'warning', title: 'Started a new agent conversation' } }),
+    frame(5, { kind: 'unwind', unwind: { from: 4, messages: 1 } }),
   ]
   const newer = [
     frame(6, said('assistant', 'a1', 'Looking ')),
@@ -69,6 +70,7 @@ test('an Enhanced session exports every page of its history under a header of th
     'fix the login bug',
     '**New agent conversation**',
     '**Notice (warning):** Started a new agent conversation',
+    "**Unwound:** messages removed from the agent's memory: 1",
     '### Assistant',
     'Looking into it.',
     '### Tool (completed, exit 0)',

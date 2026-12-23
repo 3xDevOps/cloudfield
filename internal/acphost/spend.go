@@ -28,7 +28,11 @@ func (s *Session) resets(blocks []acp.ContentBlock) bool {
 	if !s.cfg.ClaudeCode || len(blocks) == 0 || blocks[0].Text == nil {
 		return false
 	}
-	words := strings.Fields(blocks[0].Text.Text)
+	return startsAnew(blocks[0].Text.Text)
+}
+
+func startsAnew(prompt string) bool {
+	words := strings.Fields(prompt)
 	return len(words) > 0 && slices.Contains(claudeCostResets, words[0])
 }
 

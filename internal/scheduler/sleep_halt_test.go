@@ -428,12 +428,19 @@ func TestATakeUpWhoseVMDoesNotHaltAgainLeavesItsAgentToTheWake(t *testing.T) {
 	}
 }
 
-type lostHaltVM struct{ *haltRuntime }
+type lostHaltVM struct {
+	*haltRuntime
+	// remote answers as a host that reports only the exit code.
+	remote *atomic.Bool
+}
 
 func (v lostHaltVM) SandboxFailure(ctx context.Context, id runtime.ID, code int) (runtime.Failure, error) {
 	info, err := v.Inspect(ctx, id)
 	if err != nil || !info.Exited || code != 255 {
 		return runtime.Failure{}, err
+	}
+	if v.remote.Load() {
+		return runtime.Failure{Reason: "Remote VM or main process exited with code 255; cause unknown", CodeOnly: true}, nil
 	}
 	return runtime.Failure{Reason: "VM monitor killed by signal 9"}, nil
 }
@@ -441,7 +448,7 @@ func (v lostHaltVM) SandboxFailure(ctx context.Context, id runtime.ID, code int)
 func TestAVMThatDiedHaltedStartsFromItsDisk(t *testing.T) {
 	t.Parallel()
 	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime {
-		return lostHaltVM{&haltRuntime{memoryRuntime: mr}}
+		return lostHaltVM{&haltRuntime{memoryRuntime: mr}, new(atomic.Bool)}
 	}, func(cfg *Config) {
 		cfg.VMSleepAfter, cfg.VMUnloadAfter = time.Nanosecond, time.Hour
 	})
@@ -599,5 +606,50 @@ func TestASaveThatWouldPassTheLimitIsASave(t *testing.T) {
 			e.prompt(t, e.sched, run, "after the save")
 			waitItems(t, e.sched, run, "a turn after the wake", turnEnded("end_turn", 2))
 		})
+	}
+}
+
+type pendingHaltRuntime struct {
+	scopedVMs
+	wakeAttempts atomic.Int32
+}
+
+func (r *pendingHaltRuntime) Halt(ctx context.Context, id runtime.ID) error {
+	if err := r.haltRuntime.Halt(ctx, id); err != nil {
+		return err
+	}
+	return runtime.ErrHaltPending
+}
+
+func (r *pendingHaltRuntime) Unhalt(ctx context.Context, id runtime.ID) error {
+	if r.wakeAttempts.Add(1) == 1 {
+		return runtime.ErrHaltPending
+	}
+	return r.haltRuntime.Unhalt(ctx, id)
+}
+
+func TestAnUnfinishedPauseKeepsTheConversationForTheNextWake(t *testing.T) {
+	t.Parallel()
+	var hr *pendingHaltRuntime
+	e, mr := newMemoryEnvWith(t, func(m *memoryRuntime) runtime.Runtime {
+		hr = &pendingHaltRuntime{scopedVMs: scopedVMs{&haltRuntime{memoryRuntime: m}}}
+		return hr
+	}, func(cfg *Config) {
+		cfg.VMSleepAfter, cfg.VMUnloadAfter, cfg.ScopedSessions = time.Nanosecond, time.Hour, true
+	})
+	cid := e.launchVM(t, mr, "say pong", 1<<30)
+	run := e.runOf(t, cid)
+	agent := e.sched.acp.session(run)
+	e.sleepRun(t, run)
+	if err := e.sched.WakeRun(t.Context(), run, e.member.ID); !errors.Is(err, runtime.ErrHaltPending) {
+		t.Fatalf("first wake: %v", err)
+	}
+	if !hr.Halted(t.Context(), cid) || e.sched.acp.session(run) != agent || !e.sched.Sleep(run).InMemory || mr.restores != 0 {
+		t.Fatal("an unfinished wake lost the paused conversation or tried a restore")
+	}
+	e.prompt(t, e.sched, run, "after the pause")
+	waitItems(t, e.sched, run, "the conversation continued", turnEnded("end_turn", 2))
+	if e.sched.acp.session(run) != agent || hr.wakeAttempts.Load() != 2 || hr.Halted(t.Context(), cid) || mr.restores != 0 {
+		t.Fatal("the retry did not resume the same conversation in place")
 	}
 }

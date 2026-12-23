@@ -230,6 +230,8 @@ precedence. Sending or clearing a draft removes its preview.
   **Deny** it right away, even if you sent it yourself. The same choices
   appear in **Details → Needs you**. Taking control alone doesn't send the
   message. Without a decision, it goes to the agent when the countdown ends.
+  Either way it joins an Enhanced agent's running turn
+  ([The composer](enhanced-sessions.md#the-composer)).
 - The row ends as **Sent**, **Not sent**, **Delivery uncertain**, **Denied** or
   **Cancelled**. **Sent** means the terminal accepted the write, not that the
   agent read it.
@@ -313,9 +315,27 @@ precedence. Sending or clearing a draft removes its preview.
   agent.**
 
 A reported outcome leaves an interactive session open, so send a follow-up or type
-into its terminal. **Close** ends the session. Notes are for people only: the
-agent never sees them. Add one under **Details → Add a note for people on this
-session**. If **Show older** fails, **Retry** asks for the same page of notes.
+into its terminal. **Close** ends the session.
+
+#### Notes for people
+
+Notes are for people only: the agent never sees them. Write one under
+**Details → Notes → Add a note**. **Enter** or **Add note** adds it,
+**Shift+Enter** starts a new line. If **Show older** fails, **Retry** asks for
+the same page of notes.
+
+To bring a teammate to a note, type `@` in it and pick them with **Enter**,
+**Tab** or a click. Or type the name and go on, or add the note: `@bob can you
+check` mentions Bob Tran when no other teammate's name starts with "bob". Among
+those who can open the session, a whole name goes first. Type accents as the
+name has them. The list holds everyone else who can open the
+session. A picked name takes its owner's color. Edit the name, or close the
+list with **Escape**, and it is plain text that tells nobody.
+
+The teammate finds the note in their **Needs you**, under **Mentions**, at once.
+**Open** brings them to it in the session's **Details**, however old it is. The
+mention leaves **Needs you** when they open it, press **Mark as read** or read
+the note in the session, and when the note is completed or deleted.
 
 Attachments (images up to 8 MiB, other files up to 64 MiB, eight per message)
 are stored under `$HOME/.aether/terminal-images/` and

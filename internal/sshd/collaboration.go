@@ -28,10 +28,12 @@ type RoomService interface {
 	Status(context.Context, domain.WorkspaceID, domain.RunID) (collab.Status, error)
 	Post(context.Context, collab.MessageInput) (collab.Result, error)
 	ApproveNow(context.Context, string, domain.MemberID, string, uint64) (collab.Result, error)
+	DeliverNow(context.Context, string, domain.MemberID, string, uint64) (collab.Result, error)
 	Deny(context.Context, string, domain.MemberID, string, uint64) (*store.RoomMessage, error)
 	Resolve(context.Context, string, domain.MemberID, store.RoomResolution) (*store.RoomMessage, error)
 	Protect(context.Context, domain.RunID, domain.MemberID) error
 	TakeBack(context.Context, domain.WorkspaceID, domain.RunID, string, domain.MemberID) (*store.RoomMessage, error)
+	SeeMentions(context.Context, domain.MemberID, []string) error
 }
 
 // EvidenceService is the transport seam for retained evidence metadata and
@@ -207,7 +209,7 @@ func (s *Server) runRoomList(ctx context.Context, member domain.MemberID, raw js
 		if msg.Resolution == store.RoomResolutionDeleted {
 			// A deleted comment is left out of the room; its key answers
 			// with what remains of it.
-			msg.Body, msg.Attachments = "", nil
+			msg.Body, msg.Mentions, msg.Attachments = "", nil, nil
 		}
 		messages := []protocol.RoomMessage{protocol.RoomMessageFromStore(msg)}
 		s.markBehindTurn(ctx, messages, time.Now())
@@ -324,6 +326,9 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	if perr = assistantLease(ctx, protocol.MethodRunRoomPost, protocol.ACPLease{ControlSessionID: p.ControlSessionID, ControlGeneration: p.ControlGeneration}); perr != nil {
 		return nil, perr
 	}
+	if perr = refuseAgentMentions(ctx, member, protocol.MethodRunRoomPost, p.Mentions); perr != nil {
+		return nil, perr
+	}
 	if p.WorkspaceID == "" || p.RunID == "" || p.Body == "" || p.IdempotencyKey == "" {
 		return nil, invalidParams("workspace_id, run_id, body, and idempotency_key are required")
 	}
@@ -355,7 +360,7 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	}
 	role, reached := actor.RoleIn(target.Workspace)
 	switch {
-	case !reached:
+	case !reached || permissions.Check(permissions.View, actor, target) != nil:
 		return nil, rpcError(permissions.ErrNoAccess)
 	case p.Kind == protocol.RoomMessageSteerRequest:
 		if checkErr := permissions.Check(permissions.Steer, actor, target); checkErr != nil {
@@ -366,7 +371,7 @@ func (s *Server) runRoomPost(ctx context.Context, member domain.MemberID, raw js
 	}
 	input := collab.MessageInput{
 		WorkspaceID: domain.WorkspaceID(p.WorkspaceID), RunID: domain.RunID(p.RunID), ActorID: member,
-		Kind: store.RoomMessageKind(p.Kind), Body: p.Body, Attachments: append([]string(nil), p.Attachments...),
+		Kind: store.RoomMessageKind(p.Kind), Body: p.Body, Mentions: p.Mentions, Attachments: append([]string(nil), p.Attachments...),
 		CorrelationID: p.CorrelationID, IdempotencyKey: p.IdempotencyKey,
 		ControllerSessionID: p.ControlSessionID, ControllerGeneration: p.ControlGeneration,
 	}
@@ -393,27 +398,28 @@ func (s *Server) runRoomDecide(ctx context.Context, member domain.MemberID, raw 
 		return nil, invalidParams("message_id is required")
 	}
 	var (
-		msg     *store.RoomMessage
-		receipt collab.Receipt
-		err     error
+		result collab.Result
+		err    error
 	)
 	switch strings.ToLower(p.Decision) {
 	case "approve":
-		var result collab.Result
 		result, err = rooms.ApproveNow(ctx, p.MessageID, member, p.ControlSessionID, p.ControlGeneration)
-		msg, receipt = result.Message, result.Receipt
+	case "deliver":
+		result, err = rooms.DeliverNow(ctx, p.MessageID, member, p.ControlSessionID, p.ControlGeneration)
 	case "deny":
-		msg, err = rooms.Deny(ctx, p.MessageID, member, p.ControlSessionID, p.ControlGeneration)
+		result.Message, err = rooms.Deny(ctx, p.MessageID, member, p.ControlSessionID, p.ControlGeneration)
 	default:
-		return nil, invalidParams(`decision must be "approve" or "deny"`)
+		return nil, invalidParams(`decision must be "approve", "deny" or "deliver"`)
 	}
 	if err != nil {
 		return nil, collaborationRPCError(err)
 	}
-	if msg == nil {
+	if result.Message == nil {
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "room service returned no message"}
 	}
-	return protocol.RunRoomDecideResult{Message: protocol.RoomMessageFromStore(msg), Receipt: string(receipt)}, nil
+	messages := []protocol.RoomMessage{protocol.RoomMessageFromStore(result.Message)}
+	s.markBehindTurn(ctx, messages, time.Now())
+	return protocol.RunRoomDecideResult{Message: messages[0], Receipt: string(result.Receipt), Outcome: result.Outcome, NotDelivered: result.NotDelivered}, nil
 }
 
 func (s *Server) runRoomResolve(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
@@ -667,6 +673,8 @@ func collaborationRPCError(err error) *protocol.Error {
 		return &protocol.Error{Code: protocol.CodeDenied, Message: "collaboration operation denied"}
 	case errors.Is(err, collab.ErrInvalidRequest), errors.Is(err, collab.ErrInvalidAttachment), errors.Is(err, collab.ErrInvalidAnchor):
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: "invalid collaboration request"}
+	case errors.Is(err, collab.ErrInvalidMention):
+		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: err.Error()}
 	case errors.Is(err, collab.ErrWakeNotTyped):
 		return &protocol.Error{Code: protocol.CodeUnavailable, Message: err.Error()}
 	case errors.Is(err, store.ErrRoomMessageResolveConflict):

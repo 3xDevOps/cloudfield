@@ -23,6 +23,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunResume:             "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunRelaunch:           "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunModeSwitch:         "runSnapshot: WireRun, Inputs",
+	protocol.MethodRunUnwind:             "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunSubscriptionSwitch: "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunAutoAllowSet:       "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunProtect:            "runSnapshot: WireRun, Inputs",
@@ -108,7 +109,7 @@ func init() {
 			protocol.MethodMemberInvitationCreate, protocol.MethodMemberInvitationList, protocol.MethodMemberInvitationRevoke,
 			protocol.MethodMemberMergeStart, protocol.MethodMemberMergePreview, protocol.MethodMemberMergePropose,
 			protocol.MethodMemberMergePending, protocol.MethodMemberMergeAccept, protocol.MethodMemberMergeCancel,
-			protocol.MethodMemberMergeList,
+			protocol.MethodMemberMergeList, protocol.MethodRunRoomMentionable,
 		},
 		"answers with the caller's agents, their logins, models and accounts, and who may use them; names no session": {
 			protocol.MethodAgentInstall, protocol.MethodAgentList, protocol.MethodAgentModels, protocol.MethodAgentRegister,
@@ -219,7 +220,7 @@ func init() {
 			protocol.MethodQuestionAnswer, protocol.MethodQuestionDismiss, protocol.MethodQuestionPicturesRequest,
 			protocol.MethodLaunchWaitingList, protocol.MethodLaunchWaitingCancel,
 			protocol.MethodRunRoomList, protocol.MethodRunRoomPost, protocol.MethodRunRoomStatus, protocol.MethodRunRoomDecide,
-			protocol.MethodRunRoomResolve, protocol.MethodRunRoomTakeBack, protocol.MethodDailyDriveStop,
+			protocol.MethodRunRoomResolve, protocol.MethodRunRoomTakeBack, protocol.MethodRunRoomMentionSeen, protocol.MethodDailyDriveStop,
 		},
 		"one room message, which people, their Assistants, connectors and the server write; no session writes one": {
 			protocol.MethodDailyRoomMessage,

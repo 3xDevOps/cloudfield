@@ -35,6 +35,10 @@ type handlerRoomService struct {
 	approveID         string
 	approveSession    string
 	approveGeneration uint64
+	deliverID         string
+	deliverSession    string
+	deliverGeneration uint64
+	deliverResult     collab.Result
 	denyID            string
 	denySession       string
 	denyGeneration    uint64
@@ -68,6 +72,10 @@ func (f *handlerRoomService) ApproveNow(_ context.Context, id string, _ domain.M
 	f.approveGeneration = generation
 	return f.approveResult, nil
 }
+func (f *handlerRoomService) DeliverNow(_ context.Context, id string, _ domain.MemberID, session string, generation uint64) (collab.Result, error) {
+	f.deliverID, f.deliverSession, f.deliverGeneration = id, session, generation
+	return f.deliverResult, nil
+}
 func (f *handlerRoomService) Deny(_ context.Context, id string, _ domain.MemberID, session string, generation uint64) (*store.RoomMessage, error) {
 	f.denyID = id
 	f.denySession = session
@@ -88,6 +96,10 @@ func (f *handlerRoomService) Protect(_ context.Context, run domain.RunID, _ doma
 func (f *handlerRoomService) TakeBack(_ context.Context, _ domain.WorkspaceID, _ domain.RunID, id string, by domain.MemberID) (*store.RoomMessage, error) {
 	f.tookBack = id + ":" + string(by)
 	return f.takeBackResult, f.takeBackErr
+}
+
+func (f *handlerRoomService) SeeMentions(context.Context, domain.MemberID, []string) error {
+	return nil
 }
 
 type persistentRoomService struct {
@@ -121,6 +133,11 @@ func (f *persistentRoomService) ApproveNow(ctx context.Context, id string, _ dom
 	return collab.Result{Message: m}, err
 }
 
+func (f *persistentRoomService) DeliverNow(ctx context.Context, id string, _ domain.MemberID, _ string, _ uint64) (collab.Result, error) {
+	m, err := f.db.GetRoomMessage(ctx, id)
+	return collab.Result{Message: m}, err
+}
+
 func (f *persistentRoomService) Deny(ctx context.Context, id string, _ domain.MemberID, _ string, _ uint64) (*store.RoomMessage, error) {
 	return f.db.GetRoomMessage(ctx, id)
 }
@@ -138,6 +155,11 @@ func (f *persistentRoomService) TakeBack(ctx context.Context, _ domain.Workspace
 		return nil, err
 	}
 	return f.db.GetRoomMessage(ctx, id)
+}
+
+func (f *persistentRoomService) SeeMentions(ctx context.Context, member domain.MemberID, ids []string) error {
+	_, err := f.db.SeeMentions(ctx, member, ids, time.Now())
+	return err
 }
 
 type handlerEvidenceService struct {
@@ -276,6 +298,15 @@ func TestRoomHandlersPermissionsBoundsAndMutations(t *testing.T) {
 	}
 	if rooms.denyID != queued.ID || rooms.denySession != "controller-tab" || rooms.denyGeneration != 7 {
 		t.Fatalf("deny service decision=%q/%q/%d", rooms.denyID, rooms.denySession, rooms.denyGeneration)
+	}
+	rooms.deliverResult = collab.Result{Message: queued, NotDelivered: "the session is paused"}
+	if err := handlerCallJSON(t, e, e.member.ID, protocol.MethodRunRoomDecide, protocol.RunRoomDecideParams{
+		MessageID: queued.ID, Decision: "deliver", ControlSessionID: "controller-tab", ControlGeneration: 7,
+	}, &decided); err != nil {
+		t.Fatalf("deliver room message: %v", err)
+	}
+	if rooms.deliverID != queued.ID || rooms.deliverSession != "controller-tab" || rooms.deliverGeneration != 7 || decided.NotDelivered != "the session is paused" {
+		t.Fatalf("deliver = %+v, service decision=%q/%q/%d", decided, rooms.deliverID, rooms.deliverSession, rooms.deliverGeneration)
 	}
 }
 

@@ -556,6 +556,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	defer func() {
 		if err != nil {
 			s.noteKeptSave(ctx, entry, err)
+			if how.started {
+				s.endFailedRevive(ctx, entry)
+			}
 		}
 	}()
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
@@ -599,6 +602,9 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 				}
 			}
 			return woke{held: true}, nil
+		}
+		if errors.Is(err, runtime.ErrHaltPending) {
+			return woke{}, err
 		}
 		slog.Warn("scheduler: run a halted session VM again; waking it as one this server is not attached to", "run", entry.runID, "error", err)
 	}
@@ -846,7 +852,7 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 				s.mu.Lock()
 				// One with no card the pause left running is stopped, as it was
 				// before a failed wake paused any: a later hold skips sleepers.
-				stop := err != nil && !card && !entry.asleepHalted
+				stop := err != nil && !card && !entry.asleepHalted && !s.warmWakeOnly(cid)
 				if stop {
 					entry.asleepRunning = false
 				}
@@ -947,7 +953,7 @@ func (s *Scheduler) factsLocked(e *supervised, holds int) idleFacts {
 	}
 	switch {
 	case busy != "":
-	case e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools:
+	case e.activity == domain.ActivityWorking || e.activity == domain.ActivityWaitingTools || s.worksUnderSuccessLocked(e):
 		busy = "working"
 	case e.betweenTurns:
 		busy = "background tasks run"
@@ -966,6 +972,22 @@ func heldAwakeLocked(e *supervised) string { return heldLocked(e, false) }
 // heldLocked is heldAwakeLocked, which with keepsCard leaves out an agent's
 // request that a halt in memory keeps (keepsCardLocked).
 func heldLocked(e *supervised, keepsCard bool) string {
+	if other := notItsOwnLocked(e); other != "" {
+		return other
+	}
+	switch {
+	case len(e.sudo) > 0 || len(e.pendingInputs) > 0 && !keepsCard:
+		return "a request waits for an answer"
+	case e.awake > 0:
+		return heldInFlight
+	}
+	return ""
+}
+
+// notItsOwnLocked names what makes a sleep of e's VM not e's alone to
+// decide, whether or not the VM still runs, empty when nothing does. Caller
+// holds s.mu.
+func notItsOwnLocked(e *supervised) string {
 	switch {
 	case e.spare != nil:
 		return "a spare session"
@@ -979,10 +1001,6 @@ func heldLocked(e *supervised, keepsCard bool) string {
 		return "paused or ending"
 	case e.switching != "" || e.switchIntent != nil || e.moving || e.accountSwap != nil || e.usageLimit != "":
 		return "changing mode or account"
-	case len(e.sudo) > 0 || len(e.pendingInputs) > 0 && !keepsCard:
-		return "a request waits for an answer"
-	case e.awake > 0:
-		return heldInFlight
 	}
 	return ""
 }

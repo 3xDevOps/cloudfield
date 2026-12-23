@@ -169,7 +169,7 @@ describe('hydrate', () => {
     const store = createRootStore()
     await hydrate(store, client)
     store.getState().setNoteDraft('run_1', 'half typed')
-    store.getState().noteSending('run_1', 'sent', 'key-1')
+    store.getState().noteSending('run_1', 'sent', [], 'key-1')
     store.getState().noteFailed('run_1', { text: 'sent', key: 'key-1', error: 'Failed to fetch', unanswered: true })
     store.setState({ invitations: [], revokingInvitations: ['inv_octocat'] })
     store.getState().setLaneHistory('wsp_1', { loading: true })
@@ -1559,6 +1559,22 @@ describe('applyEvent', () => {
 
     expect(store.getState().runs.run_1.archived_at).toBeUndefined()
     expect(store.getState().lastSeq).toBe(10)
+  })
+
+  it('has the mentions read again when a session that may hold them is deleted, archived or brought back', async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    const rereads = async (ev: Event) => {
+      const before = store.getState().mentionEvents
+      await applyEvent(store, ev, fakeApi())
+      return store.getState().mentionEvents - before
+    }
+    const deleted = { type: 'run.deleted', payload: {}, run_id: 'run_unread' }
+    expect(await rereads({ ...archivedEvent({ id: 'evt_1', seq: 11 }), ...deleted })).toBe(0)
+    expect(await rereads({ ...archivedEvent({ id: 'evt_2', seq: 12 }), payload: {} })).toBe(1)
+    store.getState().setMentionCount(1)
+    expect(await rereads({ ...archivedEvent({ id: 'evt_4', seq: 14 }), ...deleted })).toBe(1)
+    expect(await rereads(archivedEvent({ id: 'evt_5', seq: 15 }))).toBe(1)
   })
 
   // Archiving moves a session between lists, and the finished subsessions under it with it: only the server knows where

@@ -101,7 +101,7 @@ function WaitFeed() {
   return null
 }
 
-/** Without the feed, a desktop still reads the list on each question or card event, which moves no session, and as sessions end. */
+/** Without the feed, a desktop still reads the list on each question, card or mention event, which moves no session, and as sessions end. */
 function QuestionFeed() {
   useQuestionRefresh()
   useKeptRefresh()

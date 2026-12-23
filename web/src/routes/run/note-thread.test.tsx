@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { NoteMessage, NoteThread } from '@/routes/run/note-thread'
+import { NoteMessage, Notes } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -29,11 +29,12 @@ function seed(messages: RoomMessage[], exhausted = true) {
     roomLoading: {},
     roomError: {},
     failedNotes: {},
+    detailsFolded: {},
   })
 }
 
 const reveal = vi.fn()
-const thread = (props: Partial<RunRoom> = {}, wide = false) => <NoteThread run={record} room={room(props)} nav={{ reveal } as never} wide={wide} />
+const thread = (props: Partial<RunRoom> = {}, wide = false) => <Notes run={record} room={room(props)} nav={{ reveal } as never} inset={false} covered={false} focus={false} onFocused={vi.fn()} wide={wide} />
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -226,6 +227,52 @@ describe('note arrival', () => {
     render(thread())
     act(() => useStore.getState().upsertRoomMessage(note(2)))
     expect(animate).not.toHaveBeenCalled()
+  })
+})
+
+describe('folded notes', () => {
+  const title = () => screen.getByRole('button', { name: /^Notes/ })
+
+  it('still counts and announces a teammate\'s new note, and neither announces nor animates anything on unfolding', () => {
+    seed([note(1), note(2)])
+    useStore.setState({ detailsFolded: { 'details-notes': true } })
+    render(thread())
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(title().textContent).toBe('Notes 2')
+    expect(screen.getByRole('status').textContent).toBe('')
+    act(() => useStore.getState().upsertRoomMessage(note(4)))
+    expect(title().textContent).toBe('Notes 3')
+    expect(screen.getByRole('status').textContent).toBe('Bob added a note: note 4')
+
+    const animate = vi.spyOn(Element.prototype, 'animate')
+    fireEvent.click(title())
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    expect(screen.getByRole('status').textContent).toBe('Bob added a note: note 4')
+    expect(animate).not.toHaveBeenCalled()
+  })
+
+  it('keeps a note that was not sent in sight, once, folded or not', () => {
+    seed([note(1)])
+    useStore.setState({ detailsFolded: { 'details-notes': true }, failedNotes: { [record.id]: [{ text: 'lost', key: 'k', error: '403 forbidden', unanswered: true }] } })
+    render(thread())
+    expect(screen.getAllByText('lost')).toHaveLength(1)
+    expect(screen.getByRole('alert').textContent).toContain('403 forbidden')
+    fireEvent.click(title())
+    expect(screen.getAllByText('lost')).toHaveLength(1)
+  })
+
+  it('retries the older page that failed after the section was folded', async () => {
+    seed([note(1)], false)
+    const loadOlder = vi.fn<RunRoom['loadOlder']>().mockResolvedValue(undefined).mockImplementationOnce(async () => {
+      useStore.setState({ roomError: { [record.id]: 'run.room.list: 500 boom' } })
+    })
+    const refresh = vi.fn()
+    render(thread({ loadOlder, refresh }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }))
+    fireEvent.click(title())
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(loadOlder).toHaveBeenCalledTimes(2)
+    expect(refresh).not.toHaveBeenCalled()
   })
 })
 

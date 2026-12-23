@@ -115,6 +115,8 @@ function entries(items: Read[]): Entry[] {
       list.push({ note: `**Notice (${severity}):** ${title}${mark}${description ? `\n\n${description}` : ''}` })
     } else if (item.kind === 'reset') {
       list.push({ note: '**New agent conversation**' })
+    } else if (item.kind === 'unwind' && item.unwind) {
+      list.push({ note: item.unwind.undo ? '**Unwind undone**' : `**Unwound:** messages removed from the agent's memory: ${item.unwind.messages ?? 0}` })
     }
   }
   return list

@@ -62,7 +62,7 @@ func TestALaunchNamedBranchIsExactAndFinal(t *testing.T) {
 	}
 
 	_, err = e.sched.NameBranch(ctx, run.ID, "something-else", domain.BranchByAgent)
-	refusedName(t, err, "it was named at launch")
+	refusedName(t, err, want, "it was named at launch", keepName)
 	if err = e.db.SetRunTitle(ctx, run.ID, "Fix the login redirect"); err != nil {
 		t.Fatal(err)
 	}

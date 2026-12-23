@@ -114,7 +114,7 @@ func (s *Scheduler) attachTerminalLocked(ctx context.Context, run domain.RunID, 
 	if err := s.persistRunTerminalsLocked(run, set); err != nil {
 		return fmt.Errorf("record the keeper generation: %w", err)
 	}
-	conn, bridge, _, err := s.dialKeeper(ctx, managed, terminal.Identity.ContainerID, next.Socket, "terminal-attach-"+rand.Text(), nil)
+	conn, bridge, _, err := s.dialKeeper(ctx, managed, terminal.Identity.ContainerID, next.Socket, "terminal-attach-"+rand.Text())
 	if err != nil {
 		return fmt.Errorf("connect to the keeper: %w", err)
 	}

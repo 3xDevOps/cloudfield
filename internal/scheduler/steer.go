@@ -637,6 +637,10 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		if err := s.cfg.Git.RemoveRunHistory(cleanupCtx, run); err != nil {
 			return fmt.Errorf("scheduler: delete session history: %w", err)
 		}
+		// Before the transcripts, whose item log names those of its unwinds.
+		if err := s.removeConversations(cleanupCtx, run); err != nil {
+			return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
+		}
 		if err := s.cfg.PTY.RemoveRunTranscripts(cleanupCtx, run); err != nil {
 			return fmt.Errorf("scheduler: delete session transcripts: %w", err)
 		}
@@ -648,40 +652,6 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 		}
 		if err := s.removeVMDatabases(run); err != nil {
 			return err
-		}
-		r, err := s.cfg.Store.GetRun(cleanupCtx, run)
-		if err != nil {
-			return fmt.Errorf("scheduler: read session %s before deleting its conversation: %w", run, err)
-		}
-		profile, _ := harness.Lookup(r.Harness)
-		// An isolated session's agent wrote a throwaway copy of the home, so
-		// the id it reported names nothing there that is its own.
-		if id := r.HarnessSessionID; s.cfg.Homes != nil && r.Permission != domain.PermissionIsolated && len(profile.ConversationFiles) > 0 && domain.ValidAgentSessionID(id) {
-			// A CLI's picker can open one session's conversation in another.
-			shared, err := s.cfg.Store.AgentSessionRecordedElsewhere(cleanupCtx, run, id)
-			if err != nil {
-				return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
-			}
-			if !shared {
-				home := r.HomeMember()
-				// As loginMounts: on Docker the account owner's whole omp
-				// directory, conversations included, is mounted over the
-				// launcher's.
-				if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
-					home = r.AccountMember()
-				}
-				if r.Harness == "codex" && r.AccountLogin.Added() {
-					if s.cfg.Logins == nil {
-						return ErrNoAddedLogins
-					}
-					err = s.cfg.Logins.RemoveConversation(r.Account(), profile, id, r.CreatedAt)
-				} else {
-					err = s.cfg.Homes.RemoveConversation(home, profile, id, r.CreatedAt)
-				}
-				if err != nil {
-					return fmt.Errorf("scheduler: delete the session's conversation: %w", err)
-				}
-			}
 		}
 		if deleteRows == nil {
 			return nil
@@ -707,6 +677,64 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 	}
 	s.mu.Unlock()
 	return workspace, nil
+}
+
+// removeConversations deletes the files of the conversation run records and
+// of those its unwinds left, from the home its agent kept them in.
+func (s *Scheduler) removeConversations(ctx context.Context, run domain.RunID) error {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err != nil {
+		return err
+	}
+	profile, _ := harness.Lookup(r.Harness)
+	// An isolated session's agent wrote a throwaway copy of the home, so
+	// the ids it reported name nothing there that is its own.
+	if s.cfg.Homes == nil || r.Permission == domain.PermissionIsolated || len(profile.ConversationFiles) == 0 {
+		return nil
+	}
+	ids := []string{r.HarnessSessionID}
+	err = s.withItemLog(run, func(log *acphost.Log) error {
+		left, logErr := acphost.UnwoundConversations(log)
+		ids = append(ids, left...)
+		return logErr
+	})
+	if err != nil && !errors.Is(err, errNoItemLog) {
+		// A damaged log must not keep the session from being deleted.
+		slog.Warn("scheduler: read the conversations a deleted session's unwinds left", "run", run, "error", err)
+	}
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		if !domain.ValidAgentSessionID(id) {
+			continue
+		}
+		// A CLI's picker can open one session's conversation in another.
+		shared, err := s.cfg.Store.AgentSessionRecordedElsewhere(ctx, run, id)
+		if err != nil {
+			return err
+		}
+		if shared {
+			continue
+		}
+		home := r.HomeMember()
+		// As loginMounts: on Docker the account owner's whole omp
+		// directory, conversations included, is mounted over the
+		// launcher's.
+		if profile.LoginBroker && s.ompFront == nil && !r.AccountLogin.Added() {
+			home = r.AccountMember()
+		}
+		if r.Harness == "codex" && r.AccountLogin.Added() {
+			if s.cfg.Logins == nil {
+				return ErrNoAddedLogins
+			}
+			err = s.cfg.Logins.RemoveConversation(r.Account(), profile, id, r.CreatedAt)
+		} else {
+			err = s.cfg.Homes.RemoveConversation(home, profile, id, r.CreatedAt)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // reconcileRetainedSidecarForDelete atomically checks for a concurrently
@@ -1258,6 +1286,17 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 		outcome, err := s.injectLive(ctx, entry, workspace, actor, prompt, steer, delivered)
 		if err == nil {
 			s.promptTaken(run, sent)
+			// Nothing else tells when a Standard agent has a typed message.
+			if entry.launchMode == domain.LaunchTUI {
+				s.mu.Lock()
+				if sent.After(entry.injectedAt) {
+					entry.injectedAt = sent
+				}
+				s.mu.Unlock()
+				if reopenErr := s.Reopen(run, sent); reopenErr != nil {
+					slog.Warn("scheduler: a member's message reached the agent", "run", run, "error", reopenErr)
+				}
+			}
 		}
 		return outcome, err
 	}
