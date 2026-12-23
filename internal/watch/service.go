@@ -181,6 +181,8 @@ type Service struct {
 	unsaved map[string]bool
 	// exited holds the runs TerminalExited named since the last pass.
 	exited map[domain.RunID]bool
+	// aside holds the waits readAside reads, and whether to read each again.
+	aside map[string]bool
 	// swept is when housekeep last swept for needs with no event; only
 	// housekeep reads or writes it.
 	swept time.Time
@@ -209,7 +211,7 @@ func New(cfg Config) (*Service, error) {
 		store: cfg.Store, bus: cfg.Bus, runs: cfg.Runs, push: cfg.Push, head: cfg.Head, recovered: cfg.Recovered,
 		debounce: cfg.Debounce, tick: cfg.Tick, waitPoll: cfg.WaitPoll, now: cfg.Now, kick: make(chan struct{}, 1),
 		transcribing: map[domain.MemberID]bool{}, grants: cfg.Grants, events: cfg.Events, carried: cfg.Carried,
-		stalls: map[domain.RunID]stallEntry{}, exited: map[domain.RunID]bool{},
+		stalls: map[domain.RunID]stallEntry{}, exited: map[domain.RunID]bool{}, aside: map[string]bool{},
 	}, nil
 }
 

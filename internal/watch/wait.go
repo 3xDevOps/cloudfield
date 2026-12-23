@@ -84,11 +84,38 @@ func (s *Service) readExited(ctx context.Context) {
 			if w.Kind != protocol.WaitKindTerminalExited {
 				continue
 			}
-			if err := s.evaluateWait(ctx, w.ID, readNow); err != nil && ctx.Err() == nil {
-				slog.Warn("watch: read a wait on a terminal that exited; its next poll reads it", "wait", w.ID, "error", err)
-			}
+			s.readAside(ctx, w.ID, readNow)
 		}
 	}
+}
+
+// readAside reads wait id, on a terminal, apart from the loops every watch
+// shares: a sandbox that does not answer would hold them up. One read of a
+// wait runs at a time, and a readNow that finds one running has it read
+// again. Called from a goroutine s.wg counts.
+func (s *Service) readAside(ctx context.Context, id string, why waitRead) {
+	s.mu.Lock()
+	again, running := s.aside[id]
+	s.aside[id] = running && (again || why == readNow)
+	s.mu.Unlock()
+	if running {
+		return
+	}
+	s.wg.Go(func() {
+		for {
+			if err := s.evaluateWait(ctx, id, why); err != nil && ctx.Err() == nil {
+				slog.Warn("watch: read a wait on a terminal; its next poll reads it", "wait", id, "error", err)
+			}
+			s.mu.Lock()
+			if !s.aside[id] || ctx.Err() != nil {
+				delete(s.aside, id)
+				s.mu.Unlock()
+				return
+			}
+			s.aside[id], why = false, readNow
+			s.mu.Unlock()
+		}
+	})
 }
 
 // UseRunNotifier delivers the wakes of runs' waits. Call it before Start.

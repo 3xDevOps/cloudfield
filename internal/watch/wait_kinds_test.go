@@ -22,9 +22,21 @@ type fakeTerminals struct {
 	mu    sync.Mutex
 	terms map[string]protocol.WaitTerminal
 	held  bool
+	// block, while set, holds every read until it closes.
+	block chan struct{}
 }
 
-func (f *fakeTerminals) WaitTerminal(_ context.Context, run domain.RunID, name string) (protocol.WaitTerminal, error) {
+func (f *fakeTerminals) WaitTerminal(ctx context.Context, run domain.RunID, name string) (protocol.WaitTerminal, error) {
+	f.mu.Lock()
+	block := f.block
+	f.mu.Unlock()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return protocol.WaitTerminal{}, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t, ok := f.terms[string(run)+"/"+name]
@@ -558,4 +570,30 @@ func TestARetriedReportAsksGitHubNothingItJustRead(t *testing.T) {
 	if len(gh.requests) != 0 {
 		t.Fatalf("three retries sent %v, want no request", gh.requests)
 	}
+}
+
+// A terminal whose sandbox does not answer holds up no other session's
+// wake, and its exit is read once it does.
+func TestATerminalThatDoesNotAnswerHoldsUpNothingElse(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	stuck, other := h.run(h.ada, "Stuck"), h.run(h.ada, "Other")
+	h.terms.set(stuck.ID, "build", "b1", runningProcess)
+	h.mustReport(stuck, "terminal:build:exited")
+	h.mustReport(other, "time:20m")
+	block := make(chan struct{})
+	h.terms.mu.Lock()
+	h.terms.block = block
+	h.terms.mu.Unlock()
+	h.svc.TerminalExited(stuck.ID)
+	h.clock.advance(21 * time.Minute)
+	began := time.Now()
+	h.awaitWake(other.ID)
+	if took := time.Since(began); took > waitTerminalBound/2 {
+		t.Fatalf("the other session's wake took %s behind a terminal that does not answer", took)
+	}
+	h.terms.set(stuck.ID, "build", "b1", exitedWith(0))
+	h.svc.TerminalExited(stuck.ID)
+	close(block)
+	h.wakeHas(stuck.ID, "exited with exit status 0")
 }
