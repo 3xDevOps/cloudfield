@@ -44,15 +44,28 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
-	var size int64
-	for _, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
-		if image != nil {
-			size += image.Size
-		}
-	}
-	step := stagedStep{header: h, bytes: make([]byte, size)}
-	if _, err = io.ReadFull(ch, step.bytes); err != nil {
+	b.mu.Lock()
+	full := b.noRoom
+	b.mu.Unlock()
+	if full {
+		_, _ = io.ReadFull(ch, make([]byte, 1))
+		_ = linkwire.WriteLine(ch, linkwire.NoRoom)
 		return
+	}
+	step := stagedStep{header: h}
+	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
+		if image == nil {
+			continue
+		}
+		var body io.Reader = ch
+		if h.Blocks != 0 && i < 2 {
+			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
+		}
+		read := make([]byte, image.Size)
+		if _, err = io.ReadFull(body, read); err != nil {
+			return
+		}
+		step.bytes = append(step.bytes, read...)
 	}
 	b.mu.Lock()
 	refuse := b.noStage

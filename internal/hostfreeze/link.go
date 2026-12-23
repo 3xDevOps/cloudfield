@@ -7,6 +7,9 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -26,6 +29,10 @@ const keepTrying = 10 * time.Minute
 // feedInterval is how often FeedWhileFrozen reads the group, well inside the
 // unit's 30 s watchdog.
 const feedInterval = 2 * time.Second
+
+// heldRestart is how long FeedLifted reads the group held, on a clock a
+// suspend stops, before it says so.
+const heldRestart = 5 * time.Second
 
 // StoppedFreeze is the freeze the freeze service runs once the agent
 // stopped: it exited, or systemd killed it because nothing fed its
@@ -124,6 +131,29 @@ func (f *Freezer) Lift(ctx context.Context) error { return f.lift(ctx, "teams-he
 // freezes the group, as it does on a host.
 func (f *Freezer) Feed() error { return f.feed() }
 
+// FeedLifted is Feed on a machine whose group nothing but a new start
+// lets run again: it is an error once the group was held for heldLimit
+// after Lift, as the sleep hook leaves it. The machine is awake for all of
+// that time, so a service started again does not lift the hold of a
+// suspend that is about to begin.
+func (f *Freezer) FeedLifted() error {
+	b, err := os.ReadFile(filepath.Join(f.group, "cgroup.freeze"))
+	held := err == nil && strings.TrimSpace(string(b)) == "1" || Unconfirmed(f.dataDir) != ""
+	f.mu.Lock()
+	switch {
+	case !held:
+		f.heldSince = time.Time{}
+	case f.heldSince.IsZero():
+		f.heldSince = time.Now()
+	}
+	since := f.heldSince
+	f.mu.Unlock()
+	if held && time.Since(since) >= f.heldLimit {
+		return errors.New("every session VM is held, as before a suspend: starting again to let them run")
+	}
+	return f.feed()
+}
+
 // FeedWhileFrozen feeds the watchdog while the group reads frozen or does
 // not exist and no engine operation runs, until ctx ends: with no VM
 // running there is nothing to stop, so a host whose link is down is not
@@ -162,9 +192,17 @@ func (f *Freezer) feed() error {
 	return fmt.Errorf("feed %s.service's watchdog: %w", serversetup.HostServiceName, err)
 }
 
+// notifySocket is the socket systemd gave this process. No command this
+// process runs inherits it: systemctl would report its own exit there.
+var notifySocket = sync.OnceValue(func() string {
+	addr := os.Getenv("NOTIFY_SOCKET")
+	_ = os.Unsetenv("NOTIFY_SOCKET")
+	return addr
+})
+
 // sdNotify sends state to systemd on the socket it gave this process.
 func sdNotify(state string) error {
-	addr := os.Getenv("NOTIFY_SOCKET")
+	addr := notifySocket()
 	if addr == "" {
 		return errors.New("NOTIFY_SOCKET is not set: systemd did not start this process with a watchdog")
 	}

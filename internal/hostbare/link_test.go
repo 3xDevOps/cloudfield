@@ -368,7 +368,7 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 
 	other := testprimary.Start(t, "127.0.0.1:0")
 	_, err = hostlink.Join(t.Context(), dir, other.Addr(), other.Code, "", true)
-	if err == nil || !strings.Contains(err.Error(), "is pinned to the Cloudfield server "+first.ServerID) {
+	if err == nil || !strings.Contains(err.Error(), "is pinned to the main server "+first.ServerID) {
 		t.Fatalf("join to another primary = %v", err)
 	}
 	if other.Joined() {
@@ -382,7 +382,7 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 	}
 	unkeyed := first.Unkeyed(t)
 	_, err = hostlink.Join(t.Context(), dir, unkeyed.Addr(), unkeyed.Code, "", true)
-	if err == nil || !strings.Contains(err.Error(), "the primary showed no team and placement key") {
+	if err == nil || !strings.Contains(err.Error(), "the main server showed no team and placement key") {
 		t.Fatalf("join to the primary showing no placement key = %v", err)
 	}
 	after, err := os.ReadFile(hostlink.LinkPath(dir))

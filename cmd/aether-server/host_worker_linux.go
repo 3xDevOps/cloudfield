@@ -72,6 +72,17 @@ type workerParts struct {
 	// state disk holds: the name a controller gives it, and where it
 	// appears in the VM.
 	StateName, StateTarget string
+	// Own is set on a machine that belongs to one team: its fleet service
+	// is that team's server, which is asked again soon after it refused.
+	Own bool
+	// BrowserImage is vm.Config's. Without it no session here has a browser.
+	BrowserImage string
+	// Images are fetched and built ahead of the first session that asks for
+	// one, which would otherwise wait for it.
+	Images []string
+	// Fetched, when set, is told why one of Images is not here yet, and nil
+	// once all are.
+	Fetched func(error)
 }
 
 func (p workerParts) check() error {
@@ -282,7 +293,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	engine, err := vm.NewHost(vm.Config{
 		DataDir: dir, Images: images, Monitor: []string{exe, vm.MonitorCommand}, Helper: exe,
 		HostCheck:     func() error { return serversetup.CheckReflink(dir) },
-		CheckoutDisks: disks,
+		CheckoutDisks: disks, BrowserImage: parts.BrowserImage,
 		Teams: &vm.TeamLayout{
 			Root: teamRoot,
 			Slice: func(team teamkey.Key) string {
@@ -342,6 +353,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	}
 	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.List) }
 	opts.Released = func() error { return workerNeverHeld(dir) }
+	if parts.Own {
+		// The one server of the machine releases each VM itself, or
+		// removes the machine: an empty one is drained.
+		opts.Released = func() error { return nil }
+	}
 	// A machine that cannot put in force what it stored settles first,
 	// with the group still frozen: it serves its fleet link alone and
 	// takes only limits and settings until they are in force.
@@ -423,6 +439,10 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	residents.BindRemovals(kept)
 	residents.BindAccounts(accounts)
 	residents.BindClaims(staged)
+	if parts.Own {
+		residents.DiscardUnstarted()
+		teams.BindStateDirs()
+	}
 	// What a stop of this service left admitted and not known to be up is
 	// settled from the VMs as they are, before any controller is served.
 	if err = residents.SettleAccounts(ctx, engine.List); err != nil {
@@ -480,7 +500,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	connect := workerConnect(dir, sessions, apart, teamend.Streams{
 		Residents: residents,
 		Stage: &teamend.Stage{
-			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged,
+			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged, Blocks: parts.Own,
 			Room: func(n uint64, what string) (func(), error) { return ledger.Book(disk.Growth, n, what) },
 			Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
 				staged, stageErr := sharedhost.StageDir(dir, team)
@@ -490,17 +510,25 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 				return &hoststage.Stager{Dir: staged}, nil
 			},
 		},
-		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets},
+		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets, Blocks: parts.Own},
 		Admitted: residents.Admitted,
 		Made:     residents.Made,
 		Vsock:    engine.VsockPath,
 	})
 
-	return serveWithWorkerFence(ctx, sessions.KeepFence, freezer.Feed, func(serving context.Context) error {
+	refused, feed := fleetsession.RefusedRetry, freezer.Feed
+	if parts.Own {
+		refused, feed = ownRefusedRetry, freezer.FeedLifted
+	}
+	return serveWithWorkerFence(ctx, sessions.KeepFence, feed, func(serving context.Context) error {
 		background, stop := context.WithCancel(serving)
 		var running sync.WaitGroup
-		running.Go(func() { sessions.KeepLinks(background, connect) })
+		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
 		running.Go(func() { sendInventory(background, dir, sender) })
+		if parts.Own {
+			running.Go(func() { engine.WatchExits(background) })
+		}
+		running.Go(func() { fetchImages(background, images, parts.Images, parts.Fetched) })
 		defer func() {
 			stop()
 			running.Wait()
@@ -616,6 +644,36 @@ func workerNeverHeld(dataDir string) error {
 		return fmt.Errorf("this machine has taken VM calls for %d teams (%s), and this release cannot check that each VM's work was received before the VM left", len(journals), journals[0])
 	}
 	return nil
+}
+
+// imageRetry is how long after a failure an image is asked for again.
+const imageRetry = time.Minute
+
+// fetchImages has the image store hold each of refs, one after another, and
+// tells fetched how it goes.
+func fetchImages(ctx context.Context, images *vmimage.Store, refs []string, fetched func(error)) {
+	if fetched == nil {
+		fetched = func(error) {}
+	}
+	for _, ref := range refs {
+		for {
+			_, err := images.BaseDisk(ctx, ref)
+			if err == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Warn("host serve: a session image is not here yet", "image", ref, "error", err)
+			fetched(fmt.Errorf("fetch the session image %s: %w", ref, err))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(imageRetry):
+			}
+		}
+	}
+	fetched(nil)
 }
 
 // sendInventory publishes what this machine holds every inventoryEvery,
