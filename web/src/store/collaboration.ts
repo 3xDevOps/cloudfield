@@ -1,6 +1,8 @@
+import { draftOf, sentMessage, type DraftMention } from '@/lib/mentions'
 import { isAdminRole } from '@/lib/permissions'
 import type {
   EvidencePacket,
+  RoomMention,
   RoomMessage,
   RoomMessageKind,
   RoomResolution,
@@ -14,8 +16,14 @@ export interface PaginationState {
   exhausted: boolean
 }
 
+export interface NoteDraft {
+  body: string
+  mentions: DraftMention[]
+}
+
 export interface FailedNote {
   text: string
+  mentions?: RoomMention[]
   key: string
   error: string
   unanswered: boolean
@@ -47,8 +55,8 @@ export interface CollaborationSlice {
   /** Per run, the message a link or a mention opened it at, until what draws the message brings it into view. */
   messageLandings: Record<string, MessageLanding | undefined>
   landOnMessage: (runID: string, landing: MessageLanding | undefined) => void
-  noteDrafts: Record<string, string | undefined>
-  /** Per run, the key of each note text sent and not yet saved, so a resend never adds a second copy. */
+  noteDrafts: Record<string, NoteDraft | undefined>
+  /** Per run, the key of each note sent and not yet saved, by its `noteID`, so a resend never adds a second copy. */
   noteKeys: Record<string, Record<string, string> | undefined>
   failedNotes: Record<string, FailedNote[] | undefined>
   evidencePackets: Record<string, EvidencePacket[]>
@@ -66,8 +74,8 @@ export interface CollaborationSlice {
   dropRoomMessage: (runID: string, id: string) => void
   /** Optimistically completes or deletes a comment; a deleted one leaves the store. */
   setRoomMessageResolution: (runID: string, id: string, resolution: RoomResolution, resolvedBy: string, resolvedAt: string) => void
-  setNoteDraft: (runID: string, text: string) => void
-  noteSending: (runID: string, text: string, key: string) => void
+  setNoteDraft: (runID: string, body: string, mentions?: DraftMention[]) => void
+  noteSending: (runID: string, text: string, mentions: RoomMention[], key: string) => void
   /** A failure for a note whose saved copy is already here is ignored. */
   noteFailed: (runID: string, note: FailedNote) => void
   /** A refusal that came after the deadline replaces that note's failure. */
@@ -166,16 +174,24 @@ function undeleted(state: CollaborationSlice, runID: string, id: string): Collab
 
 const isSaved = (messages: RoomMessage[], key: string) => messages.some((m) => !isProvisional(m) && m.idempotency_key === key)
 
+/** What makes two notes the same one: the text and whom it mentions. */
+export const noteID = (text: string, mentions: RoomMention[] = []) => JSON.stringify([text, mentions])
+
+function draftID(draft: NoteDraft | undefined): string {
+  const { body, mentions } = sentMessage(draft?.body ?? '', draft?.mentions ?? [])
+  return noteID(body, mentions)
+}
+
 function settleNotes(state: CollaborationSlice, runID: string, messages: RoomMessage[]): Partial<CollaborationSlice> {
   const keys = state.noteKeys[runID] ?? {}
   const failed = state.failedNotes[runID] ?? []
   if (!failed.length && !Object.keys(keys).length) return {}
-  const draft = state.noteDrafts[runID]?.trim()
+  const draft = draftID(state.noteDrafts[runID])
   const saved = failed.filter((n) => isSaved(messages, n.key))
   return {
     noteKeys: { ...state.noteKeys, [runID]: Object.fromEntries(Object.entries(keys).filter(([, key]) => !isSaved(messages, key))) },
     failedNotes: { ...state.failedNotes, [runID]: failed.filter((n) => !saved.includes(n)) },
-    ...(saved.some((n) => n.text === draft) ? { noteDrafts: { ...state.noteDrafts, [runID]: '' } } : {}),
+    ...(saved.some((n) => noteID(n.text, n.mentions) === draft) ? { noteDrafts: { ...state.noteDrafts, [runID]: undefined } } : {}),
   }
 }
 
@@ -313,20 +329,23 @@ export const createCollaborationSlice: SliceCreator<CollaborationSlice> = (set) 
         ),
       },
     }),
-  setNoteDraft: (runID, text) =>
-    set((state) => ({ noteDrafts: { ...state.noteDrafts, [runID]: text } })),
-  noteSending: (runID, text, key) =>
-    set((state) => ({
-      noteKeys: { ...state.noteKeys, [runID]: { ...state.noteKeys[runID], [text]: key } },
-      failedNotes: { ...state.failedNotes, [runID]: (state.failedNotes[runID] ?? []).filter((n) => n.text !== text) },
-      noteDrafts: state.noteDrafts[runID]?.trim() === text ? { ...state.noteDrafts, [runID]: '' } : state.noteDrafts,
-    })),
+  setNoteDraft: (runID, body, mentions = []) =>
+    set((state) => ({ noteDrafts: { ...state.noteDrafts, [runID]: { body, mentions } } })),
+  noteSending: (runID, text, mentions, key) =>
+    set((state) => {
+      const id = noteID(text, mentions)
+      return {
+        noteKeys: { ...state.noteKeys, [runID]: { ...state.noteKeys[runID], [id]: key } },
+        failedNotes: { ...state.failedNotes, [runID]: (state.failedNotes[runID] ?? []).filter((n) => noteID(n.text, n.mentions) !== id) },
+        noteDrafts: draftID(state.noteDrafts[runID]) === id ? { ...state.noteDrafts, [runID]: undefined } : state.noteDrafts,
+      }
+    }),
   noteFailed: (runID, note) =>
     set((state) => {
       if (isSaved(state.roomMessages[runID] ?? [], note.key)) return {}
       return {
         failedNotes: { ...state.failedNotes, [runID]: [...(state.failedNotes[runID] ?? []).filter((n) => n.key !== note.key), note] },
-        noteDrafts: state.noteDrafts[runID]?.trim() ? state.noteDrafts : { ...state.noteDrafts, [runID]: note.text },
+        noteDrafts: state.noteDrafts[runID]?.body.trim() ? state.noteDrafts : { ...state.noteDrafts, [runID]: draftOf({ body: note.text, mentions: note.mentions }) },
       }
     }),
   noteRefused: (runID, key, error) =>

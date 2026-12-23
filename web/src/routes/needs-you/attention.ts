@@ -66,10 +66,14 @@ export function useMentions(): AttentionMention[] {
   return useMemo(() => unseen({ mentions, seen }), [mentions, seen])
 }
 
+/** The most messages one run.room.mention_seen takes. */
+const mostSeen = 100
+
 /** Marks the viewer's mentions in these messages seen: they leave every surface at once, and one the server refused comes back with its error. */
 export async function markMentionsSeen(messageIDs: string[]): Promise<void> {
   const ids = messageIDs.filter((id) => !useAttention.getState().seen.has(id))
   if (ids.length === 0) return
+  if (ids.length > mostSeen) return void (await Promise.all([markMentionsSeen(ids.slice(0, mostSeen)), markMentionsSeen(ids.slice(mostSeen))]))
   const same = sameIdentity()
   const without = (errors: Record<string, string>) => Object.fromEntries(Object.entries(errors).filter(([id]) => !ids.includes(id)))
   useAttention.setState((s) => ({ seen: new Set([...s.seen, ...ids]), mentionErrors: without(s.mentionErrors) }))

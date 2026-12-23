@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Api } from '@/lib/api'
 import { errorSentence, message } from '@/lib/format'
 import { backoff } from '@/lib/stream'
-import type { RoomMessage, RoomMessageKind, RoomResolution, Run } from '@/lib/types'
+import type { RoomMention, RoomMessage, RoomMessageKind, RoomResolution, Run } from '@/lib/types'
 import { holdWhile } from '@/lib/unsent'
 import type { ControlMetadata } from '@/routes/terminal/attach'
 import { sameIdentity, useStore } from '@/store'
-import { isProvisional } from '@/store/collaboration'
+import { isProvisional, noteID } from '@/store/collaboration'
 import { optimistic } from '@/store/optimistic'
 
 const presencePollMs = 10_000
@@ -24,8 +24,8 @@ export interface RoomPost {
 
 export interface RunRoom {
   post: (post: RoomPost) => Promise<boolean>
-  /** Resending a text whose note is not yet saved reuses its idempotency key. */
-  note: (body: string) => Promise<void>
+  /** Resending a note that is not yet saved, the same text with the same mentions, reuses its idempotency key. */
+  note: (body: string, mentions?: RoomMention[]) => Promise<void>
   decide: (messageID: string, decision: 'approve' | 'deny') => Promise<void>
   /** Complete or delete a comment. The caller plays the exit animation; a refusal restores it and reports its error. */
   resolve: (messageID: string, outcome: RoomResolution) => Promise<{ ok: boolean; error?: string; refused?: Promise<string> }>
@@ -206,11 +206,11 @@ export function useRunRoom(run: Run, control: ControlMetadata | undefined, clien
     }
   }, [client])
 
-  const note = useCallback(async (body: string) => {
+  const note = useCallback(async (body: string, picked: RoomMention[] = []) => {
     const same = sameIdentity()
-    const keys = useStore.getState().noteKeys[runID]
-    const key = keys && Object.hasOwn(keys, body) ? keys[body]! : crypto.randomUUID()
-    useStore.getState().noteSending(runID, body, key)
+    const mentions = picked.length ? picked : undefined
+    const key = useStore.getState().noteKeys[runID]?.[noteID(body, mentions)] ?? crypto.randomUUID()
+    useStore.getState().noteSending(runID, body, picked, key)
     const now = new Date().toISOString()
     const provisional: RoomMessage = {
       id: key,
@@ -220,18 +220,19 @@ export function useRunRoom(run: Run, control: ControlMetadata | undefined, clien
       actor_id: selfID,
       kind: 'comment',
       body,
+      mentions,
       state: 'sent',
       created_at: now,
       updated_at: now,
     }
     const outcome = await optimistic({
       apply: () => useStore.getState().upsertRoomMessage(provisional),
-      send: () => holdWhile(client.runRoomPost({ workspace_id: workspaceID, run_id: runID, kind: 'comment', body, idempotency_key: key })),
+      send: () => holdWhile(client.runRoomPost({ workspace_id: workspaceID, run_id: runID, kind: 'comment', body, mentions, idempotency_key: key })),
       confirm: (result) => same() && useStore.getState().upsertRoomMessage(result.message),
       revert: () => same() && useStore.getState().dropRoomMessage(runID, key),
     })
     if (outcome.ok || !same()) return
-    useStore.getState().noteFailed(runID, { text: body, key, error: outcome.error, unanswered: outcome.unanswered })
+    useStore.getState().noteFailed(runID, { text: body, mentions, key, error: outcome.error, unanswered: outcome.unanswered })
     void outcome.refused?.then((error) => same() && useStore.getState().noteRefused(runID, key, error))
   }, [client, runID, selfID, workspaceID])
 

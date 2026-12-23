@@ -2,6 +2,7 @@ import { memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 're
 import type * as React from 'react'
 import { ScreenStep } from '@/components/assistant/screens/screen-step'
 import { MessageRow as AgentMessage } from '@/components/messages/message-row'
+import { MessageText } from '@/components/mentions/message-text'
 import { MessageAttachments } from '@/components/messages/message-images'
 import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
 import { Avatar } from '@/components/ui/avatar'
@@ -440,7 +441,7 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
       return !row.authorID && isReportReminder(row.body) ? <ReminderNote row={row} runID={ctx.runID} /> : <UserRow row={row} ctx={ctx} name={name} />
     case 'note':
       return (
-        <NoteMessage authorID={row.authorID} authorName={row.authorName} via={row.via} question={row.question} at={row.at} body={row.body} status={row.pending ? 'Sending…' : undefined} />
+        <NoteMessage id={row.id} authorID={row.authorID} authorName={row.authorName} via={row.via} question={row.question} at={row.at} body={row.body} mentions={row.mentions} status={row.pending ? 'Sending…' : undefined} />
       )
     case 'assistant':
       return <AnswerRow row={row} ctx={ctx} />
@@ -462,7 +463,7 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
       if (row.reply) {
         return (
           <EventRow trailing={<RelativeTime at={row.at} />}>
-            {title}: {row.body} / <SenderName via={row.reply.via}>{name(row.reply.authorID)}</SenderName> replied: {row.reply.body}
+            {title}: <MessageText id={row.id} body={row.body ?? ''} mentions={row.mentions} /> / <SenderName via={row.reply.via}>{name(row.reply.authorID)}</SenderName> replied: <MessageText id={row.reply.id} body={row.reply.body} mentions={row.reply.mentions} />
           </EventRow>
         )
       }
@@ -470,7 +471,7 @@ function RowBody({ row, open, ctx }: { row: SessionRow; open: boolean; ctx: RowC
         <RequestCard
           title={title}
           meta={<RelativeTime at={row.at} />}
-          description={row.answer === 'input' ? inputHint(ctx.hasAgentTerminal) : row.body}
+          description={row.answer === 'input' ? inputHint(ctx.hasAgentTerminal) : row.body && <MessageText id={row.id} body={row.body} mentions={row.mentions} />}
           footer={(row.answer !== 'input' || ctx.hasAgentTerminal) && (
             <RequestFooter>
               <RequestActions>

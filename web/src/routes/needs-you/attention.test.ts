@@ -130,6 +130,11 @@ describe('mentions', () => {
     expect(useAttention.getState().mentionErrors).toEqual({})
   })
 
+  it('asks for at most 100 messages at a time', async () => {
+    await markMentionsSeen(Array.from({ length: 130 }, (_, i) => `m${i}`))
+    expect(seen.mock.calls.map(([{ message_ids }]) => message_ids.length)).toEqual([100, 30])
+  })
+
   it('reaches a desktop window that runs no full feed on the event that says they changed', async () => {
     const { unmount } = renderHook(() => useQuestionRefresh())
     onTestFinished(unmount)

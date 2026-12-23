@@ -55,6 +55,14 @@ export type Entrance = {
   index?: number
 }
 
+/** Fades the selected fill off `el` once, to show where a jump landed; nothing under reduced motion. */
+export function flash(el: Element) {
+  if (prefersReducedMotion()) return
+  // Read here, not through readToken's cache: --selection changes with the theme.
+  const selection = getComputedStyle(document.documentElement).getPropertyValue('--selection').trim()
+  play(el, [{ backgroundColor: selection }, { backgroundColor: 'transparent' }], { duration: '--duration-1000', easing: '--ease-standard' })
+}
+
 const staggerCap = 8
 
 /** A tile body's landing fade, and a panel's joining the column. */

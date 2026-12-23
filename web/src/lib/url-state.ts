@@ -183,7 +183,8 @@ function clearHandedFragment() {
  * ask for: back must not return to the address that was redirected away from.
  */
 export function redirectRoute(store: { setState: (state: { route: Route }) => void }, route: Route) {
-  window.history.replaceState(window.history.state, '', hrefFor(window.location.href, route))
+  // With Next's own mark in the state its router ignores the call, and writes back an address it is still rendering.
+  window.history.replaceState({ ...window.history.state, __NA: undefined }, '', hrefFor(window.location.href, route))
   store.setState({ route })
 }
 

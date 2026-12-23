@@ -183,6 +183,16 @@ describe('bindRouteToUrl', () => {
   })
 })
 
+it('hands a redirect to Next as a new address, keeping what the entry holds', () => {
+  window.history.replaceState({ __NA: true, depth: 2 }, '', '/?run=run_1&message=m1')
+  const replace = vi.spyOn(window.history, 'replaceState')
+  onTestFinished(() => replace.mockRestore())
+  redirectRoute(createRootStore(), { name: 'run', params: { runId: 'run_1' } })
+  expect(replace.mock.lastCall![0].__NA).toBeUndefined()
+  expect(historyDepth()).toBe(2)
+  expect(window.location.search).toBe('?run=run_1')
+})
+
 describe('an address the desktop app moves to', () => {
   it('is seen with its query before the route rewrites it', () => {
     const store = createRootStore()

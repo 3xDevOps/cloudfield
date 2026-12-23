@@ -59,6 +59,20 @@ export function addMention(body: string, trigger: number, caret: number, member:
   }
 }
 
+/**
+ * The draft without the rest of a name typed again right after its mention, else undefined. A space after "@Bob" already
+ * picked Bob Tran, so "Tran" typed on is the name typed out, not a word of its own.
+ */
+export function withoutTypedRest(body: string, caret: number, mentions: DraftMention[]): { body: string; mentions: DraftMention[]; caret: number } | undefined {
+  for (const { start, length } of mentions) {
+    const end = start + length
+    const rest = body.slice(start, end).replace(/^\S+/, '')
+    if (rest === '' || body.slice(end, caret).toLowerCase() !== rest.toLowerCase()) continue
+    const next = body.slice(0, end) + body.slice(caret)
+    return { body: next, mentions: moveMentions(body, next, mentions, end), caret: end }
+  }
+}
+
 /** What a draft sends: the trimmed text without the "@" of each mention, whose ranges then cover the name alone. */
 export function sentMessage(body: string, mentions: DraftMention[]): { body: string; mentions: RoomMention[] } {
   let text = ''

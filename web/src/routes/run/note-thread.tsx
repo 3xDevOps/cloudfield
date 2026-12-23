@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
+import { MessageText } from '@/components/mentions/message-text'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -9,11 +10,13 @@ import { ClampedBody } from '@/components/ui/timeline'
 import { SenderLine } from '@/components/via-mark'
 import { memberNameOr, resolveMember } from '@/lib/member-name'
 import { playEntrance, type Entrance } from '@/lib/motion'
-import type { RoomMessage } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import type { RoomMention, RoomMessage } from '@/lib/types'
+import { cn, focusRingInset } from '@/lib/utils'
+import { FrameFocusContext } from '@/routes/run/agent-context'
 import { DoneNotes, FoldSection } from '@/routes/run/details'
 import type { RunNavigation } from '@/routes/run/header'
 import { NoteComposer } from '@/routes/run/note-composer'
+import { bringIntoView, useNoteLanding } from '@/routes/run/note-landing'
 import { requestCardID } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
 import { useStore } from '@/store'
@@ -22,7 +25,9 @@ import type { RunRecord } from '@/store/runs'
 
 const arrival: Entrance = { motion: { duration: '--duration-360', easing: '--ease-glide' }, rise: 4 }
 
-export function NoteMessage({ authorID, authorName, via, question, done, at, body, status, reply, arrive, children }: {
+export function NoteMessage({ id, authorID, authorName, via, question, done, at, body, mentions, status, reply, arrive, land, children }: {
+  /** The saved message's; a note that was not sent has none. */
+  id?: string
   authorID: string
   /** The name the message carried, shown when the author is no longer a member. */
   authorName?: string
@@ -32,14 +37,18 @@ export function NoteMessage({ authorID, authorName, via, question, done, at, bod
   done?: boolean
   at: string
   body: string
+  mentions?: RoomMention[]
   /** Takes the time's place and mutes the body while the note is not saved. */
   status?: string
   reply?: boolean
   arrive?: boolean
+  /** Set while the session is to be brought to this note. */
+  land?: (row: HTMLElement) => void
   children?: React.ReactNode
 }) {
   const member = useStore((s) => resolveMember(s, authorID).member)
   const name = useStore((s) => memberNameOr(s, authorID, authorName))
+  const row = useRef<HTMLElement>(null)
   const head = useRef<HTMLDivElement>(null)
   const text = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -47,8 +56,14 @@ export function NoteMessage({ authorID, authorName, via, question, done, at, bod
     playEntrance(head.current!, arrival)
     playEntrance(text.current!, { ...arrival, motion: { ...arrival.motion, delay: '--duration-100' } })
   }, [arrive])
+  useEffect(() => {
+    if (!land) return
+    // Before the next paint: rows that mount with this one clamp their text in a second pass, which moves it.
+    const frame = requestAnimationFrame(() => land(row.current!))
+    return () => cancelAnimationFrame(frame)
+  }, [land])
   return (
-    <article data-slot="note" className="flex flex-col">
+    <article ref={row} tabIndex={-1} data-slot="note" className={cn('-m-1.5 flex flex-col rounded-control p-1.5', focusRingInset)}>
       <div ref={head} className="flex min-h-5 min-w-0 items-center gap-2 text-ui">
         <Avatar name={name} member={member} size={reply ? 'row' : 'header'} />
         <SenderLine name={name} via={via} className="font-medium text-text" />
@@ -59,7 +74,7 @@ export function NoteMessage({ authorID, authorName, via, question, done, at, bod
         </span>
       </div>
       <div ref={text} className={cn('mt-1 flex flex-col items-start', reply ? 'pl-6' : 'pl-7')}>
-        <ClampedBody className={cn('w-full text-ui', status && 'text-muted')}>{body}</ClampedBody>
+        <ClampedBody className={cn('w-full text-ui', status && 'text-muted')}><MessageText id={id} body={body} mentions={mentions} /></ClampedBody>
         {children}
       </div>
     </article>
@@ -102,10 +117,22 @@ const recentNotes = 5
 const emptyMessages: RoomMessage[] = []
 const noFailedNotes: FailedNote[] = []
 
+/** Stands where a jump to a note ends when the note was deleted. */
+function GoneNote({ onDismiss }: { onDismiss: () => void }) {
+  const line = useRef<HTMLDivElement>(null)
+  useEffect(() => bringIntoView(line.current!), [])
+  return (
+    <div ref={line} tabIndex={-1} className="flex items-center gap-2 text-ui-sm text-muted outline-none">
+      <span className="min-w-0 flex-1">This note is no longer here.</span>
+      <Button size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button>
+    </div>
+  )
+}
+
 /** The section Leave a comment opens Details at. */
 export const notesSection = 'details-notes'
 
-export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunRecord; room: RunRoom; nav: RunNavigation; inset: boolean; focus: boolean; onFocused: () => void; wide: boolean }) {
+export function Notes({ run, room, nav, inset, covered, focus, onFocused, wide }: { run: RunRecord; room: RunRoom; nav: RunNavigation; inset: boolean; covered: boolean; focus: boolean; onFocused: () => void; wide: boolean }) {
   const runID = run.id
   const folded = useStore((s) => s.detailsFolded[notesSection] === true)
   const messages = useStore((s) => s.roomMessages[runID] ?? emptyMessages)
@@ -117,10 +144,10 @@ export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: 
   const [all, setAll] = useState(false)
   const retryOlder = useRef(false)
   // A wide layout has a sticky rail for open comments, so the thread here
-  // keeps only questions; a narrow one has no rail, so it keeps the open
-  // comments too, as the thread always did before resolution existed.
+  // keeps only questions and the comments that mention someone, which a
+  // mention opens here; a narrow one has no rail, so it keeps them all.
   const notes = useMemo(
-    () => messages.filter((m) => m.kind === 'question' || (!wide && isOpenNote(m))),
+    () => messages.filter((m) => m.kind === 'question' || (isOpenNote(m) && (!wide || m.mentions?.length))),
     [messages, wide],
   )
   const replies = useMemo(() => repliesByQuestion(messages), [messages])
@@ -130,9 +157,6 @@ export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: 
   )
   const threaded = useMemo(() => [...notes, ...messages.filter((m) => m.kind === 'reply')], [notes, messages])
   const { arriving, announcement } = useArrivals(threaded, messages, pagination?.initialized === true, selfID)
-  const shown = all ? notes : notes.slice(-recentNotes)
-  const earlier = notes.length - shown.length
-  const canLoadOlder = earlier === 0 && pagination?.exhausted !== true
   const showOlder = async () => {
     setAll(true)
     // The store can show Retry before loadOlder returns.
@@ -140,17 +164,27 @@ export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: 
     await room.loadOlder()
     if (useStore.getState().roomError[runID] === undefined) retryOlder.current = false
   }
+  const landing = useNoteLanding(runID, useContext(FrameFocusContext) && !covered, room, showOlder)
+  if (landing.id !== undefined && !all) setAll(true)
+  const landOn = (m: RoomMessage) => (m.id === landing.id ? landing.land : undefined)
+  const alert = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (error !== undefined && landing.id !== undefined) bringIntoView(alert.current!)
+  }, [error, landing.id])
+  const shown = all ? notes : notes.slice(-recentNotes)
+  const earlier = notes.length - shown.length
+  const canLoadOlder = earlier === 0 && pagination?.exhausted !== true
   const retry = () => {
     if (retryOlder.current) return void showOlder()
     void room.refresh()
   }
 
   const unsent = failed.map((note) => (
-    <NoteMessage key={note.key} authorID={selfID ?? ''} at="" body={note.text} status="Not sent">
+    <NoteMessage key={note.key} authorID={selfID ?? ''} at="" body={note.text} mentions={note.mentions} status="Not sent">
       <div className="mt-1 w-full">
         <FailureCallout
           error={note.error}
-          onRetry={note.unanswered ? () => void room.note(note.text) : undefined}
+          onRetry={note.unanswered ? () => void room.note(note.text, note.mentions) : undefined}
           onDismiss={() => useStore.getState().dismissFailedNote(runID, note.key)}
         />
       </div>
@@ -163,11 +197,12 @@ export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: 
         <>
           <p role="status" className="sr-only">{announcement}</p>
           {error && (
-            <div role="alert" className="flex items-start gap-2 text-ui-sm text-state-failed">
+            <div ref={alert} role="alert" tabIndex={-1} className="flex items-start gap-2 text-ui-sm text-state-failed outline-none">
               <span className="min-w-0 flex-1 break-words">{error}</span>
-              <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>
+              <Button size="sm" variant="ghost" data-landing-retry="" onClick={retry}>Retry</Button>
             </div>
           )}
+          {landing.gone && <GoneNote onDismiss={landing.dismiss} />}
           {folded && unsent}
         </>
       )}>
@@ -186,14 +221,17 @@ export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: 
           {shown.map((m) => (
             <li key={noteKey(m)}>
               <NoteMessage
+                id={m.id}
                 authorID={m.actor_id}
                 authorName={m.actor_display_name}
                 via={m.via}
                 question={m.kind === 'question'}
                 at={m.created_at}
                 body={m.body}
+                mentions={m.mentions}
                 status={isProvisional(m) ? 'Sending…' : undefined}
                 arrive={arriving(m)}
+                land={landOn(m)}
               >
                 {awaiting.has(m.id) && (
                   <Button variant="link" size="sm" className="mt-1" onClick={() => nav.reveal(requestCardID.question(m.id))}>Reply</Button>
@@ -201,7 +239,7 @@ export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: 
                 {replies.get(m.id)?.map((r) => (
                   <div key={r.id} className="relative mt-3 w-full">
                     <span aria-hidden className="absolute -top-3 -left-[18px] h-[22px] w-3.5 rounded-bl-chip border-b border-l border-seam" />
-                    <NoteMessage authorID={r.actor_id} authorName={r.actor_display_name} via={r.via} at={r.created_at} body={r.body} reply arrive={arriving(r)} />
+                    <NoteMessage id={r.id} authorID={r.actor_id} authorName={r.actor_display_name} via={r.via} at={r.created_at} body={r.body} mentions={r.mentions} reply arrive={arriving(r)} land={landOn(r)} />
                   </div>
                 ))}
               </NoteMessage>
@@ -210,9 +248,9 @@ export function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: 
         </ol>
       )}
       {unsent}
-      <DoneNotes run={run} inset={false} />
+      <DoneNotes run={run} inset={false} landing={landing} />
       <p className="text-ui-xs text-muted">Notes are for people. The agent never sees them.</p>
-      <NoteComposer runID={runID} room={room} focus={focus} onFocused={onFocused} />
+      <NoteComposer run={run} room={room} focus={focus} onFocused={onFocused} />
     </FoldSection>
   )
 }
