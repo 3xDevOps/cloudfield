@@ -238,8 +238,9 @@ func takes(r *domain.Run) error {
 // answers the worker that holds its sandbox, or store.WorkersNone while
 // none does. One that never had a sandbox and is on no machine becomes a
 // session on workers here, or is refused: with sessions on workers
-// configured this server makes no new sandbox itself. Every other
-// session's row is left as it is.
+// configured this server makes no new sandbox itself, unless they are its
+// joined machines: a session whose launch gave it to none stays here.
+// Every other session's row is left as it is.
 func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, error) {
 	p, err := s.db.WorkerPlacement(ctx, run.ID)
 	switch {
@@ -251,6 +252,14 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 		return "", err
 	case run.Spare || run.Machine != "" || run.VMGeneration != 0:
 		return "", nil
+	}
+	if s.joined {
+		// A session of this server keeps generation 0 for ever, so only the
+		// choice stored at its launch tells a new one from an old one.
+		machine, readErr := s.db.PlacedMachine(ctx, run.ID)
+		if readErr != nil || machine == "" {
+			return "", readErr
+		}
 	}
 	if err = takes(run); err != nil {
 		return "", err

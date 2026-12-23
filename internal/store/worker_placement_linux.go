@@ -144,8 +144,9 @@ func (d *DB) ReserveWorkerGeneration(ctx context.Context, run domain.RunID, expe
 
 // PlaceRunOnWorker moves a session that is placing at generation to
 // placed on worker. A session already placed there at that generation is
-// left as it is. ErrConflict is any other session, and a worker whose
-// name is a joined machine's ID.
+// left as it is. ErrConflict is any other session. One given to a joined
+// machine is placed only there, while it is neither removed nor lost, and
+// any other never on a joined machine.
 func (d *DB) PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error {
 	if worker == "" || worker == WorkersNone {
 		return errors.New("store: place a session on a worker: no worker is named")
@@ -154,8 +155,11 @@ func (d *DB) PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation 
 		moved, err := changed(tx.ExecContext(ctx,
 			`UPDATE runs SET machine = ? WHERE id = ? AND vm_generation = ? AND machine = ?
 			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ?)
-			 AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.id = ?)`,
-			worker, run, generation, WorkersNone, WorkerPlacing, worker))
+			 AND CASE WHEN EXISTS (SELECT 1 FROM run_machines m WHERE m.run_id = runs.id)
+				THEN EXISTS (SELECT 1 FROM run_machines m JOIN hosts h ON h.id = m.machine
+					WHERE m.run_id = runs.id AND m.machine = ? AND h.removed_at IS NULL AND h.lost_at IS NULL)
+				ELSE NOT EXISTS (SELECT 1 FROM hosts h WHERE h.id = ?) END`,
+			worker, run, generation, WorkersNone, WorkerPlacing, worker, worker))
 		if err != nil {
 			return false, err
 		}

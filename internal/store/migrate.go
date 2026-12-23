@@ -5061,6 +5061,22 @@ BEGIN
 	SELECT RAISE(ABORT, 'a session on workers holds that machine name');
 END;
 `,
+	// v216: the joined machine each session was given to when it was
+	// launched (store/run_machines.go). A session with no row is this
+	// server's, for ever: every session made before this is one. Only such
+	// a choice lets runs.machine be a joined machine's ID. A machine takes
+	// sessions of every workspace and member but those whose host_workspaces
+	// or host_members row says refused. Times are nanoseconds.
+	`
+CREATE TABLE run_machines (
+	run_id    TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	machine   TEXT NOT NULL REFERENCES hosts(id),
+	chosen_at INTEGER NOT NULL
+);
+CREATE INDEX idx_run_machines_machine ON run_machines(machine);
+ALTER TABLE host_members ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
+ALTER TABLE host_workspaces ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

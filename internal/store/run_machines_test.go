@@ -1,0 +1,135 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+func machineRun(t *testing.T, db *DB, machine domain.HostID) domain.RunID {
+	t.Helper()
+	r := &domain.Run{WorkspaceID: mustCreateWorkspace(t, db).ID, MemberID: mustCreateMember(t, db).ID, Task: "t", Harness: "claude",
+		Branch: "b", Mode: domain.LaunchTUI, Status: domain.RunQueued, ChosenMachine: machine}
+	if err := db.CreateRun(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	return r.ID
+}
+
+// A session given to a joined machine is placed there and nowhere else,
+// and moves to another machine only once a person removed the first.
+func TestASessionIsPlacedOnlyOnTheMachineItWasGivenTo(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := t.Context()
+	for _, id := range []string{"host-a", "host-b"} {
+		if err := joinHostRow(db, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := machineRun(t, db, "host-a")
+	if row, err := db.GetRun(ctx, run); err != nil || row.ChosenMachine != "host-a" || row.Machine != "" {
+		t.Fatalf("the session's row = %+v, %v; want host-a chosen and no VM anywhere", row, err)
+	}
+	if err := db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{"host-b", "worker-a"} {
+		if err := db.PlaceRunOnWorker(ctx, run, 1, other, workerNow); !errors.Is(err, ErrConflict) {
+			t.Fatalf("a place on %s: %v; want ErrConflict", other, err)
+		}
+	}
+	if err := db.PlaceRunOnWorker(ctx, run, 1, "host-a", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := db.HostSessions(ctx); err != nil || len(held) != 1 || held["host-a"] != 1 {
+		t.Fatalf("HostSessions = %v, %v; want one on host-a", held, err)
+	}
+	if err := db.MoveRunMachine(ctx, run, "host-a", "host-b", workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a move from a machine nobody removed: %v; want ErrConflict", err)
+	}
+	if err := db.RemoveHost(ctx, "host-a", "", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MoveRunMachine(ctx, run, "host-a", "host-b", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if machine, err := db.PlacedMachine(ctx, run); err != nil || machine != "host-b" {
+		t.Fatalf("PlacedMachine after the move = %q, %v; want host-b", machine, err)
+	}
+}
+
+// A session from before there were choices has none after the upgrade.
+func TestAnEarlierSessionIsGivenToNoMachine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 215)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m1', 'Ada', '#e6194b', 'admin', 1);
+		INSERT INTO workspaces (id, name, created_at) VALUES ('w1', 'proj', 1);
+		INSERT INTO hosts (id, name, public_key, joined_at) VALUES ('host-a', 'rack', 'key', 1);
+		INSERT INTO host_members (host_id, member_id, created_at) VALUES ('host-a', 'm1', 1);
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES ('run-held', 'w1', 'm1', 'm1', 'task', 'claude', 'tui', 'running', 'b', '', 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db := openDurableDB(t, path)
+	ctx := context.Background()
+	if machine, err := db.PlacedMachine(ctx, "run-held"); err != nil || machine != "" {
+		t.Fatalf("PlacedMachine of an earlier session = %q, %v; want this server", machine, err)
+	}
+	if takes, err := db.MachineTakes(ctx, "host-a", "w1", "m1"); err != nil || !takes {
+		t.Fatalf("MachineTakes for a member who allowed it before = %v, %v; want true", takes, err)
+	}
+}
+
+func TestMachineNamesAreUnique(t *testing.T) {
+	t.Parallel()
+	db := openTestDB(t)
+	ctx := t.Context()
+	first, second := mustJoinHost(t, db, testKey(t, "")), mustJoinHost(t, db, testKey(t, ""))
+	name := func(id domain.HostID, name string) error {
+		_, err := db.UpdateHost(ctx, id, domain.HostChange{Name: &name}, "", workerNow)
+		return err
+	}
+	if err := name(first.ID, "rack"); err != nil {
+		t.Fatal(err)
+	}
+	if err := name(first.ID, "Rack"); err != nil {
+		t.Fatalf("a machine's own name in another case: %v", err)
+	}
+	if err := name(second.ID, "rack"); !errors.Is(err, ErrHostNameTaken) {
+		t.Fatalf("a name another machine has: %v; want ErrHostNameTaken", err)
+	}
+	for _, bad := range []string{"", " rack", "a\nb", strings.Repeat("x", 65)} {
+		if err := name(second.ID, bad); !errors.Is(err, ErrHostName) {
+			t.Fatalf("the name %q: %v; want ErrHostName", bad, err)
+		}
+	}
+	if err := db.RemoveHost(ctx, first.ID, "", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := name(second.ID, "rack"); err != nil {
+		t.Fatalf("the name of a removed machine: %v", err)
+	}
+	unnamed := domain.HostID("host-unnamed-wxyz")
+	if _, err := db.db.Exec(`INSERT INTO hosts (id, name, public_key, joined_at) VALUES (?, '', 'k', 1)`, unnamed); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetHostHello(ctx, unnamed, "rack", "v1", 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := db.GetHost(ctx, unnamed); err != nil || h.Name != "rack-wxyz" {
+		t.Fatalf("a machine whose hostname is taken is named %+v, %v; want rack-wxyz", h, err)
+	}
+}

@@ -1193,6 +1193,10 @@ type Run struct {
 	// Machine names the machine the session's VM is on; empty is this
 	// server. It is written when the session is created and never changed.
 	Machine string
+	// ChosenMachine is the joined machine the launch gave the session to;
+	// empty is this server, for ever. It is stored with the session's row
+	// and changes only once that machine is gone (store.MoveRunMachine).
+	ChosenMachine HostID
 	// VMGeneration grows each time the session's VM is created anew.
 	VMGeneration int64
 	// OutcomeUnseen is true while a run an agent's report finished

@@ -20,7 +20,7 @@ func mustJoinHost(t *testing.T, db *DB, key string) *domain.Host {
 	if err := db.SetHostJoinCode(ctx, testJoinHash, now.Add(time.Hour), 5); err != nil {
 		t.Fatalf("SetHostJoinCode: %v", err)
 	}
-	h := &domain.Host{Name: "rack-2", PublicKey: key, JoinedAddr: "192.0.2.7:4022"}
+	h := &domain.Host{Name: "rack-" + key[len(key)-12:], PublicKey: key, JoinedAddr: "192.0.2.7:4022"}
 	if err := db.JoinHost(ctx, testJoinHash, h, now); err != nil {
 		t.Fatalf("JoinHost: %v", err)
 	}
@@ -402,19 +402,26 @@ func TestHostAllowLists(t *testing.T) {
 		t.Fatalf("SetHostWorkspace by a collaborator = %v, want ErrConflict", err)
 	}
 	for range 2 {
-		if err := db.SetHostWorkspace(ctx, first.ID, w.ID, true, admin.ID, now); err != nil {
+		if err := db.SetHostWorkspace(ctx, first.ID, w.ID, false, admin.ID, now); err != nil {
 			t.Fatalf("SetHostWorkspace: %v", err)
 		}
-		if err := db.SetHostMember(ctx, first.ID, other.ID, true, now); err != nil {
+		if err := db.SetHostMember(ctx, first.ID, other.ID, false, now); err != nil {
 			t.Fatalf("SetHostMember: %v", err)
 		}
 	}
-	if err := db.SetHostMember(ctx, second.ID, admin.ID, true, now); err != nil {
+	if err := db.SetHostMember(ctx, second.ID, admin.ID, false, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetHostMember(ctx, second.ID, other.ID, true, now); err != nil {
-		t.Fatal(err)
+	takes := func(host domain.HostID, ws domain.WorkspaceID, want bool, members ...domain.MemberID) {
+		t.Helper()
+		if got, err := db.MachineTakes(ctx, host, ws, members...); err != nil || got != want {
+			t.Fatalf("MachineTakes(%s, %q, %v) = %v, %v; want %v", host, ws, members, got, err, want)
+		}
 	}
+	takes(second.ID, w.ID, true, other.ID)
+	takes(first.ID, w.ID, false, admin.ID)
+	takes(first.ID, "ws-other", true, admin.ID)
+	takes(first.ID, "ws-other", false, admin.ID, other.ID)
 	for what, err := range map[string]error{
 		"an unknown workspace": db.SetHostWorkspace(ctx, first.ID, "ws-none", true, admin.ID, now),
 		"an unknown member":    db.SetHostMember(ctx, first.ID, "mem-none", true, now),
@@ -425,15 +432,15 @@ func TestHostAllowLists(t *testing.T) {
 		}
 	}
 	ws, err := db.HostWorkspaces(ctx)
-	if err != nil || len(ws) != 1 || !slices.Equal(ws[first.ID], []domain.WorkspaceID{w.ID}) {
+	if err != nil || len(ws) != 1 || !slices.Equal(ws[second.ID], []domain.WorkspaceID{w.ID}) {
 		t.Fatalf("HostWorkspaces = %v, %v", ws, err)
 	}
-	if hosts, herr := db.MemberHosts(ctx, other.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{first.ID, second.ID}) {
+	if hosts, herr := db.MemberHosts(ctx, other.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{second.ID}) {
 		t.Fatalf("MemberHosts = %v, %v", hosts, herr)
 	}
 
-	// A merge leaves the survivor's home with the hosts the survivor
-	// allowed: the absorbed member's choices go with their home.
+	// A merge leaves the survivor's home with what the survivor said: the
+	// absorbed member's choices go with their home.
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -444,21 +451,15 @@ func TestHostAllowLists(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{second.ID}) {
-		t.Fatalf("the survivor's MemberHosts = %v, %v; want only the host the survivor allowed", hosts, herr)
+	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{first.ID}) {
+		t.Fatalf("the survivor's MemberHosts = %v, %v; want all but the host the survivor refused", hosts, herr)
 	}
-	if hosts, herr := db.MemberHosts(ctx, other.ID); herr != nil || len(hosts) != 0 {
-		t.Fatalf("the absorbed member's MemberHosts = %v, %v; want none", hosts, herr)
-	}
-
 	for range 2 {
-		if err = db.SetHostMember(ctx, second.ID, admin.ID, false, now); err != nil {
-			t.Fatalf("withdraw SetHostMember: %v", err)
+		if err = db.SetHostMember(ctx, second.ID, admin.ID, true, now); err != nil {
+			t.Fatalf("allow again: %v", err)
 		}
 	}
-	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || len(hosts) != 0 {
-		t.Fatalf("MemberHosts after a withdrawal = %v, %v; want none", hosts, herr)
-	}
+	takes(second.ID, w.ID, true, admin.ID)
 	if err = db.DeleteWorkspace(ctx, w.ID); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
