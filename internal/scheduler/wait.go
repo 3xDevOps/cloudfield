@@ -78,8 +78,10 @@ const waitBrokenReasonPrefix = domain.WaitBrokenReasonPrefix
 // names the conditions the agent will not be woken by: one that left
 // pending and whose wake was not delivered within wakeGrace, or one whose
 // source went unread for unreadBound, sorted so the store's order does not
-// matter. It is empty while another condition can still wake the agent:
-// one still pending and read, or one whose wake is on its way. It holds no
+// matter. While another condition can still wake the agent, one still
+// pending and read or one whose wake is on its way, it names only those
+// whose wake was not delivered: each condition wakes the agent for itself,
+// so the other's wake does not tell it of these. It holds no
 // time or source status, so the reason built from it stays put while the
 // run needs a member. A condition that left pending before turn started
 // backs no wait reported since: its wake, or the message a member sent in
@@ -92,7 +94,7 @@ const waitBrokenReasonPrefix = domain.WaitBrokenReasonPrefix
 func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.RunWait, stranded string, stall domain.Stall) {
 	rank := map[domain.WaitEvidence]int{domain.WaitUnverified: 0, domain.WaitCondition: 1, domain.WaitSourceUnknown: 2, domain.WaitFault: 3}
 	wait.Kind = domain.WaitUnverified
-	var details, strandedBy []string
+	var details, strandedBy, untold []string
 	var oldest time.Time
 	neverRead, errRank, live, unqueued := false, -1, false, 0
 	for _, c := range conditions {
@@ -132,7 +134,7 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 		case now.Sub(c.ResolvedAt) > wakeGrace:
 			kind = domain.WaitFault
 			detail += " " + ended[c.State] + ", but the agent was not woken"
-			strandedBy = append(strandedBy, detail)
+			strandedBy, untold = append(strandedBy, detail), append(untold, detail)
 			errText = c.LastDeliveryError
 			if c.State != waitResolved {
 				errText = strings.Trim(c.LastError+"; "+errText, "; ")
@@ -162,12 +164,13 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 		}
 	}
 	wait.Detail = strings.Join(details, "; ")
-	if !live {
-		slices.Sort(strandedBy)
-		stranded = strings.Join(strandedBy, "; ")
-		if unqueued > 0 && len(strandedBy) == 1 {
-			stall = domain.StallReadyNotQueued
-		}
+	if live {
+		strandedBy = untold
+	}
+	slices.Sort(strandedBy)
+	stranded = strings.Join(strandedBy, "; ")
+	if !live && unqueued > 0 && len(strandedBy) == 1 {
+		stall = domain.StallReadyNotQueued
 	}
 	if !neverRead && !oldest.IsZero() {
 		wait.VerifiedAt = &oldest
