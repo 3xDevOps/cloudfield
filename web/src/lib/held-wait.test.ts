@@ -6,7 +6,7 @@ import { run, runRecords, stateContext } from '@/test/fixtures'
 
 const now = Date.parse('2026-08-14T11:00:00Z')
 const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString()
-const clock = (minutes: number) => clockTime(at(minutes), now)
+const clock = (minutes: number) => clockTime(at(minutes), now).replaceAll(' ', '\u00a0')
 
 const wait = (over: Partial<WaitCondition>): WaitCondition => ({
   id: 'wat-1', revision: 1, spec: 'checks:acme/app@release', kind: 'commit_checks', repo: 'acme/app', state: 'pending', observed: {}, summary: '',
@@ -70,7 +70,7 @@ describe('the line of a held wait', () => {
     expect(toneOf(shown)).toBe('wait-unknown')
     expect(words([wait({ consecutive_failures: 1, source_checked_at: undefined })], { wait: unknown }).detail).toContain(' / status never read / ')
     // Late, not failing: the server's words say what is not known.
-    expect(words([wait({})], { wait: unknown }).detail).toBe(`Waiting on the condition: status unknown since ${clock(-50)}`)
+    expect(words([wait({})], { wait: unknown }).detail).toBe(`Waiting on the condition: status unknown since ${clockTime(at(-50), now)}`)
   })
 
   it('keeps the server\'s words while a wake is on its way or the wait broke', () => {

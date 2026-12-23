@@ -85,9 +85,12 @@ export function heldWait(run: Run, session: (id: string) => string, paused: bool
   }
 }
 
+/** A clock time that never breaks across lines. */
+const clock = (at: string, now: number) => clockTime(at, now).replaceAll(' ', '\u00a0')
+
 function checkedText(held: HeldWait, now: number): string {
   if (held.unreadSince === null) return 'status never read'
-  if (held.unreadSince) return `status unknown since ${clockTime(held.unreadSince, now)}`
+  if (held.unreadSince) return `status unknown since ${clock(held.unreadSince, now)}`
   const age = held.checkedAt && compactAge(held.checkedAt, now)
   if (!age) return 'not checked yet'
   return age === 'now' ? 'checked just now' : `checked ${age} ago`
@@ -97,8 +100,8 @@ function checkedText(held: HeldWait, now: number): string {
 export function heldLine(held: HeldWait, now: number, still = false): string {
   const waiting = still ? 'Still waiting' : 'Waiting'
   const more = held.more > 0 ? ` (+${held.more} more)` : ''
-  const since = `since ${clockTime(held.since, now)}`
-  const due = clockTime(held.deadline, now)
+  const since = `since ${clock(held.since, now)}`
+  const due = clock(held.deadline, now)
   if (held.time === 'check-back') return `${waiting} on subsessions${more} ${since} / Cloudfield wakes it to check at ${due}`
   if (held.time) return `${waiting} until ${due}${more} / ${since}`
   const read = [checkedText(held, now), `deadline ${due}`]
@@ -106,7 +109,7 @@ export function heldLine(held: HeldWait, now: number, still = false): string {
   const { terminal, command, startedAt } = held.awake
   const why = `${still ? 'Still waiting, awake' : 'Awake'} because a command is running`
   return [
-    command && startedAt ? `${why}: ${command} since ${clockTime(startedAt, now)}` : `${why} in terminal ${terminal}`,
+    command && startedAt ? `${why}: ${command} since ${clock(startedAt, now)}` : `${why} in terminal ${terminal}`,
     !(command && startedAt) && `waiting ${since}`,
     held.more > 0 && `+${held.more} more ${held.more === 1 ? 'wait' : 'waits'}`,
     ...read,
