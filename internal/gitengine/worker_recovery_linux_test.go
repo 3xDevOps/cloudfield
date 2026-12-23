@@ -660,9 +660,35 @@ func TestASessionsArchiveHoldsItsNewestSave(t *testing.T) {
 		t.Fatalf("the archive lacks the stash %s", l)
 	}
 
+	// What a save that failed left is dropped before the size is judged.
+	runCheckoutGit(t, s.repo, "config", boundKey, strconv.Itoa(2*size))
+	leftover := filepath.Join(t.TempDir(), "leftover")
+	for n := range 8 {
+		if _, err = rand.Read(content); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(leftover, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		id := runCheckoutGit(t, archive, "hash-object", "-w", leftover)
+		g := recoveryCheckout{t: t, dir: archive}
+		g.git("", strings.NewReader(id+"\n"), "pack-objects", "--quiet", "--window=0", filepath.Join(archive, "objects", "pack", "pack"))
+		runCheckoutGit(t, archive, "update-ref", carryPrefix(run.ID)+strings.Repeat("ab", 32)+"/"+strconv.Itoa(n), id)
+	}
+	runCheckoutGit(t, archive, "prune-packed")
+	if _, held, err = archiveSize(archive); err != nil || held < 6*size {
+		t.Fatalf("the leftovers make the archive %d bytes, %v; want over twice the limit", held, err)
+	}
+	if err = save(saves); err != nil {
+		t.Fatalf("a save after one that failed = %v", err)
+	}
+	if latest, err = os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest)); err != nil {
+		t.Fatal(err)
+	}
+
 	// Over twice what one pack may hold, it takes no save and keeps the last.
 	runCheckoutGit(t, s.repo, "config", boundKey, strconv.Itoa(size/4))
-	if err = save(saves); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if err = save(saves + 1); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("a save over the limit = %v; want ErrSnapshotStorageLimit", err)
 	}
 	if _, err = s.e.verifiedCapture(ctx, run.ID, archive, string(latest)); err != nil {
