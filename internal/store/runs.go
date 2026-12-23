@@ -1062,6 +1062,20 @@ func (d *DB) SetRunMode(ctx context.Context, id domain.RunID, mode domain.Launch
 	return err
 }
 
+// SetRunHarness commits the new agent and its conversation together. No
+// reader may try to resume one agent's conversation with another agent.
+func (d *DB) SetRunHarness(ctx context.Context, id domain.RunID, owner domain.MemberID, harness, conversation string, perUse bool) error {
+	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
+		`UPDATE runs SET harness = ?, harness_session_id = ?, account_login_per_use = ?, agent_cost = 0,
+		 model = '', refused_model = '', model_error = '', effort = ''
+		 WHERE id = ? AND member_id = ? AND mode = ? AND status IN (?, ?)`,
+		harness, conversation, perUse, id, owner, domain.LaunchACP, domain.RunRunning, domain.RunNeedsAttention))
+	if err != nil {
+		return fmt.Errorf("store: record the new agent: %w", err)
+	}
+	return nil
+}
+
 // SetRunModel updates only the run's agent model, clearing a refusal.
 func (d *DB) SetRunModel(ctx context.Context, id domain.RunID, model string) error {
 	if err := domain.ValidModel(model); err != nil {

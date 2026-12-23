@@ -269,7 +269,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   }
   // A wake under way or failed keeps its own row.
   if (shellOnly && !(since && (waking || failure !== undefined))) {
-    return <AgentCallout run={run} maySteer={maySteer} paused={paused} opensUp={opensUp} onWake={() => void wake()} />
+    return <AgentCallout run={run} maySteer={maySteer} paused={paused} opensUp={opensUp} terminal={noComposer} onWake={() => void wake()} />
   }
   // A paused session's Resume restores the conversation itself.
   if (!since) return run.conversation_error && !paused ? <ConversationCallout run={run} error={run.conversation_error} maySteer={maySteer} opensUp={opensUp} /> : null

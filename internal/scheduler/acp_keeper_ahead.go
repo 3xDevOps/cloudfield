@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/codexapp"
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -31,6 +33,10 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if err != nil {
 		return nil, err
 	}
+	return d.commandFor(run, profile, argv)
+}
+
+func (d *acpDriver) commandFor(run *domain.Run, profile harness.Profile, argv map[domain.LaunchMode][]string) (*agentCommand, error) {
 	adapter := argv[domain.LaunchACP]
 	if len(adapter) == 0 {
 		return nil, fmt.Errorf("agent %q has no ACP command", run.Harness)
@@ -45,14 +51,20 @@ func (d *acpDriver) agentCommand(ctx context.Context, id domain.RunID) (*agentCo
 	if i := profile.ACPInstall; i != nil && i.CLIEnv != "" && cli != "" && !strings.Contains(cli, "/") && d.s.cfg.Homes != nil {
 		var readErr error
 		if version, readErr = d.s.cfg.Homes.InstalledVersion(run.HomeMember(), cli); readErr != nil {
-			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", id, "error", readErr)
+			slog.Warn("scheduler: read the version of the agent's CLI; the session asks the CLI instead", "run", run.ID, "error", readErr)
 		}
 	}
 	managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime)
 	if !ok {
 		return nil, fmt.Errorf("%w: the runtime cannot run a managed exec", runtime.ErrExecUnavailable)
 	}
-	return &agentCommand{run: run, profile: profile, adapter: adapter, command: profile.ACPCommand(adapter, cli, version), managed: managed}, nil
+	command := profile.ACPCommand(adapter, cli, version)
+	if run.Harness == "codex" && d.s.sessionVMs() {
+		// Inside ACPCommand's script, which picks the Codex to prepare for.
+		at := len(command) - len(adapter)
+		command = append(slices.Clone(command[:at]), codexapp.PrepareCommand(coordtransport.CloudfieldBinaryPath, adapter)...)
+	}
+	return &agentCommand{run: run, profile: profile, adapter: adapter, command: command, managed: managed}, nil
 }
 
 // keeperAhead is the keeper of a launch's agent, started beside the rest of
@@ -101,7 +113,7 @@ func (d *acpDriver) startKeeperAhead(ctx context.Context, entry *supervised, cid
 			k.err = err
 			return
 		}
-		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command)
+		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command, nil)
 	}()
 }
 

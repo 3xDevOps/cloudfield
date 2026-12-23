@@ -120,7 +120,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodMemberRename:           keepPaths(under("member.", memberKept)),
 	protocol.MethodMemberList:             keepPaths(under("members[].", memberKept), "merged_into"),
 	protocol.MethodMemberDeviceList:       keepPaths(under("devices[].", "id member_id status created_at last_seen_at")),
-	protocol.MethodAgentList: keepPaths(under("agents[].", `installed enhanced_installed switchable unwindable side_questions
+	protocol.MethodAgentList: keepPaths(under("agents[].", `installed enhanced_installed switchable requires_new_vm unwindable side_questions
 		standard_side_questions assistant_side_questions login_found login_blocks_launch enhanced_default api_key_login
 		sign_in_sandbox login_missing own_account_only`)),
 	protocol.MethodGrantGet:    keepPaths(under("grant.", grantKept), under("ceiling.", ceilingKept), "pause.paused_at pause.via"),

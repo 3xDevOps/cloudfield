@@ -27,7 +27,7 @@ import { toolSquare } from '@/routes/run/composer-fold'
 import { hasImages, useComposerImages } from '@/routes/run/composer-images'
 import { ContextWindow } from '@/routes/run/context-window'
 import { usePromptHistory } from '@/routes/run/composer-history'
-import { commandSuggestions, currentChoice, namesFile, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
+import { commandSuggestions, currentChoice, namesFile, optionCategory, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
 import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, endedHint, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { TemplateInsert } from '@/routes/run/composer-templates'
 import { assistantQuestionContext, btwCommand, sideQuestionOf, useSideQuestionMode } from '@/routes/run/side-questions'
@@ -515,7 +515,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
 
   const options = state?.config_options ?? []
   const optionsOff = busy || moderated || Boolean(connecting)
-  const modelOption = state?.config_options?.find((option) => option.category === 'model' && option.type === 'select')
+  const modelOption = options.find((option) => optionCategory(option) === 'model' && option.type === 'select')
   const modelName = (modelOption && currentChoice(modelOption)?.name) ?? run.model
   const canCompact = state?.commands?.some((command) => command.name === 'compact') ?? false
   const compactBlock = connecting ?? (moderated
@@ -672,9 +672,9 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
               unsupported={refusedImages ? 'This agent does not support image prompts.' : undefined}
             />
             <TemplateInsert run={run} textarea={textarea} disabled={busy} />
-            <OptionPills options={options.filter((option) => option.category === 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
+            <OptionPills options={options.filter((option) => optionCategory(option) === 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
             <div className="ml-auto flex min-w-0 items-center gap-0.5">
-              <OptionPills options={options.filter((option) => option.category !== 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
+              <OptionPills options={options.filter((option) => optionCategory(option) !== 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
               {state?.usage && state.usage.size > 0 && (
                 <ContextWindow
                   runID={run.id}

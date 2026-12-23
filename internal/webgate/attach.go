@@ -46,6 +46,7 @@ func (g *Gateway) handleAttach(w http.ResponseWriter, r *http.Request) {
 		ReadOnly:          !allowWrite,
 		Screen:            req.Screen,
 		Interactive:       req.Interactive,
+		WatchForeground:   req.WatchForeground,
 		Cols:              cols,
 		Rows:              rows,
 		Shell:             shell,

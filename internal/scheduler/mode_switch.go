@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -31,8 +32,7 @@ var (
 	ErrAdapterNotInstalled = fmt.Errorf("%w: the agent's ACP server is not installed; install it with Enhanced selected on the Agents page", ErrInvalidTransition)
 )
 
-// ErrSwitching also refuses while an unwind replaces the session's agent.
-var ErrSwitching = errors.New("scheduler: the session is switching between Standard and Enhanced, or unwinding its conversation")
+var ErrSwitching = errors.New("scheduler: the session is switching agents or modes, or unwinding its conversation")
 
 // tuiSettle is how long a resumed terminal must keep running for a switch to
 // Standard to count: a CLI that cannot resume the session exits at once.
@@ -50,7 +50,7 @@ func (s *Scheduler) Switching(run domain.RunID) domain.LaunchMode {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// An unwind claims the switch and keeps the mode.
-	if entry := s.runs[run]; entry != nil && entry.switching != entry.launchMode {
+	if entry := s.runs[run]; entry != nil && (entry.switching != entry.launchMode || entry.switchTarget != "") {
 		return entry.switching
 	}
 	return ""
@@ -125,6 +125,9 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 		if refusal := s.switchableLocked(entry, mode); refusal != nil {
 			return refusal
 		}
+		if entry.harness != r.Harness {
+			return fmt.Errorf("%w: the session changed agents; switch modes again", ErrInvalidTransition)
+		}
 		session = entry.agentSessionID
 		if session == "" {
 			session = r.HarnessSessionID
@@ -151,6 +154,20 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	// switch with the session as it was. The new mode's open writes it again.
 	err = s.findSupervisor(ctx, cid)
 	unchanged := errors.As(err, new(noSupervisorError))
+	// Only Enhanced can add server credentials at exec time. Never copy
+	// a value missing from the sandbox into the next-command script.
+	if err == nil && mode == domain.LaunchTUI && entry.adapterHarness != "" {
+		var info runtime.ContainerInfo
+		info, err = s.cfg.Runtime.Inspect(ctx, cid)
+		if err == nil {
+			for _, name := range profile.EnvPassthrough {
+				if os.Getenv(name) != "" && runtime.EnvValue(info.Env, name) == "" {
+					err = fmt.Errorf("%w: the terminal cannot inherit %s after switching agents; launch a Standard session instead", ErrInvalidTransition, name)
+					break
+				}
+			}
+		}
+	}
 	if err == nil {
 		err = s.removeContext(run)
 	}
@@ -448,14 +465,17 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	// The container already holds base; the command exports only what it
-	// changes, merged into base as the launch path merges it.
+	// Workspace variables and secrets are already in the container.
 	merged := maps.Clone(base)
 	if err := harness.MergeEnv(merged, launch.env); err != nil {
 		return nil, nil, 0, false, err
 	}
 	maps.Copy(merged, native.Env)
 	env := make(map[string]string, len(launch.env)+len(native.Env))
+	if m.entry.adapterHarness != "" {
+		maps.Copy(env, m.profile.Env)
+		env[coordtransport.HarnessEnv] = m.run.Harness
+	}
 	for key := range launch.env {
 		env[key] = merged[key]
 	}
