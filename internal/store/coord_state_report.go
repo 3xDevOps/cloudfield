@@ -26,11 +26,15 @@ type CoordStateReport struct {
 	CreatedAt time.Time
 	// OnlyTimers is set by the caller on a waiting report that names no
 	// condition but times, or none, from a session with no live subsession.
-	// Any other report starts TimerResets over.
+	// Any other report starts the session's timer count over.
 	OnlyTimers bool
-	// TimerResets is how many reports in a row, this one last, only set a
-	// timer after one of the session's timers fired.
-	TimerResets int
+	// Stopped is the receipt's own decision, set on a new or loaded one: it
+	// is the MaxTimerResets'th report in a row that answers a timer that
+	// fired by only setting another, so its timer is not set.
+	Stopped bool
+	// DropWaits ends the conditions the session registered before this
+	// report once it is applied.
+	DropWaits bool
 	// Member is set by the caller on a waiting report to the session's
 	// owner as it read them: a new receipt fails ErrNotOwned once the
 	// session is another's. With NeedsHeld it fails ErrNothingHeld unless
@@ -41,8 +45,8 @@ type CoordStateReport struct {
 	Applied bool
 }
 
-// MaxTimerResets is the CoordStateReport.TimerResets at which a report's
-// timer is not set.
+// MaxTimerResets is how many reports in a row may answer a timer by only
+// setting another before the last one is CoordStateReport.Stopped.
 const MaxTimerResets = 3
 
 // ErrNothingHeld refuses a waiting report that rests on the conditions its
@@ -83,15 +87,15 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 	if err != nil {
 		return false, fmt.Errorf("store: record coord state report: %w", err)
 	}
-	resets, err := timerResets(ctx, db, report)
+	timer, err := timerDecision(ctx, db, report)
 	if err != nil {
 		return false, err
 	}
 	res, err := db.ExecContext(ctx,
-		`INSERT INTO coord_state_reports (run_id, idempotency_key, outcome, waiting_for, summary, until_conditions, created_at, timer_resets)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO coord_state_reports (run_id, idempotency_key, outcome, waiting_for, summary, until_conditions, created_at, timer, drop_waits)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (run_id, idempotency_key) DO NOTHING`,
-		report.RunID, report.IdempotencyKey, report.Outcome, report.WaitingFor, report.Summary, strings.Join(report.Until, "\n"), createdAt, resets)
+		report.RunID, report.IdempotencyKey, report.Outcome, report.WaitingFor, report.Summary, strings.Join(report.Until, "\n"), createdAt, timer, report.DropWaits)
 	if err != nil {
 		return false, fmt.Errorf("store: record coord state report: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -103,7 +107,7 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 		if err := checkWaiting(ctx, db, report); err != nil {
 			return false, err
 		}
-		report.CreatedAt, report.TimerResets = ts, resets
+		report.CreatedAt, report.Stopped = ts, timer == timerStopped
 		return true, nil
 	}
 	prior, err := getCoordStateReport(ctx, db, report.RunID, report.IdempotencyKey)
@@ -111,7 +115,7 @@ func recordCoordStateReport(ctx context.Context, db queryExecer, report *CoordSt
 		return false, err
 	}
 	if prior.Outcome != report.Outcome || prior.WaitingFor != report.WaitingFor || prior.Summary != report.Summary ||
-		!slices.Equal(prior.Until, report.Until) {
+		prior.DropWaits != report.DropWaits || !slices.Equal(prior.Until, report.Until) {
 		return false, fmt.Errorf("%w: session %s", ErrCoordReportIdempotencyConflict, report.RunID)
 	}
 	*report = *prior
@@ -141,38 +145,62 @@ func checkWaiting(ctx context.Context, db queryExecer, report *CoordStateReport)
 	return nil
 }
 
-// timerResets is the CoordStateReport.TimerResets of a new report: that of
-// the run's last report, plus one when the report sets only a timer and one
-// of the run's fired since.
-func timerResets(ctx context.Context, db queryExecer, report *CoordStateReport) (int, error) {
+// What a state report's receipt says of its timer.
+const (
+	timerOnly    = "only"
+	timerStopped = "stopped"
+)
+
+// timerDecision is the timer column of a new receipt.
+func timerDecision(ctx context.Context, db queryExecer, report *CoordStateReport) (string, error) {
 	if !report.OnlyTimers {
-		return 0, nil
+		return "", nil
 	}
-	var (
-		resets int
-		fired  bool
-	)
-	err := db.QueryRowContext(ctx, `WITH last AS (
-		SELECT created_at, timer_resets FROM coord_state_reports WHERE run_id = ?1 AND applied_at IS NOT NULL
-		UNION ALL SELECT created_at, 0 FROM coord_reports WHERE run_id = ?1
-		ORDER BY created_at DESC LIMIT 1)
-		SELECT last.timer_resets, EXISTS (SELECT 1 FROM watches WHERE owner_run_id = ?1 AND wait_kind = 'time'
-			AND wait_state = 'resolved' AND wait_resolved_at > last.created_at) FROM last`, report.RunID).Scan(&resets, &fired)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("store: count the session's timers: %w", err)
+	if len(report.Until) == 0 {
+		return timerOnly, nil
 	}
-	if len(report.Until) > 0 && fired {
-		resets++
+	var resets int
+	if err := db.QueryRowContext(ctx, `SELECT timer_resets + timer_fired FROM visible_runs WHERE id = ?`, report.RunID).Scan(&resets); err != nil {
+		return "", fmt.Errorf("store: count the session's timers: %w", mapNoRows(err))
 	}
-	return resets, nil
+	if resets >= MaxTimerResets {
+		return timerStopped, nil
+	}
+	return timerOnly, nil
 }
 
-// ClearTimerResets starts run's TimerResets over.
-func (d *DB) ClearTimerResets(ctx context.Context, run domain.RunID) error {
-	if _, err := d.db.ExecContext(ctx, `UPDATE coord_state_reports SET timer_resets = 0 WHERE run_id = ? AND timer_resets > 0`, run); err != nil {
+// countTimer counts an accepted report of run by its timer column: one that
+// sets a timer answers the one that fired, one that names no condition
+// changes nothing, and any other starts the count over.
+func countTimer(ctx context.Context, tx *sql.Tx, run domain.RunID, timer string, sets bool) error {
+	set := `timer_resets = 0, timer_fired = 0`
+	switch {
+	case timer != "" && !sets:
+		return nil
+	case timer != "":
+		set = `timer_resets = timer_resets + timer_fired, timer_fired = 0`
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE runs SET `+set+` WHERE id = ?`, run); err != nil {
+		return fmt.Errorf("store: count the session's timers: %w", err)
+	}
+	return nil
+}
+
+// ClearTimers starts run's count of re-set timers over, as after a person's
+// prompt.
+func (d *DB) ClearTimers(ctx context.Context, run domain.RunID) error {
+	if _, err := d.db.ExecContext(ctx, `UPDATE runs SET timer_resets = 0, timer_fired = 0 WHERE id = ? AND timer_resets + timer_fired > 0`, run); err != nil {
 		return fmt.Errorf("store: start the session's timer count over: %w", err)
 	}
 	return nil
+}
+
+// dropRunWaits ends the conditions run registered before its report of
+// outcome, created at created.
+func dropRunWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, outcome string, created int64, now time.Time) error {
+	_, err := endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND created_at < ?`, []any{run, created}, waitCancelled,
+		"the session dropped it with its "+outcome+" report", "", now)
+	return err
 }
 
 // GetCoordStateReport loads the receipt a run stored under key.
@@ -187,9 +215,9 @@ func getCoordStateReport(ctx context.Context, db queryExecer, run domain.RunID, 
 		until     string
 	)
 	err := db.QueryRowContext(ctx,
-		`SELECT outcome, waiting_for, summary, until_conditions, created_at, applied_at IS NOT NULL, timer_resets FROM coord_state_reports
+		`SELECT outcome, waiting_for, summary, until_conditions, created_at, applied_at IS NOT NULL, timer = 'stopped', drop_waits FROM coord_state_reports
 		 WHERE run_id = ? AND idempotency_key = ?`, run, key,
-	).Scan(&report.Outcome, &report.WaitingFor, &report.Summary, &until, &createdAt, &report.Applied, &report.TimerResets)
+	).Scan(&report.Outcome, &report.WaitingFor, &report.Summary, &until, &createdAt, &report.Applied, &report.Stopped, &report.DropWaits)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -204,8 +232,9 @@ func getCoordStateReport(ctx context.Context, db queryExecer, run domain.RunID, 
 }
 
 // MarkCoordStateReportApplied records that the scheduler accepted the report
-// stored under key, so its key is never released, and arms the conditions
-// it registered in the same transaction.
+// stored under key, so its key is never released. In the same transaction it
+// drops the conditions the report ends, arms those it registered and counts
+// its timer.
 func (d *DB) MarkCoordStateReportApplied(ctx context.Context, run domain.RunID, key string) error {
 	now := time.Now().UTC()
 	tx, err := d.db.BeginTx(ctx, nil)
@@ -213,10 +242,31 @@ func (d *DB) MarkCoordStateReportApplied(ctx context.Context, run domain.RunID, 
 		return fmt.Errorf("store: mark coord state report %s applied: %w", key, err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE coord_state_reports SET applied_at = ? WHERE run_id = ? AND idempotency_key = ? AND applied_at IS NULL`,
-		now.UnixNano(), run, key); err != nil {
+	var (
+		outcome, until, timer string
+		created               int64
+		drop                  bool
+	)
+	switch err := tx.QueryRowContext(ctx,
+		`UPDATE coord_state_reports SET applied_at = ? WHERE run_id = ? AND idempotency_key = ? AND applied_at IS NULL
+		 RETURNING outcome, until_conditions, timer, created_at, drop_waits`,
+		now.UnixNano(), run, key).Scan(&outcome, &until, &timer, &created, &drop); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
 		return fmt.Errorf("store: mark coord state report %s applied: %w", key, err)
+	default:
+		if timer == timerStopped {
+			// A timer still held would only wake it into the next one.
+			_, err = endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND created_at < ?`, []any{run, created}, waitCancelled, domain.TimerLoopReason, "", now)
+		} else if drop {
+			err = dropRunWaits(ctx, tx, run, outcome, created, now)
+		}
+		if err != nil {
+			return err
+		}
+		if err = countTimer(ctx, tx, run, timer, until != ""); err != nil {
+			return err
+		}
 	}
 	if err := armRunWaits(ctx, tx, run, key, now); err != nil {
 		return err

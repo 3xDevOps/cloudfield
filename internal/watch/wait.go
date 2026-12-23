@@ -763,10 +763,21 @@ func (s *Service) endWaits(ctx context.Context, run domain.RunID, wait, cause st
 }
 
 // EndRunWaits cancels run's pending wait conditions registered before
-// before, and their undelivered wakes, for cause: a report that drops them
-// or a relaunch. Conditions the agent registered after that moment stay.
+// before, and their undelivered wakes, for cause, a relaunch. Conditions
+// the agent registered after that moment stay.
 func (s *Service) EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error {
 	return s.endWaits(ctx, run, "", cause, "", before)
+}
+
+// WaitsChanged tells readers of run to read its waits again.
+func (s *Service) WaitsChanged(ctx context.Context, run domain.RunID) {
+	waits, err := s.store.RunWaitConditions(ctx, run)
+	if err != nil {
+		slog.Warn("watch: read the waits a report ended; their readers are not told", "run", run, "error", err)
+	}
+	for _, w := range waits {
+		s.waitChanged(ctx, w)
+	}
 }
 
 // HeldWaits names run's pending wait conditions on one line, each with what
@@ -788,13 +799,15 @@ func (s *Service) heldWaits(ctx context.Context, run domain.RunID) ([]*store.Run
 	return slices.DeleteFunc(waits, func(w *store.RunWait) bool { return w.WaitState != protocol.WaitPending }), err
 }
 
-// PersonPrompted is told that a person's prompt reaches run, which starts
-// its count of re-set timers over, and returns the line that tells the agent
-// which waits the prompt leaves held, or "".
-func (s *Service) PersonPrompted(ctx context.Context, run domain.RunID) (string, error) {
-	if err := s.store.ClearTimerResets(ctx, run); err != nil {
-		return "", err
-	}
+// PromptAccepted is told that run's agent took a person's prompt, which
+// starts its count of re-set timers over.
+func (s *Service) PromptAccepted(ctx context.Context, run domain.RunID) error {
+	return s.store.ClearTimers(ctx, run)
+}
+
+// HeldLine tells run's agent, beside a person's prompt, which waits the
+// prompt leaves held; "" for none.
+func (s *Service) HeldLine(ctx context.Context, run domain.RunID) (string, error) {
 	held, err := s.HeldWaits(ctx, run)
 	if err != nil || held == "" {
 		return "", err

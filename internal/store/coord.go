@@ -150,6 +150,9 @@ type CoordReport struct {
 	// OutcomeNote is not stored: FinalizeCoordReport sets it to the outcome
 	// note the report wrote.
 	OutcomeNote OutcomeNote
+	// DropWaits ends the conditions the run registered before this report
+	// once it is finalized.
+	DropWaits bool
 }
 
 // OutcomeNote is the outcome note a report wrote, whether it rewrote the
@@ -266,7 +269,7 @@ const runMessageCols = `id, workspace_id, from_run, to_run, body, kind, correlat
 
 const unreadMessage = `acked_at IS NULL AND retired_at IS NULL`
 
-const coordReportCols = `id, workspace_id, run_id, outcome, summary, next_action, evidence_refs, input_evidence_refs, idempotency_key, state, created_at, finalized_at, published_at, superseded_at, body`
+const coordReportCols = `id, workspace_id, run_id, outcome, summary, next_action, evidence_refs, input_evidence_refs, idempotency_key, state, created_at, finalized_at, published_at, superseded_at, body, drop_waits`
 
 func (d *DB) AppendRunMessage(ctx context.Context, m *RunMessage, maxUnacked int) error {
 	_, err := d.AppendRunMessageCreated(ctx, m, maxUnacked)
@@ -872,14 +875,14 @@ func (d *DB) ReserveCoordReport(ctx context.Context, report *CoordReport) (bool,
 		return false, fmt.Errorf("store: reserve coord report: supersede previous: %w", err)
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO coord_reports (`+coordReportCols+`)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?
 		WHERE NOT EXISTS (
 			SELECT 1 FROM coord_reports
 			WHERE run_id = ? AND outcome IN ('success', 'failure') AND superseded_at IS NULL)
 		ON CONFLICT (run_id, idempotency_key) DO NOTHING`,
 		id, report.WorkspaceID, report.RunID, report.Outcome, report.Summary,
 		report.NextAction, refs, inputRefsJSON, report.IdempotencyKey, CoordReportPending, createdAt,
-		report.Body, report.RunID)
+		report.Body, report.DropWaits, report.RunID)
 	if err != nil {
 		return false, fmt.Errorf("store: reserve coord report: %w", mapConstraint(err, ErrNotFound))
 	}
@@ -901,7 +904,7 @@ func (d *DB) ReserveCoordReport(ctx context.Context, report *CoordReport) (bool,
 			return false, fmt.Errorf("%w: session %s, idempotency key %q", ErrCoordReportSuperseded, report.RunID, report.IdempotencyKey)
 		}
 		if prior.Outcome != report.Outcome || prior.Summary != report.Summary || prior.Body != report.Body ||
-			prior.NextAction != report.NextAction ||
+			prior.NextAction != report.NextAction || prior.DropWaits != report.DropWaits ||
 			!equalStringSlices(prior.InputEvidenceRefs, report.InputEvidenceRefs) {
 			return false, fmt.Errorf("%w: session %s", ErrCoordReportIdempotencyConflict, report.RunID)
 		}
@@ -1007,6 +1010,18 @@ func (d *DB) finalizeCoordReport(ctx context.Context, report *CoordReport, note 
 		return false, fmt.Errorf("store: finalize coord report: %w", err)
 	}
 	if updated == 1 {
+		if report.DropWaits {
+			created, encodeErr := encodeTime(report.CreatedAt)
+			if encodeErr != nil {
+				return false, fmt.Errorf("store: finalize coord report: %w", encodeErr)
+			}
+			if err = dropRunWaits(ctx, tx, report.RunID, string(report.Outcome), created, ts); err != nil {
+				return false, err
+			}
+		}
+		if err = countTimer(ctx, tx, report.RunID, "", false); err != nil {
+			return false, err
+		}
 		eventID := CoordReportEventID(report.ID)
 		if _, err = tx.ExecContext(ctx,
 			`INSERT INTO coord_report_publications
@@ -1288,7 +1303,7 @@ func scanCoordReport(row interface{ Scan(...any) error }) (*CoordReport, error) 
 	)
 	if err := row.Scan(&report.ID, &report.WorkspaceID, &report.RunID, &report.Outcome,
 		&report.Summary, &report.NextAction, &refs, &inputRefs, &report.IdempotencyKey, &state,
-		&createdAt, &finalizedAt, &publishedAt, &supersededAt, &report.Body); err != nil {
+		&createdAt, &finalizedAt, &publishedAt, &supersededAt, &report.Body, &report.DropWaits); err != nil {
 		return nil, err
 	}
 	if refs == "" {

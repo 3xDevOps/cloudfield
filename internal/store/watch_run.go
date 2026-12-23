@@ -50,6 +50,7 @@ type RunWait struct {
 // Wait states, as protocol.Wait* names them, and the state of a condition
 // whose report is not applied yet.
 const (
+	waitKindTime   = "time"
 	waitRegistered = "registered"
 	waitResolved   = "resolved"
 	waitExpired    = "expired"
@@ -101,8 +102,7 @@ type RunWaitStore interface {
 	// records nothing; the same key with other inputs fails
 	// ErrCoordReportIdempotencyConflict. A run that registered
 	// MaxWaitReportsPerHour reports with conditions in the last hour fails
-	// ErrRunWaitLimit. One whose TimerResets reached MaxTimerResets
-	// registers no condition.
+	// ErrRunWaitLimit. One that is Stopped registers no condition.
 	RecordWaitingReport(ctx context.Context, report *CoordStateReport, waits []*RunWait) (inserted bool, err error)
 	GetRunWait(ctx context.Context, id string) (*RunWait, error)
 	// RunWaitConditions is the run's latest revision of conditions.
@@ -134,8 +134,8 @@ type RunWaitStore interface {
 	// attempts, next attempt, delivered time and error, and the delivery
 	// row d.
 	SetRunWaitDelivery(ctx context.Context, w *RunWait, d WatchDelivery) error
-	// ClearTimerResets starts run's CoordStateReport.TimerResets over.
-	ClearTimerResets(ctx context.Context, run domain.RunID) error
+	// ClearTimers starts run's count of re-set timers over.
+	ClearTimers(ctx context.Context, run domain.RunID) error
 }
 
 // MaxWaitReportsPerHour bounds the waiting reports with conditions one run
@@ -179,7 +179,7 @@ func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, 
 	if err != nil || !inserted {
 		return false, err
 	}
-	if report.TimerResets >= MaxTimerResets {
+	if report.Stopped {
 		waits = nil
 	}
 	for _, w := range waits {
@@ -337,6 +337,11 @@ func (d *DB) CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification
 		w.Version = version
 		return err
 	}
+	if w.Kind == waitKindTime && w.WaitState == waitResolved {
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET timer_fired = 1 WHERE id = ?`, w.OwnerRunID); err != nil {
+			return fmt.Errorf("store: commit wait: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		w.Version = version
 		return fmt.Errorf("store: commit wait: %w", err)
@@ -454,6 +459,10 @@ func endTransferredWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, to d
 	if _, err := tx.ExecContext(ctx, `UPDATE watches SET wait_state = 'pending',
 		wait_revision = (SELECT COALESCE(MAX(wait_revision), 0) FROM watches WHERE owner_run_id = ?1), version = version + 1
 		WHERE owner_run_id = ?1 AND member_id <> ?2 AND wait_state = 'registered'`, run, to); err != nil {
+		return err
+	}
+	// A count the earlier owner's reports ran up says nothing of the new one.
+	if _, err := tx.ExecContext(ctx, `UPDATE runs SET timer_resets = 0, timer_fired = 0 WHERE id = ?`, run); err != nil {
 		return err
 	}
 	ended, err := endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND member_id <> ?`, []any{run, to}, waitCancelled, waitHandedOver, "", at)

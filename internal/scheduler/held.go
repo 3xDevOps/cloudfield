@@ -210,7 +210,7 @@ func (s *Scheduler) bootPrompt(run domain.RunID) (message, text string, settle f
 			once  sync.Once
 			saved bool
 		)
-		return id, s.withWaits(p.ctx, run, p.prompt).TextWithAttachments(), func(rode bool) bool {
+		return id, p.prompt.TextWithAttachments(), func(rode bool) bool {
 			once.Do(func() { saved = s.settleBoot(run, p, rode) })
 			return saved
 		}
@@ -225,6 +225,7 @@ func (s *Scheduler) settleBoot(run domain.RunID, p parkedPrompt, rode bool) bool
 	switch {
 	case rode:
 		s.confirm(id)
+		s.promptAccepted(run)
 	case id != "":
 		refused = s.giveBack(id)
 	}
@@ -315,9 +316,6 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		// The session's mode now, not when the prompt was held: after a
 		// switch to Enhanced the terminal runs a login shell.
 		if next.member == nil || enhanced {
-			if next.member != nil {
-				next.prompt = s.withWaits(next.ctx, run, next.prompt)
-			}
 			s.acp.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
 			s.endTransfer(run)
 			continue
@@ -403,6 +401,7 @@ func (s *Scheduler) typePrompt(ctx context.Context, entry *supervised, p parkedP
 			return injectErr
 		}
 		s.confirm(id)
+		s.promptAccepted(p.run.ID)
 		return nil
 	})
 	if err == nil && stale {
@@ -444,7 +443,6 @@ func (s *Scheduler) typeHeld(p parkedPrompt) bool {
 	s.mu.Unlock()
 	err := acphost.ErrClosed
 	if entry != nil {
-		p.prompt = s.withWaits(p.ctx, p.run.ID, p.prompt)
 		var typed bool
 		if typed, err = s.typePrompt(p.ctx, entry, p, s.admit(p.run.ID)); err == nil && !typed {
 			return false

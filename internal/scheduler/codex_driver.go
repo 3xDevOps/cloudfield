@@ -167,11 +167,11 @@ func (d *appServerDriver) send(ctx context.Context, write func(context.Context, 
 		return err
 	}
 	d.s.confirm(prompt.MessageID)
+	d.s.promptAccepted(run.ID)
 	if err := d.s.answerReached(run.ID, sent); err != nil {
 		slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", err)
 	}
-	prompt.Note = ""
-	return d.pty.Annotate(context.WithoutCancel(ctx), ptyhost.RunSession(run.ID), member.DisplayName, member.Color, prompt.TextWithAttachments())
+	return d.pty.Annotate(context.WithoutCancel(ctx), ptyhost.RunSession(run.ID), member.DisplayName, member.Color, text)
 }
 
 // awaitConversation waits until entry's connection has one main
@@ -203,7 +203,6 @@ func (d *appServerDriver) deliverHeld(p parkedPrompt, deadline time.Time) {
 	d.s.mu.Unlock()
 	err := acphost.ErrClosed
 	if entry != nil {
-		p.prompt = d.s.withWaits(p.ctx, p.run.ID, p.prompt)
 		err = d.s.admit(p.run.ID)(func() error {
 			// Nothing is sent once the wait ends or the server stops.
 			wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
