@@ -1840,7 +1840,8 @@ Steps are in the order they ended, and each covers everything since the step
 before it. `total_ms` is the whole launch or wake; what it holds beyond the
 steps came after the last one. A launch or wake that fails logs no such
 line. A step that did not run is absent: a session in a Docker container has
-none of the steps from `image_ms` to `helper_boot_ms`, and a wake that
+none of the steps from `image_ms` to `helper_boot_ms`, but for
+`guest_setup_ms` when it has a setup script, and a wake that
 started the session from its disks has a launch's steps from `prepare_ms` to
 `helper_boot_ms` as well. A step that ran twice, as in such a wake or in a
 launch retried on an older image, is on the line twice.
@@ -1861,7 +1862,7 @@ launch retried on an older image, is on the line twice.
 | `unit_ms` | VM: `systemd-run` of the VM's unit. |
 | `hypervisor_ms` | VM: from the unit's start until Cloud Hypervisor made its API socket. Absent when the socket was there before `systemd-run` returned; `unit_ms` holds it then. |
 | `guest_boot_ms` | VM: the guest kernel's boot and the helper's mounts, until the helper answers. |
-| `guest_setup_ms` | VM: the session user's account and the checkout's git setup in the guest. |
+| `guest_setup_ms` | VM: the session user's account and the checkout's git setup in the guest. In a Docker container with a setup script: creating and starting the container, up to the script. |
 | `helper_boot_ms` | VM: the helper's `Boot`: the rest of the wait for the guest's swap file, the setup script, then the main process. |
 | `agent_ms` | Attaching to the agent. In a Docker container, also creating and starting the container. An Enhanced session's agent starts beside this step and goes on after the launch returned, on a line of its own. |
 | `wait_for_save_ms` | Wake: waiting for a save still in progress when the wake was asked for. |

@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
 import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
-import { takeLaunchImages } from '@/components/launch/launch-images'
+import { handLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
 import { LaunchHost, LaunchPage } from '@/components/launch/launch-page'
 import { NotesDrawer } from '@/components/launch/launch-note'
 import { loginNotes } from '@/components/launch/login-picker'
@@ -13,15 +13,16 @@ import { stationFold } from '@/components/launch/station-fold'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import type { AgentLogin, UsageProvider, UsageWindow } from '@/lib/types'
+import type { AgentLogin, Run, UsageProvider, UsageWindow } from '@/lib/types'
 import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
 import { useLaunchDefaults } from '@/store/launch-defaults'
-import { optimisticDeadlineMs } from '@/store/optimistic'
 import { stillAsked } from '@/routes/run/auto-allow'
 import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
+import { item, resetItems, say, ScriptedSession } from '@/test/acp-stream'
+import { StubSocket } from '@/test/stub-socket'
 import { agentInfo, alice, bob, otherWorkspace, run, runRecords, serverInfo, vera, workspace } from '@/test/fixtures'
 import { chooseModel, pickModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
@@ -1913,7 +1914,158 @@ describe('new run', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('says the launch is in flight, and past the deadline that it is still waiting', async () => {
+  describe('into an Enhanced session whose agent is still starting', () => {
+    // A stream stays open past its test, so each test launches its own session.
+    let id = 'run_starting'
+    const starting = () => run({ id, mode: 'acp', acp: true, task: 'Round the totals', status: 'running' })
+    const sockets = () => StubSocket.opened.filter((s) => s.url.includes(`/ws/acp/${id}`))
+    const press = async () => {
+      id += '_next'
+      StubSocket.install()
+      resetItems()
+      useStore.setState({ route: { name: 'launch', params: {} } })
+      vi.mocked(api.runLaunch).mockResolvedValueOnce(starting())
+      await open()
+      setTask('Round the totals')
+      await pickMode('Enhanced')
+      fireEvent.click(launchButton())
+      await waitFor(() => expect(sockets()).toHaveLength(1))
+      new ScriptedSession(sockets()[0]!).open({ live: false, starting: true })
+    }
+    /** The server ends the stream of a session that had no agent once it has one, and the page opens another. */
+    const agentUp = async () => {
+      act(() => sockets()[0]!.onclose?.({ code: 1012 }))
+      await waitFor(() => expect(sockets()).toHaveLength(2))
+      return new ScriptedSession(sockets()[1]!).open({})
+    }
+    const track = () => within(screen.getByRole('list', { name: 'Starting the session' })).getAllByRole('listitem').map((li) => li.dataset.state)
+
+    it('stays until the agent has taken the task, then opens the session once', async () => {
+      await press()
+      await waitFor(() => expect(track()).toEqual(['done', 'done', 'done', 'active']))
+      expect(useStore.getState().route.name).toBe('launch')
+      expect(useStore.getState().launchDraft).toBeNull()
+      const stream = await agentUp()
+      await waitFor(() => expect(track()).toEqual(['done', 'done', 'done', 'done']))
+      expect(useStore.getState().route.name).toBe('launch')
+      stream.items(item('turn_start', 1), say(1, 'user', 'Round the totals'))
+      await waitFor(() => expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: id } }))
+    })
+
+    const elsewhere = () => act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
+    const offersOpen = ['Session launched', { action: expect.objectContaining({ label: 'Open' }) }] as const
+
+    it('leaves the person where they went, and keeps no draft of what it launched', async () => {
+      const launched = vi.spyOn(toast, 'success')
+      await press()
+      await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      elsewhere()
+      await waitFor(() => expect(launched).toHaveBeenCalledWith(...offersOpen))
+      await agentUp()
+      expect(useStore.getState().route.name).toBe('memory')
+      expect(useStore.getState().closedLaunchDrafts).toEqual([])
+    })
+
+    it('leaves the person where they went at the earlier checkpoints too', async () => {
+      const launched = vi.spyOn(toast, 'success')
+      const answer = Promise.withResolvers<Run>()
+      id += '_next'
+      StubSocket.install()
+      vi.mocked(api.runLaunch).mockReturnValueOnce(answer.promise)
+      useStore.setState({ route: { name: 'launch', params: {} } })
+      const view = render(<LaunchPage open />)
+      await waitFor(() => expect(launchButton().disabled).toBe(false))
+      setTask('Round the totals')
+      await pickMode('Enhanced')
+      fireEvent.click(launchButton())
+      elsewhere()
+      view.rerender(<LaunchPage open={false} />)
+      await act(async () => answer.resolve(starting()))
+      await waitFor(() => expect(launched).toHaveBeenCalledWith(...offersOpen))
+      expect(useStore.getState().route.name).toBe('memory')
+    })
+
+    it('still sends the images once the agent has the task', async () => {
+      await press()
+      handLaunchImages(id, [new File(['png'], 'a.png', { type: 'image/png' })])
+      elsewhere()
+      const stream = await agentUp()
+      expect(api.runInject).not.toHaveBeenCalled()
+      stream.items(item('turn_start', 1), say(1, 'user', 'Round the totals'))
+      await waitFor(() => expect(api.runInject).toHaveBeenCalledWith(id, '', expect.any(String), expect.objectContaining({ attachments: [expect.any(String)] })))
+    })
+
+    it('settles the question it answers without waiting for the agent', async () => {
+      withFollowUpWorkspace()
+      useStore.getState().openLaunchWithTask('Round the totals', undefined, followUp)
+      await press()
+      await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
+      expect(useStore.getState().route.name).toBe('launch')
+    })
+
+    it('does not keep what it launched when a closed draft is restored over it', async () => {
+      act(() => { useStore.getState().closeLaunchDraft(draft({ id: 'older', task: 'an older task' })) })
+      await press()
+      await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: /^Restore/ }))
+      expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).not.toContain('Round the totals')
+    })
+  })
+
+  it('takes a task off New session once it is launched, when it was closed and restored meanwhile', async () => {
+    const answer = Promise.withResolvers<Run>()
+    vi.mocked(api.runLaunch).mockReturnValueOnce(answer.promise)
+    useStore.setState({ route: { name: 'launch', params: {} } })
+    render(<LaunchHost />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('Round the totals')
+    await pickMode('Enhanced')
+    fireEvent.click(launchButton())
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    const [kept] = useStore.getState().closedLaunchDrafts
+    act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
+    act(() => {
+      useStore.getState().restoreClosedLaunchDraft(kept!.id, null)
+      useStore.setState({ route: { name: 'launch', params: {} } })
+    })
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('Round the totals')
+    await act(async () => answer.resolve(run({ id: 'run_restored', mode: 'acp', acp: true, task: 'Round the totals', status: 'running' })))
+    await waitFor(() => expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe(''))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(useStore.getState().launchDraft).toBeNull()
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+  })
+
+  it('leaves the person where they went when an Enhanced launch waits for room, and sends its images once it starts', async () => {
+    StubSocket.install()
+    resetItems()
+    const said = vi.spyOn(toast, 'message')
+    const answer = Promise.withResolvers<Awaited<ReturnType<typeof api.runLaunchOrWait>>>()
+    useStore.setState({ info: { ...serverInfo, features: ['launch-wait'] }, route: { name: 'launch', params: {} } })
+    vi.mocked(api.runLaunchOrWait).mockReturnValueOnce(answer.promise)
+    const view = render(<LaunchPage open />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('Round the totals')
+    await pickMode('Enhanced')
+    fireEvent.click(launchButton())
+    handLaunchImages('run_w', [new File(['png'], 'a.png', { type: 'image/png' })])
+    act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
+    view.rerender(<LaunchPage open={false} />)
+    await act(async () => answer.resolve({
+      waiting: { id: 'run_w', workspace_id: workspace.id, harness: 'claude', task: 'Round the totals', state: 'waiting', refusal: 'No memory.', attempts: 1, passed: 0, created_at: '2026-12-22T12:00:00Z', expires_at: '2026-12-22T16:00:00Z' },
+    } as Awaited<ReturnType<typeof api.runLaunchOrWait>>))
+    await waitFor(() => expect(said).toHaveBeenCalledWith('The launch waits and starts by itself.', { description: 'No memory.', action: expect.objectContaining({ label: 'Open' }) }))
+    expect(useStore.getState().route.name).toBe('memory')
+
+    act(() => useStore.getState().upsertRun(run({ id: 'run_w', mode: 'acp', acp: true, task: 'Round the totals', status: 'running' })))
+    await waitFor(() => expect(StubSocket.opened.filter((s) => s.url.includes('/ws/acp/run_w'))).toHaveLength(1))
+    expect(api.runInject).not.toHaveBeenCalled()
+    new ScriptedSession(StubSocket.last()).open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
+    await waitFor(() => expect(api.runInject).toHaveBeenCalledWith('run_w', '', expect.any(String), expect.objectContaining({ attachments: [expect.any(String)] })))
+  })
+
+  it('shows where a launch that takes a moment is, until it is refused', async () => {
     const answer = Promise.withResolvers<never>()
     vi.mocked(api.runLaunch).mockReturnValueOnce(answer.promise)
     await open()
@@ -1922,13 +2074,15 @@ describe('new run', () => {
       fireEvent.click(launchButton())
       expect(launchButton().getAttribute('aria-busy')).toBe('true')
       expect(screen.getByText('Launching…')).toBeDefined()
-      act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
-      expect(screen.getByText('Still waiting for the server…')).toBeDefined()
+      expect(screen.queryByRole('list', { name: 'Starting the session' })).toBeNull()
+      act(() => vi.advanceTimersByTime(200))
+      expect(within(screen.getByRole('list', { name: 'Starting the session' })).getAllByRole('listitem').map((li) => li.dataset.state)).toEqual(['active', 'next', 'next', 'next'])
     } finally {
       vi.useRealTimers()
     }
     await act(async () => answer.reject(new Error('scheduler: harness update timed out')))
     expect((await screen.findByRole('alert')).textContent).toBe('Launch failed scheduler: harness update timed out')
+    expect(screen.queryByRole('list', { name: 'Starting the session' })).toBeNull()
     expect(launchButton().disabled).toBe(false)
     expect(useStore.getState().route.name).toBe('launch')
   })

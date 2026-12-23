@@ -181,7 +181,7 @@ function claim(current: Job, late: boolean): boolean {
   const card = frame?.querySelector<HTMLElement>('[data-slot=chat-card]')
   const composer = card?.querySelector<HTMLElement>('[data-slot=composer]') ?? null
   const rows = card?.querySelector<HTMLElement>('.xterm-rows')
-  const loaded = Boolean(card?.querySelector('[data-slot=first-message], [aria-label="Session overview"]'))
+  const loaded = Boolean(card?.querySelector('[data-slot=first-message], [aria-label="Session overview"]:not(:has([data-slot=launch-track]))'))
   const way = chooseWay(current.mode, prefersReducedMotion(), { card: card !== undefined, composer: composer !== null, loaded, rows: Boolean(rows?.firstElementChild) }, late)
   if (!way) return false
   current.shield.remove()

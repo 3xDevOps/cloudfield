@@ -124,7 +124,8 @@ func (s *Server) resumeRun(ctx context.Context, member domain.MemberID, run *dom
 	}
 	started := false
 	switch sandbox := s.cfg.Runs.Sandbox(id); {
-	case sandbox.State == protocol.SandboxStarting:
+	// A launch may be paused at any step, which the scheduler's resume ends.
+	case sandbox.State == protocol.SandboxStarting && run.Status != domain.RunProvisioning:
 	case released(sandbox):
 		started = true
 		hold, admin := scheduler.AdminResume(ctx)

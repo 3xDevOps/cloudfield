@@ -2123,7 +2123,7 @@ where a resend is deduped or refused and the eventual result still shows:
 | Composer **Send** and the Enhanced pill's Send, Steer and Queue | Sending… | Yes: the draft keeps its idempotency key, so a resend delivers once |
 | Enhanced pill's **Interrupt**, **Stop waiting** and **Resume**, and a session option | None: the pill dims | No: these carry no key, so a late interrupt could stop the turn sent after it |
 | **Create workspace** | Creating… | No: `workspace.add` carries no idempotency key |
-| **Launch** (New session) | Launching… | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, and a refusal shows as a toast |
+| **Launch** (New session) | The checkpoints of the start over the box | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, except an Enhanced one, whose toast offers **Open** instead and whose images are still sent, and a refusal shows as a toast |
 | Close dialog **Merged** / **Abandoned**, over another verb's pending prediction | Closing… | The dialog's **Cancel** closes it at any time; the answer shows as a toast |
 | Workspace settings **Save**, budget **Set** / **Clear budget** | Saving… / Clearing… | The dialog's own **Cancel** closes it at any time; the call sets values, so a repeat is harmless |
 | **Save identity** | Saving… | No: a second save could reach the server before the first and be overwritten by it |
@@ -3544,6 +3544,8 @@ while the agent starts would reach it ahead of the task. If the send fails, a
 toast shows the error and the images wait in the composer as attachments.
 Leaving the session page before the send holds the images until you return
 to it; reloading the page drops them, since the draft does not keep images.
+A launch left before it opened its session sends them at that same point from
+wherever you are, also when it first had to wait for room.
 Where the Task box takes no images, an image pasted into it shows an info
 toast that says where images can go, naming Enhanced when the gateway
 offers images; the Assistant composer and the Message
@@ -8060,9 +8062,11 @@ in **Needs you**.
   "Starting sandbox" with its step, "Sandbox did not start" with the error,
   or, in an older server's event, "Sandbox removed at its disk limit" with
   the size it reached. A `run.sleep`
-  with `reread: true` carries only a new measure of the sandbox's size: it
-  patches the session and is left out of the feed, and with **Show** set to
-  Sleep it reads "Sandbox measured" with the size. `run.retention`, which servers before this release sent, also sets
+  with `reread: true` carries only a new measure of the sandbox's size, or
+  the step a launch is at or its end: it patches the session and is left out
+  of the feed. With **Show** set to Sleep it reads "Sandbox measured" with
+  the size, "Starting sandbox" with the launch's step, or, for a launch's
+  end with no measure yet, "Sandbox up". `run.retention`, which servers before this release sent, also sets
   `container_retained_until` and `cleanup_pending` on the session, which
   Resume reads. Its older rows still read, with no business-state mark: the
   grace deadline, pending cleanup and its diagnostic. **Show** no longer

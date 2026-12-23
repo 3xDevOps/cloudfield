@@ -173,6 +173,28 @@ func TestASecondResumeNeverWaitsOnTheBuildOfTheFirst(t *testing.T) {
 	}
 }
 
+// A launch still provisioning may be paused, and its resume is the
+// scheduler's to do, not a build's to finish.
+func TestAResumeOfALaunchUnderWayReachesTheScheduler(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	row, err := e.db.GetRun(t.Context(), e.run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Status = domain.RunProvisioning
+	if err = e.db.UpdateRun(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	e.runs.noSandbox(e.run.ID, scheduler.SandboxState{State: protocol.SandboxStarting, Step: protocol.SandboxStepSetup})
+	if perr := call(t, e, e.member.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(e.run.ID)}, nil); perr != nil {
+		t.Fatalf("run.resume of a launch under way: %+v", perr)
+	}
+	if calls, want := e.runs.Calls(), []string{fmt.Sprintf("resume:%s:%s", e.run.ID, e.member.ID)}; !slices.Equal(calls, want) {
+		t.Fatalf("scheduler calls = %v, want %v", calls, want)
+	}
+}
+
 // loginModes records the mode each login choice is asked for.
 type loginModes struct {
 	*fakeRuns

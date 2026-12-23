@@ -41,15 +41,21 @@ const (
 	SandboxReleasing = "releasing"
 )
 
-// The steps a sandbox start goes through, worded for a person.
-// SandboxStepSaveEarlier is first when the sandbox an ended session kept
-// from an older server has not been saved and deleted yet.
+// The steps a sandbox start goes through, worded for a person. A launch
+// goes through SandboxStepCheckout, SandboxStepStart, SandboxStepSetup and
+// SandboxStepAgent, and a new sandbox for a session made before through
+// SandboxStepStart, SandboxStepCheckout, SandboxStepSetup and
+// SandboxStepConversation; a step the start does not have, or its runtime
+// cannot tell apart, is passed over. SandboxStepSaveEarlier is first when
+// the sandbox an ended session kept from an older server has not been saved
+// and deleted yet.
 const (
 	SandboxStepSaveEarlier  = "Saving earlier work"
 	SandboxStepStart        = "Starting sandbox"
 	SandboxStepCheckout     = "Checking out the branch"
 	SandboxStepSetup        = "Running setup"
 	SandboxStepConversation = "Reopening the conversation"
+	SandboxStepAgent        = "Starting the agent"
 )
 
 // The steps an end or a release goes through, worded for a person.
@@ -65,15 +71,16 @@ const (
 )
 
 // RunSandbox is a session's sandbox. Step is the step a start, an end or a
-// release is at, while State is starting, ending or releasing. Error is why
-// the last start failed or was refused; no start begins without a person
-// while it is set. While State is ending or releasing, Error is instead why
-// the last boot or sandbox removal failed, set only while it waits to try
-// again from RetryAt (RFC 3339). ReleasedAt is when the sandbox went, while
-// State is none. EndedBefore is the status the session had before
-// run.resume reopened it, kept until a start succeeds: run.close then
-// writes that status back instead of a new end. Disk is the sandbox's size
-// at the server's last measure, absent while it has none.
+// release is at, while State is starting, ending or releasing; State is
+// starting while a launch provisions too. Error is why the last start failed
+// or was refused; no start begins without a person while it is set. While
+// State is ending or releasing, Error is instead why the last boot or
+// sandbox removal failed, set only while it waits to try again from RetryAt
+// (RFC 3339). ReleasedAt is when the sandbox went, while State is none.
+// EndedBefore is the status the session had before run.resume reopened it,
+// kept until a start succeeds: run.close then writes that status back
+// instead of a new end. Disk is the sandbox's size at the server's last
+// measure, absent while it has none.
 type RunSandbox struct {
 	State       string   `json:"state"`
 	Step        string   `json:"step,omitempty"`

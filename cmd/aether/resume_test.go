@@ -126,6 +126,23 @@ func TestResumeOfAnOpenSessionWithNoSandboxSaysItIsStarting(t *testing.T) {
 	}
 }
 
+// The server refuses a message to a session whose launch is under way.
+func TestResumeOfAPausedLaunchPromisesNoDelivery(t *testing.T) {
+	paused := protocol.Run{ID: "r1", Status: "provisioning", Mode: "tui", Paused: true,
+		Sandbox: &protocol.RunSandbox{State: protocol.SandboxStarting, Step: protocol.SandboxStepSetup}}
+	after := paused
+	after.Paused = false
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunResume: {result: struct{}{}},
+		protocol.MethodRunGet:    reads(paused, after),
+	})
+	var out bytes.Buffer
+	want := "session r1 provisioning\nun-paused the session\nits sandbox is starting: Running setup\n"
+	if err := resumeRun(c, &out, protocol.RunResumeParams{RunID: "r1"}); err != nil || out.String() != want {
+		t.Fatalf("resume printed %q (%v), want %q", out.String(), err, want)
+	}
+}
+
 func TestReopenIsResume(t *testing.T) {
 	for _, name := range []string{"resume", "reopen"} {
 		for _, args := range [][]string{nil, {"r1", "r2"}, {"--on-its-own"}} {

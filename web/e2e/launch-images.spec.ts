@@ -49,11 +49,12 @@ test('images attached at launch reach the new session as its next message', asyn
       if (opened) return
       opened = true
       const head = {
-        ok: true, seq: 1, replay: 1, epoch: 0, live: true, has_control: true, control_generation: 1,
+        ok: true, seq: 2, replay: 2, epoch: 0, live: true, has_control: true, control_generation: 1,
         state: { turn_in_flight: true, queued: 0, pending: [], last_activity: now, prompt_images: true },
       }
       const start = { seq: 1, item: { seq: 1, epoch: 0, time: now, turn: 1, kind: 'turn_start' } }
-      ws.send([head, start].map((frame) => JSON.stringify(frame)).join('\n'))
+      const task = { seq: 2, item: { seq: 2, epoch: 0, time: now, turn: 1, kind: 'message', message: { role: 'user', message_id: 'task', text: run.task, complete: true } } }
+      ws.send([head, start, task].map((frame) => JSON.stringify(frame)).join('\n'))
     })
   })
   await page.route('**/api/v1/terminal.image', async (route) => {
