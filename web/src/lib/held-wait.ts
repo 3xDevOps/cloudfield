@@ -14,7 +14,7 @@ export interface HeldWait {
   deadline: string
   time?: 'set' | 'check-back'
   /** The running command that keeps the session awake; `command` and `startedAt` reach only the session's owner and admins. */
-  awake?: { terminal: string; command?: string; startedAt?: string }
+  awake?: { terminal?: string; command?: string; startedAt?: string }
 }
 
 // Mirrors readWaitTime in internal/watch/wait.go.
@@ -23,6 +23,25 @@ const checkBackPrefix = 'check-back Cloudfield set'
 /** A time the server added so that a session waiting on its subsessions looks again. */
 export const isCheckBack = (w: WaitCondition) => w.kind === 'time' && w.summary.startsWith(checkBackPrefix)
 
+// Mirrors waitName in internal/scheduler/wait.go.
+const kindName: Record<WaitCondition['kind'], string> = {
+  pr_merged: "a pull request's merge",
+  pr_checks: "a pull request's checks",
+  commit_checks: "a commit's checks",
+  run_finished: "another session's end",
+  run_reported: "another session's report",
+  terminal_exited: "a terminal command's exit",
+  time: 'a set time',
+}
+
+/** What a condition is, in place of a target the server keeps from this reader (readWaitText in internal/sshd/run_wait.go). */
+export function hiddenTarget(w: WaitCondition): string | undefined {
+  const given = w.kind === 'run_finished' || w.kind === 'run_reported' ? w.run_id
+    : w.kind === 'terminal_exited' ? w.spec.startsWith('terminal:')
+      : w.kind === 'time' || w.repo
+  return given ? undefined : kindName[w.kind]
+}
+
 export const terminalOf = (w: WaitCondition) => w.spec.split(':')[1] ?? w.spec
 
 /** `release`, or a commit cut to 8 digits, with `repo` before it. */
@@ -30,6 +49,8 @@ export const commitOf = (w: WaitCondition, repo = w.repo) =>
   `${repo}@${w.spec.slice(w.spec.indexOf('@') + 1).replace(/^([0-9a-f]{8})[0-9a-f]{32}$/, '$1')}`
 
 function target(w: WaitCondition, session: string): string {
+  const hidden = hiddenTarget(w)
+  if (hidden) return `on ${hidden}`
   switch (w.kind) {
     case 'pr_merged':
       return `on ${w.repo}#${w.number} to merge`
@@ -81,7 +102,7 @@ export function heldWait(run: Run, session: (id: string) => string, paused: bool
     ...(failing(w) && { unreadSince: w.source_checked_at ?? null }),
     deadline: w.expires_at,
     ...(w.kind === 'time' && { time: isCheckBack(w) ? 'check-back' : 'set' }),
-    ...(awake && { awake: { terminal: terminalOf(w), command: w.observed.command, startedAt: w.observed.started_at } }),
+    ...(awake && { awake: { terminal: hiddenTarget(w) ? undefined : terminalOf(w), command: w.observed.command, startedAt: w.observed.started_at } }),
   }
 }
 
@@ -115,7 +136,7 @@ export function heldLine(held: HeldWait, now: number, still = false): string {
   const { terminal, command, startedAt } = held.awake
   const why = `${still ? 'Still waiting, awake' : 'Awake'} because a command is running`
   return facts(
-    command && startedAt ? `${why}: ${command}, since ${clock(startedAt, now)}` : `${why} in terminal ${terminal}`,
+    command && startedAt ? `${why}: ${command}, since ${clock(startedAt, now)}` : `${why} in ${terminal ? `terminal ${terminal}` : 'its terminal'}`,
     !(command && startedAt) && `waiting ${since}`,
     held.more > 0 && `+${held.more} more ${held.more === 1 ? 'wait' : 'waits'}`,
     ...read,

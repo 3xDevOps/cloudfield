@@ -59,6 +59,15 @@ describe('the line of a held wait', () => {
     expect(words([{ ...terminal, observed: {} }]).detail).toBe(`Awake because a command is running in terminal build / waiting since ${clock(-20)} / checked 1m ago / deadline ${clock(900)}`)
   })
 
+  it('says only the kind of a wait whose target the server hides', () => {
+    const line = "Only Ada and this session's own sessions' agents can read what a carried session writes."
+    const hidden = { spec: line, repo: undefined, number: undefined, run_id: undefined, observed: {} }
+    expect(words([wait(hidden)]).detail).toBe(`Waiting on a commit's checks ${facts}`)
+    expect(words([wait({ ...hidden, kind: 'pr_merged' })]).detail).toBe(`Waiting on a pull request's merge ${facts}`)
+    expect(words([wait({ ...hidden, kind: 'run_reported' })]).detail).toBe(`Waiting on another session's report ${facts}`)
+    expect(words([{ ...terminal, ...hidden }]).detail).toBe(`Awake because a command is running in its terminal / waiting since ${clock(-20)} / checked 1m ago / deadline ${clock(900)}`)
+  })
+
   it('takes the newer of the condition and the server for the check time', () => {
     const old = wait({ last_checked_at: at(-30) })
     expect(words([old]).detail).toContain('checked 1m ago')
@@ -68,9 +77,9 @@ describe('the line of a held wait', () => {
   it('says since when the status is unknown instead of a check that found nothing', () => {
     const unknown = { kind: 'source_unknown', detail: 'the condition: status unknown', verified_at: at(-50) } as const
     const failing = wait({ consecutive_failures: 2, source_checked_at: at(-50), expires_at: at(800) })
-    const shown = show([time, failing], { wait: { ...unknown, error: 'conditions unreadable' } })
+    const shown = show([time, failing], { wait: unknown })
     expect(plain(stateWords(shown, undefined, now).detail)).toBe(
-      `Waiting on checks acme/app@release (+1 more) since ${clock(-20)} / status unknown since ${clock(-50)} / deadline ${clock(800)} / last error: conditions unreadable`)
+      `Waiting on checks acme/app@release (+1 more) since ${clock(-20)} / status unknown since ${clock(-50)} / deadline ${clock(800)}`)
     expect(toneOf(shown)).toBe('wait-unknown')
     expect(words([wait({ consecutive_failures: 1, source_checked_at: undefined })], { wait: unknown }).detail).toContain(' / status never read / ')
     // Late, not failing: the server's words say what is not known.

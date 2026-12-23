@@ -11,7 +11,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { api, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, message } from '@/lib/format'
-import { commitOf, isCheckBack, terminalOf } from '@/lib/held-wait'
+import { commitOf, hiddenTarget, isCheckBack, terminalOf } from '@/lib/held-wait'
 import { memberName } from '@/lib/member-name'
 import { allowed } from '@/lib/permissions'
 import { runLabel } from '@/lib/status'
@@ -74,6 +74,7 @@ function Target({ wait, repoName, name }: { wait: WaitCondition; repoName?: stri
     )
   }
   if (wait.kind === 'time') return <time dateTime={wait.expires_at} title={new Date(wait.expires_at).toLocaleString()} className="min-w-0 break-words">{name}</time>
+  if (hiddenTarget(wait)) return <span className="min-w-0 break-words">{name}</span>
   return (
     <span className="line-clamp-2 min-w-0 break-words">
       {wait.kind === 'terminal_exited' && 'Terminal '}
@@ -114,7 +115,8 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const repoName = wait.repo?.slice(wait.repo.indexOf('/') + 1)
   const timed = wait.kind === 'time'
   const checkBack = isCheckBack(wait)
-  const name = repoName && wait.number ? `${repoName}#${wait.number}`
+  const hidden = hiddenTarget(wait)
+  const name = hidden ? hidden.charAt(0).toUpperCase() + hidden.slice(1) : repoName && wait.number ? `${repoName}#${wait.number}`
     : wait.kind === 'commit_checks' ? commitOf(wait, repoName)
       : wait.kind === 'terminal_exited' ? terminalOf(wait)
         : timed ? clockTime(wait.expires_at, now)
@@ -163,7 +165,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
           <StatusMark tone={tone} label={stateLabel[wait.state]} className="mt-0.75" />
           <p className="flex min-w-0 flex-1 items-baseline gap-1 text-ui font-medium">
             <Target wait={wait} repoName={repoName} name={name} />
-            {pending && verb[wait.kind] && <span className="shrink-0">{verb[wait.kind]}</span>}
+            {pending && !hidden && verb[wait.kind] && <span className="shrink-0">{verb[wait.kind]}</span>}
           </p>
           <Badge tone={tone} className="shrink-0">{badge}</Badge>
           {!pending && (

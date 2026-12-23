@@ -2720,7 +2720,7 @@ reads "Waiting for ...", which moves to the tooltip as "The agent reported:
 | `wait.kind` | Detail | Mark |
 | --- | --- | --- |
 | `condition` | the held condition's line, below; without one, "Waiting on *detail* / checked 2m ago", aging with the half-minute clock | the state's |
-| `source_unknown` | the held condition's line with "status unknown since 01:10" for its check, then " / last error: *error*"; without a condition whose reads fail, "Waiting on *detail* since 01:10: *error*". The time is the last successful read's and the error is verbatim; the last status never shows as current | Hourglass, muted |
+| `source_unknown` | the held condition's line with "status unknown since 01:10" for its check; without a condition whose reads fail, "Waiting on *detail* since 01:10: *error*". The time is the last successful read's and the error is verbatim; the last status never shows as current | Hourglass, muted |
 | `system_fault`, still waiting | "Wait fault: *detail* — *error*" | Hourglass, failed colour |
 | `system_fault`, Needs you | the Needs you reason, then " — *error*" | Question mark |
 | `unverified` | the agent's summary; the tooltip adds "Not verified: the wait names no condition Cloudfield can check." | the state's |
@@ -2734,6 +2734,11 @@ since 14:02 / ...". A session that shows another state and still holds a
 condition gets the line as `still` ("Still waiting on ..."), beside its own label
 and detail; none while its agent works. A time shows no check: the server compares
 it with its clock.
+
+A reader the server keeps the target from gets its kind in the words the server
+uses for every member: "Waiting on a pull request's checks since 14:02 / ...". A
+condition the reader may not see at all is not in `wait_conditions`; the line is then
+the server's *detail*, which names only the kind.
 
 The server publishes no event for a check that changed nothing. The check time shown
 is the newer of the condition's `last_checked_at` and `wait.verified_at`, which

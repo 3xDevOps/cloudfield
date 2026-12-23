@@ -417,7 +417,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 // and, while it is pending, its deadline. A time leaves the check empty: it
 // is only compared with the clock.
 func waitCells(wc protocol.WaitCondition) string {
-	cells := []string{fmt.Sprintf("%s %s %s", wc.ID, wc.Spec, cmp.Or(wc.Outcome, wc.State))}
+	cells := []string{fmt.Sprintf("%s %s %s", wc.ID, printable(wc.Spec), cmp.Or(wc.Outcome, wc.State))}
 	if wc.CreatedAt != "" {
 		cells = append(cells, "since "+wholeSeconds(wc.CreatedAt))
 	}

@@ -478,6 +478,11 @@ facts:
 | Reported something else, such as `answered`, and still holds a wait | Its own state and summary, then `Still waiting on acme/app#7 to merge since 14:02 / ...` |
 | Waits on a source Cloudfield cannot read now | `status unknown since 14:20` in place of `checked` |
 
+Another member of the workspace reads the same line without the command's name:
+`Awake because a command is running in terminal build / waiting since 14:02 /
+...`. A wait on a repository or session they may not see reads only as its kind,
+`Waiting on a pull request's checks / checked 1m ago`.
+
 The tooltip has the exact times. The session's **Details** list every wait under
 **Waiting until** with **Since**, **Last checked** (the last try), **Last
 verified** (the last try that got an answer), **Next check** and **Deadline**.

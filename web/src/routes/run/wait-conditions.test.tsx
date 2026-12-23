@@ -215,6 +215,7 @@ describe('waiting until', () => {
       wait({ id: 'w4', ...other, spec: 'time:24h', kind: 'time', expires_at: at, summary: 'check-back Cloudfield set while you wait on subsessions, due at 13:00:00Z on 2026-08-14' }),
       wait({ id: 'w5', ...other, spec: 'terminal:test:exited', kind: 'terminal_exited', state: 'resolved', outcome: 'exited', observed: { command: 'go', exit_code: 2 }, resolved_at: ago(minute), delivered_at: ago(minute) }),
     ]
+    conditions.push(wait({ id: 'w6', ...other, spec: 'Only Ada can read this.', kind: 'pr_checks' }))
     const waiting = run({ wait_conditions: conditions })
     setUp(waiting)
     render(<WaitConditions run={toRecord(waiting)} inset={false} client={fakeApi()} />)
@@ -224,6 +225,7 @@ describe('waiting until', () => {
     expect(row('terminal:build:exited')).toMatch(/^Terminal buildexitsPending.*Commandmake, running since/)
     expect(row('time:24h')).toContain(`${clockTime(at)}PendingSet by Cloudfield, so the agent looks at its subsessions again.Since`)
     expect(row('time:24h')).not.toMatch(/while you wait|Last checked/)
+    expect(row('Only Ada can read this.')).toMatch(/^A pull request's checksPending/)
     expect(row('terminal:test:exited')).toMatch(/Exited.*Exit status2/)
   })
 

@@ -257,7 +257,7 @@ export function waitLine(wait: ShownWait | undefined, state: PresentationState, 
   if (!wait?.detail || wait.kind === 'unverified') return undefined
   const error = wait.error ? `: ${wait.error}` : ''
   if (wait.kind === 'system_fault') return state === 'needs-you' ? wait.error || undefined : `Wait fault: ${wait.detail}${error}`
-  if (wait.held) return `${heldLine(wait.held, now)}${wait.error ? ` / last error: ${wait.error}` : ''}`
+  if (wait.held) return heldLine(wait.held, now)
   const at = wait.verified_at
   if (wait.kind === 'source_unknown') return `Waiting on ${wait.detail}${at ? ` since ${clockTime(at, now)}` : ''}${error}`
   const age = at && compactAge(at, now)
