@@ -299,9 +299,9 @@ func TestStartHostNetwork(t *testing.T) {
 	// Of the host itself a VM opens the DNS relay alone, and the host's own
 	// connections into a VM are still answered.
 	relay := strings.LastIndex(string(rules), "meta mark set meta mark | 0x1000000 accept\n\t\tip daddr 10.200.0.1 udp dport")
-	itself := strings.Index(string(rules), `iifname "aethervm*" ct state new fib daddr type local reject with icmpx admin-prohibited`)
+	itself := strings.Index(string(rules), "\t\tiifname \"aethervm*\" ct state != { established, related } reject with icmpx admin-prohibited\n")
 	if relay < 0 || itself < relay {
-		t.Errorf("the host's own addresses are not rejected after its DNS relay is let through:\n%s", rules)
+		t.Errorf("what else reaches the host itself, at any address, is not rejected after its DNS relay is let through:\n%s", rules)
 	}
 }
 

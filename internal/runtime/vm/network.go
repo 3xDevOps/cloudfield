@@ -250,7 +250,7 @@ table inet {{.Table}} {
 		ip daddr {{.Proxy}} udp dport {{.DNSUDP}} drop
 		ip daddr {{.Proxy}} tcp dport {{.DNSTCP}} drop
 {{- if .Primary}}
-		iifname "{{.Taps}}*" ct state new fib daddr type local reject with icmpx admin-prohibited
+		iifname "{{.Taps}}*" ct state != { established, related } reject with icmpx admin-prohibited
 {{- end}}
 	}
 	chain forward {
