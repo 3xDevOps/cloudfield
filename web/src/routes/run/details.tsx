@@ -95,8 +95,8 @@ export function FoldSection({ id, title, count, foldedBadge, inset, action, pinn
   return (
     <Collapsible asChild open={!folded} onOpenChange={onPress}>
       <section ref={section} id={id} tabIndex={-1} aria-label={title} className={cn('flex flex-col gap-2 border-b border-seam py-2.5 last:border-b-0', focusRingInset, inset && 'px-4')}>
-        <div className="flex items-center gap-1.5">
-          <h2 className="-ml-2.5 min-w-0 flex-1 last:-mr-2.5">
+        <div className={cn('-ml-2.5 flex items-center gap-1.5', !action && '-mr-2.5')}>
+          <h2 className="min-w-0 flex-1">
             <CollapsibleTrigger className="h-7.5 gap-2 px-2.5 coarse:h-11 [&>svg:first-child]:size-3.5 [&>svg:first-child]:text-icon-faint">
               <span className="min-w-0 truncate font-medium text-text">{title}</span>{' '}
               {count !== undefined && count > 0 && <span className="text-muted tabular-nums">{count}</span>}
