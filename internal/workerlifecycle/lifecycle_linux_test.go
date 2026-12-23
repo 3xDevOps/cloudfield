@@ -311,6 +311,9 @@ func (noPoints) SaveState(context.Context, workerrecovery.Session, workerrecover
 	return artifact.Point{}, errors.New("no point in this test")
 }
 func (noPoints) CheckState(context.Context, artifact.Point) error { return nil }
+func (noPoints) Known(context.Context, artifact.Point) ([]artifact.Digest, func(artifact.Digest) ([]byte, error), error) {
+	return nil, nil, nil
+}
 func (noPoints) StatePoints(context.Context, domain.RunID) ([]artifact.Point, error) {
 	return nil, nil
 }

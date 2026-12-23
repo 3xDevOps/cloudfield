@@ -26,6 +26,7 @@ type Worker interface {
 type Recovery interface {
 	SaveState(ctx context.Context, src workerrecovery.Session, state workerrecovery.State) (artifact.Point, error)
 	CheckState(ctx context.Context, point artifact.Point) error
+	Known(ctx context.Context, point artifact.Point) (blocks []artifact.Digest, read func(artifact.Digest) ([]byte, error), err error)
 }
 
 var _ Recovery = (*workerrecovery.Controller)(nil)
@@ -160,6 +161,13 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 				case !errors.Is(check, artifact.ErrCorrupt):
 					return fmt.Errorf("workerpoint: check the kept point of session %s: %w", s.Run, check)
 				}
+			}
+		}
+		// What is kept of the newest point does not cross the link again. A
+		// point whose manifest does not read back only makes the copy whole.
+		if e.Known != nil && len(points) > 0 {
+			if blocks, read, knownErr := p.Recovery.Known(ctx, points[0]); knownErr == nil {
+				e.Known(blocks, read)
 			}
 		}
 		var saveErr error

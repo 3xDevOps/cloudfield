@@ -18,6 +18,11 @@ import (
 // each an ExportLine of at most ExportMaxLine bytes: Body asks for the
 // bytes of the state disk and then of the checkout, and OK or Error ends
 // the export. The worker answers an OK with the one byte ExportEnded.
+//
+// Where the header's Blocks is artifact.BlockSize, the controller may ask
+// with a line with Blocks in place of Body. Have digests of 32 bytes follow
+// that line, those of the blocks it keeps of the disk, in order and all
+// zero for one it lacks, and the worker answers with SendBlocks.
 const (
 	ExportMaxAsk    = 512
 	ExportMaxHeader = 4096
@@ -63,13 +68,18 @@ type ExportHeader struct {
 	Size           int64                   `json:"size"`
 	CheckoutSize   int64                   `json:"checkout_size"`
 	CheckoutDigest artifact.Digest         `json:"checkout_digest"`
+	// Blocks is the size of the blocks the worker can send the state disk
+	// in, 0 where it sends it whole.
+	Blocks int64 `json:"blocks,omitempty"`
 }
 
 // ExportLine is one answer of the controller.
 type ExportLine struct {
-	Body  bool   `json:"body,omitempty"`
-	OK    bool   `json:"ok,omitempty"`
-	Error string `json:"error,omitempty"`
+	Body   bool   `json:"body,omitempty"`
+	Blocks bool   `json:"blocks,omitempty"`
+	Have   int    `json:"have,omitempty"`
+	OK     bool   `json:"ok,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // WriteExportLine writes line as ReadExportLine reads it.
