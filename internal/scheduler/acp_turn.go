@@ -56,10 +56,6 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 		entry.warning = st.Warning
 	}
 	d.s.mu.Unlock()
-	// A turn an earlier connection left open ended here, not in OnTurnEnd.
-	if st.Reason == "interrupted" && !oneShot {
-		d.turnEnded(entry, st.Reason)
-	}
 	switch {
 	case st.Working || st.Failed != nil:
 	case refused != nil:

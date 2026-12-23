@@ -24,6 +24,13 @@ func TestMailToASessionItsProviderRefuses(t *testing.T) {
 	h.peers.pair(a, b, "shared.go")
 	h.peers.pair(c, b, "shared.go")
 	ctx := t.Context()
+	// Read, though no later inbox call acknowledged it.
+	if _, rpcErr := h.svc.Send(ctx, c, sendParams(b, "read before")); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if inbox, rpcErr := h.svc.Inbox(ctx, b, protocol.CoordInboxParams{}); rpcErr != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("inbox = %+v, %v, want the message", inbox, rpcErr)
+	}
 	asked, rpcErr := h.svc.Ask(ctx, b, protocol.CoordAskParams{ToRunID: string(a), Body: "which port", IdempotencyKey: "ask-1"})
 	if rpcErr != nil {
 		t.Fatal(rpcErr)
@@ -68,7 +75,7 @@ func TestMailToASessionItsProviderRefuses(t *testing.T) {
 		t.Fatalf("the sender of unread mail got %d notices, want 1", got)
 	}
 	if got := count(c); got != 0 {
-		t.Fatalf("a session that wrote nothing got %d notices", got)
+		t.Fatalf("a session whose mail was read got %d notices", got)
 	}
 
 	owner, err := h.db.GetRun(ctx, b)

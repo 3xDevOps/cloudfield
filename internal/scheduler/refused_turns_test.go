@@ -157,6 +157,12 @@ func TestARefusedSessionKeepsItsReason(t *testing.T) {
 	}
 	waitRefusalReason(t, e, e.sched, run, refused)
 
+	// Background work cut off with no prompt turn open ends no turn.
+	e.sched.acp.turnState(entry, e.sched.acp.current(run), false, acphost.TurnState{Reason: "interrupted"})
+	if turns, _ := e.sched.ProviderRefused(run); turns != 3 {
+		t.Fatalf("%d refused turns after background work was cut off, want 3", turns)
+	}
+
 	e.sched.mu.Lock()
 	err := e.sched.transitionOutcomeLocked(t.Context(), run, entry.workspaceID, entry.status, domain.RunNeedsAttention, domain.SandboxNotStartedReasonPrefix+"no room", "", causeHeld)
 	if err == nil {
@@ -373,6 +379,13 @@ func TestTheBriefLeavesOutOnlyPromptsOfRefusedTurns(t *testing.T) {
 	}
 	waitItems(t, e.sched, run, "the answered message", turnEnded("end_turn", 1))
 	check(id, "the same text answered later", 1)
+	// A text that only starts as a refused one does is its own.
+	longer := e.sending(t, run, "review the parser\nand its tests")
+	if _, err := e.sched.Inject(t.Context(), run, e.member.ID, domain.AgentPrompt{Text: "review the parser\nand its tests", MessageID: longer}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitItems(t, e.sched, run, "the longer message answered", turnEnded("end_turn", 2))
+	check(longer, "a longer text answered later", 2)
 }
 
 // A new conversation in place of an open one waits for the member in
@@ -412,5 +425,44 @@ func TestANewConversationIsRefusedWhileAnotherMemberControlsTheSession(t *testin
 				t.Fatalf("a new conversation by the member in control: %v", err)
 			}
 		})
+	}
+}
+
+// Mail whose wake was refused is offered again when the count starts over
+// before the stop too, and a turn the provider accepts after it may ask the
+// session's owner.
+func TestRefusalsBelowTheStopOfferTheirMailAgain(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")))
+	rt.fixture.ProviderRefuses = new(atomic.Bool)
+	coord, _ := withCoordination(t, e)
+	run, _ := e.launchTalked(t)
+	rt.fixture.ProviderRefuses.Store(true)
+	say(t, e, e.sched, run, "refused once")
+	waitRefusalReason(t, e, e.sched, run, "turn ended: refusal")
+	rt.fixture.ProviderRefuses.Store(false)
+	say(t, e, e.sched, run, "say pong")
+	waitItems(t, e.sched, run, "the answered turn", turnEnded("end_turn", 2))
+	waitFor(t, "the mail owed again", func() bool {
+		coord.mu.Lock()
+		defer coord.mu.Unlock()
+		return coord.owedAgain == 1
+	})
+
+	e.waitStoreStatus(t, run, domain.RunNeedsAttention)
+	rt.fixture.ProviderRefuses.Store(true)
+	for i := range refusedTurnsStop {
+		say(t, e, e.sched, run, "refused")
+		waitItems(t, e.sched, run, "the refused turn", turnEnded("refusal", i+2))
+	}
+	waitRefusalReason(t, e, e.sched, run, "The model provider refused 3 turns in a row")
+	rt.fixture.ProviderRefuses.Store(false)
+	if e.sched.MailWakes(run) {
+		t.Fatal("mail wakes the refused session between turns")
+	}
+	say(t, e, e.sched, run, acpmock.PromptAskPermission)
+	waitFor(t, "the accepted turn to say an answer reaches it", func() bool { return e.sched.MailWakes(run) })
+	if e.sched.Wakeable(run) {
+		t.Fatal("mail wakes the session during its turn")
 	}
 }

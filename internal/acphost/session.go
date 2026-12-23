@@ -174,8 +174,8 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
-	// OnTurnEnd reports the stop reason of every prompt turn, before the
-	// state that follows it. A turn a queued prompt follows at once has no
+	// OnTurnEnd reports the stop reason of every prompt turn, one cut off by
+	// the connection's end included, before the state that follows it. A turn a queued prompt follows at once has no
 	// state of its own.
 	OnTurnEnd func(stop string)
 	// Take, when set, records that the prompt sent with WithTag(tag) is
@@ -500,7 +500,11 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	if openTurn && adopt == nil {
 		s.mu.Lock()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection ended before the turn finished."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		if LastItem(log, KindTurnStart).Autonomous {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		} else {
+			s.promptTurnEndedLocked("interrupted")
+		}
 		s.mu.Unlock()
 	}
 	if cfg.ClaudeCode {
@@ -1304,7 +1308,11 @@ func (s *Session) watch() {
 	if s.turnActive || s.autonomous {
 		s.proj.endTurn()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection closed before the turn finished."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted", Autonomous: s.autonomous})
+		if s.turnActive {
+			s.promptTurnEndedLocked("interrupted")
+		} else {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted", Autonomous: true})
+		}
 	}
 	if s.turnActive || s.backgroundLocked() {
 		s.stateLocked(TurnState{Reason: "interrupted"})

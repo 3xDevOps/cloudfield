@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -35,16 +36,27 @@ const behindTurnAfter = 10 * time.Minute
 // not start has no sandbox for. One whose provider keeps refusing takes none.
 // Caller holds s.mu.
 func (s *Scheduler) mailWakesLocked(e *supervised) bool {
-	return s.coordination != nil && s.coordination.enabled && (!e.gone || e.startErr == "") && !e.refusedStop() &&
+	return !e.refusedStop() && s.takesWakesLocked(e)
+}
+
+// takesWakesLocked is mailWakesLocked but for the provider's refusals.
+func (s *Scheduler) takesWakesLocked(e *supervised) bool {
+	return s.coordination != nil && s.coordination.enabled && (!e.gone || e.startErr == "") &&
 		(e.launchMode == domain.LaunchACP || e.launchMode == domain.LaunchTUI && (e.idleWake || e.appServer) && !e.shellLocked())
 }
 
-// MailWakes reports whether mail starts a turn in run's idle agent.
+// MailWakes reports whether mail starts a turn in run's idle agent. A turn
+// in flight that asks was not refused, and its end takes the session off
+// its earlier refusals.
 func (s *Scheduler) MailWakes(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.runs[run]
-	return entry != nil && s.mailWakesLocked(entry)
+	if entry == nil {
+		return false
+	}
+	inTurn := entry.agentReport.State == agentstatus.Working && !entry.betweenTurns
+	return s.mailWakesLocked(entry) || inTurn && s.takesWakesLocked(entry)
 }
 
 // turnShown reports the raw reason of a parked run whose turn is still in
