@@ -8,7 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
@@ -29,6 +33,13 @@ func newMachineEnv(t *testing.T, mode domain.HostMode) (*testEnv, *fakeMachines,
 	t.Helper()
 	machines := &fakeMachines{}
 	e := newTestEnv(t, func(c *Config) { c.WorkerSessions, c.Machines = &fakeWorkerSessions{}, machines })
+	h := joinMachine(t, e, mode)
+	machines.answer = string(h.ID)
+	return e, machines, h
+}
+
+func joinMachine(t *testing.T, e *testEnv, mode domain.HostMode) *domain.Host {
+	t.Helper()
 	if err := e.db.SetHostJoinCode(t.Context(), "hash", time.Now().Add(time.Hour), 1); err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +50,7 @@ func newMachineEnv(t *testing.T, mode domain.HostMode) (*testEnv, *fakeMachines,
 	if _, err := e.db.UpdateHost(t.Context(), h.ID, domain.HostChange{Mode: &mode}, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	machines.answer = string(h.ID)
-	return e, machines, h
+	return h
 }
 
 func (e *testEnv) launchLimited(t *testing.T, opts domain.LaunchOptions) (*domain.Run, error) {
@@ -146,4 +156,70 @@ func TestAPinnedLaunchGoesOnlyWhereItNames(t *testing.T) {
 	if _, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, pinned); err == nil || !strings.Contains(err.Error(), "no free memory") {
 		t.Fatalf("a pin to a full machine: %v; want its reason", err)
 	}
+}
+
+// A member's own switch for a machine holds for a session that is on it
+// already: its next account, its resume and its next VM follow it.
+func TestAnAccountChangeFollowsTheMembersMachineChoice(t *testing.T) {
+	t.Parallel()
+	machines, workers := &fakeMachines{}, &fakeWorkerSessions{}
+	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Machines, cfg.WorkerSessions = machines, workers
+	})
+	e.share(t)
+	ctx := t.Context()
+	h := joinMachine(t, e.testEnv, domain.HostOn)
+	machines.answer = string(h.ID)
+	// A member's saved environment keeps their sessions on this server.
+	if err := e.db.UpdateMemberImage(ctx, e.member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetHostMember(ctx, h.ID, e.owner.ID, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	startScheduler(t, e.sched)
+	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless, withLimits(domain.LaunchOptions{}))
+	if err != nil || run.ChosenMachine != h.ID {
+		t.Fatalf("launch = %+v, %v; want it on %s", run, err, h.ID)
+	}
+	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	<-e.sched.RecoveryReady()
+	owner := domain.AccountOf(e.owner.ID)
+	want := func(what string, got error) {
+		t.Helper()
+		if !errors.Is(got, permissions.ErrDenied) || !strings.Contains(got.Error(), "machine rack") || !strings.Contains(got.Error(), e.owner.DisplayName) {
+			t.Fatalf("%s: %v; want a refusal that names rack and %s", what, got, e.owner.DisplayName)
+		}
+	}
+	row, err := e.db.GetRun(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("a switch by hand", e.sched.checkSubscriptionLogin(ctx, row, owner))
+
+	if _, err = e.bus.Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: run.ID, Payload: events.RunUsageLimitPayload{
+		Message: "You've hit your session limit · resets 3pm (UTC)", SessionID: "sess-1",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the usage limit recorded", func() bool {
+		sc, scErr := e.sched.readSidecar(run.ID)
+		return scErr == nil && sc.UsageLimit != ""
+	})
+	e.rt.byName(string(run.ID)).exitNow(1)
+	if row = e.waitStoreStatus(t, run.ID, domain.RunFailed); row.Account() != domain.AccountOf(e.member.ID) {
+		t.Fatalf("the session went on as %+v; want it left on its own account", row.Account())
+	}
+	_, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{Account: &owner})
+	want("a resume on that account", err)
+
+	workers.mu.Lock()
+	workers.machine = "workers:none"
+	workers.mu.Unlock()
+	next := *row
+	next.AccountMemberID = e.owner.ID
+	_, err = e.sched.startRunContainer(ctx, &supervised{runID: run.ID}, &next, nil, nil, harness.Profile{}, nil, nil, nil)
+	want("a VM on that account", err)
 }

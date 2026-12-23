@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -50,6 +51,31 @@ func (s *Scheduler) ownSandboxes() bool {
 // restart until the machine confirms that the sandbox is gone.
 func (s *Scheduler) leftElsewhere(r *domain.Run) bool {
 	return elsewhere(r) && s.cfg.Machines == nil
+}
+
+// machineAccount is nil while the machine run was given to, if any, may
+// hold the home of account's member. A member keeps their home off a
+// machine at any time; it applies from the session's next account or VM.
+func (s *Scheduler) machineAccount(ctx context.Context, run *domain.Run, account domain.MemberID) error {
+	if run.ChosenMachine == "" {
+		return nil
+	}
+	for _, id := range []domain.MemberID{run.HomeMember(), account} {
+		// The workspace's own switch is for new sessions.
+		takes, err := s.cfg.Store.MachineTakes(ctx, run.ChosenMachine, "", id)
+		if err != nil {
+			return err
+		}
+		if takes {
+			continue
+		}
+		name := string(id)
+		if m, readErr := s.cfg.Store.GetMember(ctx, id); readErr == nil {
+			name = m.DisplayName
+		}
+		return fmt.Errorf("%w: %s keeps their sessions and logins off machine %s, where this session runs", permissions.ErrDenied, name, s.machineName(ctx, run.ChosenMachine))
+	}
+	return nil
 }
 
 // machineName is what people call machine.

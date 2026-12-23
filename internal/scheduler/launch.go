@@ -1151,6 +1151,9 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 			return nil, fmt.Errorf("start session %s on workers: %w", run.ID, err)
 		}
 		if onWorkers = machine != ""; onWorkers {
+			if err = s.machineAccount(ctx, run, run.AccountMember()); err != nil {
+				return nil, fmt.Errorf("start session %s: %w", run.ID, err)
+			}
 			run.Machine = machine
 		}
 	}
