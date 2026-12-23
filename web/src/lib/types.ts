@@ -2303,6 +2303,8 @@ export interface EdgeLinkResult {
   server_id: string
   /** Set by the Link step for a server it linked from the edge's list. */
   server_name?: string
+  /** Why no session runs on any of them, and what turns that on. */
+  machines_off?: string
   edge: string
   addr?: string
   user: string
@@ -3111,6 +3113,7 @@ export interface HostJoinCode {
   code: string
   address: string
   expires_at: string
+  machines_off?: string
 }
 
 /** The joined machine a session is on, from internal/protocol/hosts.go. */

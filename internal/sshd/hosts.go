@@ -65,7 +65,7 @@ func (s *Server) hostList(ctx context.Context, member domain.MemberID, _ json.Ra
 	if perr != nil {
 		return nil, perr
 	}
-	result.ServerName = "Main server"
+	result.ServerName, result.MachinesOff = "Main server", s.cfg.HostFleetOff
 	for _, h := range hosts {
 		result.Hosts = append(result.Hosts, view.wire(h, s.links().State(h.ID)))
 	}
@@ -200,7 +200,7 @@ func (s *Server) hostJoinCode(ctx context.Context, member domain.MemberID, raw j
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
-	return protocol.HostJoinCodeResult{Code: normalized, Address: address, ExpiresAt: expires}, nil
+	return protocol.HostJoinCodeResult{Code: normalized, Address: address, ExpiresAt: expires, MachinesOff: s.cfg.HostFleetOff}, nil
 }
 
 func (s *Server) hostSet(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {

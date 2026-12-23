@@ -219,6 +219,18 @@ func TestHostListShapesForTheCaller(t *testing.T) {
 	if len(theirs) != 1 || !theirs[0].HomeAllowed || !slices.Equal(theirs[0].Workspaces, []string{string(e.ws.ID)}) {
 		t.Fatalf("super admin's host.list = %+v", theirs)
 	}
+	// A member's own "no" is theirs alone, and a workspace's "no" leaves the list.
+	for caller, c := range map[*Local][2]string{
+		member: {protocol.MethodHostMemberSet, `{"host_id":"` + string(h.ID) + `","allowed":false}`},
+		super:  {protocol.MethodHostWorkspaceSet, `{"host_id":"` + string(h.ID) + `","workspace_id":"` + string(e.ws.ID) + `","allowed":false}`},
+	} {
+		if _, perr := caller.Call(context.Background(), c[0], json.RawMessage(c[1])); perr != nil {
+			t.Fatalf("%s: %v", c[0], perr)
+		}
+	}
+	if mine, theirs = listHostsAs(t, member), listHostsAs(t, super); mine[0].HomeAllowed || !theirs[0].HomeAllowed || len(theirs[0].Workspaces) != 0 {
+		t.Fatalf("after both refusals: member %+v, super admin %+v", mine, theirs)
+	}
 	mode := "joined"
 	if _, perr := hostCall(t, super, protocol.MethodHostSet, protocol.HostSetParams{HostID: string(h.ID), Mode: &mode}); perr == nil ||
 		perr.Code != protocol.CodeInvalidParams {

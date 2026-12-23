@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Plus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -86,6 +87,7 @@ export function AddMachine({ client }: { client: Pick<Api, 'hostJoinCode'> }) {
               </FormField>
             </form>
           )}
+          {code?.machines_off && <Callout tone="warning" title="No session runs on it yet"><p className="[overflow-wrap:anywhere]">{code.machines_off}</p></Callout>}
           {error && <p role="alert" className={verbatim}>{error}</p>}
           <DialogFooter>
             {code ? (

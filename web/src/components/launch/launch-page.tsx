@@ -129,7 +129,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const joined = useStore((s) => s.machines)
   const mainName = useStore((s) => s.mainServerName)
   const [machine, setMachine] = useState(restored?.machine ?? '')
-  const pickable = launchMachines(joined)
+  const machinesOff = useStore((s) => s.machinesOff)
+  const pickable = machinesOff ? [] : launchMachines(joined)
   const machineOffered = (features?.includes(machinesFeature) ?? false) && (pickable.length > 0 || machine !== '')
   const permissionOffered = features?.includes(permissionFeature) ?? false
   const launchWaits = features?.includes(launchWaitFeature) ?? false

@@ -67,6 +67,8 @@ type HostJoinCodeResult struct {
 	Code      string    `json:"code"`
 	Address   string    `json:"address"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// MachinesOff is as in HostListResult: the code still joins a machine.
+	MachinesOff string `json:"machines_off,omitempty"`
 }
 
 // RunStartElsewhereParams are the params of run.start_elsewhere.
@@ -152,6 +154,9 @@ type HostListResult struct {
 	// ServerName is what a person calls this server beside its hosts. A
 	// server with no host leaves it out.
 	ServerName string `json:"server_name,omitempty"`
+	// MachinesOff is why no session runs on any host of this server, and
+	// what turns that on; absent when sessions can.
+	MachinesOff string `json:"machines_off,omitempty"`
 }
 
 // HostSetParams are the params of host.set; an absent field stays. Mode is

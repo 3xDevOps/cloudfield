@@ -75,6 +75,7 @@ export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
   /** Applies a saved change to the list before the next read; null drops the host. */
   patch: (id: string, change: Partial<Host> | null) => void
 }) {
+  const off = useStore((s) => s.machinesOff)
   return (
     <>
       <p className="text-ui-sm text-muted">
@@ -86,6 +87,7 @@ export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
         </Callout>
       )}
       {!live && readAt && <p role="status" className="text-ui-sm text-muted">Not connected to the server, so the machines below are as read <RelativeTime at={readAt} />.</p>}
+      {off && <Callout tone="warning" title="No session runs on these machines yet"><p className="[overflow-wrap:anywhere]">{off}</p></Callout>}
       {hosts?.map((h) => <HostSection key={h.id} host={h} client={client} refresh={refresh} patch={(change) => patch(h.id, change)} />)}
     </>
   )

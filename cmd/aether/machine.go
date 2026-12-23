@@ -132,20 +132,19 @@ func flagError(err error, usage string) error {
 	return err
 }
 
-func listMachines(c *protocol.Client) ([]protocol.Host, error) {
+func listMachines(c *protocol.Client) (protocol.HostListResult, error) {
 	var res protocol.HostListResult
-	if err := c.Call(protocol.MethodHostList, struct{}{}, &res); err != nil {
-		return nil, err
-	}
-	return res.Hosts, nil
+	err := c.Call(protocol.MethodHostList, struct{}{}, &res)
+	return res, err
 }
 
 // findMachine takes a machine's name or its id.
 func findMachine(c *protocol.Client, name string) (protocol.Host, error) {
-	machines, err := listMachines(c)
+	list, err := listMachines(c)
 	if err != nil {
 		return protocol.Host{}, err
 	}
+	machines := list.Hosts
 	i := slices.IndexFunc(machines, func(h protocol.Host) bool { return h.Name == name || h.ID == name })
 	if i < 0 {
 		return protocol.Host{}, fmt.Errorf(named("no machine is called %q; cloudfield machine list lists them"), name)
@@ -180,10 +179,11 @@ func machineLink(h protocol.Host) string {
 }
 
 func machineList(c *protocol.Client, w io.Writer) error {
-	machines, err := listMachines(c)
+	list, err := listMachines(c)
 	if err != nil {
 		return err
 	}
+	machines := list.Hosts
 	if len(machines) == 0 {
 		_, err = fmt.Fprintln(w, named("no other machine runs sessions for this server; add one with: cloudfield machine add"))
 		return err
@@ -202,6 +202,9 @@ func machineList(c *protocol.Client, w io.Writer) error {
 	}
 	if err := tw.Flush(); err != nil {
 		return err
+	}
+	if list.MachinesOff != "" {
+		_, _ = fmt.Fprintln(w, printable(list.MachinesOff))
 	}
 	for _, h := range machines {
 		if h.Refusal != "" {
@@ -245,6 +248,9 @@ func machineAdd(c *protocol.Client, w io.Writer, address string, now time.Time) 
 		"Then compare the fingerprint it prints and turn it on: cloudfield machine list\n"+
 		"Add only machines you control. %s\n"),
 		joinCommand(res.Address, info.ServerVersion), int(res.ExpiresAt.Sub(now).Round(time.Minute).Minutes()), res.Code, loginsReadable)
+	if err == nil && res.MachinesOff != "" {
+		_, err = fmt.Fprintln(w, printable(res.MachinesOff))
+	}
 	return err
 }
 

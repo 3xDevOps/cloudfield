@@ -9,13 +9,16 @@ export interface MachinesSlice {
   machines: Host[]
   /** What the server calls itself beside them. */
   mainServerName: string
+  /** Why no session runs on them, or ''. */
+  machinesOff: string
   setMachines: (list: HostList) => void
 }
 
 export const createMachinesSlice: SliceCreator<MachinesSlice> = (set) => ({
   machines: [],
   mainServerName: '',
-  setMachines: (list) => set({ machines: list.hosts, mainServerName: list.server_name ?? '' }),
+  machinesOff: '',
+  setMachines: (list) => set({ machines: list.hosts, mainServerName: list.server_name ?? '', machinesOff: list.machines_off ?? '' }),
 })
 
 export async function loadMachines(store: RootStore, client: Pick<Api, 'hostList'>): Promise<void> {
