@@ -46,7 +46,7 @@ var ErrCarriedOnMachine = errors.New("a carried session does not run on a joined
 // transaction that makes its row has marked it carried or not.
 func giveRunMachine(ctx context.Context, tx *sql.Tx, run domain.RunID, machine domain.HostID, at int64) error {
 	err := notFoundOnZeroRows(tx.ExecContext(ctx,
-		`INSERT INTO run_machines (run_id, machine, chosen_at) SELECT id, ?, ? FROM runs WHERE id = ? AND carried_writer IS NULL`, machine, at, run))
+		`INSERT INTO run_machines (run_id, machine, chosen_at) SELECT id, ?, ? FROM visible_runs WHERE id = ? AND carried_writer IS NULL`, machine, at, run))
 	if errors.Is(err, ErrNotFound) {
 		return ErrCarriedOnMachine
 	}
