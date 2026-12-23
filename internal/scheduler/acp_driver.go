@@ -1791,6 +1791,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	var brief string
 	firstMessage := task == ""
 	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) {
+		var left int
 		last, readErr := sess.Log().LastAgentChange()
 		// A replacement agent never got the launch instructions, even
 		// if the sandbox was rebuilt. A mode switch resumes the same agent.
@@ -1806,10 +1807,15 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 			// A subsequent recovery can summarize work since the opt-out,
 			// never the earlier task, reports or messages.
 			if sess.Log().TurnStartSeq() > last.Seq && acphost.LastItem(sess.Log(), acphost.KindReset).Seq > last.Seq {
-				brief = d.s.conversationBrief(ctx, run, last.Time)
+				brief, left = d.s.conversationBrief(ctx, run, last.Time)
 			}
 		case chosen && unwound == nil || last.AgentChange != nil || acphost.EarlierTurn(sess.Log()):
-			brief = d.s.conversationBrief(ctx, run, time.Time{})
+			brief, left = d.s.conversationBrief(ctx, run, time.Time{})
+		}
+		if started && left > 0 {
+			if err := sess.Notice("info", "Started a new agent conversation", notCarried(left)); err != nil {
+				slog.Warn("scheduler: record what the new conversation leaves out", "run", runID, "error", err)
+			}
 		}
 	}
 	if reopened, built := d.takeRebuilt(runID); built && !oneShot {

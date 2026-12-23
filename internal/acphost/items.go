@@ -129,6 +129,8 @@ type Message struct {
 	Text        string    `json:"text"`
 	Attachments []Content `json:"attachments,omitempty"`
 	Complete    bool      `json:"complete,omitempty"`
+	// PromptTag is what WithTag marked a user message's prompt with.
+	PromptTag string `json:"prompt_tag,omitempty"`
 }
 
 // Content is a reference to a non-text content block, or the text of a

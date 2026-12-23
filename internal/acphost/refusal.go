@@ -54,26 +54,38 @@ func policyRefusal(log *Log) bool {
 	return slices.ContainsFunc(policyRefusals, func(refusal providerRefusal) bool { return reply == refusal.text })
 }
 
-// RefusedPrompts are the texts sent to the agent, as the log records them,
-// in the turns that ended with the stop reason refusal.
-func RefusedPrompts(log *Log) ([]string, error) {
-	var refused, turn []string
+// SentPrompt is one prompt the log records as sent to the agent. Tag is
+// what WithTag marked it with, "" for the server's own. Truncated says Text
+// is only its start. Refused says its turn ended with the stop reason refusal.
+type SentPrompt struct {
+	Tag, Text string
+	Truncated bool
+	Refused   bool
+}
+
+// SentPrompts are the prompts the log records, oldest first.
+func SentPrompts(log *Log) ([]SentPrompt, error) {
+	var prompts []SentPrompt
+	turn := 0
 	for after := int64(0); ; {
 		items, err := log.ReadAfter(after, 512)
 		if err != nil {
 			return nil, err
 		}
 		if len(items) == 0 {
-			return refused, nil
+			return prompts, nil
 		}
 		for _, it := range items {
 			switch {
 			case it.Kind == KindTurnStart:
-				turn = nil
+				turn = len(prompts)
 			case it.Kind == KindMessage && it.Message.Role == "user" && it.Message.ParentID == "":
-				turn = append(turn, it.Message.Text)
-			case it.Kind == KindTurnEnd && acp.StopReason(it.StopReason) == acp.StopReasonRefusal:
-				refused = append(refused, turn...)
+				prompts = append(prompts, SentPrompt{Tag: it.Message.PromptTag, Text: it.Message.Text, Truncated: it.Truncated})
+			case it.Kind == KindTurnEnd:
+				for i := turn; i < len(prompts); i++ {
+					prompts[i].Refused = acp.StopReason(it.StopReason) == acp.StopReasonRefusal
+				}
+				turn = len(prompts)
 			}
 		}
 		after = items[len(items)-1].Seq

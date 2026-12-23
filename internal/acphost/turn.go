@@ -461,7 +461,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		if starting != nil && s.starting == starting {
 			s.acceptedLocked()
 		}
-		s.userMessageLocked(blocks)
+		s.userMessageLocked(blocks, tag)
 		if now != nil {
 			s.callback(func() { now(nil) })
 		}
@@ -469,7 +469,7 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		return Receipt{Outcome: OutcomeInjected}, nil
 	case "startedNewTurn":
 		// The agent has the input; re-sending it would deliver it twice.
-		s.userMessageLocked(blocks)
+		s.userMessageLocked(blocks, tag)
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{
 			Severity:    "warning",
 			Title:       "Steered message stopped",
@@ -629,7 +629,7 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 		s.relogTasksLocked()
 	}
 	if s.historyErr == nil {
-		s.userMessageLocked(blocks)
+		s.userMessageLocked(blocks, tag)
 	}
 	if s.historyErr != nil {
 		sent()
@@ -730,7 +730,7 @@ func (s *Session) acceptedLocked() {
 	}
 }
 
-func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
+func (s *Session) userMessageLocked(blocks []acp.ContentBlock, tag string) {
 	s.proj.closeText()
 	var text, sent strings.Builder
 	var attachments []Content
@@ -751,7 +751,7 @@ func (s *Session) userMessageLocked(blocks []acp.ContentBlock) {
 	s.message = UserMessage{Turn: s.turn, MessageID: rand.Text(), Text: text.String(), Context: forAgent}
 	body, cut := cutTail(text.String(), maxTextSegment)
 	s.emitLocked(Item{Kind: KindMessage, Truncated: cut, Message: &Message{
-		Role: "user", MessageID: s.message.MessageID, Text: body, Attachments: attachments, Complete: true,
+		Role: "user", MessageID: s.message.MessageID, Text: body, Attachments: attachments, Complete: true, PromptTag: tag,
 	}})
 }
 
