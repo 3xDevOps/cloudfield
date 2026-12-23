@@ -13,6 +13,8 @@ export interface MachinesSlice {
   mainServerName: string
   /** Why no session runs on them, or ''. */
   machinesOff: string
+  /** Counts the reads that moved a session's machine, after which Needs you is read again. */
+  machineMoves: number
   setMachines: (list: HostList) => void
 }
 
@@ -20,12 +22,16 @@ export const createMachinesSlice: SliceCreator<MachinesSlice> = (set) => ({
   machines: [],
   mainServerName: '',
   machinesOff: '',
-  setMachines: (list) => set((s) => ({
-    machines: list.hosts,
-    mainServerName: list.server_name ?? '',
-    machinesOff: list.machines_off ?? '',
-    runs: withMachines(s.runs, list.hosts),
-  })),
+  machineMoves: 0,
+  setMachines: (list) => set((s) => {
+    const runs = withMachines(s.runs, list.hosts)
+    return {
+      machines: list.hosts,
+      mainServerName: list.server_name ?? '',
+      machinesOff: list.machines_off ?? '',
+      ...(runs !== s.runs && { runs, machineMoves: s.machineMoves + 1 }),
+    }
+  }),
 })
 
 /** The server sends no event when a machine drops out or is removed, so each list read brings its sessions up to date. */
@@ -48,7 +54,7 @@ const machinesEveryMs = 30_000
 
 /** Reads the machines again while one is joined, the page is on screen and the server answers. */
 export function useMachinesPoll(store: RootStore, client: Pick<Api, 'hostList'>): void {
-  const on = store((s) => s.connection === 'live' && (s.machines.length > 0 || Object.values(s.runs).some((run) => run.machine && run.machine.state !== 'lost')))
+  const on = store((s) => s.connection === 'live' && s.machines.length > 0)
   useEffect(() => {
     if (!on) return
     const timer = setInterval(() => {

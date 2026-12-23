@@ -103,7 +103,11 @@ describe('a session on a joined machine', () => {
     expect(state()).toBe('unreachable')
     read([{ id: 'host-1', name: 'big-1', link: 'connected' }])
     expect(state()).toBe('connected')
+    const moves = useStore.getState().machineMoves
+    read([{ id: 'host-1', name: 'big-1', link: 'connected' }])
+    expect(useStore.getState().machineMoves).toBe(moves)
     read([])
     expect(state()).toBe('lost')
+    expect(useStore.getState().machineMoves).toBe(moves + 1)
   })
 })
