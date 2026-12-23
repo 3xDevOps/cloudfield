@@ -50,8 +50,12 @@ func TestHostListAndRemoveCommands(t *testing.T) {
 	if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 5); err != nil {
 		t.Fatal(err)
 	}
-	h := &domain.Host{Name: "box\x1b[2J", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}
+	h := &domain.Host{PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}
 	if err = db.JoinHost(ctx, "hash", h, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// A machine names itself in its hello.
+	if err = db.SetHostHello(ctx, h.ID, "box\x1b[2J", "", 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	got := list()
