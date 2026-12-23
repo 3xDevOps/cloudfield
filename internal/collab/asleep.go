@@ -13,7 +13,8 @@ import (
 // nothing held, and then delivers msg, which is stored. One held for the
 // member in control keeps its 45 seconds. One sent at once waits meanwhile
 // as a message whose session has no sandbox does: protecting the session or
-// its author can cancel it, and a restarted server sends it.
+// its author can cancel it, and a server that starts after this one stopped
+// or was killed wakes the session and sends it.
 func (s *Service) wakeFirst(ctx context.Context, in MessageInput, msg *store.RoomMessage, actor *domain.Member, run *domain.Run) (Result, error) {
 	// What becomes of a stored message must not depend on the caller staying
 	// connected.
@@ -41,6 +42,12 @@ func (s *Service) wakeFirst(ctx context.Context, in MessageInput, msg *store.Roo
 			slog.Warn("collab: announce a message whose session wakes", "message", msg.ID, "error", pubErr)
 		}
 		err = in.Wake(ctx)
+		// A stop fails the wake and closes what the message would go
+		// through: it is the next server's, as after a kill.
+		if s.stops() {
+			woken()
+			return s.stored(ctx, msg.ID)
+		}
 	}
 	if held {
 		defer woken()
@@ -61,6 +68,17 @@ func (s *Service) wakeFirst(ctx context.Context, in MessageInput, msg *store.Roo
 	}
 	receipt, outcome, failure := s.deliver(ctx, msg, actor, run, s.deliveryAdmission(run.ID), in.Steer)
 	return s.settleResult(ctx, msg, receipt, outcome, failure)
+}
+
+func (s *Service) stops() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-s.stopping:
+		return true
+	default:
+		return false
+	}
 }
 
 // leftToWake reports whether the overdue sweep leaves message id to the wake

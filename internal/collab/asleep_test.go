@@ -24,21 +24,30 @@ type asleepFixture struct {
 	later atomic.Int64
 	mu    sync.Mutex
 	agent []string
+	// state is what Reattached answers.
+	state Reattach
 }
 
 func newAsleepFixture(t *testing.T) *asleepFixture {
 	t.Helper()
 	f := &asleepFixture{mentionFixture: newMentionFixture(t)}
 	f.ctl = control.New(control.Config{})
-	f.svc = f.server(t)
+	f.svc = f.server(t, time.Hour)
 	return f
 }
 
-// server is a server process over the fixture's store.
-func (f *asleepFixture) server(t *testing.T) *Service {
+// server is a server process over the fixture's store, whose worker looks
+// for work every interval.
+func (f *asleepFixture) server(t *testing.T, interval time.Duration) *Service {
 	t.Helper()
 	return f.serviceWith(t, func(c *Config) {
 		c.Control = f.ctl
+		c.WorkerInterval = interval
+		c.Reattached = func(domain.RunID) ([]string, Reattach) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return nil, f.state
+		}
 		c.Now = func() time.Time { return time.Now().UTC().Add(time.Duration(f.later.Load())) }
 		c.Inject = func(ctx context.Context, _ domain.RunID, _ domain.MemberID, prompt domain.AgentPrompt, _ bool, _ func(error)) (string, error) {
 			if taken, err := f.db.TakeRoomMessage(ctx, prompt.MessageID); err != nil || !taken {
@@ -59,6 +68,25 @@ func (f *asleepFixture) got(t *testing.T, want ...string) {
 	if !slices.Equal(f.agent, want) {
 		t.Fatalf("the agent got %q, want %q", f.agent, want)
 	}
+}
+
+// getsWhile waits until the agent got want while Reattached answers state,
+// and fails when it gets more.
+func (f *asleepFixture) getsWhile(t *testing.T, state Reattach, want ...string) {
+	t.Helper()
+	f.mu.Lock()
+	f.state = state
+	f.mu.Unlock()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		f.mu.Lock()
+		got := len(f.agent)
+		f.mu.Unlock()
+		if got >= len(want) {
+			break
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	f.got(t, want...)
 }
 
 func (f *asleepFixture) due(t *testing.T) {
@@ -298,32 +326,76 @@ func TestAHeldMentionWaitsForTheWakeOnce(t *testing.T) {
 	f.got(t, "Ada look", "Ada look")
 }
 
-// A server that stopped between storing a message and delivering it leaves
-// the message for the next one, which delivers it once.
+// A server killed or stopped while the session wakes leaves the message as
+// it was stored, also when the stop fails the wake. The next server wakes
+// the session, which it finds asleep, and delivers the message once.
 func TestAMessageStoredBeforeTheWakeSurvivesARestart(t *testing.T) {
-	for name, from := range map[string]func(*asleepFixture) *domain.Member{
-		"sent at once": func(f *asleepFixture) *domain.Member { return f.owner },
-		"held":         func(f *asleepFixture) *domain.Member { return f.other },
+	for name, tc := range map[string]struct{ held, stopped bool }{
+		"sent at once, killed":  {},
+		"sent at once, stopped": {stopped: true},
+		"held, killed":          {held: true},
+		"held, stopped":         {held: true, stopped: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAsleepFixture(t)
-			in := f.ask(from(f), "k", func(context.Context) error {
+			from, state := f.owner, store.RoomMessageSent
+			if tc.held {
+				from, state = f.other, store.RoomMessageQueued
+			}
+			next := func() {
 				time.Sleep(10 * time.Millisecond)
 				f.later.Add(int64(SteeringDelay))
-				f.server(t)
-				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-					f.mu.Lock()
-					delivered := len(f.agent) != 0
-					f.mu.Unlock()
-					if delivered {
-						break
-					}
+				f.svc = f.server(t, 5*time.Millisecond)
+			}
+			in := f.ask(from, "k", nil)
+			in.Wake = func(context.Context) error {
+				first := f.svc
+				if !tc.stopped {
+					// A killed server does nothing more, so its room is
+					// closed before this returns to it.
+					next()
+					f.getsWhile(t, Asleep, in.Body)
 				}
-				return nil
-			})
-			f.post(t, in)
-			f.due(t)
-			f.got(t, in.Body)
+				_ = first.Close()
+				return errors.New("wake the session: ptyhost: host closed")
+			}
+			msg := f.post(t, in)
+			if tc.stopped {
+				if msg.State != state || msg.Failure != nil || !tc.held && (msg.AgentDelivery != store.AgentQueued || msg.Cause != store.CauseSandbox) {
+					t.Fatalf("after the stop the message is %+v, want it left to the next server", msg)
+				}
+				f.got(t)
+				next()
+			}
+			f.getsWhile(t, Asleep, in.Body)
+			if got := f.row(t, msg.ID); got.State != store.RoomMessageSent || got.AgentDelivery != store.AgentDelivered {
+				t.Fatalf("after the restart the message is %+v, want it delivered", got)
+			}
 		})
 	}
+}
+
+// After a restart a sleeping session wakes for a message that waited for
+// its wake alone, also past one queued behind the turn it sleeps in. A
+// paused session leaves both waiting.
+func TestOnlyAMessageThatWaitedForTheWakeWakesTheSession(t *testing.T) {
+	f := newAsleepFixture(t)
+	for body, cause := range map[string]string{"behind the turn": "", "for the wake": store.CauseSandbox} {
+		msg := &store.RoomMessage{WorkspaceID: f.ws.ID, RunID: f.run.ID, ActorID: f.owner.ID, Kind: store.RoomMessageSteerRequest, Body: body, IdempotencyKey: body}
+		if cause != "" {
+			msg.CreatedAt = time.Now().UTC().Add(time.Second)
+		}
+		if _, err := f.db.CreateClaimedRoomMessage(t.Context(), msg); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := f.db.MarkRoomMessageWaiting(t.Context(), msg.ID, time.Now(), cause); err != nil || !ok {
+			t.Fatalf("mark %q waiting = %t, %v", body, ok, err)
+		}
+	}
+	time.Sleep(10 * time.Millisecond)
+	f.state = Undecided
+	f.server(t, 5*time.Millisecond)
+	f.getsWhile(t, Undecided)
+	f.getsWhile(t, Asleep, "for the wake")
+	f.getsWhile(t, Adopted, "for the wake", "behind the turn")
 }

@@ -1750,7 +1750,8 @@ the agent once `run.conversation` opens one. On a server with the `sandbox`
 feature a message the session holds carries `cause`: `sandbox` while it has
 no sandbox up, `agent_not_running` while a Standard session's agent is not
 running, or `conversation_not_open`. Such a message is held again after a
-server restart, and is `not_sent` once the session ends.
+server restart, or wakes its session and is delivered when it was waiting for
+[that wake](#mention-a-teammate). It is `not_sent` once the session ends.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
@@ -1853,8 +1854,9 @@ of `body`.
 A `run.inject` with mentions to a sleeping session is stored before the session
 wakes, and delivered after. Until then it reads `sent` with
 `agent_delivery: "queued"` and `cause: "sandbox"`, or `queued` when it is held
-for the member in control. If the session does not wake, the result is the
-stored message, `not_sent` with the wake's error. When its author's next
+for the member in control. If the server stops meanwhile, its next start wakes
+the session and delivers the message. If the session does not wake, the result
+is the stored message, `not_sent` with the wake's error. When its author's next
 message has the same text and mentions, under a new `idempotency_key`, it takes
 over the mentions, seen or not, and the one not sent has none.
 

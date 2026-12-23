@@ -464,6 +464,34 @@ func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAcrossTheMemoryGuardsSa
 	roomDelivered(t, e, mr.acpRuntime, id, body)
 }
 
+// A server killed while it woke a session for a message leaves the message
+// waiting for the sandbox. The next one finds the session asleep with its
+// agent, wakes it for the message and delivers it once.
+func TestARoomMessageStoredBeforeTheWakeReachesTheAgentOnceAfterARestart(t *testing.T) {
+	t.Parallel()
+	const body = "room message waiting for the wake"
+	e, rt, sr := newSaveEnv(t, false)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	msg := &store.RoomMessage{WorkspaceID: e.ws.ID, RunID: run.ID, ActorID: e.member.ID, Kind: store.RoomMessageSteerRequest, Body: body, IdempotencyKey: body}
+	if _, err := e.db.CreateClaimedRoomMessage(t.Context(), msg); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := e.db.MarkRoomMessageWaiting(t.Context(), msg.ID, time.Now(), store.CauseSandbox); err != nil || !ok {
+		t.Fatalf("mark the message waiting = %t, %v", ok, err)
+	}
+	s2 := e.restartACP(t)
+	if _, state := s2.Reattached(run.ID); state != collab.Asleep {
+		t.Fatalf("Reattached after the restart = %v, want asleep", state)
+	}
+	startRoom(t, e, s2, run.ID)
+	roomDelivered(t, e, rt, msg.ID, body)
+	if sr.restores != 1 || !adopted(rt) {
+		t.Fatalf("%d restores, %d agents; want the message to wake the saved agent once", sr.restores, len(rt.all()))
+	}
+}
+
 // The prompt the first server process kept for the session dies with it;
 // the next one's room sends the message again once it adopts the session.
 func TestARoomMessageQueuedBehindATurnReachesTheAgentOnceAfterARestartWhileSaved(t *testing.T) {

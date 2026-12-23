@@ -930,7 +930,8 @@ func (s *Server) runInject(ctx context.Context, member domain.MemberID, params j
 		return nil, perr
 	}
 	if out.Receipt == string(collab.ReceiptSent) {
-		if perr = s.promptAnswersInput(ctx, run, posted); perr != nil {
+		// The message can have been delivered after its caller left.
+		if perr = s.promptAnswersInput(context.WithoutCancel(ctx), run, posted); perr != nil {
 			return nil, perr
 		}
 	}

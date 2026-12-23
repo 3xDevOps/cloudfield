@@ -213,6 +213,9 @@ const (
 	Adopted
 	// Undecided: the run is paused, and reattaches once it resumes.
 	Undecided
+	// Asleep: the run sleeps with its agent, and reattaches once a use
+	// wakes it.
+	Asleep
 )
 
 type Service struct {
@@ -223,6 +226,8 @@ type Service struct {
 	closed     bool
 	stop       context.CancelFunc
 	workerDone chan struct{}
+	// stopping closes once the server that started the service stops.
+	stopping   <-chan struct{}
 	overdueErr error
 	dropQueued sync.Once
 	// bootAt is when Start ran; steers queued before it are an earlier
@@ -318,6 +323,7 @@ func (s *Service) Start(ctx context.Context) error {
 	done := make(chan struct{})
 	s.running = true
 	s.stop = cancel
+	s.stopping = workerCtx.Done()
 	s.workerDone = done
 	s.mu.Unlock()
 

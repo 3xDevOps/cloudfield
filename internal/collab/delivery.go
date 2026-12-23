@@ -305,10 +305,13 @@ func (s *Service) publishIDs(ctx context.Context, ids []string) error {
 // not, and not sent when the session was restored. One the session itself
 // held, which has a cause, never reached an agent: it is sent again, and a
 // session that still cannot take it holds it again. It leaves those of a
-// paused run queued. settled holds the steers earlier calls settled, which a
-// redelivery can leave queued; unsaved holds those whose settlement failed to
-// save, with the delivery error to save again, so none is sent twice. It
-// reports whether a later call has any left to settle.
+// paused or sleeping run queued, but for one that waited for the sleeping
+// run's sandbox: nothing else wakes the run for it, and its delivery does,
+// also ahead of one queued behind the turn the run sleeps in. settled holds
+// the steers earlier calls settled, which a redelivery can leave queued;
+// unsaved holds those whose settlement failed to save, with the delivery
+// error to save again, so none is sent twice. It reports whether a later
+// call has any left to settle.
 func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool, unsaved map[string]error) (bool, error) {
 	var errs []error
 	for id, deliveryErr := range unsaved {
@@ -326,11 +329,12 @@ func (s *Service) settleAgentQueued(ctx context.Context, settled map[string]bool
 	// order.
 	undecided := map[domain.RunID]bool{}
 	for _, msg := range queued {
-		if settled[msg.ID] || undecided[msg.RunID] {
+		if settled[msg.ID] {
 			continue
 		}
 		delivered, state := s.cfg.Reattached(msg.RunID)
-		if state == Undecided {
+		wakes := state == Asleep && msg.Cause == store.CauseSandbox
+		if !wakes && (undecided[msg.RunID] || state == Undecided || state == Asleep) {
 			undecided[msg.RunID] = true
 			continue
 		}
