@@ -23,7 +23,8 @@ import { stillWaiting, usePastDeadline } from '@/store/optimistic'
  * After a confirmed action the opener may be gone, so `focusAfter`, when
  * given, picks where focus goes. Without `action`, as after a refusal that
  * retrying cannot change, only Close is left, beside `secondary` when given.
- * `alternative` is a second action, which waits and is refused as the first.
+ * `alternative` is a second action, one that loses something, which waits and
+ * is refused as the first.
  * `tone="danger"` marks an action that loses something.
  */
 export function Confirm({
@@ -99,12 +100,12 @@ export function Confirm({
         </AlertDialogHeader>
         {children}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <AlertDialogFooter escapeHint={!busy}>
+        <AlertDialogFooter escapeHint={!busy && !alternative}>
           {secondary}
           <AlertDialogCancel ref={cancel} className={focusRingShown} disabled={!!busy && !late}>{late || !action ? 'Close' : 'Cancel'}</AlertDialogCancel>
           {alternative && (
             <AlertDialogAction
-              variant="secondary"
+              variant="danger"
               disabled={!!busy || alternative.disabled}
               onClick={(event) => {
                 event.preventDefault()

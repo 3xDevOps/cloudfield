@@ -105,7 +105,7 @@ function UnwindConfirm({ row, later, run, agent, nav, onClose }: { row: UserRow;
       action={recorded ? 'Unwind, keep files' : 'Unwind'}
       alternative={recorded ? { action: 'Unwind and restore files', disabled: working, onConfirm: () => unwind({ restore_files: true }) } : undefined}
       pending="Unwinding…"
-      tone={working || tasks.length > 0 ? 'danger' : undefined}
+      tone={!recorded && (working || tasks.length > 0) ? 'danger' : undefined}
       onConfirm={() => unwind({})}
       focusAfter={nav.focusComposer}
       onClose={onClose}
@@ -119,8 +119,12 @@ function UnwindConfirm({ row, later, run, agent, nav, onClose }: { row: UserRow;
             {tasks.length > 5 && <li className="text-muted">and {tasks.length - 5} more</li>}
           </ul>
         )}
-        {recorded && <p>{working ? 'Stop the turn to restore files too.' : 'Restoring files takes back every change to them since this message, yours too. Commits and branches stay.'}</p>}
       </div>
+      {recorded && (
+        <p className="text-ui-sm text-muted">
+          {working ? 'Stop the turn to restore files too.' : 'Restoring files takes back every change to them since this message, yours too. Commits and branches stay.'}
+        </p>
+      )}
     </Confirm>
   )
 }
@@ -217,7 +221,7 @@ export function UnwoundRow({ row, runID, undo }: { row: Extract<SessionRow, { ki
     <div className="flex flex-col gap-1 text-ui-sm text-muted">
       <div className="flex min-h-7 min-w-0 items-center gap-1">
         <Undo2 aria-hidden className="mr-1 size-3.5 shrink-0 text-icon-faint" />
-        <span className="min-w-0 truncate">Unwound {plural(row.messages, 'message')}{row.files && ', files restored'}</span>
+        <span className="min-w-0">Unwound {plural(row.messages, 'message')}{row.files && ', files restored'}</span>
         <Button variant="ghost" size="sm" aria-expanded={open} aria-label={open ? 'Hide the unwound messages' : 'Show the unwound messages'} onClick={toggle}>{open ? 'Hide' : 'Show'}</Button>
         {undo && row.undoable && <Button variant="ghost" size="sm" disabled={busy} aria-label="Undo the unwind" onClick={press}>{busy ? 'Undoing…' : 'Undo'}</Button>}
         <span aria-hidden className="h-px min-w-4 flex-1 bg-seam" />
