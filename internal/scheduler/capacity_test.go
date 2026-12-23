@@ -210,6 +210,29 @@ func TestCapacityRuntimeWithoutProbeStillChecksData(t *testing.T) {
 	release()
 }
 
+// A controller's sessions take no memory of its machine, whose runtime
+// measures nothing. Its data filesystem still admits each start.
+func TestAControllerAdmitsOnItsDataFilesystemAlone(t *testing.T) {
+	free := uint64(80 << 30)
+	s := admissionScheduler(Config{
+		Runtime: &admissionRuntime{fakeRuntime: newFakeRuntime(), capacityErr: runtime.ErrControllerOnly}, DataDir: "data-volume",
+		filesystemCapacity: func(string) (disk.Usage, error) { return disk.Usage{TotalBytes: 100 << 30, FreeBytes: free}, nil },
+	})
+	if _, err := s.tryReserveCapacity(t.Context(), &memoryClaim{bytes: startupMemoryBytes}); !errors.Is(err, ErrCapacityUnknown) {
+		t.Fatalf("a server that is no controller = %v, want ErrCapacityUnknown", err)
+	}
+	s.cfg.ControllerOnly = true
+	release, err := s.tryReserveCapacity(t.Context(), &memoryClaim{bytes: 1 << 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	free = 1 << 30
+	if _, err = s.tryReserveCapacity(t.Context(), &memoryClaim{bytes: startupMemoryBytes}); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("a controller with a full disk = %v, want ErrDiskFull", err)
+	}
+}
+
 func TestConcurrentProvisioningCannotReuseHeadroom(t *testing.T) {
 	for _, resource := range []string{"memory", "disk"} {
 		for _, outcome := range []string{"success", "error", "cancel"} {

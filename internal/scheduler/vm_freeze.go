@@ -77,7 +77,7 @@ const memoryFrozenNote = "Paused: the server was running out of memory. It carri
 // next: thawed at once, they would run with nothing watching them.
 func (s *Scheduler) watchVMBrake(ctx context.Context) {
 	vms, ok := s.cfg.Runtime.(runtime.FreezeRuntime)
-	if !ok {
+	if !ok || s.cfg.ControllerOnly {
 		return
 	}
 	left := vms.Frozen()

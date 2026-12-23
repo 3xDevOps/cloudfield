@@ -55,6 +55,11 @@ type WorkerSessions struct {
 	// worker. Neither has a default.
 	Class    string
 	Lifetime time.Duration
+	// CPUs is how many CPUs every worker of Class is verified to have: the
+	// smallest one's count, from the deployment's own configuration and
+	// never from a worker's report. Only a ControllerOnly server reads it,
+	// and it does not start without it.
+	CPUs int
 	// Build is what shows that the workers run this server's own binary.
 	// Nil, no session that has the server's binary is made on a worker.
 	Build *WorkerBuild
