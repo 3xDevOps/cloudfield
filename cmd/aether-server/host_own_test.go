@@ -128,6 +128,21 @@ func TestARemovedMachineSaysWhatIsLeft(t *testing.T) {
 	}
 }
 
+// Sessions on a machine that does not reach its server are frozen, and it
+// never says that it is ready.
+func TestAMachineWithNoLinkDoesNotSayReady(t *testing.T) {
+	t.Parallel()
+	dir, now := hostOf(t), time.Now()
+	writeHostFile(t, dir, "fleet-status.json", fleetlink.Status{State: fleet.StateReady, VMs: 2, Accepted: true, AcceptedAt: now, UpdatedAt: now})
+	for state, want := range map[string]string{hostlink.StateConnected: "sessions: ready, 2 here", hostlink.StateUnreachable: "sessions: 2 here, stopped where they are"} {
+		writeHostFile(t, dir, "status.json", hostlink.Status{State: state, Since: now, UpdatedAt: now})
+		var out bytes.Buffer
+		if _ = hostStatus(&out, dir, now); !strings.Contains(out.String(), want) {
+			t.Errorf("status of a link that is %s does not say %q:\n%s", state, want, out.String())
+		}
+	}
+}
+
 // What cannot be shown to be removed is never deleted or joined over.
 func TestAMachineWhoseServerCannotBeAskedIsLeftAsItIs(t *testing.T) {
 	t.Parallel()
