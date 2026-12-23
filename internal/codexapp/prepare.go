@@ -27,9 +27,9 @@ const (
 // PrepareCommand is argv, a Codex ACP adapter's command, after server, the
 // staged server binary's path, prepares Codex's databases. The adapter starts
 // even when that fails, as it does in a sandbox whose binary has no
-// codex-prepare.
+// codex-prepare and prints its usage; one with a state database is not asked.
 func PrepareCommand(server string, argv []string) []string {
-	return append([]string{"/bin/sh", "-c", `"$1" codex-prepare; shift; exec "$@"`, "sh", server}, argv...)
+	return append([]string{"/bin/sh", "-c", `ls "$CODEX_SQLITE_HOME"/state_*.sqlite >/dev/null 2>&1 || "$1" codex-prepare; shift; exec "$@"`, "sh", server}, argv...)
 }
 
 // Prepare is the codex-prepare command: it prepares the databases of the

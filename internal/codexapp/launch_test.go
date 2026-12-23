@@ -289,6 +289,16 @@ func TestPrepareCommandStartsTheAdapterWhateverPrepareDoes(t *testing.T) {
 			t.Errorf("%s: output %q (%v)", server, out, err)
 		}
 	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "state_5.sqlite"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_SQLITE_HOME", dir)
+	argv := codexapp.PrepareCommand("/missing", []string{"echo", "adapter"})
+	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil || string(out) != "adapter\n" {
+		t.Errorf("beside a state database: output %q (%v), want only the adapter's", out, err)
+	}
 }
 
 func TestLaunchRefusesAnOldCodex(t *testing.T) {
