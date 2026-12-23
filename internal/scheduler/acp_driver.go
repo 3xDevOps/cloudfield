@@ -1785,6 +1785,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	case oneShot && effortErr != nil:
 		d.endOneShot(entry, r, false, agentstatus.Report{State: agentstatus.Idle, Reason: "effort not set: " + effortErr.Error()})
 	case how == openContinue && !fresh:
+	case oneShot && sess.WaitLost(ctx):
+		// The worker went out of reach again. The agent may still work on
+		// the turn, and watch has the conversation opened again.
 	case oneShot && how == openSent && sess.State().TurnInFlight:
 		// The continuation's turn runs on; its end ends the run.
 	case oneShot && how == openSent:

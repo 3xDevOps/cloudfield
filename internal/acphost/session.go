@@ -1243,6 +1243,22 @@ func (s *Session) Lost() bool {
 	return s.lost
 }
 
+// WaitLost is Lost for a session whose connection may be ending: it waits
+// for that end, or for ctx's, and is false at once for one that is not.
+func (s *Session) WaitLost(ctx context.Context) bool {
+	s.mu.Lock()
+	closing := s.closingLocked()
+	s.mu.Unlock()
+	if !closing {
+		return false
+	}
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+	}
+	return s.Lost()
+}
+
 // watch records the end of the connection: an interrupted turn, cancelled
 // requests, undelivered queued prompts, cleared inputs and an idle state.
 func (s *Session) watch() {
