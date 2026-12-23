@@ -377,19 +377,26 @@ func TestTheWatchOfAnAgentWhoseVMDiedRecordsNoCauseOfItsOwn(t *testing.T) {
 
 // A VM that dies between turns leaves its session's refused turns as they
 // were: the death's notice wakes nothing, and a person's wake finds the same
-// conversation still refused. One that dies in a prompt's turn ends them.
+// conversation still refused. So does one that dies in a turn the agent
+// started itself, also once the item log is closed, as the end of the
+// agent's connection closes it. One that dies in a prompt's turn ends them.
 func TestAVMThatDiedKeepsTheRefusedTurnsOfItsConversation(t *testing.T) {
 	t.Parallel()
-	for name, midTurn := range map[string]bool{"between turns": false, "in a turn": true} {
+	for name, tc := range map[string]struct{ prompt, autonomous, logClosed bool }{
+		"between turns":                             {},
+		"in a prompt's turn":                        {prompt: true},
+		"in an autonomous turn":                     {autonomous: true},
+		"in an autonomous turn with its log closed": {autonomous: true, logClosed: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newReviveEnv(t)
 			r.mr.fixture.ProviderRefuses = new(atomic.Bool)
-			run := r.runOf(t, r.launchVM(t, r.mr, "say pong", 1<<30))
+			run := r.launchClaudeACP(t, "say pong").ID
 			waitItems(t, r.sched, run, "the task's turn", turnEnded("end_turn", 1))
 			conversation := r.sched.acp.session(run).SessionID()
 			refuseTurns(t, r.testEnv, r.mr.acpRuntime, run)
-			if midTurn {
+			if tc.prompt {
 				say(t, r.testEnv, r.sched, run, acpmock.PromptWait)
 				r.waitAgentWorking(t, run)
 				r.kill(t, run)
@@ -399,11 +406,21 @@ func TestAVMThatDiedKeepsTheRefusedTurnsOfItsConversation(t *testing.T) {
 				}
 				return
 			}
+			sess := r.sched.acp.session(run)
+			if tc.autonomous {
+				r.mr.all()[0].agent.Say("a background task ended")
+				waitFor(t, "the autonomous turn", func() bool { return sess.State().TurnInFlight })
+			}
+			if tc.logClosed {
+				if err := sess.Log().Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			r.kill(t, run)
 			r.waitAsleep(t, run)
 			r.wantOneNotice(t, run)
-			if r.sched.Wakeable(run) {
-				t.Fatal("the notice of the death wakes the refused session")
+			if turns, _ := r.sched.ProviderRefused(run); turns != 3 || r.sched.Wakeable(run) {
+				t.Fatalf("%d refused turns after the death, wakeable %v; want 3 and no wake for its notice", turns, r.sched.Wakeable(run))
 			}
 			if err := r.sched.WakeRun(t.Context(), run, r.member.ID); err != nil {
 				t.Fatal(err)

@@ -897,6 +897,14 @@ func (s *Session) Turn() int64 {
 	return s.turn
 }
 
+// PromptInFlight reports whether a prompt's turn runs, which an autonomous
+// turn is not.
+func (s *Session) PromptInFlight() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turnActive
+}
+
 func (s *Session) State() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()

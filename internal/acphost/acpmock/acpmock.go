@@ -405,6 +405,10 @@ func (a *Agent) text(ctx context.Context, s string) {
 	a.update(ctx, b)
 }
 
+// Say sends reply text whether or not a prompt is open. With none open the
+// host takes it for the start of an autonomous turn.
+func (a *Agent) Say(text string) { a.text(context.Background(), text) }
+
 func (a *Agent) handle(ctx context.Context, method string, params json.RawMessage) (any, *acp.RequestError) {
 	<-a.ready
 	a.mu.Lock()

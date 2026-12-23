@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -60,7 +59,7 @@ func (s *Scheduler) revive(ctx context.Context, entry *supervised, cid runtime.I
 
 	// The death cut a prompt's turn off, which ends the turns the provider
 	// refused in a row: the notice below wakes the session again.
-	if sess := s.acp.session(entry.runID); sess != nil && sess.State().TurnInFlight && !acphost.LastItem(sess.Log(), acphost.KindTurnStart).Autonomous {
+	if sess := s.acp.session(entry.runID); sess != nil && sess.PromptInFlight() {
 		s.endRefusals(entry)
 	}
 
