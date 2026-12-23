@@ -124,7 +124,7 @@ func humanReason(reason string) bool {
 	return strings.HasPrefix(reason, needsInputReasonPrefix) || strings.HasPrefix(reason, blockedReasonPrefix) ||
 		strings.HasPrefix(reason, usageLimitReason) || reason == acpInterruptedReason || strings.HasPrefix(reason, acpStoppedReason) ||
 		strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix) ||
-		strings.HasPrefix(reason, domain.DiskLimitReasonPrefix)
+		strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(reason, domain.ProviderRefusedReasonPrefix)
 }
 
 // failedReason reports a turn the agent could not finish, or its reported

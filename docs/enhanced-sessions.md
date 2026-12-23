@@ -1015,6 +1015,7 @@ Standard session whose agent reports its turns. The reason tells you how it ende
 | `turn cancelled` | `waiting` | You or the agent cancelled the turn |
 | `turn interrupted` | `needs-you` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
 | `turn ended: <stop reason>` | `needs-you` | Any other ACP stop reason, such as `max_tokens`, or `refusal` when the model provider refused the turn. A Codex turn that ran no tool also ends with `refusal` when its whole reply is exactly one of the provider's refusal messages Cloudfield knows; any other wording counts as an ordinary reply until it is added. Send a message to continue |
+| `The model provider refused <n> turns in a row` | `needs-you` | 3 or more prompt turns in a row ended with `refusal`. Mail starts no turn. Start a new conversation or change the model ([below](#a-conversation-the-provider-keeps-refusing)) |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
 | `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
 | `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes |
@@ -1091,6 +1092,28 @@ puts the session under Needs you
 share one prompt, and each set of new unread messages starts at most one turn,
 even a turn the agent refuses. A session that opens afterwards gets the prompt
 again.
+
+### A conversation the provider keeps refusing
+
+A provider that refused a conversation tends to refuse every later turn in
+it. After 3 prompt turns in a row that ended with `refusal`, whatever started
+them, mail starts no turn in the session and its reason is
+`The model provider refused 3 turns in a row`. The count goes up with each
+further refused turn and outlasts a server restart. Mail stays unread, and
+each session whose mail is unread at the third refusal gets one message:
+`Session <id> could not read your message: the model provider refused its last 3 turns.`
+What you type is still sent, as you typed it.
+
+The count starts again, and unread mail wakes the session again, when:
+
+- a turn ends any other way, a failed, cancelled or interrupted one included;
+- you start a new conversation, with **Start a new conversation** or
+  `cfd session conversation <session-id> new`. Between turns this ends the
+  open conversation and starts one in the same sandbox, with a brief as in
+  [A conversation not restored](#a-conversation-not-restored). A sleeping
+  session is woken first; one with no sandbox answers with why it has none,
+  and needs **Resume** first;
+- you change its model, its login or its mode.
 
 ### Report reminder
 
@@ -1274,7 +1297,8 @@ buttons, Needs you lists the session, and `run.get` carries the error as
   prompt carries a brief, not shown in the Chat view: the task as work
   already given, the last report, the newest 10 messages people sent the
   agent, the branch and its last published commit. The brief asks for
-  nothing and says what it cut. The task is never sent again, also when the
+  nothing and says what it cut. It leaves out a task or message the model
+  provider refused. The task is never sent again, also when the
   agent ran it in Standard before a switch to Enhanced.
 
 From a terminal, `cfd resume <session-id>` and `cfd sessions <session-id>`

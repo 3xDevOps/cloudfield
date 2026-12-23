@@ -3,6 +3,8 @@ package acphost
 import (
 	"slices"
 	"strings"
+
+	acp "github.com/coder/acp-go-sdk"
 )
 
 const codexAdapter = "@agentclientprotocol/codex-acp"
@@ -50,4 +52,30 @@ func policyRefusal(log *Log) bool {
 	}
 	reply := strings.TrimSpace(text.String())
 	return slices.ContainsFunc(policyRefusals, func(refusal providerRefusal) bool { return reply == refusal.text })
+}
+
+// RefusedPrompts are the texts sent to the agent, as the log records them,
+// in the turns that ended with the stop reason refusal.
+func RefusedPrompts(log *Log) ([]string, error) {
+	var refused, turn []string
+	for after := int64(0); ; {
+		items, err := log.ReadAfter(after, 512)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) == 0 {
+			return refused, nil
+		}
+		for _, it := range items {
+			switch {
+			case it.Kind == KindTurnStart:
+				turn = nil
+			case it.Kind == KindMessage && it.Message.Role == "user" && it.Message.ParentID == "":
+				turn = append(turn, it.Message.Text)
+			case it.Kind == KindTurnEnd && acp.StopReason(it.StopReason) == acp.StopReasonRefusal:
+				refused = append(refused, turn...)
+			}
+		}
+		after = items[len(items)-1].Seq
+	}
 }

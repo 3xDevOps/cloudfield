@@ -62,6 +62,9 @@ type SessionWaker interface {
 	// AgentConversation is the agent's own ID of run's conversation, which
 	// a resume keeps and a conversation started anew replaces.
 	AgentConversation(run domain.RunID) string
+	// ProviderRefused is how many turns in a row the model provider refused
+	// in run and since when mail starts none in it, zero while mail does.
+	ProviderRefused(run domain.RunID) (turns int, since time.Time)
 }
 
 // WakeIdle retries the run's owed wake: its hook observers rerun
@@ -408,6 +411,36 @@ func (s *Service) EnhancedSessionOpened(run domain.RunID) {
 	s.mu.Lock()
 	s.enhancedOpens[run]++
 	s.mu.Unlock()
+}
+
+// MailOwedAgain forgets which unread mail run was woken for: the model
+// provider refused the turns those wakes started.
+func (s *Service) MailOwedAgain(run domain.RunID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.enhancedWoken, run)
+}
+
+// TellRefusedSenders tells each session whose mail run has not read that the
+// model provider refused run's last turns, once for each since.
+func (s *Service) TellRefusedSenders(ctx context.Context, run domain.RunID, turns int, since time.Time) error {
+	mail, ok := s.cfg.Mail.(store.UnreadSendersStore)
+	if !ok {
+		return nil
+	}
+	senders, err := mail.ListUnreadSenders(ctx, run)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("Session %s could not read your message: the model provider refused its last %d turns.", run, turns)
+	var errs []error
+	for _, sender := range senders {
+		// A sender that ended reads no mail.
+		if _, err := s.notifyRun(ctx, run, sender, "", body, "", "provider-refused:"+since.UTC().Format(time.RFC3339Nano)+":"+string(sender), true, true); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // unwoken reports whether ids holds mail the session was neither prompted

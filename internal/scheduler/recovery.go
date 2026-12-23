@@ -1582,6 +1582,8 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		resumable:          sc.Resumable,
 		conversationChosen: sc.ConversationChosen,
 		ownConversation:    sc.OwnConversation,
+		refusedTurns:       sc.RefusedTurns,
+		refusedSince:       sc.RefusedSince,
 		agentCost:          sc.AgentCost,
 		agentCostUnknown:   sc.AgentCostUnknown,
 		agentExec:          sc.AgentExec,

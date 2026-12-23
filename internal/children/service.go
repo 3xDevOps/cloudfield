@@ -67,6 +67,9 @@ type Runs interface {
 	FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, permission domain.Permission) (bool, error)
 	AgentModels(ctx context.Context, member, account domain.MemberID, name string, refresh bool) (protocol.AgentModelsResult, error)
 	Paused(run domain.RunID) bool
+	// ProviderRefused is how many turns in a row the model provider refused
+	// in run and since when mail starts none in it, zero while mail does.
+	ProviderRefused(run domain.RunID) (turns int, since time.Time)
 	// CapacityRefused reports whether a launch failed only because the
 	// server had no room for it.
 	CapacityRefused(err error) bool

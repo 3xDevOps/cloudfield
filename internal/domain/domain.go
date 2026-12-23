@@ -252,6 +252,11 @@ const ResetFailed = "reset the git settings"
 // session's commit and branch: a subsession's, its parent's.
 const BaseFromRun = "run"
 
+// ProviderRefusedReasonPrefix starts the reason of a session whose last
+// turns the model provider refused, before their number: mail starts no turn
+// in it until a person starts a new conversation or changes its model.
+const ProviderRefusedReasonPrefix = "The model provider refused "
+
 // GuestStoppedReasonPrefix starts the reason of a session whose VM was
 // stopped, its disks kept, because it could no longer start a program.
 const GuestStoppedReasonPrefix = "VM stopped: "

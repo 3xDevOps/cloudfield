@@ -63,6 +63,8 @@ type fakeRuns struct {
 	killed     []domain.RunID
 	closed     []domain.RunID
 	paused     map[domain.RunID]bool
+	// refusedSince is ProviderRefused's.
+	refusedSince time.Time
 	// helpers are the subsessions that run beside their parent, and
 	// helpersPublished those PublishHelper published.
 	helpers          map[domain.RunID]bool
@@ -177,6 +179,10 @@ func (f *fakeRuns) StopForParent(ctx context.Context, run, parent domain.RunID, 
 	now := time.Now()
 	_, err := f.db.UpdateRunStatus(ctx, run, domain.RunCompleted, "stopped by parent session "+string(parent), "", nil, &now)
 	return err
+}
+
+func (f *fakeRuns) ProviderRefused(domain.RunID) (int, time.Time) {
+	return 3, f.refusedSince
 }
 
 func (f *fakeRuns) Paused(run domain.RunID) bool { return f.paused[run] }

@@ -32,7 +32,7 @@ func (s *Scheduler) hadTurn(run domain.RunID) (bool, error) {
 // reopen is OpenConversation for an Enhanced session.
 func (d *acpDriver) reopen(ctx context.Context, entry *supervised, actor domain.MemberID, anew bool) (bool, error) {
 	defer d.lockOp(entry.runID)()
-	if _, err, _ := d.liveNow(entry.runID); err == nil {
+	if sess, err, _ := d.liveNow(entry.runID); err == nil && (!anew || !d.refusedIdle(entry, sess)) {
 		return false, fmt.Errorf("%w: the session's conversation is open", ErrInvalidTransition)
 	}
 	var recorded string
@@ -57,6 +57,16 @@ func (d *acpDriver) reopen(ctx context.Context, entry *supervised, actor domain.
 	d.s.mu.Lock()
 	defer d.s.mu.Unlock()
 	return recorded != "" && entry.agentSessionID == recorded, nil
+}
+
+// refusedIdle reports a session between turns whose provider keeps refusing
+// the conversation it has open.
+func (d *acpDriver) refusedIdle(entry *supervised, sess *acphost.Session) bool {
+	d.s.mu.Lock()
+	refused := entry.refusedStop()
+	d.s.mu.Unlock()
+	st := sess.State()
+	return refused && !st.TurnInFlight && st.Queued == 0
 }
 
 // claimBrief takes the brief the conversation sess opened still owes its

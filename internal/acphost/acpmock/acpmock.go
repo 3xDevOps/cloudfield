@@ -205,6 +205,9 @@ type Fixture struct {
 	// RefuseNext, shared by every agent given the fixture, makes them
 	// refuse that many prompts with authRequired, then accept.
 	RefuseNext *atomic.Int32 `json:"-"`
+	// ProviderRefuses, shared as RefuseNext is, ends every turn with the
+	// stop reason refusal while it is set.
+	ProviderRefuses *atomic.Bool `json:"-"`
 	// RefuseSessionsNext, shared as RefuseNext is, makes them refuse that
 	// many session/new, then accept.
 	RefuseSessionsNext *atomic.Int32 `json:"-"`
@@ -488,7 +491,11 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		for _, b := range p.Prompt {
 			text.WriteString(b.Text)
 		}
-		return a.prompt(ctx, text.String())
+		result, rerr := a.prompt(ctx, text.String())
+		if rerr == nil && a.fix.ProviderRefuses != nil && a.fix.ProviderRefuses.Load() {
+			return map[string]any{"stopReason": "refusal"}, nil
+		}
+		return result, rerr
 	case "_session/steering":
 		a.mu.Lock()
 		running := a.turn != nil && a.turn.Err() == nil

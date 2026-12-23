@@ -455,12 +455,16 @@ func (s *Service) Reply(ctx context.Context, from domain.RunID, p protocol.Coord
 	if question.FromRun == "" || question.FromRun == from {
 		return protocol.CoordReplyResult{}, invalidParams(method, "question_id does not identify a reply target")
 	}
-	msg, _, rpcErr := s.sendMessage(ctx, method, from, question.FromRun, p.Body,
+	msg, recipient, rpcErr := s.sendMessage(ctx, method, from, question.FromRun, p.Body,
 		store.RunMessageKindReply, p.QuestionID, p.IdempotencyKey, true)
 	if rpcErr != nil {
 		return protocol.CoordReplyResult{}, rpcErr
 	}
-	return protocol.CoordReplyResult{MessageID: msg.ID}, nil
+	status, rpcErr := s.receiptStatus(ctx, method, question.FromRun, recipient)
+	if rpcErr != nil {
+		return protocol.CoordReplyResult{}, rpcErr
+	}
+	return protocol.CoordReplyResult{MessageID: msg.ID, RecipientStatus: status}, nil
 }
 
 // Inbox answers coord.inbox for run: acknowledge the previous batch, then
@@ -1346,6 +1350,14 @@ func (s *Service) receiptStatus(ctx context.Context, method string, to domain.Ru
 	}
 	if s.cfg.Waker == nil {
 		return string(recipient), nil
+	}
+	if turns, _ := s.cfg.Waker.ProviderRefused(to); turns > 0 {
+		target, err := s.cfg.Store.GetRun(ctx, to)
+		if err != nil {
+			return "", internalError(method, err)
+		}
+		return fmt.Sprintf("%s: the model provider refused its last %d turns, and this message starts no turn. It is read once its owner %s starts a new conversation or changes the model.",
+			domain.RunNeedsAttention, turns, target.MemberID), nil
 	}
 	// The mail is stored and starts nothing: the session is paused, its last
 	// start failed, or its terminal's agent would not come back.

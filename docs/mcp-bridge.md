@@ -115,7 +115,7 @@ surface.
 | `aether_send` | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status`, optional `hint` |
 | `aether_inbox` | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` (acknowledge without reading the next batch) | `messages`, `ack_token` |
 | `aether_ask` | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"` with `options`, `default` and optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person` | `question_id`; `recipient_status` for a peer |
-| `aether_reply` | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
+| `aether_reply` | `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `aether_withdraw` | `coord.withdraw` | `question_id`; only where the workspace has questions on | `question_id`, `state` |
 | `aether_report` | `coord.report` | `outcome`, `summary`, optional `evidence_refs`, optional `waiting_for`, optional `until`, optional `questions` (at most 3), `idempotency_key` | durable `report_id`, outcome, summary, next action, evidence references, automatic `evidence_ref`, `question_ids`, `hint` |
 | `aether_branch` | `run.branch.name` | `name`, the part after `cloudfield/` | the branch's full name, `branch`; a refused rename gives the reason and what to do next ([Name the session branch](coordination.md#name-the-session-branch)) |

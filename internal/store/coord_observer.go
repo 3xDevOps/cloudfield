@@ -120,6 +120,34 @@ const reopeningMail = `((m.kind = 'question' OR m.idempotency_key GLOB 'question
 	AND NOT COALESCE(m.delivered_at < (SELECT MAX(r.created_at) FROM coord_reports r
 		WHERE r.run_id = m.to_run AND r.outcome = 'success' AND r.state = 'finalized' AND r.superseded_at IS NULL), 0))`
 
+// UnreadSendersStore is an optional, read-only mailbox observation seam, as
+// UnackedRunMessageIDsStore is.
+type UnreadSendersStore interface {
+	ListUnreadSenders(ctx context.Context, to domain.RunID) ([]domain.RunID, error)
+}
+
+var _ UnreadSendersStore = (*DB)(nil)
+
+// ListUnreadSenders returns each session that wrote mail to has not read.
+// The server's own notices have no such sender.
+func (d *DB) ListUnreadSenders(ctx context.Context, to domain.RunID) ([]domain.RunID, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT from_run FROM run_messages
+		WHERE to_run = ?1 AND from_run <> ?1 AND source_run IS NULL AND quiet = 0 AND `+unreadMessage, to)
+	if err != nil {
+		return nil, fmt.Errorf("store: unread senders: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only rows
+	var senders []domain.RunID
+	for rows.Next() {
+		var from domain.RunID
+		if err := rows.Scan(&from); err != nil {
+			return nil, fmt.Errorf("store: unread senders: %w", err)
+		}
+		senders = append(senders, from)
+	}
+	return senders, rows.Err()
+}
+
 // OwedMail is mail a parked run was to be woken by and has not been shown.
 // Attached marks a recipient that is an attached subsession, whose mail
 // waits while a member controls it. Protected marks a recipient mail never

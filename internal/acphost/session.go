@@ -174,6 +174,10 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// OnTurnEnd reports the stop reason of every prompt turn, before the
+	// state that follows it. A turn a queued prompt follows at once has no
+	// state of its own.
+	OnTurnEnd func(stop string)
 	// Take, when set, records that the prompt sent with WithTag(tag) is
 	// handed to the agent, right before each write of it to the agent; its
 	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the

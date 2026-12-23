@@ -165,6 +165,9 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	entry.switching = ""
 	now := entry.launchMode
 	s.mu.Unlock()
+	if err == nil {
+		s.refusalsOver(entry)
+	}
 	if now == domain.LaunchACP {
 		s.acp.wakeIdle(run)
 	} else if _, syncErr := s.syncTerminal(ctx, entry); syncErr != nil {

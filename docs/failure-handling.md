@@ -531,6 +531,8 @@ you, `attention.list`
 notifications and the assistant's notices all use it. The session status
 `needs-attention` alone does not: it means the agent is parked, which includes
 waiting on agents, CI or a process and a reported success.
+A session whose model provider refused 3 or more turns in a row needs you
+([A provider that keeps refusing](#a-provider-that-keeps-refusing)).
 
 A session that ended without its agent saying so is listed too: one a
 server restart interrupted, or that failed with no report from its agent,
@@ -2422,6 +2424,14 @@ one never had a message. The session is awake
 with **Conversation not restored** and the agent's error, and waits for
 **Retry** or **Start a new conversation**
 ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)).
+
+### A provider that keeps refusing
+
+After the model provider refused 3 turns of an Enhanced session in a row,
+unread mail no longer wakes it, and it needs you with the reason
+`The model provider refused 3 turns in a row`. Unread mail is not a
+[stall](#stalled) then. [A conversation the provider keeps refusing](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing)
+says what starts it again.
 
 ### A wake that keeps failing
 

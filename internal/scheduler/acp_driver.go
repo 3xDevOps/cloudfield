@@ -1566,6 +1566,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				c.svc.ConversationCleared(runID)
 			}
 		},
+		OnTurnEnd: func(stop string) {
+			// A turn the driver cut off by closing its session says nothing
+			// of the provider.
+			if !oneShot && !d.stopping(r) {
+				d.turnEnded(entry, stop)
+			}
+		},
 		OnPart:      func(name string) { runtime.Part(ctx, name) },
 		Adopt:       adopt,
 		Hold:        run.Spare,
@@ -1775,6 +1782,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// After the session is published: a prompt sent meanwhile is parked
 	// behind those the open hands on, or finds the session.
 	d.s.setConversationError(entry, "", false)
+	if started {
+		d.s.refusalsOver(entry)
+	}
 	if held == nil {
 		go d.watch(entry, r)
 	}

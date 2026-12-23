@@ -550,8 +550,9 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // stopped reports whether a live run in this activity and reason stopped on
 // an error with nothing it reported saying so: its agent is not running or
 // its sandbox did not start, a turn failed or was cut short, a Standard
-// agent's usage limit Aether did not act on included, its wait's wake was
-// never delivered, or its VM was stopped. A reason is read only in an
+// agent's usage limit Aether did not act on included, its model provider
+// keeps refusing its turns, its wait's wake was never delivered, or its VM
+// was stopped. A reason is read only in an
 // activity that does not show the agent's own summary (domain.Run.ParkedOn).
 func stopped(activity domain.RunActivity, reason string) bool {
 	if !activity.ShowsSummary() && (strings.HasPrefix(reason, domain.AgentNotRunningReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix)) {
@@ -563,7 +564,7 @@ func stopped(activity domain.RunActivity, reason string) bool {
 	case domain.ActivityFailed:
 		return !strings.HasPrefix(reason, domain.ReportedFailureReason)
 	case domain.ActivityNeedsYou:
-		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) ||
+		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) || strings.HasPrefix(reason, domain.ProviderRefusedReasonPrefix) ||
 			strings.HasPrefix(reason, domain.UsageLimitReasonPrefix) || strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) || behindTurn(reason) ||
 			strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || agentstatus.IsUsageLimitMessage(reason)
 	}
@@ -592,6 +593,7 @@ const (
 	stopAgentNotRunning   = "agent-not-running"
 	stopSandboxNotStarted = "sandbox-not-started"
 	stopVMStopped         = "vm-stopped"
+	stopProviderRefused   = "provider-refused"
 	stopDisconnected      = "disconnected"
 	stopError             = "error"
 )
@@ -609,6 +611,8 @@ func stopKind(r *domain.Run) string {
 		return stopSandboxNotStarted
 	case r.ParkedOn(domain.GuestStoppedReasonPrefix):
 		return stopVMStopped
+	case r.ParkedOn(domain.ProviderRefusedReasonPrefix):
+		return stopProviderRefused
 	case r.Activity == domain.ActivityDisconnected:
 		return stopDisconnected
 	}
@@ -619,7 +623,7 @@ func stopKind(r *domain.Run) string {
 // empty for any other.
 func toldAgain(r *domain.Run) string {
 	switch k := stopKind(r); k {
-	case stopAgentNotRunning, stopSandboxNotStarted, stopVMStopped:
+	case stopAgentNotRunning, stopSandboxNotStarted, stopVMStopped, stopProviderRefused:
 		return k
 	}
 	return ""
@@ -652,6 +656,10 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its VM could not start a program, so Cloudfield stopped the VM and kept its disks. It will not report until it starts again.", id, c.Child.Purpose) +
 				"\nA message to it starts it again from its disk: " + cli + " send --to " + id + " --body <text>." +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." + cancel
+		case stopProviderRefused:
+			turns := strings.TrimSuffix(strings.TrimPrefix(c.Run.Reason, domain.ProviderRefusedReasonPrefix), " in a row")
+			return fmt.Sprintf("Subsession %s (%s) cannot continue: the model provider refused its last %s. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with %s subsession cancel --run-id %s.",
+				id, c.Child.Purpose, turns, cli, id)
 		}
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
 		if c.Run.Activity == domain.ActivityDisconnected {
@@ -689,8 +697,19 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		// An idle body names a growing duration, so a resend under the same
 		// key would be refused as a different message.
 		key := prefix + string(c.Child.RunID) + ":" + c.Since.UTC().Format(time.RFC3339Nano)
+		refused := false
 		if kind != nil {
-			if k := kind(c.Run); k != "" {
+			switch k := kind(c.Run); k {
+			case "":
+			case stopProviderRefused:
+				// Each further refused turn starts a spell, and tells the
+				// parent nothing new.
+				_, since := s.cfg.Runs.ProviderRefused(c.Child.RunID)
+				if since.IsZero() {
+					continue
+				}
+				refused, key = true, prefix+string(c.Child.RunID)+":"+k+":"+since.UTC().Format(time.RFC3339Nano)
+			default:
 				key += ":" + k
 			}
 		}
@@ -702,6 +721,10 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		// The commands come before the reason and report, which a long
 		// question can push past the mailbox's body limit.
 		msg := head(c, now, s.cfg.Runs.RunCLI(ctx, c.Child.ParentRunID))
+		if refused {
+			_ = s.mailTo(ctx, c.Child.RunID, c.Child.ParentRunID, msg, key, true)
+			continue
+		}
 		if c.Run.Reason != "" {
 			msg += "\nIts status reason: " + truncateSummary(c.Run.Reason)
 		}

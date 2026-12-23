@@ -105,11 +105,13 @@ const childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + 
 
 // childUnfinished holds for a reservation its parent still waits on. A
 // child whose agent is not running, whose sandbox did not start, or whose
-// VM was stopped reports nothing until it is started again.
+// VM was stopped reports nothing until it is started again, nor does one
+// whose provider keeps refusing until a person changes it.
 var childUnfinished = `(rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
 		AND r.activity NOT IN ('finished', 'failed', 'answered') AND NOT ` + parkedOn(domain.AgentNotRunningReasonPrefix) + `
-		AND NOT ` + parkedOn(domain.SandboxNotStartedReasonPrefix) + ` AND NOT ` + parkedOn(domain.GuestStoppedReasonPrefix) + `)))`
+		AND NOT ` + parkedOn(domain.SandboxNotStartedReasonPrefix) + ` AND NOT ` + parkedOn(domain.GuestStoppedReasonPrefix) + `
+		AND NOT ` + parkedOn(domain.ProviderRefusedReasonPrefix) + `)))`
 
 // parkedOn is domain.Run.ParkedOn for the run row r.
 func parkedOn(prefix string) string {

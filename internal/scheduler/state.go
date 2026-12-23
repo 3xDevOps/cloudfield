@@ -550,7 +550,11 @@ type sidecar struct {
 	ConversationChosen bool `json:"conversation_chosen,omitempty"`
 	// OwnConversation is AgentSessionID while it names a conversation the
 	// Enhanced host started and the agent's terminal never held.
-	OwnConversation  string                `json:"own_conversation,omitempty"`
+	OwnConversation string `json:"own_conversation,omitempty"`
+	// RefusedTurns and RefusedSince are supervised's refusedTurns and
+	// refusedSince.
+	RefusedTurns     int                   `json:"refused_turns,omitempty"`
+	RefusedSince     time.Time             `json:"refused_since,omitzero"`
 	AgentCost        float64               `json:"agent_cost,omitempty"`
 	AgentCostUnknown bool                  `json:"agent_cost_unknown,omitempty"`
 	AgentExec        *runtime.ExecIdentity `json:"agent_exec,omitempty"`
@@ -727,6 +731,8 @@ func (e *supervised) sidecar() sidecar {
 		Resumable:           e.resumable,
 		ConversationChosen:  e.conversationChosen,
 		OwnConversation:     e.ownConversation,
+		RefusedTurns:        e.refusedTurns,
+		RefusedSince:        e.refusedSince,
 		AgentCost:           e.agentCost,
 		AgentCostUnknown:    e.agentCostUnknown,
 		AgentExec:           e.agentExec,
