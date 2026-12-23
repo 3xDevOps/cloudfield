@@ -64,9 +64,11 @@ func (s *Service) checkMentions(ctx context.Context, in *MessageInput, run *doma
 }
 
 // UnseenMention is a message that mentions a member who has not seen it, and
-// its session.
+// its session. FirstID is the message the mention was made in, which Message
+// took it over from when it repeats one that was not sent.
 type UnseenMention struct {
 	Message *store.RoomMessage
+	FirstID string
 	Run     *domain.Run
 }
 
@@ -78,6 +80,7 @@ func UnseenMentions(ctx context.Context, st interface {
 	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
 	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
 	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*store.RoomMessage, error)
+	MentionOrigins(ctx context.Context, member domain.MemberID) (map[string]string, error)
 }, member domain.MemberID, workspace domain.WorkspaceID, limit int) ([]UnseenMention, error) {
 	ids, err := st.UnseenMentionRuns(ctx, member)
 	if err != nil || len(ids) == 0 {
@@ -101,9 +104,13 @@ func UnseenMentions(ctx context.Context, st interface {
 	if err != nil {
 		return nil, err
 	}
+	origins, err := st.MentionOrigins(ctx, member)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]UnseenMention, len(messages))
 	for i, m := range messages {
-		out[i] = UnseenMention{Message: m, Run: runs[m.RunID]}
+		out[i] = UnseenMention{Message: m, FirstID: cmp.Or(origins[m.ID], m.ID), Run: runs[m.RunID]}
 	}
 	return out, nil
 }

@@ -28,7 +28,7 @@ func (h *harness) digestItems(member *domain.Member) []*store.DigestItem {
 // eventuallyQueued waits for member's digest to hold n items.
 func (h *harness) eventuallyQueued(member *domain.Member, n int) {
 	h.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for len(h.digestItems(member)) != n {
 		if time.Now().After(deadline) {
 			h.t.Fatalf("digest holds %d items, want %d", len(h.digestItems(member)), n)

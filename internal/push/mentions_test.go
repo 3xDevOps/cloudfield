@@ -292,12 +292,39 @@ func TestMentionsAcrossARestart(t *testing.T) {
 	h.recorded(h.ada.ID, nil)
 }
 
+// A merge gives the survivor what the absorbed member's devices were told of,
+// without telling it again, and what still waited to be told.
+func TestAMergeKeepsTheMentionsOfTheAbsorbedMember(t *testing.T) {
+	t.Parallel()
+	h := newMentionHarness(t)
+	dee := h.keyMember("Dee")
+	phone := h.subscribe(dee)
+	told := h.note("look", dee)
+	phone.expect(t, mentioned("Dee look"))
+	h.recorded(dee.ID, map[string]bool{mentionPrefix + told.ID: true})
+	h.hold(dee)
+	h.note("and here", dee)
+
+	h.mergeInto(h.ada, dee)
+	h.publish(h.task, events.MemberMergedPayload{MergeID: "mrg-1", SurvivorID: h.ada.ID, AbsorbedID: dee.ID})
+	phone.expect(t, mentioned("Dee and here"))
+	phone.expectNone(t, testQuiet)
+
+	h.see(h.ada, told)
+	phone.expect(t, notification{Title: "Mention", Body: clearedBody, Clear: true})
+	if got, want := phone.topic.Load(), topicOf(mentionPrefix+told.ID); got != want {
+		t.Errorf("topic of the withdrawal = %v, want %s", got, want)
+	}
+}
+
 // A burst of mentions is one notification for each member, and one of them
 // seeing a message changes only their own.
 func TestMentionsOfTwoMembersJoinEachTheirOwnSummary(t *testing.T) {
 	t.Parallel()
 	h := newMentionHarness(t)
 	phone, cys := h.subscribe(h.ada), h.subscribe(h.cy)
+	// So the burst does not end however long the test takes.
+	h.clock.freeze()
 	first := h.note("one", h.ada, h.cy)
 	phone.expect(t, mentioned("Ada Cy one"))
 	cys.expect(t, mentioned("Ada Cy one"))

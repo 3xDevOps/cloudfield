@@ -1878,10 +1878,13 @@ stored message without these checks. Only a person's own client may mention:
 
 `attention.list` returns the caller's unseen mentions in `mentions`, oldest
 first and apart from `items`. It holds the newest 100, and older ones as those
-are seen. Each is `{message_id, kind, run_id, workspace_id, title,
-harness, from, body, mentions, since, ended}`. `title` and `harness` are the
-session's, `from` is the author's member id, and `ended` says that the session
-has ended. The Assistant and connectors get no `mentions`. A mention is listed
+are seen. Each is `{message_id, first_message_id, kind, run_id, workspace_id,
+title, harness, from, body, mentions, since, ended}`. `title` and `harness` are
+the session's, `from` is the author's member id, and `ended` says that the
+session has ended. `first_message_id` is there only when the message took the
+mention over from one that was not sent, and is that first message's id: a
+client that notified the member of it need not do so again. The Assistant and
+connectors get no `mentions`. A mention is listed
 until the member marks it seen, the note is completed or deleted, or the author
 takes the message back. A message that was denied, was not delivered, or was
 cancelled by protecting the session keeps its mentions. While the session is

@@ -30,6 +30,10 @@ type RoomMentionStore interface {
 	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*RoomMessage, error)
 	// UnseenMentionRuns returns the runs that hold those messages.
 	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
+	// MentionOrigins maps each message with an unseen mention of member to
+	// the message that mention was made in: another one once a message sent
+	// again took the mention over.
+	MentionOrigins(ctx context.Context, member domain.MemberID) (map[string]string, error)
 	// SeeMentions marks member's mentions in messages seen, and reports
 	// whether any was not.
 	SeeMentions(ctx context.Context, member domain.MemberID, messages []string, at time.Time) (bool, error)
@@ -102,9 +106,6 @@ func (d *DB) UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]d
 	return ids, nil
 }
 
-// MentionOrigins maps each message with an unseen mention of member to the
-// message that mention was made in: another one once a message sent again took
-// the mention over.
 func (d *DB) MentionOrigins(ctx context.Context, member domain.MemberID) (map[string]string, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT message_id, first_message_id FROM room_mentions WHERE member_id = ? AND seen_at IS NULL`, member)
 	if err != nil {

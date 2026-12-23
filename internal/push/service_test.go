@@ -27,6 +27,10 @@ import (
 
 const testQuiet = 300 * time.Millisecond
 
+// testWait bounds a wait for something that must happen, long enough for a
+// loaded machine.
+const testWait = time.Minute
+
 type fakeRuns struct {
 	mu     sync.Mutex
 	inputs map[domain.RunID][]domain.RunInputRequest
@@ -219,6 +223,10 @@ func (h *harness) subscribe(member *domain.Member) *device {
 	d := &device{browser: newBrowser(h.t), received: make(chan notification, 8), release: make(chan struct{})}
 	d.answer.Store(http.StatusCreated)
 	d.service = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A sandbox probes each port that opens with a HEAD request.
+		if r.Method != http.MethodPost {
+			return
+		}
 		d.tries.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		if status := int(d.answer.Load()); status != http.StatusCreated {
@@ -291,7 +299,7 @@ func (d *device) expect(t *testing.T, want notification) {
 		if got != want {
 			t.Fatalf("notification = %+v, want %+v", got, want)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testWait):
 		t.Fatalf("no notification arrived, want %+v", want)
 	}
 }

@@ -88,8 +88,12 @@ func (s *Server) unseenMentions(ctx context.Context, member domain.MemberID, wor
 	var out []protocol.AttentionMention
 	for _, u := range unseen {
 		m, run := u.Message, u.Run
+		first := u.FirstID
+		if first == m.ID {
+			first = ""
+		}
 		out = append(out, protocol.AttentionMention{
-			MessageID: m.ID, Kind: protocol.RoomMessageKind(m.Kind), RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
+			MessageID: m.ID, FirstMessageID: first, Kind: protocol.RoomMessageKind(m.Kind), RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 			Title: push.RunTitle(run), Harness: run.Harness, From: string(m.ActorID), Body: m.Body, Mentions: m.Mentions,
 			Since: since(&m.CreatedAt), Ended: run.Status.Terminal(),
 		})

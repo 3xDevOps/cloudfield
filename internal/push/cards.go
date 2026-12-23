@@ -143,34 +143,18 @@ func (s *Service) waitingFor(ctx context.Context, member domain.MemberID) ([]wai
 	return out, nil
 }
 
-// restoreWaiting takes up what a server before this one announced, before
-// any event can announce it again, and returns every member: their pushes
-// may need withdrawing, or something may wait that no server told them of.
-func (s *Service) restoreWaiting(ctx context.Context) []domain.MemberID {
-	pushed, err := s.store.PushedCards(ctx)
-	if err != nil {
-		slog.Warn("push: list the announced cards and mentions", "error", err)
-		return nil
-	}
-	for member, ids := range pushed {
-		_, known := s.knownWaiting(member)
-		for id, own := range ids {
-			// Without the assistant nothing says how a card ended.
-			if s.cards != nil || isMention(id) {
-				known[id] = announced{pushed: own}
-			}
-		}
-	}
-	all, err := s.store.ListMembers(ctx)
+// checkEveryone reads what waits for each member: something may wait that no
+// server told them of, or a push of the server before this one may need
+// withdrawing.
+func (s *Service) checkEveryone(ctx context.Context) {
+	members, err := s.store.ListMembers(ctx)
 	if err != nil {
 		slog.Warn("push: list the members something may wait for", "error", err)
-		return nil
+		return
 	}
-	members := make([]domain.MemberID, len(all))
-	for i, m := range all {
-		members[i] = m.ID
+	for _, m := range members {
+		s.waitingChanged(ctx, m.ID)
 	}
-	return members
 }
 
 // knownWaiting is member's lock and what was announced to them, which only
@@ -187,16 +171,28 @@ func (s *Service) knownWaiting(member domain.MemberID) (*sync.Mutex, map[string]
 
 // waitingChanged withdraws the pushes of what no longer waits for member,
 // and pushes what is new once they have left every dashboard alone, as needs
-// wait. What a server before this one told of is not told of again.
+// wait.
 func (s *Service) waitingChanged(ctx context.Context, member domain.MemberID) {
 	lock, known := s.knownWaiting(member)
 	lock.Lock()
 	defer lock.Unlock()
-	pending, err := s.waitingFor(ctx, member)
+	stored, err := s.store.PushedCards(ctx)
+	var pending []waitingItem
+	if err == nil {
+		pending, err = s.waitingFor(ctx, member)
+	}
 	if err != nil {
 		slog.Warn("push: read a member's cards and mentions; trying again later", "member", member, "in", retry, "error", err)
 		s.waitingAgain(ctx, member, retry)
 		return
+	}
+	// The store alone knows what a server before this one told them of, and
+	// what an account merged into theirs was told of.
+	for id, own := range stored[member] {
+		// Without the assistant nothing says how a card ended.
+		if _, ok := known[id]; !ok && (s.cards != nil || isMention(id)) {
+			known[id] = announced{pushed: own}
+		}
 	}
 	for id, a := range known {
 		if slices.ContainsFunc(pending, func(w waitingItem) bool { return w.id == id }) {

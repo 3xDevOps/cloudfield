@@ -299,6 +299,7 @@ func (s *Service) Start(ctx context.Context) error {
 		events.TypeRunReview, events.TypeRunMode, events.TypeTimeline, events.TypeRunDeleted,
 		events.TypeRunArchived, events.TypeBudget, events.TypeAssistantCards, events.TypeRunQuestion, events.TypeRunController,
 		events.TypeRunDiff, events.TypeRunChildren, events.TypeRoomMention, events.TypeMemberAccess,
+		events.TypeMemberMerged,
 	}}})
 	if err != nil {
 		return fmt.Errorf("push: subscribe: %w", err)
@@ -307,18 +308,13 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	s.sub, s.stop, s.started, s.loop = sub, cancel, time.Now(), loopCtx
 	s.mu.Unlock()
-	members := s.restoreWaiting(ctx)
 	s.wg.Go(func() { s.consume(loopCtx, sub) })
 	s.wg.Go(func() { s.digests(loopCtx) })
 	if s.holds != nil {
 		s.wg.Go(func() { s.recheckOwed(loopCtx) })
 	}
 	s.wg.Go(func() { s.untold(loopCtx) })
-	s.wg.Go(func() {
-		for _, member := range members {
-			s.waitingChanged(loopCtx, member)
-		}
-	})
+	s.wg.Go(func() { s.checkEveryone(loopCtx) })
 	return nil
 }
 
@@ -363,6 +359,8 @@ func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 				s.wg.Go(func() { s.waitingChanged(ctx, p.MemberID) })
 			case events.MemberAccessPayload:
 				s.wg.Go(func() { s.waitingChanged(ctx, p.MemberID) })
+			case events.MemberMergedPayload:
+				s.wg.Go(func() { s.waitingChanged(ctx, p.SurvivorID) })
 			case events.RunArchivedPayload, events.RunDeletedPayload:
 				s.changed(ctx, e.RunID)
 				s.wg.Go(func() { s.recheckTold(ctx) })

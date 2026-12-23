@@ -251,6 +251,8 @@ export interface AttentionItem {
 /** A message that mentions the viewer and that they have not seen, in `attention.list`'s `mentions`. */
 export interface AttentionMention {
   message_id: string
+  /** The message the mention was made in, when `message_id` took it over from one that was not sent. */
+  first_message_id?: string
   kind: Exclude<RoomMessageKind, 'system'>
   run_id: string
   workspace_id: string

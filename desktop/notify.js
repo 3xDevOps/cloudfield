@@ -52,9 +52,8 @@ let cardsSync = Promise.resolve()
 // place; internal/assistant uses the same words.
 const preferenceCards = { 'assistant.remember': 'Save a preference', 'assistant.forget': 'Forget a saved preference' }
 
-// Messages that mention the member and that they have not seen, by id, each
-// with its notification and its attention.list entry, and the sync of them
-// in flight.
+// The member's unseen mentions, by the message each was made in, with its
+// notification and its attention.list entry, and the sync of them in flight.
 const mentionsShown = new Map()
 let mentionsSync = Promise.resolve()
 
@@ -142,8 +141,8 @@ function connect(wsURL) {
       void showWatchNotice(ev.payload || {})
       return
     }
-    if (ev.type === 'assistant.cards' || ev.type === 'room.mention') {
-      const queue = ev.type === 'room.mention' ? queueMentions : queueCards
+    if (ev.type === 'assistant.cards' || ev.type === 'room.mention' || ev.type === 'member.access') {
+      const queue = ev.type === 'assistant.cards' ? queueCards : queueMentions
       void (async () => {
         try {
           if ((ev.payload || {}).member_id === (await memberID())) queue()
@@ -157,6 +156,7 @@ function connect(wsURL) {
     if (ev.type === 'run.status') onStatus(ev.run_id, ev.payload || {})
     else if (ev.type === 'run.outcome_seen') onOutcomeSeen(ev.run_id)
     else if (ev.type === 'run.review') onReview(ev.run_id, ev.payload || {})
+    else if (ev.type === 'run.archived' || ev.type === 'run.deleted') recheckMentions()
   }
 
   ws.onclose = () => {
@@ -368,6 +368,15 @@ function queueMentions() {
   mentionsSync = mentionsSync.then(syncMentions, syncMentions)
 }
 
+// recheckMentions reads the mentions again after any read already running, if
+// one is shown then: its session may be archived or gone.
+function recheckMentions() {
+  const check = () => {
+    if (mentionsShown.size > 0) queueMentions()
+  }
+  void mentionsSync.then(check, check)
+}
+
 // syncMentions shows each message that mentions the member and that they have
 // not seen, worded as internal/push/mentions.go does, and closes one seen
 // anywhere. They stay while the socket is down, so a reconnect does not alert
@@ -379,26 +388,23 @@ async function syncMentions() {
   let members = []
   try {
     mentions = (await gatewayCall('attention.list', {})).mentions || []
-    if (mentions.some((m) => !mentionsShown.has(m.message_id))) members = (await gatewayCall('member.list', {})).members
+    if (mentions.some((m) => !mentionsShown.has(mentionKey(m)))) members = (await gatewayCall('member.list', {})).members
   } catch (err) {
     console.log(`notify: mentions: ${err.message}`)
     return
   }
   if (stopped || gateway !== from) return
-  for (const [id, entry] of mentionsShown) {
-    if (mentions.some((m) => m.message_id === id)) continue
-    mentionsShown.delete(id)
-    // A message sent again after it failed takes over the mention of the first.
-    const again = mentions.find((m) => !mentionsShown.has(m.message_id) && ['run_id', 'from', 'body'].every((key) => m[key] === entry.mention[key]))
-    if (again) {
-      entry.mention = again
-      mentionsShown.set(again.message_id, entry)
-    } else {
-      entry.notification.close()
-    }
+  for (const [key, { notification }] of mentionsShown) {
+    if (mentions.some((m) => mentionKey(m) === key)) continue
+    notification.close()
+    mentionsShown.delete(key)
   }
   for (const mention of mentions) {
-    if (mentionsShown.has(mention.message_id)) continue
+    const shown = mentionsShown.get(mentionKey(mention))
+    if (shown) {
+      shown.mention = mention
+      continue
+    }
     const sender = members.find((m) => m.id === mention.from)?.display_name || 'A teammate'
     const notification = new Notification({
       title: clip(`${sender} mentioned you`, 120),
@@ -406,11 +412,15 @@ async function syncMentions() {
     })
     const entry = { mention, notification }
     notification.on('click', () => openLink(mentionLink(entry.mention)))
-    mentionsShown.set(mention.message_id, entry)
+    mentionsShown.set(mentionKey(mention), entry)
     notification.show()
   }
   updateBadge()
 }
+
+// mentionKey stays when a message sent again takes over the mention of one
+// that was not sent.
+const mentionKey = (mention) => mention.first_message_id || mention.message_id
 
 function mentionLink({ run_id, message_id, kind }) {
   const query = new URLSearchParams({ run: run_id, message: message_id, kind, ...(kind === 'steer_request' ? { view: 'session' } : {}) })

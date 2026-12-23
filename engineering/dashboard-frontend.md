@@ -11237,10 +11237,11 @@ review `ready` gets one silent, low-urgency notice per entry into `ready`,
 counted in the badge; an unseen failure of a session that already ended gets
 one outside it.
 It also shows watch notices; see [Watches](#watches).
-On `room.mention`, and when it connects, it reads the member's
-[mentions](#mentions) from `attention.list` and shows each unseen one once, in
-push's words. They count toward the badge, close when seen anywhere, and stay
-through a lost connection, so a reconnect alerts only for new ones. As for
+On `room.mention` and `member.access`, when it connects, and, while it shows
+one, on `run.archived` and `run.deleted`, it reads the member's
+[mentions](#mentions) from `attention.list` and shows each unseen one once, by
+its `first_message_id` or else `message_id`, in push's words. They count
+toward the badge, close when seen anywhere, and stay through a lost connection, so a reconnect alerts only for new ones. As for
 Assistant cards, a focused window does not hold them back.
 `cd desktop && node --test` runs `desktop/notify.test.js`; `make
 test-scripts` includes it.

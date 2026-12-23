@@ -357,6 +357,9 @@ func (s *collabStore) ListUnseenMentions(context.Context, domain.MemberID, []dom
 func (s *collabStore) UnseenMentionRuns(context.Context, domain.MemberID) ([]domain.RunID, error) {
 	return nil, nil
 }
+func (s *collabStore) MentionOrigins(context.Context, domain.MemberID) (map[string]string, error) {
+	return nil, nil
+}
 func (s *collabStore) SeeMentions(context.Context, domain.MemberID, []string, time.Time) (bool, error) {
 	return false, nil
 }

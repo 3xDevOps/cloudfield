@@ -1,7 +1,6 @@
 package push
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 	"net/url"
@@ -26,16 +25,12 @@ func isMention(id string) bool { return strings.HasPrefix(id, mentionPrefix) }
 // have not seen, however often it names them.
 func (s *Service) mentions(ctx context.Context, member domain.MemberID) ([]waitingItem, error) {
 	unseen, err := collab.UnseenMentions(ctx, s.store, member, "", protocol.AttentionMaxMentions)
-	if err != nil || len(unseen) == 0 {
-		return nil, err
-	}
-	origins, err := s.store.MentionOrigins(ctx, member)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]waitingItem, len(unseen))
 	for i, m := range unseen {
-		topic := mentionPrefix + cmp.Or(origins[m.Message.ID], m.Message.ID)
+		topic := mentionPrefix + m.FirstID
 		body := clip(clip(plain(RunTitle(m.Run)), digestTitleRunes)+": "+plain(m.Message.Body), maxBodyRunes)
 		out[i] = waitingItem{
 			id: topic, since: m.Message.CreatedAt, source: mentionSource, kind: KindNeed, line: body,

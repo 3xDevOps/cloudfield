@@ -713,16 +713,38 @@ test('a mention made while the app was away shows when it connects, and a reconn
   assert.equal(badge, 0)
 })
 
-test('a message sent again after it failed keeps the notification of the first', async () => {
+for (const [name, event] of Object.entries({
+  'its session is archived': { type: 'run.archived', run_id: 'run-1', payload: { archived_at: '2026-12-23T00:00:00Z' } },
+  'its session is deleted': { type: 'run.deleted', run_id: 'run-1', payload: {} },
+  'the member loses access': { type: 'member.access', payload: { member_id: 'me', workspace_id: 'ws', action: 'revoked' } },
+})) {
+  test(`a mention closes and leaves the badge when ${name}`, async () => {
+    mentions = [mention('m1')]
+    await mentionsChanged()
+    assert.equal(badge, 1)
+    mentions = []
+    socket.onmessage({ data: JSON.stringify(event) })
+    for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve))
+    assert.ok(shown[0].closed)
+    assert.equal(badge, 0)
+  })
+}
+
+test('a message sent again after it failed alerts once, and the same words in a new note alert again', async () => {
   mentions = [mention('m1', { kind: 'steer_request' })]
   await mentionsChanged()
-  mentions = [mention('m2', { kind: 'steer_request' })]
+  mentions = [mention('m2', { kind: 'steer_request', first_message_id: 'm1' })]
   await mentionsChanged()
   assert.equal(shown.length, 1)
   assert.ok(!shown[0].closed)
   shown[0].handlers.click()
   assert.deepEqual(linked, ['/?run=run-1&message=m2&kind=steer_request&view=session'])
-  mentions = []
+
+  mentions = [mention('m3')]
   await mentionsChanged()
   assert.ok(shown[0].closed)
+  assert.equal(shown.length, 2)
+  mentions = [...mentions, mention('m4')]
+  await mentionsChanged()
+  assert.equal(shown.length, 3)
 })
