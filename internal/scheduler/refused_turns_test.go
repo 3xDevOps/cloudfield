@@ -260,6 +260,20 @@ func TestWhatEndsTheRefusedTurns(t *testing.T) {
 		}
 		ended(t, e, coord, run.ID)
 	})
+	t.Run("an agent switch", func(t *testing.T) {
+		t.Parallel()
+		e, rt := newACPEnv(t, server)
+		installInHome(t, e, "omp")
+		rt.fixture.ProviderRefuses = new(atomic.Bool)
+		coord, _ := withCoordination(t, e)
+		run, _ := e.launchTalked(t)
+		refuseTurns(t, e, rt, run)
+		offered(e, coord)
+		if err := e.sched.SwitchHarness(t.Context(), run, e.member.ID, "omp", false, admitNow); err != nil {
+			t.Fatal(err)
+		}
+		ended(t, e, coord, run)
+	})
 	t.Run("another mode", func(t *testing.T) {
 		t.Parallel()
 		e := newSwitchEnv(t)
