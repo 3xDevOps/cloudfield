@@ -141,7 +141,7 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
             </SettingsSection>
           )}
       {hostList}
-      {mayAdd && joinCode && <AddMachine client={{ hostJoinCode: joinCode }} />}
+      {mayAdd && !unknown && joinCode && <AddMachine client={{ hostJoinCode: joinCode }} />}
       {result && <History r={result} />}
     </>
   )
