@@ -485,6 +485,39 @@ func TestAQueueRemovalNamesNoJobsOfAnEarlierAttempt(t *testing.T) {
 	}
 }
 
+// The wake is of the next report, though the target filed another before
+// the wait was read.
+func TestAReportedWaitNamesTheFirstReportAfterIt(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, target := h.run(h.ada, "Lead"), h.run(h.ada, "Build")
+	h.fileReport(target.ID, protocol.CoordOutcomeAnswered, "before the wait")
+	h.mustReport(owner, reported(target.ID))
+	h.fileReport(target.ID, protocol.CoordOutcomeNeedsInput, "Which region?")
+	h.fileReport(target.ID, protocol.CoordOutcomeAnswered, "never mind")
+	h.clock.advance(2 * waitRunPoll)
+	h.wakeHas(owner.ID, "resolved: reported-needs-input.", `"Which region?"`)
+}
+
+// Access to the target is checked at every read of either condition on it.
+func TestAFinishedWaitChecksItsTargetAgainAtEachRead(t *testing.T) {
+	t.Parallel()
+	h := newWaitHarness(t)
+	owner, target := h.run(h.ada, "Lead"), h.run(h.ada, "Build")
+	h.mustReport(owner, finished(target.ID))
+	other := &domain.Workspace{Name: "other", BaseBranch: domain.DefaultBaseBranch}
+	if err := h.db.CreateWorkspace(h.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	h.moveRun(target.ID, other.ID)
+	h.status(target, domain.RunFailed, "", "a secret reason")
+	h.clock.advance(2 * waitRunPoll)
+	h.wakeHas(owner.ID, finished(target.ID)+" error", `"no such run"`)
+	if body := h.inbox.messages(owner.ID)[0].body; strings.Contains(body, "secret") || strings.Contains(body, "ended") {
+		t.Fatalf("wake =\n%s\nwant nothing of how the session ended", body)
+	}
+}
+
 func TestOnlySoManyCommitsAreKeptForAMember(t *testing.T) {
 	h, gh := newWaitPRHarness(t)
 	gh.set(func(f *fakeGitHub) {

@@ -129,7 +129,9 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 			err = s.waitTargetVisible(ctx, owner, w)
 		case protocol.WaitKindRunReported:
 			if err = s.waitTargetVisible(ctx, owner, w); err == nil {
-				w.Observation, _, err = s.lastReport(ctx, w.TargetRun)
+				var last time.Time
+				last, err = s.store.LastReportAt(ctx, w.TargetRun)
+				w.Observation = last.Format(time.RFC3339Nano)
 			}
 		case protocol.WaitKindTime:
 		case protocol.WaitKindTerminalExited:
@@ -252,19 +254,6 @@ func (s *Service) waitTargetVisible(ctx context.Context, owner *domain.Run, w *s
 		return invalid("until %s: %v", w.Spec, err)
 	}
 	return nil
-}
-
-// lastReport is run's latest report of any outcome, keyed by when it was
-// filed; an empty key when it filed none.
-func (s *Service) lastReport(ctx context.Context, run domain.RunID) (key string, report store.LatestReport, err error) {
-	report, err = s.store.LatestReportOfAnyOutcome(ctx, run)
-	if errors.Is(err, store.ErrNotFound) {
-		return "", report, nil
-	}
-	if err != nil {
-		return "", report, err
-	}
-	return strconv.FormatInt(report.CreatedAt.UnixNano(), 10), report, nil
 }
 
 // pinTerminal is the incarnation of run's terminal spec names, which a
@@ -503,11 +492,18 @@ func minTime(a, b time.Time) time.Time {
 // readWait reads w's target. fresh asks GitHub rather than reuse a read
 // made moments ago, and first takes a refusal as final (waitReadError).
 func (s *Service) readWait(ctx context.Context, w *store.RunWait, owner *domain.Run, now time.Time, fresh, first bool) (waitReading, error) {
+	if w.TargetRun != "" {
+		if err := s.waitTargetVisible(ctx, owner, w); errors.Is(err, ErrInvalid) {
+			return waitReading{}, fmt.Errorf("%w: no such run", errWaitUnreadable)
+		} else if err != nil {
+			return waitReading{}, fmt.Errorf("read run %s: %w", w.TargetRun, err)
+		}
+	}
 	switch w.Kind {
 	case protocol.WaitKindRunFinished:
 		return s.readWaitRun(ctx, w, now)
 	case protocol.WaitKindRunReported:
-		return s.readWaitReport(ctx, w, owner, now)
+		return s.readWaitReport(ctx, w, now)
 	case protocol.WaitKindTerminalExited:
 		return s.readWaitTerminal(ctx, w, now)
 	case protocol.WaitKindTime:
@@ -624,28 +620,16 @@ func (s *Service) readWaitTerminal(ctx context.Context, w *store.RunWait, now ti
 // report resolved, before that report's own outcome.
 const reportedOutcome = "reported-"
 
-// readWaitReport reads a run_reported wait: its target filed a report after
-// the one its observation keys, or ended. Its owner's access to the target
-// is checked again, as the wake quotes the report.
-func (s *Service) readWaitReport(ctx context.Context, w *store.RunWait, owner *domain.Run, now time.Time) (waitReading, error) {
+// readWaitReport reads a run_reported wait: its target's first report that
+// took effect after the time its observation holds, or its end.
+func (s *Service) readWaitReport(ctx context.Context, w *store.RunWait, now time.Time) (waitReading, error) {
 	r := waitReading{link: RunLink(w.TargetRun), next: now.Add(jitter(waitRunPoll)), observation: w.Observation}
-	if err := s.waitTargetVisible(ctx, owner, w); errors.Is(err, ErrInvalid) {
-		return waitReading{}, fmt.Errorf("%w: no such run", errWaitUnreadable)
-	} else if err != nil {
-		return r, fmt.Errorf("read run %s: %w", w.TargetRun, err)
-	}
-	key, report, err := s.lastReport(ctx, w.TargetRun)
+	since, err := time.Parse(time.RFC3339Nano, w.Observation)
 	if err != nil {
-		return r, fmt.Errorf("read the reports of run %s: %w", w.TargetRun, err)
+		return r, fmt.Errorf("%w: the wait's last report was not kept: %w", errWaitUnreadable, err)
 	}
-	// A report withdrawn since leaves an older one as the latest.
-	var pinned int64
-	if w.Observation != "" {
-		if pinned, err = strconv.ParseInt(w.Observation, 10, 64); err != nil {
-			return r, fmt.Errorf("%w: the wait's last report was not kept: %w", errWaitUnreadable, err)
-		}
-	}
-	if key == "" || report.CreatedAt.UnixNano() <= pinned {
+	report, err := s.store.NextReport(ctx, w.TargetRun, since)
+	if errors.Is(err, store.ErrNotFound) {
 		ended, readErr := s.readWaitRun(ctx, w, now)
 		// A live session that reported before the wait began is still to
 		// report again.
@@ -656,7 +640,10 @@ func (s *Service) readWaitReport(ctx context.Context, w *store.RunWait, owner *d
 		r.summary = "run " + string(w.TargetRun) + " is " + ended.observed.RunStatus + " and has not reported since the wait began"
 		return r, nil
 	}
-	r.done, r.state, r.outcome, r.observation = true, protocol.WaitResolved, reportedOutcome+report.Outcome, key
+	if err != nil {
+		return r, fmt.Errorf("read the reports of run %s: %w", w.TargetRun, err)
+	}
+	r.done, r.state, r.outcome = true, protocol.WaitResolved, reportedOutcome+report.Outcome
 	r.summary = "run " + string(w.TargetRun) + " reported " + report.Outcome
 	r.detail = report.Summary
 	if runes := []rune(r.detail); len(runes) > maxUntrusted {

@@ -107,6 +107,11 @@ type RunWaitStore interface {
 	// RunWaitConditionsOf is RunWaitConditions of each of runs, in one
 	// read; a run with none has no entry.
 	RunWaitConditionsOf(ctx context.Context, runs []domain.RunID) (map[domain.RunID][]*RunWait, error)
+	// LastReportAt is when run's newest report of any outcome took effect,
+	// zero when it has none. NextReport is its first that took effect after
+	// after, with that time as CreatedAt, or ErrNotFound.
+	LastReportAt(ctx context.Context, run domain.RunID) (time.Time, error)
+	NextReport(ctx context.Context, run domain.RunID, after time.Time) (LatestReport, error)
 	// PurgeRegisteredRunWaits deletes the conditions of reports never
 	// applied that were registered before cutoff, with those reports'
 	// receipts, so a retry registers them again.
