@@ -1066,7 +1066,7 @@ func (d *DB) SetRunMode(ctx context.Context, id domain.RunID, mode domain.Launch
 // reader may try to resume one agent's conversation with another agent.
 func (d *DB) SetRunHarness(ctx context.Context, id domain.RunID, owner domain.MemberID, harness, conversation string, perUse bool) error {
 	err := notFoundOnZeroRows(d.db.ExecContext(ctx,
-		`UPDATE runs SET harness = ?, harness_session_id = ?, account_login_per_use = ?,
+		`UPDATE runs SET harness = ?, harness_session_id = ?, account_login_per_use = ?, agent_cost = 0,
 		 model = '', refused_model = '', model_error = '', effort = ''
 		 WHERE id = ? AND member_id = ? AND mode = ? AND status IN (?, ?)`,
 		harness, conversation, perUse, id, owner, domain.LaunchACP, domain.RunRunning, domain.RunNeedsAttention))

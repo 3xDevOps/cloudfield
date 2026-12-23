@@ -1032,18 +1032,23 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		}
 	}
 
+	if change != nil {
+		intent := &harnessIntent{Target: change.Harness, PreviousMode: d.s.recordedMode(entry.runID), Since: time.Now().UTC()}
+		if err = d.persist(entry, func() { entry.harnessIntent = intent }); err != nil {
+			return fmt.Errorf("record the agent switch: %w", err)
+		}
+	}
 	d.s.mu.Lock()
 	paused, cid, coordDir, cachedSession, task, home := entry.paused, entry.containerID, entry.coordDir, entry.agentSessionID, entry.task, entry.home
 	resuming := entry.resuming
 	oneShot := entry.launchMode == domain.LaunchHeadless
 	marked := entry.usageLimit != ""
 	kept := entry.agentKeeper != nil
-	chosen := entry.conversationChosen
+	chosen, intent := entry.conversationChosen, entry.harnessIntent
 	if change != nil {
-		entry.adapterHarness = change.Harness
 		cachedSession, chosen = "", true
 	}
-	switched := entry.adapterHarness != ""
+	switched := entry.adapterHarness != "" || change != nil
 	d.s.mu.Unlock()
 	if paused && how != openTakeUp {
 		// Docker cannot exec into a frozen container; Resume connects. A
@@ -1116,11 +1121,14 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	// open holds.
 	fresh := how == openNew || (how == openRestore || how == openContinue) && sessionID == "" && !replaced
 	mode := profile.ACPMode
-	if switched && !fresh {
+	if !fresh && !oneShot {
 		task = ""
 	}
 	if fresh || change != nil {
 		sessionID = ""
+	} else if intent != nil {
+		// An uncommitted agent may have already logged its own mode.
+		mode = cmp.Or(intent.PreviousMode, mode)
 	} else if recorded := d.s.recordedMode(entry.runID); recorded != "" {
 		// A restored session may come back in the agent's default mode.
 		mode = recorded
@@ -1701,9 +1709,11 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 	started := adopt == nil && sess.SessionID() != sessionID
 	d.record(entry, func() {
 		entry.agentSessionID, entry.conversationLeft = sess.SessionID(), false
+		entry.harnessIntent = nil
 		if change != nil {
-			entry.harness, entry.conversationChosen = run.Harness, true
-			entry.sideBoundary = &standardSideBoundary{Since: time.Now().UTC()}
+			entry.harness, entry.adapterHarness, entry.conversationChosen = run.Harness, run.Harness, true
+			entry.agentCost, entry.agentCostUnknown = 0, false
+			entry.sideBoundary = &standardSideBoundary{Since: intent.Since}
 			entry.sessionLostAt, entry.authLostAt = time.Time{}, time.Time{}
 		}
 		if started {

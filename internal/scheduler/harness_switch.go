@@ -19,6 +19,14 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
+// A keeper and its reset can reach disk before the new conversation is
+// committed. The run row decides which side of the switch to recover.
+type harnessIntent struct {
+	Target       string    `json:"target"`
+	PreviousMode string    `json:"previous_mode"`
+	Since        time.Time `json:"since"`
+}
+
 type harnessSwitch struct {
 	acphost.AgentChange
 	command      *agentCommand
@@ -181,13 +189,12 @@ func (s *Scheduler) adapterEnvironment(ctx context.Context, run *domain.Run, pro
 func (d *acpDriver) switchHarness(ctx context.Context, entry *supervised, change *harnessSwitch) error {
 	defer d.lockOp(entry.runID)()
 	defer d.needGuest(entry)()
-	d.s.mu.Lock()
-	previous := entry.adapterHarness
-	d.s.mu.Unlock()
 	err := d.openAgent(ctx, entry, openSwitch, change)
 	if err != nil {
 		d.s.mu.Lock()
-		entry.adapterHarness = previous
+		if entry.harnessIntent != nil {
+			entry.agentKeeper = nil
+		}
 		d.s.mu.Unlock()
 		d.connectLocked(ctx, entry, openRestore)
 		if restore := d.openError(entry.runID); restore != nil {

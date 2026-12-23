@@ -933,6 +933,7 @@ type supervised struct {
 	// adapterHarness names the adapter started by a harness switch. The
 	// sandbox's original environment stays in place across switches.
 	adapterHarness string
+	harnessIntent  *harnessIntent
 	// switching is the destination mode, also ACP during an agent switch.
 	// The switch holds lifecycleMu throughout.
 	switching    domain.LaunchMode

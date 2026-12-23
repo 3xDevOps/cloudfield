@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func TestSwitchHarnessStartsFreshInPlace(t *testing.T) {
@@ -198,6 +201,75 @@ func TestSwitchHarnessFailureRestoresAnUnusedAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitItems(t, e.sched, id, "the original agent takes its first message", assistantSaid("pong"))
+}
+
+type refuseHarnessCommit struct{ store.Store }
+
+func (refuseHarnessCommit) SetRunHarness(context.Context, domain.RunID, domain.MemberID, string, string, bool) error {
+	return errors.New("cannot save the new agent")
+}
+
+func TestSwitchHarnessSaveFailureKeepsModeAndCost(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, func(cfg *Config) { cfg.Store = refuseHarnessCommit{cfg.Store} })
+	installInHome(t, e, "omp")
+	rt.reportCost("2")
+	id, _ := e.launchTalked(t)
+	e.savedCost(t, id, 2)
+	if err := e.sched.acp.session(id).SetMode(t.Context(), "plan"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.SwitchHarness(t.Context(), id, e.member.ID, "omp", false, admitNow); err == nil || !strings.Contains(err.Error(), "cannot save the new agent") {
+		t.Fatalf("switch: %v, want the store refusal", err)
+	}
+	if got := e.sched.acp.session(id).State().Mode; got != "plan" {
+		t.Fatalf("restored in %q, want plan", got)
+	}
+	if cost, known, err := e.db.RunAgentCost(t.Context(), id); err != nil || !known || cost != 2 {
+		t.Fatalf("previous agent's charged cost = %v, %t, %v", cost, known, err)
+	}
+}
+
+func TestSwitchHarnessRebuildBeforeFirstMessage(t *testing.T) {
+	t.Parallel()
+	e, rt := newACPEnv(t, hostMemoryAvailable(16<<30))
+	withCoordination(t, e)
+	installInHome(t, e, "omp")
+	id, _ := e.launchTalked(t)
+	if err := e.sched.SwitchHarness(t.Context(), id, e.member.ID, "omp", false, admitNow); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.mu.Lock()
+	e.sched.runs[id].adapterHarness = ""
+	e.sched.mu.Unlock()
+	startBuilt(t, e, id, gitengine.Reopened{{Key: id, How: gitengine.ReopenReused}})
+	sent := strings.Join(carryOn(t, e, rt, id), "\n")
+	if !strings.Contains(sent, "Co-authored-by") || strings.Contains(sent, "say pong") {
+		t.Fatalf("rebuilt agent lacks its own instructions or received the old task: %q", sent)
+	}
+}
+
+func TestSwitchHarnessInterruptedCommitKeepsTheSideQuestionBoundary(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	id, _ := e.launchTalked(t)
+	sc, err := e.sched.readSidecar(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	sc.HarnessIntent = &harnessIntent{Target: "omp", Since: at}
+	if err := e.db.SetRunHarness(t.Context(), id, e.member.ID, "omp", "new-agent", false); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.db.GetRun(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered := e.sched.entryFromSidecar(run, sc)
+	if recovered.sideBoundary == nil || recovered.sideBoundary.Since != at || recovered.agentSessionID != "new-agent" {
+		t.Fatal("a recovered switch would include the previous agent's work in Standard side questions")
+	}
 }
 
 func TestSwitchHarnessRefusalsPreserveThePreviousConversation(t *testing.T) {

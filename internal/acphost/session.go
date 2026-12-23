@@ -659,7 +659,11 @@ func (s *Session) openConversation(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cfg.SessionID == "" || restoreErr != nil {
+	if s.cfg.AgentChange != nil {
+		// The switch commits its zero baseline with the new conversation.
+		// A failed switch must not zero the previous agent's running cost.
+		s.spend, s.spendDue = Spend{}, false
+	} else if s.cfg.SessionID == "" || restoreErr != nil {
 		s.spend, s.spendDue = Spend{FromZero: true}, true
 		s.reportSpendLocked()
 	}
