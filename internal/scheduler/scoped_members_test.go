@@ -88,8 +88,12 @@ func TestTwoMembersScopedSessionsRunOnTheirOwnHomesThroughAStop(t *testing.T) {
 		if row.MemberID != s.member.ID || row.AccountMemberID != s.member.ID || row.WorkspaceID != e.ws.ID {
 			t.Errorf("%s the session of %s is of member %s on the account of %s in workspace %s", when, s.member.ID, row.MemberID, row.AccountMemberID, row.WorkspaceID)
 		}
+		spec := e.container(t, s.run).spec
+		if checkout := e.git.checkoutPath(s.run); spec.WorktreeHostPath != checkout || spec.WorktreeMountPath != e.sched.cfg.WorktreeMount || row.Worktree != checkout {
+			t.Errorf("%s the session of %s has the checkout %s at %s and its run records %s; want %s at %s", when, s.member.ID, spec.WorktreeHostPath, spec.WorktreeMountPath, row.Worktree, checkout, e.sched.cfg.WorktreeMount)
+		}
 		layer, login := false, false
-		for _, m := range e.container(t, s.run).spec.Mounts {
+		for _, m := range spec.Mounts {
 			layer = layer || m.HostPath == filepath.Join(e.sched.scratchRoot(), string(s.run), "home")
 			if !strings.HasPrefix(m.HostPath, e.cfg.Homes.Root()) {
 				continue
@@ -112,7 +116,7 @@ func TestTwoMembersScopedSessionsRunOnTheirOwnHomesThroughAStop(t *testing.T) {
 		}
 	}
 	stopped, used := sessions[0], sessions[1]
-	if stopped.home == used.home || e.git.checkoutPath(stopped.run) == e.git.checkoutPath(used.run) {
+	if stopped.home == used.home || e.container(t, stopped.run).spec.WorktreeHostPath == e.container(t, used.run).spec.WorktreeHostPath {
 		t.Fatal("the two sessions share a member home or a checkout")
 	}
 	for _, s := range sessions {
