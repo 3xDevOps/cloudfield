@@ -179,3 +179,32 @@ func TestLeaveKeepsAStoppedFirstOwnerUseSpent(t *testing.T) {
 		t.Fatalf("after the leave: open %v, begun %+v", open, begun)
 	}
 }
+
+func TestOriginalFirstOwner(t *testing.T) {
+	s := pinnedState(t)
+	use := testUse
+	use.ProvisioningSHA256 = strings.Repeat("a", 64)
+	check := func(want bool) {
+		t.Helper()
+		got, err := s.OriginalFirstOwner(use.StatementID, use.ProvisioningSHA256, use.Owner)
+		if err != nil || got != want {
+			t.Fatalf("original owner = %v, %v, want %v", got, err, want)
+		}
+	}
+	if err := s.beginFirstOwner(use); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := s.finishFirstOwner(testOwner); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	other := testOwner
+	other.Subject = "9012345"
+	for _, account := range []edgeproto.Account{other, testOwner} {
+		if err := s.transferOwner("example", account, func() error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+	}
+}

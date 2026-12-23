@@ -1,0 +1,158 @@
+package server
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	edgeagent "github.com/3xDevOps/cloudfield/internal/edge/agent"
+	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/provision"
+	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+)
+
+func TestOperatorFirstOwner(t *testing.T) {
+	const route = "/v1/first-owner/acceptance"
+	dir := t.TempDir()
+	db, err := openStore(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	t.Run("off", func(t *testing.T) {
+		post := startLookupSocket(t, Deps{DataDir: dir, Store: db}, true, route)
+		if code, _ := post("{}"); code != http.StatusNotFound {
+			t.Fatalf("disabled route returned %d", code)
+		}
+	})
+	bus, err := events.NewInProc(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bus.Close() })
+	srv, err := sshd.New(sshd.Config{HostKeyPath: HostKeyPath(dir), Store: db, Bus: bus,
+		Git: noGit{}, PTY: noPTY{}, Runs: noRuns{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	path := filepath.Join(dir, "order.json")
+	deps := Deps{Config: Config{OperatorFirstOwner: true, ProvisioningFile: path}, DataDir: dir, Store: db,
+		SSHServer: func() *sshd.Server { return srv }}
+	acc := edgeproto.Account{Provider: "github", Subject: "12345", Login: "first"}
+	iss := provisiontest.New(t)
+	serverID := edgeproto.ServerID(srv.HostKey().PublicKey())
+	now := time.Now()
+	st := iss.Statement(serverID, acc, now)
+	st.NotAfter = st.IssuedAt.Add(6 * time.Second)
+	provisiontest.Write(t, path, iss.FileOf(t, st, now))
+	_, digest, err := provision.ReadOrder(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var use edgeagent.FirstOwnerUse
+	if _, err = srv.FirstOwner(path, true)(t.Context(), acc, nil, func(u edgeagent.FirstOwnerUse) error {
+		use = u
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req := operator.FirstOwnerRequest{MembershipRequest: operator.MembershipRequest{Team: st.TeamID, Provider: acc.Provider, Subject: acc.Subject},
+		ServerID: serverID, StatementID: st.StatementID, ProvisioningSHA256: digest, Nonce: strings.Repeat("ab", 32)}
+	body := func() string {
+		b, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	post := startLookupSocket(t, deps, true, route)
+	refuse := func(data string, want int) {
+		t.Helper()
+		if code, out := post(data); code != want || out != "" {
+			t.Fatalf("lookup = %d %q, want %d and no body", code, out, want)
+		}
+	}
+	refuse(body(), http.StatusConflict)
+	// Reopen the state a completed enrollment leaves. The edge harness
+	// separately exercises the live enrollment and interrupted writes.
+	key, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := edgeagent.OpenState(dir)
+	if err = state.Trust(key, nil, time.Time{}, time.Time{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	keyID := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimPrefix(edgeproto.EdgeKeyFingerprint(key), "SHA256:"))
+	ownerDir := filepath.Join(edgeagent.StateDir(dir), "keys", "sha256-"+keyID)
+	if err = os.MkdirAll(ownerDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string, v any) {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(ownerDir, "owner.json"), map[string]string{"provider": acc.Provider, "subject": acc.Subject, "provisioning_sha256": digest})
+	usePath := filepath.Join(edgeagent.StateDir(dir), "first_owner.json")
+	write(usePath, use)
+	refuse(body(), http.StatusConflict)
+	if u, _, err := state.FirstOwnerUse(); err != nil || u.Taken {
+		t.Fatalf("read finished an incomplete claim: %+v %v", u, err)
+	}
+	use.Taken = true
+	write(usePath, use)
+	check := func() firstOwnerAnswer {
+		t.Helper()
+		start := time.Now().Truncate(time.Second)
+		code, out := post(body())
+		var answer firstOwnerAnswer
+		var fields map[string]string
+		if code != http.StatusOK || json.Unmarshal([]byte(out), &answer) != nil || answer.FirstOwnerRequest != req ||
+			json.Unmarshal([]byte(out), &fields) != nil || len(fields) != 9 ||
+			answer.ClaimedAt.Before(st.IssuedAt) || !answer.ClaimedAt.Before(st.NotAfter) ||
+			answer.ObservedAt.Before(start) || answer.ObservedAt.After(time.Now()) ||
+			fields["claimed_at"] != answer.ClaimedAt.UTC().Format(time.RFC3339) ||
+			fields["observed_at"] != answer.ObservedAt.UTC().Format(time.RFC3339) {
+			t.Fatalf("lookup = %d %q", code, out)
+		}
+		return answer
+	}
+	first := check()
+	for _, bad := range []string{body() + body(), `{"nonce":"` + req.Nonce + `",` + body()[1:],
+		`{"extra":"x",` + body()[1:], strings.Replace(body(), "nonce", "Nonce", 1),
+		strings.Replace(body(), req.Nonce, strings.ToUpper(req.Nonce), 1), strings.Repeat(" ", 4096) + body()} {
+		refuse(bad, http.StatusBadRequest)
+	}
+	for from, to := range map[string]string{req.Team: "tzzzzzzzzzzzz", req.ServerID: strings.Repeat("c", 26),
+		req.StatementID: strings.Repeat("d", 26), req.ProvisioningSHA256: strings.Repeat("e", 64), req.Subject: "98765"} {
+		refuse(strings.Replace(body(), from, to, 1), http.StatusConflict)
+	}
+	time.Sleep(time.Until(st.NotAfter))
+	req.Nonce = strings.Repeat("ef", 32)
+	if next := check(); next.ClaimedAt != first.ClaimedAt || next.ObservedAt.Before(st.NotAfter) {
+		t.Fatalf("delayed read = %+v, first = %+v", next, first)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refuse(body(), http.StatusConflict)
+}

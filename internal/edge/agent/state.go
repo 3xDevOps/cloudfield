@@ -616,6 +616,10 @@ func (s *State) writeNotices(p pin, n StoredNotices) error {
 
 // writeOwner records owner for the pinned key.
 func (s *State) writeOwner(owner edgeproto.Account) error {
+	return s.writeOriginalOwner(owner, "")
+}
+
+func (s *State) writeOriginalOwner(owner edgeproto.Account, digest string) error {
 	name, err := s.ownerName()
 	if err != nil {
 		return err
@@ -623,7 +627,10 @@ func (s *State) writeOwner(owner edgeproto.Account) error {
 	if name == "" {
 		return errors.New("edgeagent: no edge key is pinned, so no owner can be recorded")
 	}
-	return s.write(name, owner)
+	if digest == "" {
+		return s.write(name, owner)
+	}
+	return s.write(name, originalOwner{Account: owner, ProvisioningSHA256: digest})
 }
 
 // FirstOwnerUse is the one use a server a program made makes of an owner
@@ -633,9 +640,10 @@ func (s *State) writeOwner(owner edgeproto.Account) error {
 // was recorded and the server takes no first owner again, whatever
 // became of that owner since.
 type FirstOwnerUse struct {
-	StatementID string              `json:"statement_id"`
-	Owner       edgeproto.Principal `json:"owner"`
-	Taken       bool                `json:"taken,omitempty"`
+	StatementID        string              `json:"statement_id"`
+	Owner              edgeproto.Principal `json:"owner"`
+	Taken              bool                `json:"taken,omitempty"`
+	ProvisioningSHA256 string              `json:"provisioning_sha256,omitempty"`
 }
 
 // FirstOwnerUse returns the use this server began, false when it began
@@ -719,7 +727,7 @@ func (s *State) finishFirstOwner(owner edgeproto.Account) error {
 	if cur != nil {
 		return fmt.Errorf("edgeagent: this server already has the owner %s %s", cur.Provider, cur.Subject)
 	}
-	if err = s.writeOwner(owner); err != nil {
+	if err = s.writeOriginalOwner(owner, use.ProvisioningSHA256); err != nil {
 		return err
 	}
 	use.Taken = true
