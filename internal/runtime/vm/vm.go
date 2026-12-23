@@ -168,6 +168,8 @@ func (r *Runtime) Create(ctx context.Context, spec runtime.Spec) (runtime.ID, er
 			}
 			return runtime.ID(idPrefix + name), nil
 		}
+		// What a create that made nothing left known of another machine.
+		r.remote.forget(name)
 	}
 	if err := r.vms.cfg.HostCheck(); err != nil {
 		return "", err

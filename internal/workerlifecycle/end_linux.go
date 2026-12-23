@@ -68,18 +68,47 @@ func (l *Lifecycle) End(ctx context.Context, run domain.RunID) error {
 	return err
 }
 
-// unasked unplaces a session whose generation was reserved and for which
-// no create was ever prepared: the placer stores a reservation before it
-// selects a worker, and keeps none. Any other create stays placing.
+// unasked unplaces a session whose create never left this controller: one
+// that was prepared for no worker, or whose worker discards what was staged
+// for it. Its caller holds run, and only the holder sends a create. Any
+// other create stays placing.
 func (l *Lifecycle) unasked(ctx context.Context, run domain.RunID, p store.WorkerPlacement, note string) error {
-	_, reserved, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	r, reserved, err := l.cfg.Placer.Reservation(string(run), p.Generation)
 	if err != nil {
 		return err
 	}
-	if reserved {
+	if reserved && r.Create.State != "" {
 		return fmt.Errorf("%w: end session %s generation %d: %s", ErrUnsettled, run, p.Generation, note)
 	}
+	if reserved && r.Worker != "" {
+		if err = l.cfg.Unstage(ctx, run, r); err != nil {
+			return fmt.Errorf("%w: discard what was staged for session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+		}
+	}
 	return l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now())
+}
+
+// GiveBack makes run this server's own session again. It is refused unless
+// no worker ever made a sandbox of it and none can still: its create was
+// never sent, or the worker refused it.
+func (l *Lifecycle) GiveBack(ctx context.Context, run domain.RunID) error {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	p, err := l.cfg.Records.WorkerPlacement(ctx, run)
+	if err != nil {
+		return err
+	}
+	if p.State == store.WorkerPlacing {
+		if err = l.unasked(ctx, run, p, "its create may have made a sandbox"); err != nil {
+			return err
+		}
+	} else if p.State != store.WorkerUnplaced {
+		return fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
+	}
+	return l.cfg.Records.ReturnRunToServer(ctx, run, l.cfg.Now())
 }
 
 // finish stops run's sandbox and stores its state disk at the wake it

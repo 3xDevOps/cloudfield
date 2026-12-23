@@ -221,6 +221,24 @@ func (d *DB) UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generati
 	})
 }
 
+// ReturnRunToServer makes a session that no worker ever made a VM of this
+// server's own, for ever: it keeps no placement and no machine. ErrConflict
+// is a session that is not unplaced, or one that had a VM.
+func (d *DB) ReturnRunToServer(ctx context.Context, run domain.RunID, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, _ int64) (bool, error) {
+		gone, err := changed(tx.ExecContext(ctx,
+			`DELETE FROM worker_placements WHERE run_id = ? AND state = ? AND made = 0
+			 AND NOT EXISTS (SELECT 1 FROM worker_returns r WHERE r.run_id = worker_placements.run_id)`, run, WorkerUnplaced))
+		if err != nil || !gone {
+			return false, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM run_machines WHERE run_id = ?`, run); err != nil {
+			return false, err
+		}
+		return changed(tx.ExecContext(ctx, `UPDATE runs SET machine = '', vm_generation = 0 WHERE id = ? AND machine = ?`, run, WorkersNone))
+	})
+}
+
 // WorkerReturn is the confirmed release a session's next VM is made from.
 type WorkerReturn struct {
 	// Generation and Worker are the placement the release ended.

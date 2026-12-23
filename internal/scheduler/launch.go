@@ -422,9 +422,19 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// moves the session. A spare, and what runs in one or beside its
 	// parent, is this server's.
 	var machine domain.HostID
+	createID := reservedID
 	if sp == nil && reserved == "" && opts.HelperHost == "" {
-		if machine, err = s.chooseMachine(ctx, ws, actor, account, opts); err != nil {
+		session := reservedID
+		if session == "" && s.cfg.Machines != nil {
+			if session, err = store.NewRunID(); err != nil {
+				return nil, err
+			}
+		}
+		if machine, err = s.chooseMachine(ctx, ws, actor, account, session, opts); err != nil {
 			return nil, err
+		}
+		if machine != "" {
+			createID = session
 		}
 	}
 	// A launch that may claim the member's spare captures its base first:
@@ -503,12 +513,12 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			return nil, err
 		}
 	}
-	run.Spare, run.ChosenMachine = sp != nil, machine
+	run.Spare, run.ChosenMachine, run.PinnedMachine = sp != nil, machine, opts.Machine != ""
 	var pending *pendingRun
 	create := func() error {
 		s.launchRows.RLock()
 		defer s.launchRows.RUnlock()
-		createErr := s.createRun(ctx, run, reservedID, opts.Intent)
+		createErr := s.createRun(ctx, run, createID, opts.Intent)
 		if createErr == nil {
 			pending = s.beginPending(run.ID)
 		}
@@ -758,6 +768,25 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	})
 	if plan == nil {
 		return err
+	}
+	if err != nil {
+		if release, back := s.backFromMachine(ctx, entry, run, err); back {
+			defer release()
+			s.mu.Lock()
+			if entry.userReservation != nil {
+				delete(s.credentialUsers, entry.userReservation)
+				entry.userReservation = nil
+			}
+			entry.runUser = ""
+			s.mu.Unlock()
+			driver, err = s.startSandbox(ctx, entry, run, actor, profile, argv, nil, func() (*EnvironmentPlan, error) {
+				again, planErr := s.runPlan(ctx, entry, run, ws, actor, profile)
+				if planErr == nil {
+					plan = again
+				}
+				return again, planErr
+			})
+		}
 	}
 	if err != nil && entry.helper != nil {
 		// No image is the helper's: an older one changes nothing for it.
@@ -1398,6 +1427,21 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 // go before the destroy, which no delivery follows.
 func (s *Scheduler) failContainer(ctx context.Context, entry *supervised, cid runtime.ID, step string, cause error) error {
 	s.dropLaunchHold(entry.runID)
+	s.mu.Lock()
+	launching := entry.status == domain.RunProvisioning && entry.helper == nil && entry.spare == nil
+	s.mu.Unlock()
+	if launching && s.cfg.Machines != nil {
+		if machine, err := s.placedMachine(ctx, entry.runID); err == nil && machine != "" {
+			// The failure is recorded first: failProvisioning has the
+			// sandbox removed after it.
+			s.acp.dropKeeperAhead(entry.runID, s.acp.takeKeeperAhead(entry.runID))
+			s.mu.Lock()
+			entry.destroyPending = true
+			writeErr := s.writeSidecar(entry.sidecar())
+			s.mu.Unlock()
+			return errors.Join(fmt.Errorf("%s: %w", step, cause), writeErr)
+		}
+	}
 	var derr error
 	if entry.helper != nil {
 		derr = s.endHelper(context.WithoutCancel(ctx), entry.runID)
@@ -1509,6 +1553,9 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 	}
 	s.mu.Unlock()
 	if destroyPending {
+		if run.ChosenMachine != "" && err == nil {
+			s.removeInBackground(entry)
+		}
 		return
 	}
 	if err != nil {

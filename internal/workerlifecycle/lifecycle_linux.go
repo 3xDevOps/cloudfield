@@ -64,6 +64,7 @@ type Records interface {
 	PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error
 	BeginWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	UnplaceRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
+	ReturnRunToServer(ctx context.Context, run domain.RunID, now time.Time) error
 	UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
 	NextWorkerCall(ctx context.Context, run domain.RunID, generation, after int64, op string, now time.Time) (store.WorkerCall, error)
 	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error

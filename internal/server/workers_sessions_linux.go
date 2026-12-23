@@ -274,6 +274,19 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 	return store.WorkersNone, nil
 }
 
+// BackToServer is scheduler.MachineReturns: run, which a launch gave to a
+// joined machine that made nothing for it, is this server's own from here.
+func (s *workerSessions) BackToServer(ctx context.Context, run domain.RunID) error {
+	p, err := s.db.WorkerPlacement(ctx, run)
+	if err != nil {
+		return err
+	}
+	if err = s.lifecycle.GiveBack(ctx, run); err != nil {
+		return err
+	}
+	return s.packs.forget(string(run), p.Generation)
+}
+
 // Placed is the worker that holds run's sandbox now and that sandbox's
 // generation, and no worker for a session on workers that none holds. It
 // reads the session's record and changes nothing. A session that is not

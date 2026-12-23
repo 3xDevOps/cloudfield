@@ -1197,8 +1197,10 @@ type Run struct {
 	// server. It is written when the session is created and never changed.
 	Machine string
 	// ChosenMachine is the joined machine the launch gave the session to;
-	// empty is this server, for ever. It is stored with the session's row
-	// and changes only once that machine is gone (store.MoveRunMachine).
+	// empty is this server, for ever. It is stored with the session's row.
+	// It changes only once that machine is gone (store.MoveRunMachine), or
+	// to this server when the machine never took the session
+	// (store.ReturnRunToServer).
 	ChosenMachine HostID
 	// VMGeneration grows each time the session's VM is created anew.
 	VMGeneration int64
@@ -1284,6 +1286,9 @@ type Run struct {
 	// InPerson is set on a run being launched by its member in person
 	// (WithInPerson); it is not stored.
 	InPerson bool `json:"-"`
+	// PinnedMachine is set on a run whose launch named its machine; it is
+	// not stored.
+	PinnedMachine bool `json:"-"`
 	// HarnessSessionID is the agent's own session id, which a driver records
 	// so a reopened run can resume the same conversation. Empty until a
 	// driver records one.

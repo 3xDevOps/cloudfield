@@ -122,6 +122,14 @@ func (r *records) AnswerWorkerCall(context.Context, string, string, string, time
 	return nil
 }
 
+func (r *records) ReturnRunToServer(_ context.Context, run domain.RunID, _ time.Time) error {
+	if r.placements[run].State != store.WorkerUnplaced || r.made != 0 {
+		return store.ErrConflict
+	}
+	delete(r.placements, run)
+	return nil
+}
+
 func (r *records) UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error {
 	r.made = 0
 	if r.source != nil {

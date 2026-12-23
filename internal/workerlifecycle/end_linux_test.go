@@ -116,3 +116,25 @@ func TestAnEndGivesUpAGenerationNoCreateWasPreparedFor(t *testing.T) {
 	}
 	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
 }
+
+// A session is given back only while its create has not left. What was
+// staged for it is discarded first.
+func TestASessionIsGivenBackOnlyBeforeItsCreateLeft(t *testing.T) {
+	t.Parallel()
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	f := newFixture(t)
+	f.records.placements[testRun] = placing
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State = hostcall.StatusInterrupted
+	if err := f.life.GiveBack(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("GiveBack once the create left: %v; want ErrUnsettled", err)
+	}
+	f.want(t, placing)
+	f.placer.reservation.Create.State = ""
+	if err := f.life.GiveBack(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, still := f.records.placements[testRun]; still || len(f.unstaged) != 1 {
+		t.Fatalf("placements %+v, discards %d; want none left and one discard", f.records.placements, len(f.unstaged))
+	}
+}

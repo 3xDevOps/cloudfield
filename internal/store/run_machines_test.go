@@ -183,3 +183,53 @@ func TestAnUnstartedVMLeavesTheSessionAsItWas(t *testing.T) {
 		t.Fatalf("WorkerReturnOf = %+v, %v; want %+v", got, err, src)
 	}
 }
+
+// A session no machine made a VM of comes back to this server for good,
+// once. One that had a VM never does.
+func TestOnlyASessionWithNoVMComesBackToTheServer(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := t.Context()
+	if err := joinHostRow(db, "host-a"); err != nil {
+		t.Fatal(err)
+	}
+	run := machineRun(t, db, "host-a")
+	if err := db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReturnRunToServer(ctx, run, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a return while a VM may be made: %v; want ErrConflict", err)
+	}
+	if err := db.UnplaceRun(ctx, run, 1, "not-made", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReturnRunToServer(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	row, err := db.GetRun(ctx, run)
+	if err != nil || row.Machine != "" || row.ChosenMachine != "" || row.VMGeneration != 0 {
+		t.Fatalf("the session's row = %+v, %v; want this server's", row, err)
+	}
+	if _, err = db.WorkerPlacement(ctx, run); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("WorkerPlacement = %v; want ErrNotFound", err)
+	}
+	made := machineRun(t, db, "host-a")
+	if err = db.AssignRunToWorkers(ctx, made, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ReserveWorkerGeneration(ctx, made, 0, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PlaceRunOnWorker(ctx, made, 1, "host-a", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.UnplaceRun(ctx, made, 1, "test", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.ReturnRunToServer(ctx, made, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a return of a session that had a VM: %v; want ErrConflict", err)
+	}
+}

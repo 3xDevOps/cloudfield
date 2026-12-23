@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 type fakeMachines struct {
@@ -69,7 +70,7 @@ func TestALaunchStoresTheMachineItWasGiven(t *testing.T) {
 	if got, readErr := e.db.PlacedMachine(t.Context(), run.ID); readErr != nil || got != string(h.ID) {
 		t.Fatalf("PlacedMachine = %q, %v; want %s", got, readErr, h.ID)
 	}
-	if len(machines.needs) != 1 || machines.needs[0].CPUMillis != 1500 || machines.needs[0].MemoryBytes != 2<<30 ||
+	if len(machines.needs) != 1 || machines.needs[0].Session != string(run.ID) || machines.needs[0].CPUMillis != 1500 || machines.needs[0].MemoryBytes != 2<<30 ||
 		machines.needs[0].Pin != "" || !slices.Equal(machines.needs[0].Among, []string{string(h.ID)}) {
 		t.Fatalf("picked for %+v; want one ask with the session's limits among the machine", machines.needs)
 	}
@@ -113,12 +114,12 @@ func TestWhatAMachineCannotRunStaysHere(t *testing.T) {
 			if err := tc.change(e, h, &opts); err != nil {
 				t.Fatal(err)
 			}
-			machine, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, withLimits(opts))
+			machine, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, "run-0000000001", withLimits(opts))
 			if err != nil || machine != "" {
 				t.Fatalf("chooseMachine = %q, %v; want this server", machine, err)
 			}
 			opts.Machine = string(h.ID)
-			_, err = e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, withLimits(opts))
+			_, err = e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, "run-0000000001", withLimits(opts))
 			var refusal *protocol.Error
 			if !errors.As(err, &refusal) || refusal.Code != protocol.CodeInvalidParams || !strings.Contains(refusal.Message, "machine rack") || !strings.Contains(refusal.Message, tc.want) {
 				t.Fatalf("a pinned launch: %v; want a refusal that names rack and says %q", err, tc.want)
@@ -138,22 +139,22 @@ func withLimits(opts domain.LaunchOptions) domain.LaunchOptions {
 func TestAPinnedLaunchGoesOnlyWhereItNames(t *testing.T) {
 	t.Parallel()
 	e, machines, h := newMachineEnv(t, domain.HostNamed)
-	if machine, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, withLimits(domain.LaunchOptions{})); err != nil || machine != "" {
+	if machine, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, "run-0000000001", withLimits(domain.LaunchOptions{})); err != nil || machine != "" {
 		t.Fatalf("a launch that names no machine: %q, %v; want this server", machine, err)
 	}
 	pinned := withLimits(domain.LaunchOptions{Machine: string(h.ID)})
-	if machine, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, pinned); err != nil || machine != h.ID {
+	if machine, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, "run-0000000001", pinned); err != nil || machine != h.ID {
 		t.Fatalf("a launch that names the machine: %q, %v; want %s", machine, err, h.ID)
 	}
 	pinned.Machine = protocol.RunMachineServer
-	if machine, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, pinned); err != nil || machine != "" {
+	if machine, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, "run-0000000001", pinned); err != nil || machine != "" {
 		t.Fatalf("a launch that names this server: %q, %v", machine, err)
 	}
 	if len(machines.needs) != 1 || machines.needs[0].Pin != string(h.ID) {
 		t.Fatalf("picked for %+v; want the pinned launch alone", machines.needs)
 	}
 	pinned.Machine, machines.err = string(h.ID), errors.New("machine rack has no free memory")
-	if _, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, pinned); err == nil || !strings.Contains(err.Error(), "no free memory") {
+	if _, err := e.sched.chooseMachine(t.Context(), e.ws, e.member, e.member.ID, "run-0000000001", pinned); err == nil || !strings.Contains(err.Error(), "no free memory") {
 		t.Fatalf("a pin to a full machine: %v; want its reason", err)
 	}
 }
@@ -222,4 +223,114 @@ func TestAnAccountChangeFollowsTheMembersMachineChoice(t *testing.T) {
 	next.AccountMemberID = e.owner.ID
 	_, err = e.sched.startRunContainer(ctx, &supervised{runID: run.ID}, &next, nil, nil, harness.Profile{}, nil, nil, nil)
 	want("a VM on that account", err)
+}
+
+// returningWorkers has its machine take no session: Session names the
+// workers until BackToServer, whose error is back.
+type returningWorkers struct {
+	*fakeWorkerSessions
+	rt    *fakeRuntime
+	back  error
+	asked int
+}
+
+func (r *returningWorkers) BackToServer(context.Context, domain.RunID) error {
+	r.asked++
+	if r.back != nil {
+		return r.back
+	}
+	r.mu.Lock()
+	r.machine = ""
+	r.mu.Unlock()
+	r.rt.mu.Lock()
+	r.rt.createErr = nil
+	r.rt.mu.Unlock()
+	return nil
+}
+
+// A launch whose machine did not take it goes on on this server, once. One
+// that named its machine, and one the machine may have made something of,
+// end with the reason.
+func TestALaunchItsMachineDidNotTakeStartsHere(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		pinned bool
+		back   error
+		asked  int
+	}{
+		"nothing was made":      {asked: 1},
+		"it named its machine":  {pinned: true},
+		"something may be made": {back: errors.New("its create may have made a sandbox"), asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			workers, machines := &returningWorkers{fakeWorkerSessions: &fakeWorkerSessions{machine: "workers:none"}, back: tc.back}, &fakeMachines{}
+			e := newTestEnv(t, func(c *Config) { c.WorkerSessions, c.Machines = workers, machines })
+			h := joinMachine(t, e, domain.HostOn)
+			machines.answer, workers.rt = string(h.ID), e.rt
+			e.rt.createErr = errors.New("the machine has no room for it now")
+			opts := domain.LaunchOptions{}
+			if tc.pinned {
+				opts.Machine = string(h.ID)
+			}
+			run, err := e.launchLimited(t, opts)
+			if workers.asked != tc.asked {
+				t.Fatalf("asked to come back %d times; want %d", workers.asked, tc.asked)
+			}
+			if name == "nothing was made" {
+				if err != nil || run.Status != domain.RunRunning {
+					t.Fatalf("launch = %+v, %v; want it running on this server", run, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "no room for it now") {
+				t.Fatalf("launch: %v; want the machine's reason", err)
+			}
+		})
+	}
+}
+
+// A launch whose first boot fails on a machine has failed at once. Its
+// sandbox, whose removal stores it first, is removed after that.
+func TestAFailedStartOnAMachineIsRecordedBeforeTheRemoval(t *testing.T) {
+	t.Parallel()
+	workers, machines := &fakeWorkerSessions{machine: "workers:none"}, &fakeMachines{}
+	e := newTestEnv(t, func(c *Config) { c.WorkerSessions, c.Machines = workers, machines })
+	machines.answer = string(joinMachine(t, e, domain.HostOn).ID)
+	storing, stored := make(chan struct{}), make(chan struct{})
+	e.rt.startErr = errors.New("mount the home: function not implemented")
+	e.rt.destroyHook = func(runtime.ID) {
+		select {
+		case storing <- struct{}{}:
+		case <-t.Context().Done():
+		}
+		<-stored
+	}
+	launched := make(chan error, 1)
+	go func() { _, err := e.launchLimited(t, domain.LaunchOptions{}); launched <- err }()
+	select {
+	case err := <-launched:
+		if err == nil || !strings.Contains(err.Error(), "function not implemented") {
+			t.Fatalf("launch: %v; want the start's own error", err)
+		}
+	case <-storing:
+		t.Fatal("the sandbox was being removed before the launch had failed")
+	case <-time.After(20 * time.Second):
+		t.Fatal("the launch did not end")
+	}
+	runs, err := e.db.ListRunsByWorkspace(t.Context(), e.ws.ID)
+	if err != nil || len(runs) != 1 || runs[0].Status != domain.RunFailed || !strings.Contains(runs[0].Reason, "function not implemented") {
+		t.Fatalf("sessions = %+v, %v; want one failed with its reason", runs, err)
+	}
+	select {
+	case <-storing:
+		close(stored)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the sandbox is not removed")
+	}
+	waitFor(t, "the removal to end", func() bool {
+		e.rt.mu.Lock()
+		defer e.rt.mu.Unlock()
+		return len(e.rt.containers) == 0
+	})
 }
