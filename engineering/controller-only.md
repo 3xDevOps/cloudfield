@@ -43,6 +43,23 @@ has, up to eight. Set it to what a worker should give.
 A session that no worker takes is refused. Nothing falls back to the
 controller.
 
+## Commands in a worker's VM
+
+The agent's keeper, terminals and one-off commands start in a worker's VM
+through its helper, as they do in a VM of the server. They are recovered
+the same way. Two rules hold only there:
+
+- A worker lists a secret by its name alone. The server that made the VM
+  has the value in memory. After a restart or a move it has not, so a new
+  command is refused and names the variable. Commands that already run are
+  still recovered and stopped.
+- A worker out of reach does not show that its command ended. The server
+  then fails the open instead of starting a second agent. Only a VM that
+  its worker reports ended or gone counts as an ended command.
+
+A stream or command belongs to one VM. Once the session's VM is made again
+on another worker, the old one is refused.
+
 ## What does not work on it
 
 Each of these runs in a sandbox beside the server, so it fails with

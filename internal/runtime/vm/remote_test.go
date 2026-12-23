@@ -161,7 +161,7 @@ func (f *fakeHosts) List(_ context.Context, host domain.HostID) (*hostpb.ListRep
 	return reply, nil
 }
 
-func (f *fakeHosts) DialGuest(context.Context, string, uint32) (net.Conn, error) {
+func (f *fakeHosts) DialGuest(context.Context, HostRun, uint32) (net.Conn, error) {
 	return nil, errors.New("this test has no tunnel")
 }
 
@@ -403,7 +403,6 @@ func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {
 		{"hold disks", func() error { return r.HoldDisks(t.Context(), id) }},
 		{"freeze", func() error { _, err := r.Freeze(id); return err }},
 		{"thaw", func() error { return r.Thaw(id) }},
-		{"dial socket", func() error { _, err := r.DialSocket(t.Context(), id, "/sock"); return err }},
 		{"set cache mount", func() error { return r.SetCacheMount(t.Context(), id, runtime.Mount{Kind: runtime.MountCache}) }},
 	}
 	for _, c := range refused {

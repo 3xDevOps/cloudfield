@@ -359,9 +359,12 @@ func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) error 
 	if managed, ok := d.s.cfg.Runtime.(runtime.ManagedExecRuntime); ok {
 		if exec, err := managed.RecoverExec(ctx, *stale); err == nil {
 			if stopErr := d.stopExec(exec); stopErr != nil {
+				if d.s.cfg.WorkerSessions != nil {
+					return fmt.Errorf("%w: stop the earlier ACP server: %w", errKeeperUnreached, stopErr)
+				}
 				slog.Warn("scheduler: stop the earlier ACP server", "run", entry.runID, "error", stopErr)
 			}
-		} else if ctx.Err() != nil {
+		} else if ctx.Err() != nil || d.s.unproved(err) {
 			return fmt.Errorf("%w: find the earlier ACP server to stop it: %w", errKeeperUnreached, err)
 		} else {
 			slog.Info("scheduler: earlier ACP server is gone", "run", entry.runID, "error", err)
@@ -369,6 +372,13 @@ func (d *acpDriver) stopStaleExec(ctx context.Context, entry *supervised) error 
 	}
 	d.record(entry, func() { entry.agentExec, entry.agentKeeper = nil, nil })
 	return nil
+}
+
+// unproved reports whether err, from RecoverExec, leaves open that the
+// command still runs. A worker out of reach says nothing about its
+// sessions, so only a server that uses workers asks.
+func (s *Scheduler) unproved(err error) bool {
+	return s.cfg.WorkerSessions != nil && errors.Is(err, runtime.ErrExecUnavailable) && !errors.Is(err, runtime.ErrNotFound)
 }
 
 func (d *acpDriver) stopBridge(run domain.RunID, bridge runtime.ManagedExec) {
