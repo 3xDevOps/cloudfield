@@ -410,10 +410,10 @@ func (s *Service) Start(ctx context.Context) error {
 		return nil
 	}
 	sub, err := s.cfg.Bus.Subscribe(ctx, events.SubscribeOptions{
-		Filter: events.Filter{Types: []events.Type{events.TypeRunOverlap, events.TypeRunProtected, events.TypeRunController}},
+		Filter: events.Filter{Types: []events.Type{events.TypeRunOverlap, events.TypeRunProtected, events.TypeRunController, events.TypeTimeline}},
 	})
 	if err != nil {
-		return fmt.Errorf("coord: subscribe to overlap, protection and control changes: %w", err)
+		return fmt.Errorf("coord: subscribe to overlap, protection and control changes and handoffs: %w", err)
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -488,9 +488,15 @@ func (s *Service) Close() error {
 // window beyond the last observed overlap.
 func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 	for e := range sub.Events() {
-		switch e.Payload.(type) {
+		switch payload := e.Payload.(type) {
 		case events.RunProtectedPayload, events.RunControllerPayload:
 			s.WakeIdle(e.RunID)
+			continue
+		case events.TimelinePayload:
+			// The handoff itself may have written the session mail.
+			if payload.Kind == events.TimelineHandoff {
+				s.wakeInbox(e.RunID)
+			}
 			continue
 		}
 		p, ok := e.Payload.(events.OverlapPayload)

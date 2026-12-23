@@ -216,6 +216,10 @@ const (
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
 
+// TimerLoopReason is the reason of a needs-you run whose reports only set
+// one timer after another (store.MaxTimerResets).
+const TimerLoopReason = "This session has only re-set a timer 3 times"
+
 // DiskLimitReasonPrefix starts the reason of a session a person must act on
 // for its disk limit: its sandbox grew far past it and was paused, or an
 // older server removed it at the limit.

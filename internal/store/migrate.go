@@ -5096,6 +5096,21 @@ CREATE TABLE first_owner_claim (
 	claimed_at INTEGER NOT NULL
 );
 `,
+	// v219: runs.timer_fired is 1 once a time the session waited on came, until
+	// a report or a person's prompt answers it, and runs.timer_resets how
+	// many reports in a row answered one by only setting another. A state
+	// report's timer is 'only' when it waits on nothing but times, 'early'
+	// when it set one and none had fired, 'stopped' when its own was not set
+	// and 'check-back' when the server
+	// set one for it. drop_waits is 1 on a report that
+	// ends the conditions its session waits on.
+	`
+ALTER TABLE runs ADD COLUMN timer_fired INTEGER NOT NULL DEFAULT 0 CHECK (timer_fired IN (0, 1));
+ALTER TABLE runs ADD COLUMN timer_resets INTEGER NOT NULL DEFAULT 0 CHECK (timer_resets >= 0);
+ALTER TABLE coord_state_reports ADD COLUMN timer TEXT NOT NULL DEFAULT '' CHECK (timer IN ('', 'only', 'early', 'stopped', 'check-back'));
+ALTER TABLE coord_state_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK (drop_waits IN (0, 1));
+ALTER TABLE coord_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK (drop_waits IN (0, 1));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

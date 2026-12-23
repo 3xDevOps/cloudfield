@@ -60,7 +60,7 @@ func (e *reportRepeatEnv) launch(task string) domain.RunID {
 func (e *reportRepeatEnv) family(script string) (parent, child domain.RunID) {
 	e.t.Helper()
 	e.n++
-	ready := acpmock.PromptRun + coordtransport.CLIPath + " report --outcome waiting --summary ready --idempotency-key ready"
+	ready := acpmock.PromptRun + coordtransport.CLIPath + " report --outcome waiting --until time:1h --summary ready --idempotency-key ready"
 	parent = e.launch(fmt.Sprintf("%s%s subsession start --harness fake --mode enhanced --purpose 'report twice' --task '%s' --idempotency-key child-%d",
 		acpmock.PromptRun, coordtransport.CLIPath, ready, e.n))
 	items := waitTurns(e.ctx, e.t, e.srv, parent, 1)
@@ -190,7 +190,7 @@ func TestIntegrationRepeatReports(t *testing.T) {
 		}
 	})
 	t.Run("success after waiting wins", func(t *testing.T) {
-		mail, _, child := run(t, report("waiting", "on-ci", "a")+"; "+report("success", "done", "b"), 2, 0)
+		mail, _, child := run(t, report("waiting --until time:1h", "on-ci", "a")+"; "+report("success", "done", "b"), 2, 0)
 		if len(mail) != 1 || mail[0] != "done" || child.Reason != domain.ReportedSuccessReason {
 			t.Fatalf("parent mail %q, child %q; want the success", mail, child.Reason)
 		}

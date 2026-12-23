@@ -587,7 +587,7 @@ var attentionRows = []attentionRow{
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
-				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix), strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
+				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix), strings.HasPrefix(reason, domain.DiskLimitReasonPrefix), reason == domain.TimerLoopReason:
 				item.Reason = plainReason(reason) + warning
 			case len(r.inputs) == 0:
 				item.Reason = "Open the session to see its request"

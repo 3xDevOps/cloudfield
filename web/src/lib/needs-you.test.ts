@@ -536,6 +536,11 @@ describe('needs you conditions', () => {
         .toEqual(['Agent asks: the build hangs. Interrupt the turn, or wait for it.', 'Reply'])
     })
 
+    it('says a session only re-set a timer', () => {
+      expect(shown(parked({ cause: 'human', reason: 'This session has only re-set a timer 3 times' })))
+        .toEqual(['This session has only re-set a timer 3 times', 'Open'])
+    })
+
     it('reads a broken wait the server does not call stalled as before', () => {
       expect(shown(parked({ reason: 'wait broken: pr:o/r#12:checks resolved, but the agent was not woken' })))
         .toEqual(['Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue', 'Reply'])

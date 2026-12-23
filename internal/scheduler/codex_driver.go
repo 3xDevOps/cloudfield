@@ -167,6 +167,7 @@ func (d *appServerDriver) send(ctx context.Context, write func(context.Context, 
 		return err
 	}
 	d.s.confirm(prompt.MessageID)
+	d.s.promptAccepted(run.ID)
 	if err := d.s.answerReached(run.ID, sent); err != nil {
 		slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", err)
 	}
@@ -202,24 +203,20 @@ func (d *appServerDriver) deliverHeld(p parkedPrompt, deadline time.Time) {
 	d.s.mu.Unlock()
 	err := acphost.ErrClosed
 	if entry != nil {
-		if err = d.s.endRunWaits(p.ctx, p.run.ID, "a person sent a new prompt"); err != nil {
-			err = fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
-		} else {
-			err = d.s.admit(p.run.ID)(func() error {
-				// Nothing is sent once the wait ends or the server stops.
-				wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
-				defer cancel()
-				var write func(context.Context, string) error
-				if client := d.await(wait, entry); client != nil {
-					write = client.Send
-				}
-				sendErr := d.send(wait, write, p.run, p.member, p.prompt)
-				if sendErr != nil && !errors.Is(sendErr, domain.ErrPromptNotSent) && !errors.Is(sendErr, acphost.ErrNotTaken) {
-					return fmt.Errorf("%w: %w", acphost.ErrPromptUnaccepted, sendErr)
-				}
-				return sendErr
-			})
-		}
+		err = d.s.admit(p.run.ID)(func() error {
+			// Nothing is sent once the wait ends or the server stops.
+			wait, cancel := context.WithDeadline(d.s.superCtx, deadline)
+			defer cancel()
+			var write func(context.Context, string) error
+			if client := d.await(wait, entry); client != nil {
+				write = client.Send
+			}
+			sendErr := d.send(wait, write, p.run, p.member, p.prompt)
+			if sendErr != nil && !errors.Is(sendErr, domain.ErrPromptNotSent) && !errors.Is(sendErr, acphost.ErrNotTaken) {
+				return fmt.Errorf("%w: %w", acphost.ErrPromptUnaccepted, sendErr)
+			}
+			return sendErr
+		})
 	}
 	if p.delivered != nil {
 		p.delivered(err)

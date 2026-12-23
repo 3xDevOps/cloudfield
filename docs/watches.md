@@ -449,7 +449,8 @@ read of an open pull request also asks GitHub's GraphQL API for its last
 merge queue event, so that login needs the access a
 [`pr` watch](#pull-requests-and-ci) needs; a refused read
 retries, and after an hour the wait is broken and the session needs you. A
-session records at most 30 waiting reports with `--until` an hour; the next
+session records at most 30 waiting reports an hour that set conditions, the
+server's own check-back included; the next
 is refused with that error.
 
 | Condition | Resolves | Outcome |
@@ -562,13 +563,57 @@ session it woke and to super admins.
 | `resolved` | A condition resolved; `outcome` says how. Wakes the session, or is returned in the report. |
 | `error` | The target can never be read: GitHub says it moved; GitHub refuses it (HTTP 404 or 403) in the report that registers it or a retry of that report, or before any read of it succeeded; GitHub refuses it on reads in a row that span at least 15 seconds, counted per member and pull request across that member's waits and `pr` watches, with any other answer in between starting the count again; the member has no usable GitHub login; the session was deleted; or a terminal's sandbox or record is gone, `exit status unavailable`. A repository, branch or commit that does not exist and one GitHub refuses the login read the same: `no such repository, branch or commit for your GitHub login`. Any other refusal is a failing read, as above. `last_error` says which. Wakes the session, or is returned in the report. |
 | `expired` | The condition reached its deadline. Wakes the session. |
-| `cancelled` | `ended_cause` says why: the session reported another outcome, a person sent a prompt, the session was resumed or ended, or its member lost access. A report, prompt or resume cancels only conditions registered before it, so one the agent registers in answer stays; a prompt cancels them before it reaches the agent, and is refused if that fails. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
+| `cancelled` | `ended_cause` says why: a report dropped it with `--drop-waits`, the session was resumed, handed to another member or ended, its timer was not set again (below), or its member lost access. A report or resume cancels only conditions registered before it, so one the agent registers in answer stays. `run.wait.cancel` sets it to `cancelled` and `ended_by_member_id` to the member who cancelled. An undelivered wake is dropped with it. |
 
 A waiting report with `--until` takes effect, and replaces the session's pending
 conditions, only once the scheduler accepts it: a refused report leaves the
 earlier conditions as they were. Only the latest report's conditions and
 the latest that woke the session are kept. A waiting report without `--until`
-keeps the current conditions. Deleting the session deletes its waits. The
+keeps the current conditions, and so does a report of any other outcome:
+its `held_waits` lists them. `--drop-waits` on any report ends them as the
+report is accepted.
+
+A person's prompt ends none of them. An Enhanced agent gets one more line
+beside the prompt, written when the prompt is sent to it, which no transcript
+shows:
+
+```text
+Cloudfield: you still wait on pr:acme/app#7:merged (open; deadline 14:05Z on 2026-12-30). This message ends none of them: each stays until it fires, or until you report with --drop-waits (drop_waits).
+```
+
+A prompt that starts with `/` or `!` goes without the line, which the agent's
+program would read as part of the command. So does every prompt to a Standard
+session: whoever watches its terminal would read the line there. Its agent
+reads `held_waits` in the result of its next report.
+
+A `waiting` report that leaves the session with no pending condition is
+refused, unless a subsession still owes it a report: then the server adds
+`time:24h` as a check-back, and its `summary` says Cloudfield set it. Sessions
+mail does not wake (Background and protected ones) are not held to this.
+
+When a `time:` condition fires and the next report only sets another, three
+times in a row, the third is accepted but not set, and the session is in
+**Needs you** with `This session has only re-set a timer 3 times`. A condition
+of another kind, a live subsession, a person's prompt or a report of another
+outcome starts the count over, and so does a handover; a server restart does
+not. A message typed
+straight into a Standard session's terminal does not reach the server and
+starts nothing over.
+
+A handover ends the session's pending conditions in the same commit that
+changes its owner, with wakes not yet written to its inbox, and in that commit
+writes one message there so the agent can set them again. The message names each
+`time:` and `terminal:` condition, and those on a repository or session of
+the session's own workspaces; it only counts the others, which the new owner
+may not see. Members other than the session's owner and admins read only its
+first line, which names no condition. A wake the agent had not acknowledged by
+then is withdrawn from the inbox, and the message says how many were; one it
+had acknowledged stays in the conversation. A condition set after the handover
+is checked against what the new owner may see. Handing the session to the
+member who already owns it, or repeating a handoff already made, ends and
+withdraws nothing.
+
+Deleting the session deletes its waits. The
 receipt and the conditions commit in one transaction, and accepting the
 report makes them due at once, so a server that stops before reading them
 reads them when it starts. A retry of the report with the same idempotency

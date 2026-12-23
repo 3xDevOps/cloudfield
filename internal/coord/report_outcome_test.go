@@ -75,6 +75,14 @@ func (o *recordingOutcomes) ReportWaiting(_ context.Context, run domain.RunID, i
 	return nil
 }
 
+func (o *recordingOutcomes) ReportTimerLoop(_ context.Context, run domain.RunID, id string, at time.Time) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.reportedAt = append(o.reportedAt, at)
+	o.calls = append(o.calls, outcomeCall{run: run, reason: domain.TimerLoopReason, reportID: id})
+	return nil
+}
+
 func (o *recordingOutcomes) ReportAnswered(_ context.Context, run domain.RunID, id, summary string, at time.Time) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()

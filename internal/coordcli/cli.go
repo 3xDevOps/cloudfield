@@ -313,7 +313,7 @@ chosen option's pictures do not fit the mail.
 Reply to the sender of one durable question. A body file of "-" reads standard input.
 Answer only what was asked; never include secrets or credentials.
 ` + retryUsage,
-	"report": `usage: aether-internal report [--outcome] <success|failure|blocked|needs-input|waiting|answered> [--for <agents|ci|process>] [--until <condition>]... (--summary <text> | --summary-file <path>) [--body <text> | --body-file <path>] [--evidence-ref <ref>] [--idempotency-key <key>]
+	"report": `usage: aether-internal report [--outcome] <success|failure|blocked|needs-input|waiting|answered> [--for <agents|ci|process>] [--until <condition>]... [--drop-waits] (--summary <text> | --summary-file <path>) [--body <text> | --body-file <path>] [--evidence-ref <ref>] [--idempotency-key <key>]
 
 Record your state: report once every turn, when its work is done; your role
 card says whether your reply goes before or after it and which outcome your
@@ -360,16 +360,19 @@ your inbox what it saw, what to do next and what it still holds. The others
 stay held. A deadline is 7 days, or 24 hours for checks:<owner>/<repo>@...;
 end any condition but time in ,deadline=<when> to set another, at most 7
 days ahead. A terminal's command is not stopped at its deadline.
-A new waiting report with --until replaces the conditions;
-waiting without --until keeps them; any other report, a person's prompt or
-a relaunch cancels them.
+A condition stays held until it fires, reaches its deadline or you drop it: a
+person's message, mail and reports of any outcome leave it, and the result's
+held_waits lists what is held. A new waiting report with --until replaces the
+conditions; --drop-waits, with any outcome, ends them. A relaunch ends them, and
+so does a handover to another member, which mails you the list.
+` + coordhooks.WaitRules + `
 Answered is nonterminal, takes no --evidence-ref and is allowed for every
 role: ` + coordhooks.AnsweredUse + ` The session shows Answered, which never
 needs you and sends no notification. A Background session ends with success or
 failure instead.
 Use a fresh idempotency key for each new report, including each new waiting,
 answered or needs-input report. Only a retry of the same report reuses its
-key: the same key with another outcome, --for, --until or summary is refused with a
+key: the same key with another outcome, --for, --until, --drop-waits or summary is refused with a
 conflict, and so is a superseded report's key. Every accepted report appears in cloudfield timeline.
 A success or failure report is refused while you have mail you have not read.
 A summary file of "-" reads standard input.
@@ -864,6 +867,7 @@ func report(ctx context.Context, socket string, args []string, in io.Reader, err
 	fs.Var(&refs, "evidence-ref", "evidence reference (repeatable)")
 	until := untilList{}
 	fs.Var(&until, "until", "with waiting: wake when this resolves, one of "+protocol.WaitGrammar+" (repeatable, at most 4)")
+	dropWaits := fs.Bool("drop-waits", false, "end the conditions this session still waits on")
 	questionsFile := fs.String("questions-file", "", "a JSON list of up to 3 questions for your owner (only when the workspace's questions setting is on)")
 	positional := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -914,7 +918,7 @@ func report(ctx context.Context, socket string, args []string, in io.Reader, err
 	if err != nil {
 		return protocol.CoordReportResult{}, err
 	}
-	p := protocol.CoordReportParams{Outcome: *outcome, Summary: text, Body: full, EvidenceRefs: append([]string(nil), refs...), IdempotencyKey: idempotencyKey, WaitingFor: *waitingFor, Until: append([]string(nil), until...), Questions: questions}
+	p := protocol.CoordReportParams{Outcome: *outcome, Summary: text, Body: full, EvidenceRefs: append([]string(nil), refs...), IdempotencyKey: idempotencyKey, WaitingFor: *waitingFor, Until: append([]string(nil), until...), DropWaits: *dropWaits, Questions: questions}
 	var out protocol.CoordReportResult
 	if err := coordtransport.Call(ctx, socket, protocol.MethodCoordReport, p, &out); err != nil {
 		return out, err

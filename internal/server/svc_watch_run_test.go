@@ -59,6 +59,10 @@ func (*pullRequest) MergeQueue(context.Context, domain.MemberID, string, int) (g
 
 type fullInbox struct{}
 
+func (fullInbox) NotifyWait(context.Context, *store.WaitDelivery, domain.RunID, string, string) (bool, error) {
+	return false, errors.New("coord: inbox write: disk full")
+}
+
 func (fullInbox) NotifyRun(context.Context, domain.RunID, domain.RunID, domain.RunID, string, string, string) (bool, error) {
 	return false, errors.New("coord: inbox write: disk full")
 }

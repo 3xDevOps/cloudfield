@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
@@ -18,14 +19,19 @@ import (
 // *watch.Service.
 type RunWaits interface {
 	EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error
+	// HeldLine tells run's agent which waits a person's prompt leaves held,
+	// or is "".
+	HeldLine(ctx context.Context, run domain.RunID) (string, error)
+	// PromptAccepted is told that run's agent took a person's prompt.
+	PromptAccepted(ctx context.Context, run domain.RunID) error
 	// TerminalExited is told that the command of one of run's terminals
 	// exited. It does not block.
 	TerminalExited(run domain.RunID)
 }
 
-// UseRunWaits has a person's prompt and a relaunch cancel the run's wait
-// conditions, as the run is no longer waiting on them, and a terminal's
-// exit read the ones on it.
+// UseRunWaits has a relaunch cancel the run's wait conditions, a person's
+// prompt name them to an Enhanced agent, and a terminal's exit read the ones
+// on it.
 func (s *Scheduler) UseRunWaits(w RunWaits) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -45,6 +51,36 @@ func (s *Scheduler) endRunWaits(ctx context.Context, run domain.RunID, cause str
 		return fmt.Errorf("scheduler: cancel run %s's wait conditions: %w", run, err)
 	}
 	return nil
+}
+
+// heldLine tells run's agent which waits a person's prompt of text leaves
+// held, as they stand now; "" for none. A prompt that starts with / or ! gets
+// none: the agent's program would read it as part of the command.
+func (s *Scheduler) heldLine(ctx context.Context, run domain.RunID, text string) string {
+	s.mu.Lock()
+	w := s.waits
+	s.mu.Unlock()
+	if w == nil || strings.HasPrefix(text, "/") || strings.HasPrefix(text, "!") {
+		return ""
+	}
+	line, err := w.HeldLine(ctx, run)
+	if err != nil {
+		slog.Warn("scheduler: read the waits a prompt leaves held; the agent is not told of them", "run", run, "error", err)
+	}
+	return line
+}
+
+// promptAccepted tells run's waits that its agent took a person's prompt.
+func (s *Scheduler) promptAccepted(run domain.RunID) {
+	s.mu.Lock()
+	w := s.waits
+	s.mu.Unlock()
+	if w == nil {
+		return
+	}
+	if err := w.PromptAccepted(s.superCtx, run); err != nil {
+		slog.Warn("scheduler: a prompt does not start the session's timer count over", "run", run, "error", err)
+	}
 }
 
 // WaitTerminal is run's terminal name as a wait on its exit reads it, or

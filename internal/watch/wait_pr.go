@@ -450,18 +450,15 @@ func waitBody(w *store.RunWait, link string, held []*store.RunWait) string {
 	}
 	b.WriteString(domain.WaitNoticeHeld + "\n")
 	for _, h := range held {
-		fmt.Fprintf(&b, "- %s: %s", h.Spec, heldState(h))
-		if h.Kind != protocol.WaitKindTime {
-			fmt.Fprintf(&b, "; deadline %s", h.ExpiresAt.UTC().Format("15:04Z on 2006-01-02"))
-		}
-		b.WriteString("\n")
+		fmt.Fprintf(&b, "- %s: %s\n", h.Spec, heldState(h))
 	}
-	b.WriteString("To keep them, report waiting without --until. A waiting report with --until replaces them, and any other report cancels them.")
+	b.WriteString("They stay whatever you report, unless it is waiting with --until, which replaces them, or carries --drop-waits.")
 	return b.String()
 }
 
 // heldState is what a pending wait was last seen as, in the server's own
-// words: that there is a detail or an error is all it says of either.
+// words, and its deadline: that there is a detail or an error is all it says
+// of either.
 func heldState(w *store.RunWait) string {
 	state := "not read yet"
 	if w.Summary != "" {
@@ -472,6 +469,9 @@ func heldState(w *store.RunWait) string {
 	}
 	if w.Failures > 0 {
 		state += "; the last read failed and is tried again"
+	}
+	if w.Kind != protocol.WaitKindTime {
+		state += "; deadline " + w.ExpiresAt.UTC().Format("15:04Z on 2006-01-02")
 	}
 	return state
 }
@@ -486,6 +486,8 @@ func nextStep(w *store.RunWait) string {
 		return "read the terminal's output and what the command left behind to learn how it ended, and run it again if you must"
 	case w.WaitState == protocol.WaitError:
 		return "Cloudfield cannot read the target; check its name and your access, or report blocked if a person must fix it"
+	case w.Label == checkBackLabel:
+		return "you have waited on subsessions for 24 hours; look at how they stand, then continue, or report waiting again"
 	case w.Kind == protocol.WaitKindTime:
 		return "the time you set has come; do what you waited to do"
 	case w.Kind == protocol.WaitKindTerminalExited && w.Outcome == "superseded":

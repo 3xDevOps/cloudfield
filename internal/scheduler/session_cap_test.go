@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -129,6 +130,8 @@ type recordedWaits struct {
 	mu     sync.Mutex
 	runs   []domain.RunID
 	exited []domain.RunID
+	line   string
+	told   []domain.RunID
 }
 
 func (w *recordedWaits) TerminalExited(run domain.RunID) {
@@ -142,6 +145,31 @@ func (w *recordedWaits) EndRunWaits(_ context.Context, run domain.RunID, _ strin
 	defer w.mu.Unlock()
 	w.runs = append(w.runs, run)
 	return nil
+}
+
+func (w *recordedWaits) HeldLine(context.Context, domain.RunID) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.line, nil
+}
+
+func (w *recordedWaits) hold(line string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.line = line
+}
+
+func (w *recordedWaits) PromptAccepted(_ context.Context, run domain.RunID) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.told = append(w.told, run)
+	return nil
+}
+
+func (w *recordedWaits) prompted() []domain.RunID {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.told)
 }
 
 func (w *recordedWaits) ended() []domain.RunID {

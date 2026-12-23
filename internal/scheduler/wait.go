@@ -161,6 +161,9 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 		}
 	}
 	wait.Detail = strings.Join(details, "; ")
+	if len(details) == 0 && len(conditions) > 0 {
+		wait.Detail = allWaitsEnded
+	}
 	if live {
 		strandedBy = untold
 	}
@@ -175,6 +178,9 @@ func classifyWait(conditions []WaitCondition, turn, now time.Time) (wait domain.
 	}
 	return wait, stranded, stall
 }
+
+// allWaitsEnded is the detail of a wait whose conditions all ended.
+const allWaitsEnded = "every condition this session waited on has ended"
 
 var ended = map[string]string{waitResolved: "resolved", "expired": "expired", "error": "errored"}
 

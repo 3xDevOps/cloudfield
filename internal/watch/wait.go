@@ -40,6 +40,10 @@ const (
 // *coord.Service.
 type RunNotifier interface {
 	NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (written bool, err error)
+	// NotifyWait is NotifyRun from the run of d's wait to itself, correlated
+	// with that wait. It records d with the message, or fails
+	// store.ErrWaitClaimLost once the wait changed.
+	NotifyWait(ctx context.Context, d *store.WaitDelivery, source domain.RunID, body, key string) (written bool, err error)
 }
 
 // Terminals reads the terminals runs wait on. Satisfied by
@@ -152,6 +156,9 @@ func (s *Service) RegisterWait(ctx context.Context, owner *domain.Run, report *s
 		}
 		if err = s.mayWaitOn(ctx, owner, w); err != nil {
 			return false, err
+		}
+		if spec.CheckBack {
+			w.Label = checkBackLabel
 		}
 		w.TargetKind = protocol.WatchTargetRun
 		switch spec.Kind {
@@ -621,9 +628,15 @@ func (s *Service) readWaitRun(ctx context.Context, w *store.RunWait, now time.Ti
 	return r, nil
 }
 
+// checkBackLabel is the label of a protocol.CheckBackSpec wait.
+const checkBackLabel = "check-back"
+
 func readWaitTime(w *store.RunWait, now time.Time) waitReading {
 	due := w.ExpiresAt.UTC().Format("15:04:05Z on 2006-01-02")
 	r := waitReading{next: w.ExpiresAt, summary: "due at " + due}
+	if w.Label == checkBackLabel {
+		r.summary = "check-back Cloudfield set while you wait on subsessions, " + r.summary
+	}
 	if !now.Before(w.ExpiresAt) {
 		r.summary = "the time set was " + due
 		r.done, r.state, r.outcome, r.observation = true, protocol.WaitResolved, "reached", "reached"
@@ -750,11 +763,56 @@ func (s *Service) endWaits(ctx context.Context, run domain.RunID, wait, cause st
 }
 
 // EndRunWaits cancels run's pending wait conditions registered before
-// before, and their undelivered wakes, for cause: another report, a
-// person's prompt or a relaunch. Conditions the agent registered after
-// that moment stay.
+// before, and their undelivered wakes, for cause, a relaunch. Conditions
+// the agent registered after that moment stay.
 func (s *Service) EndRunWaits(ctx context.Context, run domain.RunID, cause string, before time.Time) error {
 	return s.endWaits(ctx, run, "", cause, "", before)
+}
+
+// WaitsChanged tells readers of run to read its waits again.
+func (s *Service) WaitsChanged(ctx context.Context, run domain.RunID) {
+	waits, err := s.store.RunWaitConditions(ctx, run)
+	if err != nil {
+		slog.Warn("watch: read the waits a report ended; their readers are not told", "run", run, "error", err)
+	}
+	for _, w := range waits {
+		s.waitChanged(ctx, w)
+	}
+}
+
+// HeldWaits names run's pending wait conditions on one line, each with what
+// it was last seen as and its deadline, or is empty.
+func (s *Service) HeldWaits(ctx context.Context, run domain.RunID) (string, error) {
+	held, err := s.heldWaits(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	texts := make([]string, 0, len(held))
+	for _, w := range held {
+		texts = append(texts, w.Spec+" ("+strings.Join(strings.Fields(heldState(w)), " ")+")")
+	}
+	return strings.Join(texts, ", "), nil
+}
+
+func (s *Service) heldWaits(ctx context.Context, run domain.RunID) ([]*store.RunWait, error) {
+	waits, err := s.store.RunWaitConditions(ctx, run)
+	return slices.DeleteFunc(waits, func(w *store.RunWait) bool { return w.WaitState != protocol.WaitPending }), err
+}
+
+// PromptAccepted is told that run's agent took a person's prompt, which
+// starts its count of re-set timers over.
+func (s *Service) PromptAccepted(ctx context.Context, run domain.RunID) error {
+	return s.store.ClearTimers(ctx, run)
+}
+
+// HeldLine tells run's agent, beside a person's prompt, which waits the
+// prompt leaves held; "" for none.
+func (s *Service) HeldLine(ctx context.Context, run domain.RunID) (string, error) {
+	held, err := s.HeldWaits(ctx, run)
+	if err != nil || held == "" {
+		return "", err
+	}
+	return "Cloudfield: you still wait on " + held + ". This message ends none of them: each stays until it fires, or until you report with --drop-waits (drop_waits).", nil
 }
 
 // CancelRunWait cancels one of run's wait conditions for actor. The caller
@@ -873,17 +931,25 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	if len(notes) > 0 {
 		link = notes[0].Link
 	}
-	waits, err := s.store.RunWaitConditions(ctx, w.OwnerRunID)
+	held, err := s.heldWaits(ctx, w.OwnerRunID)
 	if err != nil {
 		return err
 	}
-	held := slices.DeleteFunc(waits, func(o *store.RunWait) bool { return o.WaitState != protocol.WaitPending })
 	source, err := s.waitSource(ctx, w)
 	if err != nil {
 		return err
 	}
 	key := "wait:" + w.ID + ":" + w.Outcome
-	written, err := s.notifier.NotifyRun(ctx, w.OwnerRunID, w.OwnerRunID, source, waitBody(w, link, held), w.ID, key)
+	delivered := store.WaitDelivery{Wait: *w, Delivery: s.waitWritten(w.OwnerRunID)}
+	delivered.Wait.DeliveredAt, delivered.Wait.DeliveryNextAt, delivered.Wait.DeliveryError = &delivered.Delivery.At, nil, ""
+	written, err := s.notifier.NotifyWait(ctx, &delivered, source, waitBody(w, link, held), key)
+	if err == nil && written {
+		s.waitChanged(context.WithoutCancel(ctx), &delivered.Wait)
+		return nil
+	}
+	if errors.Is(err, store.ErrWaitClaimLost) {
+		return nil
+	}
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -898,17 +964,24 @@ func (s *Service) deliverWait(ctx context.Context, w *store.RunWait, now time.Ti
 	return s.settleWait(context.WithoutCancel(ctx), w, store.WatchDelivery{Channel: protocol.WatchChannelRunInbox, At: s.now()}, written, err)
 }
 
-// settleWait records how a claimed wake ended: written to the inbox, not
-// written because the run ended, or failed and due again.
+// waitWritten is the delivery of a wake written to run's inbox now.
+func (s *Service) waitWritten(run domain.RunID) store.WatchDelivery {
+	d := store.WatchDelivery{Channel: protocol.WatchChannelRunInbox, Status: protocol.WatchStatusDelivered, Detail: "Written to the run's inbox", At: s.now()}
+	if s.runs.Paused(run) {
+		d.Detail += "; the run is paused and is woken when it resumes"
+	}
+	return d
+}
+
+// settleWait records how a claimed wake ended without its message recording
+// it: written before, not written because the run ended, or failed and due
+// again.
 func (s *Service) settleWait(ctx context.Context, w *store.RunWait, d store.WatchDelivery, written bool, err error) error {
 	now := d.At
 	switch {
 	case written:
 		w.DeliveredAt, w.DeliveryNextAt, w.DeliveryError = &now, nil, ""
-		d.Status, d.Detail = protocol.WatchStatusDelivered, "Written to the run's inbox"
-		if s.runs.Paused(w.OwnerRunID) {
-			d.Detail += "; the run is paused and is woken when it resumes"
-		}
+		d = s.waitWritten(w.OwnerRunID)
 	case err == nil:
 		w.DeliveryNextAt, w.DeliveryError = nil, "Not delivered: the run ended"
 		d.Status, d.Detail = protocol.WatchStatusCleared, w.DeliveryError

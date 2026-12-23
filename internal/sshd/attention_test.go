@@ -70,6 +70,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 	// An older server parked a session at its disk limit with this reason.
 	overDisk := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "disk limit: 32.1 GB of 32.0 GB", domain.ActivityNeedsYou)
 	notStarted := newRun(e.member.ID, domain.LaunchTUI, domain.RunNeedsAttention, "sandbox did not start: fake runtime: no room to start", domain.ActivityNeedsYou)
+	timer := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, domain.TimerLoopReason, domain.ActivityNeedsYou)
 	inBand := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "turn interrupted; Codex dismissed questions that could not be recorded for you to see: no space left on device", domain.ActivityNeedsYou)
 	stranded := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: pr:o/r#12:checks resolved, but the agent was not woken", domain.ActivityNeedsYou)
 	late := newRun(e.member.ID, domain.LaunchACP, domain.RunNeedsAttention, "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou)
@@ -142,6 +143,7 @@ func TestAttentionListWordsTheNeedsYouRows(t *testing.T) {
 		warned.ID:           {protocol.AttentionKindNeedsInput, "Stopped: the reply reached its token limit — Codex dismissed questions that could not be recorded for you to see: no space left on device · reply to continue"},
 		overDisk.ID:         {protocol.AttentionKindNeedsInput, "disk limit: 32.1 GB of 32.0 GB"},
 		notStarted.ID:       {protocol.AttentionKindNeedsInput, "Sandbox did not start: fake runtime: no room to start"},
+		timer.ID:            {protocol.AttentionKindNeedsInput, "This session has only re-set a timer 3 times"},
 		inBand.ID:           {protocol.AttentionKindNeedsInput, "Open the session to see its request"},
 		stranded.ID:         {protocol.AttentionKindNeedsInput, "Wait broken: pr:o/r#12:checks resolved, but the agent was not woken · reply to continue"},
 		late.ID:             {protocol.AttentionKindNeedsInput, "Stalled: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn · reply to continue"},

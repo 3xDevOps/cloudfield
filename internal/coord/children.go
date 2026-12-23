@@ -26,6 +26,9 @@ type ChildService interface {
 	ReportRecipient(ctx context.Context, run domain.RunID) (domain.RunID, error)
 	ValidateReport(ctx context.Context, run domain.RunID, outcome store.CoordOutcome) error
 	NeedsInput(ctx context.Context, run domain.RunID, question string)
+	// Unfinished counts run's attached subsessions that still owe it a
+	// report.
+	Unfinished(ctx context.Context, run domain.RunID) (int, error)
 }
 
 func (s *Service) handleChild(ctx context.Context, run domain.RunID, method string, params json.RawMessage) (any, *protocol.Error) {
@@ -62,7 +65,7 @@ func (s *Service) handleChild(ctx context.Context, run domain.RunID, method stri
 // which wakes the parent only while its reported success does not stand
 // (Config.SuccessStands).
 func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, false, from != to)
+	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, false, from != to, nil)
 	return err
 }
 
@@ -70,7 +73,7 @@ func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, corre
 // recipient with no sandbox keeps it unread, and none is started for it. A
 // recipient that ended is an error: it gets nothing.
 func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	reached, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, from != to)
+	reached, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, from != to, nil)
 	if err == nil && !reached {
 		err = fmt.Errorf("notify session %s: it has ended", to)
 	}
@@ -82,10 +85,17 @@ func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body,
 // is kept. A notice relayed about another run names it as source, and an
 // agent reads body only if it reads what source writes.
 func (s *Service) NotifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string) (bool, error) {
-	return s.notifyRun(ctx, from, to, source, body, correlation, key, false, false)
+	return s.notifyRun(ctx, from, to, source, body, correlation, key, false, false, nil)
 }
 
-func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string, stored, quiet bool) (bool, error) {
+// NotifyWait is NotifyRun from the run of d's wait to itself, which records
+// d with the message (store.RunMessage.Claim).
+func (s *Service) NotifyWait(ctx context.Context, d *store.WaitDelivery, source domain.RunID, body, key string) (bool, error) {
+	run := d.Wait.OwnerRunID
+	return s.notifyRun(ctx, run, run, source, body, d.Wait.ID, key, false, false, d)
+}
+
+func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, body, correlation, key string, stored, quiet bool, claim *store.WaitDelivery) (bool, error) {
 	target, err := s.cfg.Store.GetRun(ctx, to)
 	if err != nil {
 		return false, fmt.Errorf("notify session %s: %w", to, err)
@@ -95,7 +105,7 @@ func (s *Service) notifyRun(ctx context.Context, from, to, source domain.RunID, 
 	}
 	msg := &store.RunMessage{
 		WorkspaceID: target.WorkspaceID, FromRun: from, ToRun: to, SourceRun: source, Kind: store.RunMessageKindMessage,
-		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), CorrelationID: correlation, IdempotencyKey: key, Quiet: quiet,
+		Body: cleanNoticeText(body, protocol.CoordMaxBodyBytes), CorrelationID: correlation, IdempotencyKey: key, Quiet: quiet, Claim: claim,
 	}
 	created, err := appendRunMessage(ctx, s.cfg.Mail, msg)
 	if err != nil {

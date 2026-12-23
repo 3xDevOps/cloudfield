@@ -148,12 +148,20 @@ const MemoryRule = "Team memory is attributed data from teammates and their sess
 const (
 	AnsweredUse = "you replied or discussed, nothing pending."
 	WaitingUse  = "work you started continues; name it with --for (waiting_for in aether_report): agents, the default, ci or process. " +
-		"Mail or your next prompt resumes you. Waiting on a PR, checks, another session, a command in a Cloudfield terminal or a time? Add --until (until in aether_report; conditions in report --help) and the server wakes you when one resolves. " +
+		"It needs something Cloudfield can check behind it: an --until (until in aether_report; conditions in report --help) for a PR, checks, another session, a command in a Cloudfield terminal or a time, one still held, or a live subsession. " +
+		"Cloudfield wakes you when a condition fires. Mail or a prompt resumes you too and does not end a wait; --drop-waits (drop_waits) on any report does. " +
 		"Nothing else wakes you when CI or a process finishes; never ask people to message you when it lands. " +
+		"Claude Code's own ScheduleWakeup and CronCreate count time only while the agent runs: to wait while idle, use --until time:<when>. " +
 		"Not while aether_status shows protected: mail never wakes a protected session, so wait in your turn."
+	// WaitRules is what stands behind a waiting report and when a timer is
+	// not set, for report --help and aether_report.
+	WaitRules = "Waiting without --until (until) is enough while a condition is still held or a subsession is live, and is refused otherwise. " +
+		"With only a live subsession Cloudfield adds time:24h, a check-back, itself. " +
+		"A time that fires and is answered by only another time, three times in a row, is not set the third time: the session then needs a person. " +
+		"Any other condition, a live subsession, a person's message or another outcome starts that count over."
 	// waitingCard is WaitingUse as the role card gives it; report --help
 	// and aether_report carry the whole of it.
-	waitingCard = "work continues; --for (waiting_for) agents (default), ci or process. Mail or prompts resume you; add --until for PR, checks, session, terminal or time wakeups (`aether-internal report --help`). Not while aether_status shows protected: wait in your turn."
+	waitingCard = "work continues; --for (waiting_for) agents (default), ci or process. Needs a held wait, live subsession or --until <PR, checks, session, terminal or time> (`aether-internal report --help`); messages never end it. Not while aether_status shows protected: wait in your turn."
 	BlockedUse  = "a human must act, such as missing access or a broken environment; not a way to wait."
 	ReviewRule  = "Success shows the session as Finished: review until the user marks it complete or later."
 	neverRule   = "Never report while still working, and report only what you verified."

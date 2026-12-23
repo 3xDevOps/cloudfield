@@ -150,7 +150,15 @@ func TestIntegrationTheSchedulerJudgesWaitsByTheirConditions(t *testing.T) {
 	})
 
 	report("answered-1", protocol.CoordOutcomeAnswered)
-	until("the cancelled condition backing nothing", func(r protocol.Run) bool {
+	until("the condition held past an answered report", func(r protocol.Run) bool {
+		return r.Activity == string(domain.ActivityAnswered) && len(r.WaitConditions) == 1 && r.WaitConditions[0].State == protocol.WaitPending
+	})
+	if err = pacedCall(ctx, socket, protocol.MethodCoordReport, protocol.CoordReportParams{
+		Outcome: protocol.CoordOutcomeAnswered, Summary: "the build", IdempotencyKey: "answered-2", DropWaits: true,
+	}, nil); err != nil {
+		t.Fatalf("coord.report with drop_waits: %v", err)
+	}
+	until("the dropped condition backing nothing", func(r protocol.Run) bool {
 		return (r.Wait == nil || r.Wait.Kind == domain.WaitUnverified) && len(r.WaitConditions) == 1 && r.WaitConditions[0].State == protocol.WaitCancelled
 	})
 

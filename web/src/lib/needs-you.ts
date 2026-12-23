@@ -1,6 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { memberName as storeMemberName } from '@/lib/member-name'
-import { diskLimitPrefix, guestStoppedPrefix, needsInputPrefix, plainReason, sandboxNotStartedPrefix } from '@/lib/reasons'
+import { diskLimitPrefix, guestStoppedPrefix, needsInputPrefix, plainReason, sandboxNotStartedPrefix, timerLoopReason } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
   AttentionItem,
@@ -267,7 +267,7 @@ function inputReason(run: RunRecord): string | undefined {
   // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
   if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
   if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-  if (asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run)) return plainReason(run.reason!)
+  if (asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || run.reason === timerLoopReason) return plainReason(run.reason!)
 }
 
 // A notification can also appear as its session's less specific wire state. Never mute
