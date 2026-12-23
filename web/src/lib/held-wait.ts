@@ -71,10 +71,7 @@ function target(w: WaitCondition, session: string): string {
   }
 }
 
-const latest = (...times: (string | undefined)[]) =>
-  times.filter((at) => at !== undefined).sort((a, b) => Date.parse(b) - Date.parse(a))[0]
-
-const failing = (w: WaitCondition) => w.consecutive_failures > 0
+export const failing = (w: WaitCondition) => w.consecutive_failures > 0
 // Mirrors unreadBound in internal/scheduler/wait.go: past it a terminal no longer keeps its session awake.
 const unreadBound = 60 * 60 * 1000
 
@@ -83,22 +80,23 @@ const holdsAwake = (w: WaitCondition, now: number) =>
 
 export const pendingWaits = (run: Pick<Run, 'wait_conditions'>) => (run.wait_conditions ?? []).filter((w) => w.state === 'pending')
 
+export const sandboxUp = (run: Pick<Run, 'asleep_since' | 'sandbox'>, paused: boolean) =>
+  !paused && !run.asleep_since && (run.sandbox?.state ?? 'awake') === 'awake'
+
 /**
  * The condition `run`'s line shows: a command that keeps it awake, else one that cannot be read when that is what the
  * server's wait says, else the one due first. `session` names a session it waits on.
  */
 export function heldWait(run: Run, session: (id: string) => string, paused: boolean, now: number): HeldWait | undefined {
   const pending = pendingWaits(run).sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at))
-  const up = !paused && !run.asleep_since && (run.sandbox?.state ?? 'awake') === 'awake'
-  const awake = up ? pending.find((w) => holdsAwake(w, now)) : undefined
+  const awake = sandboxUp(run, paused) ? pending.find((w) => holdsAwake(w, now)) : undefined
   const w = awake ?? (run.wait?.kind === 'source_unknown' ? pending.find(failing) : undefined) ?? pending[0]
   if (!w) return undefined
   return {
     on: target(w, w.run_id ? session(w.run_id) : ''),
     more: pending.length - 1,
     since: w.created_at,
-    // The server publishes no event for a check that changed nothing. Its wait's time is that of the oldest read among the conditions.
-    checkedAt: latest(w.last_checked_at, run.wait?.verified_at),
+    checkedAt: w.last_checked_at,
     ...(failing(w) && { unreadSince: w.source_checked_at ?? null }),
     deadline: w.expires_at,
     ...(w.kind === 'time' && { time: isCheckBack(w) ? 'check-back' : 'set' }),
@@ -127,7 +125,7 @@ export function heldLine(held: HeldWait, now: number, still = false): string {
   const due = clock(held.deadline, now)
   if (held.time === 'check-back') {
     return still
-      ? facts(`Still waiting on subsessions${more} ${since}`, `Cloudfield wakes the agent to check at ${due}`)
+      ? facts(`Still waiting on Cloudfield's check-back at ${due}${more}`, since)
       : facts(`Cloudfield wakes the agent to check at ${due}${more}`, `waiting ${since}`)
   }
   if (held.time) return facts(`${waiting} until ${due}${more}`, since)

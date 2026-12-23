@@ -229,6 +229,19 @@ describe('waiting until', () => {
     expect(row('terminal:test:exited')).toMatch(/Exited.*Exit status2/)
   })
 
+  it.each([
+    ['running since', {}, {}],
+    ['started', { paused: true }, {}],
+    ['started', { asleep_since: ago(5 * minute) }, {}],
+    ['started', {}, { consecutive_failures: 2 }],
+  ])('says a pending command is %s where the session is %o and its condition %o', (words, session, condition) => {
+    const command = wait({ spec: 'terminal:build:exited', kind: 'terminal_exited', repo: undefined, number: undefined, observed: { command: 'make', started_at: ago(30 * minute) }, ...condition })
+    const waiting = run({ wait_conditions: [command], ...session })
+    setUp(waiting)
+    render(<WaitConditions run={toRecord(waiting)} inset={false} client={fakeApi()} />)
+    expect(screen.getByRole('listitem').textContent).toContain(`Commandmake, ${words} `)
+  })
+
   it('shows a target only ever read with failures as not yet verified', () => {
     const failing = run({ wait_conditions: [wait({ source_checked_at: undefined, consecutive_failures: 1, last_error: 'GitHub: 502 Bad Gateway' })] })
     setUp(failing)

@@ -1,57 +1,98 @@
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import type { Api } from '@/lib/api'
-import type { WaitCondition } from '@/lib/types'
+import type { Run, WaitCondition } from '@/lib/types'
 import { useStore } from '@/store'
 import { useFreshWaits } from '@/store/fresh-waits'
 import { toRecord } from '@/store/runs'
 import { fakeApi, run } from '@/test/fixtures'
 
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+const minute = 60_000
+const ago = (minutes: number) => new Date(Date.now() - minutes * minute).toISOString()
 const wait = (over: Partial<WaitCondition> = {}): WaitCondition => ({
   id: 'wat-1', revision: 1, spec: 'pr:acme/app#7:merged', kind: 'pr_merged', repo: 'acme/app', number: 7, state: 'pending', observed: {}, summary: '',
   created_at: ago(60), last_checked_at: ago(10), next_check_at: ago(5), consecutive_failures: 0, delivery_attempts: 0, expires_at: ago(-600), ...over,
 })
+const held = (id: string, over: Partial<Run> = {}) => run({ id, state: 'answered', wait_conditions: [wait()], ...over })
 
-it('asks once for a check it misses, and never while the page is hidden', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
-  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
-  try {
-    const late = run({ id: 'late', state: 'answered', wait_conditions: [wait()] })
-    useStore.setState({ ...useStore.getInitialState(), runs: { late: toRecord(late) } }, true)
-    // The server has not made the check yet either.
-    const runGet = vi.fn<Api['runGet']>(async () => late)
-    const client = fakeApi({ runGet })
-    renderHook(() => useFreshWaits(undefined, client))
-    await act(() => vi.advanceTimersByTimeAsync(60_000))
-    expect(runGet).not.toHaveBeenCalled()
-    hidden.mockReturnValue(false)
-    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))
-    expect(runGet).toHaveBeenCalledTimes(1)
-  } finally {
-    hidden.mockRestore()
-    vi.useRealTimers()
-  }
+let hidden: { mockReturnValue: (hidden: boolean) => unknown; mockRestore: () => void }
+beforeEach(() => {
+  vi.useFakeTimers()
+  hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+})
+afterEach(() => {
+  hidden.mockRestore()
+  vi.useRealTimers()
 })
 
-it('reads again only the sessions whose check time the server says nothing newer about', async () => {
-  const runs = [
-    run({ id: 'old', state: 'answered', wait_conditions: [wait()] }),
-    run({ id: 'reported', state: 'waiting-ci', wait: { kind: 'condition', detail: 'x', verified_at: ago(4) }, wait_conditions: [wait()] }),
-    run({ id: 'pinned', state: 'waiting-ci', wait: { kind: 'condition', detail: 'x', verified_at: ago(60) }, wait_conditions: [wait(), wait({ id: 'wat-2', kind: 'time' })] }),
-    run({ id: 'current', state: 'answered', wait_conditions: [wait({ next_check_at: ago(-1) })] }),
-    run({ id: 'timer', state: 'answered', wait_conditions: [wait({ kind: 'time' })] }),
-    run({ id: 'fired', state: 'answered', wait_conditions: [wait({ state: 'resolved' })] }),
-    run({ id: 'ended', status: 'completed', wait_conditions: [wait()] }),
-  ]
-  useStore.setState({ ...useStore.getInitialState(), runs: Object.fromEntries(runs.map((r) => [r.id, toRecord(r)])) }, true)
-  const fresh = ago(0)
-  const runGet = vi.fn<Api['runGet']>(async (id) => run({ id, state: 'answered', wait_conditions: [wait({ last_checked_at: fresh, next_check_at: ago(-5) })] }))
-  const client = fakeApi({ runGet })
-  const { unmount } = renderHook(() => useFreshWaits(undefined, client))
-  await waitFor(() => expect(useStore.getState().runs.old?.wait_conditions?.[0]?.last_checked_at).toBe(fresh))
-  expect(new Set(runGet.mock.calls.flat())).toEqual(new Set(['old', 'pinned']))
-  unmount()
+/** Mounts the hook out of sight, so that the first pass is the first tick in sight. */
+function watch(runs: Run[], over: Partial<Api>, paged = true) {
+  useStore.setState({ ...useStore.getInitialState(), runsPaged: paged, runs: Object.fromEntries(runs.map((r) => [r.id, toRecord(r)])) }, true)
+  const client = fakeApi(over)
+  renderHook(() => useFreshWaits(client))
+  hidden.mockReturnValue(false)
+}
+const pass = async (times = 1) => {
+  for (let i = 0; i < times; i++) await act(() => vi.advanceTimersByTimeAsync(minute / 2))
+}
+const checkedAt = (id: string) => useStore.getState().runs[id]?.wait_conditions?.[0]?.last_checked_at
 
-  renderHook(() => useFreshWaits('reported', client))
-  await waitFor(() => expect(new Set(runGet.mock.calls.flat())).toEqual(new Set(['old', 'pinned', 'reported'])))
+describe('useFreshWaits', () => {
+  it('reads in one request the sessions whose copy misses a check, whatever the server says of their oldest read', async () => {
+    const fresh = [wait({ last_checked_at: ago(0), next_check_at: ago(-5) })]
+    const runList = vi.fn<Api['runList']>(async (params) => ({ runs: (params?.ids ?? []).map((id) => held(id, { wait_conditions: fresh })), history: [] }))
+    watch([
+      held('old'),
+      held('reported', { state: 'waiting-ci', wait: { kind: 'condition', detail: 'x', verified_at: ago(1) } }),
+      held('current', { wait_conditions: [wait({ next_check_at: ago(-60) })] }),
+      held('timer', { wait_conditions: [wait({ kind: 'time' })] }),
+      held('fired', { wait_conditions: [wait({ state: 'resolved' })] }),
+      held('ended', { status: 'completed' }),
+    ], { runList })
+    await pass()
+    expect(runList.mock.calls).toEqual([[{ ids: ['old', 'reported'], ancestors: true }]])
+    expect(checkedAt('old')).toBe(fresh[0]!.last_checked_at)
+    await pass(6)
+    expect(runList).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks again after a read that failed and one that came before the check, two minutes apart', async () => {
+    const checked = '2026-01-01T00:00:00Z'
+    const answers = [
+      () => Promise.reject(new Error('server unreachable')),
+      () => Promise.resolve({ runs: [held('late')], history: [] }),
+      () => Promise.resolve({ runs: [held('late', { wait_conditions: [wait({ last_checked_at: checked, next_check_at: ago(-60) })] })], history: [] }),
+    ]
+    let asked = 0
+    const runList = vi.fn<Api['runList']>(() => answers[asked++]!())
+    watch([held('late')], { runList })
+    await pass(4)
+    expect(runList).toHaveBeenCalledTimes(1)
+    await pass(4)
+    expect(runList).toHaveBeenCalledTimes(2)
+    await pass()
+    expect(runList).toHaveBeenCalledTimes(3)
+    expect(checkedAt('late')).toBe(checked)
+  })
+
+  it('asks for no more sessions than one request takes, and for the rest in the next pass', async () => {
+    const runList = vi.fn<Api['runList']>(async () => ({ runs: [], history: [] }))
+    watch(Array.from({ length: 101 }, (_, i) => held(`run_${i}`)), { runList })
+    await pass(2)
+    expect(runList.mock.calls.map(([params]) => params?.ids?.length)).toEqual([100, 1])
+  })
+
+  it('sends nothing once the page is hidden, to a server without pages too', async () => {
+    let answer = () => {}
+    const runGet = vi.fn<Api['runGet']>((id) => new Promise((resolve) => { answer = () => resolve(held(id)) }))
+    watch([held('one'), held('two')], { runGet }, false)
+    await pass()
+    expect(runGet.mock.calls).toEqual([['one']])
+    hidden.mockReturnValue(true)
+    answer()
+    await pass(6)
+    expect(runGet).toHaveBeenCalledTimes(1)
+    hidden.mockReturnValue(false)
+    await pass(2)
+    expect(runGet.mock.calls.slice(1)).toEqual([['one'], ['two']])
+  })
 })

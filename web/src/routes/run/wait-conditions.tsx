@@ -11,15 +11,15 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { api, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, message } from '@/lib/format'
-import { commitOf, hiddenTarget, isCheckBack, terminalOf } from '@/lib/held-wait'
+import { commitOf, failing, hiddenTarget, isCheckBack, sandboxUp, terminalOf } from '@/lib/held-wait'
 import { memberName } from '@/lib/member-name'
+import { isPaused } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
 import { runLabel } from '@/lib/status'
 import type { WaitCondition, WaitState } from '@/lib/types'
 import { chevronTurn, cn } from '@/lib/utils'
 import { FoldSection } from '@/routes/run/details'
 import { useStore } from '@/store'
-import { useFreshWaits } from '@/store/fresh-waits'
 import { useCapability, useSelf } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 
@@ -99,7 +99,7 @@ function ClockTime({ at }: { at: string }) {
   return <time dateTime={at} title={new Date(at).toLocaleString()} className="tabular-nums">{clockTime(at, useClock())}</time>
 }
 
-function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runID: string; mayCancel: boolean; client: Api }) {
+function WaitRow({ wait, runID, up, mayCancel, client }: { wait: WaitCondition; runID: string; up: boolean; mayCancel: boolean; client: Api }) {
   const now = useClock()
   const self = useSelf()
   const cancelledBy = useStore((s) => (wait.ended_by_member_id ? memberName(s, wait.ended_by_member_id) : undefined))
@@ -180,7 +180,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
           {wait.summary && wait.summary !== wait.last_error && !summaryRepeats && <p className="text-ui-sm break-words">{wait.summary}</p>}
           {wait.detail && wait.detail !== wait.last_error && <p className="text-ui-sm text-muted break-words">{wait.detail}</p>}
           <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-ui-sm">
-            {wait.observed.command && <Fact term="Command"><Code>{wait.observed.command}</Code>{wait.observed.started_at && <>, {pending ? 'running since' : 'started'} <ClockTime at={wait.observed.started_at} /></>}</Fact>}
+            {wait.observed.command && <Fact term="Command"><Code>{wait.observed.command}</Code>{wait.observed.started_at && <>, {pending && up && !failing(wait) ? 'running since' : 'started'} <ClockTime at={wait.observed.started_at} /></>}</Fact>}
             {wait.observed.exit_code !== undefined && <Fact term="Exit status">{wait.observed.exit_code}</Fact>}
             {wait.observed.pr_state && wait.observed.pr_state !== 'open' && wait.observed.pr_state !== wait.outcome && <Fact term="Pull request">{wait.observed.pr_state}</Fact>}
             {wait.observed.run_status && wait.observed.run_status !== wait.outcome && <Fact term="Session status">{wait.observed.run_status}</Fact>}
@@ -225,10 +225,11 @@ export function WaitConditions({ run, inset, client = api }: { run: RunRecord; i
   const cap = useCapability()
   const self = useSelf(run.workspace_id)
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
+  const paused = useStore((s) => isPaused(run, s))
   const waits = run.wait_conditions
-  useFreshWaits(run.id, client)
   if (!waits?.length) return null
   const mayCancel = cap.hasMethod('run.wait.cancel') && allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers })
+  const up = sandboxUp(run, paused)
   const pending = waits.filter((w) => w.state === 'pending').length
   const ordered = [...waits].sort((a, b) =>
     Number(b.state === 'pending') - Number(a.state === 'pending') || (a.state === 'pending' ? Date.parse(a.expires_at) - Date.parse(b.expires_at) : 0) || b.revision - a.revision || b.created_at.localeCompare(a.created_at))
@@ -238,7 +239,7 @@ export function WaitConditions({ run, inset, client = api }: { run: RunRecord; i
         {pending > 0 ? 'The server checks these and wakes the agent when one resolves.' : 'Nothing is pending. The agent last waited on:'}
       </p>
       <ul className="flex flex-col divide-y divide-seam">
-        {ordered.map((wait) => <WaitRow key={wait.id} wait={wait} runID={run.id} mayCancel={mayCancel} client={client} />)}
+        {ordered.map((wait) => <WaitRow key={wait.id} wait={wait} runID={run.id} up={up} mayCancel={mayCancel} client={client} />)}
       </ul>
     </FoldSection>
   )

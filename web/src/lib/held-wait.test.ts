@@ -68,10 +68,9 @@ describe('the line of a held wait', () => {
     expect(words([{ ...terminal, ...hidden }]).detail).toBe(`Awake because a command is running in its terminal / waiting since ${clock(-20)} / checked 1m ago / deadline ${clock(900)}`)
   })
 
-  it('takes the newer of the condition and the server for the check time', () => {
-    const old = wait({ last_checked_at: at(-30) })
-    expect(words([old]).detail).toContain('checked 1m ago')
-    expect(words([old], { wait: { ...verified, verified_at: at(-40) } }).detail).toContain('checked 30m ago')
+  it('shows the check of the condition itself, never the time of the server\'s oldest read', () => {
+    expect(words([wait({ last_checked_at: at(-30) })]).detail).toContain('checked 30m ago')
+    expect(words([wait({ last_checked_at: undefined })]).detail).toContain('not checked yet')
   })
 
   it('says since when the status is unknown instead of a check that found nothing', () => {
@@ -111,6 +110,15 @@ describe('waits held beside another state', () => {
     const back = { ...time, summary: 'check-back Cloudfield set while you wait on subsessions, due at 13:00:00Z on 2026-08-14' }
     expect(words([back], { state: 'waiting-agents', cause: 'workers', reason: 'waiting for 1 subsession', wait: undefined })).toEqual({
       label: 'Waiting for 1 subsession', still: `Cloudfield wakes the agent to check at ${clock(120)} / waiting since ${clock(-20)}` })
+  })
+
+  it('names the check-back, not subsessions that may have ended', () => {
+    const back = { ...time, summary: 'check-back Cloudfield set while you wait on subsessions, due at 13:00:00Z on 2026-08-14' }
+    expect(words([back], { state: 'answered', reason: 'Compared them', wait: undefined }).still).toBe(`Still waiting on Cloudfield's check-back at ${clock(120)} / since ${clock(-20)}`)
+  })
+
+  it('reads a check-back whose summary the server hides as a time', () => {
+    expect(words([{ ...time, summary: '' }]).detail).toBe(`Waiting until ${clock(120)} / since ${clock(-20)}`)
   })
 
   it('says nothing while the agent works or once the session ended', () => {

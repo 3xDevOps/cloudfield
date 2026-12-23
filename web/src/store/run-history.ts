@@ -10,7 +10,7 @@ import { leftFor, type OwnerCounts } from '@/store/runs'
 import { tileList } from '@/store/tiles'
 
 /** The most session IDs one `run.list` takes; RunListPage in internal/protocol/wire.go. */
-const runListPage = 100
+export const runListPage = 100
 
 /**
  * The sessions a load holds: the current ones, the newest finished rows, the

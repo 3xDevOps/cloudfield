@@ -4,32 +4,28 @@ import { useClock } from '@/lib/clock'
 import { pendingWaits } from '@/lib/held-wait'
 import { useStore } from '@/store'
 import { serverOffset } from '@/store/assistant-notice'
-import { readRunsByID } from '@/store/run-history'
+import { readRunsByID, runListPage } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
 const settle = 30_000
+const cooldown = 2 * 60_000
 
-/**
- * The check of `run`'s that this copy misses: the server made it and published nothing, since what it found did not change.
- * `told` counts the server's word on its oldest read, which it leaves at the start of a wait that names a time too.
- */
-function missedCheck(run: RunRecord | undefined, now: number, told: boolean): string | undefined {
-  if (!run || isTerminal(run.status)) return undefined
-  const verified = told && run.wait?.verified_at ? Date.parse(run.wait.verified_at) : 0
-  return pendingWaits(run)
-    .filter((w) => w.kind !== 'time' && w.next_check_at !== undefined && now - Date.parse(w.next_check_at) > settle && verified < Date.parse(w.next_check_at) &&
-      now - Date.parse(w.last_checked_at ?? w.created_at) > 4 * settle)
-    .map((w) => w.next_check_at!).sort().at(-1)
+/** A check of `run`'s is due since this copy was read: the server publishes nothing for one that finds no change. */
+function outdated(run: RunRecord, now: number): boolean {
+  return !isTerminal(run.status) && pendingWaits(run).some((w) =>
+    w.kind !== 'time' && w.next_check_at !== undefined && now - Date.parse(w.next_check_at) > settle &&
+    now - Date.parse(w.last_checked_at ?? w.created_at) > cooldown)
 }
 
 /**
- * Reads the sessions whose wait conditions show an old check time again, once for each check they miss and never while
- * the page is hidden: `runID` alone, for its own page, else every session whose status events did not tell of the check.
+ * Reads the sessions whose wait conditions show an old check time again. Each half minute at most one request goes out,
+ * none while the page is hidden, and a session is asked for again only after the cooldown: its read may fail, or come
+ * before the server's own check.
  */
-export function useFreshWaits(runID?: string, client: Api = api) {
+export function useFreshWaits(client: Api = api) {
   const tick = useClock()
   const identity = useStore((s) => s.identityKey)
-  const reads = useRef({ asked: new Map<string, string>(), signal: new AbortController().signal })
+  const reads = useRef({ asked: new Map<string, number>(), signal: new AbortController().signal })
   useEffect(() => {
     const left = new AbortController()
     reads.current = { asked: new Map(), signal: left.signal }
@@ -37,16 +33,16 @@ export function useFreshWaits(runID?: string, client: Api = api) {
   }, [identity, client])
   useEffect(() => {
     if (document.hidden) return
-    const now = Date.now() + serverOffset(useStore)
-    const { runs } = useStore.getState()
+    const now = Date.now()
+    const { runs, runsPaged } = useStore.getState()
     const { asked, signal } = reads.current
-    const old = (runID ? [runID] : Object.keys(runs)).filter((id) => {
-      const missed = missedCheck(runs[id], now, runID === undefined)
-      if (missed === undefined || asked.get(id) === missed) return false
-      asked.set(id, missed)
-      return true
-    })
-    // The connection line reports a server that does not answer, and a reconnect reads every session again.
-    if (old.length > 0) readRunsByID(useStore, old, client, signal).catch(() => {})
-  }, [tick, runID, client, identity])
+    const old = Object.values(runs)
+      .filter((run) => now - (asked.get(run.id) ?? 0) >= cooldown && outdated(run, now + serverOffset(useStore)))
+      // One request takes this many; a server without pages is asked for one session at a time.
+      .slice(0, runsPaged ? runListPage : 1)
+      .map((run) => run.id)
+    if (old.length === 0) return
+    for (const id of old) asked.set(id, now)
+    readRunsByID(useStore, old, client, signal).catch(() => {})
+  }, [tick, client, identity])
 }
