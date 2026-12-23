@@ -94,6 +94,12 @@ describe('waits held beside another state', () => {
     expect(words([wait({})], { state: 'finished', review: 'ready', reason: 'agent reported success', wait: undefined })).toEqual({ label: 'Finished: review', detail: undefined, still })
   })
 
+  it('leaves out "Still" where the state is itself a wait', () => {
+    const back = { ...time, summary: 'check-back Cloudfield set while you wait on subsessions, due at 13:00:00Z on 2026-08-14' }
+    expect(words([back], { state: 'waiting-agents', cause: 'workers', reason: 'waiting for 1 subsession', wait: undefined })).toEqual({
+      label: 'Waiting for 1 subsession', still: `Waiting on subsessions since ${clock(-20)} / Cloudfield wakes it to check at ${clock(120)}` })
+  })
+
   it('says nothing while the agent works or once the session ended', () => {
     expect(words([wait({})], { status: 'running', state: 'working', reason: undefined, wait: undefined }).still).toBeUndefined()
     expect(words([wait({})], { status: 'completed', state: undefined, wait: undefined }).still).toBeUndefined()

@@ -136,9 +136,9 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
             {run.protected && <ProtectedMark className="mt-1" />}
           </div>
           {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
-            <p className={cn('pl-5.25 text-ui-sm break-words', needsYou ? 'line-clamp-2 text-text' : facts.waits ? 'line-clamp-2 text-muted' : 'truncate text-muted')}>{facts.description}</p>
+            <p className={cn('pl-5.25 text-ui-sm break-words', needsYou ? 'line-clamp-2 text-text' : facts.waits ? 'line-clamp-3 text-muted' : 'truncate text-muted')}>{facts.description}</p>
           ))}
-          {facts.still && <p className="line-clamp-2 pl-5.25 text-ui-sm break-words text-muted">{facts.still}</p>}
+          {facts.still && <p className="line-clamp-3 pl-5.25 text-ui-sm break-words text-muted">{facts.still}</p>}
           <CardFooter
             title={facts.sentence}
             className="mt-0.5 pl-5.25"

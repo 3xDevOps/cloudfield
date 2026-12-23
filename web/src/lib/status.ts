@@ -264,9 +264,9 @@ export function waitLine(wait: ShownWait | undefined, state: PresentationState, 
   return `Waiting on ${wait.detail}${age ? ` / checked ${age === 'now' ? 'just now' : `${age} ago`}` : ''}${error}`
 }
 
-/** What a session that shows another state still waits on. */
-function stillLine(wait: ShownWait | undefined, now: number): string | undefined {
-  return wait?.held && !wait.kind ? heldLine(wait.held, now, true) : undefined
+/** What a session holds beside a state the server says nothing of a wait for: "Still" unless that state is itself a wait. */
+function stillLine({ wait, state }: Pick<RunPresentation, 'wait' | 'state'>, now: number): string | undefined {
+  return wait?.held && !wait.kind ? heldLine(wait.held, now, !state.startsWith('waiting-')) : undefined
 }
 
 const staleWait = /^No update for ([^\s:]+)(?:: (.*))?$/s
@@ -283,7 +283,7 @@ export function stateWords(
   now = Date.now(),
 ): { label: string; detail?: string; still?: string } {
   let reason = stateDetail(shown)
-  const line = stillLine(shown.wait, now)
+  const line = stillLine(shown, now)
   const still = line && { still: line }
   const waited = waitLine(shown.wait, shown.state, now)
   if (!waited && (shown.state === 'waiting-agents' || shown.state === 'waiting') && reason?.startsWith('Waiting for ')) return { label: reason, ...still }

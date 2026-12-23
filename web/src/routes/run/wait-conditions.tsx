@@ -141,7 +141,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
   const [toggled, setToggled] = useState<boolean>()
   const open = toggled ?? !folds
   // A session wait's summary adds who closed it as merged; otherwise it repeats the badge.
-  const summaryRepeats = timed || wait.state === 'resolved' && (wait.kind === 'run_finished' ? !wait.summary.includes(' by ') : tone === 'done')
+  const summaryRepeats = timed || (pending && wait.kind === 'terminal_exited' && wait.summary.endsWith(' is running')) || wait.state === 'resolved' && (wait.kind === 'run_finished' ? !wait.summary.includes(' by ') : tone === 'done')
   const cancel = () => {
     const identity = useStore.getState().identityKey
     setCancelling(true)
