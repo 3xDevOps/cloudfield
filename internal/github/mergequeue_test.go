@@ -231,3 +231,19 @@ func TestMergeQueueStateNamesTheCommitTheQueueTests(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeQueueStateSaysWhenTheAttemptWasQueued(t *testing.T) {
+	const added, removed = `{"__typename":"AddedToMergeQueueEvent","createdAt":"2026-12-23T02:00:00Z"}`,
+		`{"__typename":"RemovedFromMergeQueueEvent","createdAt":"2026-12-23T02:05:00Z","reason":"failed_checks"}`
+	for nodes, want := range map[string]struct{ known, removed bool }{
+		added: {true, false}, removed + "," + added: {true, false}, added + "," + removed: {true, true}, removed: {false, true}, "": {false, false},
+	} {
+		s, _ := newTestService(t, nativeCredentials(), func(*http.Request) (*http.Response, error) {
+			return jsonResponse(http.StatusOK, `{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[`+nodes+`]}}}}}`), nil
+		})
+		got, err := s.MergeQueueState(t.Context(), testToken, "acme/app", 7)
+		if err != nil || got.AddedAt.IsZero() == want.known || (got.Removal != nil) != want.removed {
+			t.Fatalf("%s: state = %+v, %v; want added known %v, removed %v", nodes, got, err, want.known, want.removed)
+		}
+	}
+}

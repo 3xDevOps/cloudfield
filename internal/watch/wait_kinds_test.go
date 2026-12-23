@@ -330,7 +330,7 @@ func TestAQueueRemovalNamesTheJobsThatFailed(t *testing.T) {
 	owner := h.run(h.ada, "Ship")
 	gh.set(func(f *fakeGitHub) {
 		f.inQueue, f.entryHead = true, shaTwo
-		f.queued = map[string]any{"__typename": "AddedToMergeQueueEvent"}
+		f.added = h.clock.now().Add(-time.Minute).UTC().Format(time.RFC3339)
 		f.commitChecks = map[string][]fakeCheck{shaTwo: {
 			{ID: 1, Name: "e2e", Status: "completed", Conclusion: "failure", Completed: "2026-10-26T10:00:00Z"},
 			{ID: 2, Name: "lint", Status: "completed", Conclusion: "success", Completed: "2026-10-26T10:00:00Z"},
@@ -464,31 +464,23 @@ func TestTheReadAtADeadlineAsksGitHubAgain(t *testing.T) {
 }
 
 // Jobs that failed in one attempt are not named for the removal of a later
-// one, whose commit no read saw.
-func TestAQueueRemovalNamesNoJobsOfAnEarlierAttempt(t *testing.T) {
+// one, whose commit no read saw, nor when GitHub does not say which it was.
+func TestAQueueRemovalNamesNoJobsOfAnotherAttempt(t *testing.T) {
 	h, gh := newWaitPRHarness(t)
-	removed := func(at time.Time) map[string]any {
-		return map[string]any{"__typename": "RemovedFromMergeQueueEvent", "createdAt": at.UTC().Format(time.RFC3339), "reason": "failed_checks"}
-	}
-	for name, pushed := range map[string]bool{"queued again, its first removal read": false, "pushed again, its first removal not read": true} {
+	at := func(d time.Duration) string { return h.clock.now().Add(d).UTC().Format(time.RFC3339) }
+	for name, later := range map[string]func() string{
+		"queued again": func() string { return at(-time.Second) },
+		"not known":    func() string { return "" },
+	} {
 		owner := h.run(h.ada, name)
 		gh.set(func(f *fakeGitHub) {
-			f.head, f.inQueue, f.entryHead = shaOne, true, shaTwo
-			f.queued = map[string]any{"__typename": "AddedToMergeQueueEvent"}
+			f.inQueue, f.entryHead, f.added, f.queued = true, shaTwo, at(-time.Minute), nil
 			f.commitChecks = map[string][]fakeCheck{shaTwo: {{ID: 1, Name: "e2e", Status: "completed", Conclusion: "failure", Completed: "2026-10-26T10:00:00Z"}}}
 		})
 		h.mustReport(owner, "pr:acme/app#7:merged")
-		first := h.clock.now().Add(2 * PRPollBusy)
-		if !pushed {
-			gh.set(func(f *fakeGitHub) { f.inQueue, f.entryHead, f.queued = false, "", removed(first) })
-			h.clock.advance(2 * PRPollBusy)
-			h.eventually("the first removal read", func() bool { return h.only(owner.ID).Observed.QueueRemovedAt != "" })
-		}
 		gh.set(func(f *fakeGitHub) {
-			f.inQueue, f.entryHead, f.queued = false, "", removed(first.Add(30*time.Second))
-			if pushed {
-				f.head = "3333333333333333333333333333333333333333"
-			}
+			f.inQueue, f.entryHead, f.added = false, "", later()
+			f.queued = map[string]any{"__typename": "RemovedFromMergeQueueEvent", "createdAt": at(0), "reason": "failed_checks"}
 		})
 		h.clock.advance(2 * PRPollIdle)
 		h.awaitWake(owner.ID)

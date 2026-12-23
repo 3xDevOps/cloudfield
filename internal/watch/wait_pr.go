@@ -161,19 +161,14 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 			kept := last.ReadySince
 			// The commit the queue tested outlives the entry: what failed on
 			// it is why the queue removed the pull request. The queue makes a
-			// new one as it moves, so a queued one is read as busy. A new head,
-			// or a removal after the first one read, is of another attempt.
-			if last.HeadSHA == snap.HeadSHA {
-				r.observed.QueueHeadSHA, r.observed.QueueRemovedAt = last.QueueHeadSHA, last.QueueRemovedAt
+			// new one as it moves, so a queued one is read as busy.
+			added := ""
+			if !queue.AddedAt.IsZero() {
+				added = queue.AddedAt.UTC().Format(time.RFC3339)
 			}
-			if err == nil && removal != nil && r.observed.QueueHeadSHA != "" {
-				at := removal.At.UTC().Format(time.RFC3339)
-				if r.observed.QueueRemovedAt = cmp.Or(r.observed.QueueRemovedAt, at); r.observed.QueueRemovedAt != at {
-					r.observed.QueueHeadSHA, r.observed.QueueRemovedAt = "", ""
-				}
-			}
+			r.observed.QueueHeadSHA, r.observed.QueueAddedAt = last.QueueHeadSHA, last.QueueAddedAt
 			if err == nil && queue.Queued {
-				r.observed.QueueHeadSHA, r.observed.QueueRemovedAt = queue.EntryHead, ""
+				r.observed.QueueHeadSHA, r.observed.QueueAddedAt = queue.EntryHead, added
 				r.next = minTime(r.next, now.Add(jitter(s.pollEvery(true))))
 			}
 			// A suite still waiting is no pending check to GitHub, which said
@@ -232,7 +227,8 @@ func (s *Service) readWaitPR(ctx context.Context, w *store.RunWait, home domain.
 				r.summary = ref + " was removed from the merge queue without merging, " + counts
 				r.detail = "reason: " + removal.Reason
 				tested := r.observed.QueueHeadSHA
-				if tested == "" {
+				if tested == "" || added == "" || added != r.observed.QueueAddedAt {
+					// The commit is of another attempt, or may be.
 					break
 				}
 				run, runErr := src.CommitSnapshot(ctx, home, w.Repo, tested, tested, false)

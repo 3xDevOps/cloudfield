@@ -72,6 +72,8 @@ type fakeGitHub struct {
 	// queued is the last merge queue event GraphQL answers, if any;
 	// queueErr, when set, is the GraphQL error it answers instead.
 	queued map[string]any
+	// added is when the attempt queued is about was queued, if GraphQL says.
+	added string
 	// canMerge and inQueue are GitHub's own answers about the pull request.
 	canMerge, inQueue, computing bool
 	// draft is what the pull request's own read says; GitHub's answer
@@ -224,6 +226,9 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		body = []any{}
 	case path == "/graphql" && r.Method == http.MethodPost:
 		nodes := []any{}
+		if f.added != "" {
+			nodes = append(nodes, map[string]any{"__typename": "AddedToMergeQueueEvent", "createdAt": f.added})
+		}
 		if f.queued != nil {
 			nodes = append(nodes, f.queued)
 		}
