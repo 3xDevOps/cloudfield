@@ -108,8 +108,12 @@ type commitRead struct {
 // ask conditionally.
 const commitKept = 3 * PRPollIdle
 
-// maxCommitsKept bounds the commits kept for one member; the oldest goes.
-const maxCommitsKept = 32
+// maxCommitsKept bounds the commits kept for one member, and maxRefusedKept
+// the refusals; the oldest goes. A refusal forgotten early is asked again.
+const (
+	maxCommitsKept = 32
+	maxRefusedKept = 256
+)
 
 // NewPRs builds the pull request source for Service.UsePRSource.
 func NewPRs(cfg PRConfig) (*PRs, error) {
@@ -389,6 +393,9 @@ func (p *PRs) CommitSnapshot(ctx context.Context, member domain.MemberID, repo, 
 func (m *prMember) refusedAgain(name string, now time.Time) bool {
 	first, before := m.refused[name]
 	if !before {
+		if len(m.refused) >= maxRefusedKept {
+			delete(m.refused, slices.MinFunc(slices.Collect(maps.Keys(m.refused)), func(a, b string) int { return m.refused[a].Compare(m.refused[b]) }))
+		}
 		first = now
 		m.refused[name] = first
 	}

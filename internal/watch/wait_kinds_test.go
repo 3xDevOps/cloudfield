@@ -606,3 +606,17 @@ func TestATerminalThatDoesNotAnswerHoldsUpNothingElse(t *testing.T) {
 	close(block)
 	h.wakeHas(stuck.ID, "exited with exit status 0")
 }
+
+func TestOnlySoManyRefusalsAreKeptForAMember(t *testing.T) {
+	t.Parallel()
+	m := &prMember{refused: map[string]time.Time{}}
+	now := time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)
+	name := func(i int) string { return fmt.Sprintf("acme/app@missing-%d", i) }
+	for i := range maxRefusedKept + 5 {
+		m.refusedAgain(name(i), now.Add(time.Duration(i)*time.Second))
+	}
+	last := maxRefusedKept + 4
+	if len(m.refused) != maxRefusedKept || !m.refusedAgain(name(last), now.Add(time.Duration(last)*time.Second+prReuse)) {
+		t.Fatalf("%d refusals kept, want %d with the newest still counted from its first", len(m.refused), maxRefusedKept)
+	}
+}
