@@ -441,6 +441,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	residents.BindClaims(staged)
 	if parts.Own {
 		residents.DiscardUnstarted()
+		teams.BindStateDirs()
 	}
 	// What a stop of this service left admitted and not known to be up is
 	// settled from the VMs as they are, before any controller is served.
@@ -509,7 +510,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 				return &hoststage.Stager{Dir: staged}, nil
 			},
 		},
-		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets},
+		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets, Blocks: parts.Own},
 		Admitted: residents.Admitted,
 		Made:     residents.Made,
 		Vsock:    engine.VsockPath,
