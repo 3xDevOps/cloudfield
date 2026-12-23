@@ -76,6 +76,11 @@ type Export struct {
 	// Size is the length of State, the whole raw state image.
 	Size  int64
 	State io.Reader
+	// Known, where it is set, tells the worker's end before State is read
+	// which blocks of the disk are kept already, by digest and in order,
+	// and how one is read: those are not sent. State is the whole disk
+	// either way. The zero digest is a block that is not kept.
+	Known func(blocks []artifact.Digest, read func(artifact.Digest) ([]byte, error))
 	// Checkout is the session's checkout as one flattened image of
 	// CheckoutSize bytes with digest CheckoutDigest, for ExportParked
 	// alone.

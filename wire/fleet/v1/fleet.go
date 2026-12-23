@@ -73,6 +73,9 @@ const (
 	// ReasonReceiptMissing is a drain with no VM left on a worker that
 	// cannot show every VM it held was released by its controller.
 	ReasonReceiptMissing = "receipt_missing"
+	// ReasonSessionImage is a worker under the own profile, in
+	// StateTesting, that does not hold Settings.SessionImage yet.
+	ReasonSessionImage = "session_image"
 )
 
 // JoinRequest presents a worker's key with one proof that the machine was
@@ -123,6 +126,16 @@ type Settings struct {
 	// by CPU as "<vendor>-<family>-<model>-<stepping>". A CPU that is not
 	// listed fails.
 	MinMicrocode map[string]uint32 `json:"min_microcode"`
+	// Release is the tag of the release BuildSHA256 is the binary of, from
+	// which a worker under the own profile installs it. It is empty when
+	// the binary is of no release.
+	Release string `json:"release,omitempty"`
+	// BrowserImage is the image a worker under the own profile runs its
+	// sessions' headless browsers from, empty for the one its build names.
+	BrowserImage string `json:"browser_image,omitempty"`
+	// SessionImage is the image sessions start from. A worker under the
+	// own profile holds it before it reports that it is ready.
+	SessionImage string `json:"session_image,omitempty"`
 }
 
 // ReportRequest carries a report beside the id that names the key it is
@@ -170,6 +183,9 @@ type ReportReply struct {
 	Documents []Document `json:"documents,omitempty"`
 	// MachineCertificate renews the worker's certificate.
 	MachineCertificate string `json:"machine_certificate,omitempty"`
+	// Settings replace the join's. Only a worker under the own profile
+	// takes them, and only for that profile.
+	Settings *Settings `json:"settings,omitempty"`
 }
 
 // Document is a signed document with its kind beside it, so that a reader

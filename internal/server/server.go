@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"sync"
 	"syscall"
@@ -42,6 +43,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
+	"github.com/3xDevOps/cloudfield/internal/localfleet"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
@@ -358,8 +360,11 @@ type Server struct {
 	// is the connector handler the edge serves, which it asks for holds.
 	lifecycle *lifecycle
 	connector sleepHolder
-	// workers is nil without Config.Workers.
+	// workers is nil without Config.Workers and where joinedMissing says why.
 	workers workerLinks
+	// issuer is the fleet service of the machines joined to this server,
+	// nil where workers is not theirs.
+	issuer *localfleet.Issuer
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -513,6 +518,26 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		stateObjects.Ledger = ledger
 		statePoints = s.db
 	}
+	missing := joinedMissing(cfg)
+	off := protocol.MachinesOff(missing, selfupdate.ServerCommand())
+	noMachine := false
+	if cfg.Workers == nil && cfg.Runtime == nil && goruntime.GOOS == "linux" {
+		joined, hostsErr := s.db.ListHosts(ctx)
+		if hostsErr != nil {
+			return nil, fmt.Errorf("server: read the joined machines: %w", hostsErr)
+		}
+		noMachine = len(joined) == 0
+		if off == "" {
+			if cfg.Workers, err = s.openJoined(cfg); err != nil && !noMachine {
+				return nil, fmt.Errorf("server: sessions on joined machines: %w", err)
+			}
+			if err != nil {
+				off = joinedFailed(err)
+			}
+		} else if !noMachine {
+			slog.Warn("server: " + off)
+		}
+	}
 	if cfg.Workers != nil {
 		if !cfg.DurableCommits || stateObjects == nil {
 			return nil, errors.New("server: sessions on workers need durable-commits, carry-git-work and the VM session runtime")
@@ -522,8 +547,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return nil, fmt.Errorf("server: find the server binary for the homes of sessions on workers: %w", exeErr)
 		}
 		if s.workers, err = startWorkerSessions(*cfg.Workers, cfg.DataDir, cfg.Operator, s.db, stateObjects,
-			func() *gitengine.Engine { return s.git }, hosthome.New(cfg.DataDir, exe, vm.SystemdUnits{}, cfg.MinFreeDiskBytes)); err != nil {
+			func() *gitengine.Engine { return s.git }, hosthome.New(cfg.DataDir, exe, vm.SystemdUnits{}, cfg.MinFreeDiskBytes)); err != nil && !noMachine {
 			return nil, fmt.Errorf("server: %w", err)
+		}
+		if err != nil {
+			off, cfg.Workers, s.workers, s.issuer = joinedFailed(err), nil, nil, nil
 		}
 	}
 	s.rt = cfg.Runtime
@@ -730,6 +758,10 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		}
 		openUsage = nil
 	}
+	var machines scheduler.Machines
+	if s.issuer != nil {
+		machines = joinedPicker{s.issuer}
+	}
 	if s.sched, err = scheduler.New(scheduler.Config{
 		AwakeChanged:   changed,
 		AwakeAtStart:   openUsage,
@@ -744,6 +776,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		WaitConditions: waitConditions,
 		Egress:         egressProxy,
 		WorkerSessions: s.workers,
+		Machines:       machines,
 		EventSeq:       s.log.LastSeq,
 		Git:            lazyGit{s.git},
 		PTY:            s.pty,
@@ -873,6 +906,17 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if s.workers != nil {
 		sshCfg.WorkerAdmit = s.workers.admit
 		sshCfg.WorkerStreams = s.workers.streamsOf
+		if cfg.Workers.Joined {
+			sshCfg.MachineGone, sshCfg.LastSave = s.workers.machineGone, s.workers.lastSave
+		}
+	}
+	if s.issuer != nil {
+		sshCfg.HostFleet, sshCfg.WorkersAreHosts = s.serveFleet, true
+		sshCfg.MachineTakesNone = func(ctx context.Context, host domain.HostID) string {
+			return s.issuer.TakesNone(ctx, string(host))
+		}
+	} else {
+		sshCfg.HostFleetOff, sshCfg.MachineSettingsMissing = off, missing
 	}
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
@@ -1427,6 +1471,9 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	if s.workers != nil {
 		wg.Go(func() { s.workers.run(runCtx) })
+	}
+	if s.issuer != nil {
+		wg.Go(func() { s.issuer.Run(runCtx) })
 	}
 	wg.Add(1)
 	go func() {

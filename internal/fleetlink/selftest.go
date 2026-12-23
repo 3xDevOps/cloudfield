@@ -143,7 +143,7 @@ func (m Machine) build(s fleet.Settings) (string, *Failure) {
 }
 
 // limit is the round-trip limit s sets: MaxJoinRTT unless it names a lower
-// one.
+// one, whatever the profile. RoundTrip holds ProfileOwn to none.
 func limit(s fleet.Settings) time.Duration {
 	if d := time.Duration(s.MaxRTTMicros) * time.Microsecond; d > 0 && d < MaxJoinRTT {
 		return d
@@ -159,8 +159,14 @@ func millis(d time.Duration) string {
 
 // RoundTrip measures the round trip to every target of s and returns the
 // worst median, with a failure when it is over the limit, when a target
-// did not answer every sample or when there is no target to measure.
+// did not answer every sample or when there is no target to measure. A
+// machine under ProfileOwn may be anywhere and need name no target: it has
+// no limit.
 func (m Machine) RoundTrip(ctx context.Context, s fleet.Settings) (time.Duration, *Failure) {
+	own := s.Profile == string(hostprobe.ProfileOwn)
+	if own && len(s.Targets) == 0 {
+		return 0, nil
+	}
 	if len(s.Targets) == 0 {
 		return 0, &Failure{Code: fleet.ReasonControllerUnreachable, Detail: "the fleet service named no machine to measure the round trip to"}
 	}
@@ -190,7 +196,7 @@ func (m Machine) RoundTrip(ctx context.Context, s fleet.Settings) (time.Duration
 			worst, worstTarget = median, target
 		}
 	}
-	if limit := limit(s); worst > limit {
+	if limit := limit(s); !own && worst > limit {
 		return worst, &Failure{Code: fleet.ReasonControllerRTT, Detail: fmt.Sprintf("the round trip to %s is %s, over the limit of %s", worstTarget, millis(worst), millis(limit))}
 	}
 	return worst, nil

@@ -1,0 +1,94 @@
+package hostlink
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"net"
+	"sync"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
+	"github.com/3xDevOps/cloudfield/internal/hostproto"
+)
+
+// ErrNoFleet is in the error of a dial to a primary that serves no fleet
+// to its hosts: it runs no sessions on them.
+var ErrNoFleet = errors.New("this Cloudfield server runs no sessions on joined machines; update the server")
+
+// errLinkDown is a Fleet's answer while this machine has no link.
+var errLinkDown = errors.New("this machine's link to its Cloudfield server is not connected")
+
+// Fleet reaches the fleet service of the primary on the link that is up:
+// each connection is a channel of the control connection. The zero value
+// is ready, for one Serve at a time.
+type Fleet struct {
+	mu      sync.Mutex
+	control *ssh.Client
+	key     ssh.PublicKey
+}
+
+// linked gives f the control connection of the link that is up, with the
+// host key the primary proved on it, and nil once it is down.
+func (f *Fleet) linked(control *ssh.Client, key ssh.PublicKey) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.control, f.key = control, key
+}
+
+// PrimaryKey is the host key of the primary on the link that is up.
+func (f *Fleet) PrimaryKey() (ed25519.PublicKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.control == nil {
+		return nil, errLinkDown
+	}
+	if held, ok := f.key.(ssh.CryptoPublicKey); ok {
+		if key, ed := held.CryptoPublicKey().(ed25519.PublicKey); ed {
+			return key, nil
+		}
+	}
+	return nil, errors.New("the server's host key is no Ed25519 key, and only such a server runs sessions on joined machines")
+}
+
+// DialContext opens a connection to the fleet service. The network and the
+// address are the link's, whatever is asked for.
+func (f *Fleet) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	f.mu.Lock()
+	control := f.control
+	f.mu.Unlock()
+	if control == nil {
+		return nil, errLinkDown
+	}
+	type opened struct {
+		conn net.Conn
+		err  error
+	}
+	done := make(chan opened, 1)
+	go func() {
+		ch, reqs, err := control.OpenChannel(hostproto.ChannelFleet, nil)
+		var refused *ssh.OpenChannelError
+		if errors.As(err, &refused) && refused.Reason == ssh.UnknownChannelType {
+			err = ErrNoFleet
+		}
+		if err != nil {
+			done <- opened{err: err}
+			return
+		}
+		go ssh.DiscardRequests(reqs)
+		done <- opened{conn: chanconn.New(ch, control.LocalAddr(), control.RemoteAddr())}
+	}()
+	select {
+	case o := <-done:
+		return o.conn, o.err
+	case <-ctx.Done():
+		// The link's heartbeat ends an open that is never answered.
+		go func() {
+			if o := <-done; o.conn != nil {
+				_ = o.conn.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}

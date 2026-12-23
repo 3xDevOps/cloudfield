@@ -124,6 +124,7 @@ type Placer interface {
 	Reservation(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Superseded(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Close(session string, generation int64) (workerplacement.Reservation, error)
+	Abandon(ctx context.Context, session string, generation int64) (workerplacement.Reservation, error)
 	Settle(session string, generation int64) (workerplacement.Reservation, error)
 }
 
@@ -204,6 +205,8 @@ type Config struct {
 	Recovery workerpoint.Recovery
 	Points   workerpoint.Records
 	State    workerpoint.Mapping
+	// KeepLive is workerpoint.Points.KeepLive. It is not required.
+	KeepLive bool
 
 	// Admitted is what the controller kept of the create of generation
 	// of run when its worker first admitted it.
@@ -258,7 +261,7 @@ type Lifecycle struct {
 
 	mu sync.Mutex
 	// busy is the sessions an operation holds.
-	busy map[domain.RunID]bool
+	busy map[domain.RunID]*holding
 }
 
 // New returns the Lifecycle of cfg. It asks nothing of anybody.
@@ -274,9 +277,9 @@ func New(cfg Config) (*Lifecycle, error) {
 	case cfg.Scope.Operator == "" || cfg.Scope.Team == "" || cfg.Scope.Epoch < 1:
 		return nil, errors.New("worker lifecycle: a lifecycle is of an operator's team, at an epoch that starts at 1")
 	}
-	l := &Lifecycle{cfg: cfg, busy: map[domain.RunID]bool{}}
+	l := &Lifecycle{cfg: cfg, busy: map[domain.RunID]*holding{}}
 	l.points = workerpoint.Points{
-		Recovery: cfg.Recovery, Records: cfg.Points, State: cfg.State, Now: cfg.Now,
+		Recovery: cfg.Recovery, Records: cfg.Points, State: cfg.State, Now: cfg.Now, KeepLive: cfg.KeepLive,
 		Reach: func(ctx context.Context, worker string) (workerpoint.Worker, error) { return l.reach(ctx, worker) },
 		Hold:  l.kept,
 	}
@@ -293,20 +296,50 @@ func (l *Lifecycle) reach(ctx context.Context, worker string) (Worker, error) {
 
 type heldKey struct{}
 
+// holding is one operation's hold of a session. giveUp is set for a save
+// nobody asked for, which ends when any other operation wants the session.
+type holding struct {
+	giveUp context.CancelFunc
+	done   chan struct{}
+}
+
 // hold takes run for one operation, against every other operation of this
-// Lifecycle on it, and refuses a session that is taken: nothing waits.
+// Lifecycle on it. A session another operation holds is refused, and
+// nothing waits, except for a Save: that is ended, and stores nothing.
 func (l *Lifecycle) hold(ctx context.Context, run domain.RunID) (context.Context, func(), error) {
+	for {
+		held, release := l.take(run, nil)
+		switch {
+		case held == nil:
+			return context.WithValue(ctx, heldKey{}, run), release, nil
+		case held.giveUp == nil:
+			return nil, nil, fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
+		}
+		held.giveUp()
+		select {
+		case <-held.done:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+}
+
+// take holds run and answers what ends the hold, or answers the hold run
+// is under already.
+func (l *Lifecycle) take(run domain.RunID, giveUp context.CancelFunc) (held *holding, release func()) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.busy[run] {
-		return nil, nil, fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
+	if held = l.busy[run]; held != nil {
+		return held, nil
 	}
-	l.busy[run] = true
-	return context.WithValue(ctx, heldKey{}, run), func() {
+	mine := &holding{giveUp: giveUp, done: make(chan struct{})}
+	l.busy[run] = mine
+	return nil, func() {
 		l.mu.Lock()
 		delete(l.busy, run)
 		l.mu.Unlock()
-	}, nil
+		close(mine.done)
+	}
 }
 
 // kept is the Hold of the Lifecycle's Points: it answers only inside the

@@ -213,6 +213,8 @@ type placer struct {
 	selects     int
 	// settled counts the creates stored as made on a worker's record.
 	settled int
+	// abandoned counts the creates closed before they left.
+	abandoned int
 	// earlier has the reservation read as one the team's controller
 	// stored at an earlier epoch: refused, and given by Superseded alone.
 	earlier bool
@@ -226,6 +228,15 @@ func (p *placer) Superseded(string, int64) (workerplacement.Reservation, bool, e
 }
 
 func (p *placer) Close(string, int64) (workerplacement.Reservation, error) {
+	p.reservation.Closed = true
+	return p.reservation, nil
+}
+
+func (p *placer) Abandon(context.Context, string, int64) (workerplacement.Reservation, error) {
+	if p.reservation.Create.State != "" {
+		return workerplacement.Reservation{}, workerplacement.ErrUnsettled
+	}
+	p.abandoned++
 	p.reservation.Closed = true
 	return p.reservation, nil
 }
@@ -277,13 +288,20 @@ type worker struct {
 	// asked for.
 	release  func(workerrelease.Operation) (workerrelease.Confirmation, error)
 	released []workerrelease.Operation
-	exports  []fleetsession.ExportRequest
+	// onCall is told each call taken.
+	onCall func(op string)
+	// export runs in place of each export.
+	export  func(ctx context.Context, take func(fleetsession.Export) error) error
+	exports []fleetsession.ExportRequest
 }
 
 var errHeld = errors.New("the team is held")
 
 func (w *worker) Call(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	w.calls = append(w.calls, req)
+	if w.onCall != nil {
+		w.onCall(req.GetOp())
+	}
 	if w.held {
 		return nil, errHeld
 	}
@@ -306,9 +324,12 @@ func (w *worker) List(context.Context) (*hostpb.ListReply, error) {
 	return &hostpb.ListReply{Vms: w.vms}, nil
 }
 
-func (w *worker) Export(_ context.Context, req fleetsession.ExportRequest, _ func(fleetsession.Export) error) error {
+func (w *worker) Export(ctx context.Context, req fleetsession.ExportRequest, take func(fleetsession.Export) error) error {
 	w.exports = append(w.exports, req)
-	return errors.New("no export in this test")
+	if w.export == nil {
+		return errors.New("no export in this test")
+	}
+	return w.export(ctx, take)
 }
 
 func (w *worker) Release(_ context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
@@ -325,6 +346,9 @@ func (noPoints) SaveState(context.Context, workerrecovery.Session, workerrecover
 	return artifact.Point{}, errors.New("no point in this test")
 }
 func (noPoints) CheckState(context.Context, artifact.Point) error { return nil }
+func (noPoints) Known(context.Context, artifact.Point) ([]artifact.Digest, func(artifact.Digest) ([]byte, error), error) {
+	return nil, nil, nil
+}
 func (noPoints) StatePoints(context.Context, domain.RunID) ([]artifact.Point, error) {
 	return nil, nil
 }

@@ -38,10 +38,16 @@ var errWrongPrimary = errors.New("wrong primary key")
 // before it authenticates that the primary's key is the one serverID
 // names.
 func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (*ssh.Client, error) {
+	client, _, err := dialKey(ctx, addr, serverID, user, signer)
+	return client, err
+}
+
+// dialKey is dial, and returns that key too.
+func dialKey(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (client *ssh.Client, primary ssh.PublicKey, err error) {
 	d := net.Dialer{Timeout: dialTimeout}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var banner strings.Builder
 	cfg := &ssh.ClientConfig{
@@ -51,6 +57,7 @@ func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (
 			if !edgeproto.HostKeyMatches(key, serverID) {
 				return errWrongPrimary
 			}
+			primary = key
 			return nil
 		},
 		BannerCallback: func(m string) error {
@@ -65,15 +72,15 @@ func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (
 	if err != nil {
 		_ = conn.Close()
 		if errors.Is(err, errWrongPrimary) {
-			return nil, refused("the machine at %s is not the Cloudfield server the join code named (server id %s)", addr, serverID)
+			return nil, nil, refused("the machine at %s is not the Cloudfield server the join code named (server id %s)", addr, serverID)
 		}
 		if text := strings.TrimSpace(banner.String()); text != "" {
-			return nil, &Refused{Reason: text}
+			return nil, nil, &Refused{Reason: text}
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(c, chans, reqs), nil
+	return ssh.NewClient(c, chans, reqs), primary, nil
 }
 
 // openChannel opens one of the link's channels; a refusal from the

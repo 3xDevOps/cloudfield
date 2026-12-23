@@ -530,7 +530,7 @@ func newExportBed(t *testing.T, budgets exportBudgets) *exportBed {
 	t.Helper()
 	b := &exportBed{t: t, env: sshd.NewAdmissionEnv(t), now: time.Unix(600, 0).UTC()}
 	dir := t.TempDir()
-	joined, err := hostlink.Join(t.Context(), dir, b.env.Addr(), b.env.JoinCode(t), false)
+	joined, err := hostlink.Join(t.Context(), dir, b.env.Addr(), b.env.JoinCode(t), "", false)
 	if err != nil || joined.HelloErr != nil {
 		t.Fatalf("join = %v, hello %v", err, joined.HelloErr)
 	}
@@ -811,6 +811,8 @@ func TestAnExportCutMidStreamKeepsNothingAndFreesTheWorker(t *testing.T) {
 	var twice sync.Once
 	b.disk.set(func(d *exportDisk) {
 		d.sent = 0
+		// An unchanged disk would not be sent at all.
+		d.data = append([]byte("changed"), data[len("changed"):]...)
 		d.reading = func(before int64) {
 			if before >= int64(len(data))/2 {
 				twice.Do(cancel)
