@@ -74,6 +74,28 @@ describe('the note box', () => {
     expect(listed()).toHaveLength(2)
   })
 
+  it('mentions the person whose name the note ends in when it is added with the button, unless Escape closed the list', async () => {
+    await open()
+    const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+    await userEvent.type(box(), 'can you check @bob')
+    add()
+    expect(note).toHaveBeenLastCalledWith('can you check Bob Tran', [{ member_id: bob.id, start: 14, length: 8 }])
+    expect(draft()?.body).toBe('can you check @Bob Tran')
+    await userEvent.clear(box())
+    await userEvent.type(box(), 'see @bob{Escape}')
+    await userEvent.type(box(), 'please ', { initialSelectionStart: 0, initialSelectionEnd: 0 })
+    add()
+    expect(note).toHaveBeenLastCalledWith('please see @bob', [])
+  })
+
+  it('leaves a name as text that a teammate without access may be meant by', async () => {
+    useStore.setState((s) => ({ members: { ...s.members, mem_lee: { ...bob, id: 'mem_lee', display_name: 'Bob Lee' } } }))
+    await open()
+    await userEvent.type(box(), '@bob lee can you check @vera')
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }))
+    expect(note).toHaveBeenCalledExactlyOnceWith('@bob lee can you check Vera', [{ member_id: vera.id, start: 23, length: 4 }])
+  })
+
   it('drops a mention whose name was edited, and leaves Shift+Enter to the text', async () => {
     await open()
     await userEvent.type(box(), '@{Enter}{Backspace}{Backspace}{Escape}{Shift>}{Enter}{/Shift}ok{Enter}')
