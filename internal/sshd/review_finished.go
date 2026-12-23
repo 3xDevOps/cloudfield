@@ -140,7 +140,7 @@ func (s *Server) listedReady(ctx context.Context, run *domain.Run, viewer attent
 		return false, err
 	}
 	_, asking := attentionItem(r, viewer)
-	return !r.held && !asking && r.run.Review == domain.ReviewReady && s.awaitsFinishedReview(r.run), nil
+	return !r.held && !asking && len(r.appendRequests(nil, viewer)) == 0 && r.run.Review == domain.ReviewReady && s.awaitsFinishedReview(r.run), nil
 }
 
 func acknowledgements(warnings []protocol.CloseWarning) []string {

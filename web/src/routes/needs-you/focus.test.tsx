@@ -428,6 +428,17 @@ describe('Focus in Needs you', () => {
     expect(within(await screen.findByRole('group', { name: 'session run_b: Merge #12 now?' })).getByRole('textbox', { name: 'Answer to session run_b' })).toHaveProperty('value', 'After the release.')
   })
 
+  it('ignores only the selected question in a group and keeps its sibling waiting', async () => {
+    await showNeedsYou([ask('run_a', chart), ask('run_a', weekStart)])
+    fireEvent.click(await screen.findByRole('button', { name: `Ignore: ${weekStart.text}` }))
+    expect(screen.getByRole('tab', { name: 'Waiting 1' })).toBeDefined()
+    expect(screen.getByText(chart.text)).toBeDefined()
+    expect(screen.queryByRole('button', { name: `Ignore: ${weekStart.text}` })).toBeNull()
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Ignored/ }), { button: 0 })
+    fireEvent.click(await screen.findByRole('button', { name: `Restore: ${weekStart.text}` }))
+    expect(screen.getByRole('tab', { name: 'Waiting 2' })).toBeDefined()
+  })
+
   it('counts Needs you as seen only once its list shows', async () => {
     await showNeedsYou(all, 'q-chart')
     vi.mocked(api.attentionList).mockResolvedValue({ items: all, read_at: '2026-12-04T15:00:00Z' })
@@ -1697,6 +1708,25 @@ describe('Focus round 1 of the picture states', () => {
 })
 
 describe('Focus round 1 of the receipts', () => {
+  it('does not declare a mixed group answered while its optional decision is open', async () => {
+    answer().mockResolvedValue({ state: 'answered', version: 2 })
+    const items = [ask('run_a', chart)]
+    const optional = [ask('run_a', { ...paused, default: 'no' })]
+    await showNeedsYou(items, 'q-chart')
+    vi.mocked(api.attentionList).mockResolvedValue({ items, optional })
+    await act(() => refreshAttention())
+    const view = within(await screen.findByRole('region', { name: `Review ${chart.text}` }))
+    vi.mocked(api.attentionList).mockImplementation(async () => ({ items: vi.mocked(api.questionAnswer).mock.calls.length ? [] : items, optional }))
+    fireEvent.click(view.getByRole('button', { name: /Confirm B/ }))
+    await waitFor(() => expect(api.questionAnswer).toHaveBeenCalledTimes(1))
+    await act(() => refreshAttention())
+    expect(screen.queryByText('All decisions answered.')).toBeNull()
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Optional' }), { button: 0 })
+    const group = within(await screen.findByRole('group', { name: 'Decisions for session run_a' }))
+    expect(group.getByText(/1 of 2 answered/)).toBeDefined()
+    expect(group.getByText(paused.text)).toBeDefined()
+  })
+
   it('never counts a decision that defaulted as answered here', async () => {
     answer().mockResolvedValue({ state: 'answered', version: 2 })
     const two = [ask('run_a', chart), ask('run_a', paused)]

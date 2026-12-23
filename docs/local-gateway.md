@@ -1971,7 +1971,9 @@ These serve a client with no dashboard and no stream, such as the
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
-harness, reason, since}` plus what answering it needs. A
+harness, reason, since}` plus what answering it needs. Each pending request
+and room decision has its own item. A status item carries `status_seq` so a
+client can distinguish two occurrences even in the same second. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
 that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `

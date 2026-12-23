@@ -142,7 +142,7 @@ function liveState(run: RunRecord, ctx: StateContext, surface?: StateSurface): O
   if (waiter !== undefined) {
     return { state: state === 'needs-you' || state === 'ended' ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
   }
-  if (state === 'needs-you' && ctx.ignoredItems?.[run.id]?.length) return { state: 'waiting', reason: 'Waiting' }
+  if (state === 'needs-you' && ctx.ignoredItems?.[run.id]?.length) return { state: 'waiting', reason: 'Waiting: ignored on this device' }
   if (state === 'working' && run.toolActivity && surface !== 'status') {
     return { state, reason: `${run.toolActivity.verb} ${run.toolActivity.target}`.trimEnd() }
   }

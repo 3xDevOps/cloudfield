@@ -367,7 +367,7 @@ func (r runItems) Stale(ctx context.Context, item *store.DigestItem) (string, er
 		}
 		return "", nil
 	}
-	_, n, held, err := r.s.read(ctx, item.RunID)
+	n, held, err := r.s.read(ctx, item.RunID)
 	if err != nil {
 		return "", err
 	}

@@ -98,7 +98,7 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
     return group && group.item !== item ? [] : [{ key: group?.key ?? keyOf(item), item, group }]
   })
   const rows = supported ? [] : fallback
-  const count = shown.length + merges.length + rows.length
+  const count = asks.length + merges.length + rows.length
   useEffect(() => {
     if (supported) void refreshAttention()
   }, [supported])
@@ -152,13 +152,14 @@ export function StatusPanel() {
   const attention = useAttentionSupported()
   const navigate = useStore((s) => s.navigate)
   const waiting = waitingRows(groups)
-  const working = groups.find((group) => group.key === 'working')?.runs ?? []
+  const working = groups.find((group) => group.key === 'working')?.runs.filter((row) => !row.ignoredWait) ?? []
+  const ignored = useAttention((s) => s.ignored?.length ?? 0)
   const since = groups.flatMap((group) => (group.key === 'review' || group.key === 'finished' ? group.runs : [])).filter((tree) => tree.run.finish_unopened === true).sort(byChange)
   const counts = statusCounts(groups, useWaitingCards())
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const refusing = useAnswerRefusals((s) => Object.keys(s).length > 0)
-  const empty = !refusing && counts.needs + counts.working + since.length === 0
+  const empty = !refusing && counts.needs + counts.working + since.length + ignored === 0
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-4 p-3">
@@ -173,6 +174,9 @@ export function StatusPanel() {
         ) : (
           <>
             <Waiting fallback={waiting} />
+            {ignored > 0 && (
+              <Button size="sm" variant="quiet" onClick={() => navigate('needs-you', { tab: 'ignored' })}>View ignored ({ignored})</Button>
+            )}
             {working.length > 0 && (
               <Section title="Working" count={working.length}>
                 <ul>{working.map((row) => <WorkingRow key={row.run.id} row={row} />)}</ul>

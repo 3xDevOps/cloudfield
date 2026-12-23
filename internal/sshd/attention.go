@@ -39,11 +39,8 @@ type attentionRun struct {
 	// restore it, or a Standard session's agent is not running.
 	conversationErr string
 	// refused is the refusal of the run's checkout that stops its diff.
-	refused *store.CheckoutRefusal
-	// opened is when each of inputs opened, and asked the one the item
-	// being built carries.
+	refused    *store.CheckoutRefusal
 	opened     map[domain.RunInputRequest]time.Time
-	asked      *domain.RunInputRequest
 	controller domain.MemberID
 	// carry are the requests the carried session raised to a person.
 	carry   []carryRequest
@@ -63,11 +60,8 @@ type attentionViewer struct {
 	person bool
 }
 
-// attentionList is the server port of the dashboard's Needs you rows
-// (needsYouConditions in web/src/lib/needs-you.ts): each run listed once,
-// under the first row that holds for the caller, worded as that row is,
-// and beside it each question it asked the caller (workspaceAsks) and each
-// carry request the caller may allow (carryItems).
+// Each decision stands on its own: ignoring or answering one request must
+// not obscure another request or a blocker on the same session.
 func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.AttentionListParams](raw)
 	if perr != nil {
@@ -132,7 +126,8 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 				continue
 			}
 			built[run.ID] = r.run
-			if item, ok := attentionItem(r, viewer); ok && (item.Kind != protocol.AttentionKindNeedsInput || !asks.replacesNeedsInput(run)) {
+			items = r.appendRequests(items, viewer)
+			if item, ok := attentionItem(r, viewer); ok && (item.Kind != protocol.AttentionKindNeedsInput || !asks.replacesNeedsInput(r.run)) {
 				items = append(items, item)
 			}
 			items = append(items, carryItems(r, viewer)...)
@@ -159,7 +154,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			built[run.ID] = run
 			items = append(items, protocol.AttentionItem{
 				Kind: protocol.AttentionKindBlocked, RunID: string(run.ID), WorkspaceID: string(ws.ID),
-				Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()), Reason: reason,
+				Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()), Reason: reason, StatusSeq: run.StatusSeq,
 			})
 		}
 	}
@@ -364,11 +359,8 @@ func (s *Server) memberNames(ctx context.Context, actor permissions.Actor) (func
 
 // attentionRow is one entry of needsYouConditions.
 type attentionRow struct {
-	kind  string
-	holds func(r *attentionRun, viewer attentionViewer) bool
-	// resolvers are the members the row waits on.
-	resolvers  func(r *attentionRun) []domain.MemberID
-	admins     bool
+	kind       string
+	holds      func(r *attentionRun, viewer attentionViewer) bool
 	background bool
 	fill       func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem)
 }
@@ -391,19 +383,6 @@ func (r *attentionRun) startAsked(viewer attentionViewer) bool {
 	return domain.CarriedRefusal(r.run.Reason) && slices.ContainsFunc(r.carry, func(c carryRequest) bool {
 		return c.req.Kind == carry.RequestStart && c.input.For == viewer.id
 	})
-}
-
-// firstInput is the agent's own first request of one of kinds, in the order
-// push.needOf announces them: the Slack sink finds the request it announced
-// in this list by id.
-func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
-	for i := range r.inputs {
-		if r.inputs[i].SessionID != domain.SudoSessionID && r.inputs[i].SessionID != domain.CarrySessionID &&
-			slices.Contains(kinds, r.inputs[i].Kind) {
-			return &r.inputs[i]
-		}
-	}
-	return nil
 }
 
 type carryRequest struct {
@@ -442,39 +421,80 @@ func carryOptions(kind carry.RequestKind) []protocol.AttentionOption {
 	}
 }
 
-func (r *attentionRun) sudoInput() *domain.RunInputRequest {
+func (r *attentionRun) appendRequests(items []protocol.AttentionItem, viewer attentionViewer) []protocol.AttentionItem {
+	run := r.run
+	if !r.live() || r.held {
+		return items
+	}
+	item := func(kind, reason string) protocol.AttentionItem {
+		return protocol.AttentionItem{Kind: kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID), Title: push.RunTitle(run), Harness: run.Harness, Reason: reason}
+	}
 	for i := range r.inputs {
-		if r.inputs[i].SessionID == domain.SudoSessionID {
-			return &r.inputs[i]
+		in := &r.inputs[i]
+		var it protocol.AttentionItem
+		switch {
+		case in.SessionID == domain.CarrySessionID:
+			continue
+		case in.SessionID == domain.SudoSessionID:
+			if run.MemberID != viewer.id && !viewer.admin {
+				continue
+			}
+			it = item(protocol.AttentionKindPermission, "Permission requested")
+		case run.MemberID != viewer.id && r.controller != viewer.id:
+			continue
+		case in.Kind == "permission":
+			it = item(protocol.AttentionKindPermission, "Permission requested")
+			if !run.ACP {
+				it.Reason = "Permission: answer in the terminal"
+			}
+		case run.Mode != domain.LaunchHeadless && slices.Contains(questionKinds, in.Kind):
+			it = item(protocol.AttentionKindQuestion, "Question from the agent")
+			if !run.ACP {
+				it.Reason = "Question: answer in the terminal"
+			}
+		default:
+			continue
 		}
+		it.Request = r.request(in)
+		if at, ok := r.opened[*in]; ok {
+			it.Since = since(&at)
+		}
+		items = append(items, it)
 	}
-	return nil
-}
-
-func (r *attentionRun) openRoomQuestions() []*store.RoomMessage {
-	var open []*store.RoomMessage
+	if run.Mode == domain.LaunchHeadless {
+		return items
+	}
+	unloaded := run.MemberID == viewer.id && run.UnansweredQuestions > 0
 	for _, m := range r.open {
-		if m.Kind == store.RoomMessageQuestion {
-			open = append(open, m)
+		var it protocol.AttentionItem
+		switch {
+		case m.Kind == store.RoomMessageQuestion && run.MemberID == viewer.id && run.UnansweredQuestions > 0:
+			unloaded = false
+			it = item(protocol.AttentionKindRoomQuestion, " asked you: "+m.Body)
+		case m.Kind == store.RoomMessageSteerRequest && r.controller == viewer.id && (m.ActorID != r.controller || m.Via == domain.ViaAgentMail):
+			it = item(protocol.AttentionKindQueuedMessage, " sent a message, approve to deliver")
+		default:
+			continue
 		}
-	}
-	return open
-}
-
-func (r *attentionRun) queuedMessages() []*store.RoomMessage {
-	var queued []*store.RoomMessage
-	for _, m := range r.open {
-		if m.Kind == store.RoomMessageSteerRequest && (m.ActorID != r.controller || m.Via == domain.ViaAgentMail) {
-			queued = append(queued, m)
+		if m.Via == domain.ViaAgentMail && it.Kind == protocol.AttentionKindQueuedMessage {
+			it.Reason = domain.AgentMailReason
+		} else {
+			sender := m.ActorDisplayName
+			if sender == "" {
+				sender = viewer.name(m.ActorID)
+			}
+			it.Reason = domain.Sender(sender, m.Via) + it.Reason
 		}
+		it.Since = since(&m.CreatedAt)
+		it.Message = &protocol.AttentionMessage{ID: m.ID, Body: m.Body, From: string(m.ActorID), Via: m.Via}
+		items = append(items, it)
 	}
-	return queued
-}
-
-func owner(r *attentionRun) []domain.MemberID { return []domain.MemberID{r.run.MemberID} }
-
-func ownerOrController(r *attentionRun) []domain.MemberID {
-	return []domain.MemberID{r.run.MemberID, r.controller}
+	if unloaded {
+		it := item(protocol.AttentionKindRoomQuestion, "A teammate asked a question")
+		it.Since = since(run.StatusSince())
+		items = append(items, it)
+	}
+	return items
 }
 
 func since(t *time.Time) string {
@@ -485,7 +505,6 @@ func since(t *time.Time) string {
 }
 
 func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.AttentionRequest {
-	r.asked = input
 	out := &protocol.AttentionRequest{ID: input.ID, Kind: input.Kind}
 	if input.SessionID == domain.SudoSessionID {
 		out.Title = input.Title
@@ -509,83 +528,8 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 
 var attentionRows = []attentionRow{
 	{
-		kind:       protocol.AttentionKindPermission,
-		background: true,
-		admins:     true,
-		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.sudoInput() != nil },
-		resolvers:  owner,
-		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason = "Permission requested"
-			item.Request = r.request(r.sudoInput())
-		},
-	},
-	{
-		kind:       protocol.AttentionKindPermission,
-		background: true,
-		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.firstInput("permission") != nil },
-		resolvers:  ownerOrController,
-		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason = "Permission: answer in the terminal"
-			if r.run.ACP {
-				item.Reason = "Permission requested"
-			}
-			item.Request = r.request(r.firstInput("permission"))
-		},
-	},
-	{
-		kind:      protocol.AttentionKindQuestion,
-		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.firstInput(questionKinds...) != nil },
-		resolvers: ownerOrController,
-		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason = "Question: answer in the terminal"
-			if r.run.ACP {
-				item.Reason = "Question from the agent"
-			}
-			item.Request = r.request(r.firstInput(questionKinds...))
-		},
-	},
-	{
-		kind: protocol.AttentionKindQueuedMessage,
-		holds: func(r *attentionRun, _ attentionViewer) bool {
-			return r.controller != "" && len(r.queuedMessages()) > 0
-		},
-		resolvers: func(r *attentionRun) []domain.MemberID { return []domain.MemberID{r.controller} },
-		fill: func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem) {
-			m := r.queuedMessages()[0]
-			sender := m.ActorDisplayName
-			if sender == "" {
-				sender = viewer.name(m.ActorID)
-			}
-			item.Reason, item.Since = domain.Sender(sender, m.Via)+" sent a message, approve to deliver", since(&m.CreatedAt)
-			if m.Via == domain.ViaAgentMail {
-				item.Reason = domain.AgentMailReason
-			}
-			item.Message = &protocol.AttentionMessage{ID: m.ID, Body: m.Body, From: string(m.ActorID), Via: m.Via}
-		},
-	},
-	{
-		kind:      protocol.AttentionKindRoomQuestion,
-		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.run.UnansweredQuestions > 0 },
-		resolvers: owner,
-		fill: func(r *attentionRun, viewer attentionViewer, item *protocol.AttentionItem) {
-			open := r.openRoomQuestions()
-			if len(open) == 0 {
-				item.Reason = "A teammate asked a question"
-				return
-			}
-			q := open[0]
-			asker := q.ActorDisplayName
-			if asker == "" {
-				asker = viewer.name(q.ActorID)
-			}
-			item.Reason, item.Since = domain.Sender(asker, q.Via)+" asked you: "+q.Body, since(&q.CreatedAt)
-			item.Message = &protocol.AttentionMessage{ID: q.ID, Body: q.Body, From: string(q.ActorID), Via: q.Via}
-		},
-	},
-	{
-		kind:      protocol.AttentionKindConversation,
-		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.conversationErr != "" },
-		resolvers: owner,
+		kind:  protocol.AttentionKindConversation,
+		holds: func(r *attentionRun, _ attentionViewer) bool { return r.conversationErr != "" },
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Conversation not restored: " + r.conversationErr
 			if r.run.Mode == domain.LaunchTUI {
@@ -597,7 +541,6 @@ var attentionRows = []attentionRow{
 		kind:       protocol.AttentionKindDisconnected,
 		background: true,
 		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.run.Activity == domain.ActivityDisconnected },
-		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Agent disconnected"
 			if r.run.Reason != "" {
@@ -611,7 +554,6 @@ var attentionRows = []attentionRow{
 		holds: func(r *attentionRun, _ attentionViewer) bool {
 			return r.run.Activity == domain.ActivityNeedsYou && strings.HasPrefix(r.run.Reason, domain.BlockedReasonPrefix)
 		},
-		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Blocked: " + strings.TrimPrefix(r.run.Reason, domain.BlockedReasonPrefix)
 		},
@@ -622,7 +564,6 @@ var attentionRows = []attentionRow{
 		holds: func(r *attentionRun, viewer attentionViewer) bool {
 			return r.run.Activity == domain.ActivityNeedsYou && r.run.NeedsAttention(false) && !r.startAsked(viewer)
 		},
-		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			reason, warning := r.run.Reason, warned(r.warning)
 			switch {
@@ -645,7 +586,7 @@ var attentionRows = []attentionRow{
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
 				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix), strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
 				item.Reason = plainReason(reason) + warning
-			default:
+			case len(r.inputs) == 0:
 				item.Reason = "Open the session to see its request"
 			}
 		},
@@ -656,7 +597,6 @@ var attentionRows = []attentionRow{
 		holds: func(r *attentionRun, _ attentionViewer) bool {
 			return !r.run.OutcomeHeld() && r.run.Activity == domain.ActivityFailed && r.run.OutcomeUnseen
 		},
-		resolvers: owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason = "Agent reported failure; review the result. Session remains open for follow-up."
 			if r.run.Reason != "" && r.run.Reason != "agent reported failure" {
@@ -668,19 +608,10 @@ var attentionRows = []attentionRow{
 		kind:       protocol.AttentionKindCheckoutRefused,
 		background: true,
 		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.refused != nil },
-		resolvers:  owner,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
 			item.Reason, item.Since = push.RefusedReason(r.refused.Error, r.refused.Reported), since(&r.refused.Since)
 		},
 	},
-}
-
-func (row attentionRow) applies(r *attentionRun, viewer attentionViewer) bool {
-	run := r.run
-	if !r.live() || r.held || !row.background && run.Mode == domain.LaunchHeadless || !row.holds(r, viewer) {
-		return false
-	}
-	return row.admins && viewer.admin || slices.Contains(row.resolvers(r), viewer.id)
 }
 
 func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.AttentionItem {
@@ -689,24 +620,21 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 		Kind: row.kind, RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 		Title: push.RunTitle(run), Harness: run.Harness, Since: since(run.StatusSince()),
 	}
-	r.asked = nil
+	item.StatusSeq = run.StatusSeq
 	row.fill(r, viewer, &item)
-	// A request's age is its own: one that opens during a running turn
-	// moves no status.
-	// One whose time is not known says so, not the turn's start.
-	if item.Request != nil && r.asked != nil {
-		item.Since = ""
-		if at, ok := r.opened[*r.asked]; ok {
-			item.Since = since(&at)
-		}
-	}
 	return item
 }
 
 func attentionItem(r *attentionRun, viewer attentionViewer) (protocol.AttentionItem, bool) {
-	for _, row := range attentionRows {
-		if row.applies(r, viewer) {
-			return row.item(r, viewer), true
+	if r.live() && !r.held && r.run.MemberID == viewer.id {
+		for _, row := range attentionRows {
+			if (row.background || r.run.Mode != domain.LaunchHeadless) && row.holds(r, viewer) {
+				item := row.item(r, viewer)
+				// A native request already explains a generic needs-you state.
+				if item.Reason != "" {
+					return item, true
+				}
+			}
 		}
 	}
 	return protocol.AttentionItem{}, false

@@ -162,6 +162,73 @@ test('a need notifies once with the server reason, and clears when it ends', asy
   assert.equal(badge, 0)
 })
 
+test('the filtered Waiting count supersedes the live tail, including zero and after a socket gap', async () => {
+  const run = lead('filtered')
+  await status(run, { state: 'needs-you', reason: 'blocked: credentials' })
+  notify.setNeedsYouCount(0)
+  assert.equal(badge, 0)
+  await status(lead('other'), { state: 'disconnected' })
+  assert.equal(badge, 0)
+  notify.setNeedsYouCount(3)
+  for (const value of [-1, 1.2, '2', Number.MAX_SAFE_INTEGER]) notify.setNeedsYouCount(value)
+  await status(run, { state: 'working' })
+  assert.equal(badge, 3)
+  socket.onclose()
+  assert.equal(badge, 3)
+  notify.stop()
+  assert.equal(badge, 0)
+})
+
+test('Ignore survives a new process and port, not a different server or member, and Restore removes it', () => {
+  const identity = 'http://127.0.0.1:1\0host\0me'
+  const keys = [JSON.stringify(['run', 'blocked', null, null, '2026-10-16T00:00:00.456Z']), 'merge:one']
+  notify.saveIgnored(identity, keys)
+  notify.saveIgnored(identity, [{ summary: 'not a key' }])
+  notify.saveIgnored(identity, ['x'.repeat(1025)])
+  notify.saveIgnored(identity, Array(4097).fill('merge:two'))
+  notify.stop()
+  delete require.cache[require.resolve('./notify')]
+  const next = require('./notify')
+  next.start('127.0.0.1:2', 'http://127.0.0.1:2/?token=t', () => {}, () => {})
+  try {
+    next.saveIgnored(identity, [])
+    assert.equal(next.readIgnored(identity), undefined)
+    assert.deepEqual(next.readIgnored('http://127.0.0.1:2\0host\0another'), [])
+    assert.deepEqual(next.readIgnored('http://127.0.0.1:2\0another\0me'), [])
+    const current = 'http://127.0.0.1:2\0host\0me'
+    assert.deepEqual(next.readIgnored(current), keys)
+    next.saveIgnored(current, [])
+    assert.deepEqual(next.readIgnored(current), [])
+  } finally {
+    next.stop()
+    notify.saveIgnored(identity, [])
+  }
+})
+
+test('a repeated ignored status stays quiet after launch, not a new blocker in the same second', async (t) => {
+  const run = lead('ignored-status')
+  const identity = 'http://127.0.0.1:1\0\0me'
+  let since = '2026-10-16T00:00:00.123456789Z'
+  notify.saveIgnored(identity, [JSON.stringify([run.id, 'blocked', null, null, since])])
+  t.after(() => notify.saveIgnored('http://127.0.0.1:2\0\0me', []))
+  const fetch = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!url.endsWith('/attention.list')) return fetch(url, init)
+    const item = { run_id: run.id, kind: 'blocked', status_seq: run.status_seq, since }
+    return { ok: true, json: async () => ({ items: [item] }) }
+  })
+  notify.start('127.0.0.1:2', 'http://127.0.0.1:2/?token=t', () => {}, () => {})
+  await status(run, { state: 'needs-you', reason: 'blocked: credentials' })
+  assert.equal(shown.length, 0)
+  since = '2026-10-16T00:00:00.987654321Z'
+  await status(run, {})
+  assert.equal(shown.length, 1)
+  const current = 'http://127.0.0.1:2\0\0me'
+  notify.saveIgnored(current, [...notify.readIgnored(current), JSON.stringify([run.id, 'blocked', null, null, since])])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(shown[0].closed)
+})
+
 test('a paused run never notifies', async () => {
   const paused = lead('r3')
   paused.paused = true
@@ -599,6 +666,20 @@ test('a preference card or one too long to show whole opens the card instead of 
   assert.ok(shown[1].options.body.endsWith('… Open to read the rest.'))
   assert.equal(shown[2].options.body, 'An action that uses a saved preference. Open to review.')
   assert.equal(shown[2].options.actions, undefined)
+})
+
+test('an ignored pending card closes and does not replay on the next launch', async (t) => {
+  cards = [{ id: 'ignored-card', state: 'pending', summary: 'First' }]
+  await cardsChanged()
+  const identity = 'http://127.0.0.1:1\0\0me'
+  notify.saveIgnored(identity, [JSON.stringify(['', 'assistant_card', 'ignored-card', null, '2026-10-16T00:00:00Z'])])
+  t.after(() => notify.saveIgnored(identity, []))
+  assert.ok(shown[0].closed)
+  cards.push({ id: 'next-card', state: 'pending', summary: 'Second' })
+  notify.start('127.0.0.1:1', 'http://127.0.0.1:1/?token=t', () => {}, () => {})
+  socket.onmessage({ data: JSON.stringify({ ok: true }) })
+  await cardsChanged()
+  assert.deepEqual(shown.map((n) => n.options.body), ['First', 'Second'])
 })
 
 test('cards pending when the app connects show once', async () => {

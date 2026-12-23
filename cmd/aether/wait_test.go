@@ -29,6 +29,12 @@ func TestWaitExitsWithTheRunsOutcome(t *testing.T) {
 	}{
 		{name: "completed", run: protocol.Run{Status: "completed"}, code: waitFinished, lines: []string{"session r1 Completed\n"}},
 		{name: "reported success", run: protocol.Run{Status: "needs-attention", Activity: "finished", Review: "ready"}, code: waitFinished},
+		{name: "older server reported success", run: protocol.Run{Status: "needs-attention", Activity: "finished", Review: "ready"},
+			items: []protocol.AttentionItem{{Kind: "ready", RunID: "r1"}}, code: waitFinished},
+		{name: "older server optional while working", run: protocol.Run{Status: "running", Activity: "needs-you"},
+			items: []protocol.AttentionItem{askItem()}, deadline: timedOut, code: waitTimedOut},
+		{name: "older server interrupted turn", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Reason: "turn interrupted"},
+			items: []protocol.AttentionItem{{Kind: protocol.AttentionKindNeedsInput, RunID: "r1", Reason: "Turn interrupted — warning · reply to continue"}}, code: waitWaiting},
 		{name: "optional while working", run: protocol.Run{Status: "running", Activity: "needs-you"},
 			optional: []protocol.AttentionItem{askItem()}, deadline: timedOut, code: waitTimedOut},
 		{name: "blocked beside optional", run: protocol.Run{Status: "needs-attention", Activity: "needs-you", Reason: "blocked: no token"},

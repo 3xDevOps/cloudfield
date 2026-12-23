@@ -248,7 +248,7 @@ describe('ignoring a notification', () => {
 
   it('lists a failed launch only while the server identifies it as blocked and it is unopened', () => {
     const run = record({ status: 'failed', state: '', finish_unopened: true, parent_run_id: 'parent' })
-    const blocked: AttentionItem = { ...item, kind: 'blocked', reason: 'The parent requires a carried session.', since: run.stateChangedAt }
+    const blocked: AttentionItem = { ...item, kind: 'blocked', reason: 'The parent requires a carried session.', status_seq: run.status_seq, since: '2026-08-14T10:02:00.000000019Z' }
     const ctx = stateContext({ blockedItems: { run_1: blocked } })
     expect(presentRun(run, ctx)).toMatchObject({ reason: blocked.reason, needsYou: { id: 'blocked' } })
     expect(needsYou(run, ctx)?.target(run)).toBe('run')
@@ -258,9 +258,9 @@ describe('ignoring a notification', () => {
 
   it('does not repeat a blocker as a generic request or suppress a later occurrence', () => {
     const run = record({ state: 'needs-you', reason: 'blocked: no access' })
-    const ctx = ignored({ ...item, kind: 'blocked', since: run.stateChangedAt })
+    const ctx = ignored({ ...item, kind: 'blocked', status_seq: run.status_seq, since: '2026-08-14T10:02:00.000000019Z' })
     expect(needsYou(run, ctx)).toBeUndefined()
-    expect(needsYou({ ...run, stateChangedAt: '2026-08-14T11:00:00Z' }, ctx)?.id).toBe('blocked')
+    expect(needsYou({ ...run, status_seq: run.status_seq + 1 }, ctx)?.id).toBe('blocked')
     expect(needsYou({ ...run, reason: 'needs input: Which port?' }, ctx)?.id).toBe('needs-input')
   })
 })

@@ -506,8 +506,9 @@ function InterruptTurn({ run, held, note, onError }: { run: RunRecord; held: boo
   return <RequestAction label={state === 'busy' ? 'Interrupting…' : 'Interrupt'} variant="danger" aria-describedby={note} disabled={held || state !== 'idle'} onClick={() => void interrupt()} />
 }
 
-/** The list's key for an item: a carried request is its own, every other request is its session's. */
-export const attentionKey = (item: AttentionItem) => (item.request?.carry ? item.request.id : item.run_id)
+/** Requests from different agents can use the same request id. */
+export const attentionKey = (item: AttentionItem) =>
+  item.request ? JSON.stringify([item.run_id, 'request', item.request.id]) : item.message ? `message:${item.message.id}` : item.run_id
 
 /** `focus` is the route that links to the card: each navigation to it, the same request again included, brings it into view and focus. */
 export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: object }) {

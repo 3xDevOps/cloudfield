@@ -29,6 +29,15 @@ describe('status counts', () => {
     expect(arrivalBetween(standingsOf(groups([working])), standingsOf(groups([{ ...restarted, id: 'run_work' }])))).toBeUndefined()
   })
 
+  it('keeps a hidden approval waiting without counting it as work', () => {
+    const ctx = stateContextOf(useStore.getState(), Date.now())
+    ctx.viewerID = question.member_id
+    ctx.runs = { [question.id]: toRecord(question) }
+    ctx.ignoredItems = { [question.id]: [{ kind: 'needs-input', run_id: question.id, workspace_id: question.workspace_id, title: question.task, harness: question.harness, reason: question.reason!, status_seq: question.status_seq }] }
+    const rows = sidebarGroups({ workspace: '', owner: '', ctx })
+    expect(rows[0]?.runs[0]?.reason).toContain('ignored on this device')
+    expect(statusCounts(rows, 0)).toEqual({ needs: 0, failed: 0, working: 0 })
+  })
   it('counts nothing when nothing works or waits', () => {
     expect(statusCounts(groups([]), 0)).toEqual({ needs: 0, failed: 0, working: 0 })
     expect(countWords({ needs: 0, failed: 0, working: 0 })).toEqual([])

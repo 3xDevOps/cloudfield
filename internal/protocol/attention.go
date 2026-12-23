@@ -27,8 +27,7 @@ const (
 	RunInputRespondAlreadyAnswered = "already_answered"
 )
 
-// Attention item kinds, in the order a run is checked: a run is listed
-// under the first kind that holds for it.
+// Each open request is a separate item, beside the session status.
 const (
 	AttentionKindPermission    = "permission"
 	AttentionKindQuestion      = "question"
@@ -139,6 +138,7 @@ type AttentionItem struct {
 	Harness     string             `json:"harness"`
 	Reason      string             `json:"reason"`
 	Since       string             `json:"since,omitempty"`
+	StatusSeq   int64              `json:"status_seq,omitempty"`
 	Stalled     string             `json:"stalled,omitempty"`
 	Request     *AttentionRequest  `json:"request,omitempty"`
 	Message     *AttentionMessage  `json:"message,omitempty"`

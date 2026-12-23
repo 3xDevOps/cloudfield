@@ -20,11 +20,11 @@ func TestNeedsYouShowsPictureExpiry(t *testing.T) {
 	id := askPictures(t, e, svc, e.run, "k1", false)
 	listed := func() *protocol.AttentionQuestion {
 		t.Helper()
-		item := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{WorkspaceID: string(e.ws.ID)})[e.run.ID]
-		if item.Question == nil || item.Question.ID != id {
-			t.Fatalf("Needs you lists %+v, want question %s", item, id)
+		q := listedQuestion(t, e, e.member.ID, id)
+		if q == nil {
+			t.Fatalf("missing optional question %s", id)
 		}
-		return item.Question
+		return q
 	}
 
 	q := listed()

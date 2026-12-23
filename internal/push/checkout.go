@@ -93,7 +93,7 @@ func (s *Service) untold(ctx context.Context) {
 		return
 	}
 	for _, id := range runs {
-		if _, n, _, err := s.read(ctx, id); err != nil {
+		if n, _, err := s.read(ctx, id); err != nil {
 			slog.Warn("push: read a session with an untold checkout refusal", "run", id, "error", err)
 		} else if n != nil && n.stamp != nil {
 			s.changed(ctx, id)

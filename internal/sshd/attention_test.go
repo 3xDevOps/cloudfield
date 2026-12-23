@@ -298,14 +298,44 @@ func TestAttentionListFindsRoomRequestsBeyondTheNewestPage(t *testing.T) {
 	if _, _, err := e.srv.cfg.Control.Acquire(string(bobs.ID), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)
 	}
-	if q := attentionItems(t, e, bob.ID, protocol.AttentionListParams{})[bobs.ID]; q.Kind != protocol.AttentionKindQueuedMessage || q.Message == nil || q.Message.ID != wake.ID ||
-		q.Message.Via != domain.ViaAgentMail || q.Reason != domain.AgentMailReason {
+	second := post(bobs.ID, store.RoomMessageQuestion, "", "And the backup?", "q2")
+	other := post(e.run.ID, store.RoomMessageSteerRequest, store.RoomMessageQueued, "use main", "s2")
+	messages := map[string]protocol.AttentionItem{}
+	for _, it := range attentionResult(t, e, bob.ID).Items {
+		if it.Message != nil {
+			messages[it.Message.ID] = it
+		}
+	}
+	for _, m := range []*store.RoomMessage{question, second, steer, other, wake} {
+		if messages[m.ID].RunID != string(m.RunID) {
+			t.Fatalf("request %s hidden by another request: %+v", m.ID, messages)
+		}
+	}
+	if q := messages[wake.ID]; q.Kind != protocol.AttentionKindQueuedMessage || q.Message.Via != domain.ViaAgentMail || q.Reason != domain.AgentMailReason {
 		t.Errorf("a held mail wake on the controller's own session = %+v, want it listed as agent mail", q)
 	}
 
 	e.srv.cfg.Store = noOpenRoomRequests{e.store}
 	if q := attentionItems(t, e, bob.ID, protocol.AttentionListParams{})[bobs.ID]; q.Kind != protocol.AttentionKindRoomQuestion || q.Reason != "A teammate asked a question" || q.Message != nil {
 		t.Errorf("room question without its text = %+v", q)
+	}
+}
+
+func TestAttentionKeepsIndependentRequestsBesideABlocker(t *testing.T) {
+	e := newTestEnv(t, nil)
+	stamp, err := e.store.UpdateRunStatus(t.Context(), e.run.ID, domain.RunNeedsAttention, "blocked: missing access", domain.ActivityNeedsYou, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.runs.mu.Lock()
+	e.runs.acpPending = map[domain.RunID][]acphost.Request{e.run.ID: {
+		{ID: "first", Kind: acphost.RequestPermission}, {ID: "second", Kind: acphost.RequestPermission},
+	}}
+	e.runs.mu.Unlock()
+	list := attentionResult(t, e, e.member.ID)
+	if len(list.Items) != 3 || list.Items[0].Kind != protocol.AttentionKindBlocked || list.Items[0].StatusSeq != stamp.StatusSeq ||
+		list.Items[1].Request.ID != "first" || list.Items[2].Request.ID != "second" {
+		t.Fatalf("want both permissions and the blocker: %+v", list.Items)
 	}
 }
 

@@ -790,16 +790,13 @@ func (s *Service) routed(ctx context.Context, run *domain.Run, n *need) bool {
 	return true
 }
 
-// read is the run as it stands and what it needs, if anything, in the
-// dashboard's order: its own requests, then its status. The need is keyed to the member it waits on: a run handed to
-// another member is theirs to hear about. held is whether the same read
-// found the run's needs held.
-func (s *Service) read(ctx context.Context, id domain.RunID) (*domain.Run, *need, bool, error) {
-	run, needs, _, held, err := s.readInputs(ctx, id)
+// read returns the first need in notification order and whether delivery is held.
+func (s *Service) read(ctx context.Context, id domain.RunID) (*need, bool, error) {
+	_, needs, _, held, err := s.readInputs(ctx, id)
 	if len(needs) == 0 {
-		return run, nil, held, err
+		return nil, held, err
 	}
-	return run, needs[0], held, err
+	return needs[0], held, err
 }
 
 // readInputs is each need read reads, in its order, with the run's open
@@ -854,9 +851,9 @@ func (s *Service) readInputs(ctx context.Context, id domain.RunID) (*domain.Run,
 		}
 	}
 	if !held && len(needs) == 0 && run.Status.Live() {
-		checkout, err := s.checkoutNeed(ctx, run)
-		if err != nil {
-			return nil, nil, nil, false, err
+		checkout, refusalErr := s.checkoutNeed(ctx, run)
+		if refusalErr != nil {
+			return nil, nil, nil, false, refusalErr
 		}
 		if checkout != nil {
 			needs = []*need{checkout}

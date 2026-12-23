@@ -9,8 +9,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { app, BrowserWindow, Notification } = require('electron')
 
-// Runs that need the member now, with the need's key and notification; the
-// dock/taskbar badge counts them and the mentions shown.
+// Older dashboards leave the badge to the live tail. Once the dashboard
+// reports the actual Waiting count, socket events must not overwrite it.
+let dashboardCount = null
 const standing = new Map()
 // Watch notices shown for a run's need, with when, so resolve() closes them
 // with the need whichever path announced it first.
@@ -40,6 +41,7 @@ let gateway = { origin: '', token: '' }
 let openRun = () => {}
 let openLink = () => {}
 let selfID = null
+let selfIdentity = null
 
 // Assistant cards shown, by id, so one decided anywhere closes here, and
 // the sync of them in flight.
@@ -88,10 +90,13 @@ function start(addr, url, onOpen, onLink) {
   openRun = onOpen
   openLink = onLink
   selfID = null
+  selfIdentity = null
   lastShown.clear()
   announced.clear()
   seqs.clear()
 
+  const parsed = new URL(url)
+  gateway = { origin: parsed.origin, token: parsed.searchParams.get('token') || '' }
   if (typeof globalThis.WebSocket !== 'function') {
     // Older Electron main processes have no WHATWG WebSocket, and adding an
     // npm dependency just for notifications is not worth it.
@@ -99,8 +104,6 @@ function start(addr, url, onOpen, onLink) {
     return
   }
 
-  const parsed = new URL(url)
-  gateway = { origin: parsed.origin, token: parsed.searchParams.get('token') || '' }
   const scheme = url.startsWith('https:') ? 'wss' : 'ws'
   connect(`${scheme}://${addr}/ws/events?token=${gateway.token}`)
 }
@@ -190,13 +193,17 @@ function scheduleReconnect(wsURL) {
 
 async function memberID() {
   if (selfID) return selfID
+  const current = gateway
   const res = await fetch(`${gateway.origin}/api/v1/server.info`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${gateway.token}` },
     body: '{}',
   })
   if (!res.ok) throw new Error(`server.info: ${res.status}`)
-  selfID = (await res.json()).member.id
+  const info = await res.json()
+  if (current !== gateway) return null
+  selfID = info.member.id
+  selfIdentity = `${info.tailnet_hostname || ''}\0${selfID}`
   return selfID
 }
 
@@ -293,6 +300,8 @@ async function syncCards() {
   let status
   try {
     status = await gatewayCall('assistant.status', {})
+    // Pending cards replay on connect, even before the dashboard loads.
+    if (status.confirmations?.length) await memberID()
   } catch (err) {
     console.log(`notify: assistant cards: ${err.message}`)
     return
@@ -305,8 +314,9 @@ async function syncCards() {
     notification.close()
     cardsShown.delete(id)
   }
+  const ignoredCards = loadIgnored().get(selfIdentity)?.cards
   for (const card of pending) {
-    if (cardsShown.has(card.id)) continue
+    if (cardsShown.has(card.id) || ignoredCards?.has(card.id)) continue
     const summary = card.summary || ''
     const whole = !card.private && [...summary].length <= 240
     const link = cardLinkOf(card.id)
@@ -465,19 +475,38 @@ function onStatus(runId, p) {
   }
   const token = {}
   reading.set(runId, token)
-  void Promise.all([readRun(runId), memberID().catch(() => null)]).then(([run, self]) => {
+  void Promise.all([readRun(runId), memberID().catch(() => null)]).then(async ([run, self]) => {
     if (reading.get(runId) !== token) return
-    reading.delete(runId)
     // /ws/events carries every run in the workspace; like push, only the
     // run's owner hears about it. Without the run or the member there is no
     // owner to check, so nothing is announced.
-    if (!run || !self) return
-    if (run.member_id !== self) {
-      resolve(runId)
+    if (!run || !self) {
+      reading.delete(runId)
       return
     }
+    if (run.member_id !== self || !needsAttention(run)) return resolve(runId)
+    if (loadIgnored().get(selfIdentity)?.statuses.has(runId) && announced.get(runId) !== needKey(run)) {
+      const hidden = await ignoredStatus(run)
+      if (reading.get(runId) !== token) return
+      if (hidden) return resolve(runId)
+    }
+    reading.delete(runId)
     announce(runId, run)
   })
+}
+
+// A status_seq bump can repeat a need after a relaunch. run.get rounds
+// its timestamp to seconds, so only attention.list can match the exact key.
+async function ignoredStatus(run) {
+  try {
+    const { items } = await gatewayCall('attention.list', { workspace_id: run.workspace_id })
+    const keys = loadIgnored().get(selfIdentity)?.statuses.get(run.id)
+    return keys && items.some((it) => it.run_id === run.id && it.status_seq === run.status_seq &&
+      keys.has(JSON.stringify([it.run_id, it.kind, null, null, it.since])))
+  } catch (err) {
+    console.log(`notify: check ignored status: ${err.message}`)
+    return false
+  }
 }
 
 function onOutcomeSeen(runId) {
@@ -508,10 +537,6 @@ async function readRun(runId) {
 }
 
 function announce(runId, run) {
-  if (!needsAttention(run)) {
-    resolve(runId)
-    return
-  }
   const key = needKey(run)
   let entry = standing.get(runId)
   if (entry && entry.key !== key) {
@@ -523,7 +548,7 @@ function announce(runId, run) {
     entry = { key, run, notification: null }
     standing.set(runId, entry)
     updateBadge()
-  }
+  } else entry.run = run
   if (announced.get(runId) === key) return
   announced.set(runId, key)
   if (recentlyShown(runId) || !Notification.isSupported()) return
@@ -622,12 +647,106 @@ function statusBody(run) {
   return reason === 'agent reported failure' ? 'Agent reported failure, review the result' : 'Agent failed'
 }
 
+function setNeedsYouCount(count) {
+  if (!Number.isInteger(count) || count < 0 || count > 0x7fffffff) return
+  dashboardCount = count
+  updateBadge()
+}
+
 function updateBadge() {
   // No-op where the platform has no badge (Windows, some Linux DEs).
   try {
-    app.setBadgeCount(standing.size + mentionsShown.size)
+    app.setBadgeCount(dashboardCount ?? standing.size)
   } catch {
     // unsupported; ignore
+  }
+}
+
+// The store identity is origin, tailnet hostname and member id. Only the
+// gateway's ephemeral origin changes between launches (web/src/store/sync.ts).
+function ignoredIdentity(identity) {
+  if (typeof identity !== 'string' || identity.length > 1024 || !identity.startsWith(gateway.origin + '\0')) return
+  const stable = identity.slice(gateway.origin.length + 1)
+  if (/^[^\0]*\0[^\0]+$/.test(stable)) return stable
+}
+
+// Only noticeKey tuples and merge ids cross the bridge, never card bodies.
+function ignoredNotices(keys) {
+  if (!Array.isArray(keys) || keys.length > 4096) return
+  const cards = new Set()
+  const statuses = new Map()
+  for (const key of keys) {
+    if (typeof key !== 'string' || key.length > 1024) return
+    if (/^merge:\S+$/.test(key)) continue
+    let item
+    try {
+      item = JSON.parse(key)
+    } catch {
+      return
+    }
+    if (!Array.isArray(item) || item.length !== 5) return
+    const [run, kind, id, version, since] = item
+    if (typeof run !== 'string' || typeof kind !== 'string' || (id !== null && typeof id !== 'string') ||
+        (version !== null && !Number.isInteger(version)) || (since !== null && typeof since !== 'string')) return
+    if (kind === 'assistant_card') cards.add(id)
+    if (['blocked', 'needs-input', 'failed', 'disconnected', 'conversation'].includes(kind)) {
+      if (!statuses.has(run)) statuses.set(run, new Set())
+      statuses.get(run).add(key)
+    }
+  }
+  return { keys, cards, statuses }
+}
+
+let ignored = null
+const ignoredFile = () => path.join(app.getPath('userData'), 'ignored-notices.json')
+
+function loadIgnored() {
+  if (ignored) return ignored
+  ignored = new Map()
+  try {
+    const saved = JSON.parse(fs.readFileSync(ignoredFile(), 'utf8'))
+    for (const [identity, keys] of saved) {
+      const notices = ignoredNotices(keys)
+      if (typeof identity === 'string' && notices) ignored.set(identity, notices)
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.log(`notify: read ${ignoredFile()}: ${err.message}`)
+  }
+  return ignored
+}
+
+function readIgnored(identity) {
+  const stable = ignoredIdentity(identity)
+  if (stable) return loadIgnored().get(stable)?.keys ?? []
+}
+
+function saveIgnored(identity, keys) {
+  const stable = ignoredIdentity(identity)
+  if (!stable) return
+  const notices = ignoredNotices(keys)
+  if (!notices) return
+  const saved = loadIgnored()
+  const previous = saved.get(stable)
+  saved.delete(stable)
+  if (keys.length) saved.set(stable, notices)
+  if (saved.size > 20) saved.delete(saved.keys().next().value)
+  if (stable === selfIdentity) {
+    for (const id of notices.cards) {
+      if (!previous?.cards.has(id)) cardsShown.get(id)?.close()
+    }
+    for (const [id, entry] of standing) {
+      const statuses = notices.statuses.get(id)
+      if (!statuses || statuses.size <= (previous?.statuses.get(id)?.size ?? 0)) continue
+      const run = entry.run
+      void ignoredStatus(run).then((hidden) => {
+        if (hidden && standing.get(id)?.run === run && !reading.has(id)) resolve(id)
+      })
+    }
+  }
+  try {
+    fs.writeFileSync(ignoredFile(), JSON.stringify(Array.from(saved, ([id, entry]) => [id, entry.keys])), { mode: 0o600 })
+  } catch (err) {
+    console.log(`notify: write ${ignoredFile()}: ${err.message}`)
   }
 }
 
@@ -697,7 +816,8 @@ function stop() {
   for (const { notification } of mentionsShown.values()) notification.close()
   mentionsShown.clear()
   reading.clear()
+  dashboardCount = null
   updateBadge()
 }
 
-module.exports = { start, stop, showUpdate }
+module.exports = { start, stop, showUpdate, readIgnored, saveIgnored, setNeedsYouCount }

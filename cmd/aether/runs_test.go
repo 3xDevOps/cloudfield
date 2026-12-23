@@ -299,6 +299,40 @@ func TestOptionalQuestionInSessionButNotNeedsYou(t *testing.T) {
 	}
 }
 
+func TestOlderServerSeparatesHistoryAndOptionalQuestions(t *testing.T) {
+	optional, required := askItem(), askItem()
+	optional.Question.Answers = true
+	required.RunID, required.Question.ID, required.Question.Answers, required.Question.Urgency = "r2", "q-2", true, protocol.QuestionUrgencyBlocking
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunGet:  {result: protocol.RunResult{Run: askRun}},
+		protocol.MethodRunList: {result: protocol.RunListResult{Runs: []protocol.Run{
+			askRun, {ID: "r2", Status: "running"}, {ID: "r3", Status: "needs-attention", Activity: "finished", Review: "ready"},
+			{ID: "r4", Status: "failed"}, {ID: "r5", Status: "completed"},
+		}}},
+		protocol.MethodAttentionList: {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{
+			optional, required, {RunID: "r3", Kind: "ready"}, {RunID: "r4", Kind: "ended"}, {RunID: "r5", Kind: "checkout-kept"},
+		}}},
+		protocol.MethodWorkspaceList:     {result: protocol.WorkspaceListResult{}},
+		protocol.MethodWorkspaceTimeline: {result: protocol.WorkspaceTimelineResult{}},
+		protocol.MethodMemberList:        {result: protocol.MemberListResult{}},
+		protocol.MethodRunOverlaps:       {result: protocol.RunOverlapsResult{}},
+	})
+	var out, needs bytes.Buffer
+	if err := listRuns(c, &out, &needs, true, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out.String(), "\n") != 2 || !strings.Contains(needs.String(), "r2 ask q-2") {
+		t.Fatalf("--needs-you should list only the blocking question: %s\n%s", out.String(), needs.String())
+	}
+	out.Reset()
+	if err := runShow(c, &out, "r1", false); err != nil || !strings.Contains(out.String(), "Optional: r1 ask q-1") {
+		t.Fatalf("session detail: %s (%v)", out.String(), err)
+	}
+	if item, err := pending(c, askRun, "q-1"); err != nil || item.Question.ID != "q-1" {
+		t.Fatalf("answer lookup: %+v (%v)", item, err)
+	}
+}
+
 func TestNeedsYouIncludesDecisionsApartFromActivity(t *testing.T) {
 	ask := askItem()
 	ask.Question.Default, ask.Question.Deadline, ask.Question.Answers = "", "", true
@@ -330,11 +364,14 @@ func TestNeedsYouIncludesDecisionsApartFromActivity(t *testing.T) {
 func TestNeedsYouSaysOnStderrWhatEachListedSessionNeeds(t *testing.T) {
 	asked := permissionItem()
 	asked.RunID = "r2"
-	attention := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{asked}, Optional: []protocol.AttentionItem{askItem()}}}
+	paused := askItem()
+	paused.RunID, paused.Question.Answers, paused.Question.Urgency = "r3", true, protocol.QuestionUrgencyBlocking
+	attention := &fakeReply{result: protocol.AttentionListResult{Items: []protocol.AttentionItem{asked, paused}, Optional: []protocol.AttentionItem{askItem()}}}
 	c := fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodRunList: {result: protocol.RunListResult{Runs: []protocol.Run{
 			{ID: "r1", Status: "running", Activity: "working", Harness: "claude", Mode: "tui", MemberID: "m1", AccountMemberID: "m1", Title: "Build", Task: "build"},
 			{ID: "r2", Status: "needs-attention", Activity: "needs-you", Harness: "claude", Mode: "acp", MemberID: "m1", AccountMemberID: "m1", Title: "Clean", Task: "clean"},
+			{ID: "r3", Status: "running", Activity: "working", Paused: true},
 			{ID: "r5", Status: "needs-attention", Activity: "needs-you", Reason: "blocked: no token", Harness: "codex", Mode: "tui", MemberID: "m2", AccountMemberID: "m2",
 				Title: "Deploy", Task: "deploy"},
 		}}},

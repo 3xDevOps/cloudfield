@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { CircleCheck, Users } from '@/components/icons'
+import { CircleCheck, EyeOff, Users } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -15,12 +15,13 @@ import { useDelayed } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { redirectRoute } from '@/lib/url-state'
 import { groupOf, presentRun } from '@/lib/status'
+import type { AttentionItem } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { runRoute } from '@/routes/run/views'
 import { ProposalsReadError } from '@/routes/members/sign-ins'
 import { asking, refreshAttention, setIgnored, useAccountNeeds, useAskingCount, useAttention, useAttentionSupported, useEdgeNeed, useLastLooked, useMarkLooked, wentAhead } from '@/routes/needs-you/attention'
 import { pinnedActions } from '@/components/focus/decision'
-import { decisionGroupOf, decisionGroups, isDecision } from '@/components/focus/decisions'
+import { decisionGroupOf, decisionGroups, isDecision, type DecisionGroup } from '@/components/focus/decisions'
 import { OpenDecision, useAnsweredGroups, useSentNote } from '@/components/focus/group'
 import { AnswerRefusals, answeredHere, AskCard } from '@/routes/needs-you/ask-card'
 import { HeadedList } from '@/routes/needs-you/headed-list'
@@ -123,6 +124,41 @@ function useQueue(keys: string[], live: boolean) {
   return { ordered, list, queue: { current: live ? current : undefined, onCurrent: hold, onLater: putOff } }
 }
 
+type InboxTab = 'waiting' | 'optional' | 'ignored'
+
+function DecisionList({ items, groups, view, active, focus, linked }: {
+  items: AttentionItem[]
+  groups: DecisionGroup[]
+  view: InboxTab
+  active: boolean
+  focus?: string
+  linked?: React.ComponentProps<typeof WaitingCard>['linked']
+}) {
+  const navigate = useStore((s) => s.navigate)
+  const byKey = new Map(items.map((item) => [keyOf(item), item]))
+  const cards = new Map<string, AttentionItem>()
+  for (const item of items) {
+    const group = decisionGroupOf(groups, item.question?.id)
+    if (!group || group.item === item) cards.set(group?.key ?? keyOf(item), item)
+  }
+  const { ordered, list, queue } = useQueue([...cards.keys()], active && view === 'waiting')
+  if (!ordered.length) return null
+  const onIgnore = (key: string) => {
+    setIgnored(byKey.get(key)!, view !== 'ignored')
+    if (focus || linked) navigate('needs-you', {})
+  }
+  return (
+    <Queue.Provider value={view === 'optional' ? null : { ...queue, onIgnore, restoring: view === 'ignored' }}>
+      <ul ref={list} aria-label={view === 'ignored' ? 'Ignored requests' : view === 'optional' ? 'Optional questions' : 'Needs you'} className="flex flex-col gap-2">
+        {ordered.map((key) => {
+          const item = cards.get(key)!
+          return <WaitingCard key={key} item={item} group={decisionGroupOf(groups, item.question?.id)} focused={focus} linked={linked} />
+        })}
+      </ul>
+    </Queue.Provider>
+  )
+}
+
 function NeedsYou() {
   const supported = useAttentionSupported()
   const hydrated = useStore((s) => s.hydrated)
@@ -158,7 +194,8 @@ function NeedsYou() {
   const loading = useDelayed(items === null && !error && !stale)
   const history = useCapability().hasMethod('question.history')
   const requested = usePageRoute((route) => route.name === 'needs-you' ? route.params.tab : undefined)
-  const hasIgnored = ignored.length > 0 || ignoredMerges.length > 0
+  const ignoredCount = ignored.length + ignoredMerges.length
+  const hasIgnored = ignoredCount > 0
   const hasOptional = optional.length > 0 || went.length > 0
   const tab = focus || linked
     ? ignored.some((it) => (focus && it.question?.id === focus) || (linked && it.request?.id === linked.params.request)) ? 'ignored'
@@ -169,27 +206,20 @@ function NeedsYou() {
   const identity = useStore((s) => s.identityKey)
   const navigate = useStore((s) => s.navigate)
   const secondary = tab === 'optional' || tab === 'ignored'
-  const visible = tab === 'optional' ? optional : tab === 'ignored' ? ignored : asks
   const proposals = tab === 'ignored' ? ignoredMerges : tab === 'optional' ? [] : merges
-  const decisions = decisionGroups(visible)
+  const openItems = [...asks, ...optional, ...ignored]
+  const allGroups = decisionGroups(openItems)
+  const views = { waiting: asks, optional, ignored }
+  const groupsFor = (items: AttentionItem[]) => decisionGroups(items).map((group) => ({
+    ...group, batch: allGroups.find((all) => all.key === group.key)?.items,
+  }))
+  const decisions = groupsFor(secondary ? views[tab] : asks)
   const opened = decisionGroupOf(decisions, focus) ?? decisionGroupOf(decisionGroups(went.filter((item) => item.question?.answers === true)), focus)
   useMarkLooked(!opened && (tab === 'optional' || (tab === 'waiting' && !went.length)) ? member : undefined, looked)
-  const listed = [...asks, ...ignored, ...optional, ...went].flatMap((item) => item.question ? [item.question.id] : [])
-  useHeldRuns([...visible, ...(tab === 'optional' ? went : [])].flatMap((item) => item.question ? [item.run_id] : []))
+  const listed = [...openItems, ...went].flatMap((item) => item.question ? [item.question.id] : [])
+  useHeldRuns([...openItems, ...went].flatMap((item) => item.question ? [item.run_id] : []))
   const link = focus && !opened ? (items === null ? (error ? 'failed' : 'loading') : !listed.includes(focus) && !answeredHere.has(focus) ? 'closed' : undefined) : undefined
-  const answeredGroups = useAnsweredGroups(decisions)
-  // Each decision group shows once, as its first question; the rest of its questions are inside it.
-  const shown = visible.filter((item) => {
-    const group = decisionGroupOf(decisions, item.question?.id)
-    return !group || group.item === item
-  })
-  const { ordered, list, queue } = useQueue(shown.map((item) => decisionGroupOf(decisions, item.question?.id)?.key ?? keyOf(item)), tab === 'waiting' && !opened)
-  const byKey = new Map(shown.map((item) => [decisionGroupOf(decisions, item.question?.id)?.key ?? keyOf(item), item]))
-  const notify = (key: string) => {
-    const item = byKey.get(key)!
-    setIgnored(decisionGroupOf(decisions, item.question?.id)?.items ?? [item], tab !== 'ignored')
-    if (focus || linked) navigate('needs-you', {})
-  }
+  const answeredGroups = useAnsweredGroups(allGroups)
   const readError = link === 'failed' ? (
     <Callout
       tone="failed"
@@ -244,7 +274,15 @@ function NeedsYou() {
             <Skeleton className="h-32 rounded-card" />
           </div>
         )}
-        {empty && (
+        {empty && hasIgnored && (
+          <EmptyState icon={<EyeOff className="text-muted" />} className="py-12"
+            title={`${ignoredCount} ${ignoredCount === 1 ? 'request' : 'requests'} ignored on this device`}
+            action={<Button size="sm" variant="secondary" onClick={() => navigate('needs-you', { tab: 'ignored' })}>View ignored</Button>}
+          >
+            Ignoring a request leaves it unanswered.
+          </EmptyState>
+        )}
+        {empty && !hasIgnored && (
           <EmptyState
             icon={<CircleCheck className="text-state-done" />}
             title="Nothing needs you"
@@ -260,16 +298,12 @@ function NeedsYou() {
             {answeredGroups.map((group) => <DecisionCard key={group.key} group={group} />)}
           </ul>
         )}
-        {ordered.length > 0 && (
-          <Queue.Provider value={tab === 'optional' ? null : { ...queue, onIgnore: notify, restoring: tab === 'ignored' }}>
-            <ul ref={list} aria-label={tab === 'ignored' ? 'Ignored requests' : tab === 'optional' ? 'Optional questions' : 'Needs you'} className="flex flex-col gap-2">
-              {ordered.map((key) => {
-                const item = byKey.get(key)!
-                return <WaitingCard key={key} item={item} group={decisionGroupOf(decisions, item.question?.id)} focused={focus} linked={linked} />
-              })}
-            </ul>
-          </Queue.Provider>
-        )}
+        {(['waiting', 'optional', 'ignored'] as const).map((view) => (
+          <div key={view} hidden={tab !== view} className="empty:hidden">
+            <DecisionList items={views[view]} groups={view === tab ? decisions : groupsFor(views[view])} view={view}
+              active={view === tab && !opened} focus={view === tab ? focus : undefined} linked={view === tab ? linked : undefined} />
+          </div>
+        ))}
         {proposals.length > 0 && (
           <section aria-labelledby="needs-you-approvals" className="mt-3">
             <SectionHead id="needs-you-approvals" icon={<Users aria-hidden />} count={proposals.length}>Approvals</SectionHead>
@@ -284,8 +318,8 @@ function NeedsYou() {
             </ul>
           </section>
         )}
-        {tab === 'optional' && went.length > 0 && (
-              <section aria-labelledby="needs-you-went-ahead">
+        {went.length > 0 && (
+          <section hidden={tab !== 'optional'} aria-labelledby="needs-you-went-ahead">
                 <h3 id="needs-you-went-ahead" className="flex h-7 items-center gap-2 px-0.5 text-ui-sm text-muted">
                   Went ahead on their default
                   <CountBadge>{went.length}</CountBadge>
@@ -328,10 +362,10 @@ function NeedsYou() {
       {history || hasOptional || hasIgnored ? (
         <Tabs value={tab} onValueChange={(value) => navigate('needs-you', value === 'waiting' ? {} : { tab: value })} className="flex min-h-0 flex-1 flex-col">
           {page(
-            <TabsList look="segmented" aria-label="Needs you view" className="max-w-full self-start max-sm:[&>button]:px-2">
+            <TabsList look="segmented" aria-label="Needs you view" className="max-w-full self-start overflow-x-auto max-sm:[&>button]:px-1.5">
               <TabsTrigger value="waiting">Waiting{count > 0 && <>{' '}<span className="rounded-full bg-soft"><CountBadge tone="needs-you">{count}</CountBadge></span></>}</TabsTrigger>
               {hasOptional && <TabsTrigger value="optional">Optional</TabsTrigger>}
-              {hasIgnored && <TabsTrigger value="ignored">Ignored</TabsTrigger>}
+              {hasIgnored && <TabsTrigger value="ignored">Ignored <CountBadge>{ignoredCount}</CountBadge></TabsTrigger>}
               {history && <TabsTrigger value="history">Past questions</TabsTrigger>}
             </TabsList>,
             <>

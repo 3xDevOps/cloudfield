@@ -221,6 +221,26 @@ func TestNeedsInputPushGoesToTheQuestionsRecipient(t *testing.T) {
 	adas.expectNone(t, testQuiet)
 }
 
+func TestFYIWithoutADefaultGoesToTheDigest(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	if err := h.db.SetWorkspaceQuestions(h.ctx, h.ws.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	run := h.run(h.ada, "Deploy", domain.LaunchACP)
+	q := &store.Question{RunID: run.ID, Source: store.QuestionFromAsk, IdempotencyKey: "region", Text: "Which region?", Urgency: protocol.QuestionUrgencyFYI}
+	if _, err := h.db.CreateQuestion(h.ctx, q, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(run, events.RunQuestionPayload{QuestionID: q.ID, State: q.State})
+	h.eventuallyQueued(h.ada, 1)
+	if item := h.digestItems(h.ada)[0]; item.Key != string(h.ada.ID)+"|question:"+q.ID {
+		t.Fatalf("digest item %+v, want the FYI question", item)
+	}
+	phone.expectNone(t, testQuiet)
+}
+
 func TestAnUnansweredQuestionWithoutADefaultNeedsARecipient(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

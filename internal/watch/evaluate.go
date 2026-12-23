@@ -321,7 +321,7 @@ func (s *Service) readRun(ctx context.Context, w *store.Watch, prev protocol.Wat
 	}
 	var finished string
 	key, body, ok := runFinish(run, fired)
-	if ok && run.OutcomeHeld() && followed(w) && (strings.HasPrefix(key, "reported|") || key == "failed") {
+	if ok && run.OutcomeHeld() && automaticFollow(w) && (strings.HasPrefix(key, "reported|") || key == "failed") {
 		ok = false
 	}
 	if ok {
@@ -427,12 +427,13 @@ func (s *Service) runNeeds(run *domain.Run) ([]need, bool) {
 	return []need{{key: "status:" + run.NeedKey(), body: body}}, false
 }
 
-// followed is whether Follow made w for the assistant, rather than a person
-// or an assistant asking for that session. Its finished notice skips a
-// subsession's outcome, which is for the parent agent only
-// (domain.Run.OutcomeHeld); an asked-for one does not.
+// followed reports whether Follow made w, even if the member later adopted it.
 func followed(w *store.Watch) bool {
 	return w.Source == protocol.WatchSourceAssistant && strings.HasPrefix(w.IdempotencyKey, followKeyPrefix)
+}
+
+func automaticFollow(w *store.Watch) bool {
+	return followed(w) && !w.Adopted
 }
 
 func (s *Service) requestLine(run *domain.Run, input *domain.RunInputRequest, label string) string {

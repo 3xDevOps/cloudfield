@@ -293,25 +293,32 @@ func (s *Service) insert(ctx context.Context, w *store.Watch) (bool, error) {
 // existing is member's live watch on target with conditions and relay, resumed if it
 // was paused, or nil. A request from the assistant makes the watch an
 // assistant watch, since only those write their notices into the assistant
-// conversation; push delivery is unchanged. Either way round, a watch both
-// the member and the assistant asked for is marked adopted, so it keeps
-// notifying while the member has the assistant off.
+// conversation. A request for an automatic follow, even through the
+// assistant, adopts it so the member gets completion notifications.
 func (s *Service) existing(ctx context.Context, member domain.MemberID, t protocol.WatchTarget, conditions []string, relay []domain.RunID, source string) (*store.Watch, error) {
 	for range 4 {
 		watches, err := s.store.ListWatches(ctx, store.WatchFilter{MemberID: member, TargetKind: t.Kind, RunID: domain.RunID(t.RunID)})
 		if err != nil {
 			return nil, err
 		}
-		i := slices.IndexFunc(watches, func(w *store.Watch) bool {
-			return targetOf(w) == t && slices.Equal(w.Conditions, conditions) && slices.Equal(w.RelayTo, relay) &&
-				w.State != protocol.WatchDone && w.State != protocol.WatchExpired
-		})
-		if i < 0 {
+		var w *store.Watch
+		for _, candidate := range watches {
+			if candidate.State == protocol.WatchDone || candidate.State == protocol.WatchExpired || targetOf(candidate) != t ||
+				!slices.Equal(candidate.Conditions, conditions) || !slices.Equal(candidate.RelayTo, relay) {
+				continue
+			}
+			// Prefer a requested watch over a newer automatic follow: adopting
+			// the follow as well would push the same finish twice.
+			w = candidate
+			if !automaticFollow(w) {
+				break
+			}
+		}
+		if w == nil {
 			return nil, nil
 		}
-		w := watches[i]
 		adopt := source == protocol.WatchSourceAssistant && w.Source != source
-		claim := source != protocol.WatchSourceAssistant && w.Source == protocol.WatchSourceAssistant && !w.Adopted
+		claim := w.Source == protocol.WatchSourceAssistant && !w.Adopted && (source != w.Source || followed(w))
 		if w.State != protocol.WatchPaused && !adopt && !claim {
 			return w, nil
 		}

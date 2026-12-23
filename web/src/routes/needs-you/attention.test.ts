@@ -3,9 +3,8 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { statusCounts } from '@/components/shell/status-counts'
 import { api } from '@/lib/api'
 import type { AttentionItem } from '@/lib/types'
-import { askingByWorkspace, byAttention, markMentionsSeen, openMention, refreshAttention, useAskingCount, useAttention, useMentions, useQuestionRefresh } from '@/routes/needs-you/attention'
+import { askingByWorkspace, byAttention, setIgnored, useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
-import { useSidebarGroups } from '@/store/hooks'
 import type { RunTree, SidebarGroup } from '@/store/selectors'
 import { applyEvent } from '@/store/sync'
 import { attentionMention, serverInfo } from '@/test/fixtures'
@@ -13,6 +12,30 @@ import { attentionMention, serverInfo } from '@/test/fixtures'
 const tree = (id: string) => ({ run: { id }, children: [] }) as unknown as RunTree
 const item = (run_id: string, kind: AttentionItem['kind']): AttentionItem =>
   ({ kind, run_id, workspace_id: 'ws', title: run_id, harness: 'claude', reason: '' })
+
+it('merges a second tab’s change without bringing back a restored notification', () => {
+  const identityKey = 'test-server\0member'
+  const key = `cloudfield.needs-you.ignored.${identityKey}`
+  const first = item('a', 'blocked')
+  const second = item('b', 'blocked')
+  const before = useStore.getState().identityKey
+  useStore.setState({ identityKey })
+  try {
+    useAttention.setState({ items: [first, second] })
+    setIgnored(first, true)
+    const saved = localStorage.getItem(key)
+    localStorage.removeItem(key)
+    setIgnored(second, true)
+    expect(useAttention.getState().items).toEqual([first])
+    localStorage.setItem(key, saved!)
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: saved }))
+    expect(useAttention.getState().items).toEqual([second])
+    expect(useAttention.getState().ignored).toEqual([first])
+  } finally {
+    localStorage.removeItem(key)
+    useStore.setState({ identityKey: before })
+  }
+})
 
 describe('byAttention', () => {
   it('counts and orders Needs you by the attention list, and leaves finished sessions in Review', () => {

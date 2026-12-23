@@ -36,7 +36,7 @@ export function statusCounts(groups: SidebarGroup[], cards: number): StatusCount
   return {
     needs: (groups.find((group) => group.key === 'needs-you')?.count ?? 0) + cards,
     failed: waitingRows(groups).filter((row) => row.state === 'failed').length,
-    working: groups.find((group) => group.key === 'working')?.count ?? 0,
+    working: groups.find((group) => group.key === 'working')?.runs.reduce((n, tree) => n + Number(!tree.ignoredWait), 0) ?? 0,
   }
 }
 

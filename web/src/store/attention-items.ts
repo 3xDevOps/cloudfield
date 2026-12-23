@@ -4,6 +4,7 @@ import type { SliceCreator } from '@/store/slice'
 
 /** The viewer's notifications by session, null before the first attention.list read. */
 export interface AttentionItemsSlice {
+  attentionCounts: Record<string, number>
   ignoredKeys: ReadonlySet<string>
   /** The oldest visible blocking question's words and id. */
   askItems: Record<string, AskItem> | null
@@ -20,6 +21,7 @@ export interface AttentionItemsSlice {
 }
 
 export const createAttentionItemsSlice: SliceCreator<AttentionItemsSlice> = (set) => ({
+  attentionCounts: {},
   ignoredKeys: new Set(),
   askItems: null,
   setAskItems: (askItems) => set({ askItems }),

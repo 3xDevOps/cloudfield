@@ -189,8 +189,29 @@ func latestReport(c *protocol.Client, workspaceID, runID string) (runReport, boo
 
 func attentionList(c *protocol.Client, workspaceID string) (protocol.AttentionListResult, error) {
 	var res protocol.AttentionListResult
-	err := c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: workspaceID}, &res)
-	return res, err
+	if err := c.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: workspaceID}, &res); err != nil {
+		return res, err
+	}
+	// Older servers included history and optional questions in Items.
+	// Partition once for sessions and wait; answer looks up ids in all lists.
+	res.Items = slices.DeleteFunc(res.Items, func(it protocol.AttentionItem) bool {
+		switch it.Kind {
+		case "ready", "ended", "checkout-kept":
+			return true
+		case protocol.AttentionKindNeedsInput:
+			// A routine interruption used to suggest a reply, with any
+			// warning inserted between the reason and the suggestion.
+			reason, ok := strings.CutSuffix(it.Reason, " · reply to continue")
+			return ok && (reason == "Turn interrupted" || strings.HasPrefix(reason, "Turn interrupted — "))
+		case protocol.AttentionKindAsk:
+			if q := it.Question; q != nil && (!q.Answers || protocol.OptionalQuestion(q.Source, q.Urgency, q.Default)) {
+				res.Optional = append(res.Optional, it)
+				return true
+			}
+		}
+		return false
+	})
+	return res, nil
 }
 
 // Only Items can require a decision. An ask can arrive during a working
@@ -1019,9 +1040,14 @@ func listRuns(c *protocol.Client, stdout, stderr io.Writer, onlyNeedsYou, archiv
 	}
 	waiting := 0
 	if !onlyNeedsYou && !archived {
+		// Include decisions on older sessions outside this page, but use
+		// the same eligibility as --needs-you for every session we read.
 		waiting = len(items)
 		for _, r := range runs {
-			if len(items[r.ID]) == 0 && needsYou(r) {
+			if len(items[r.ID]) != 0 {
+				waiting--
+			}
+			if r.ArchivedAt == nil && items.needs(r) {
 				waiting++
 			}
 		}

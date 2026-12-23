@@ -191,7 +191,7 @@ func (s *Service) baseline(ctx context.Context, w *store.Watch) error {
 // Automatic follows keep outcomes in the conversation. A requested watch
 // (including one adopted by the member) also announces the finish.
 func quietFinish(w *store.Watch, condition string) bool {
-	return condition == protocol.WatchFinished && followed(w) && !w.Adopted
+	return condition == protocol.WatchFinished && automaticFollow(w)
 }
 
 // ownerPushed reports whether internal/push covers this need. A standing

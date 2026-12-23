@@ -191,9 +191,9 @@ func TestARunNeedIsAnsweredFromSlack(t *testing.T) {
 	}})
 	publish := func() {
 		t.Helper()
-		if _, err := bus.Publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: run.ID,
-			Payload: events.RunInputPayload{PendingInputs: runs.PendingInputs(run.ID)}}); err != nil {
-			t.Fatalf("publish: %v", err)
+		if _, publishErr := bus.Publish(ctx, events.Event{WorkspaceID: run.WorkspaceID, RunID: run.ID,
+			Payload: events.RunInputPayload{PendingInputs: runs.PendingInputs(run.ID)}}); publishErr != nil {
+			t.Fatalf("publish: %v", publishErr)
 		}
 	}
 	publish()

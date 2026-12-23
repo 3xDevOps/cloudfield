@@ -13,8 +13,7 @@ import (
 // A permission request is listed with when it opened, on attention.list and
 // on the session's record, whatever the session's status did since: a
 // request that opens during a running turn moves no status, and a quiet
-// turn's parking moves it later. Of two requests the item shows the first in
-// their order, as a notification does, with that request's own age; the
+// turn's parking moves it later. Each item keeps its own age; the session
 // record carries the oldest's.
 func TestAttentionSinceIsWhenTheRequestOpened(t *testing.T) {
 	e := newTestEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
@@ -46,9 +45,10 @@ func TestAttentionSinceIsWhenTheRequestOpened(t *testing.T) {
 		if _, err := e.store.UpdateRunStatus(ctx, run.ID, status, reason, domain.ActivityNeedsYou, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		item, ok := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})[run.ID]
-		if !ok || item.Kind != protocol.AttentionKindPermission || item.Request == nil || item.Request.ID != "req-a" || item.Since != shown {
-			t.Fatalf("parked %v: item %+v request %+v, want req-a since %s", parked, item, item.Request, shown)
+		items := attentionResult(t, e, e.member.ID).Items
+		if len(items) != 2 || items[0].Request == nil || items[0].Request.ID != "req-b" || items[0].Since != want ||
+			items[1].Request == nil || items[1].Request.ID != "req-a" || items[1].Since != shown {
+			t.Fatalf("parked %v: items %+v, want req-b since %s and req-a since %s", parked, items, want, shown)
 		}
 		row, err := e.store.GetRun(ctx, run.ID)
 		if err != nil {

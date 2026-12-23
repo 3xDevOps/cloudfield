@@ -38,10 +38,10 @@ func (h *harness) ended(task string) *domain.Run {
 
 // keep records run's checkout of key kept, as the scheduler does: the row,
 // then the timeline note.
-func (h *harness) keep(run *domain.Run, key domain.RunID, failure string) {
+func (h *harness) keep(run *domain.Run, key domain.RunID) {
 	h.t.Helper()
 	if err := h.db.SetPublishRefusal(h.ctx, domain.PublishRefusal{Run: run.ID, Key: key, Workspace: h.ws.ID, Branch: "cloudfield/ship",
-		Outcome: domain.PublishCheckoutKept, Failure: failure, UpdatedAt: time.Now().UTC()}); err != nil {
+		Outcome: domain.PublishCheckoutKept, Failure: "a stash holds work", UpdatedAt: time.Now().UTC()}); err != nil {
 		h.t.Fatal(err)
 	}
 	h.publish(run, events.TimelinePayload{Kind: events.TimelineNote, Message: "Cloudfield keeps this session's checkout"})
@@ -70,11 +70,11 @@ func TestKeptCheckoutsStayQuietAcrossRestartsAndLeaveOldDigests(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	run := h.ended("ship")
-	h.keep(run, run.ID, "a stash holds work")
+	h.keep(run, run.ID)
 	phone.expectNone(t, testQuiet)
 	h.restart()
 	phone.expectNone(t, testQuiet)
-	h.keep(run, run.ID+"-extra", "a stash holds work")
+	h.keep(run, run.ID+"-extra")
 	phone.expectNone(t, testQuiet)
 	if items := h.digestItems(h.ada); len(items) != 0 {
 		t.Fatalf("kept checkouts queued for a digest: %+v", items)
@@ -184,7 +184,7 @@ func TestARefusedCheckoutIsPushedAtMostHourly(t *testing.T) {
 	}
 	h.refuse(run, run.ID+"-extra", ceiling)
 	phone.expectNone(t, testQuiet)
-	if _, n, _, err := h.svc.read(h.ctx, run.ID); err != nil || n == nil || n.body != want.Body {
+	if n, _, err := h.svc.read(h.ctx, run.ID); err != nil || n == nil || n.body != want.Body {
 		t.Fatalf("the refusal within the hour reads as %+v, %v; want it shown as %q", n, err, want.Body)
 	}
 	h.restart()

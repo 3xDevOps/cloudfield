@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { toast } from 'sonner'
 import { create } from 'zustand'
+import { desktopBridge } from '@/components/shell/window-bar'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
 import { edgeNotice, type EdgeNeed, needsYouConditions } from '@/lib/needs-you'
@@ -43,12 +45,13 @@ const noticeKey = (it: AttentionItem) => JSON.stringify([it.run_id, it.kind, it.
 const historyKinds = new Set(['ready', 'ended', 'checkout-kept'])
 const ignoredKey = (identity: string) => `cloudfield.needs-you.ignored.${identity}`
 
-function readIgnored(identity: string | null): Set<string> {
+function readIgnored(identity: string, fallback: ReadonlySet<string> = new Set()): Set<string> {
   try {
-    const raw = identity && localStorage.getItem(ignoredKey(identity))
-    return new Set(raw ? JSON.parse(raw) : [])
+    const saved = desktopBridge()?.readIgnored?.(identity)
+    if (saved) return new Set(saved)
+    return new Set(JSON.parse(localStorage.getItem(ignoredKey(identity)) ?? '[]'))
   } catch {
-    return new Set()
+    return new Set(fallback)
   }
 }
 
@@ -63,28 +66,44 @@ function partition(items: AttentionItem[], keys: ReadonlySet<string>) {
   return { items: visible, ignored }
 }
 
-export function setIgnored(notices: AttentionItem[] | string, ignore: boolean) {
-  const { identityKey, ignoredKeys } = useStore.getState()
-  const keys = new Set(ignoredKeys)
-  for (const key of typeof notices === 'string' ? [`merge:${notices}`] : notices.map(noticeKey)) {
-    if (ignore) keys.add(key)
-    else keys.delete(key)
-  }
-  if (identityKey) {
-    try {
-      localStorage.setItem(ignoredKey(identityKey), JSON.stringify([...keys]))
-    } catch {
-      // Private browsing may only allow this tab to remember the choice.
-    }
-  }
+function applyIgnored(keys: Set<string>) {
   useStore.setState({ ignoredKeys: keys })
   const { items, ignored } = useAttention.getState()
   if (items) useAttention.setState(partition(ignored?.length ? items.concat(ignored) : items, keys))
 }
 
+export function setIgnored(notice: AttentionItem | string, ignore: boolean) {
+  const { identityKey, ignoredKeys } = useStore.getState()
+  const keys = identityKey ? readIgnored(identityKey, ignoredKeys) : new Set(ignoredKeys)
+  const key = typeof notice === 'string' ? `merge:${notice}` : noticeKey(notice)
+  if (ignore) keys.add(key)
+  else keys.delete(key)
+  if (identityKey) {
+    try {
+      const save = desktopBridge()?.saveIgnored
+      if (save) save(identityKey, [...keys])
+      else localStorage.setItem(ignoredKey(identityKey), JSON.stringify([...keys]))
+    } catch {
+      // Private browsing may only allow this tab to remember the choice.
+    }
+  }
+  applyIgnored(keys)
+  if (ignore) {
+    const same = sameIdentity()
+    toast.info('Ignored on this device. The request is still open.', {
+      action: { label: 'Undo', onClick: () => { if (same()) setIgnored(notice, false) } },
+    })
+  }
+}
+
+if (typeof window !== 'undefined') window.addEventListener('storage', (event) => {
+  const { identityKey } = useStore.getState()
+  if (identityKey && event.key === ignoredKey(identityKey)) applyIgnored(readIgnored(identityKey))
+})
+
 useStore.subscribe((state, previous) => {
   if (state.identityKey !== previous.identityKey) {
-    useStore.setState({ ignoredKeys: readIgnored(state.identityKey) })
+    useStore.setState({ ignoredKeys: state.identityKey ? readIgnored(state.identityKey) : new Set() })
     useAttention.setState({ items: null }, true)
   } else if (state.connection !== previous.connection && state.connection === 'live') useAttention.setState({ unsupported: false })
 })
@@ -94,12 +113,14 @@ useAttention.subscribe(({ items, ignored }, previous) => {
   const askItems: Record<string, { reason: string; question: string }> = {}
   const blockedItems: Record<string, AttentionItem> = {}
   const ignoredItems: Record<string, AttentionItem[]> = {}
+  const attentionCounts: Record<string, number> = {}
   for (const item of items ?? []) {
+    if (item.run_id) attentionCounts[item.run_id] = (attentionCounts[item.run_id] ?? 0) + 1
     if (item.question) askItems[item.run_id] ??= { reason: item.reason, question: item.question.id }
     if (item.kind === 'blocked') blockedItems[item.run_id] = item
   }
   for (const item of ignored ?? []) (ignoredItems[item.run_id] ??= []).push(item)
-  useStore.setState({ askItems: items && askItems, blockedItems: items && blockedItems, ignoredItems: items && ignoredItems })
+  useStore.setState({ attentionCounts, askItems: items && askItems, blockedItems: items && blockedItems, ignoredItems: items && ignoredItems })
 })
 
 /** Explicit question lookups include optional and ignored decisions without counting them. */

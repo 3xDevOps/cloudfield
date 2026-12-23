@@ -36,6 +36,7 @@ export interface StateContext {
   blockedItems?: Record<string, AttentionItem> | null
   /** Still-open notifications this viewer ignored, not the requests themselves. */
   ignoredItems?: Record<string, AttentionItem[]> | null
+  attentionCounts?: Record<string, number>
   now: number
 }
 
@@ -271,6 +272,11 @@ function inputReason(run: RunRecord): string | undefined {
 
 // A notification can also appear as its session's less specific wire state. Never mute
 // a different blocker underneath it, or the next occurrence of the same status.
+function sameStanding(item: AttentionItem, run: RunRecord): boolean {
+  // Run snapshots round their timestamps; live events have a separate clock.
+  return item.status_seq !== undefined ? item.status_seq === run.status_seq : item.since === run.stateChangedAt || run.stateChangedAtEstimated === true
+}
+
 function ignoredStatus(item: AttentionItem, id: NeedsYouID, run: RunRecord, ctx: StateContext): boolean {
   switch (id) {
     case 'sudo':
@@ -283,7 +289,7 @@ function ignoredStatus(item: AttentionItem, id: NeedsYouID, run: RunRecord, ctx:
     case 'room-question':
       // Until the room loads we only know how many requests are open.
       return item.kind === id && !ctx.roomMessages[run.id] &&
-        (id === 'room-question' ? run.unanswered_questions : ctx.roomStatus[run.id]?.queued_steers) === 1
+        (id === 'room-question' ? run.unanswered_questions : ctx.roomStatus[run.id]?.queued_steers) === ctx.ignoredItems?.[run.id]?.filter((ignored) => ignored.kind === id).length
     case 'checkout-refused':
       return item.kind === id && item.since === run.checkout_refused?.since
     case 'needs-input': {
@@ -300,7 +306,7 @@ function ignoredStatus(item: AttentionItem, id: NeedsYouID, run: RunRecord, ctx:
     }
   }
   const sameStatus = item.kind === id || (id === 'disconnected' && item.kind === 'conversation' && !!run.conversation_error)
-  return sameStatus && (item.since === run.stateChangedAt || (!item.since && run.stateChangedAtEstimated))
+  return sameStatus && sameStanding(item, run)
 }
 
 // A request can open in a running turn, which moves no status.
@@ -418,7 +424,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       if (run.status !== 'failed') return run.state === 'needs-you' && run.reason?.startsWith(blockedPrefix) === true
       // Only the server identifies refused carried launches. An open or archive supersedes the list.
       const blocked = ctx.blockedItems?.[run.id]
-      return !!blocked && !!run.finish_unopened && !run.archived_at && (run.stateChangedAtEstimated || blocked.since === run.stateChangedAt)
+      return !!blocked && !!run.finish_unopened && !run.archived_at && sameStanding(blocked, run)
     },
     resolvers: (run) => [run.member_id],
     reason: (run, ctx) => run.status === 'failed' ? ctx.blockedItems![run.id].reason : `Blocked: ${run.reason?.slice(blockedPrefix.length)}`,

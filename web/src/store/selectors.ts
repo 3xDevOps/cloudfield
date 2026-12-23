@@ -42,6 +42,7 @@ export interface RunRow {
   cause?: StateCause
   wait?: RunWait
   needsYou?: NeedsYouID
+  ignoredWait?: boolean
   group: RunGroup
   /** When the row began what it shows: its wait when it needs the viewer, else its last status change. */
   since: string
@@ -108,6 +109,7 @@ export function stateContextOf(s: RootState, now: number): StateContext {
     askItems: s.askItems,
     blockedItems: s.blockedItems,
     ignoredItems: s.ignoredItems,
+    attentionCounts: s.attentionCounts,
     now,
   }
 }
@@ -127,6 +129,7 @@ export function runRows(ctx: StateContext): RunRow[] {
       cause: shown.cause,
       wait: shown.wait,
       needsYou: shown.needsYou?.id,
+      ignoredWait: shown.state === 'waiting' && Boolean(ctx.ignoredItems?.[run.id]?.length),
       group: groupOf(shown),
       since,
       waitingSince: since,
@@ -259,7 +262,7 @@ export function sidebarGroups(s: RunsInput, besides = 0): SidebarGroup[] {
     .filter((key) => groups[key].length > 0 || (key === 'needs-you' && besides > 0))
     .map((key) => ({
       key,
-      label: groupLabel[key],
+      label: key === 'working' && groups[key].some((tree) => tree.ignoredWait) ? 'Open sessions' : groupLabel[key],
       runs: groups[key].map((tree) => {
         if (!tree.childRuns) return tree
         const members = tree.childRuns.members
@@ -271,8 +274,9 @@ export function sidebarGroups(s: RunsInput, besides = 0): SidebarGroup[] {
       count:
         key === 'needs-you'
           ? groups[key].reduce(
-              (n, tree) => n + Number(tree.needsYou !== undefined) + tree.children.length,
-              besides,
+              (n, tree) => n + (tree.needsYou ? s.ctx.attentionCounts?.[tree.run.id] ?? 1 : 0) +
+                tree.children.reduce((count, row) => count + (s.ctx.attentionCounts?.[row.run.id] ?? 1), 0),
+              merges,
             )
           : groups[key].length,
     }))

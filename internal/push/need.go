@@ -90,8 +90,8 @@ var questionRank = map[string]int{protocol.QuestionUrgencyBlocking: 0, protocol.
 // has the questions setting on. A needs-input status whose report filed
 // a question that is still open goes to that question's recipient, and to
 // nobody when no member may answer it. With no other need, questions that
-// require an answer go first by urgency, then oldest first. A question
-// goes to the digest if the run's questions took their
+// require an answer go first by urgency, then oldest first. FYIs go to
+// the digest, as do other questions if the run's questions took their
 // default loopingDefaults times, or were withdrawn loopingWithdrawals
 // times, in the last hour.
 func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]*need, error) {
@@ -136,8 +136,8 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]
 	if len(open) == 0 || recipient == "" {
 		return needs, nil
 	}
-	if answers, err := s.canReceiveAnswer(ctx, run); err != nil || !answers {
-		return needs, err
+	if answers, receiveErr := s.canReceiveAnswer(ctx, run); receiveErr != nil || !answers {
+		return needs, receiveErr
 	}
 	withdrawn, err := s.store.WithdrawnQuestions(ctx, run.ID, s.now().Add(-time.Hour))
 	if err != nil {
@@ -147,7 +147,8 @@ func (s *Service) asked(ctx context.Context, run *domain.Run, needs []*need) ([]
 	out := make([]*need, 0, len(open))
 	for _, q := range open {
 		out = append(out, &need{key: "question:" + q.ID, body: clip("Asks you: "+q.Text, maxBodyRunes), since: q.CreatedAt,
-			member: recipient, url: QuestionLink(q.ID), question: q.ID, digest: defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals})
+			member: recipient, url: QuestionLink(q.ID), question: q.ID,
+			digest: q.Urgency == protocol.QuestionUrgencyFYI || defaulted >= loopingDefaults || withdrawn >= loopingWithdrawals})
 	}
 	return out, nil
 }

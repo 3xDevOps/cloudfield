@@ -14,10 +14,10 @@ Element.prototype.scrollIntoView = vi.fn()
 
 const base = { workspace_id: workspace.id, harness: 'claude', since: '2026-08-14T10:02:00Z' }
 
-async function showNeedsYou(items: AttentionItem[]) {
+async function showNeedsYou(items: AttentionItem[], member = alice) {
   atViewport(390, { pointer: 'coarse' })
   useStore.getState().setOnboarded(true)
-  await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]) }))
+  await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace]), serverInfo: vi.fn(async () => ({ ...serverInfo, member })) }))
   useStore.setState({
     runs: {},
     route: { name: 'needs-you', params: {} },
@@ -321,6 +321,19 @@ describe('Needs you cards', () => {
     expect(cards.getAllByText(/Which port\?/)).toHaveLength(1)
   })
 
+  it('keeps the other room decision and its draft across Ignore and Restore', async () => {
+    const room = (id: string): AttentionItem => ({ ...base, kind: 'room-question', run_id: 'run_same', title: id, reason: `Bob asked: ${id}?`, message: { id, body: `${id}?` } })
+    const cards = await showNeedsYou([room('first'), room('second')])
+    const field = () => screen.getByRole('textbox', { name: 'Reply to second' })
+    fireEvent.input(field(), { target: { value: 'Keep this draft' } })
+    fireEvent.click(within(cards.getByRole('group', { name: 'first' })).getByRole('button', { name: 'Ignore' }))
+    expect(cards.queryByRole('group', { name: 'first' })).toBeNull()
+    expect(field()).toHaveProperty('value', 'Keep this draft')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /^Ignored/ }), { button: 0 })
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    expect(field()).toHaveProperty('value', 'Keep this draft')
+  })
+
   it('keeps a typed reply when its card is put off with Later', async () => {
     const post = vi.spyOn(api, 'runRoomPost').mockResolvedValue({ message: roomMessage({ kind: 'reply', body: 'Use port 8080', state: 'sent' }) })
     onTestFinished(() => post.mockRestore())
@@ -462,7 +475,7 @@ describe('Needs you keys', () => {
     request: { id: `req_${runID}`, kind: 'permission', title: 'Run go vet?', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Reject', kind: 'reject_once' }] },
   })
   const held = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem').findIndex((item) => item.querySelector('[aria-keyshortcuts="Escape"]'))
-  const order = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('listitem').map((item) => item.dataset.queueKey)
+  const order = (cards: Awaited<ReturnType<typeof showNeedsYou>>) => cards.getAllByRole('group', { name: /^session run_/ }).map((item) => item.getAttribute('aria-label')?.slice(8))
 
   it('ignores only this notification, never answers it, and restores it even after a refresh', async () => {
     const respond = vi.spyOn(api, 'runInputRespond').mockResolvedValue({ status: 'answered' })
@@ -472,19 +485,19 @@ describe('Needs you keys', () => {
       useStore.setState({ ignoredKeys: new Set() })
       localStorage.clear()
     })
-    const cards = await showNeedsYou([item])
+    const cards = await showNeedsYou([item], bob)
     fireEvent.click(cards.getByRole('button', { name: 'Ignore' }))
     await act(() => refreshAttention())
-    expect(screen.getByText('Nothing needs you')).toBeDefined()
+    expect(screen.getByText('1 request ignored on this device')).toBeDefined()
     expect(screen.getByRole('tab', { name: 'Waiting' })).toBeDefined()
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Ignored' }), { button: 0 })
+    fireEvent.click(screen.getByRole('button', { name: 'View ignored' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
     expect(await screen.findByRole('tab', { name: 'Waiting 1' })).toBeDefined()
     expect(respond).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Ignore' }))
     vi.mocked(api.attentionList).mockResolvedValue({ items: [{ ...item, request: { ...item.request!, id: 'replacement' } }] })
     await act(() => refreshAttention())
-    expect(screen.queryByRole('tab', { name: 'Ignored' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: /^Ignored/ })).toBeNull()
     fireEvent.keyDown(window, { key: '2' })
     await waitFor(() => expect(respond).toHaveBeenCalledWith('run_ignore', 'replacement', 'deny'))
   })

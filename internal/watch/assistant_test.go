@@ -136,6 +136,33 @@ func TestAssistantWatchWritesNewsToTheConversationAndPushesOnlyWhatTheRunDoesNot
 	h.eventually("the watch to be done", func() bool { return h.watchState(w.ID).State == protocol.WatchDone })
 }
 
+func TestAssistantRequestOnAFollowAnnouncesTheFinishOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.notifyAll(h.ada)
+	talk := &conversation{}
+	h.assistant = talk
+	_ = h.svc.Close()
+	h.start()
+	phone := h.subscribe(h.ada)
+	run := h.run(h.ada, "Fix the login redirect")
+	w := h.follow(h.ada, run)
+	for range 2 {
+		res, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(run), Source: protocol.WatchSourceAssistant})
+		if err != nil || res.Watch.ID != w.ID || !res.Watch.Adopted {
+			t.Fatalf("assistant request = %+v, %v; want follow %s adopted", res.Watch, err, w.ID)
+		}
+	}
+	h.status(run, domain.RunCompleted, "", "")
+	h.eventually("the requested finish", func() bool {
+		return h.pushStatus(w.ID) == protocol.WatchStatusDelivered && len(talk.written()) > 0
+	})
+	h.settle()
+	if got := talk.written(); len(got) != 1 || got[0].Quiet || got[0].Condition != protocol.WatchFinished || phone.received.Load() != 1 {
+		t.Fatalf("notices = %+v, pushes = %d; want one announced finish", got, phone.received.Load())
+	}
+}
+
 func TestOnlyTheRequestedWatchPushesTheOwnersReportedFinish(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -143,7 +170,12 @@ func TestOnlyTheRequestedWatchPushesTheOwnersReportedFinish(t *testing.T) {
 	phone := h.subscribe(h.ada)
 	run := h.run(h.ada, "Fix the login redirect")
 	requested := h.watch(h.ada, runTarget(run)).Watch
+	h.clock.advance(time.Minute)
 	auto := h.follow(h.ada, run)
+	res, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(run), Source: protocol.WatchSourceAssistant})
+	if err != nil || res.Watch.ID != requested.ID {
+		t.Fatalf("assistant request = %+v, %v; want the existing requested watch %s", res.Watch, err, requested.ID)
+	}
 	if _, err := h.db.FinishRunReported(h.ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -527,6 +559,16 @@ func TestAFollowNeverAnnouncesASubsessionOutcome(t *testing.T) {
 		return run
 	}
 	done, broke := child("Port the schema"), child("Port the triggers")
+	requested := child("Port the indexes")
+	auto := h.follow(h.ada, requested)
+	res, err := h.svc.Create(h.ctx, h.ada.ID, protocol.WatchCreateParams{Target: runTarget(requested), Source: protocol.WatchSourceAssistant})
+	if err != nil || res.Watch.ID != auto.ID {
+		t.Fatalf("assistant request = %+v, %v; want follow %s", res.Watch, err, auto.ID)
+	}
+	if _, err := h.db.FinishRunReported(h.ctx, requested.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(requested.ID, events.RunStatusPayload{To: domain.RunNeedsAttention, Activity: domain.ActivityFinished, OutcomeUnseen: true})
 	asked := h.watch(h.ada, runTarget(done))
 	followed := h.follow(h.ada, done)
 	if followed.ID == asked.Watch.ID {
@@ -546,6 +588,9 @@ func TestAFollowNeverAnnouncesASubsessionOutcome(t *testing.T) {
 	h.publish(broke.ID, events.RunStatusPayload{From: domain.RunRunning, To: domain.RunFailed, OutcomeUnseen: true})
 	h.eventually("the asked-for watch's finish", func() bool { return len(h.notices(asked.Watch.ID)) == 1 })
 	h.settle()
+	if got := h.notices(auto.ID); len(got) != 1 || got[0].Condition != protocol.WatchFinished {
+		t.Fatalf("requested subsession notices = %q, want the finish", bodies(got))
+	}
 	if got := append(h.notices(followed.ID), h.notices(failedFollow.ID)...); len(got) != 0 {
 		t.Fatalf("follow notices under a working parent = %q, want none", bodies(got))
 	}

@@ -281,10 +281,8 @@ refresh (30 seconds by default) after it began to, and later after a
 restart. Every surface shows
 the age from that time: the dashboard beside the reason,
 `attention.list` and the connector's `aether_needs_attention` as `since`.
-Each member gets one `attention.list` item for a session. For its owner an
-open question from a teammate is that item, and for the member in control a
-message waiting for their approval is, both without `stalled`; the stall's
-item follows once that is answered. The session's record carries `stalled`
+A separate `attention.list` item for each open question or queued message
+keeps the stall visible while a teammate waits for an answer or approval. The session's record carries `stalled`
 throughout. A
 stalled session's parent agent is told once, a minute later, through the
 notice for a stopped subsession ([teams.md](teams.md#subsessions)), with the

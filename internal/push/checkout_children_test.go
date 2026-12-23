@@ -37,14 +37,14 @@ func TestSubsessionCheckoutsStayQuietEvenAfterDetaching(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.keep(attached, attached.ID, "a stash holds work")
-	h.keep(detached, detached.ID, "a stash holds work")
+	h.keep(attached, attached.ID)
+	h.keep(detached, detached.ID)
 	phone.expectNone(t, testQuiet)
 	if err := h.db.SetRunCheckout(h.ctx, parent.ID, "/data/checkouts/lead", "cloudfield/ship"); err != nil {
 		t.Fatal(err)
 	}
 	h.status(parent, domain.RunInterrupted, "", "server restarted")
-	h.keep(parent, parent.ID, "a stash holds work")
+	h.keep(parent, parent.ID)
 	h.restart()
 	phone.expectNone(t, testQuiet)
 	if rows, err := h.db.ListPublishRefusals(h.ctx, attached.ID); err != nil || len(rows) != 1 || rows[0].Outcome != domain.PublishCheckoutKept {

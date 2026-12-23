@@ -209,6 +209,9 @@ failed at once, has that end announced. A watch you keep on the same
 session from the dashboard is separate and notifies on its own, unless an
 `aether_watch` call made it an assistant watch: then it is the one watch.
 
+Asking the Assistant to watch a session it already follows makes that watch
+explicit, so its finish can notify you too.
+
 Each notice appears in your assistant conversation with a link to the
 watch. On an automatic watch, finishes stay in the conversation without a
 push or toast. Requests and blockers still notify you.

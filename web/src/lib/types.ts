@@ -234,6 +234,7 @@ export interface AttentionItem {
   harness: string
   reason: string
   since?: string
+  status_seq?: number
   /** The rule that holds a stalled session, on its `needs-input` item. */
   stalled?: string
   request?: AttentionRequest
