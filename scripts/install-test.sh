@@ -486,7 +486,7 @@ ends_with() { [ "$(tail -n 1 "$out")" = "$1" ] || fail "last line is not: $1"; }
 question="What is this machine?"
 
 # Every run prints the quickstart pointer, and the closing steps end on it.
-quickstart="https://github.com/3xDevOps/cloudfield/blob/main/docs/quickstart.md"
+quickstart="https://github.com/3xDevOps/cloudfield/blob/main/user-docs/quickstart.md"
 guide="Guide: $quickstart"
 
 # --- --role server: aether-server setup runs -----------------------------

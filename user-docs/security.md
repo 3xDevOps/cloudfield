@@ -20,8 +20,9 @@ before you let someone steer your work.
 
 ## Your agent
 
-The agent works on its own branch on your server. It can read the code
-you give it and use tools and logins available in its environment.
+Each session runs in its own virtual machine on your server, on its own
+branch. The agent can read the code you give it and use tools and logins
+available in its environment.
 Your agent provider receives the prompts and context its tool sends.
 Check your provider’s data policy before working on sensitive material.
 

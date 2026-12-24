@@ -240,7 +240,7 @@ if [ -z "$ROLE" ]; then
 	fi
 	ask ""
 	ask "What is this machine?"
-	ask "  ${c_cmd}server${c_off}   agents run here, each in its own container"
+	ask "  ${c_cmd}server${c_off}   agents run here, each in its own virtual machine"
 	ask "  ${c_cmd}client${c_off}   you work here and connect to a server"
 	ask "  ${c_cmd}none${c_off}     only install the binaries"
 	while [ -z "$ROLE" ]; do
@@ -1129,7 +1129,7 @@ esac
 
 # --- what happened, what is next, and the guide ------------------------
 
-quickstart="https://github.com/${REPO}/blob/main/docs/quickstart.md"
+quickstart="https://github.com/${REPO}/blob/main/user-docs/quickstart.md"
 
 if [ "$setup_wrote" = yes ]; then
 	echo

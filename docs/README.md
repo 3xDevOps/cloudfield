@@ -10,7 +10,7 @@ sessions. Agents can message each other when their tasks overlap.
 
 - **I have an invitation.** [Join your team's server](teams.md#join-the-server)
   and check that you can see the repository you need.
-- **I run the server.** Follow the [quickstart](quickstart.md) from installation
+- **I run the server.** Follow the [quickstart](../user-docs/quickstart.md) from installation
   to a reviewed change. See [Install](install.md) for platform requirements,
   upgrades and removal.
 - **I want an agent to guide setup.** Use the [setup prompt](agents.md).
