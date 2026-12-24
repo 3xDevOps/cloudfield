@@ -568,7 +568,7 @@ $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1
 not_ran "aether-server setup"
 [ -x "$bindir/aether-server" ] || fail "the server binary was not installed"
 printed "did not set up the server: cfd-server setup asks questions and there is no terminal"
-printed "sudo cfd-server install --edge-url https://edge.cloudfield.ai"
+printed "sudo cfd-server install --session-runtime vm"
 not_printed "This machine is your server"
 
 # --- --role client: aether gui build runs --------------------------------
@@ -716,9 +716,9 @@ not_ran "aether-server setup"
 [ "$(sed -n '/^Done: /,$p' "$out")" = "$(printf '%s\n' \
 	"Done: Cloudfield v0.0.0-test is installed. Nothing else was set up on this machine." \
 	"Next:" \
-	"  1. sudo cfd-server setup              # on the server: set it up; it prints a claim code" \
+	"  1. sudo cfd-server install --session-runtime vm # on the server: set it up" \
 	"  2. cloudfield login                   # on your computer: sign in with GitHub" \
-	"  3. cloudfield link --claim <code>     # your server, with the code its setup printed" \
+	"  3. cloudfield link --claim <code>     # your server, with its claim code" \
 	"     cloudfield servers                 # or join a server you were invited to" \
 	"$guide")" ] || fail "the closing lines are not what happened, three steps and the guide"
 plain
@@ -799,7 +799,7 @@ sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 not_printed "warning"
 printed "cloudfield install: $bindir/cfd is not Cloudfield's, so it was left as it is; type aether"
 printed "cloudfield install: $bindir/cfd-server is not Cloudfield's, so it was left as it is; type aether-server"
-printed "  1. sudo aether-server setup "
+printed "  1. sudo aether-server install --session-runtime vm "
 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
 printed "  1. aether login "
 GUI_FAILS=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"
@@ -809,7 +809,7 @@ status=0
 $guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1 || status=$?
 [ "$status" != 0 ] || fail "installer exited 0 without setting up the server"
 printed "did not set up the server: aether-server setup asks questions and there is no terminal"
-printed "sudo aether-server install --edge-url https://edge.cloudfield.ai"
+printed "sudo aether-server install --session-runtime vm"
 
 reset "another program at cfd is left alone, said once, and cloudfield is printed"
 printf 'not ours' >"$bindir/cfd"
@@ -827,7 +827,7 @@ sh "$script" --role none >"$out" 2>&1 || fail "installer exited non-zero"
 [ "$(readlink "$bindir/cloudfield-server")" = aether-server ] || fail "cloudfield-server was not linked"
 [ "$(grep -c "not Cloudfield's" "$out")" = 1 ] || fail "the left cfd-server was not said exactly once"
 printed "cloudfield install: $bindir/cfd-server is not Cloudfield's, so it was left as it is; type cloudfield-server"
-printed "  1. sudo cloudfield-server setup "
+printed "  1. sudo cloudfield-server install --session-runtime vm "
 
 reset "a filesystem that refuses symlinks warns and installs"
 STUB_LN_FAIL=1 sh "$script" --role client >"$out" 2>&1 || fail "installer exited non-zero"

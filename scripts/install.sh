@@ -947,7 +947,7 @@ run_server_setup() {
 	fi
 	if [ "$have_tty" = no ]; then
 		die "installed ${replaced}, but did not set up the server: ${server_name} setup asks questions and there is no terminal. Set it up with flags instead:
-  ${setup_sudo:+sudo }${server_name} install --edge-url https://edge.cloudfield.ai"
+  ${setup_sudo:+sudo }${server_name} install --session-runtime vm"
 	fi
 	echo
 	say "running ${server_name} setup"
@@ -1192,11 +1192,11 @@ client)
 		step 1. "sudo ${server_name} update --version ${VERSION}" "on the server: restart it onto this binary"
 		n=2
 	elif [ "$COMPONENTS" != "client" ]; then
-		step 1. "sudo ${server_name} setup" "on the server: set it up; it prints a claim code"
+		step 1. "sudo ${server_name} install --session-runtime vm" "on the server: set it up"
 		n=2
 	fi
 	step "$n." "cloudfield login" "on your computer: sign in with GitHub"
-	step "$((n + 1))." "cloudfield link --claim <code>" "your server, with the code its setup printed"
+	step "$((n + 1))." "cloudfield link --claim <code>" "your server, with its claim code"
 	step "" "cloudfield servers" "or join a server you were invited to"
 	;;
 esac

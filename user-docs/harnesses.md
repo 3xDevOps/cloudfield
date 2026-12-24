@@ -25,8 +25,8 @@ Open the printed address in your browser. Check that you’re signed in
 to the right account and enter the code there. If the sign-in fails,
 check that device code login is allowed in ChatGPT.
 
-Look for **Installed**, **Enhanced installed** and **Login found**.
-Click **Done**.
+Click **Done**. Look for **Installed**, **Enhanced installed** and
+**Login found**. Click **Done** again.
 
 Cloudfield found a login file. To check that the account works,
 [start a session](sessions.md) and ask the agent to describe the project.

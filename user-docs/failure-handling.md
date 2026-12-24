@@ -36,6 +36,11 @@ already holds your work,
 [move it to an XFS disk](../docs/install.md#moving-the-data-directory-to-xfs).
 Formatting a disk erases it.
 
+**`Docker does not answer`**, or an error that names `docker.service`, means
+Docker Engine isn’t running or is the snap version.
+[Install Docker Engine](https://docs.docker.com/engine/install/ubuntu/), then
+start the service again.
+
 **Any other error**, such as a failed download or `apt-get` step: wait a
 minute, then run the same command again. Repeating it is safe.
 
@@ -54,7 +59,7 @@ You can’t go back afterwards, so make a backup.
 **`not linked`** means this computer still needs a server. Use your
 [invitation](join.md) or [claim your own server](quickstart.md#2-connect-from-your-computer).
 
-**`sign in with GitHub`** in an error means this server no longer takes SSH
+**`this server signs people in with GitHub`** means it no longer takes SSH
 keys or invite codes. Run `cloudfield login`. If you still can’t get in, ask
 an admin to link your GitHub account to your membership.
 

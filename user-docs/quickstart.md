@@ -25,7 +25,7 @@ These steps cover v0.11.0.
 
 ## Prepare the data disk
 
-On the server, find the empty disk with `lsblk -f`. Put its name in place of `sdX`. **This erases the disk.**
+On the server, find the empty disk with `lsblk -f`: no partitions under it, nothing under `FSTYPE`. Put its name in place of `sdX`. **This erases the disk.**
 
 ```sh
 DISK=/dev/sdX
@@ -91,7 +91,7 @@ Beside **Codex**, click **Set up**. Choose **Enhanced** to chat with Codex in th
 
 Click **ChatGPT device code** → **Start device sign-in**. Open the address it prints and enter the code.
 
-Look for **Installed**, **Enhanced installed** and **Login found**. Click **Done**, then **Continue**.
+Click **Done**. Look for **Installed**, **Enhanced installed** and **Login found**. Click **Done** again, then **Continue**.
 
 ## 5. Ask for one edit
 
