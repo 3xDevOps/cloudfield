@@ -25,6 +25,7 @@ import { useAttentionFeed } from '@/routes/needs-you/attention'
 import { ProfileDialog } from '@/routes/members/personal'
 import { useTeamRefresh } from '@/routes/team'
 import { useStore } from '@/store'
+import { useFreshWaits } from '@/store/fresh-waits'
 import { useHeldRuns } from '@/store/run-history'
 
 export function AppShell() {
@@ -84,6 +85,7 @@ export function AppShell() {
       <UpdateCenter />
       <ConnectionAnnouncer />
       <StatusWatch />
+      <WaitFeed />
       {badge && <AppBadge />}
     </div>
   )
@@ -96,5 +98,11 @@ function AttentionFeed() {
   const asks = useStore((s) => s.askItems)
   const blocked = useStore((s) => s.blockedItems)
   useHeldRuns(useMemo(() => [...Object.keys(asks ?? {}), ...Object.keys(blocked ?? {}).filter((id) => !asks?.[id])], [asks, blocked]))
+  return null
+}
+
+/** Keeps the check times of held waits current without re-rendering the shell on each tick. */
+function WaitFeed() {
+  useFreshWaits()
   return null
 }

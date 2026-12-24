@@ -26,7 +26,7 @@ import { memberName, resolveMember } from '@/lib/member-name'
 import { markMentionsSeen, openMention, useAttention, useMentions } from '@/routes/needs-you/attention'
 import { needsYou, type StateContext } from '@/lib/needs-you'
 import { useRowResumes } from '@/lib/resume'
-import { groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
+import { groupLabel, groupOf, markOf, type PresentationState, runLabel, type ShownWait, type StateCause, stateWords, toneOf } from '@/lib/status'
 import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
 import { opensOnly, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { isRunRoute } from '@/routes/run/views'
@@ -37,7 +37,7 @@ import { isTerminal, type RunRecord } from '@/store/runs'
 import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
 import { onScreenRuns } from '@/store/tiles'
 import type { Route } from '@/store/ui'
-import type { AttentionMention, RunWait } from '@/lib/types'
+import type { AttentionMention } from '@/lib/types'
 
 export const runRowSelector = '#sidebar-runs [data-run-row]'
 
@@ -443,7 +443,7 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
   reason: string
   next?: string
   cause?: StateCause
-  wait?: RunWait
+  wait?: ShownWait
   since: string
   workspaceName?: string
   counts: string
@@ -467,7 +467,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   reason: string
   next?: string
   cause?: StateCause
-  wait?: RunWait
+  wait?: ShownWait
   since: string
   workspaceName?: string
   counts: string
@@ -509,6 +509,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       workspaceName,
       title,
       words.detail,
+      words.still,
       run.warning,
       counts,
       unopened && 'Not opened yet',

@@ -631,6 +631,33 @@ func TestASleepingSessionNamesWhatWakesIt(t *testing.T) {
 	}
 }
 
+// Each condition is one line: what it waits on and how it stands, since when,
+// when it was last checked and, while it is pending, its deadline.
+func TestASessionsWaitsNameTheirFacts(t *testing.T) {
+	r := protocol.Run{ID: "r1", Status: "needs-attention", Harness: "claude", MemberID: "m1", AccountMemberID: "m1", Title: "Wait", Task: "task", WaitConditions: []protocol.WaitCondition{
+		{ID: "wat-1", Spec: "checks:acme/app@release", Kind: protocol.WaitKindCommitChecks, State: protocol.WaitPending,
+			CreatedAt: "2026-12-23T14:02:07.123456789Z", LastCheckedAt: "2026-12-23T14:40:00Z", ExpiresAt: "2026-12-24T14:02:07.123456789Z"},
+		{ID: "wat-2", Spec: "terminal:build:exited", Kind: protocol.WaitKindTerminalExited, State: protocol.WaitPending, CreatedAt: "2026-12-23T14:02:07Z", ExpiresAt: "2026-12-30T14:02:07Z"},
+		{ID: "wat-3", Spec: "time:2h", Kind: protocol.WaitKindTime, State: protocol.WaitPending, CreatedAt: "2026-12-23T14:02:07Z", LastCheckedAt: "2026-12-23T14:02:07Z", ExpiresAt: "2026-12-23T16:02:07Z"},
+		{ID: "wat-4", Spec: "run:r2:finished", Kind: protocol.WaitKindRunFinished, State: protocol.WaitResolved, Outcome: "merged",
+			CreatedAt: "2026-12-23T14:02:07Z", LastCheckedAt: "2026-12-23T14:30:00Z", ExpiresAt: "2026-12-30T14:02:07Z"},
+	}}
+	var buf bytes.Buffer
+	if err := printRunView(&buf, viewOf(r, "demo", nil, nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"until      wat-1 checks:acme/app@release pending  since 2026-12-23T14:02:07Z  checked 2026-12-23T14:40:00Z  deadline 2026-12-24T14:02:07Z\n",
+		"until      wat-2 terminal:build:exited pending    since 2026-12-23T14:02:07Z  not checked yet               deadline 2026-12-30T14:02:07Z\n",
+		"until      wat-3 time:2h pending                  since 2026-12-23T14:02:07Z                                deadline 2026-12-23T16:02:07Z\n",
+		"until      wat-4 run:r2:finished merged           since 2026-12-23T14:02:07Z  checked 2026-12-23T14:30:00Z\n",
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("sessions r1 =\n%s\nwant the line %q", buf.String(), want)
+		}
+	}
+}
+
 // An open session whose sandbox is being released says so in its view and
 // in the list, in place of the sleep its sandbox was in, and a failed try
 // is a release's.

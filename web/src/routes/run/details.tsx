@@ -658,6 +658,7 @@ export function Status({ run }: { run: RunRecord }) {
     <span className="flex min-w-0 flex-col items-start gap-1">
       <StateBadge tone={toneOf(presented)} mark={markOf(presented)}>{name}</StateBadge>
       {sentence && <span>{sentence}</span>}
+      {words.still && <span>{words.still}</span>}
       {presented.state === 'terminal' && <span>{presented.next}</span>}
     </span>
   )

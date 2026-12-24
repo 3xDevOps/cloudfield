@@ -14,6 +14,7 @@ import {
   type StateContext,
 } from '@/lib/needs-you'
 import { clockTime, compactAge, timeAgo } from '@/lib/format'
+import { heldLine, heldTimes, heldWait, type HeldWait } from '@/lib/held-wait'
 import { agentNotRunningPrefix, plainReason, possibleStallPrefix } from '@/lib/reasons'
 import type { BackgroundTask } from '@/lib/session-types'
 import type { RunActivity, RunParks, RunStatus, RunStatusCause, RunWait } from '@/lib/types'
@@ -48,8 +49,12 @@ export interface RunPresentation {
   needsYou?: NeedsYouCondition
   /** What chose the state; absent once the run is not live. */
   cause?: StateCause
-  /** What Aether verified about the wait the server's state shows. */
-  wait?: RunWait
+  wait?: ShownWait
+}
+
+/** What Aether verified about the wait the server's state shows, absent under any other state, and the condition the session holds. */
+export interface ShownWait extends Partial<RunWait> {
+  held?: HeldWait
 }
 
 export function backgroundReason(tasks: BackgroundTask[]): string {
@@ -192,8 +197,25 @@ export function presentRun(run: RunRecord, ctx: StateContext, surface?: StateSur
   const served = !isTerminal(run.status) &&
     (shown.state === liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason) || shown.state === 'stalled')
   const own = served && waitingOn(run, ctx) === undefined
-  const wait = run.wait && (own || (served && shown.needsYou !== undefined))
-  return { ...(own && run.cause && { cause: run.cause }), ...shown, ...(wait && { wait: run.wait }) }
+  const wait = run.wait && (own || (served && shown.needsYou !== undefined)) ? run.wait : undefined
+  const held = heldBeside(run, shown.state, wait, ctx)
+  return { ...(own && run.cause && { cause: run.cause }), ...shown, ...((wait || held) && { wait: { ...wait, ...(held && { held }) } }) }
+}
+
+const wokenBy = new Set(['resolved', 'expired', 'error'])
+const maxSessionName = 40
+
+/** The wait a session's line names: none while its agent works, nor where the server's words name a broken wait or a wake on its way. */
+function heldBeside(run: RunRecord, state: PresentationState, wait: RunWait | undefined, ctx: StateContext): HeldWait | undefined {
+  if (isTerminal(run.status) || state === 'working' || state === 'running' || state === 'closing') return undefined
+  if (wait?.kind === 'system_fault' || (wait && run.wait_conditions?.some((w) => wokenBy.has(w.state) && !w.delivered_at))) return undefined
+  const session = (id: string) => {
+    const label = ctx.runs[id] && runLabel(ctx.runs[id])
+    return label ? `"${label.length > maxSessionName ? `${label.slice(0, maxSessionName).trimEnd()}…` : label}"` : `session ${id}`
+  }
+  const held = heldWait(run, session, isPaused(run, ctx), ctx.now)
+  // A read can be late without failing; the server's words then say what is not known.
+  return wait?.kind === 'source_unknown' && held?.unreadSince === undefined ? undefined : held
 }
 
 /** Where an ended session's work is once its sandbox is gone; nothing while the server keeps work its branch lacks. */
@@ -235,14 +257,20 @@ export function stateDetail({ state, reason }: Pick<RunPresentation, 'state' | '
 }
 
 /** A broken wait that needs the viewer already names what broke in its reason, so it adds only the error. */
-export function waitLine(wait: RunWait | undefined, state: PresentationState, now = Date.now()): string | undefined {
+export function waitLine(wait: ShownWait | undefined, state: PresentationState, now = Date.now()): string | undefined {
   if (!wait?.detail || wait.kind === 'unverified') return undefined
   const error = wait.error ? `: ${wait.error}` : ''
   if (wait.kind === 'system_fault') return state === 'needs-you' ? wait.error || undefined : `Wait fault: ${wait.detail}${error}`
+  if (wait.held) return heldLine(wait.held, now)
   const at = wait.verified_at
   if (wait.kind === 'source_unknown') return `Waiting on ${wait.detail}${at ? ` since ${clockTime(at, now)}` : ''}${error}`
   const age = at && compactAge(at, now)
   return `Waiting on ${wait.detail}${age ? ` / checked ${age === 'now' ? 'just now' : `${age} ago`}` : ''}${error}`
+}
+
+/** What a session holds beside a state the server says nothing of a wait for: "Still" unless that state is itself a wait. */
+function stillLine({ wait, state }: Pick<RunPresentation, 'wait' | 'state'>, now: number): string | undefined {
+  return wait?.held && !wait.kind ? heldLine(wait.held, now, !state.startsWith('waiting-')) : undefined
 }
 
 const staleWait = /^No update for ([^\s:]+)(?:: (.*))?$/s
@@ -251,16 +279,18 @@ const staleWait = /^No update for ([^\s:]+)(?:: (.*))?$/s
  * A state's words: what the run waits on when the reason names it ("Waiting for 2 subsessions",
  * "Waiting for Ada") and no checked wait says more, else the state's label, and the detail after
  * it. Given `since`, a CI wait's detail starts with how long it has run, for a surface that prints
- * no age of its own, unless it went stale.
+ * no age of its own, unless it went stale. `still` is what it waits on beside the state it reported.
  */
 export function stateWords(
   shown: Pick<RunPresentation, 'state' | 'reason' | 'cause' | 'wait'>,
   since?: string,
   now = Date.now(),
-): { label: string; detail?: string } {
+): { label: string; detail?: string; still?: string } {
   let reason = stateDetail(shown)
+  const line = stillLine(shown, now)
+  const still = line && { still: line }
   const waited = waitLine(shown.wait, shown.state, now)
-  if (!waited && (shown.state === 'waiting-agents' || shown.state === 'waiting') && reason?.startsWith('Waiting for ')) return { label: reason }
+  if (!waited && (shown.state === 'waiting-agents' || shown.state === 'waiting') && reason?.startsWith('Waiting for ')) return { label: reason, ...still }
   const stale = shown.cause === 'wait-expired' ? staleWait.exec(shown.reason) : null
   if (stale) {
     const [, span, summary] = stale
@@ -270,7 +300,7 @@ export function stateWords(
   const label = stateName(shown)
   // A stale wait's reason already says how long nothing happened.
   const ran = since && shown.state === 'waiting-ci' && !stale ? compactAge(since, now) : undefined
-  return { label, detail: [ran, reason !== label && reason].filter(Boolean).join(' / ') || undefined }
+  return { label, detail: [ran, reason !== label && reason].filter(Boolean).join(' / ') || undefined, ...still }
 }
 
 export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cause'>): string {
@@ -321,17 +351,17 @@ const causeWords: Record<string, string> = {
  * next, and what chose the state.
  */
 export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'next' | 'cause' | 'wait'>, since: string, now = Date.now()): string {
-  const { label, detail } = stateWords(shown, undefined, now)
+  const { label, detail, still } = stateWords(shown, undefined, now)
   const ago = timeAgo(since, now)
   const head = ago ? `${label} since ${ago}` : label
   const said = detail ? `: ${detail.replace(/\.$/, '')}.` : '.'
   const { wait } = shown
-  const read = wait?.verified_at && wait.kind !== 'unverified' ? `Last read ${new Date(wait.verified_at).toLocaleString()}.` : undefined
+  const read = wait?.held ? heldTimes(wait.held) : wait?.verified_at && wait.kind !== 'unverified' ? `Last read ${new Date(wait.verified_at).toLocaleString()}.` : undefined
   const summary = waitLine(wait, shown.state, now) && shown.state !== 'needs-you' ? stateDetail(shown) : undefined
   const reported = summary ? `The agent reported: ${summary.replace(/\.$/, '')}.` : undefined
-  const unverified = wait?.kind === 'unverified' ? 'Not verified: the wait names no condition Cloudfield can check.' : undefined
+  const unverified = wait?.kind === 'unverified' ? wait.detail ? 'Every condition it waited on has ended.' : 'Not verified: the wait names no condition Cloudfield can check.' : undefined
   const why = shown.cause ? `Why: ${causeWords[shown.cause] ?? shown.cause}.` : undefined
-  return [`${head}${said}`, read, reported, unverified, shown.next, why].filter(Boolean).join(' ')
+  return [`${head}${said}`, still && `${still}.`, read, reported, unverified, shown.next, why].filter(Boolean).join(' ')
 }
 
 /** A row lists in Needs you when a condition applies to the viewer, whatever its label. */

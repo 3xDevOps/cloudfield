@@ -2880,6 +2880,21 @@ What a report does depends on the session:
   | `terminal:<name>:exited` | the command in this session's terminal exited |
   | `time:<when>` | the time came: `20m`, `02:00Z` or an RFC 3339 time, at most 24 hours ahead |
 
+  ```mermaid
+  flowchart LR
+      set["Set: report waiting --until"] --> held["Held: checked on a schedule"]
+      set -->|"already happened"| now["Returned in the report"]
+      held -->|"message or other report"| held
+      held -->|"it happens"| fires["Fires"]
+      held -->|"not in time"| late["Deadline"]
+      held -->|"--drop-waits, or Cancel"| gone["Dropped"]
+      held -->|"report with new --until"| replaced["Replaced"]
+      held -->|"new owner"| over["Handed over"]
+      fires --> woken["Session woken with one message"]
+      late --> woken
+      over --> woken
+  ```
+
   The server parses each strictly, never the summary, and refuses a bad one
   with `CodeInvalidParams` naming it and the grammar. It also refuses
   `--until` with another outcome, a session that is not in this workspace or

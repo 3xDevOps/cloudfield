@@ -423,7 +423,7 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		_, _ = fmt.Fprintf(tw, "controller\t%s\n", controller)
 	}
 	for _, wc := range v.WaitConditions {
-		_, _ = fmt.Fprintf(tw, "until\t%s %s %s\n", wc.ID, wc.Spec, cmp.Or(wc.Outcome, wc.State))
+		_, _ = fmt.Fprintf(tw, "until\t%s\n", waitCells(wc))
 	}
 	if v.AccountLogin != "" {
 		login := v.AccountLogin
@@ -451,6 +451,39 @@ func printRunView(w io.Writer, v runView, controller string) error {
 		return err
 	}
 	return printPublishErrors(w, v.ID, v.PublishRefusals, false)
+}
+
+// waitCells is a condition's until line after its label: what it waits on
+// and how it stands, then in columns since when, when it was last checked
+// and, while it is pending, its deadline. A time leaves the check empty: it
+// is only compared with the clock.
+func waitCells(wc protocol.WaitCondition) string {
+	cells := []string{fmt.Sprintf("%s %s %s", wc.ID, printable(wc.Spec), cmp.Or(wc.Outcome, wc.State))}
+	if wc.CreatedAt != "" {
+		cells = append(cells, "since "+wholeSeconds(wc.CreatedAt))
+	}
+	switch {
+	case wc.Kind == protocol.WaitKindTime:
+		cells = append(cells, "")
+	case wc.LastCheckedAt != "":
+		cells = append(cells, "checked "+wholeSeconds(wc.LastCheckedAt))
+	case wc.State == protocol.WaitPending:
+		cells = append(cells, "not checked yet")
+	}
+	if wc.State == protocol.WaitPending && wc.ExpiresAt != "" {
+		cells = append(cells, "deadline "+wholeSeconds(wc.ExpiresAt))
+	}
+	return strings.TrimRight(strings.Join(cells, "\t"), "\t")
+}
+
+// wholeSeconds is an RFC 3339 time without its fraction, or at as it is when
+// it is none.
+func wholeSeconds(at string) string {
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return at
+	}
+	return t.Format(time.RFC3339)
 }
 
 // ending reports a sandbox whose end or release saves its session's work

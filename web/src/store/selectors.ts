@@ -7,11 +7,12 @@ import {
   presentRun,
   type PresentationState,
   type RunGroup,
+  type ShownWait,
   type StateCause,
 } from '@/lib/status'
 import { extraRepoCount, repoLabel } from '@/lib/repos'
 import { rootKey, runKey, runParents } from '@/routes/board/map-layout'
-import type { Member, RunWait } from '@/lib/types'
+import type { Member } from '@/lib/types'
 import type { RootState } from '@/store'
 import { isTerminal, type RunRecord } from '@/store/runs'
 
@@ -40,7 +41,7 @@ export interface RunRow {
   reason: string
   next?: string
   cause?: StateCause
-  wait?: RunWait
+  wait?: ShownWait
   needsYou?: NeedsYouID
   ignoredWait?: boolean
   group: RunGroup

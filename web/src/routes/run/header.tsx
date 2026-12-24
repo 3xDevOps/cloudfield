@@ -154,13 +154,14 @@ export function useHeaderActions(run: RunRecord, shown: RunView[], agent: AgentT
 function WaitLine({ run }: { run: RunRecord }) {
   const shown = useRunPresentation(run, 'header')
   const now = useClock()
+  const { still } = stateWords(shown, undefined, now)
   const line = shown.state === 'needs-you' && shown.wait?.kind === 'system_fault'
     ? stateWords(shown, undefined, now).detail
-    : waitLine(shown.wait, shown.state, now)
+    : waitLine(shown.wait, shown.state, now) ?? still
   if (!line) return null
   return (
     <p className="flex gap-1.5 border-b border-seam px-4 py-1 text-ui-sm text-muted">
-      <StatusMark tone={toneOf(shown)} mark={markOf(shown)} className="mt-px" />
+      <StatusMark tone={still ? 'waiting' : toneOf(shown)} mark={still ? 'wait' : markOf(shown)} className="mt-px" />
       <span className="min-w-0 break-words">{line}</span>
     </p>
   )
@@ -209,6 +210,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
     words.label !== stateName(presentation) && words.label !== name && words.label,
     // Completed already says what Marked complete or Finished would.
     state !== 'completed' && (words.detail?.startsWith(`${name}: `) ? words.detail.slice(name.length + 2).replace(/^open the agent conversation: /, '') : words.detail),
+    words.still,
   ]
     .filter(Boolean)
     .join(' / ')

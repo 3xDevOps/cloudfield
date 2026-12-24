@@ -227,6 +227,7 @@ const leftAccount = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix)
 const diskLimited = (run: RunRecord) => run.reason?.startsWith(diskLimitPrefix) === true
 const guestStopped = (run: RunRecord) => run.reason?.startsWith(guestStoppedPrefix) === true
 const sandboxNotStarted = (run: RunRecord) => run.reason?.startsWith(sandboxNotStartedPrefix) === true
+const timerLoop = (run: RunRecord) => run.reason === timerLoopReason
 // Mirrors acpStoppedReason in internal/scheduler/acp_turn.go.
 const turnCutShort = (run: RunRecord) => run.reason?.startsWith('turn ended: ') === true
 // Mirrors waitBrokenReasonPrefix in internal/scheduler/wait.go.
@@ -263,7 +264,7 @@ export function replyRefused(run: RunRecord): boolean {
 
 /** A needs-input run's action as it is without a stall. */
 export function plainNeedsInputAction(run: RunRecord): PrimaryAction {
-  return (asks(run) || turnCutShort(run) || waitBroken(run) || behindTurn(run) || guestStopped(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
+  return (asks(run) || turnCutShort(run) || waitBroken(run) || behindTurn(run) || guestStopped(run) || timerLoop(run)) && run.mode !== 'headless' ? { kind: 'reply', label: 'Reply' } : openAction
 }
 
 /** The branch whose checkout the server keeps for the session, which Resume takes up and Discard deletes. */
@@ -275,7 +276,7 @@ function inputReason(run: RunRecord): string | undefined {
   // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
   if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
   if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-  if (asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || run.reason === timerLoopReason || refusedTurns(run) !== undefined) return plainReason(run.reason!)
+  if (asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || timerLoop(run) || refusedTurns(run) !== undefined) return plainReason(run.reason!)
 }
 
 // A notification can also appear as its session's less specific wire state. Never mute

@@ -73,7 +73,7 @@ function treeLabel(lane: Lane, now: number): string {
     case 'run': {
       const { card } = lane
       const words = stateWords(card, undefined, now)
-      return [lane.title, words.label, words.detail, `started ${clockTime(card.run.created_at, now)}`, elapsed(card.run.created_at, lane.end), card.owner?.display_name]
+      return [lane.title, words.label, words.detail, words.still, `started ${clockTime(card.run.created_at, now)}`, elapsed(card.run.created_at, lane.end), card.owner?.display_name]
         .filter(Boolean).join(', ')
     }
     case 'agent':

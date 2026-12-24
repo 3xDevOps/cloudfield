@@ -548,7 +548,7 @@ describe('needs you conditions', () => {
 
     it('says a session only re-set a timer', () => {
       expect(shown(parked({ cause: 'human', reason: 'This session has only re-set a timer 3 times' })))
-        .toEqual(['This session has only re-set a timer 3 times', 'Open'])
+        .toEqual(['This session has only re-set a timer 3 times', 'Reply'])
     })
 
     it('reads a broken wait the server does not call stalled as before', () => {
@@ -569,6 +569,7 @@ describe('needs you conditions', () => {
     [{ acp: true, pending_inputs: [{ id: 'r1', session_id: 's1', kind: 'question' }] }, 'Answer'],
     [{ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }, 'Reply'],
     [{ mode: 'headless', status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }, 'Open'],
+    [{ status: 'needs-attention', state: 'needs-you', reason: 'This session has only re-set a timer 3 times' }, 'Reply'],
     [{ status: 'needs-attention', state: 'needs-you', reason: "Usage limit reached on Alice's account; no fallback has usage left" }, 'Open'],
     [{ status: 'needs-attention', state: 'failed', outcome_unseen: true }, 'Review'],
   ] satisfies [Partial<Run>, string][])('gives %o the primary action %s', (fields, label) => {
@@ -581,6 +582,11 @@ describe('needs you conditions', () => {
     const shown = presentRun(parked, stateContext())
     expect(shown).toMatchObject({ state: 'needs-you', reason: 'Open the session to see its request' })
     expect(shown.needsYou?.action(parked)).toEqual({ kind: 'open', label: 'Open' })
+  })
+
+  it('says a session only re-set a timer, not that it has a request', () => {
+    const parked = record({ status: 'needs-attention', state: 'needs-you', reason: 'This session has only re-set a timer 3 times' })
+    expect(presentRun(parked, stateContext()).reason).toBe('This session has only re-set a timer 3 times')
   })
 
   it("words a session whose sandbox did not start with the runtime's error", () => {

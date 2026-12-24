@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Api } from '@/lib/api'
+import { clockTime } from '@/lib/format'
 import type { Run, WaitCondition } from '@/lib/types'
 import { WaitConditions } from '@/routes/run/wait-conditions'
 import { useStore } from '@/store'
@@ -184,7 +185,7 @@ describe('waiting until', () => {
     setUp(pending)
     const { rerender } = render(<WaitConditions run={toRecord(pending)} inset={false} client={fakeApi()} />)
     const row = screen.getByRole('listitem')
-    expect(row.textContent).toContain('Gives up')
+    expect(row.textContent).toMatch(/Since.+Last checked1 minute ago.*Last verified1 minute ago.*Deadline/)
     const done = run({ wait_conditions: [wait({ ...merged, state: 'resolved', outcome: 'merged', observed: { pr_state: 'merged' }, resolved_at: ago(minute), delivered_at: ago(minute), next_check_at: undefined })] })
     rerender(<WaitConditions run={toRecord(done)} inset={false} client={fakeApi()} />)
     expect(within(row).getByRole('button', { name: 'Details for api#582' }).getAttribute('aria-expanded')).toBe('false')
@@ -202,6 +203,43 @@ describe('waiting until', () => {
     expect(ended!.textContent).not.toContain('ended abandoned')
     expect(ended!.textContent).not.toContain('Session status')
     expect(closed!.textContent).toContain('closed as merged by "Bob"')
+  })
+
+  it('names each kind of condition, its command and who set a check-back', () => {
+    const other = { repo: undefined, number: undefined, observed: {} }
+    const at = ago(-2 * 60 * minute)
+    const conditions = [
+      wait({ id: 'w1', spec: 'checks:acme/api@release/1.2', kind: 'commit_checks', number: undefined }),
+      wait({ id: 'w2', ...other, spec: 'run:run_2:reported', kind: 'run_reported', run_id: 'run_2' }),
+      wait({ id: 'w3', ...other, spec: 'terminal:build:exited', kind: 'terminal_exited', observed: { command: 'make', started_at: ago(30 * minute) } }),
+      wait({ id: 'w4', ...other, spec: 'time:24h', kind: 'time', expires_at: at, summary: 'check-back Cloudfield set while you wait on subsessions, due at 13:00:00Z on 2026-08-14' }),
+      wait({ id: 'w5', ...other, spec: 'terminal:test:exited', kind: 'terminal_exited', state: 'resolved', outcome: 'exited', observed: { command: 'go', exit_code: 2 }, resolved_at: ago(minute), delivered_at: ago(minute) }),
+    ]
+    conditions.push(wait({ id: 'w6', ...other, spec: 'Only Ada can read this.', kind: 'pr_checks' }))
+    const waiting = run({ wait_conditions: conditions })
+    setUp(waiting)
+    render(<WaitConditions run={toRecord(waiting)} inset={false} client={fakeApi()} />)
+    const row = (spec: string) => screen.getByRole('listitem', { name: spec }).textContent
+    expect(row('checks:acme/api@release/1.2')).toMatch(/^api@release\/1\.2checks finishPending/)
+    expect(row('run:run_2:reported')).toMatch(/^Migrate the storereportsPending/)
+    expect(row('terminal:build:exited')).toMatch(/^Terminal buildexitsPending.*Commandmake, running since/)
+    expect(row('time:24h')).toContain(`${clockTime(at)}PendingSet by Cloudfield, so the agent looks at its subsessions again.Since`)
+    expect(row('time:24h')).not.toMatch(/while you wait|Last checked/)
+    expect(row('Only Ada can read this.')).toMatch(/^A pull request's checksPending/)
+    expect(row('terminal:test:exited')).toMatch(/Exited.*Exit status2/)
+  })
+
+  it.each([
+    ['running since', {}, {}],
+    ['started', { paused: true }, {}],
+    ['started', { asleep_since: ago(5 * minute) }, {}],
+    ['started', {}, { consecutive_failures: 2 }],
+  ])('says a pending command is %s where the session is %o and its condition %o', (words, session, condition) => {
+    const command = wait({ spec: 'terminal:build:exited', kind: 'terminal_exited', repo: undefined, number: undefined, observed: { command: 'make', started_at: ago(30 * minute) }, ...condition })
+    const waiting = run({ wait_conditions: [command], ...session })
+    setUp(waiting)
+    render(<WaitConditions run={toRecord(waiting)} inset={false} client={fakeApi()} />)
+    expect(screen.getByRole('listitem').textContent).toContain(`Commandmake, ${words} `)
   })
 
   it('shows a target only ever read with failures as not yet verified', () => {

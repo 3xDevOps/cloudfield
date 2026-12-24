@@ -271,7 +271,7 @@ export interface RunInputRespondResult {
   status: 'answered' | 'already_answered'
 }
 
-type WaitConditionKind = 'pr_merged' | 'pr_checks' | 'run_finished'
+type WaitConditionKind = 'pr_merged' | 'pr_checks' | 'commit_checks' | 'run_finished' | 'run_reported' | 'terminal_exited' | 'time'
 export type WaitState = 'pending' | 'resolved' | 'cancelled' | 'superseded' | 'expired' | 'error'
 
 interface WaitChecks {
@@ -288,6 +288,10 @@ interface WaitObserved {
   merged_at?: string
   checks?: WaitChecks
   run_status?: string
+  /** The program a terminal condition's terminal runs, or the terminal's name when the server did not record it. */
+  command?: string
+  started_at?: string
+  exit_code?: number
 }
 
 export type CloseWarningKind = 'protected' | 'pull_request' | 'unmerged_work' | 'messages' | 'awaited' | 'subsessions' | 'unpublished'

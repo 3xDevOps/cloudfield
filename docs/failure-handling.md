@@ -173,20 +173,24 @@ evidence:
 | `system_fault` | Every read of the session's conditions failed for an hour, counted from the first failure or from the wait's report if later. A read that succeeds starts the hour over, and so does a server restart. Before that the wait is `source_unknown`. | `Needs you`, reason `wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken`. The server log has the read error. | Yes. |
 | `unverified` | Every condition left pending before the current turn, or its wake was delivered. A session mail wakes cannot report `waiting` with nothing to check; a Background or protected one can, and so could any session before that rule. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
-The dashboard words the same evidence as "Waiting on <condition> / checked
-2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
-fault: <condition>".
+The dashboard words the same evidence with what it waits on, since when and
+the deadline: "Waiting on checks for acme/app#7 since 14:02 / checked 2m ago /
+deadline 18:02", the same with "status unknown since 15:10" in place of the
+check, or "Wait fault: <condition>". [Session waits](watches.md#session-waits)
+lists the line for each kind of wait. A session that reported another state and
+still holds a wait shows its state and "Still waiting on ...".
 `wait` and the reason reach every workspace member, so `<condition>` says only
 what kind it is, such as `a pull request's checks` or `a set time`, never the
 repository or session, and `detail` and `error` hold nothing a read found and no
 error of a condition: those come from the owner's GitHub login and are in the
 session's `wait_conditions`, which only its owner and admins read in full
 ([session waits](watches.md#session-waits)). Session details lists each
-condition under **Waiting until** with what the server last read, when it
-checks next, its failures and whether the wake reached the agent, and
+condition under **Waiting until** with since when it waits, what the server
+last read, when it last checked and checks next, its deadline, its failures and whether the wake reached the agent, and
 **Cancel** ends a pending one.
 `cfd sessions <session-id>` prints each condition as an `until` line
-with its id, its spec and `pending` or how it ended, and `--json` carries them
+with its id, its spec and `pending` or how it ended, since when, when it was
+last checked and, while it is pending, its deadline, and `--json` carries them
 whole as `wait_conditions`.
 
 A broken wait is the only one that needs you, because only then can nothing
