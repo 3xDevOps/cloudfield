@@ -21,7 +21,7 @@ Android app all connect to that server.
 
 | Component | Runs on | What it is | Install it with |
 | --- | --- | --- | --- |
-| `cloudfield-server` | Linux, x64; arm64 only without [VM sessions](#server-prerequisites) | The server. Needs KVM and Docker. | [The install script](#the-install-script), answering `server` |
+| `cloudfield-server` | Linux, x64; arm64 only without [VM sessions](#server-prerequisites) | The server. Needs KVM and Docker. | [Step 1 of the Quickstart](../user-docs/quickstart.md#1-start-cloudfield-on-the-server) |
 | `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cloudfield gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
 | Desktop app | Linux, macOS, Windows | A window around the dashboard. Needs the CLI. | [`cloudfield gui build`](#desktop-app) |
 | Android app | Android | The dashboard on a phone. | [Download the APK for your release](#android-app) |
@@ -430,10 +430,12 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
    ```
 
 3. Make the new filesystem and mount it beside the old one. `mkfs.xfs`
-   erases `<device>`. With one disk, make a file as in [Make the data
-   disk](#make-the-data-disk), large enough for a second copy of
-   `/var/lib/aether`: use its path in place of `/dev/<device>` here and in
-   step 5, and mount it with `mount -o loop`.
+   erases `<device>`. With one disk, run only the `fallocate` and `chmod`
+   lines of [Make the data disk](#make-the-data-disk), with a size large
+   enough for a second copy of `/var/lib/aether`. Do not run the rest of that
+   block: it mounts the empty filesystem over your data. Use the file's path
+   in place of `/dev/<device>` here and in step 5, and mount it with `mount
+   -o loop`.
 
    ```sh
    sudo mkfs.xfs -m reflink=1 /dev/<device>
@@ -2379,8 +2381,10 @@ day. Before you start the update:
    **Relaunch** or `cloudfield reopen <session-id>`, and wake
    [sessions asleep for more than two days](#upgrading-to-sandboxes-released-after-48-hours-without-use).
    Their work is saved to their branches; those files are not.
-4. With `session-runtime vm`, [move the data directory to XFS](#moving-the-data-directory-to-xfs).
-   On another filesystem the update stops with the reason and v0.10.0 goes on.
+4. With `session-runtime vm`, [move the data directory to XFS](#moving-the-data-directory-to-xfs),
+   but stop before that section's last step, which updates the server: back up
+   first. On another filesystem the update stops with the reason and v0.10.0
+   goes on.
 5. Stop the server with `sudo systemctl stop aether-server` and back up
    [the data directory](#what-lives-in-the-data-directory) and `/etc/aether`.
    v0.10.0 cannot open the database afterwards. Start the server again.
