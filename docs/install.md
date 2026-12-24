@@ -438,6 +438,7 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
    -o loop`.
 
    ```sh
+   sudo apt-get install -y xfsprogs rsync
    sudo mkfs.xfs -m reflink=1 /dev/<device>
    sudo mkdir /mnt/cloudfield-xfs
    sudo mount /dev/<device> /mnt/cloudfield-xfs
@@ -573,8 +574,10 @@ link, the script prints the `ln` error and the install still succeeds.
 The closing steps name a command on this machine by its new name only where
 that name, link or file, runs the CLI just installed and `PATH` finds it there.
 
-- `--role server` with no terminal installs the binaries, then exits 1 with
-  instructions for [first boot](#first-boot).
+- `--role server` with no terminal installs the binaries, then exits 1 and
+  prints the command to run next: `sudo cloudfield-server install
+  --session-runtime vm`, or `sudo cloudfield-server update --version <tag>`
+  where the server's unit already exists.
 - When `sudo` fails, for example because it needs a password and there is no
   terminal, the script exits 1. If it was installing `cloudfield` alone, as on
   macOS or with `--client`, it names the install that needs no `sudo`:
@@ -2394,6 +2397,10 @@ Then update, on the server:
 ```sh
 sudo cloudfield-server update
 ```
+
+Do not upgrade by rerunning the install script. It replaces the program first,
+so the server restarts on v0.11.0 without the copy of the database that lets a
+failed first start go back to v0.10.0.
 
 ### Upgrading to GitHub sign-in
 

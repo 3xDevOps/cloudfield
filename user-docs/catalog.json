@@ -1,5 +1,5 @@
 {
-  "release": "v0.10.0",
+  "release": "v0.11.0",
   "guides": [
     {
       "file": "README.md",
@@ -14,7 +14,7 @@
       "file": "quickstart.md",
       "slug": "quickstart",
       "order": 2,
-      "wordCap": 650,
+      "wordCap": 700,
       "title": "Quickstart",
       "group": "Start here",
       "description": "Run Cloudfield on Linux and review your first change with Codex."

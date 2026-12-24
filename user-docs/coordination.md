@@ -25,7 +25,7 @@ endpoint won’t put that endpoint on the other branch.
 
 ## Resolve an overlap
 
-When two sessions edit the same file in their main project, the **Board**
+When two sessions edit the same file in their main project, **Home**
 shows a warning. Open the warning to see the files. The agents can still
 work while you decide what to do.
 

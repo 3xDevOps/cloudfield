@@ -14,8 +14,8 @@ terminal instead.
 
 ## Virtual machines won’t start
 
-Each session runs in its own virtual machine. On the server,
-`sudo cloudfield-server vm install` stops at the first thing it can’t use.
+Each session runs in its own virtual machine. The server’s installer
+stops at the first thing it can’t use.
 
 **`session VMs need KVM: open /dev/kvm: no such file or directory`** means
 virtualization is off or missing. So does an error from `ls /dev/kvm`.
@@ -29,35 +29,39 @@ Install Ubuntu Server 24.04 from its server image, which comes with 6.8.
 **`session VMs need an x86-64 host`** means the server has an Arm
 processor. Use an x64 server.
 
-Does `uname -r` show 6.15 or newer? A session on v0.10.0 can freeze there.
-Start the server with a kernel from 6.8 to 6.14. Ubuntu’s cloud images often
-come with a newer one. The packages `linux-aws-lts-24.04`,
-`linux-azure-lts-24.04` and `linux-gcp-lts-24.04` stay on 6.8. Install the one
-for your cloud, remove the newer kernel and restart. To free a frozen session,
-find “guest kernel freezes” in
-[the full manual](../docs/failure-handling.md#what-happens-when).
+**`session VMs need the data directory on XFS with reflink`** means
+`/var/lib/aether` isn’t on an XFS disk yet. On a new server,
+[prepare the data disk](quickstart.md#prepare-the-data-disk). If the server
+already holds your work,
+[move it to an XFS disk](../docs/install.md#moving-the-data-directory-to-xfs).
+Formatting a disk erases it.
+
+**`Docker does not answer`**, or an error that names `docker.service`, means
+Docker Engine isn’t running or is the snap version.
+[Install Docker Engine](https://docs.docker.com/engine/install/ubuntu/), then
+start the service again.
 
 **Any other error**, such as a failed download or `apt-get` step: wait a
-minute, then run `sudo cloudfield-server vm install` again. Repeating it is
-safe.
+minute, then run the same command again. Repeating it is safe.
 
 After a fix, repeat the [check in the Quickstart](quickstart.md#before-you-start).
-If you already installed the server, run `sudo cloudfield-server vm install`
-again. Go on when it ends without an error.
-[See which AWS servers work](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/install.md#hosts-for-vm-sessions).
+Then run `sudo cloudfield-server install --session-runtime vm` again.
+[See which AWS servers work](../docs/install.md#hosts-for-vm-sessions).
 
-Is your server older than this guide? Its sessions may still run without
-virtual machines. Turn them on with the
-[same two commands](quickstart.md#1-start-cloudfield-on-the-server), then run
-`sudo systemctl restart aether-server`.
+## Updating from v0.10.0
+
+An old server doesn’t take v0.11.0 by itself. Read
+[what changes and what to do first](../docs/install.md#upgrading-from-v0100).
+You can’t go back afterwards, so make a backup.
 
 ## The dashboard won’t connect
 
 **`not linked`** means this computer still needs a server. Use your
 [invitation](join.md) or [claim your own server](quickstart.md#2-connect-from-your-computer).
 
-**`pending approval`** means an admin needs to approve your membership.
-Send them your account name. Keep invitation links and device codes private.
+**`this server signs people in with GitHub`** means it no longer takes SSH
+keys or invite codes. Run `cloudfield login`. If you still can’t get in, ask
+an admin to link your GitHub account to your membership.
 
 **`disconnected since`** appears in the relay status on the server.
 If you run that server, read the reason on the same line. Check the
