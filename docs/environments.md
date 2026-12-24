@@ -670,8 +670,8 @@ terminal, assistant and agent updater, and the
 browser runs inside the session's VM.
 
 ```sh
-sudo cfd-server config set session-runtime vm
-sudo cfd-server vm install
+sudo cfd-server vm install &&
+sudo cfd-server config set session-runtime vm &&
 sudo systemctl restart cloudfield-server
 ```
 

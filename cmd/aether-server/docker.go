@@ -43,7 +43,7 @@ func checkDocker(w io.Writer) bool {
 		return true
 	}
 	_, _ = fmt.Fprintf(w, "Docker does not answer: %v\n", err)
-	_, _ = fmt.Fprintln(w, "The server runs every agent in a Docker container, so runs fail until Docker answers.")
+	_, _ = fmt.Fprintln(w, "The server needs Docker, so sessions fail until Docker answers.")
 	_, _ = fmt.Fprintf(w, "Install or start Docker: %s\n\n", dockerInstall)
 	return false
 }

@@ -234,7 +234,8 @@ room to work in: one session may use up to 32 GiB (`run-disk`,
 [Server options](#server-options)), and its saved memory comes on top.
 
 **A machine with an empty second disk**, the recommended way. Find the disk,
-one with nothing under `FSTYPE` and `MOUNTPOINTS`:
+one with no partitions listed under it and nothing under `FSTYPE` and
+`MOUNTPOINTS`:
 
 ```sh
 lsblk -f
@@ -245,33 +246,33 @@ lsblk -f
 > `<disk>`, in both lines below, and check it twice.
 
 ```sh
-sudo apt-get install -y xfsprogs
-sudo mkfs.xfs /dev/<disk>
-sudo mkdir -p /var/lib/aether
-echo "UUID=$(sudo blkid -s UUID -o value /dev/<disk>) /var/lib/aether xfs defaults 0 0" | sudo tee -a /etc/fstab
-sudo systemctl daemon-reload
+sudo apt-get install -y xfsprogs &&
+sudo mkfs.xfs /dev/<disk> &&
+sudo mkdir -p /var/lib/aether &&
+echo "UUID=$(sudo blkid -s UUID -o value /dev/<disk>) /var/lib/aether xfs defaults 0 0" | sudo tee -a /etc/fstab &&
+sudo systemctl daemon-reload &&
 sudo mount /var/lib/aether
 ```
 
 **A machine with one disk.** Keep the XFS filesystem in a file, here one of
-100 GiB:
+100 GiB. Run `df -h /var/lib` first and pick a size that leaves at least
+30 GB free for the system and Docker's images:
 
 ```sh
-sudo apt-get install -y xfsprogs
-sudo fallocate -l 100G /var/lib/cloudfield.xfs
-sudo chmod 600 /var/lib/cloudfield.xfs
-sudo mkfs.xfs /var/lib/cloudfield.xfs
-sudo mkdir -p /var/lib/aether
-echo "/var/lib/cloudfield.xfs /var/lib/aether xfs loop 0 0" | sudo tee -a /etc/fstab
-sudo systemctl daemon-reload
+sudo apt-get install -y xfsprogs &&
+sudo fallocate -l 100G /var/lib/cloudfield.xfs &&
+sudo chmod 600 /var/lib/cloudfield.xfs &&
+sudo mkfs.xfs /var/lib/cloudfield.xfs &&
+sudo mkdir -p /var/lib/aether &&
+echo "/var/lib/cloudfield.xfs /var/lib/aether xfs loop 0 0" | sudo tee -a /etc/fstab &&
+sudo systemctl daemon-reload &&
 sudo mount /var/lib/aether
 ```
 
-`chmod 600` keeps other users of the machine from reading the server's data
-through the file. Pick a size that leaves the root disk free room for the
-system and Docker's images: the server also keeps a reserve free on Docker's
-filesystem ([Server prerequisites](#server-prerequisites)). A partition or a
-disk of its own is faster than a file.
+If `fallocate` says `No space left on device`, it has filled the disk: run
+`sudo rm /var/lib/cloudfield.xfs` and pick a smaller size. `chmod 600` keeps
+other users of the machine from reading the server's data through the file.
+A partition or a disk of its own is faster than a file.
 
 Either way, close the directory to other users, as the server does when it
 makes it itself, and check the mount:
@@ -281,7 +282,8 @@ sudo chmod 700 /var/lib/aether
 findmnt -no FSTYPE,TARGET -T /var/lib/aether   # must print xfs /var/lib/aether
 ```
 
-Go on to [the install script](#the-install-script) only once it does.
+Only once it does, install the server with the two commands in [step 1 of the
+Quickstart](../user-docs/quickstart.md#1-start-cloudfield-on-the-server).
 
 ### Check and prepare the host
 
@@ -325,8 +327,8 @@ sudo cfd-server install --session-runtime vm   # a new server
 On a server already installed or set up:
 
 ```sh
-sudo cfd-server config set session-runtime vm
-sudo cfd-server vm install
+sudo cfd-server vm install &&
+sudo cfd-server config set session-runtime vm &&
 sudo systemctl restart cloudfield-server
 ```
 
@@ -427,7 +429,11 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
    sudo systemctl stop 'aether-vm-*'
    ```
 
-3. Make the new filesystem and mount it beside the old one:
+3. Make the new filesystem and mount it beside the old one. `mkfs.xfs`
+   erases `<device>`. With one disk, make a file as in [Make the data
+   disk](#make-the-data-disk), large enough for a second copy of
+   `/var/lib/aether`: use its path in place of `/dev/<device>` here and in
+   step 5, and mount it with `mount -o loop`.
 
    ```sh
    sudo mkfs.xfs -m reflink=1 /dev/<device>
@@ -937,6 +943,10 @@ certificate SHA-256, as `apksigner verify --print-certs` prints it, is
 
 ## First boot
 
+A new server that runs sessions in virtual machines needs none of these
+questions: `sudo cloudfield-server install --session-runtime vm` sets it up
+([Quickstart](../user-docs/quickstart.md#1-start-cloudfield-on-the-server)).
+
 `cloudfield-server setup` sets the server up as a systemd service. The install
 script runs it when you answer `server`; to run it yourself:
 
@@ -997,8 +1007,8 @@ before you start the service
 ([Hosts for VM sessions](#hosts-for-vm-sessions)):
 
 ```sh
+sudo cfd-server vm install &&
 sudo cfd-server config set session-runtime vm
-sudo cfd-server vm install
 ```
 
 Then start it:
@@ -2355,21 +2365,25 @@ v0.11.0: nobody there was asked, and the update cannot be undone. Unless a
 person started the update, v0.11.0 puts v0.10.0 back at its first start,
 before it opens the database, and `cloudfield server update --status` reads
 `rolled_back`, with an error that says it `waits for a person to start the
-update`. The server is away for the length of a restart. It tries again only
-when a newer release comes out. Before you start the update:
+update`. The server is away for the length of a restart. It tries again
+when a newer release comes out, so on the nightly channel up to a few times a
+day. Before you start the update:
 
-1. Stop the server and back up [the data directory](#what-lives-in-the-data-directory)
-   and its config. v0.10.0 cannot open the database afterwards.
-2. Copy out the files git ignores, such as `.env`, that you still need from
-   [closed sessions](#upgrading-to-sandboxes-removed-at-a-sessions-end) and
-   from [sessions asleep for more than two days](#upgrading-to-sandboxes-released-after-48-hours-without-use).
-   Their work is saved to their branches; those files are not.
-3. Everyone needs a GitHub account. Members who sign in with an SSH key are
+1. Check that `uname -r` shows Linux 5.14 or newer, or 6.8 or newer with
+   `session-runtime vm`.
+2. Everyone needs a GitHub account. Members who sign in with an SSH key are
    locked out until you [link theirs](#upgrading-to-github-sign-in).
+3. While v0.10.0 still runs, copy out the files git ignores, such as `.env`,
+   that you still need. Open a
+   [closed session](#upgrading-to-sandboxes-removed-at-a-sessions-end) with
+   **Relaunch** or `cloudfield reopen <session-id>`, and wake
+   [sessions asleep for more than two days](#upgrading-to-sandboxes-released-after-48-hours-without-use).
+   Their work is saved to their branches; those files are not.
 4. With `session-runtime vm`, [move the data directory to XFS](#moving-the-data-directory-to-xfs).
    On another filesystem the update stops with the reason and v0.10.0 goes on.
-5. Check that `uname -r` shows Linux 5.14 or newer, or 6.8 or newer with
-   `session-runtime vm`.
+5. Stop the server with `sudo systemctl stop aether-server` and back up
+   [the data directory](#what-lives-in-the-data-directory) and `/etc/aether`.
+   v0.10.0 cannot open the database afterwards. Start the server again.
 
 Then update, on the server:
 
@@ -2501,8 +2515,8 @@ its work, and is kept otherwise
   sandbox, as do installed packages and processes, and with a checkout the
   pass above deletes. An Isolated session's changes to your home, its
   agent's conversation among them, live in its sandbox and go too. Before
-  updating, **Resume** each closed session whose ignored files you still
-  need and copy them out, and each closed Isolated session whose
+  updating, **Resume** (**Relaunch** on v0.10.0) each closed session whose
+  ignored files you still need and copy them out, and each closed Isolated session whose
   conversation you still need: an open session keeps its sandbox and its
   checkout.
 - **Retired options.** `checkout-ttl` and `run-container-ttl` are gone.
