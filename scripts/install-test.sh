@@ -571,6 +571,16 @@ printed "did not set up the server: cfd-server setup asks questions and there is
 printed "sudo cfd-server install --session-runtime vm"
 not_printed "This machine is your server"
 
+reset "--role server, no terminal, unit already installed"
+touch "$AETHER_UNIT_PATH"
+status=0
+# shellcheck disable=SC2086
+$guard env AETHER_TTY="$tmp/no-such-tty" sh "$script" --role server >"$out" 2>&1 || status=$?
+[ "$status" != 0 ] || fail "installer exited 0 without restarting the server"
+not_ran "aether-server setup"
+printed "sudo cfd-server update --version v0.0.0-test"
+not_printed "install --session-runtime vm"
+
 # --- --role client: aether gui build runs --------------------------------
 
 reset "--role client"

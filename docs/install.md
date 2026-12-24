@@ -573,8 +573,10 @@ link, the script prints the `ln` error and the install still succeeds.
 The closing steps name a command on this machine by its new name only where
 that name, link or file, runs the CLI just installed and `PATH` finds it there.
 
-- `--role server` with no terminal installs the binaries, then exits 1 with
-  instructions for [first boot](#first-boot).
+- `--role server` with no terminal installs the binaries, then exits 1 and
+  prints the command to run next: `sudo cloudfield-server install
+  --session-runtime vm`, or `sudo cloudfield-server update --version <tag>`
+  where the server's unit already exists.
 - When `sudo` fails, for example because it needs a password and there is no
   terminal, the script exits 1. If it was installing `cloudfield` alone, as on
   macOS or with `--client`, it names the install that needs no `sudo`:

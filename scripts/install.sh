@@ -946,6 +946,10 @@ run_server_setup() {
 		fi
 	fi
 	if [ "$have_tty" = no ]; then
+		if [ -f "$UNIT_PATH" ]; then
+			die "installed ${replaced}, but did not restart the server, because there is no terminal. Restart it onto this binary:
+  ${setup_sudo:+sudo }${server_name} update --version ${VERSION}"
+		fi
 		die "installed ${replaced}, but did not set up the server: ${server_name} setup asks questions and there is no terminal. Set it up with flags instead:
   ${setup_sudo:+sudo }${server_name} install --session-runtime vm"
 	fi
