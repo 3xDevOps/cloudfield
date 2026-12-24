@@ -6,9 +6,8 @@ For a supported agent, Cloudfield runs the installer when you click
 `cloudfield agent add <name>`. It installs into your [environment](environments.md),
 your personal sandbox on the server. Your sessions use that installation.
 
-On v0.10.0, [sign in to Codex](#codex) with a device code.
-**Developer nightly** notes describe newer options for fast iteration. If your release lacks the `cfd`
-shortcut, use `cloudfield` throughout this guide.
+If your client lacks the `cfd` shortcut, use `cloudfield` throughout this
+guide.
 
 ## Supported agents
 
@@ -30,7 +29,7 @@ agent once without input, commits the result and exits.
 | `opencode` | OpenCode | `opencode auth login` | Never auto-updated; reports no usage |
 | `pi` | pi | `/login` inside `pi` | None known |
 
-What each agent can do (side questions require a developer nightly):
+What each agent can do:
 
 | `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Side questions | Unwind | Set up suggests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -101,11 +100,7 @@ You do this once per agent, per person.
    `cloudfield agent add codex --enhanced`. For Standard, use
    `cloudfield agent add <name>`.
 
-   On v0.10.0, run the command with your environment's main terminal at
-   a shell prompt. The CLI runs the installer in that terminal and leaves
-   you there. Wait for it to finish and type `exit` to return to your computer.
-
-   **Developer nightly.** For a shipped agent, the CLI opens a new tab of your
+   For a shipped agent, the CLI opens a new tab of your
    environment's terminal, named `install-<name>-<six letters or digits>`,
    types `sh -c '<install command>' && exit` into it and attaches your
    terminal until the tab closes. A successful install closes the tab; a
@@ -130,15 +125,7 @@ You do this once per agent, per person.
 
    Run `cloudfield` on your computer. It is not installed in the environment.
 
-2. Sign in. On v0.10.0, click **Log in** for the installed agent
-   on the **Agents** page. If setup is still open, continue there. Choose
-   **Copy login command**, paste it at a shell prompt in the environment
-   terminal, check the command and press Enter. For the CLI, run
-   `cloudfield agent login <name>` on your computer with the same terminal
-   free. Complete sign-in. Before typing `exit` at the main shell prompt,
-   save any work in other environment tabs. They close too.
-
-   **Developer nightly.** **Agents** > **Sign in** on the agent's row opens
+2. Sign in. **Agents** > **Sign in** on the agent's row opens
    the sign-in dialog ([agents.md](agents.md#sign-in-from-the-dashboard)).
    In **Onboarding → Agent**, choose **Sign in** beside an installed Claude
    Code, or **Sign in to Claude Code** after installation. **Use the terminal
@@ -235,9 +222,8 @@ them it fails with `timeout: not found` and exit status 127.
 
 ### Use an API key
 
-**Developer nightly.** For [Codex](#codex), save the key for all session
-modes with `cloudfield agent login codex --with-api-key`. On v0.10.0 use
-[device sign-in](#codex).
+For [Codex](#codex), save the key for all session modes with
+`cloudfield agent login codex --with-api-key`.
 
 For an agent that reads a key from the environment, a workspace secret
 supplies it to sessions in one workspace. For example, for Claude Code run
@@ -292,7 +278,7 @@ While the server knows a login is signed out:
 | --- | --- |
 | Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in again**, which opens the sign-in dialog in place, on every page but Agents and the refused session, which show it themselves |
 | **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
-| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem. On a developer nightly, choose **Sign in again** on the row where supported. Otherwise follow **Sign-in options** or the CLI instructions. **Open Agents** takes you to the full list. |
+| **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem. Choose **Sign in again** on the row where supported. Otherwise follow **Sign-in options** or the CLI instructions. **Open Agents** takes you to the full list. |
 | **New session** page | **Signed out** or **Sign-in refused** on the account or agent, in the notes line under the options with **Sign in**; open the notes for the problem |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cfd status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cfd agent login claude` |
@@ -386,8 +372,7 @@ describes the question at `/login` and lists settings, such as
 ([Claude Code authentication](https://code.claude.com/docs/en/authentication#sign-in-without-an-api-key)).
 The table below says where each is kept by what was saved.
 
-**Developer nightly.** The dashboard's
-sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
+The dashboard's sign-in dialog asks **Claude subscription** or **Anthropic Console** and runs
 the matching command; the CLI runs the second with `cloudfield agent login
 claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-console)).
 `/status` shows which credential is active. Where the login lands depends on
@@ -531,8 +516,7 @@ Open the URL and enter the one-time code.
 Enable device codes in your ChatGPT security settings or
 your ChatGPT workspace permissions ([OpenAI](https://learn.chatgpt.com/docs/auth)).
 
-**Developer nightly.** API key sign-in and named Codex logins require a
-newer release than v0.10.0. For API billing, run
+For API billing, run
 `cloudfield agent login codex --with-api-key` instead. It prompts with
 input hidden or reads one key from stdin (up to
 4096 printable ASCII bytes without spaces, with an optional final newline).
@@ -834,9 +818,7 @@ update it`.
 
 To have Cloudfield update it, install the agent again, with **Set up** or
 `cloudfield agent add <name>`. This replaces the file or link in `~/.local/bin`
-with the `npm` one. Your sign-in and settings stay. On v0.10.0, delete that
-file or link in `cloudfield terminal` first, or the install fails with
-`npm error EEXIST: file already exists`.
+with the `npm` one. Your sign-in and settings stay.
 
 Cloudfield does not roll an update back. To turn updates off for the whole
 server, run `sudo cfd-server config set agent-update false` (`cloudfield-server`

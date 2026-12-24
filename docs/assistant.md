@@ -17,9 +17,9 @@ To install a tool for future sessions, use your
 [environment](environments.md#install-tools-in-your-environment) and choose
 **Save environment** for system packages.
 
-**Developer nightly.** These builds for rapid iteration also let you
-[turn off the Assistant](#turn-it-off), ask [side questions](#side-questions),
-manage [grants](#grants-and-pause) and choose a [model](#model).
+You can also [turn off the Assistant](#turn-it-off), ask
+[side questions](#side-questions), manage [grants](#grants-and-pause) and
+choose a [model](#model).
 
 ## Where it runs
 
@@ -355,25 +355,10 @@ Codex. An agent is ready when you signed it in for the assistant; a sign-in in
 your environment does not count, because your sessions can change it. A row that
 is not ready says `Not signed in for the assistant` and has **Sign in**.
 
-**Developer nightly.** Open the Assistant and choose **Sign in** beside Claude
+Open the Assistant and choose **Sign in** beside Claude
 Code or Codex. Close the panel to continue without the Assistant.
-**On v0.10.0**, the first time you open the panel, while no agent has ever
-been signed in for the assistant, the panel starts the sign-in of the first agent the server
-lists, Claude Code before Codex. It never starts one on its own again: the
-server reports `sign_in_recorded` in the assistant status once any agent's
-sign-in has begun (`<data>/assistant/<member>/signin/started`, kept when a
-sign-in is abandoned or forgotten), and the dashboard starts at most one per
-page load.
-Otherwise select **Sign in** on a row.
 
-On **v0.10.0**, follow the steps for the agent you chose.
-
-- **Claude Code** - Select **Open Claude sign-in**. Sign in and paste the
-  code from the browser into **Paste the code**. Select **Send code**.
-- **Codex** - Select **Copy code**, then **Open Codex sign-in**.
-  Enter that code in the browser and complete sign-in.
-
-**Developer nightly.** Use **Open sign-in page** or **Copy link**. For Claude
+Use **Open sign-in page** or **Copy link**. For Claude
 Code, use **Paste code** in the panel. For Codex, copy the code from the
 sign-in terminal.
 

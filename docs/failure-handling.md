@@ -15,8 +15,6 @@ versions before following instructions for a different release.
 - **`not linked`** - If a teammate invited you, follow
   [Join the server](teams.md#join-the-server). If you set up the server,
   return to the [quickstart](quickstart.md).
-- **`pending approval`** - On v0.10.0, ask a server admin to check your
-  membership. Run the status check again after approval.
 - **No workspace** - A workspace is a repository and its sessions.
   Ask the person who invited you to [grant access](teams.md#workspace-access)
   to the repository you need. Check that its name appears under `workspace`.
@@ -28,6 +26,12 @@ versions before following instructions for a different release.
 - **A launch fails** - Keep the exact error. Check
   [launch and mirror failures](#launch-and-mirror-failures) or
   [the workspace budget](teams.md#budgets).
+- **`session VMs need the data directory on XFS with reflink: ...`** - The
+  person who runs the server puts its data directory on XFS made with
+  `reflink=1`. On a new server, [make the data disk](install.md#make-the-data-disk).
+  On an existing one, [move the data directory](install.md#moving-the-data-directory-to-xfs).
+  When the error ends in `no space left on device`, free
+  [disk space](#recover-from-disk-pressure) instead.
 - **The server is short of resources** - Ask the operator to check
   [disk space](#recover-from-disk-pressure) or [memory](#recover-from-memory-pressure)
   before retrying.
@@ -54,20 +58,12 @@ relevant lines.
 
 ## Reading the recovery tables
 
-The steps above cover v0.10.0. The detailed reference
-below also covers developer nightly builds for rapid iteration. On v0.10.0,
-use `cloudfield` for `cfd` and `cloudfield-server` for `cfd-server`.
-
-On **v0.10.0** use [Relaunch](#relaunching-a-closed-session) for a closed
-session. The **Resume** steps for ended sessions and idle release, and the
-per-session disk limit, below apply to developer nightly builds.
-
 A session is one agent working on one task in its own sandbox on the server.
 While it is live its status is `running` or `needs-attention`; when it ends it
 is `completed`, `failed`, `interrupted`, `merged` or `abandoned`. The reason
 shown beside the status says why it is there.
 
-Quoted server errors on v0.10.0 may use the older executable name
+Errors an older server prints may use the older executable name
 ([Old names](install.md#old-names)).
 
 ## What happens when
@@ -100,7 +96,7 @@ Quoted server errors on v0.10.0 may use the older executable name
 | An SSH connection drops during an attach | The dashboard's terminal reconnects. `cfd attach` and `cfd terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
 | A `cfd forward` connection drops | The local port stops answering. | Closes both ends of the tunnel. | Run `cfd forward <run-id|terminal> <port>` again. |
 | A pause of a session in a VM fails because its guest cannot freeze the session, such as one whose cgroup tree is gone | The pause fails with the guest's error, which ends `: the session runs on`, for example `vm runtime: pause VM <id>: guest: freeze the session: rpc error: code = Internal desc = freeze the session: open /sys/fs/cgroup/session/cgroup.freeze: no such file or directory: the session runs on`. The session reads as running. | Records the session as running, since a guest that answers a freeze with a failure has thawed back whatever it froze. Its agent and terminals go on, and a server restart reconnects to them. A freeze the guest did not answer in time is thawed back by the server; only when that thaw fails too does the VM stay recorded as paused. | Retry the pause. A guest that refuses every pause cannot be paused for as long as the session lives. |
-| A session VM's guest kernel freezes, some vCPUs halted for good and the rest spinning while they wait for them | The session reads **Waiting** (**Possibly stalled** for an Enhanced session), `stalled: no output or file changes for <duration>`. The dashboard reports `server did not answer dev.terminal.list within 1m0s`, and `cfd ssh <session-id>` signs in but runs nothing. The server logs `scheduler: read container memory events run=<id> ... guest: stats: rpc error: code = DeadlineExceeded` every 30 seconds. On the host, `systemctl status aether-vm-<run id>.service` lists the VM's `cloud-hypervisor` process, and `top -H -p <its pid>` shows some `vcpu<n>` threads at a whole CPU and the others at none. | Nothing. On developer nightly builds the release's guest kernel has no paravirtual spinlocks, which removes the known cause: a host kernel from Linux 6.15 on can drop the wake-up of a vCPU halted on one. On v0.10.0, or with a `vm-kernel` built with them, any session VM can freeze this way, and a VM booted by an earlier release, a spare session's included, keeps the risk until it next starts from its disks. | As root on the host, send the VM one NMI: `curl -sS --fail -w '%{http_code}\n' --unix-socket <data dir>/vm/<run id>/api.sock -X PUT http://localhost/api/v1/vm.nmi` prints `204`. The halted vCPUs wake, `<data dir>/vm/<run id>/console.log` shows `Uhhuh. NMI received for unknown reason`, and the session carries on with every process. On a developer nightly build, **Free sandbox** (`cfd free <session-id>`) moves the session onto the current kernel: its next message starts a new VM, and the processes it ran end ([Free a sandbox now](#free-a-sandbox-now)). |
+| A session VM's guest kernel freezes, some vCPUs halted for good and the rest spinning while they wait for them | The session reads **Waiting** (**Possibly stalled** for an Enhanced session), `stalled: no output or file changes for <duration>`. The dashboard reports `server did not answer dev.terminal.list within 1m0s`, and `cfd ssh <session-id>` signs in but runs nothing. The server logs `scheduler: read container memory events run=<id> ... guest: stats: rpc error: code = DeadlineExceeded` every 30 seconds. On the host, `systemctl status aether-vm-<run id>.service` lists the VM's `cloud-hypervisor` process, and `top -H -p <its pid>` shows some `vcpu<n>` threads at a whole CPU and the others at none. | Nothing. v0.11.0 has the fix, v0.10.0 does not. The guest kernel of v0.11.0 has no paravirtual spinlocks, which removes the known cause: a host kernel from Linux 6.15 on can drop the wake-up of a vCPU halted on one. On v0.10.0, or with a `vm-kernel` built with them, any session VM can freeze this way, and a VM booted by an earlier release, a spare session's included, keeps the risk until it next starts from its disks. | As root on the host, send the VM one NMI: `curl -sS --fail -w '%{http_code}\n' --unix-socket <data dir>/vm/<run id>/api.sock -X PUT http://localhost/api/v1/vm.nmi` prints `204`. The halted vCPUs wake, `<data dir>/vm/<run id>/console.log` shows `Uhhuh. NMI received for unknown reason`, and the session carries on with every process. Once the server runs v0.11.0, **Free sandbox** (`cfd free <session-id>`) moves the session onto the current kernel: its next message starts a new VM, and the processes it ran end ([Free a sandbox now](#free-a-sandbox-now)). |
 | An operation on one session never returns, such as a pause its container runtime does not answer | A pause, resume or mode switch of that session waits for it. A close or kill answers after 20 seconds with the session ending. The dashboard reports `server did not answer <method> within 1m0s`; an agent's `aether-internal subsession cancel` gives up after 30 seconds. | Ends each waiting request when its caller gives up, with `wait for another operation on session <id> to finish: context canceled`, and leaves the session as it was. A wake of the session while it sleeps waits until its own time runs out instead (3 minutes, longer for a saved VM), then shows **Wake failed** with `wake the session: wait for another operation on session <id> to finish: context deadline exceeded`. These waits for a stuck session have no limit: the session's end, which reads ending meanwhile, and every end that waits to be tried again, since those go one at a time ([How a session ends](#how-a-session-ends)); deleting the workspace of a closed one, which holds up every launch; and the stop or close of a subsession whose parent ended, which keeps queued subsessions from starting. | Retry. Only a server restart ends an operation that never returns; sessions whose sandboxes survive keep their status (first row). |
 | A launch is still waiting for its turn when its caller gives up | The dashboard reports `server did not answer run.launch within 1m0s`. | Launches are admitted one at a time, and wait as well for a resume of a closed session, an environment terminal's start, a workspace import or a mirror refresh in progress. One not yet admitted is dropped, so no session appears later; one already admitted keeps starting. | Launch again. |
 | A launch cannot refresh the workspace mirror | The launch fails with `gitengine: mirror <kind> for branch "<branch>": <diagnostic>`. No session is created. | Never falls back to an older base on its own. | [Launch and mirror failures](#launch-and-mirror-failures). |
@@ -919,7 +915,7 @@ described above, and a woken Docker session, like a running one, is not. To
 free space yourself:
 
 1. Open **Insights → System** to see what uses the space.
-2. Delete sessions you no longer need with **Delete run** or `cfd delete
+2. Delete sessions you no longer need with **Delete session** or `cfd delete
    <session-id>`. That removes the checkout, transcript and records; the
    published branch, the timeline and the cost totals stay.
 3. Discard checkouts Cloudfield keeps for work their branches lack, once you
@@ -2756,8 +2752,6 @@ next wake starts the agent and restores its conversation.
 
 ## Idle release
 
-**Developer nightly.** For v0.10.0 see [Relaunch](#relaunching-a-closed-session).
-
 An open Standard or Enhanced session that nobody uses for
 `--run-release-after` (default `48h`) gives up its sandbox. Cloudfield saves
 its work as an end does and removes the container or VM, and the session
@@ -3028,9 +3022,6 @@ release and no hold logged.
 
 ## Disk limit per session
 
-**Developer nightly.** For low disk space on v0.10.0, see
-[Recover from disk pressure](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#recover-from-disk-pressure).
-
 Cloudfield holds what a session's sandbox takes of the server's disk, as
 counted below, to `--run-disk` (default 32 GiB). In a session's virtual
 machine (VM), a write past the limit fails with `No space left on device`
@@ -3221,48 +3212,16 @@ files and tool settings you need outside the sandbox. A closed session's
 history can outlast its files. [Your home](environment-home.md#what-persists)
 has a separate lifetime.
 
-### Relaunching a closed session
-
-On **v0.10.0**, **Close** tries to commit and publish to the session
-branch. Check for the expected commit afterwards. A closed session alone
-does not confirm that the commit or push succeeded. A retained session
-shows a deadline for **Relaunch**. Select it where the message box was,
-or run `cloudfield reopen <session-id>` on your computer. The same session
-opens with its checkout. Closing it again sets a new deadline.
-
-| What you closed | Default time to relaunch | What comes back |
-| --- | --- | --- |
-| A virtual machine or a Docker session that started and ended in Enhanced mode | 30 days | Files and installed packages on the retained disks. Processes stop. The agent tries to restore its conversation. |
-| Other interactive Docker sessions | 7 days | The paused container and its memory. |
-| A finished Background session or a session ended with **Kill session** | None | Start a new session for the next task. |
-
-The server can close an idle session after 7 days. An administrator can
-change the retention period with `--run-container-ttl`. **Free sandbox…**
-or low disk space can end it early. Check **Details → Last reason** for
-“Its sandbox was removed when it expired”, “Its sandbox was removed early
-because disk space was low” or “Its sandbox is no longer available”.
-In `cloudfield sessions <session-id>` these appear as `retained container expired`,
-`retained container reclaimed for disk space` or `retained container unavailable`.
-
-You can still
-retrieve commits in a linked clone. Save local-only commits on another
-branch first. Run `cloudfield pull <session-id>` to update the local
-session branch, then continue there. A new session starts from the
-workspace base. **Delete session** removes the history too.
-[Full v0.10.0 retention rules](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#what-stays-after-a-session-ends).
-
-### Developer nightly
-
-These builds support rapid development. The following table and the
-sections through [Resuming an ended session](#resuming-an-ended-session)
-describe how a new sandbox replaces the old one.
+An ended session reopens in a new sandbox
+([Resuming an ended session](#resuming-an-ended-session)). This is what
+happens to the old one:
 
 | Action | Sandbox | Checkout | Resume |
 | --- | --- | --- | --- |
 | **Close** (`cfd close <session-id> --outcome completed`, `merged` or `abandoned`) and **Mark complete** | Removed by the session's end once it has committed and published the work, with every disk, the files git ignores and what was installed ([How a session ends](#how-a-session-ends)). | Removed by the end once its branch, or another branch or tag of the workspace, holds all of its work; kept otherwise, with why ([A kept checkout](#a-kept-checkout)). | In a new sandbox on its branch: **Resume** or `cfd resume <session-id>` ([Resuming an ended session](#resuming-an-ended-session)). |
 | A Background session finishes | As **Close**. | As **Close**. | As **Close**; it reopens as a Standard session. |
-| **Kill run** (`cfd kill <session-id>`) | As **Close**; the commit is a `wip:` one. | As **Close**. | As **Close**. |
-| **Delete run** (`cfd delete <session-id>`) | Removed. | Removed with the transcript and records. | No. |
+| **Kill session** (`cfd kill <session-id>`) | As **Close**; the commit is a `wip:` one. | As **Close**. | As **Close**. |
+| **Delete session** (`cfd delete <session-id>`) | Removed. | Removed with the transcript and records. | No. |
 
 Every row removes the session's browser companion, the Chromium container
 behind its Browser view. A resumed session creates a new companion when its
@@ -3956,7 +3915,7 @@ What only you can settle stays until you do:
   `session <id> has run since its resume, so its checkout may hold work no
   end has saved: close the session, whose end commits and publishes that
   work, then discard what it keeps`.
-- **Delete run** deletes the checkout with the session.
+- **Delete session** deletes the checkout with the session.
 
 A checkout disk whose VM is gone holds the only copy of the work that never
 reached the server. **Resume** is the way to it: the new sandbox's VM boots
@@ -4079,8 +4038,6 @@ and change nothing.
 
 ### Resuming an ended session
 
-**Developer nightly.** On v0.10.0 use [Relaunch](#relaunching-a-closed-session).
-
 **Resume** reopens an ended session, whatever ended it: a close, a kill, a
 failure or a server restart. The dashboard shows it wherever the session
 is shown: the session header (plain beside **Review** when the session
@@ -4196,8 +4153,6 @@ start stops it at its next step.
 `cfd-server serve` reads these from `/etc/aether/server.conf`. Set one by
 its flag name, then restart. Check each flag before using `0`.
 For example, `--run-sleep-after 0` keeps sessions awake.
-For v0.10.0 use the [release's tuning table](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/failure-handling.md#tuning).
-The table below covers developer nightly builds.
 
 ```sh
 sudo cfd-server config set stall-threshold 20m

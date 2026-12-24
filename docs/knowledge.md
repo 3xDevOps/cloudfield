@@ -1,15 +1,32 @@
 # Workspace rules and session context
 
-**Developer nightly only.** This guide is for developers iterating quickly
-on Cloudfield with Knowledge enabled for a workspace. On v0.10.0,
-use [team memory](memory.md) to share decisions.
+Knowledge keeps a workspace's rules and shows what each session received.
+It is off by default. [Turn it on](#turn-it-on) in each workspace that wants
+it, or use [team memory](memory.md) to share decisions.
+
+## Turn it on
+
+A workspace admin turns Knowledge on, one workspace at a time. The workspace
+settings and the CLI have no switch for it. Use one of these:
+
+- **The Assistant.** With the server option `assistant-actions` on, ask the
+  Assistant to turn Knowledge on in the workspace and approve
+  [its card](assistant-actions.md#workspaces).
+- **The [authenticated dashboard API](local-gateway.md#post-apiv1method).**
+  Send `POST /api/v1/workspace.settings` with `Content-Type: application/json`
+  and the body `{"workspace_id":"<id>","knowledge":true}`. Replace
+  `<id>` with the workspace ID.
+
+Then reopen **Memory**. The same call with `false` turns it off.
+
+**Never send this setting, even `false`, to a v0.10.0 server.** It ignores
+`knowledge` and resets who may message the workspace's sessions.
 
 ## The Knowledge view
 
 Open **Memory**, choose the **Knowledge** view and check the workspace at
-the start of the toolbar. Knowledge is off by default. There is no dashboard
-or CLI switch. If you cannot see the view, use [team memory](memory.md)
-instead.
+the start of the toolbar. If you cannot see the view, Knowledge is
+[off](#turn-it-on) in that workspace.
 
 The view lists the instructions that apply to sessions. Check
 each rule's text and scope. A directive is temporary, so check its
@@ -29,14 +46,8 @@ repository, paths, your own sessions or a single session.
 ## When a command or dashboard request fails
 
 - **`knowledge is not switched on in this workspace` (-32002).**
-  On v0.10.0, use team memory. To preserve the workspace's messaging
-  settings, **never send a Knowledge setting to an older server**, even
-  `false`. Ask a workspace admin to confirm the server is a developer
-  nightly that supports Knowledge. Only then can the admin enable it
-  through the [authenticated dashboard API](local-gateway.md#post-apiv1method).
-  Send `POST /api/v1/workspace.settings` with `Content-Type: application/json`
-  and the body `{"workspace_id":"<id>","knowledge":true}`. Replace
-  `<id>` with the workspace ID. Reopen **Knowledge** in that workspace.
+  Ask a workspace admin to [turn it on](#turn-it-on), or use
+  [team memory](memory.md).
 - **`changed since you opened it`.** Your edit was based on an older
   version. Read the latest text with
   `cloudfield knowledge show --workspace <workspace> <id>`.
@@ -61,7 +72,7 @@ repository, paths, your own sessions or a single session.
   `knowledge.propose`, `knowledge.activate`, `knowledge.supersede` and
   `knowledge.invalidate`. The session's Context section uses
   `knowledge.delivery`. For other operations, check
-  `cloudfield knowledge help` on the nightly client.
+  `cloudfield knowledge help`.
 
 ## The context pack
 

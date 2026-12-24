@@ -14,14 +14,14 @@ on Cloudfield. Setup can differ on those builds.
 ## What gets installed where
 
 Cloudfield has two parts. The server, `cloudfield-server`, runs on one Linux
-machine: it keeps your repositories and runs each agent in its own Docker
-container or [virtual machine](#hosts-for-vm-sessions). A
+machine: it keeps your repositories and runs each agent in its own
+[virtual machine](#hosts-for-vm-sessions). A
 client is any machine you work from: the `cloudfield` CLI, the desktop app and the
 Android app all connect to that server.
 
 | Component | Runs on | What it is | Install it with |
 | --- | --- | --- | --- |
-| `cloudfield-server` | Linux, x64 and arm64 | The server. Needs Docker. | [The install script](#the-install-script), answering `server` |
+| `cloudfield-server` | Linux, x64; arm64 only without [VM sessions](#server-prerequisites) | The server. Needs KVM and Docker. | [The install script](#the-install-script), answering `server` |
 | `cloudfield` | Linux, macOS and Windows, x64 and arm64 | The CLI. `cloudfield gui` also serves the dashboard on your machine. | [The install script](#the-install-script) or the [Windows install script](#windows-install-script) |
 | Desktop app | Linux, macOS, Windows | A window around the dashboard. Needs the CLI. | [`cloudfield gui build`](#desktop-app) |
 | Android app | Android | The dashboard on a phone. | [Download the APK for your release](#android-app) |
@@ -43,7 +43,7 @@ flowchart LR
   phone["Phone<br/>Android app"] -- "HTTPS over Tailscale" --> server
   laptop & phone -- "GitHub sign-in" --> edge["Edge relay"]
   edge -- "relays SSH" --> server
-  server -- "one container per session" --> docker["Docker"]
+  server -- "one virtual machine per session" --> vms["Session VMs"]
 ```
 
 ## Old names
@@ -76,12 +76,60 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
 
 ## Server prerequisites
 
-- Linux on amd64 or arm64 with systemd running and root access for setup.
+Each session runs in its own virtual machine
+([Hosts for VM sessions](#hosts-for-vm-sessions)). The server needs:
+
+- An x86-64 Linux machine with systemd running and root access for setup.
   A headless server is fine. Windows and macOS run only clients.
+- `/dev/kvm`: bare metal, or a cloud VM with nested virtualization.
+- Linux 6.8 or newer. `uname -r` prints the version; Ubuntu 24.04 ships 6.8.
+- The data directory, `/var/lib/aether`, on XFS. Ubuntu and Debian install on
+  ext4, so [make the data disk](#make-the-data-disk) before you install.
+- Docker Engine, running
+  ([install Docker Engine](https://docs.docker.com/engine/install/)). The
+  `aether-server` unit requires `docker.service`, so the snap package does
+  not work, and the server reads images that exist only in Docker through it.
+  Sharing an agent account
+  between members ([teams.md](teams.md#agent-accounts)) needs Docker Engine
+  26.0 or newer; `docker version --format '{{.Server.Version}}'` prints yours.
+- git, and `ssh-keygen` (package `openssh-client` on Debian and Ubuntu), which
+  git uses to sign the commits Cloudfield makes for members who connected
+  GitHub.
+- At least 2.5 GiB of available memory and 10 GiB of free disk, plus disk for
+  the images the server pulls on first use. A session starts only while 2 GiB of
+  memory (a tenth of RAM above 20 GiB) plus 512 MiB per session starting stays
+  available, and while the data and Docker filesystems keep their reserve (5%
+  of the filesystem, at least 5 GiB, at most 20 GiB; `min-free-disk` overrides
+  it) plus 1 GiB per starting session free
+  ([environments.md](environments.md#resource-limits-and-launch-admission)).
+  The data filesystem also keeps free the room to save the sessions' memory, the
+  host's RAM, at most a tenth of the filesystem and at least 4 GiB
+  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
+  `cfd-server install` warns below this.
+  The server keeps each member who launches
+  Enhanced sessions
+  [spare sessions](enhanced-sessions.md#spare-sessions) for 8 hours after
+  a launch, at most 16 at once, and makes one only while twice that memory
+  reserve plus 1 GiB stays available. A waiting spare uses no CPU. On one
+  server, 9 waiting spares whose agent omp had started held 1.4 to 1.6 GiB
+  each (`memory.current` of the VM's cgroup). A started session VM with no agent held 139 to 140 MiB in the VM
+  tests.
 - `/proc` mounted, as systemd mounts it. The server opens directories in
   checkouts and homes through `/proc/self/fd`; without it those opens fail
   with `rootfs: retain directory "<name>": ...`.
-- **Developer nightly.** Check `uname -r` for Linux 5.14 or newer.
+- Optional: Tailscale. Without it the server needs only outbound HTTPS to the
+  edge ([networking.md](networking.md)).
+- Optional: dictation, which transcribes speech on the server,
+  needs 690 MB of disk plus a 100 MB image, and 2 GiB of available
+  memory while it runs; install it with `sudo cfd-server dictation install`
+  ([dictation.md](dictation.md)).
+
+A server whose `session-runtime` is still `docker`, the option's default,
+runs every session and member environment in a Docker container. It may be
+amd64 or arm64, and needs 6 GiB of free disk but neither `/dev/kvm` nor XFS.
+For such a server:
+
+- Check `uname -r` for Linux 5.14 or newer.
   Naming which session holds a lock on a home file (`home.locks`,
   [local-gateway.md](local-gateway.md)) needs Linux 5.14 or newer, whose
   descriptor information (`/proc/<pid>/fdinfo`) carries the file's inode. On
@@ -97,47 +145,9 @@ run: sudo ln -s aether /usr/local/bin/cloudfield && sudo ln -s aether /usr/local
   server then runs staging git without a view." The release comes from
   `/proc/sys/kernel/osrelease`. Without a view, staging git is no longer
   limited to the checkout's own objects.
-- Docker Engine, running
-  ([install Docker Engine](https://docs.docker.com/engine/install/)). Every session
-  and member environment is a container, unless they run in
-  [VMs](#hosts-for-vm-sessions). The snap package does not work: the
-  `aether-server` unit requires `docker.service`. Sharing an agent account
-  between members ([teams.md](teams.md#agent-accounts)) needs Docker Engine
-  26.0 or newer; `docker version --format '{{.Server.Version}}'` prints yours.
-- git, and `ssh-keygen` (package `openssh-client` on Debian and Ubuntu), which
-  git uses to sign the commits Cloudfield makes for members who connected
-  GitHub.
-- At least 2.5 GiB of available memory and 6 GiB of free disk, plus disk for
-  the images the server pulls on first use. A session starts only while 2 GiB of
-  memory (a tenth of RAM above 20 GiB) plus 512 MiB per session starting stays
-  available, and while the data and Docker filesystems keep their reserve (5%
-  of the filesystem, at least 5 GiB, at most 20 GiB; `min-free-disk` overrides
-  it) plus 1 GiB per starting session free
-  ([environments.md](environments.md#resource-limits-and-launch-admission)).
-  A host for [VM sessions](#hosts-for-vm-sessions) needs 10 GiB of free disk
-  or more: it also keeps free the room to save its sessions' memory, the
-  host's RAM, at most a tenth of the filesystem and at least 4 GiB
-  ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)).
-  `cfd-server install` warns below this.
-  With `session-runtime vm`, the server keeps each member who launches
-  Enhanced sessions
-  [spare sessions](enhanced-sessions.md#spare-sessions) for 8 hours after
-  a launch, at most 16 at once, and makes one only while twice that memory
-  reserve plus 1 GiB stays available. A waiting spare uses no CPU. On one
-  server, 9 waiting spares whose agent omp had started held 1.4 to 1.6 GiB
-  each (`memory.current` of the VM's cgroup). A started session VM with no agent held 139 to 140 MiB in the VM
-  tests.
 - Optional: Sysbox, so agents can run Docker inside their sessions. Setup offers
   it on Ubuntu and Debian
   ([environments.md](environments.md#docker-inside-sessions)).
-- Optional: sessions in virtual machines instead of containers need an x86-64
-  host with `/dev/kvm` ([Hosts for VM sessions](#hosts-for-vm-sessions)).
-- Optional: Tailscale. Without it the server needs only outbound HTTPS to the
-  edge ([networking.md](networking.md)).
-- Optional: dictation, which transcribes speech on the server in a Docker
-  container, needs 690 MB of disk plus a 100 MB image, and 2 GiB of available
-  memory while it runs; install it with `sudo cfd-server dictation install`
-  ([dictation.md](dictation.md)).
 
 ## Hosts for VM sessions
 
@@ -212,7 +222,70 @@ findmnt -no FSTYPE,TARGET -T /var/lib/aether      # must print xfs
 xfs_info <mount point> | grep -o 'reflink=[01]'   # must print reflink=1
 ```
 
-The server checks the same thing itself: it clones a file in
+### Make the data disk
+
+Do this on a new server, before you install: installing writes the server's
+SSH host key, its identity, into `/var/lib/aether`, and a disk mounted there
+later would hide it. A server that is already installed
+[moves its data directory](#moving-the-data-directory-to-xfs) instead.
+
+`cfd-server install` warns below 10 GiB of free space. That is a floor, not
+room to work in: one session may use up to 32 GiB (`run-disk`,
+[Server options](#server-options)), and its saved memory comes on top.
+
+**A machine with an empty second disk**, the recommended way. Find the disk,
+one with nothing under `FSTYPE` and `MOUNTPOINTS`:
+
+```sh
+lsblk -f
+```
+
+> [!WARNING]
+> `mkfs.xfs` erases the disk. Put the name `lsblk` printed in place of
+> `<disk>`, in both lines below, and check it twice.
+
+```sh
+sudo apt-get install -y xfsprogs
+sudo mkfs.xfs /dev/<disk>
+sudo mkdir -p /var/lib/aether
+echo "UUID=$(sudo blkid -s UUID -o value /dev/<disk>) /var/lib/aether xfs defaults 0 0" | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload
+sudo mount /var/lib/aether
+```
+
+**A machine with one disk.** Keep the XFS filesystem in a file, here one of
+100 GiB:
+
+```sh
+sudo apt-get install -y xfsprogs
+sudo fallocate -l 100G /var/lib/cloudfield.xfs
+sudo chmod 600 /var/lib/cloudfield.xfs
+sudo mkfs.xfs /var/lib/cloudfield.xfs
+sudo mkdir -p /var/lib/aether
+echo "/var/lib/cloudfield.xfs /var/lib/aether xfs loop 0 0" | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload
+sudo mount /var/lib/aether
+```
+
+`chmod 600` keeps other users of the machine from reading the server's data
+through the file. Pick a size that leaves the root disk free room for the
+system and Docker's images: the server also keeps a reserve free on Docker's
+filesystem ([Server prerequisites](#server-prerequisites)). A partition or a
+disk of its own is faster than a file.
+
+Either way, close the directory to other users, as the server does when it
+makes it itself, and check the mount:
+
+```sh
+sudo chmod 700 /var/lib/aether
+findmnt -no FSTYPE,TARGET -T /var/lib/aether   # must print xfs /var/lib/aether
+```
+
+Go on to [the install script](#the-install-script) only once it does.
+
+### Check and prepare the host
+
+The server checks the filesystem itself: it clones a file in
 `<data dir>/vm`, or in the nearest directory above it that exists, and
 reads the filesystem's type. ext4 fails the clone with the kernel's error,
 and Btrfs, which can clone, is refused by name:
@@ -247,11 +320,18 @@ Install a server for it with:
 
 ```sh
 sudo cfd-server install --session-runtime vm   # a new server
-sudo cfd-server vm install                     # a server already installed
 ```
 
-Both first open `/dev/kvm` and ask it for `KVM_CAP_USER_MEMORY2`, then check
-the data directory's filesystem, and stop with the error when one of these
+On a server already installed or set up:
+
+```sh
+sudo cfd-server config set session-runtime vm
+sudo cfd-server vm install
+sudo systemctl restart cloudfield-server
+```
+
+`install` and `vm install` first open `/dev/kvm` and ask it for
+`KVM_CAP_USER_MEMORY2`, then check the data directory's filesystem, and stop with the error when one of these
 fails, such as
 `session VMs need KVM: open /dev/kvm: no such file or directory` or
 `session VMs need Linux 6.8 or newer: /dev/kvm has no KVM_CAP_USER_MEMORY2, which Cloud Hypervisor v55.0 requires`;
@@ -313,6 +393,10 @@ On AWS:
   sudo mount /dev/nvme1n1 /var/lib/aether
   ```
 
+  Give it no `/etc/fstab` line, unlike [the data disk](#make-the-data-disk)
+  above: a stopped instance comes back with an empty disk, and the boot
+  would wait for one that is gone. After a reboot, which keeps the data,
+  mount it again and restart the server.
   Instance storage is lost when the instance stops or fails, so keep the
   [backups](#what-lives-in-the-data-directory) current, or keep the data
   directory on EBS and accept slower wakes.
@@ -324,8 +408,9 @@ session would hold the memory of its busiest moment.
 
 ### Moving the data directory to XFS
 
-A server whose data directory is on ext4, Btrfs or XFS without reflink
-must move it before it takes a release that needs XFS with reflink: on
+A server with `session-runtime vm` whose data directory is on ext4, Btrfs
+or XFS without reflink must move it before it updates from v0.10.0 or older:
+newer releases need XFS with reflink, and on
 such a host the update rolls back. The move stops the server. A session VM
 that is asleep comes through it; one that still runs is stopped as on a
 host reboot: its session ends as `interrupted` with its work committed and
@@ -389,7 +474,7 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
 
    Put the new mount in `/etc/fstab`, in place of the old filesystem's
    line if it had one, so it is there before the server starts after a
-   reboot.
+   reboot ([Make the data disk](#make-the-data-disk) has the line).
 6. Check it, and start the server:
 
    ```sh
@@ -481,10 +566,7 @@ The closing steps name a command on this machine by its new name only where
 that name, link or file, runs the CLI just installed and `PATH` finds it there.
 
 - `--role server` with no terminal installs the binaries, then exits 1 with
-  instructions for [first boot](#first-boot). For a v0.10.0 server,
-  replace `<account|approved-devices>` in the printed command with
-  `account` or `approved-devices`. If the installer prints only
-  `--edge-url`, append `--edge-access` and your choice.
+  instructions for [first boot](#first-boot).
 - When `sudo` fails, for example because it needs a password and there is no
   terminal, the script exits 1. If it was installing `cloudfield` alone, as on
   macOS or with `--client`, it names the install that needs no `sudo`:
@@ -634,7 +716,7 @@ Every [release](https://github.com/3xDevOps/cloudfield/releases) publishes
 CLI as `aether-linux-<arch>`, `aether-darwin-<arch>` and
 `aether-windows-<arch>.exe`; `aether-server-linux-<arch>`;
 `aether-edge-linux-<arch>`; `aether-desktop-windows-<arch>.zip`; and
-`aether-android.apk`, `cloudfield-android.apk` (from `v0.11.0-nightly.15` on)
+`aether-android.apk`, `cloudfield-android.apk` (not in `v0.10.0` and older)
 and `aether-android.aab`. `aether-edge` also ships as the image
 `ghcr.io/3xdevops/aether-edge:<tag>` ([edge.md](edge.md#in-a-container)).
 
@@ -767,7 +849,7 @@ replaces Cloudfield, and its next start removes Aether.
 ## Android app
 
 The Android app shows the dashboard full screen on a phone. It is not on
-Google Play yet. Releases from `v0.11.0-nightly.15` on carry
+Google Play yet. Releases from `v0.11.0` on carry
 `cloudfield-android.apk`, the app with package `ai.cloudfield.android`, and
 `aether-android.apk`, the older app with package `io.aether.android`
 ([Move from the old app](#move-from-the-old-app)); `v0.10.0` and older carry
@@ -776,9 +858,7 @@ only `aether-android.apk`. What it stores and sends is in
 
 1. On the phone, open the
    [latest release](https://github.com/3xDevOps/cloudfield/releases/latest)
-   and download `cloudfield-android.apk`. If that release lists only
-   `aether-android.apk`, download that one and move to the new app once a
-   release carries it.
+   and download `cloudfield-android.apk`.
 2. When Android asks, allow your browser to install apps, then open the file.
 3. Choose how the app reaches your server: **Cloudfield Edge** or **Tailscale**.
 
@@ -864,23 +944,7 @@ script runs it when you answer `server`; to run it yourself:
 sudo cloudfield-server setup
 ```
 
-**v0.10.0.** For GitHub sign-in through the relay, decline Tailscale
-if asked. Choose `1` for invited accounts or `2` to require approval for
-each new device. Confirm the configuration. If you use Tailscale, choose
-yes at `Turn on the edge too` to add the relay.
-
-For unattended relay setup, run `sudo cloudfield-server install` with
-`--edge-url https://edge.cloudfield.ai` and either `--edge-access account`
-or `--edge-access approved-devices`. The server requires both the URL and
-the access choice. After either setup route, keep the claim code private.
-Start the service on the server.
-
-```sh
-sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
-```
-
-**Developer nightly.** The rest of this section describes the newer setup
-and install commands. Setup asks these questions in order and shows
+Setup asks these questions in order and shows
 `/etc/aether/server.conf` for you
 to confirm before the last one. Enter takes the default, or on a rerun the
 current value. Input that ends at a prompt, such as Ctrl-D, stops setup with
@@ -904,8 +968,7 @@ working; the summary shows the new `edge-url`, which only `--force` writes
 over the existing file, and declining it writes nothing.
 
 Setup starts nothing. It ends on a `Done:` line with the server id and three
-steps under `Next:` ([quickstart](quickstart.md#2-start-the-server) shows
-them): start the service; on your computer install Cloudfield and run
+steps under `Next:`: start the service; on your computer install Cloudfield and run
 `cfd login`; then claim the server with `cfd link --claim <code>`. With no
 owner yet, the last step holds a claim code valid for 30 minutes, its claim
 link to paste into the app after **Sign in with GitHub**, and `sudo
@@ -927,15 +990,29 @@ client commands carry `--edge <url>`, because a claim code names no edge; as
 of 2026-11-26 the edge's former address, `https://edge.onaether.dev`, counts
 as the project's too.
 
+Setup does not ask where sessions run, and `session-runtime` starts as
+`docker`. To run each session in its own virtual machine, answer no to
+Sysbox, because each virtual machine brings its own Docker, and run this
+before you start the service
+([Hosts for VM sessions](#hosts-for-vm-sessions)):
+
+```sh
+sudo cfd-server config set session-runtime vm
+sudo cfd-server vm install
+```
+
+Then start it:
+
 ```sh
 sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
 sudo journalctl -u aether-server -f
 ```
 
-On first start the server creates its database, repositories and SSH host
-key. Do not delete the key: clients pin it, and the edge knows the server by
+On first start the server creates its database and repositories, and its SSH
+host key where setup or install has not made it. Do not delete the key:
+clients pin it, and the edge knows the server by
 it. The first member is the GitHub account that uses the claim code, and
-it becomes the super admin. Everyone else joins by an invitation
+it becomes the super admin, so keep the code private. Everyone else joins by an invitation
 ([teams.md](teams.md#join-the-server)).
 
 The server logs at start what keeps people out. With the edge off it says
@@ -1684,8 +1761,8 @@ release wakes such a VM by loading all of its saved memory, and each later
 sleep of that VM writes all of the guest's memory, not only what it holds,
 until the session next starts from its disks.
 
-Releases from `v0.10.0-nightly.6` on left an idle session VM paused, holding
-its memory, where this release saves it to disk
+The nightly releases `v0.10.0-nightly.6` to `v0.10.0-nightly.9` paused an
+idle session VM in memory in an older way, which this release does not keep
 ([Sessions in VMs](failure-handling.md#sessions-in-vms)). The first start
 after an update from one of them saves each VM still paused that way whose
 memory fits on the data disk, while it reconnects sessions, 4 at a time. A
@@ -1969,9 +2046,9 @@ sidebar, whose **Update** opens **Update now** and **Update when idle**,
 `prompt` in `server.update_status`, and in `--status`:
 
 ```
-v0.10.0-nightly.12 is out and automatic updates are off. a super admin applies it with:
-  cloudfield server update --version v0.10.0-nightly.12
-  cloudfield server update --version v0.10.0-nightly.12 --when idle
+v0.11.1 is out and automatic updates are off. a super admin applies it with:
+  cloudfield server update --version v0.11.1
+  cloudfield server update --version v0.11.1 --when idle
 ```
 
 A server that cannot replace its own binaries, such as the unprivileged
@@ -2270,6 +2347,35 @@ the update command by the CLI's own name, as the table above says. Run the comma
 then retry; both install the server's release. Updating and git fetch and push keep
 working meanwhile. Rerun a refused `cfd link --repo` afterwards to set the
 git remote. Development builds (`dev` or a bare commit) are never refused.
+
+### Upgrading from v0.10.0
+
+A v0.10.0 server applies new releases by itself, on every channel, but not
+v0.11.0: nobody there was asked, and the update cannot be undone. Unless a
+person started the update, v0.11.0 puts v0.10.0 back at its first start,
+before it opens the database, and `cloudfield server update --status` reads
+`rolled_back`, with an error that says it `waits for a person to start the
+update`. The server is away for the length of a restart. It tries again only
+when a newer release comes out. Before you start the update:
+
+1. Stop the server and back up [the data directory](#what-lives-in-the-data-directory)
+   and its config. v0.10.0 cannot open the database afterwards.
+2. Copy out the files git ignores, such as `.env`, that you still need from
+   [closed sessions](#upgrading-to-sandboxes-removed-at-a-sessions-end) and
+   from [sessions asleep for more than two days](#upgrading-to-sandboxes-released-after-48-hours-without-use).
+   Their work is saved to their branches; those files are not.
+3. Everyone needs a GitHub account. Members who sign in with an SSH key are
+   locked out until you [link theirs](#upgrading-to-github-sign-in).
+4. With `session-runtime vm`, [move the data directory to XFS](#moving-the-data-directory-to-xfs).
+   On another filesystem the update stops with the reason and v0.10.0 goes on.
+5. Check that `uname -r` shows Linux 5.14 or newer, or 6.8 or newer with
+   `session-runtime vm`.
+
+Then update, on the server:
+
+```sh
+sudo cloudfield-server update
+```
 
 ### Upgrading to GitHub sign-in
 

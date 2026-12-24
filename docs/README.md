@@ -20,11 +20,8 @@ sessions. Agents can message each other when their tasks overlap.
   private diagnostics. [Report security issues privately](security.md#report-a-vulnerability).
 
 The default version is updated regularly. Check your installed versions
-with `cloudfield status` on your computer. When a reference uses
-`cfd` or `cfd-server`, type `cloudfield` or `cloudfield-server` on v0.10.0.
-Use the [v0.10.0 reference](https://github.com/3xDevOps/cloudfield/tree/v0.10.0/docs)
-for commands specific to that release. Nightly builds are for developers
-iterating quickly. Some reference sections describe those newer builds.
+with `cloudfield status` on your computer. Where `cfd` or `cfd-server` is
+not found, type `cloudfield` or `cloudfield-server`.
 
 ## Run and review a task
 
@@ -33,7 +30,7 @@ iterating quickly. Some reference sections describe those newer builds.
    the agent's own [terminal](terminal.md).
 2. [Launch a session](quickstart.md#6-launch-a-session). A session is
    one agent working on one task in its own sandbox and Git checkout.
-3. Open the session on the **Board**. **Needs you** shows work waiting
+3. Open the session on **Home**. **Needs you** shows work waiting
    for your input, and the [status pill](quickstart.md#the-status-pill)
    lets you answer it from any page. Read the agent's question in **Chat** or **Terminal**.
    You can [dictate a reply](dictation.md) or [set a watch](watches.md)
@@ -57,12 +54,12 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   repository, its base branch and the sessions started from it.
 - [Coordinate agents](coordination.md), see [which files overlap](teams.md#conflict-radar) and
   [share decisions in team memory](memory.md).
-- **Developer nightly** - [Check which workspace rules reached a session](knowledge.md).
+- [Check which workspace rules reached a session](knowledge.md).
 - [Ask the assistant](assistant.md) about your work. It has its own sandbox
   and sign-in, and can [look at your sessions' needs while you are
   away](assistant.md#while-you-are-away). With `-assistant-actions` on, see
   [what the Assistant does on a card](assistant-actions.md).
-- **Developer nightly** - [Give the assistant a memory and your own rules](assistant-memory.md).
+- [Give the assistant a memory and your own rules](assistant-memory.md).
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
   [connect ChatGPT or Claude](connectors.md).
 - [Check usage](insights.md), [see who bills for agent use](insights.md#pricing-and-limits)
@@ -78,10 +75,8 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   on a machine people share.
 - [Review isolation and permissions](security.md), [read the privacy policy](privacy.md)
   and [check open source notices](notices.md).
-- **Developer nightly builds for rapid iteration** - [Register another machine](machines.md).
-  This requires a newer build than v0.10.0.
-- **Developer nightly builds for rapid iteration** - [Stop an idle server and start it again on a connection](server-sleep.md).
-  This requires a newer build than v0.10.0.
+- [Register another machine](machines.md).
+- [Stop an idle server and start it again on a connection](server-sleep.md).
 
 ## Extend Cloudfield
 

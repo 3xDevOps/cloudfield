@@ -1,7 +1,7 @@
 # Assistant memory and rules
 
-**Developer nightly only.** This guide needs a build newer than v0.10.0 and
-the server option `assistant-memory`, which is off by default.
+This guide needs the server option `assistant-memory`, which is off by
+default.
 
 With the option on, the [Assistant](assistant.md) keeps a **memory** for
 each member: Markdown documents, called entries, that only that member and

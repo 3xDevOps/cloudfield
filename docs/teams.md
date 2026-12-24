@@ -7,21 +7,22 @@ grant gives them access to a particular repository.
 
 ## Join the server
 
-These steps use v0.10.0 with GitHub sign-in through the **edge**, a relay
-that both computers and the server connect to. Already invited? Skip to
-[Join with your invitation](#join-with-your-invitation). Using Tailscale or
-a one-time code? [Choose your connection](networking.md#which-path-to-use).
+People sign in with GitHub through the **edge**, a relay that both computers
+and the server connect to. Each teammate needs a GitHub account. Already
+invited? Skip to [Join with your invitation](#join-with-your-invitation). On
+a tailnet, LAN or VPN? [Choose your connection](networking.md#which-path-to-use).
 
 ### Invite a teammate
 
 1. As the admin, start with a [running server and a workspace](quickstart.md).
    Run `cloudfield workspace list` to find the workspace name.
-2. Open **Members** > **Invite…** and use **Account**. Enter the teammate's
-   **GitHub login** or their verified primary **Email** on GitHub. Choose
-   **Collaborator** to work together or **Viewer** for read-only access.
-   Select the workspace and click **Invite**.
+2. Open **Members** > **Invite member**. Enter the teammate's
+   **GitHub username**, or pick **Email** and enter their verified primary
+   email on GitHub. Choose **Collaborator** to work together or **Viewer** for
+   read-only access.
+   Select the workspace and click **Create invite**.
 3. Use **Copy link** and send the link privately to your teammate.
-   Cloudfield shows it once. It expires after 7 days.
+   It expires after 7 days.
 
 For the CLI, substitute the GitHub login and workspace name in
 `cloudfield invite --github <login> --role collaborator --workspace <workspace>`.
@@ -41,12 +42,12 @@ they own. A super admin can invite any role, including `admin` and
    below. Otherwise open the link and sign in with the invited GitHub account
    and select **Join** in the desktop app. In a terminal, run
    `cloudfield login`, then `cloudfield link '<invite link>'`. Replace
-   `<invite link>` with the whole URL and keep the quotes. A server ID
-   alone cannot redeem your invitation. On Windows, run
+   `<invite link>` with the whole URL and keep the quotes. On Windows, run
    `aether.exe link '<invite link>'` in PowerShell so the link reaches
    the CLI without passing through a command wrapper.
-3. If you see `waiting for an admin`, leave the command running while your
-   admin [approves this device](#devices). The command retries automatically.
+3. Without the link, sign in with GitHub in the app and choose **Join** under
+   **Your servers**. Verify the server ID with the admin and select **Trust
+   and join**. Some invitations [need the link](#invitation-details).
 4. Once linked, [check your workspace](#check-your-workspace).
 
 If the link expired or was revoked, ask your admin for a new one. If you see
@@ -56,7 +57,7 @@ The server checks the login or email against a GitHub sign-in from the last
 
 ### Another edge
 
-For a self-hosted relay on v0.10.0, confirm its address with your admin.
+For a self-hosted relay, confirm its address with your admin.
 Replace `https://edge.example.com` with that address in these commands.
 
 - Run `cloudfield login --edge https://edge.example.com`. To redeem an
@@ -68,38 +69,22 @@ Replace `https://edge.example.com` with that address in these commands.
 
 ### Devices
 
-Each client installation has its own key.
-
-**v0.10.0.** The server's `edge-access`
-setting determines what happens when a new member joins. With `account`,
-the invited account can use the device immediately. With `approved-devices`,
-each new device needs approval.
-
-**Inviting admin or super admin.** Check the account, role, device label and
-key fingerprint with the teammate. Choose **Approve** on the device's
-**Needs you** card. Or run `cloudfield device list` from an approved
-computer, then `cloudfield device approve <device-id>`. Check the details
-and answer `y` at `approve it? [y/N]` only if they match.
+Each client installation has its own key. Devices sign in without approval.
 
 **Another laptop.** For [another edge](#another-edge), use its address
 as shown above. Otherwise run `cloudfield login` with the same account, then
 `cloudfield servers`. Confirm the server ID with your admin and run
-`cloudfield link <server-id>`. If approval is required, approve from your
-existing device or ask your admin, then retry the link command. If the
-only super admin has no approved device and sees an approval code, they
-can run `sudo cloudfield-server device approve <code>` on the server.
+`cloudfield link <server-id>`.
 
-From another linked device, run `cloudfield device revoke <device-id>`.
-If you revoke the device you are using, the connection can end before
-you see the result. Check `cloudfield device list` on another device.
-To remove a person, see [Remove access](#remove-access).
-
-**Developer nightly.** Devices sign in without approval. Use **Sign out**
+**Sign a device out.** Use **Sign out**
 in **Profile → Sign-ins** or on a member's row in **Members**. On your
 computer, `cloudfield device list` shows your devices. Admins also see the non-admin members
 they manage. Super admins see everyone's devices. Use `cloudfield device revoke <device-id>` to block a
 key and close its connections. On the server, `sudo cloudfield-server device review`
 lists devices and lets you revoke them.
+If you revoke the device you are using, the connection can end before
+you see the result. Check `cloudfield device list` on another device.
+To remove a person, see [Remove access](#remove-access).
 
 ### Check your workspace
 
@@ -114,15 +99,10 @@ The owner runs `cloudfield member list` to find the teammate's ID,
 missing or is an admin, ask a super admin. Check the teammate's workspace
 list again, then [work together](#work-together).
 
-**Developer nightly.** After the owner grants access, choose **Check
-workspace access** on the board or **Check again** in Repository.
+After the owner grants access, choose **Check workspace access** on **Home**
+or **Check again** in Repository.
 
-### Developer nightly sign-in
-
-Nightly builds track `main` for fast iteration. After GitHub sign-in, choose
-**Join** under **Your servers**, verify the server ID with the admin and
-select **Trust and join**. No separate device approval is needed. The
-following sign-in reference and `cfd` examples cover nightly builds.
+### Invitation details
 
 While an open link to an existing member (`cfd member link`, or `sudo
 cfd-server member link`) names the same login or email, signing in joins
@@ -939,7 +919,7 @@ from then on only super admins see it.
 
 ## Work together
 
-On v0.10.0, have one collaborator [launch a session](quickstart.md#6-launch-a-session)
+Have one collaborator [launch a session](quickstart.md#6-launch-a-session)
 in the shared workspace. Both teammates run `cloudfield sessions` and find
 the same session ID. Use `cloudfield timeline <session-id>` to follow its
 history or `cloudfield timeline --workspace <workspace>` for the workspace.
@@ -949,8 +929,6 @@ Collaborators can also message a teammate's unprotected agent if the workspace
 allows it. To [read what agents sent each other](coordination.md#seeing-agent-messages),
 run `cloudfield messages <session-id>` or open **Activity** > **Filter**
 and set **Show** to **Agent messages**.
-
-**Developer nightly reference.** The following `cfd` examples cover `main`.
 
 Commands that depend on a workspace take `--workspace <name-or-id>` and default
 to the only workspace. With several, they insist: `--workspace is required when
@@ -1028,8 +1006,7 @@ Choose one action and replace `<session>` with the session ID.
 | Hide a finished session | `cloudfield archive <session>` |
 | Stop and delete a session and its records | `cloudfield delete <session>` |
 
-**Developer nightly builds for rapid iteration** also support
-`cloudfield free <session>` to save work and remove an open session's sandbox,
+Use `cloudfield free <session>` to save work and remove an open session's sandbox,
 and `cloudfield discard <session>` to delete a kept checkout, including any
 work only it holds.
 

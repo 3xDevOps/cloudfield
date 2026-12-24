@@ -14,8 +14,8 @@ login, which can be a [whole directory](security.md#account-sharing).
 It can also borrow the owner's installation read-only if you lack one.
 The [Assistant](assistant.md#first-use) has a separate home and sign-in.
 
-On v0.10.0 use `cloudfield` for `cfd`. The export and home lock commands
-require a developer nightly build for fast iteration.
+Where `cfd` is not found or is another program, type `cloudfield`
+([Old names](install.md#old-names)).
 
 ## What persists
 
@@ -33,7 +33,7 @@ The home survives every stop, save, reset and server restart:
   rebuilds what you installed outside the home
   ([environments.md](environments.md#recipe)).
 - The GitHub login in `~/.config/gh/hosts.yml`, the public signing key
-  `~/.ssh/aether_signing.pub` on v0.10.0, and `~/.gitconfig` (git identity, gh's
+  `~/.ssh/cloudfield_signing.pub`, and `~/.gitconfig` (git identity, gh's
   credential helper, signing settings). The private signing key stays on the
   server, outside the home
   ([security.md](security.md#github-credentials-and-signing-keys)).
@@ -49,10 +49,7 @@ server [removes its sandbox](failure-handling.md#what-stays-after-a-session-ends
 Treat `/tmp` as scratch space. **Save environment** skips it. In a session
 VM, `/tmp` shares a disk with nested Docker. If a write fails with
 `No space left on device`, clear temporary files you no longer need.
-On v0.10.0 this disk holds 32 GiB.
-
-**Developer nightly.** New session VMs use a 16 GiB disk for this data.
-The public signing key is `~/.ssh/cloudfield_signing.pub`.
+This disk holds 16 GiB. A session VM made on v0.10.0 keeps its 32 GiB disk.
 
 ## Tool caches
 
@@ -335,7 +332,7 @@ first, and there is no trash.
   renamed or moved: agent logins such as `~/.claude/.credentials.json`,
   `~/.ssh` except `*.pub`, `~/.config/gh/hosts.yml`, `~/.git-credentials`,
   `~/.netrc`, `*.pem` and `.env*`. You can delete or upload over one.
-  **Developer nightly.** Only `cfd export --logins` carries named fields of some of them off
+  Only `cfd export --logins` carries named fields of some of them off
   the server, encrypted ([privacy.md](privacy.md#sign-ins)).
 - Text files up to 64 MiB open in the editor. Binary and larger files are
   read-only. Save with **Save** or Ctrl/Cmd-S. There is no autosave. A failed
@@ -350,7 +347,7 @@ uncommitted checkout and needs permission to steer the session
 
 ## Who holds a lock on a home file
 
-**Developer nightly only.** Agents take `flock` and `fcntl` locks on files in the home, such as a SQLite
+Agents take `flock` and `fcntl` locks on files in the home, such as a SQLite
 database or a `*.lock` file. Every session that mounts your home shares them,
 so an agent can wait on a lock another session holds. `cfd home locks
 <path>` lists the locks on one regular file, the path relative to your home,
