@@ -355,7 +355,7 @@ func Boot(dir string, host Host) (*Trial, error) {
 		// Nothing has opened the store yet, so the old release goes on as
 		// it was.
 		return t, t.rollBackAndExec(fmt.Sprintf("%s waits for a person to start the update: it removes the sandboxes %s kept for ended sessions, "+
-			"with the files git ignores in them, and people sign in with GitHub only. "+
+			"with the files git ignores in them, and SSH keys no longer sign anyone in. "+
 			"Read https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md#upgrading-from-v0100 first", rec.ToVersion, rec.FromVersion))
 	}
 	// An update cut short between its swap and its snapshot - a reboot,

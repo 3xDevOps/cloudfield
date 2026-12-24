@@ -394,6 +394,36 @@ func TestTheRetentionFlagsStartWithANote(t *testing.T) {
 	}
 }
 
+// A v0.10.0 unit that passes the sign-in options starts this server, so its
+// first start after an update gets as far as the trial that can roll it back.
+// Requiring a key on the tailnet stays a no to tailnet sign-in.
+func TestTheRetiredSignInFlagsStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.conf")
+	for _, tc := range []struct {
+		args   []string
+		signIn bool
+	}{
+		{[]string{"--tailnet-auto-join", "--edge-access", "account", "--addr", ":2300"}, true},
+		{[]string{"--tailnet-require-key", "--addr", ":2300"}, false},
+		{[]string{"--tailnet-require-key=true", "--edge-access=approved-devices", "--addr=:2300"}, false},
+		{[]string{"--tailnet-require-key=false", "--tailnet-auto-join=false", "--addr=:2300"}, true},
+	} {
+		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+		o := serveFlags(fs)
+		serversetup.IgnoreRetired(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatalf("serve %q: %v", tc.args, err)
+		}
+		if _, _, err := applyConfigFile(fs, path, true); err != nil {
+			t.Fatalf("serve %q: %v", tc.args, err)
+		}
+		if *o.addr != ":2300" || *o.tailnetSignIn != tc.signIn || fs.NArg() != 0 {
+			t.Errorf("serve %q: addr %q, tailnet-sign-in %v, arguments left %q; want tailnet-sign-in %v",
+				tc.args, *o.addr, *o.tailnetSignIn, fs.Args(), tc.signIn)
+		}
+	}
+}
+
 // install writes the flags it was given and nothing else, so options left
 // alone keep tracking the binary's defaults across upgrades.
 func TestInstallRecordsOnlyNamedOptions(t *testing.T) {

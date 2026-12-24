@@ -2328,14 +2328,11 @@ the [edge](edge.md). After updating the server:
   including one an admin held back on purpose: revoke those with `sudo
   cfd-server device review`.
 - **Retired options.** `edge-access`, `tailnet-require-key` and
-  `tailnet-auto-join` are gone. A config file that sets one still starts the
-  server, which names it as ignored, but a systemd unit whose `ExecStart`
-  passes one as a flag does not start: `flag provided but not defined:
-  -tailnet-require-key`. Edit the unit with `sudo systemctl edit --full
-  cloudfield-server`, then `sudo systemctl restart cloudfield-server`.
-  `tailnet-require-key = true` in a config file reads as `tailnet-sign-in =
-  false`, and the next `cfd-server config set`, or Enter through `cfd-server
-  setup --force`, writes it so. On `ExecStart`, replace
+  `tailnet-auto-join` are gone. A config file or a systemd unit's `ExecStart`
+  that sets one still starts the server, which names it as ignored in its
+  log. `tailnet-require-key`, when on, reads as `tailnet-sign-in = false`,
+  and the next `cfd-server config set`, or Enter through `cfd-server setup
+  --force`, writes that to the config file. On `ExecStart`, replace
   `--tailnet-require-key` with `--tailnet-sign-in=false`: deleting it alone
   turns tailnet sign-in on, its default.
 
