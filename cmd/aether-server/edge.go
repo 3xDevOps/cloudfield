@@ -61,11 +61,13 @@ func (v *edgeURLValue) Set(s string) error {
 
 // loadOptions parses args as serve options over the config file, so the
 // edge and device commands act on the data directory and edge the service
-// uses. extra, when set, declares the command's own flags.
+// uses, whatever retired options the unit still passes. extra, when set,
+// declares the command's own flags.
 func loadOptions(name string, args []string, extra func(*flag.FlagSet)) (*serveOptions, string, []string, error) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	configPath := fs.String("config", serversetup.ConfigFile(), "options file to read")
 	o := serveFlags(fs)
+	serversetup.IgnoreRetired(fs)
 	if extra != nil {
 		extra(fs)
 	}

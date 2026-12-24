@@ -399,6 +399,9 @@ func TestTheRetentionFlagsStartWithANote(t *testing.T) {
 // Requiring a key on the tailnet stays a no to tailnet sign-in.
 func TestTheRetiredSignInFlagsStart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.conf")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		args   []string
 		signIn bool
@@ -420,6 +423,11 @@ func TestTheRetiredSignInFlagsStart(t *testing.T) {
 		if *o.addr != ":2300" || *o.tailnetSignIn != tc.signIn || fs.NArg() != 0 {
 			t.Errorf("serve %q: addr %q, tailnet-sign-in %v, arguments left %q; want tailnet-sign-in %v",
 				tc.args, *o.addr, *o.tailnetSignIn, fs.Args(), tc.signIn)
+		}
+		// An update reads the unit's options, and its VM step takes them.
+		o, _, rest, err := loadOptions("vm install", append([]string{"--config", path}, tc.args...), nil)
+		if err != nil || *o.tailnetSignIn != tc.signIn || len(rest) != 0 {
+			t.Errorf("vm install %q: %v, arguments left %q; want tailnet-sign-in %v", tc.args, err, rest, tc.signIn)
 		}
 	}
 }
