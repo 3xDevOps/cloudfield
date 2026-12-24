@@ -208,7 +208,6 @@ const (
 	CoordMaxStatusPeers     = 32
 	CoordMaxStatusFiles     = 16
 	CoordMaxStatusTaskBytes = 512
-	CoordMaxStatusPathBytes = 512
 )
 
 // CoordStatusParams selects one view of the caller's live peers. An empty

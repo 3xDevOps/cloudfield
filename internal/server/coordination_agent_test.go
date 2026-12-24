@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/mcpbridge"
-	"github.com/3xDevOps/cloudfield/internal/ops"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -101,7 +100,7 @@ func (a coordAgent) coordinate(ctx context.Context, c *e2eContainer) {
 		return
 	}
 	var sent protocol.CoordSendResult
-	if _, serr := callTool(ctx, cs, toolSend, protocol.CoordSendParams{
+	if serr := callTool(ctx, cs, toolSend, protocol.CoordSendParams{
 		ToRunID: peer.RunID, Body: a.body, IdempotencyKey: "e2e-send-" + c.spec.Env["AETHER_RUN_ID"],
 	}, &sent); serr != nil {
 		c.output("agent-error: " + serr.Error() + "\r\n")
@@ -122,7 +121,7 @@ func waitPeer(ctx context.Context, cs *mcp.ClientSession, task string) (protocol
 	deadline := time.Now().Add(coordPoll)
 	for {
 		var status protocol.CoordStatusResult
-		if _, err := callTool(ctx, cs, toolStatus, nil, &status); err != nil {
+		if err := callTool(ctx, cs, toolStatus, nil, &status); err != nil {
 			return protocol.CoordPeer{}, err
 		}
 		for _, p := range status.Peers {
@@ -143,7 +142,7 @@ func waitInbox(ctx context.Context, cs *mcp.ClientSession) (protocol.CoordMessag
 		var inbox struct {
 			Messages []protocol.CoordMessage `json:"messages"`
 		}
-		if _, err := callTool(ctx, cs, toolInbox, nil, &inbox); err != nil {
+		if err := callTool(ctx, cs, toolInbox, nil, &inbox); err != nil {
 			return protocol.CoordMessage{}, err
 		}
 		if len(inbox.Messages) > 0 {
@@ -198,37 +197,23 @@ func bridgeSession(ctx context.Context, sock string) (*mcp.ClientSession, func()
 }
 
 // callTool makes one MCP tool call, decoding its structured result into
-// out. A tool error is returned as an error with the result kept, so a
-// caller can read the Aether code the bridge reported under it.
-func callTool(ctx context.Context, cs *mcp.ClientSession, name string, args, out any) (*mcp.CallToolResult, error) {
+// out. A tool error is returned as an error.
+func callTool(ctx context.Context, cs *mcp.ClientSession, name string, args, out any) error {
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	if res.IsError {
-		return res, fmt.Errorf("%s reported a tool error: %+v", name, res.Content)
+		return fmt.Errorf("%s reported a tool error: %+v", name, res.Content)
 	}
 	if out != nil {
 		raw, merr := json.Marshal(res.StructuredContent)
 		if merr != nil {
-			return res, fmt.Errorf("%s: re-marshal result: %w", name, merr)
+			return fmt.Errorf("%s: re-marshal result: %w", name, merr)
 		}
 		if uerr := json.Unmarshal(raw, out); uerr != nil {
-			return res, fmt.Errorf("%s: decode result: %w", name, uerr)
+			return fmt.Errorf("%s: decode result: %w", name, uerr)
 		}
 	}
-	return res, nil
-}
-
-// toolErrorCode is the Aether error code the bridge reported for a failed
-// tool call, or zero when it carried none.
-func toolErrorCode(res *mcp.CallToolResult) int {
-	if res == nil {
-		return 0
-	}
-	code, ok := res.Meta[ops.MetaErrorCode].(float64)
-	if !ok {
-		return 0
-	}
-	return int(code)
+	return nil
 }
