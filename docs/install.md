@@ -438,6 +438,7 @@ branch ([failure-handling.md](failure-handling.md#what-happens-when)).
    -o loop`.
 
    ```sh
+   sudo apt-get install -y xfsprogs rsync
    sudo mkfs.xfs -m reflink=1 /dev/<device>
    sudo mkdir /mnt/cloudfield-xfs
    sudo mount /dev/<device> /mnt/cloudfield-xfs
@@ -2396,6 +2397,10 @@ Then update, on the server:
 ```sh
 sudo cloudfield-server update
 ```
+
+Do not upgrade by rerunning the install script. It replaces the program first,
+so the server restarts on v0.11.0 without the copy of the database that lets a
+failed first start go back to v0.10.0.
 
 ### Upgrading to GitHub sign-in
 
