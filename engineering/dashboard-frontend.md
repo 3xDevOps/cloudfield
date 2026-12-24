@@ -11333,9 +11333,10 @@ one signed in to moves the sign-in there, as a handed one does. With no
 servers and no link a bordered box the list's width replaces it, with one
 muted line, `No servers yet. Ask the person who runs your server to invite
 @<login>, or set up your own below.`, and the **Set up your own server**
-disclosure starts open. It shows the install command (`--role server`),
-that setup prints the claim link, and `sudo cloudfield-server edge
-claim-code`, each command on one line in a block that scrolls sideways
+disclosure starts open. It links the Quickstart for preparing the server,
+then shows the install command (`--server --role none`), `sudo
+cloudfield-server install --session-runtime vm`, the command that starts the
+service, and `sudo cloudfield-server edge claim-code`, each command on one line in a block that scrolls sideways
 beside its copy button. A pasted link folds it, since the link's row is
 what to use next.
 When `edge.servers` sets `identity_stale`, the same bordered box says `You

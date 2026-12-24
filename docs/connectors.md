@@ -39,8 +39,8 @@ In the app, open **Settings → Connections → ChatGPT and Claude**, or pick
 **Connect ChatGPT or Claude** in the command palette (Ctrl+K or ⌘K). The link
 `?page=settings&id=connectors` opens the same section, and the last onboarding
 step links to it. Pick **ChatGPT** or **Claude** for that app's steps. The
-section shows the URL when the server has an edge. On a developer nightly,
-if you see the Edge guide instead, ask an admin to enable the edge. What the
+section shows the URL when the server has an edge.
+If you see the Edge guide instead, ask an admin to enable the edge. What the
 third step asks depends on your sign-ins:
 
 - With a GitHub account linked to you: no code. The page that opens signs you

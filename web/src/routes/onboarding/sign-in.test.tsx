@@ -346,14 +346,15 @@ describe('the servers an account reaches', () => {
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Your servers'])
     expect(screen.queryByRole('list', { name: 'Your servers' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Set up your own server' }).getAttribute('aria-expanded')).toBe('true')
-    const install = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'
+    const install = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none'
     // Each command stays on one line and scrolls sideways beside its copy button.
-    for (const command of [install, 'sudo cloudfield-server edge claim-code']) {
+    for (const command of [install, 'sudo cloudfield-server install --session-runtime vm', 'sudo cloudfield-server edge claim-code']) {
       expect(screen.getByText(command).className).toContain('whitespace-pre')
       expect(screen.getByText(command).className).not.toContain('pre-wrap')
       expect(screen.getByRole('button', { name: `Copy ${command}` })).toBeDefined()
     }
-    expect(screen.getByText(/Run the command under “Start the server here” in the setup output, then paste the claim link above\./)).toBeDefined()
+    expect(screen.getByRole('link', { name: 'Quickstart' }).getAttribute('href')).toContain('user-docs/quickstart.md')
+    expect(screen.getByText(/Print a claim link and paste it above\./)).toBeDefined()
     const field = screen.getByRole('textbox', { name: 'Have a link to a server?' })
     expect(field.getAttribute('placeholder')).toBe('Paste an invite or claim link')
     expect(field.className).toContain('placeholder:font-sans')

@@ -30,7 +30,7 @@ func TestCheckDocker(t *testing.T) {
 	}{
 		"answers": {nil, true, ""},
 		"down": {errors.New(dockerDown), false, "Docker does not answer: " + dockerDown + "\n" +
-			"The server runs every agent in a Docker container, so runs fail until Docker answers.\n" +
+			"The server needs Docker, so sessions fail until Docker answers.\n" +
 			"Install or start Docker: https://docs.docker.com/engine/install/\n\n"},
 		"too old for subpath mounts": {old, true, old.Error() + "\n" +
 			"Once someone shares their agent account, that person's containers and every session on the account fail on this Docker.\n" +

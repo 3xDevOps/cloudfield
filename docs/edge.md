@@ -55,10 +55,8 @@ and servers at its first pair, `https://auth.onaether.dev` and
 
 ### Turning it on
 
-On v0.10.0, `sudo cloudfield-server setup` offers the project edge. If you
-use Tailscale sign-in, answer yes to **Turn on the edge too** to use both.
-Choose whether each new device needs approval when setup asks.
-If setup already enabled the edge, skip to [Checking the connection](#checking-the-connection).
+`cloudfield-server setup` and `cloudfield-server install` turn on the
+project edge on a new server: skip to [Checking the connection](#checking-the-connection).
 
 On a server with the edge off, run these commands on the host to enable
 the project edge. Restarting interrupts connections.
@@ -74,15 +72,10 @@ Check for a connected server before [signing in](#signing-in-and-linking).
 sudo cloudfield-server edge status
 ```
 
-When you enable the edge through the config file on v0.10.0, the default
-policy requires device approval. Keep the server console
+Keep the server console
 available if you decide to disable the relay. To turn it off, run
 `sudo cloudfield-server config set edge-url ""`, then
 `sudo systemctl restart aether-server`.
-
-**Developer nightly builds for rapid iteration** enable the project edge
-during setup and retire the device approval setting. The following warning
-and [device lease](#device-lease) apply to those builds.
 
 Before it empties a set `edge-url`, `config set` prints what ends and how to
 come back:
@@ -103,7 +96,7 @@ Where `cfd-server` is not found, type `cloudfield-server`, the same command
 ([Old names](install.md#old-names)). The server honours `HTTPS_PROXY` from
 `/etc/aether/aether-server.env`.
 
-On these developer builds, every member signs in with GitHub through the edge, and an invited account
+Every member signs in with GitHub through the edge, and an invited account
 reaches the server from every device it signs in on ([Access
 policy](#access-policy)). A config file that still sets the retired
 `edge-access` key starts the server, which names the key as ignored.

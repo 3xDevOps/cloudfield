@@ -1,15 +1,15 @@
 # Networking and identity
 
 Choose how teammates reach a Cloudfield server and how they sign in.
-On v0.10.0, the CLI and desktop app use SSH for Git, sessions and
+The CLI and desktop app use SSH for Git, sessions and
 [terminals](terminal.md#ssh-and-editors). The server's default SSH port
 is `2222`. An edge relay lets you keep that port off the public internet.
 
 ```mermaid
 flowchart LR
     C["Cloudfield client"] -->|GitHub sign-in| E[Edge relay]
-    C -->|Tailnet login| T[Tailscale]
-    C -->|SSH key| D["LAN or VPN"]
+    C -->|Signed-in device| T[Tailscale]
+    C -->|Signed-in device| D["LAN or VPN"]
     E -->|server dials out| S["Cloudfield server :2222"]
     T --> S
     D --> S
@@ -17,36 +17,19 @@ flowchart LR
 
 ## Which path to use
 
-| For v0.10.0 | What you need | How to join |
+New members join with GitHub, through the edge. A tailnet or direct
+connection can then shorten the route to the server.
+
+| Path | What you need | How to use it |
 | --- | --- | --- |
-| [Edge](#through-an-edge) | GitHub account and a private invitation link | [Join with your invitation](teams.md#join-with-your-invitation). The server may require device approval. |
-| [Tailscale](#tailscale) | Client and server on the same private Tailscale network (tailnet), with tailnet sign-in enabled | Link by host name. If a registered key is required, get a one-time code first. |
-| [Direct address](#a-direct-address) | A reachable server on a LAN or VPN | An admin sends a one-time code to register your SSH key. |
+| [Edge](#through-an-edge) | A GitHub account and an invitation | [Join with your invitation](teams.md#join-with-your-invitation). |
+| [Tailscale](#tailscale) | Client and server on the same private Tailscale network (tailnet) | Join through the edge. The link finds the server on the tailnet by itself. |
+| [Direct address](#a-direct-address) | A reachable server on a LAN or VPN | Join through the edge, then link by server ID with `--addr`. |
 
 For all three, [check workspace access](teams.md#check-your-workspace)
-after joining. **Developer nightly** builds are for fast iteration. On
-`main` new members join with GitHub. A tailnet or direct connection can
-shorten the route to the server.
+after joining.
 
 ## Tailscale
-
-**v0.10.0.** On a fresh server, connect to the tailnet before running
-`sudo cloudfield-server setup`. Answer yes to `Use Tailscale to reach this
-server`. Tailnet sign-in uses the device owner's identity. On shared
-machines the admin can also require a registered SSH key.
-
-Once the first admin has linked, check which route applies.
-
-- **Registered key required.** New members need a [one-time code](#a-direct-address).
-  Use the server's Tailscale name as the host in the command with `--invite`.
-- **No key required.** On the same tailnet, run
-  `cloudfield link <host>:2222` with the server's Tailscale name and SSH
-  port. If the output says `pending`, the admin checks `cloudfield member list`
-  and runs `cloudfield member approve <member-id>`. Allowing automatic
-  joining during setup skips this approval. The owner still needs to
-  [grant workspace access](teams.md#check-your-workspace).
-
-**Developer nightly reference.** The rest of this section covers `main`.
 
 [Tailscale](https://tailscale.com) is a private network between your devices.
 On a server that is on your tailnet, it is a shorter route for members who
@@ -59,9 +42,10 @@ signed in with GitHub and are on the tailnet too. It admits nobody new.
    sudo tailscale up
    ```
 
-2. Run `sudo cfd-server setup` ([install.md](install.md#first-boot)), or
-   `sudo cloudfield-server setup` where `cfd-server` is not found. It turns
-   the edge on. A server where no member signs in by a tailnet login, which
+2. [Set up the server](quickstart.md#2-start-the-server), which turns the
+   edge on. `sudo cfd-server setup` ([install.md](install.md#first-boot)), or
+   `sudo cloudfield-server setup` where `cfd-server` is not found, does too.
+   With setup, a server where no member signs in by a tailnet login, which
    includes every new one, gets `tailnet-sign-in = false` with no question.
    Where some do and tailscaled runs, setup asks `Keep signing in members by
    their Tailscale login`: Enter keeps the config file's `tailnet-sign-in`
@@ -191,15 +175,6 @@ without tailscaled checks none of this, as for members.
 
 ## Through an edge
 
-**v0.10.0.** Both sides connect out to a relay such as
-`https://edge.cloudfield.ai`. The admin [sets up the server](quickstart.md#2-start-the-server)
-and chooses `account` or `approved-devices`. When setup asks
-`Turn on the edge too` on a tailnet, choose yes to use GitHub sign-in.
-The teammate needs the [invite link](teams.md#join-the-server) for the
-first connection. On later devices [link by server ID](teams.md#devices).
-
-**Developer nightly reference.** The rest of this section describes `main`.
-
 An edge is a relay on the public internet, and where people sign in with
 GitHub. The server and the client both dial out to it, so neither needs an
 open port or a tailnet. The project runs one at
@@ -212,7 +187,7 @@ own](edge.md#running-your-own-edge).
 
 ```sh
 cfd login                        # sign in with GitHub; --json prints the address and code as JSON
-cfd link --claim '<claim link>'  # the owner, with the claim link or code cfd-server setup printed
+cfd link --claim '<claim link>'  # the owner, with the claim link or code the server printed
 cfd status                       # what this computer is linked to, and the next step
 ```
 
@@ -250,24 +225,6 @@ connection goes through the edge and the client says why on stderr.
 
 ## A direct address
 
-**v0.10.0.** Keep the SSH port behind a firewall or VPN. To issue a code,
-an admin must connect with an approved device, a member SSH key or a
-tailnet connection. This applies even with account access. The admin runs
-`cloudfield invite --ttl 3600 --workspace <workspace>` for a workspace
-they own and sends the one-time code privately. It expires in an hour.
-The teammate runs `cloudfield link <host>:2222 --invite <code>` with the
-server's address, port and code. This registers their SSH key and admits
-them as a collaborator. [Check access](teams.md#check-your-workspace).
-
-Already linked through the edge? Use
-`cloudfield link <server-id> --addr <host>:2222` to try the direct route
-before the edge. A direct connection with your edge device key requires
-[device approval](teams.md#devices) under either access policy.
-Otherwise the client can fall back to the relay. An admin can review
-devices on the server with `sudo cloudfield-server device review`.
-
-**Developer nightly reference.** The rest of this page describes `main`.
-
 A link by server id can also name the server's address, so the device
 reaches it there before trying the edge (on a tailnet the link finds the
 server's tailnet name by itself, [above](#tailscale)):
@@ -291,7 +248,7 @@ A member who signed in by SSH key before GitHub sign-in keeps their member
 and sessions once a super admin links them a GitHub account
 ([teams.md](teams.md#link-or-merge-sign-ins)).
 
-A member can run code in containers on the host, so keep the port behind a
+A member can run code in sandboxes on the host, so keep the port behind a
 firewall or a VPN, and do not open it to the whole internet on a cloud box.
 
 ## The dashboard

@@ -613,7 +613,7 @@ sets it in a file of `/etc/claude-code/managed-settings.d` whose name sorts
 after `cloudfield.json`. Inside Cloudfield, Claude Code's cleanup therefore
 no longer bounds a member home: Claude Code conversations stay until their
 session is deleted, and the home grows with every conversation kept. A
-sandbox made before the upgrade to this release still deletes conversations
+sandbox made before the upgrade to v0.11.0 still deletes conversations
 older than 30 days from the home, until it is made again.
 
 ## The assistant
@@ -661,7 +661,7 @@ delete it.
 
 Team memory is a store of short notes per workspace, kept in
 `<data-dir>/aether.db` (tables `memory` and its full-text index
-`memory_fts`). Developer nightly builds also keep a copy of every note
+`memory_fts`). The server also keeps a copy of every note
 with the same id in the knowledge store (`knowledge_items`, `knowledge_versions` and the
 index `knowledge_fts`). Removing the note removes its copy and every
 version of it; a change to the note's text adds a version and keeps the
@@ -677,7 +677,7 @@ it and when. Notes reach the store two ways:
 - When a session's agent reports success or failure, the server writes one
   outcome note for that session: the report's summary and next action, with the
   files and HEAD commit of the session's latest snapshot. A later report
-  rewrites it and clears its pin. On developer nightly, `knowledge_versions` keeps
+  rewrites it and clears its pin. `knowledge_versions` keeps
   each earlier report's text until the note is removed or its session is
   deleted. Isolated sessions and sessions owned by viewers write no outcome note.
 

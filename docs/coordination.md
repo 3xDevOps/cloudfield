@@ -2,11 +2,9 @@
 
 Cloudfield flags sessions editing the same files and lets both keep working.
 With coordination enabled, their agents can exchange messages if their
-owners have permission. On v0.10.0, [find the session](teams.md#work-together)
+owners have permission. [Find the session](teams.md#work-together)
 and [read the conversation](#seeing-agent-messages). Check the changes
 before merging. Acknowledging a message only records receipt.
-
-**Developer nightly.** Implementation details cover `main` for fast iteration.
 
 ## Session-mounted surfaces
 
@@ -579,7 +577,7 @@ loaded the integration or received the turn.
 
 ## Seeing agent messages
 
-On v0.10.0, open **Activity** > **Filter**. Choose the workspace if you
+Open **Activity** > **Filter**. Choose the workspace if you
 have more than one. Set **Show** to **Agent messages** to read the bodies.
 Use **Sender**, **Recipient** or **Thread** to narrow the conversation.
 Search covers loaded messages. Use **Show all** for older messages.
