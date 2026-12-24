@@ -33,6 +33,11 @@ const maxTrialBoots = 2
 // store, to bind its listeners and commit.
 const trialDeadline = 5 * time.Minute
 
+// unaskedBefore is the first schema whose servers apply a release by
+// themselves only when an admin chose that (store migration v124). Older
+// ones, v0.10.0 among them, always do.
+const unaskedBefore = 124
+
 // storeAttempts is how many times Commit tries to record the outcome.
 const storeAttempts = 3
 
@@ -319,7 +324,8 @@ func (t *Trial) NewHostNames() bool {
 // and the service manager starts the restored binary. A start of a binary
 // the record does not expect - the operator put another one in place -
 // closes the trial as rolled back by hand. A swap that stopped halfway is
-// undone.
+// undone, and so is an update that a server from before unaskedBefore
+// scheduled itself.
 func Boot(dir string, host Host) (*Trial, error) {
 	t := &Trial{dir: dir, host: host}
 	rec, err := loadRecord(dir)
@@ -345,6 +351,12 @@ func Boot(dir string, host Host) (*Trial, error) {
 		return t, nil
 	case version.Version != rec.ToVersion:
 		return t, t.closeByHand()
+	case domain.MemberID(rec.RequestedBy) == ServerActor && rec.SchemaBefore > 0 && rec.SchemaBefore < unaskedBefore:
+		// Nothing has opened the store yet, so the old release goes on as
+		// it was.
+		return t, t.rollBackAndExec(fmt.Sprintf("%s waits for a person to start the update: it removes the sandboxes %s kept for ended sessions, "+
+			"with the files git ignores in them, and SSH keys no longer sign anyone in. "+
+			"Read https://github.com/3xDevOps/cloudfield/blob/main/docs/install.md#upgrading-from-v0100 first", rec.ToVersion, rec.FromVersion))
 	}
 	// An update cut short between its swap and its snapshot - a reboot,
 	// or a killed `aether-server update` - starts the new binary with no

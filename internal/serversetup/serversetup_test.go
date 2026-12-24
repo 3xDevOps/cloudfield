@@ -160,7 +160,7 @@ func testFlags() (*flag.FlagSet, *string, *int, *bool) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", ":2222", "SSH listen address")
 	port := fs.Int("poll-seconds", 0, "poll period")
-	autoJoin := fs.Bool("tailnet-auto-join", false, "auto-join")
+	autoJoin := fs.Bool("tailnet-sign-in", false, "auto-join")
 	return fs, addr, port, autoJoin
 }
 
@@ -169,7 +169,7 @@ func TestApplySetsFlagsNotPassedExplicitly(t *testing.T) {
 	if err := fs.Parse(nil); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Apply(fs, map[string]string{"addr": ":2300", "poll-seconds": "9090", "tailnet-auto-join": "true"})
+	_, err := Apply(fs, map[string]string{"addr": ":2300", "poll-seconds": "9090", "tailnet-sign-in": "true"})
 	if err != nil {
 		t.Fatal(err)
 	}
