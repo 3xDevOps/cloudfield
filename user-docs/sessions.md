@@ -6,7 +6,7 @@ project and starting branch you want to work from.
 
 ## Give the agent a clear finish line
 
-On the **Board**, choose **New session**. Select your agent and
+On **Home**, choose **New session**. Select your agent and
 **Enhanced**. In **Task**, describe what should change and how to check it.
 For example, in a web app with a sign-in form, try this.
 

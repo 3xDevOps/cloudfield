@@ -27,13 +27,16 @@ Cloudfield installs in two places:
 > [!IMPORTANT]
 > Each session runs in its own virtual machine, so your server needs:
 > - An x64 machine, or a cloud server with nested virtualization, where `/dev/kvm` exists
-> - **Linux** with a kernel from 6.8 to 6.14, such as Ubuntu Server 24.04
+> - **Linux** 6.8 or newer, such as Ubuntu Server 24.04
+> - An **XFS disk** for its data, 100 GB or more, mounted at `/var/lib/aether` before you install ([how](user-docs/quickstart.md#prepare-the-data-disk)). ext4 and Btrfs do not work
 > - [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) running (not the snap), `git` and `openssh-client`
-> - 8 GB of memory and 20 GiB of free disk
+> - 8 GB of memory
 >
-> **WSL2** ships kernel 6.6 or 6.18, so it is not a fit for the server today.
+> Everyone who uses Cloudfield needs a **GitHub account**: it is how you sign in.
+>
+> The server is not tested on **WSL2**.
 
-**On your server**, follow the [Quickstart](user-docs/quickstart.md). It checks the machine, installs the server and turns on virtual machines.
+**On your server**, follow the [Quickstart](user-docs/quickstart.md). It prepares the disk, checks the machine and installs the server.
 
 **On your computer** (macOS or Linux), run the installer and answer `client`:
 ```sh
@@ -57,7 +60,7 @@ For manual installation or uninstallation, see [install.md](docs/install.md#manu
 
 
 >[!TIP]
->We also ship an Android APK. On **Android**, releases from `v0.11.0-nightly.15` on carry `cloudfield-android.apk` (`v0.10.0` and older: `aether-android.apk`), the
+>We also ship an Android APK. On **Android**, each release carries `cloudfield-android.apk`, the
 >dashboard on a phone; install it from the release page as described in
 >the [Android app guide](docs/install.md#android-app). It is not on Google Play
 >yet; the Play link replaces this sentence the day the listing goes live. What

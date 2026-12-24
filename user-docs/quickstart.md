@@ -1,12 +1,14 @@
 # Quickstart
 
-Run Cloudfield on Linux, with each agent in its own virtual machine. Ask Codex for one README edit and review it in your browser.
+Run Cloudfield on Linux, with each agent in its own virtual machine. Ask Codex for one README edit and review it.
 
 **Invited by a teammate?** Start with [Join your team](join.md).
 
 ## Before you start
 
-- A fresh x64 server with Ubuntu Server 24.04, sudo, Git, `ssh-keygen` and [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) running, not the snap. A cloud server needs nested virtualization. Allow 8 GB of memory and 20 GiB of free disk.
+- A **GitHub account**. You and every teammate sign in with one.
+- An x64 server with Ubuntu Server 24.04, sudo, Git, `ssh-keygen` and [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) running, not the snap. 8 GB of memory. A cloud server needs nested virtualization.
+- An **empty disk** in that server for XFS, 100 GB or more. [Only one disk?](../docs/install.md#make-the-data-disk)
 - A Mac or Linux computer with a browser. Both machines need `curl`.
 - A GitHub test project with a `README.md` and some code.
 - Codex access with device code login enabled in ChatGPT.
@@ -17,55 +19,63 @@ Check the server for virtualization.
 ls /dev/kvm && uname -rm
 ```
 
-Look for `/dev/kvm`, a kernel from 6.8 to 6.14 and `x86_64`. Anything else? [Fix that first](failure-handling.md#virtual-machines-wont-start).
+Look for `/dev/kvm`, a kernel of 6.8 or newer and `x86_64`. Anything else? [Fix that first](failure-handling.md#virtual-machines-wont-start).
 
-These steps cover v0.10.0.
+These steps cover v0.11.0.
+
+## Prepare the data disk
+
+On the server, find the empty disk with `lsblk -f`. Put its name in place of `sdX`. **This erases the disk.**
+
+```sh
+DISK=/dev/sdX
+sudo apt-get install -y xfsprogs &&
+sudo mkfs.xfs "$DISK" &&
+sudo mkdir -p /var/lib/aether &&
+echo "UUID=$(sudo blkid -s UUID -o value "$DISK") /var/lib/aether xfs defaults 0 0" | sudo tee -a /etc/fstab &&
+sudo systemctl daemon-reload &&
+sudo mount /var/lib/aether &&
+sudo chmod 700 /var/lib/aether
+```
+
+Run `findmnt /var/lib/aether`. Go on when it says `xfs`.
 
 ## 1. Start Cloudfield on the server
 
-Run this on the server.
-
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server
+curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none
+sudo cloudfield-server install --session-runtime vm
 ```
 
-Accept the SSH address and data directory. Answer **no** to Tailscale if asked. Choose **2** to require device approval. Press Enter at **Write it**. Answer **no** to Docker inside sessions. Virtual machines include it.
-
-**Keep the claim link private.** Whoever uses it first owns the server.
-
-Skip the steps setup prints. Turn on virtual machines.
+Look for `Done: the server is set up`. If it stops with an error, [look it up](failure-handling.md#virtual-machines-wont-start). Start the service.
 
 ```sh
-sudo cloudfield-server config set session-runtime vm
-sudo cloudfield-server vm install
-```
-
-Wait for the `installing Cloud Hypervisor` line to end with `done in`. If it stops with an error, [look it up](failure-handling.md#virtual-machines-wont-start).
-
-Start the service.
-
-```sh
-sudo systemctl daemon-reload && sudo systemctl enable aether-server
-sudo systemctl restart aether-server
+sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
 sudo cloudfield-server edge status
 ```
 
-Look for `connected since`. On `never connected`, run the last command again. If it says `disconnected since`, read the reason.
+Look for `connected since`. On `never connected`, run the last command again. Then print your claim link.
+
+```sh
+sudo cloudfield-server edge claim-code
+```
+
+**Keep the link private.** Whoever uses it first owns the server.
 
 ## 2. Connect from your computer
 
-Run this **on your computer**. It opens the dashboard in your browser. Leave the terminal running.
+Run this **on your computer**. It opens the dashboard. Leave the terminal running.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
 "$HOME/.local/bin/cloudfield" gui
 ```
 
-1. Choose **Cloudfield relay** → **Sign in with GitHub**. Confirm the code in your browser.
-2. Paste the whole claim link into **Claim or invite link**. Click **Claim and link**.
-3. When you see **Connected**, click **Continue**.
+1. Click **Sign in with GitHub**. Confirm the code in your browser.
+2. Paste the whole claim link into **Have a link to a server?** and click **Use link**.
+3. Beside **Your new server**, click **Claim**.
 
-Link expired after 30 minutes? Run `sudo cloudfield-server edge claim-code` on the server.
+The link lasts 30 minutes. To get a new one, run the last server command again.
 
 ## 3. Pick a repository
 
@@ -79,9 +89,9 @@ Click **Review repository**. If **Revision** matches the commit you want on GitH
 
 Beside **Codex**, click **Set up**. Choose **Enhanced** to chat with Codex in the dashboard. Click **Install Codex**.
 
-Click **Copy login command**. Paste it into the terminal **inside the dashboard** and press Enter. Open the address it prints and enter the code.
+Click **ChatGPT device code** → **Start device sign-in**. Open the address it prints and enter the code.
 
-Click **Check again**. Look for **Installed**, **Enhanced installed** and **Login found**. Click **Done**, then **Continue**.
+Look for **Installed**, **Enhanced installed** and **Login found**. Click **Done**, then **Continue**.
 
 ## 5. Ask for one edit
 
@@ -91,7 +101,7 @@ A **session** gives Codex its own virtual machine and branch. In **First session
 
 ## 6. Review the change
 
-If **Mark complete?** appears, choose **Review later**. Open **Changes**. Is `README.md` the only file that changed? In **Files**, open the file the link points to. Does the file do what Codex says?
+When you see **Finished**, choose **Review later**. Open **Changes**. Is `README.md` the only file that changed? In **Files**, open the file the link points to. Does the file do what Codex says?
 
 In **Changes**, hover over the added line and click **+**. Write “Name one function to look at and why.” Click **Comment**, then **Send to agent**. Check the revised line.
 

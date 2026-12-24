@@ -31,14 +31,15 @@ Check your provider’s data policy before working on sensitive material.
 ```mermaid
 flowchart TD
     accTitle: How your computer reaches Cloudfield
-    accDescr: Your computer connects directly to your server over a private network or uses Cloudfield's relay. The server connects out to the relay.
+    accDescr: Your computer signs in with GitHub through Cloudfield's relay. It then reaches your server through the relay or over a private network. The server connects out to the relay.
     C[Your computer] -->|Private network| S[Your Linux server]
     C -->|GitHub sign-in| R[Cloudfield relay]
     S -->|Outbound connection| R
 ```
 
-On a private network, your computer can reach the server directly.
-With Cloudfield’s relay, both computers connect out. SSH encrypts the
+Everyone signs in with a GitHub account through Cloudfield’s relay. After
+that, a private network can carry the connection straight to the server.
+Through the relay, both computers connect out. SSH encrypts the
 traffic between them. The relay sees connection details, including IP
 addresses and who signs in.
 

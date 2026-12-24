@@ -1,7 +1,8 @@
 # Join your team
 
-Use the private invitation link your teammate sent you. You only need the
-client on your computer. Your team already runs the server.
+Use the private invitation link your teammate sent you. You need the
+client on your computer and the **GitHub account** they invited. Your team
+already runs the server.
 
 ## Open the dashboard
 
@@ -18,14 +19,11 @@ and open it.
 
 ## Accept the invitation
 
-1. In **Connect**, choose **Cloudfield relay**.
-2. Paste the entire link into **Have an invitation or claim link?** and
-   click **Open link**.
-3. Click **Sign in with GitHub**. Confirm the code using the account your
-   teammate invited. Check the server and account, then click **Join**.
-4. If the page asks for device approval, leave it open. Ask the admin to
-   check your device in **Needs you**. The page retries automatically.
-5. When you see **Connected**, click **Continue**.
+1. Click **Sign in with GitHub**. Confirm the code using the account your
+   teammate invited.
+2. Paste the entire link into **Have a link to a server?** and click
+   **Use link**.
+3. Beside the server marked **Invited**, click **Join**.
 
 ## Find your project
 
