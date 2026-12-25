@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import type * as React from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { VList, type CacheSnapshot, type VListHandle } from 'virtua'
-import { ArrowDown, ChevronUp } from '@/components/icons'
+import { ArrowDown, ChevronRight } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
 import { useLanding } from '@/components/launch/launch-leave'
 import { LaunchTrack, useCheckpoint } from '@/components/launch/launch-track'
@@ -45,7 +45,7 @@ import type { RunShells } from '@/routes/run/shells'
 import { useLiveLaunches } from '@/routes/run/subagent-cards'
 import { TypingIndicator } from '@/routes/run/typing'
 import { useUnwind } from '@/routes/run/unwind'
-import { cn } from '@/lib/utils'
+import { chevronTurn, cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 import { messageScopeKey, useMessageList } from '@/store/messages'
@@ -343,7 +343,7 @@ function SessionNotices({ children }: { children: React.ReactNode }) {
         </div>
         {count > 1 && (
           <Button size="sm" variant="ghost" className="absolute right-1 bottom-5" aria-expanded={expanded} aria-label={expanded ? 'Hide other notices' : 'Show other notices'} onClick={() => setExpanded(!expanded)}>
-            +{count - 1}<ChevronUp aria-hidden className={cn(expanded && 'rotate-180')} />
+            +{count - 1}<ChevronRight aria-hidden className={cn(chevronTurn, expanded && '-rotate-90')} />
           </Button>
         )}
       </div>

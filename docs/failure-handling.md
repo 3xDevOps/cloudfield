@@ -4132,7 +4132,9 @@ A start that fails removes its container, and the checkouts it made unless
 the sandbox had started (its setup passed, so the agent may have written
 there) or the container is not confirmed removed; it never removes a
 checkout it reused. A kept checkout is reused by the next Resume. The
-session stays open with no sandbox and shows **Sandbox did not start** with
+session stays open with no sandbox. In chat, select the right-pointing
+chevron beside **Sandbox did not start** to read the full error above the
+row. The chevron points up while the details are open. The row shows
 the error and **Retry**, and **Close session** when it had ended before
 this resume: Close session ends it again as it had ended, a Background
 session as a Background one. `cfd sessions

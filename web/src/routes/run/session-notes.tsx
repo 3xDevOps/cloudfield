@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
-import { Check, ChevronUp, X } from '@/components/icons'
+import { Check, ChevronRight, X } from '@/components/icons'
 import { MessageText } from '@/components/mentions/message-text'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,7 @@ import { prefersReducedMotion } from '@/lib/hooks'
 import { memberNameOr, resolveMember } from '@/lib/member-name'
 import { play, type Motion } from '@/lib/motion'
 import type { RoomMessage, RoomResolution } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { chevronTurn, cn } from '@/lib/utils'
 import type { RunRoom } from '@/routes/run/room'
 import { useStore } from '@/store'
 import { useWorkspaceRole } from '@/store/hooks'
@@ -297,7 +297,7 @@ export function NotesStrip({ run, room, className }: { run: RunRecord; room: Run
           {expanded && <ol aria-label="Notes" className="flex max-h-[40vh] flex-wrap gap-3 overflow-y-auto">{cards}</ol>}
           <Button variant="quiet" size="sm" className="self-start gap-1" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             {count} {count === 1 ? 'note' : 'notes'}
-            <ChevronUp className={cn('transition-transform', expanded && 'rotate-180')} />
+            <ChevronRight className={cn(chevronTurn, expanded && '-rotate-90')} />
           </Button>
         </div>
       )}

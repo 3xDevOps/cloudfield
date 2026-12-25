@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { ChevronDown } from '@/components/icons'
+import { ChevronRight } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
@@ -147,7 +147,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
           <Badge tone={tone} className="shrink-0">{badge}</Badge>
           {!pending && (
             <Button variant="ghost" size="icon-sm" label={`Details for ${name}`} aria-expanded={open} className="-my-0.5 coarse:-my-3" onClick={() => setToggled(!open)}>
-              <ChevronDown className={cn(chevronTurn, open && 'rotate-180')} />
+              <ChevronRight className={cn(chevronTurn, open && 'rotate-90')} />
             </Button>
           )}
         </div>
