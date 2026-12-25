@@ -5,7 +5,6 @@ import {
   Bot,
   Brain,
   ChevronRight,
-  ChevronUp,
   FileText,
   Globe,
   ListTodo,
@@ -21,7 +20,7 @@ import { Shimmer } from '@/components/ui/shimmer'
 import { type NoticeTone, type Tone, StatusMark } from '@/components/ui/status-dot'
 import { clockTime } from '@/lib/format'
 import { prefersReducedMotion, useElementSize } from '@/lib/hooks'
-import { cn, focusRing, focusRingInset } from '@/lib/utils'
+import { chevronTurn, cn, focusRing, focusRingInset } from '@/lib/utils'
 
 const collapsedLines = 8
 
@@ -250,9 +249,7 @@ export function WorkGroup({
         className,
       )}
     >
-      {opensUp
-        ? <ChevronUp className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-180')} />
-        : <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-200 ease-standard motion-reduce:transition-none', expanded && 'rotate-90')} />}
+      <ChevronRight className={cn('size-3.5 shrink-0', chevronTurn, expanded && (opensUp ? '-rotate-90' : 'rotate-90'))} />
       <span className={cn('min-w-0 flex-1', wrap ? 'break-words' : 'truncate')}>{summary}</span>
       {trailing !== undefined && <span className="shrink-0 tabular-nums">{trailing}</span>}
     </button>
