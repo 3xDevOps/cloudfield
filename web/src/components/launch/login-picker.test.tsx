@@ -4,7 +4,7 @@ import { LoginPicker } from '@/components/launch/login-picker'
 import { stationFold } from '@/components/launch/station-fold'
 import { pickOption } from '@/test/select'
 
-const logins = [{ id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, shared: true, position: 0 }]
+const logins = [{ id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, position: 0 }]
 
 describe('the Login field of New session', () => {
   it('runs Add a login… only from the open list, never from a key typed on the closed field', async () => {

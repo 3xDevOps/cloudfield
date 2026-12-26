@@ -31,7 +31,7 @@ export function useLoginUsage(client: Pick<Api, 'accountUsage'>, logins?: AgentL
     for (const id of key.split(' ')) {
       client.accountUsage(id === 'default' ? {} : { login: id }).then(
         ({ providers, login, account_member_id }) => {
-          if (agent === 'codex' && (login !== id || account_member_id !== member)) {
+          if ((member && account_member_id !== member) || (login ?? 'default') !== id) {
             save({ [id]: { error: 'Usage returned for a different account or login.' } })
             return
           }

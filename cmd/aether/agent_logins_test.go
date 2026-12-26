@@ -26,27 +26,27 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 	var out bytes.Buffer
 	err := printLogins(&out, []loginUsage{
 		{
-			AgentLogin: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", OrganizationID: "org-test1", OrganizationName: "Test Team", Automatic: true, Shared: true, UsageCredits: true, UsageLimit: 60, Position: 3},
+			AgentLogin: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", OrganizationID: "org-test1", OrganizationName: "Test Team", Automatic: true, Position: 3},
 			Usage:      &protocol.UsageProvider{Provider: "claude", Status: "stale", Error: "usage endpoint answered 429; showing the last read", Windows: []protocol.UsageWindow{{Label: "5h", UsedPercent: 12}, {Label: "7d", UsedPercent: 40.4}}},
 			Sessions:   []string{"run-test1", "run-test2"},
 		},
 		{
-			AgentLogin: protocol.AgentLogin{ID: "default", Name: "default", Kind: "subscription", Plan: "pro", Email: "ada@home.example.test", Automatic: true, Shared: false, Position: 0},
+			AgentLogin: protocol.AgentLogin{ID: "default", Name: "default", Kind: "subscription", Plan: "pro", Email: "ada@home.example.test", Automatic: true, Position: 0},
 			UsageError: "account.usage: usage service not configured",
 			Sessions:   []string{},
 		},
 		{
-			AgentLogin: protocol.AgentLogin{ID: "lgn-test2", Name: "console", Kind: "console", Email: "ada@org.example.test", OrganizationID: "org-test2", PerUse: true, Automatic: false, Shared: true, Position: 5},
+			AgentLogin: protocol.AgentLogin{ID: "lgn-test2", Name: "console", Kind: "console", Email: "ada@org.example.test", OrganizationID: "org-test2", PerUse: true, Automatic: false, Position: 5},
 			Usage:      &protocol.UsageProvider{Provider: "claude", Status: "unavailable", Error: "no usage for a Console login"},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE           AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED   YOUR SESSIONS
-1  work     subscription  max   ada@work.example.test  Test Team     5h 12%, 7d 40%  on         on      on       60%    -        2
-2  default  subscription  pro   ada@home.example.test  -             not read        on         off     off      -      -        0
-3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      off      -      per use  -
+	want := `#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE           AUTOMATIC  BILLED   YOUR SESSIONS
+1  work     subscription  max   ada@work.example.test  Test Team     5h 12%, 7d 40%  on         -        2
+2  default  subscription  pro   ada@home.example.test  -             not read        on         -        0
+3  console  console       -     ada@org.example.test   org-test2     unavailable     off        per use  -
 usage of login work: usage endpoint answered 429; showing the last read
 usage of login default: account.usage: usage service not configured
 usage of login console: no usage for a Console login
@@ -138,10 +138,7 @@ func refusedTerminal(opened *atomic.Int32, code int, message string) func() (*cl
 	}
 }
 
-// addedWork is what the CLI prints for the unshared subscription login
-// work the stand-in results add.
-const addedWork = "added login work: subscription, plan max\n" +
-	"Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share work on\n"
+const addedWork = "added login work: subscription, plan max\n"
 
 func TestFollowSignInWaitsAfterALostTerminal(t *testing.T) {
 	result := &fakeReply{result: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max"}}
@@ -220,21 +217,14 @@ func TestSignInEndedSaysHowToTurnOffAnAddedLoginsSwitches(t *testing.T) {
 		login protocol.AgentLogin
 		want  string
 	}{
-		{protocol.AgentLogin{Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", Automatic: true, Shared: true},
+		{protocol.AgentLogin{Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", Automatic: true},
 			"added login work: subscription, plan max, ada@work.example.test\n" +
-				named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto work off\n") +
-				named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share work off\n")},
-		{protocol.AgentLogin{Name: "my-console", Kind: "console", Email: "ada@org.example.test", PerUse: true, Automatic: true, Shared: true},
-			"added login my-console: console, ada@org.example.test, billed per use\n" +
-				named("Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n") +
-				named("Use for shares is on: teammates you share your account with can be served by it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins share my-console off\n")},
+				named("Automatic is on: Cloudfield may start your sessions on it; turn it off with: cloudfield agent logins auto work off\n")},
 		{protocol.AgentLogin{Name: "my-console", Kind: "console", Email: "ada@org.example.test", PerUse: true, Automatic: true},
 			"added login my-console: console, ada@org.example.test, billed per use\n" +
-				named("Automatic is on: Cloudfield may start or move your sessions onto it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n") +
-				named("Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: cloudfield agent logins share my-console on\n")},
+				named("Automatic is on: Cloudfield may start your sessions on it, and those sessions are charged per use to it; turn it off with: cloudfield agent logins auto my-console off\n")},
 		{protocol.AgentLogin{Name: "quiet", Kind: "subscription"},
-			"added login quiet: subscription\n" +
-				named("Use for shares is off, as you last chose for a new login; turn it on with: cloudfield agent logins share quiet on\n")},
+			"added login quiet: subscription\n"},
 	} {
 		var out bytes.Buffer
 		if err := signInEnded(&out, "claude", "lgn-test1", &tc.login, nil); err != nil {
@@ -390,7 +380,7 @@ func TestAddedLoginSignInStopsOnTheServersRefusal(t *testing.T) {
 	refusing := fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodServerInfo:     info,
 		protocol.MethodAgentList:      agents,
-		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true, AddedRefused: reason}},
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", AddedRefused: reason}},
 	})
 	if _, _, err := loginAgent(refusing, "claude", "--as"); err == nil || err.Error() != reason {
 		t.Errorf("loginAgent(--as) on a server that refuses added logins = %v; want %q", err, reason)
@@ -398,7 +388,7 @@ func TestAddedLoginSignInStopsOnTheServersRefusal(t *testing.T) {
 	allowing := fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodServerInfo:     info,
 		protocol.MethodAgentList:      agents,
-		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true}},
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude"}},
 	})
 	if _, found, err := loginAgent(allowing, "claude", "--as"); err != nil || !found {
 		t.Errorf("loginAgent(--as) on a server that runs added logins = %v, %v", found, err)
@@ -700,7 +690,7 @@ func closedAddr(t *testing.T) string {
 
 func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 	unlinked(t)
-	const templateOnly = "--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, --branch, and --idempotency-key"
+	const templateOnly = "--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --login, --cached-base, --repo, --children, --linear-issue, --branch, and --idempotency-key"
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -738,24 +728,22 @@ func TestSessionReadsNoFlagInATaskAfterTheDashes(t *testing.T) {
 
 func TestLaunchLoginSendsAnIDAsGiven(t *testing.T) {
 	noList := fakeControlMethods(t, map[string]*fakeReply{})
-	for _, tc := range []struct{ agent, account, value string }{
-		{"codex", "", "default"},
-		{"claude", "", "default"},
-		{"claude", "", "lgn-gone1"},
-		{"claude", "m-ada", "lgn-gone1"},
-		{"claude", "m-bo", "work"},
+	for _, tc := range []struct{ agent, value string }{
+		{"codex", "default"},
+		{"claude", "default"},
+		{"claude", "lgn-gone1"},
 	} {
-		if id, err := launchLogin(noList, "m-ada", tc.agent, tc.account, tc.value); err != nil || id != tc.value {
+		if id, err := launchLogin(noList, tc.agent, tc.value); err != nil || id != tc.value {
 			t.Errorf("launchLogin(%+v) = %q, %v; want it sent as given without agent.login.list", tc, id, err)
 		}
 	}
 	list := fakeControlMethods(t, map[string]*fakeReply{protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{
 		Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-test1", Name: "work"}},
 	}}})
-	if id, err := launchLogin(list, "m-ada", "claude", "m-ada", "work"); err != nil || id != "lgn-test1" {
+	if id, err := launchLogin(list, "claude", "work"); err != nil || id != "lgn-test1" {
 		t.Errorf("launchLogin(work) = %q, %v; want its id", id, err)
 	}
-	if _, err := launchLogin(list, "m-ada", "claude", "", "nope"); err == nil || err.Error() != named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`) {
+	if _, err := launchLogin(list, "claude", "nope"); err == nil || err.Error() != named(`--login: you have no login named "nope"; cloudfield agent logins lists yours`) {
 		t.Errorf("launchLogin(nope) = %v", err)
 	}
 }
@@ -771,7 +759,7 @@ func TestNamedCodexLoginGuidance(t *testing.T) {
 		protocol.MethodServerInfo:     {result: protocol.ServerInfoResult{Features: []string{protocol.FeatureLogins, protocol.FeatureCodexLogins}}},
 		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "codex"}},
 	})
-	if _, err := launchLogin(c, "m-ada", "codex", "", "missing"); err == nil || !strings.Contains(err.Error(), want) {
+	if _, err := launchLogin(c, "codex", "missing"); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("missing login: %v", err)
 	}
 	if err := removeLoginOf(c, nil, "codex", "missing", true, nil, nil); err == nil || !strings.Contains(err.Error(), want) {
@@ -885,44 +873,6 @@ func TestReadLoginsKeepsTheServersWordsForAnUnreadUsage(t *testing.T) {
 	}
 }
 
-func TestLandedLinesSayWhereALaunchStarted(t *testing.T) {
-	ada := protocol.Run{MemberID: "m-ada", AccountMemberID: "m-ada"}
-	onLogin := func(r protocol.Run, id, name string, perUse bool) protocol.Run {
-		r.AccountLogin, r.AccountLoginName, r.AccountLoginPerUse = id, name, perUse
-		return r
-	}
-	onBo := ada
-	onBo.AccountMemberID, onBo.RequestedAccountMemberID = "m-bo", "m-ada"
-	skipped := []protocol.SkippedAccount{{AccountMemberID: "m-cy", Error: "your access to the account could not be checked"}, {Error: "the fallback accounts could not be listed"}}
-	names := map[string]string{"m-bo": "Bo", "m-cy": "Cy"}
-	for _, tc := range []struct {
-		name  string
-		res   protocol.RunLaunchResult
-		named string
-		want  []string
-	}{
-		{"named and started there by name", protocol.RunLaunchResult{Run: onLogin(ada, "lgn-test1", "work", false)}, "work", nil},
-		{"named and started there by id", protocol.RunLaunchResult{Run: onLogin(ada, "lgn-test1", "work", false)}, "lgn-test1", nil},
-		{"named default and started there", protocol.RunLaunchResult{Run: ada}, "default", nil},
-		{"named, moved to default", protocol.RunLaunchResult{Run: ada}, "work", []string{"started on your login default, not work"}},
-		{"named default, moved to a login billed per use", protocol.RunLaunchResult{Run: onLogin(ada, "lgn-test2", "console", true)}, "default",
-			[]string{"started on your login console, not default; billed per use"}},
-		{"named, moved to a teammate", protocol.RunLaunchResult{Run: onBo, SkippedFallbackAccounts: skipped}, "work", []string{
-			"started on Bo's account, login default, not work",
-			"left out Cy's account: your access to the account could not be checked",
-			"the fallback accounts could not be listed",
-		}},
-		{"unnamed", protocol.RunLaunchResult{Run: onBo, SkippedFallbackAccounts: skipped}, "", nil},
-		{"unnamed, billed per use", protocol.RunLaunchResult{Run: onLogin(ada, "lgn-test2", "console", true)}, "",
-			[]string{"started on your login console; billed per use"}},
-	} {
-		got := landedLines(tc.res, tc.named, func(id string) string { return nameOrID(names, id) })
-		if !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: landedLines = %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
 func TestAgentLoginOfAnAddedLoginOpensNoTerminalOnAServerWithoutLogins(t *testing.T) {
 	asked := fakeLinkedServer(t, map[string]*fakeReply{
 		protocol.MethodServerInfo: {result: protocol.ServerInfoResult{ServerVersion: "v0.9.0", Features: []string{protocol.FeaturePermission}}},
@@ -1004,122 +954,6 @@ func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
 	}
 }
 
-func TestAgentLoginsLimit(t *testing.T) {
-	set := &fakeReply{result: struct{}{}}
-	fakeLinkedServer(t, map[string]*fakeReply{
-		protocol.MethodAgentLoginList:       {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-work000000", Name: "work", Kind: "subscription"}}}},
-		protocol.MethodAgentLoginUsageLimit: set,
-	})
-	limit := func(args ...string) (string, error) {
-		return captureStdout(t, func() error { return agentLogins(append([]string{"limit"}, args...)) })
-	}
-	for _, tc := range []struct{ value, sent, out string }{
-		{"60", `{"agent":"claude","login_id":"lgn-work000000","usage_limit":60}`,
-			"login work: once its 5 hour or 7 day usage reads 60% or more, Cloudfield passes it over when another login has usage left; a session already running there keeps going\n"},
-		{"100", `{"agent":"claude","login_id":"lgn-work000000","usage_limit":100}`,
-			"login work: no usage limit; sessions start on it until its plan limit\n"},
-	} {
-		out, err := limit("work", tc.value)
-		if err != nil || out != tc.out || string(set.params()) != tc.sent {
-			t.Errorf("limit work %s = %q, %v, sent %s; want %q, sent %s", tc.value, out, err, set.params(), tc.out, tc.sent)
-		}
-	}
-	usage := named("usage: cloudfield agent logins limit <login> <percent>, from 5 to 100 in steps of 5")
-	for _, args := range [][]string{nil, {"work"}, {"work", "most"}, {"work", "60%"}, {"work", "60", "now"}} {
-		if _, err := limit(args...); err == nil || err.Error() != usage {
-			t.Errorf("limit %q = %v; want %q", args, err, usage)
-		}
-	}
-	for _, tc := range []struct {
-		refusal *protocol.Error
-		want    string
-	}{
-		{&protocol.Error{Code: protocol.CodeInvalidParams, Message: "usage_limit is a percent from 5 to 100, in steps of 5"}, "usage_limit is a percent from 5 to 100, in steps of 5"},
-		{&protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + protocol.MethodAgentLoginUsageLimit}, "the server is older than this CLI"},
-	} {
-		set.mu.Lock()
-		set.err = tc.refusal
-		set.mu.Unlock()
-		if _, err := limit("work", "62"); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("a refused limit = %v; want %q", err, tc.want)
-		}
-	}
-}
-
-func TestAgentLoginsCredits(t *testing.T) {
-	set := &fakeReply{result: struct{}{}}
-	fakeLinkedServer(t, map[string]*fakeReply{
-		protocol.MethodAgentLoginList:         {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-work000000", Name: "work"}}}},
-		protocol.MethodAgentLoginUsageCredits: set,
-	})
-	credits := func(args ...string) (string, error) {
-		return captureStdout(t, func() error { return agentLogins(append([]string{"credits"}, args...)) })
-	}
-	for _, tc := range []struct{ value, sent, out string }{
-		{"on", `{"agent":"claude","login_id":"lgn-work000000","usage_credits":true}`,
-			"login work: at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n"},
-		{"off", `{"agent":"claude","login_id":"lgn-work000000","usage_credits":false}`,
-			"login work: at its plan limit Cloudfield passes it over when another login has usage left\n"},
-	} {
-		out, err := credits("work", tc.value)
-		if err != nil || out != tc.out || string(set.params()) != tc.sent {
-			t.Errorf("credits work %s = %q, %v, sent %s; want %q, sent %s", tc.value, out, err, set.params(), tc.out, tc.sent)
-		}
-	}
-	usage := named("usage: cloudfield agent logins credits <login> on|off")
-	for _, args := range [][]string{nil, {"work"}, {"work", "yes"}, {"work", "on", "now"}} {
-		if _, err := credits(args...); err == nil || err.Error() != usage {
-			t.Errorf("credits %q = %v; want %q", args, err, usage)
-		}
-	}
-	set.mu.Lock()
-	set.err = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + protocol.MethodAgentLoginUsageCredits}
-	set.mu.Unlock()
-	if _, err := credits("work", "on"); err == nil || !strings.Contains(err.Error(), "the server is older than this CLI") {
-		t.Errorf("credits against an older server = %v; want it to say the server is older", err)
-	}
-}
-
-// Usage credits are spent only at the plan limit, which a lower usage limit
-// keeps a login from being chosen at, so each command says what the other
-// setting makes of its own.
-func TestTheUsageLimitAndCreditsCommandsSayHowTheyMeet(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		work  protocol.AgentLogin
-		args  []string
-		wants string
-	}{
-		{"credits on below 100", protocol.AgentLogin{Kind: "subscription", UsageLimit: 60}, []string{"credits", "work", "on"},
-			named("login work: usage credits are on, but have no effect until they are on for the account at claude.ai, Settings > Usage, and its usage limit is back at 100%: cloudfield agent logins limit work 100\n")},
-		{"credits off below 100", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 60}, []string{"credits", "work", "off"},
-			"login work: at its plan limit Cloudfield passes it over when another login has usage left\n"},
-		{"100 with credits on", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
-			"login work: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n"},
-		{"100 with credits on, billed per use", protocol.AgentLogin{Kind: "console", PerUse: true, UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
-			named("login work: its usage limit is cleared; its usage credits switch is still on and does nothing on a login billed per use: cloudfield agent logins credits work off\n")},
-		{"100 with credits on, no sign-in", protocol.AgentLogin{UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
-			named("login work: its usage limit is cleared; its usage credits switch is still on and does nothing without a Claude subscription sign-in: cloudfield agent logins credits work off\n")},
-		{"100 with credits off, billed per use", protocol.AgentLogin{Kind: "console", PerUse: true, UsageLimit: 60}, []string{"limit", "work", "100"},
-			"login work: its usage limit is cleared\n"},
-		{"below 100 with credits on", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 100}, []string{"limit", "work", "60"},
-			"login work: once its 5 hour or 7 day usage reads 60% or more, Cloudfield passes it over when another login has usage left, and does not keep choosing it to spend usage credits; a session already running there keeps going\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.work.ID, tc.work.Name = "lgn-work000000", "work"
-			fakeLinkedServer(t, map[string]*fakeReply{
-				protocol.MethodAgentLoginList:         {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default", UsageLimit: 100}, tc.work}}},
-				protocol.MethodAgentLoginUsageCredits: {result: struct{}{}},
-				protocol.MethodAgentLoginUsageLimit:   {result: struct{}{}},
-			})
-			out, err := captureStdout(t, func() error { return agentLogins(tc.args) })
-			if err != nil || out != tc.wants {
-				t.Errorf("agent logins %v = %q, %v; want %q", tc.args, out, err, tc.wants)
-			}
-		})
-	}
-}
-
 // Without a terminal, --console names the Console command and every command
 // printed to run again keeps it, while --attach names no command, as the
 // sign-in it returns to may run either. An agent whose listing has no
@@ -1142,7 +976,7 @@ func TestAgentLoginConsolePrintsAndRefusesWithoutATerminal(t *testing.T) {
 			{Name: "claude", LoginCommand: "claude auth login", ConsoleLoginCommand: "claude auth login --console", LoginKind: "interactive", Installed: true},
 			{Name: "codex", LoginCommand: "codex login --device-auth", LoginKind: "device", Installed: true},
 		}}},
-		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude", ShareNew: true}},
+		protocol.MethodAgentLoginList: {result: protocol.AgentLoginListResult{Agent: "claude"}},
 	})
 	if cli.SelfCommand() == "cloudfield" {
 		t.Fatal("this binary is named cloudfield, so a command handed to the human cannot be told from one the caller runs")

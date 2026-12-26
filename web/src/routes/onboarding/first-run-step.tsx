@@ -43,7 +43,7 @@ export function FirstRunStep({
   const launchable = canLaunch({ cap: caps, role: useSelfRole() })
   const saved = useLaunchDefaultsRead(client)
   const dictating = useDictating()
-  const choice = useAgentChoice({ account: '', ownAccountID: '', saved, preferred: draft.harness, preferredModel: draft.model, preferredEffort: draft.effort, client })
+  const choice = useAgentChoice({ saved, preferred: draft.harness, preferredModel: draft.model, preferredEffort: draft.effort, client })
   const source = useSourceCheck(client, workspace?.id)
   const waitingForGrant = useWaitingForGrant()
   const [error, setError] = useState<string | null>(null)
@@ -185,8 +185,8 @@ export function FirstRunStep({
       {caps.hasMethod('connector.list') && (
         <p className="text-ui-sm text-muted">
           Optional:{' '}
-          <Button variant="link" size="sm" onClick={() => navigate('settings', { section: CONNECTORS_SECTION_ID })}>Open connector settings for ChatGPT or Claude</Button>
-          {' '}to launch sessions and answer agents from a chat, on your phone too.
+          <Button variant="link" size="sm" onClick={() => navigate('settings', { section: CONNECTORS_SECTION_ID })}>Open MCP connector settings</Button>
+          {' '}to launch sessions and answer agents from a supported client.
         </p>
       )}
     </Step>

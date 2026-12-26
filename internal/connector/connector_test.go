@@ -77,7 +77,7 @@ func TestConnectorEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page, _ := readBody(resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "evil.example is not one of them") {
+	if page, _ := readBody(resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(page, "This server does not accept MCP client metadata from evil.example.") {
 		t.Fatalf("untrusted client = %d %s", resp.StatusCode, page)
 	}
 	granted, err := e.consent(authorize(e.clientID), e.mintCode(t), allScopes)
@@ -253,56 +253,17 @@ func TestConnectorScopes(t *testing.T) {
 	e.callTool(t, writer.session, "aether_launch_session", launch)
 }
 
-// A launch through the connector on an account shared with the member runs
-// on that account and its receipt says so; the server refuses an account
-// not shared with them, with its own error.
-func TestConnectorLaunchOnSharedAccount(t *testing.T) {
+func TestConnectorCannotSelectAnotherMembersLogin(t *testing.T) {
 	e := newEnv(t)
-	ctx := t.Context()
-	var info protocol.ServerInfoResult
-	if err := e.admin.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
-		t.Fatal(err)
-	}
-	grace := &domain.Member{DisplayName: "Grace", PublicKey: string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey())), Color: "#3cb44b",
-		Role: domain.RoleCollaborator}
-	bo := &domain.Member{DisplayName: "Bo", PublicKey: string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey())), Color: "#ffe119",
-		Role: domain.RoleCollaborator}
-	for _, m := range []*domain.Member{grace, bo} {
-		if err := e.db.CreateMember(ctx, m); err != nil {
-			t.Fatal(err)
-		}
-		if err := e.db.GrantWorkspace(ctx, e.ws.ID, m.ID, domain.MemberID(info.Member.ID)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := e.db.ShareAccount(ctx, grace.ID, domain.MemberID(info.Member.ID)); err != nil {
-		t.Fatal(err)
-	}
 	writer := e.connect(t, "write")
-	out := e.callTool(t, writer.session, "aether_launch_session", map[string]any{"workspace_id": e.ws.ID, "harness": "claude", "task": "t",
-		"account_member_id": string(grace.ID), "no_fallback": true})
-	var res struct {
-		Launch struct {
-			Account  map[string]string `json:"account"`
-			Fallback map[string]string `json:"fallback"`
-		} `json:"launch"`
+	res, err := writer.session.CallTool(t.Context(), &mcp.CallToolParams{Name: "aether_launch_session", Arguments: map[string]any{
+		"workspace_id": e.ws.ID, "harness": "claude", "task": "test", "account_member_id": "mem-other",
+	}})
+	if err == nil && !res.IsError {
+		t.Fatalf("accepted foreign account: %v", res.Content)
 	}
-	if err := json.Unmarshal([]byte(out), &res); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.runs.launches(); !slices.Equal(got, []string{string(e.ws.ID) + " claude t via Test client on " + string(grace.ID)}) {
-		t.Fatalf("launches = %v", got)
-	}
-	if a := res.Launch.Account; a["member_id"] != string(grace.ID) || a["name"] != "Grace" || a["access"] != "shared" || res.Launch.Fallback["policy"] != "off" {
-		t.Fatalf("receipt = %s", out)
-	}
-	r, err := writer.session.CallTool(ctx, &mcp.CallToolParams{Name: "aether_launch_session", Arguments: map[string]any{"workspace_id": e.ws.ID,
-		"harness": "claude", "task": "t2", "account_member_id": string(bo.ID)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text := r.Content[0].(*mcp.TextContent).Text; !r.IsError || !strings.Contains(text, "member "+string(bo.ID)+" has not shared their account with you") {
-		t.Fatalf("launch on an unshared account = %v %s", r.IsError, text)
+	if got := e.runs.launches(); len(got) != 0 {
+		t.Fatalf("unexpected launches: %v", got)
 	}
 }
 
@@ -800,7 +761,8 @@ func (e *env) consent(authURL, code string, scopes []string) (*auth.Authorizatio
 	}
 	m := requestField.FindStringSubmatch(page)
 	if resp.StatusCode != http.StatusOK || m == nil || !strings.Contains(page, "Connect <strong>Test client ("+e.clientHost+")</strong> to <strong>devbox</strong>") ||
-		!strings.Contains(page, `value="write" checked>`) || !strings.Contains(page, `value="control">`) {
+		!strings.Contains(page, `value="write">`) || !strings.Contains(page, `value="control">`) ||
+		!strings.Contains(page, "merging pull requests") || !strings.Contains(page, "edge decrypts") {
 		return nil, fmt.Errorf("consent page = %d %s", resp.StatusCode, page)
 	}
 	if resp, err = browser.PostForm(authURL, url.Values{"request": {m[1]}, "code": {"zzzz-zzzz"}}); err != nil {

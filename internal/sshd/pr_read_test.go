@@ -155,10 +155,7 @@ func TestSessionPRReadsWithTheSessionsAccount(t *testing.T) {
 	}
 }
 
-// TestSessionPRReadsWithTheViewersOwnSignIn: anyone but the launcher reads
-// a session's pull request with their own sign-in, including the owner of
-// the harness account the session borrowed, and without one gets the real
-// error.
+// An account owner other than the session's launcher reads with their own GitHub sign-in.
 func TestSessionPRReadsWithTheViewersOwnSignIn(t *testing.T) {
 	w := newPRWorld(t)
 	ctx := t.Context()
@@ -166,13 +163,10 @@ func TestSessionPRReadsWithTheViewersOwnSignIn(t *testing.T) {
 	if err := w.db.UpdateRun(ctx, w.run); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.db.ShareAccount(ctx, w.u.ID, w.a.ID); err != nil {
-		t.Fatal(err)
-	}
 	res, perr := w.details(t, w.u.ID, w.ofRun())
 	reads := w.gh.searches()
 	if perr != nil || res.Account != "you" || !strings.HasPrefix(reads[len(reads)-1], "details "+string(w.u.ID)+" ") {
-		t.Fatalf("pr.details by the borrowed account's owner = %+v, %+v, reads %q; want their own sign-in", res, perr, reads)
+		t.Fatalf("pr.details by the account owner = %+v, %+v, reads %q; want their own sign-in", res, perr, reads)
 	}
 	w.gh.err = fmt.Errorf("%w; run cloudfield github connect", githubservice.ErrNoLogin)
 	_, perr = w.details(t, w.u.ID, w.ofRun())
@@ -182,25 +176,13 @@ func TestSessionPRReadsWithTheViewersOwnSignIn(t *testing.T) {
 	}
 }
 
-// TestSessionPRNeedsTheRunRepoAuthority: a session's pull request is read
-// only with the authority of run.pr.feedback, checked between requests: a
-// harness login no longer shared is refused before GitHub, and a session
-// whose account changed mid-read stops it.
+// A foreign session login is refused before GitHub. A change during the read stops it.
 func TestSessionPRNeedsTheRunRepoAuthority(t *testing.T) {
 	w := newPRWorld(t)
 	ctx := t.Context()
-	if _, err := w.db.ShareAccount(ctx, w.a.ID, w.u.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, perr := w.details(t, w.u.ID, w.ofRun()); perr != nil {
-		t.Fatalf("pr.details with the login shared = %+v", perr)
-	}
-	if _, err := w.db.RevokeAccountShare(ctx, w.a.ID, w.u.ID); err != nil {
-		t.Fatal(err)
-	}
 	before := len(w.gh.searches())
 	if _, perr := w.details(t, w.u.ID, w.ofRun()); perr == nil || perr.Code != protocol.CodeDenied || len(w.gh.searches()) != before {
-		t.Fatalf("pr.details with the login no longer shared = %+v, reads %q; want denied before GitHub", perr, w.gh.searches()[before:])
+		t.Fatalf("pr.details on a foreign login = %+v, reads %q; want denied before GitHub", perr, w.gh.searches()[before:])
 	}
 	w.gh.betweenPages = func() {
 		changed := *w.run
@@ -332,13 +314,11 @@ func (w *prWorld) call(t *testing.T, who domain.MemberID, method string, p, res 
 // the launcher with the session's.
 func TestQueueOfAViewersSessionPRReadsWithTheViewersSignIn(t *testing.T) {
 	w := newPRWorld(t)
-	if _, err := w.db.ShareAccount(t.Context(), w.a.ID, w.u.ID); err != nil {
-		t.Fatal(err)
-	}
 	w.gh.queue = githubservice.PullQueue{MergeQueue: githubservice.MergeQueue{Head: w.gh.details.HeadSHA, Queued: true}, EntriesTotal: 1,
 		Entries: []githubservice.QueueEntry{{Position: 1, Number: 9, State: "QUEUED", Title: "Fix login"}}}
 	target := protocol.PRTarget{RunID: string(w.run.ID)}
 	for who, account := range map[domain.MemberID]string{w.u.ID: "you", w.a.ID: "session"} {
+		setRunLoginOwner(t, w.db, w.run.ID, who)
 		var res protocol.PRQueueResult
 		perr := w.call(t, who, protocol.MethodPRQueue, target, &res)
 		reads := w.gh.searches()

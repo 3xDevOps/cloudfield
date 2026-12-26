@@ -82,14 +82,8 @@ func newSignInEnv(t *testing.T) *signInEnv {
 // returns its result.
 func (e *signInEnv) signIn(t *testing.T, name string, save func(spec runtime.Spec)) (domain.LoginID, domain.AgentLogin, error) {
 	t.Helper()
-	return e.signInChoosing(t, name, true, save)
-}
-
-// signInChoosing is signIn with shared the choice the add carried.
-func (e *signInEnv) signInChoosing(t *testing.T, name string, shared bool, save func(spec runtime.Spec)) (domain.LoginID, domain.AgentLogin, error) {
-	t.Helper()
 	ctx := t.Context()
-	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", name, shared, e.console, nil)
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", name, e.console, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,8 +199,8 @@ func TestSignInAddsTheLoginItSavedAndTouchesNoOtherLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if login.ID != id || login.Name != "work" || !login.Automatic || !login.Shared {
-		t.Fatalf("login = %+v; want work, automatic and shared", login)
+	if login.ID != id || login.Name != "work" || !login.Automatic {
+		t.Fatalf("login = %+v; want work, automatic", login)
 	}
 	logins, err := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude")
 	if err != nil || len(logins) != 2 || logins[0].ID != domain.DefaultLogin || logins[1].ID != id {
@@ -361,7 +355,7 @@ func TestSignInRefusals(t *testing.T) {
 // A sign-in another member reserved cannot be started or read by this one.
 func TestSignInIsTheMembersOwn(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, false, nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +365,7 @@ func TestSignInIsTheMembersOwn(t *testing.T) {
 	if _, err := e.sched.LoginSignInResult(t.Context(), "mem-other", "claude", id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("another member reading the result: %v; want not found", err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "codex", "work", true, false, nil); !errors.Is(err, ErrNoAddedLogins) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "codex", "work", false, nil); !errors.Is(err, ErrNoAddedLogins) {
 		t.Fatalf("an added Codex login: %v; want ErrNoAddedLogins", err)
 	}
 }
@@ -422,7 +416,7 @@ func TestReconcileRemovesOnlyLoginsWithoutARow(t *testing.T) {
 	if _, err := e.logins.Add(e.member.ID, "claude", kept); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: kept, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: kept, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	orphan, err := e.logins.Add(e.member.ID, "claude", "lgn-orphan0000")
@@ -445,11 +439,11 @@ func TestReconcileRemovesOnlyLoginsWithoutARow(t *testing.T) {
 // once: a new sign-in under it starts.
 func TestASignInThatEndedFreesItsName(t *testing.T) {
 	e := newSignInEnv(t)
-	pending, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "other", true, false, nil)
+	pending, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "other", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, false, nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `"other" (`+string(pending)+`)`) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", false, nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), `"other" (`+string(pending)+`)`) {
 		t.Fatalf("a second sign-in while one is pending: %v; want a conflict naming the pending one and its id", err)
 	}
 	if err := e.sched.EndLoginSignIns(t.Context(), e.member.ID); err != nil {
@@ -458,7 +452,7 @@ func TestASignInThatEndedFreesItsName(t *testing.T) {
 	if _, _, err := e.signIn(t, "work", func(runtime.Spec) {}); err == nil || !strings.Contains(err.Error(), "before Claude Code saved a login") {
 		t.Fatalf("an empty sign-in: %v", err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, false, nil); err != nil {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", false, nil); err != nil {
 		t.Fatalf("a sign-in under the name of one that ended: %v", err)
 	}
 }
@@ -523,7 +517,7 @@ func TestASignInOfARemovedMemberAddsNothing(t *testing.T) {
 // A sign-in whose login id already has a directory removes nothing of it.
 func TestASignInNeverRemovesADirectoryItDidNotCreate(t *testing.T) {
 	e := newSignInEnv(t)
-	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", true, false, nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "work", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +565,7 @@ func TestASignInOfAMemberRemovedBeforeItStartsMakesNothing(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", true, false, nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +593,7 @@ func TestASignInOfAMemberRemovedWhileItStartsRunsNothing(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", true, false, nil)
+	id, err := e.sched.BeginLoginSignIn(t.Context(), other.ID, "claude", "work", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,10 +631,10 @@ func TestReconcileAfterASignInCouldNotEndKeepsOnlyItsDirectory(t *testing.T) {
 	if err = e.logins.Settle(e.member.ID, "claude", "lgn-settled000", memberhome.LoginIdentity{Kind: memberhome.LoginSubscription}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-settled000", Name: "settled", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-settled000", Name: "settled", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
-	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", "work", true, false, nil)
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "claude", "work", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -729,57 +723,6 @@ func TestASignInThatAddsNothingRemovesItsVolume(t *testing.T) {
 		if _, statErr := os.Lstat(dir); !removed || !errors.Is(statErr, fs.ErrNotExist) {
 			t.Fatalf("volume stays %v: volume removed %v, directory %v; want both gone", volumeStays, removed, statErr)
 		}
-	}
-}
-
-// A login starts on for shares as its add chose, in the write that adds it,
-// except one billed per use: it starts off whatever was chosen, so no
-// teammate's session spends its owner's money before the owner turned
-// sharing on. Every new login starts automatic, as does the default login's
-// row the first added login writes.
-func TestANewLoginIsSharedAsChosenUnlessBilledPerUse(t *testing.T) {
-	subscription := func(t *testing.T, dir string) {
-		writeHomeFile(t, dir, memberhome.LoginCredentials, addedLoginFile)
-	}
-	console := func(t *testing.T, dir string) {
-		writeHomeFile(t, dir, "anthropic/configs/default.json", `{"authentication":{"type":"user_oauth"}}`)
-		writeHomeFile(t, dir, "anthropic/credentials/default.json", `{"access_token":"test-console-added","refresh_token":"test-console-refresh-added","expires_at":4102444800}`)
-	}
-	for name, tc := range map[string]struct {
-		save    func(t *testing.T, dir string)
-		console bool
-		chosen  bool
-		shared  bool
-	}{
-		"subscription chosen shared":   {subscription, false, true, true},
-		"subscription chosen unshared": {subscription, false, false, false},
-		"console chosen shared":        {console, true, true, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newSignInEnv(t)
-			e.console = tc.console
-			id, login, err := e.signInChoosing(t, "second", tc.chosen, func(spec runtime.Spec) {
-				dir, _ := e.logins.Path(e.member.ID, "claude", domain.LoginID(strings.TrimPrefix(spec.Name, "login-")))
-				tc.save(t, dir)
-				writeHomeFile(t, dir, memberhome.LoginConfig, cachedAccount("ada@second.example.test", "org-second"))
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !login.Automatic || login.Shared != tc.shared {
-				t.Fatalf("the sign-in's result: automatic %v, shared %v; want automatic and shared %v", login.Automatic, login.Shared, tc.shared)
-			}
-			logins, err := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude")
-			if err != nil || len(logins) != 2 {
-				t.Fatalf("logins = %+v, %v; want the default login and the added one", logins, err)
-			}
-			for _, l := range logins {
-				want := tc.shared || l.ID == domain.DefaultLogin
-				if !l.Automatic || l.Shared != want || (l.ID != domain.DefaultLogin && l.ID != id) {
-					t.Errorf("login %s: automatic %v, shared %v; want automatic and shared %v", l.ID, l.Automatic, l.Shared, want)
-				}
-			}
-		})
 	}
 }
 

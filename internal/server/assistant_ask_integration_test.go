@@ -169,9 +169,9 @@ func TestIntegrationAssistantAskCard(t *testing.T) {
 		{"a card outside its scopes", conA, protocol.AssistantAskParams{CardID: save, Decision: protocol.AssistantAskDecline, Card: textOf(t, env, a, save)},
 			protocol.CodeDenied, "card " + save + " is outside this connector's scopes, so it is decided only in Cloudfield; ask the person to open it there"},
 		{"the dashboard", env.srv.ssh.Local(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
-			protocol.CodeDenied, "assistant.ask is for ChatGPT and Claude connectors"},
+			protocol.CodeDenied, "assistant.ask is for remote MCP connectors"},
 		{"the assistant", env.srv.ssh.AssistantLocal(env.member.ID), protocol.AssistantAskParams{CardID: launch, Decision: protocol.AssistantAskDecline, Card: card},
-			protocol.CodeDenied, "assistant.ask is for ChatGPT and Claude connectors"},
+			protocol.CodeDenied, "assistant.ask is for remote MCP connectors"},
 	} {
 		if _, perr := ask(tc.caller, tc.p); perr == nil || perr.Code != tc.code || !strings.HasPrefix(perr.Message, tc.want) {
 			t.Errorf("%s: assistant.ask = %v, want %d %q", tc.name, perr, tc.code, tc.want)

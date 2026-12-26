@@ -149,7 +149,7 @@ func (s *Server) runRepoAuthority(ctx context.Context, member domain.MemberID, r
 
 // runRepoAuthorize checks member's access to run and its repository repo,
 // named repoID, the session account still the one run has now, and the
-// share of its harness login; with mutate, Push and Steer too.
+// ownership of its harness login; with mutate, Push and Steer too.
 func (s *Server) runRepoAuthorize(member domain.MemberID, run *domain.Run, repo domain.Run, repoID string) func(context.Context, bool) error {
 	account := run.AccountMember()
 	return func(ctx context.Context, mutate bool) error {

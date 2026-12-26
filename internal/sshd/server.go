@@ -166,7 +166,7 @@ type Config struct {
 	// Config provides authenticated access to the caller's persistent
 	// harness configuration roots. It never accepts a member selector.
 	Config ConfigBackend
-	// AuthorizationMu is shared with child run admission so account and role
+	// AuthorizationMu is shared with child run admission so role
 	// revocation cannot race a run launch. New allocates one when omitted.
 	AuthorizationMu *ctxlock.Mutex
 	// Services carries the team-feature service seams; see services.go.
@@ -300,7 +300,7 @@ type Server struct {
 	// authorizationMu is the credential-bearing admission invariant: run
 	// launch/relaunch and terminal setup hold it from their fresh member or
 	// account checks through the durable scheduler admission boundary, while
-	// account revoke, run handoff/protection, workspace steer policy, role
+	// run handoff/protection, workspace steer policy, role
 	// changes, and member removal hold it across their store writes. This
 	// makes either admission or revocation the linearization point. Handlers
 	// that also need registerMu acquire registerMu first; authorizationMu

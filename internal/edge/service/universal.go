@@ -127,7 +127,7 @@ func (s *Service) universalAuthorize(w http.ResponseWriter, r *http.Request) {
 		id = form.Get(edgeproto.ParamServer)
 	}
 	if !edgeproto.ValidServerID(id) {
-		http.Error(w, fmt.Sprintf("%s=%q is not a server id; start the connection again from ChatGPT or Claude", edgeproto.ParamServer, id),
+		http.Error(w, fmt.Sprintf("%s=%q is not a server id; start the connection again from your MCP client", edgeproto.ParamServer, id),
 			http.StatusBadRequest)
 		return
 	}
@@ -312,7 +312,7 @@ func chooseRequest(q url.Values) (url.Values, error) {
 	q.Del(edgeproto.ParamServer)
 	q.Del(edgeproto.ParamAssertion)
 	if q.Get("client_id") == "" || q.Get("code_challenge") == "" || q.Get("redirect_uri") == "" {
-		return nil, pageErr(http.StatusBadRequest, "this authorization request has no client_id, code_challenge or redirect_uri; start the connection again from ChatGPT or Claude")
+		return nil, pageErr(http.StatusBadRequest, "this authorization request has no client_id, code_challenge or redirect_uri; start the connection again from your MCP client")
 	}
 	return q, nil
 }

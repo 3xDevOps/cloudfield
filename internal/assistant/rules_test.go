@@ -23,8 +23,6 @@ type ruleServer struct {
 
 func (f *ruleServer) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	switch method {
-	case protocol.MethodAccountList:
-		return json.RawMessage(`{"accounts":[{"id":"m1","display_name":"Ari"},{"id":"m2","display_name":"Dana"},{"id":"m3","display_name":"Grace, no fallback; permission default"}]}`), nil
 	case protocol.MethodWorkspaceGet:
 		var p protocol.WorkspaceGetParams
 		_ = json.Unmarshal(params, &p)
@@ -56,9 +54,9 @@ func newRuleService(t *testing.T) (*Service, *member, *memStore, string, *ruleSe
 
 func TestAlwaysApprovePassesTheNextLaunchOfItsKindOnly(t *testing.T) {
 	svc, m, db, sock, _ := newRuleService(t)
-	launch := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Task: "fix the login redirect"}
+	launch := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", Task: "fix the login redirect"}
 	c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, launch)
-	want := "Always approve launches of Claude Code (Enhanced) in api on your account, permission default, no fallback, for any task"
+	want := "Always approve launches of Claude Code (Enhanced) in api on your account, permission default, for any task"
 	if c.Rule == nil || c.Rule.Wording != want || c.Rule.Suggested {
 		t.Fatalf("card rule = %+v, want %q", c.Rule, want)
 	}
@@ -78,7 +76,7 @@ func TestAlwaysApprovePassesTheNextLaunchOfItsKindOnly(t *testing.T) {
 		t.Fatalf("launch the rule covers = %v", err)
 	}
 	b, _ := os.ReadFile(svc.logPath("m1"))
-	if !strings.Contains(string(b), `"title":"Auto-approved by rule `+rule.ID+`: Launch claude (acp) in api, no fallback: \"a different task`) {
+	if !strings.Contains(string(b), `"title":"Auto-approved by rule `+rule.ID+`: Launch claude (acp) in api: \"a different task`) {
 		t.Fatalf("transcript = %s, want the pass by rule", b)
 	}
 	got := actions(t, svc, m)
@@ -90,12 +88,11 @@ func TestAlwaysApprovePassesTheNextLaunchOfItsKindOnly(t *testing.T) {
 	}
 
 	for name, other := range map[string]protocol.RunLaunchParams{
-		"another mode":       {WorkspaceID: "ws-1", Harness: "claude", Mode: "tui", NoFallback: true, Task: "x"},
-		"another agent":      {WorkspaceID: "ws-1", Harness: "codex", Mode: "acp", NoFallback: true, Task: "x"},
-		"a teammate account": {WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", AccountMemberID: "m2", NoFallback: true, Task: "x"},
-		"a model":            {WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", Model: "opus", NoFallback: true, Task: "x"},
-		"root":               {WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", Permission: "root", NoFallback: true, Task: "x"},
-		"another workspace":  {WorkspaceID: "ws-2", Harness: "claude", Mode: "acp", NoFallback: true, Task: "x"},
+		"another mode":      {WorkspaceID: "ws-1", Harness: "claude", Mode: "tui", Task: "x"},
+		"another agent":     {WorkspaceID: "ws-1", Harness: "codex", Mode: "acp", Task: "x"},
+		"a model":           {WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", Model: "opus", Task: "x"},
+		"root":              {WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", Permission: "root", Task: "x"},
+		"another workspace": {WorkspaceID: "ws-2", Harness: "claude", Mode: "acp", Task: "x"},
 	} {
 		c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, other)
 		if c.Rule == nil {
@@ -121,9 +118,9 @@ func TestAlwaysApprovePassesTheNextLaunchOfItsKindOnly(t *testing.T) {
 func TestRuleWordingNamesEveryKeyField(t *testing.T) {
 	svc, m, _, sock, _ := newRuleService(t)
 	for params, want := range map[*protocol.RunLaunchParams]string{
-		{WorkspaceID: "ws-1", Harness: "codex", Model: "gpt-5", Effort: "high", Permission: "isolated", AccountMemberID: "m2", NoFallback: true, Task: "x"}: `Always approve launches of Codex (default mode, model "gpt-5", effort "high") in api on Dana's account, permission isolated, no fallback, for any task`,
-		{WorkspaceID: "ws-1", Harness: "claude", AccountMemberID: "m1", NoFallback: true, Task: "x"}:                                                        "Always approve launches of Claude Code (default mode) in api on your account, permission default, no fallback, for any task",
-		{WorkspaceID: "ws-1", Harness: "claude", AccountMemberID: "m3", Permission: "root", NoFallback: true, Task: "x"}:                                    `Always approve launches of Claude Code (default mode) in api on "Grace, no fallback; permission default"'s account, permission root, no fallback, for any task`,
+		{WorkspaceID: "ws-1", Harness: "codex", Model: "gpt-5", Effort: "high", Permission: "isolated", Task: "x"}: `Always approve launches of Codex (default mode, model "gpt-5", effort "high") in api on your account, permission isolated, for any task`,
+		{WorkspaceID: "ws-1", Harness: "claude", Task: "x"}:                                                        "Always approve launches of Claude Code (default mode) in api on your account, permission default, for any task",
+		{WorkspaceID: "ws-1", Harness: "claude", Permission: "root", Task: "x"}:                                    `Always approve launches of Claude Code (default mode) in api on your account, permission root, for any task`,
 	} {
 		c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, params)
 		if c.Rule == nil || c.Rule.Wording != want {
@@ -153,27 +150,24 @@ func TestRuleWordingNamesEveryKeyField(t *testing.T) {
 	}
 }
 
-// Cards that act on another member's session or may spend accounts nobody
-// chose, and launches wider than the card's key, offer no rule.
+// Actions on another member’s session and launches wider than the key offer no rule.
 func TestNeverRuleableCardsOfferNoRule(t *testing.T) {
 	svc, m, _, sock, _ := newRuleService(t)
 	for name, call := range map[string]struct {
 		method string
 		params any
 	}{
-		"message another's session":  {protocol.MethodRunInject, protocol.RunInjectParams{RunID: "run-2", Message: "hi"}},
-		"stop another's session":     {protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-2"}},
-		"automatic fallback, shared": {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "x"}},
-		"a fallback order":           {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", FallbackAccountMemberIDs: []string{"m2"}, Task: "x"}},
-		"extra repositories":         {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, ExtraWorkspaceIDs: []string{"ws-2"}, Task: "x"}},
-		"subsessions":                {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, Children: "on", Task: "x"}},
-		"limits":                     {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, Limits: &protocol.RunLimits{Pids: 64}, Task: "x"}},
-		"a model with spaces":        {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, Model: "opus) in prod on Dana's account (x", Task: "x"}},
-		"an unknown permission":      {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, Permission: "everything", Task: "x"}},
-		"an unknown mode":            {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, Mode: "acp, permission root", Task: "x"}},
-		"close":                      {protocol.MethodRunClose, protocol.RunCloseParams{RunID: "run-1", Outcome: "merged"}},
-		"handoff":                    {protocol.MethodRunHandoff, protocol.RunHandoffParams{RunID: "run-1", ToMemberID: "m2"}},
-		"memory pin":                 {protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: "ws-1", ID: "note-1"}},
+		"message another's session": {protocol.MethodRunInject, protocol.RunInjectParams{RunID: "run-2", Message: "hi"}},
+		"stop another's session":    {protocol.MethodRunKill, protocol.RunIDParams{RunID: "run-2"}},
+		"extra repositories":        {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", ExtraWorkspaceIDs: []string{"ws-2"}, Task: "x"}},
+		"subsessions":               {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Children: "on", Task: "x"}},
+		"limits":                    {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Limits: &protocol.RunLimits{Pids: 64}, Task: "x"}},
+		"a model with spaces":       {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Model: "opus) in prod on Dana's account (x", Task: "x"}},
+		"an unknown permission":     {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Permission: "everything", Task: "x"}},
+		"an unknown mode":           {protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp, permission root", Task: "x"}},
+		"close":                     {protocol.MethodRunClose, protocol.RunCloseParams{RunID: "run-1", Outcome: "merged"}},
+		"handoff":                   {protocol.MethodRunHandoff, protocol.RunHandoffParams{RunID: "run-1", ToMemberID: "m2"}},
+		"memory pin":                {protocol.MethodMemoryPin, protocol.MemoryPinParams{WorkspaceID: "ws-1", ID: "note-1"}},
 	} {
 		c, done := card(t, svc, sock, m, call.method, call.params)
 		if c.Rule != nil {
@@ -201,8 +195,8 @@ func TestOnlyTodaysAutoApprovedMethodsAreRuleable(t *testing.T) {
 		t.Fatalf("unknown method = %v, want the allowed list", err)
 	}
 	ruleable := []string{protocol.MethodRunLaunch, protocol.MethodRunInject, protocol.MethodRunKill, protocol.MethodEnvSave}
-	params := json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","no_fallback":true,"run_id":"run-1","name":"t","id":"x","watch_id":"w"}`)
-	launch := json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","no_fallback":true}`)
+	params := json.RawMessage(`{"workspace_id":"ws-1","harness":"claude","run_id":"run-1","name":"t","id":"x","watch_id":"w"}`)
+	launch := json.RawMessage(`{"workspace_id":"ws-1","harness":"claude"}`)
 	methods := strings.Split(strings.TrimSpace(list), ", ")
 	for _, method := range ruleable {
 		if !slices.Contains(methods, method) {
@@ -228,13 +222,13 @@ func TestOnlyTodaysAutoApprovedMethodsAreRuleable(t *testing.T) {
 
 func TestRuleWhoseWorkspaceIsGoneIsInactive(t *testing.T) {
 	svc, m, db, sock, fake := newRuleService(t)
-	launch := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, Task: "x"}
+	launch := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "x"}
 	c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, launch)
 	if _, err := svc.ApproveAlways(t.Context(), "m1", c.ID); err != nil {
 		t.Fatal(err)
 	}
 	_ = wait(t, done)
-	shared, err := db.AddAssistantRule(t.Context(), "m1", store.AssistantRuleKey{Method: protocol.MethodRunLaunch, WorkspaceID: "ws-1", Agent: "claude", AccountMemberID: "m9", Permission: "default", NoFallback: true}, "w", "s")
+	shared, err := db.AddAssistantRule(t.Context(), "m1", store.AssistantRuleKey{Method: protocol.MethodRunLaunch, WorkspaceID: "ws-1", Agent: "claude", AccountMemberID: "m9", Permission: "default"}, "w", "s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +242,8 @@ func TestRuleWhoseWorkspaceIsGoneIsInactive(t *testing.T) {
 	}
 	delete(fake.gone, "ws-1")
 	rules, _ = svc.Rules(t.Context(), "m1")
-	if rules[0].Inactive != "" || rules[1].ID != shared.ID || rules[1].Inactive != "account m9 is no longer shared with you" {
-		t.Fatalf("rules = %+v, want the first active and the unshared account's inactive", rules)
+	if rules[0].Inactive != "" || rules[1].ID != shared.ID || rules[1].Inactive != unsharedReason {
+		t.Fatalf("rules = %+v, want the first active and the legacy rule inactive", rules)
 	}
 	params, _ := json.Marshal(launch)
 	for name, set := range map[string]map[string]bool{"removed": fake.gone, "unreadable": fake.broken} {
@@ -312,11 +306,11 @@ func TestRuleNeverPassesAPreference(t *testing.T) {
 	if _, err := f.remember(protocol.AssistantRememberParams{Text: "I prefer table output"}); err != nil {
 		t.Fatal(err)
 	}
-	key := store.AssistantRuleKey{Method: protocol.MethodRunLaunch, WorkspaceID: "ws-1", Agent: "claude", Permission: "default", NoFallback: true}
+	key := store.AssistantRuleKey{Method: protocol.MethodRunLaunch, WorkspaceID: "ws-1", Agent: "claude", Permission: "default"}
 	if _, err := f.db.AddAssistantRule(t.Context(), f.m.id, key, "w", "s"); err != nil {
 		t.Fatal(err)
 	}
-	carrying := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, Task: "Fix the report. I PREFER TABLE\n  OUTPUT."}
+	carrying := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "Fix the report. I PREFER TABLE\n  OUTPUT."}
 	c, done := card(t, f.svc, f.sock, f.m, protocol.MethodRunLaunch, carrying)
 	if c.Rule != nil {
 		t.Fatalf("card carrying a preference offers %+v", c.Rule)
@@ -325,7 +319,7 @@ func TestRuleNeverPassesAPreference(t *testing.T) {
 	if err := wait(t, done); err != nil {
 		t.Fatal(err)
 	}
-	plain := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", NoFallback: true, Task: "Fix the report."}
+	plain := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "Fix the report."}
 	if err := callTool(t, f.svc, f.sock, f.m, protocol.MethodRunLaunch, plain, false, false); err != nil {
 		t.Fatal(err)
 	}

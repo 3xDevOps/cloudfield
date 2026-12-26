@@ -1803,7 +1803,7 @@ ALTER TABLE runs ADD COLUMN review_changed_at INTEGER;
 	`
 CREATE INDEX idx_events_run ON events (run_id);
 `,
-	// v74: the ChatGPT and Claude connectors members authorized. Tokens
+	// v74: the remote MCP connectors members authorized. Tokens
 	// are kept as SHA-256 hashes and are good only for resource, the
 	// connector URL they were minted for. device_id is the edge device the
 	// pairing code was minted on, NULL over a member SSH key or a tailnet.
@@ -5117,6 +5117,31 @@ ALTER TABLE coord_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK
 	`ALTER TABLE runs ADD COLUMN refused_turns INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN refused_since INTEGER;
 ALTER TABLE runs ADD COLUMN refused_conversation TEXT NOT NULL DEFAULT '';`,
+	// v221: revoke account grants and discard routing preferences. Keep
+	// session, home and segment identities for revocation and attribution.
+	`
+DROP TABLE account_shares;
+ALTER TABLE members DROP COLUMN share_new_logins;
+ALTER TABLE agent_logins DROP COLUMN shared;
+ALTER TABLE agent_logins DROP COLUMN usage_credits;
+ALTER TABLE agent_logins DROP COLUMN usage_limit;
+DELETE FROM agent_logins AS d WHERE d.id = 'default' AND d.automatic = 1 AND NOT EXISTS (
+	SELECT 1 FROM agent_logins a WHERE a.member_id = d.member_id AND a.agent = d.agent AND a.id <> d.id);
+ALTER TABLE runs DROP COLUMN fallback_disabled;
+ALTER TABLE runs DROP COLUMN fallback_order;
+ALTER TABLE run_children DROP COLUMN fallback_disabled;
+ALTER TABLE run_children DROP COLUMN fallback_order;
+INSERT OR REPLACE INTO launch_defaults (member_id, agent, agents, permission, source, updated_at)
+	SELECT member_id, agent, agents, permission, source, updated_at FROM launch_defaults
+	WHERE account_member_id <> '' OR fallback_policy <> '' OR fallback_order <> '[]';
+ALTER TABLE launch_defaults DROP COLUMN account_member_id;
+ALTER TABLE launch_defaults DROP COLUMN fallback_policy;
+ALTER TABLE launch_defaults DROP COLUMN fallback_order;
+UPDATE child_settings SET off = (
+	SELECT json_group_array(json(value) ORDER BY key) FROM json_each(child_settings.off)
+	WHERE COALESCE(json_extract(value, '$.account_member_id'), '') IN ('', child_settings.member_id))
+WHERE off <> '[]';
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

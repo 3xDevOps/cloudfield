@@ -81,7 +81,7 @@ func seedAssistantInstall(t *testing.T, assistantDir string, member domain.Membe
 // of it, it keeps only the sign-in Ada made for it, and the run and the
 // terminal see nothing of the assistant.
 func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
-	e, docker, cli, grace := newShareDockerEnv(t, plantFromRun("https://gateway.invalid"))
+	e, docker, cli, _ := newShareDockerEnv(t, plantFromRun("https://gateway.invalid"))
 	assistantDir := assistantTempDir(t)
 	e.sched.cfg.AssistantDir = assistantDir
 	e.sched.cfg.ServerBinary = buildStatic(t, "./cmd/aether-server", "aether-server")
@@ -94,9 +94,6 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
-	if _, err := e.db.ShareAccount(ctx, ada, grace.ID); err != nil {
-		t.Fatal(err)
-	}
 
 	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", adaSessionLogin)
 	for _, rel := range []string{"CLAUDE.md", ".claude/settings.json", ".local/bin/claude-agent-acp"} {
@@ -117,9 +114,9 @@ func TestIntegrationAssistantContainerIsolationDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
-	launchShareRun(t, e, docker, cli, grace.ID, ada, "plant the shared login", adaSessionLogin)
+	launchShareRun(t, e, docker, cli, ada, ada, "plant the login", adaSessionLogin)
 	if got, err := os.ReadFile(filepath.Join(adaHome, ".claude", ".credentials.json")); err != nil || !strings.Contains(string(got), "enterpriseGateway") {
-		t.Fatalf("Grace's run on Ada's account did not replace Ada's login: %q, %v", got, err)
+		t.Fatalf("Ada's run did not replace Ada's login: %q, %v", got, err)
 	}
 
 	if err := os.MkdirAll(AssistantInstructionsDir(assistantDir, ada), 0o755); err != nil {
@@ -320,7 +317,7 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	e, _, cli, grace := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"), func(cfg *Config) { cfg.Runtime = docker })
+	e, _, cli, _ := newShareDockerEnv(t, plantFromRun("http://127.0.0.1:8899"), func(cfg *Config) { cfg.Runtime = docker })
 	e.sched.cfg.StandardImage = image
 	assistantDir := assistantTempDir(t)
 	e.sched.cfg.AssistantDir = assistantDir
@@ -333,16 +330,13 @@ func TestIntegrationAssistantIgnoresPlantedGatewayDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.ShareAccount(ctx, ada, grace.ID); err != nil {
-		t.Fatal(err)
-	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
 	own := launchShareRun(t, e, docker, cli, ada, ada, "plant files", adaSessionLogin)
 	if err := docker.Destroy(ctx, own.id); err != nil {
 		t.Fatal(err)
 	}
 	seedHome(t, adaHome, map[string]string{".claude/.credentials.json": adaSessionLogin})
-	launchShareRun(t, e, docker, cli, grace.ID, ada, "plant the shared login", adaSessionLogin)
+	launchShareRun(t, e, docker, cli, ada, ada, "plant the login", adaSessionLogin)
 	planted, err := os.ReadFile(filepath.Join(adaHome, ".claude", ".credentials.json"))
 	if err != nil || !strings.Contains(string(planted), "http://127.0.0.1:8899") {
 		t.Fatalf("the sessions did not plant the gateway: %q, %v", planted, err)

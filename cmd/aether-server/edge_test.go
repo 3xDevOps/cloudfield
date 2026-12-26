@@ -83,7 +83,7 @@ func TestEdgeStatusAndClaimCode(t *testing.T) {
 		t.Fatalf("status of a server that never connected = %v, want %v", err, errNotConnected)
 	}
 	for _, want := range []string{id, edgeproto.EdgeKeyFingerprint(pub), "valid for 30 min, until ", "5 attempts left",
-		"connector   https://edge.cloudfield.ai/mcp/" + id + "  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n",
+		"connector   https://edge.cloudfield.ai/mcp/" + id + "  (add it to a supported MCP client; get a code: cloudfield mcp)\n",
 		"connection  never connected: no server using " + dir + " has recorded an attempt to reach the edge\n",
 		"why         the service is not running, is still starting, exits during startup, or started before edge-url was set and needs a restart\n",
 		"next        sudo systemctl status aether-server; sudo journalctl -u aether-server -n 50 --no-pager"} {

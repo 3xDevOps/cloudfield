@@ -281,11 +281,8 @@ func TestSaveTerminalImageUsesRunHome(t *testing.T) {
 	if err := e.db.CreateMember(t.Context(), account); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.ShareAccount(t.Context(), account.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
 	run, err := e.sched.Launch(
-		t.Context(), e.ws.ID, e.member.ID, account.ID,
+		t.Context(), e.ws.ID, e.member.ID, e.member.ID,
 		"save image", "fake", domain.LaunchTUI,
 	)
 	if err != nil {
@@ -1165,51 +1162,6 @@ func TestLaunchSpecIdentityAndCreationKey(t *testing.T) {
 	}
 	if env["HOME"] != "/root" {
 		t.Errorf("HOME = %q, want /root for a root run", env["HOME"])
-	}
-}
-
-func TestSharedAccountLaunchUsesLauncherHomeAndKeepsActorIdentity(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t, nil)
-	account := &domain.Member{
-		DisplayName: "Grace", PublicKey: testPublicKey(t),
-		Color: "#3cb44b", Role: domain.RoleCollaborator,
-	}
-	if err := e.db.CreateMember(t.Context(), account); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.ShareAccount(t.Context(), account.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	sub := e.subscribe(t)
-	run, err := e.sched.Launch(
-		t.Context(), e.ws.ID, e.member.ID, account.ID,
-		"shared account", "fake", domain.LaunchTUI,
-	)
-	if err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	if run.MemberID != e.member.ID || run.AccountMember() != account.ID {
-		t.Fatalf("run actor/account = %s/%s, want %s/%s", run.MemberID, run.AccountMember(), e.member.ID, account.ID)
-	}
-	c := e.rt.byName(string(run.ID))
-	if c == nil || len(c.spec.Mounts) != 7 {
-		t.Fatalf("container mounts = %+v, want only launcher's home, its pins, cache and scratch", c)
-	}
-	wantHome, err := e.cfg.Homes.Path(e.member.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.spec.Mounts[0].HostPath != wantHome {
-		t.Fatalf("home mount = %q, want launcher home %q", c.spec.Mounts[0].HostPath, wantHome)
-	}
-	if c.spec.Env["GIT_AUTHOR_NAME"] != e.member.DisplayName ||
-		c.spec.Env["AETHER_ACCOUNT_MEMBER_ID"] != string(account.ID) {
-		t.Fatalf("container identity env = %+v", c.spec.Env)
-	}
-	started := waitStatusEvent(t, sub, run.ID, domain.RunRunning)
-	if started.ActorID != e.member.ID {
-		t.Fatalf("run.status actor = %s, want launcher %s", started.ActorID, e.member.ID)
 	}
 }
 

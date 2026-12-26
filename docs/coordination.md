@@ -2473,15 +2473,8 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession options` says whether this session may start subsessions and, if not,
   the exact reason `subsession start` would give. It lists the limit, how many
   of this session's subsessions are busy and queued, and each agent on the
-  owner's own account and on every account shared with the owner whose owner
-  reaches the session's workspaces, with its state: `ready`, `exhausted` (no
-  login of the account that the subsession may use has usage left, each read at
-  95% of its quota or more, or at the lower [usage
-  limit](agents.md#use-only-part-of-a-plan) its owner set; a login set to [spend usage
-  credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having
-  usage left unless its owner's session ran out on it in the last 30 minutes;
-  in a session launched with `--no-fallback`, an account with added Claude Code
-  logins never reads `exhausted`), `not-installed`, `not-signed-in` or `off` (the owner turned it
+  owner's account with its state, such as `ready`, `not-installed`,
+  `not-signed-in` or `off` (the owner turned it
   off for subsessions, [teams.md](teams.md#choose-the-agents-subsessions-use)),
   with the sentence that says how to fix it. A `ready` login the server found signed out says so
   in its sentence. Each agent lists its `modes` and `default_mode`;
@@ -2489,20 +2482,14 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession start` takes `--harness`, `--purpose` (3-8 words, shown in the
   dashboard) and `--task` or `--task-file` (at most 24 KiB, so the escaped request fits the socket's 64 KiB; `-` reads
   standard input), plus optional `--model`, `--mode
-  standard|enhanced|background` and `--account <member-id>`. Without `--mode`
+  standard|enhanced|background`. Without `--mode`
   the subsession runs Enhanced where the agent's Enhanced mode is installed.
   Where it is not, the subsession runs Standard, or Background for
   Antigravity. `--mode standard` for Antigravity is
-  refused with the same message as a Standard Antigravity parent. Cloudfield
-  starts a Claude Code subsession on the owner's first login that can serve
-  its model, then tries shared accounts. A login billed per use comes last.
+  refused with the same message as a Standard Antigravity parent.
   An agent does not choose or name a login. A parent handed over
   from another member is refused: it still runs the previous owner's agent on
-  their home. `--account` takes the owner's account or one shared
-  with them whose owner reaches every workspace of the parent; any other is
-  refused with `-32001 child.start: permission denied: member <id> has not
-  shared their account with you` or `... the owner of account <id> has no
-  access to workspace <id>`. The server
+  their home. The server
   publishes the parent's branch and checks the subsession out from that commit;
   uncommitted changes are not included. The subsession inherits the parent's
   extra repositories (`--repo`) and permission tier. The receipt carries the subsession's
@@ -2607,8 +2594,8 @@ has stopped when its agent is `disconnected` (not running, so mail waits unread
 until a person presses **Retry Enhanced**), a turn `failed` (such as `enhanced
 turn failed: ... Authentication required`) other than by its own failure
 report, a turn was cut short (`turn interrupted`, `turn ended: <reason>`,
-`Usage limit reached on ...`, or the agent's own usage-limit message when
-Cloudfield did not move the session), or its wait broke or it [stalled](failure-handling.md#stalled) (`wait broken: ...` or `Stalled: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
+or the agent's own usage-limit message), or its wait broke or it
+[stalled](failure-handling.md#stalled) (`wait broken: ...` or `Stalled: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
 person sends nothing, nor does a subsession whose result already reached its
 parent. A subsession whose model provider refused 3 turns in a row sends one message until its turns start again: `Subsession <id> (<purpose>) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id <id>.` New work starts a new spell. A subsession a person paused sends none. A subsession's
 `needs-input` question goes to its owner, and the parent is told in its inbox
@@ -2989,9 +2976,7 @@ running `/opt/aether/aether-server report <harness>` over the same session socke
 It is not an agent outcome, is not exposed as a `cloudfield-internal` command, and
 has no durable evidence receipt. A lifecycle callback may fail without
 blocking the agent; the session then falls back to its normal stall handling.
-A `waiting` report with `usage_limit: true` asks to move a Standard session to
-another account ([usage fallback](teams.md#usage-fallback)); see
-[status reporting](harnesses.md#status-reporting).
+For usage-limit reports see [status reporting](harnesses.md#status-reporting).
 
 After an interactive success or failure `coord.report`, the next `waiting`
 (turn end) hook with no input request open makes the outcome reviewable without

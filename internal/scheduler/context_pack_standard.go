@@ -145,7 +145,7 @@ func (s *Scheduler) packStandardSurviving(ctx context.Context, entry *supervised
 		}
 		return s.restoreInstructionsFile(ctx, entry)
 	}
-	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	profile, _, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,7 @@ func (s *Scheduler) clearForeignPack(ctx context.Context, entry *supervised) err
 	if latest.Channel != channelFile || s.entryDriver(entry) == AgentDriver(s.acp) {
 		return nil
 	}
-	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	profile, _, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return err
 	}
@@ -309,7 +309,7 @@ func (s *Scheduler) RevokeHandedOffPack(ctx context.Context, run domain.RunID) e
 // cannot be removed either returns errContextStayed. The caller holds the
 // session's pack files.
 func (s *Scheduler) withdrawInstructionsFile(ctx context.Context, entry *supervised, r *domain.Run, packed bool) error {
-	profile, _, err := s.launchProfile(ctx, r.MemberID, r.AccountMember(), r.Harness)
+	profile, _, err := s.launchProfile(ctx, r.HomeMember(), r.AccountMember(), r.Harness)
 	if err != nil {
 		return err
 	}

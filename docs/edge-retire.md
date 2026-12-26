@@ -16,8 +16,7 @@
   to the new pair, and its `/healthz` still answers `ok`.
 - Nothing moves by itself. Before the operator retires the pair, a person
   moves each server, each device (a signed-in CLI or app) and each
-  connector (Cloudfield added to ChatGPT, Claude or another MCP client at a
-  URL on the edge).
+  connector (Cloudfield added to a supported MCP client at a URL on the edge).
 
 The examples use `auth-old.example.com` + `edge-old.example.com` for the
 retiring pair and `auth-new.example.com` + `edge-new.example.com` for its
@@ -611,14 +610,14 @@ retry`, as every `410` does on a CLI from before this change.
 
 ## Moving a connector
 
-This is for a member who added Cloudfield to ChatGPT, Claude, Claude Code or
-another MCP client at `https://edge-old.example.com/mcp` or
+This is for a member who added Cloudfield to a [supported MCP client](connectors.md#client-compatibility)
+at `https://edge-old.example.com/mcp` or
 `https://edge-old.example.com/mcp/<server id>` ([connectors.md](connectors.md)).
 A connector's grant and tokens are bound to the URL it was added at, so it
 cannot be moved: you add it again at the new address and revoke the old one.
 
 Check: the app's connector settings show the URL you added. In the
-dashboard, **Settings → Connections → ChatGPT and Claude** shows
+dashboard, **Settings → Connections → MCP connectors** shows
 `Universal URL` for a connector at `/mcp` and `This server’s own URL,
 <url>` for one at `/mcp/<server id>`; `cfd mcp` prints `universal URL`
 and `at <url>`.
@@ -651,7 +650,7 @@ you. Each text below drops ` on <date>` when the operator set none.
   edge sign-in, it adds `Reconnecting one at the server's own URL asks for a
   code: cloudfield mcp code`. When no code can be minted, it prints this list
   before the error.
-- **Settings → Connections → ChatGPT and Claude** shows the connector as
+- **Settings → Connections → MCP connectors** shows the connector as
   `Added at <url>` under the title `This address is retiring on <date>`
   or `This address is retired`. With a new URL named, the text is `Add it again in <client
   name> at this URL and check that it works, then remove the old connector

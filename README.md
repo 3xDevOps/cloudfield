@@ -15,9 +15,9 @@
 
 ---
 
-Cloudfield is a **self-hostable** development environment and control surface for long-running AI coding agents in the cloud. It offers agent-agnostic sandboxed environments that can be hosted **anywhere** and be controlled by **anyone** on your team.  
+Cloudfield is a self-hostable development environment for long-running AI coding agents. Your team can work together in the same sessions, subject to workspace access and session permissions.
 </br>
-Leaving your laptop open for your agents is no longer needed. Your teammates can observe and steer your agents while you are away.  
+Agents keep working when you close your laptop.
 
 # Installation 
 Cloudfield installs in two places: 
@@ -54,9 +54,8 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/3xD
 **Next, go on with the [Quickstart](user-docs/quickstart.md#2-connect-from-your-computer) to link your computer, codebase and CLI agents.**   
 For manual installation or uninstallation, see [install.md](docs/install.md#manual-install).
 >[!TIP]
-> Cloudfield can also be accessed on the go! You can use any mobile AI chatbot that supports MCP connectors. That way you can directly use the Claude or ChatGPT
-> apps on your phone to launch agents on Cloudfield and check in on them. We recommend that you go through onboarding first before setting up connectors. See
-> [Connectors Guide](https://github.com/3xDevOps/cloudfield/blob/main/docs/connectors.md)  
+> Use a [supported MCP client](docs/connectors.md#client-compatibility) to check sessions or launch work after onboarding.
+> The remote connector requires Cloudfield's OAuth flow, not just MCP support. Agents inside a session use a separate [MCP bridge](docs/mcp-bridge.md).
 
 
 >[!TIP]
@@ -73,25 +72,27 @@ Coding agents can run for hours. In a team of engineers, everyone's agents run o
 There is no collaborative observability - meaning you, and your agents, have no idea what other people and *their* agents are doing.  
 
 On top of which, portable laptops are poor hosts for agent fleets in general. Agents use a
-lot of its resources, and they stop when you close the lid. Hosted agent
-services keep them running, but they charge per seat on top of your inference
-bill and keep a copy of your code.  
+lot of resources, and they stop when you close the lid.
 
 Cloudfield runs your agents on hardware you own,
 such as a home server or a spare PC, and you control them from your laptop,
-your phone or the desktop app. **Not only can you observe and steer your agents, but EVERYONE on your team can do so as well.**
+your phone or the desktop app.
 
 
 ## An all in one shared development environment for agents. 
-- Several people can share one server. Everyone can watch and message each other's
-  agents live, and every action is attributed to the person who took it.
+- Several people can share one server. Workspace access controls who can
+  watch a session. Members with permission to steer it can message the agent.
 - Agents run on the server, so they keep working after you close your laptop.
 - Each **session**, one agent working on one task, has its own virtual
   machine and git branch. Pull the branch and review it, or let the agent
   push it and open a pull request.
 - You bring your own agent CLIs and logins: Claude Code, Codex, OpenCode and
-  [others](docs/harnesses.md). Their configuration and logins live in a
-  persistent home on the server.
+  [others](docs/harnesses.md). Their configuration and default logins live in a persistent home on the server.
+- Each member brings their own provider logins. A session keeps its login
+  when the provider reports a usage limit. Steering a session can incur
+  charges on the launcher's account.
+- Agents and integrations may send prompts, files and results to their providers.
+  See [what Cloudfield stores and sends](docs/privacy.md).
 - Sessions share a team memory of short notes per repository, and a dashboard
   assistant answers questions and acts for you with your own agent login.
 - It works for one person too: whoever claims the server with the code its
@@ -120,8 +121,12 @@ Common documentation:
 - [Troubleshooting](docs/failure-handling.md): reboots, full disks, stalled
   sessions and dropped connections.
 
-## Contributing
+For services operated by Aether Cloud Inc., see the [Terms](https://cloudfield.ai/terms),
+[Privacy Policy](https://cloudfield.ai/privacy), [Acceptable Use Policy](https://cloudfield.ai/acceptable-use)
+and [connector terms and disclosures](https://cloudfield.ai/connectors-policy).
+Contact <team@cloudfield.ai>.
 
+## Contributing
 [CONTRIBUTING.md](CONTRIBUTING.md) covers changes, tests and releases, and
 [how to build from source](CONTRIBUTING.md#build-from-source).
 

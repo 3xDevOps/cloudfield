@@ -33,10 +33,6 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 	if err != nil {
 		return fmt.Errorf("store: claim spare session: %w", err)
 	}
-	fallbackOrder, err := jsonText(r.Fallback.Order, "[]")
-	if err != nil {
-		return fmt.Errorf("store: claim spare session: fallback order: %w", err)
-	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: claim spare session: begin: %w", err)
@@ -51,12 +47,12 @@ func (d *DB) ClaimSpareRun(ctx context.Context, r *domain.Run) error {
 	live, liveArgs := liveStatusArgs()
 	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE runs SET task = ?, model = ?, refused_model = '', model_error = '', effort = ?,
-		     fallback_disabled = ?, fallback_order = ?, harness_session_id = '',
+		     harness_session_id = '',
 		     base_commit = ?, base_branch = ?, base_source = ?, base_checked_at = ?, via = ?, status = ?, reason = '', activity = '', status_seq = 1, status_changed_seq = 0,
 		     created_at = ?, status_changed_at = ?, started_at = NULL, finished_at = NULL,
 		     outcome_unseen = 0, finish_unopened = 0, review = '', review_changed_at = NULL, branch = ?, branch_source = ?, spare = 0
 		 WHERE id = ? AND spare = 1 AND status IN (`+live+`)`,
-		append([]any{r.Task, r.Model, r.Effort, r.Fallback.Disabled, fallbackOrder, r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.Via,
+		append([]any{r.Task, r.Model, r.Effort, r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.Via,
 			domain.RunQueued, now, now, r.Branch, r.BranchSource, r.ID}, liveArgs...)...))
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {

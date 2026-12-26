@@ -726,7 +726,7 @@ func snapshotToWire(snap store.MergeSnapshot, home, full bool) protocol.MergeMem
 func settingsToWire(s store.MergeSettings, home, full bool) protocol.MergeSettings {
 	out := protocol.MergeSettings{DisplayName: s.DisplayName, Color: s.Color, GitName: s.GitName,
 		Image: s.Image, HarnessDefinitions: []protocol.MergeHarnessDefinition{}, ProfileHeads: []protocol.MergeProfileHead{},
-		AccountSharedWith: []string{}, MirrorWorkspaces: []string{}, Home: home}
+		MirrorWorkspaces: []string{}, Home: home}
 	if full {
 		out.GitEmail = s.GitEmail
 	}
@@ -739,9 +739,6 @@ func settingsToWire(s store.MergeSettings, home, full bool) protocol.MergeSettin
 	}
 	for _, h := range s.ProfileHeads {
 		out.ProfileHeads = append(out.ProfileHeads, protocol.MergeProfileHead{Harness: h.Harness, SnapshotID: string(h.SnapshotID)})
-	}
-	for _, g := range s.AccountSharedWith {
-		out.AccountSharedWith = append(out.AccountSharedWith, string(g))
 	}
 	for _, w := range s.MirrorWorkspaces {
 		out.MirrorWorkspaces = append(out.MirrorWorkspaces, string(w))

@@ -41,7 +41,7 @@ func (s *Scheduler) ReportAgentState(ctx context.Context, run domain.RunID, repo
 // current, if set, holds for the run's entry under the same lock.
 func (s *Scheduler) reportAgentStateIf(ctx context.Context, run domain.RunID, report agentstatus.Report, current func(*supervised) bool) error {
 	if report.UsageLimit {
-		if taken, err := s.continueTerminalRun(ctx, run, report, current); taken {
+		if taken, err := s.handleTerminalLimit(ctx, run, report, current); taken {
 			return err
 		}
 	}

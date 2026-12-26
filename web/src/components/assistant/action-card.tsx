@@ -105,7 +105,7 @@ export function useActionNames(): ActionNames {
     run: (id) => runs[id] && runLabel(runs[id]),
     workspace: (id) => workspaces[id]?.name,
     agent: (name) => agents?.find((a) => a.name === name)?.display_name ?? assistantAgents?.find((a) => a.name === name)?.display_name,
-    sharer: (id) => id === self ? undefined : members[id]?.display_name || id,
+    accountOwner: (id) => id === self ? undefined : members[id]?.display_name || id,
   }), [runs, workspaces, agents, assistantAgents, members, self])
 }
 

@@ -484,12 +484,7 @@ type sidecar struct {
 	// mounts, empty when it mounts none.
 	LoginMember string `json:"login_member,omitempty"`
 	// LoginID is LoginMember's added login the container mounts.
-	LoginID domain.LoginID `json:"login_id,omitempty"`
-	// VerifiedLogins are the account owners whose own login the runtime
-	// confirmed in a container of this run.
-	VerifiedLogins []domain.Account `json:"verified_logins,omitempty"`
-	// Restricted are the accounts the run left on a restriction message.
-	Restricted      []domain.MemberID        `json:"restricted,omitempty"`
+	LoginID         domain.LoginID           `json:"login_id,omitempty"`
 	Reporter        harness.Reporter         `json:"reporter,omitempty"`
 	Egress          bool                     `json:"egress,omitempty"`
 	AgentState      agentstatus.State        `json:"agent_state,omitempty"`
@@ -692,8 +687,6 @@ func (e *supervised) sidecar() sidecar {
 		Scoped:              e.scoped,
 		LoginMember:         string(e.loginMember),
 		LoginID:             e.loginID,
-		VerifiedLogins:      e.verifiedLogins,
-		Restricted:          e.restricted,
 		Reporter:            e.reporter,
 		Egress:              e.egress,
 		AgentState:          e.agentReport.State,

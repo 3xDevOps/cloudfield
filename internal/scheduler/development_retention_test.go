@@ -132,7 +132,7 @@ func (b *developmentRetentionBoundary) LastSeq(ctx context.Context) (uint64, err
 
 func TestDevelopmentRetentionWithdrawnBeforePublication(t *testing.T) {
 	for _, kind := range []control.PrincipalKind{control.PrincipalMember, control.PrincipalRunAgent} {
-		changes := []string{"role", "pending-membership", "account"}
+		changes := []string{"role", "pending-membership"}
 		if kind == control.PrincipalMember {
 			changes = append(changes, "workspace-steer", "removed-membership")
 		}
@@ -146,15 +146,8 @@ func TestDevelopmentRetentionWithdrawnBeforePublication(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				account := &domain.Member{DisplayName: "Account owner", TailnetLogin: "account@example.test", Role: domain.RoleCollaborator}
-				if err := e.db.CreateMember(t.Context(), account); err != nil {
-					t.Fatal(err)
-				}
-				run.AccountMemberID = account.ID
+				run.HomeMemberID, run.AccountMemberID = actor.ID, actor.ID
 				if err := e.db.UpdateRun(t.Context(), run); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := e.db.ShareAccount(t.Context(), account.ID, actor.ID); err != nil {
 					t.Fatal(err)
 				}
 				gate := &ctxlock.Mutex{}
@@ -202,8 +195,6 @@ func TestDevelopmentRetentionWithdrawnBeforePublication(t *testing.T) {
 				case "pending-membership":
 					actor.Pending = true
 					revokeErr = e.db.UpdateMember(t.Context(), actor)
-				case "account":
-					_, revokeErr = e.db.RevokeAccountShare(t.Context(), account.ID, actor.ID)
 				case "workspace-steer":
 					revokeErr = e.db.SetWorkspaceSteerOthers(t.Context(), e.ws.ID, domain.SteerOthersAdminsOnly)
 				case "removed-membership":

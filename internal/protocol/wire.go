@@ -117,10 +117,6 @@ type Run struct {
 	// only when its usage was exhausted and the run launched on
 	// AccountMemberID instead.
 	RequestedAccountMemberID string `json:"requested_account_member_id,omitempty"`
-	// FallbackAccountMemberIDs and NoFallback are the run's fallback policy,
-	// as on RunLaunchParams.
-	FallbackAccountMemberIDs []string `json:"fallback_account_member_ids,omitempty"`
-	NoFallback               bool     `json:"no_fallback,omitempty"`
 	// Paused has no omitempty: absence must keep meaning "gateway too old
 	// to know", never "not paused", or clients cannot seed pause state.
 	Paused bool `json:"paused"`
@@ -483,8 +479,6 @@ func RunFromDomain(r *domain.Run) Run {
 		RequestedAccountMemberID: string(r.RequestedAccountMemberID),
 		AccountLogin:             string(r.AccountLogin),
 		AccountLoginPerUse:       r.AccountLoginPerUse,
-		FallbackAccountMemberIDs: FallbackIDs(r.Fallback),
-		NoFallback:               r.Fallback.Disabled,
 	}
 }
 
@@ -492,15 +486,6 @@ func RunFromDomain(r *domain.Run) Run {
 func linearIssue(url string) string {
 	id, _, _ := linear.ParseIssueURL(url)
 	return id
-}
-
-// FallbackIDs is policy's order as member ids; nil when automatic.
-func FallbackIDs(policy domain.AccountFallback) []string {
-	var out []string
-	for _, id := range policy.Order {
-		out = append(out, string(id))
-	}
-	return out
 }
 
 func WorkspaceFromDomain(w *domain.Workspace) Workspace {
@@ -594,24 +579,6 @@ const FeatureWorkspaceAccess = "workspace-access"
 // runs. An older server ignores login and launches on the default login.
 const FeatureLogins = "logins"
 
-// FeatureLoginsPerUseUnshared marks a server that adds a login billed per
-// use with Use for shares off. An older server adds every login shared.
-const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
-
-// FeatureLoginsShareChoice marks a server whose agent.login.add takes
-// shared and whose agent.login.list returns share_new. An older server
-// ignores shared and adds the login by FeatureLoginsPerUseUnshared's rule.
-const FeatureLoginsShareChoice = "logins-share-choice"
-
-// FeatureLoginsUsageCredits marks a server that serves
-// agent.login.usage_credits. An older server refuses it as an unknown
-// method.
-const FeatureLoginsUsageCredits = "logins-usage-credits"
-
-// FeatureLoginsUsageLimit marks a server that serves
-// agent.login.usage_limit. An older server refuses it as an unknown method.
-const FeatureLoginsUsageLimit = "logins-usage-limit"
-
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown
 // param.
@@ -661,17 +628,9 @@ type MemberListResult struct {
 	MergedInto map[string]string `json:"merged_into,omitempty"`
 }
 
-// AccountListResult: Accounts are those the caller may launch with;
-// SharedWith are members allowed to launch with the caller's account.
+// AccountListResult contains only the authenticated caller.
 type AccountListResult struct {
-	Accounts   []Member `json:"accounts"`
-	SharedWith []Member `json:"shared_with"`
-}
-
-// AccountMemberParams addresses the other side of an account share. For
-// account.share/revoke the authenticated caller is always the account owner.
-type AccountMemberParams struct {
-	MemberID string `json:"member_id"`
+	Accounts []Member `json:"accounts"`
 }
 
 // MemberColorParams: empty MemberID means the caller; anyone else requires
@@ -797,19 +756,14 @@ type RunLaunchParams struct {
 	Client            string `json:"client,omitempty"`
 	// Empty means the caller's own account.
 	AccountMemberID string `json:"account_member_id,omitempty"`
-	// Login names one of the account's logins, "default" or an added
-	// login's id; only the account's owner may name one. Empty starts from
-	// the account's first login the launcher may use, in its owner's order.
+	// Login names the caller's default or added login. Empty uses their preferred login.
 	Login string `json:"login,omitempty"`
 	// CachedBase retries a transient base-capture failure with the accepted
 	// mirror commit; one launch consumes it.
 	CachedBase string `json:"cached_base,omitempty"`
-	// FallbackAccountMemberIDs are the accounts to launch on, in order, when
-	// the requested account's usage is exhausted; omitted means every
-	// account the caller may launch on, most remaining usage first.
+	// Legacy requests: a non-empty order is refused and NoFallback is ignored.
 	FallbackAccountMemberIDs []string `json:"fallback_account_member_ids,omitempty"`
-	// NoFallback keeps the launch on the requested account.
-	NoFallback bool `json:"no_fallback,omitempty"`
+	NoFallback               bool     `json:"no_fallback,omitempty"`
 	// IdempotencyKey makes a retry by the same member return the run the
 	// first launch started instead of starting another.
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -859,13 +813,10 @@ type BranchNameRefusal struct {
 
 // RunLaunchResult is a RunResult; Replayed is true when IdempotencyKey
 // matched an earlier launch, whose run it is.
-// SkippedFallbackAccounts are the fallback accounts the launch left out
-// because checking them failed; a replay does not repeat them.
 type RunLaunchResult struct {
 	// Run is absent when Waiting is set.
-	Run                     Run              `json:"run,omitzero"`
-	Replayed                bool             `json:"replayed,omitempty"`
-	SkippedFallbackAccounts []SkippedAccount `json:"skipped_fallback_accounts,omitempty"`
+	Run      Run  `json:"run,omitzero"`
+	Replayed bool `json:"replayed,omitempty"`
 	// Waiting is the launch waiting for room, for a request with Wait. The
 	// same request with the same idempotency_key returns it again while it
 	// waits, and its session once it started.
@@ -927,13 +878,6 @@ type LaunchWaitingListResult struct {
 
 type LaunchWaitingCancelParams struct {
 	ID string `json:"id"`
-}
-
-// SkippedAccount is a fallback account a launch left out and why; no
-// account means listing the candidates failed.
-type SkippedAccount struct {
-	AccountMemberID string `json:"account_member_id,omitempty"`
-	Error           string `json:"error"`
 }
 
 // RunListPage is the most finished sessions one page of run.list holds,
@@ -1536,11 +1480,6 @@ type AgentInfo struct {
 	SignInRefused string `json:"sign_in_refused,omitempty"`
 	// SavedLoginKind describes the caller's saved Codex login in person.
 	SavedLoginKind string `json:"saved_login_kind,omitempty"`
-	// Why a launch on a shared account would be refused; at most one is set,
-	// and none for the caller's own account.
-	LoginMissing   bool   `json:"login_missing,omitempty"`
-	OwnAccountOnly bool   `json:"own_account_only,omitempty"`
-	Unavailable    string `json:"unavailable,omitempty"`
 }
 
 type AgentInstallParams struct {

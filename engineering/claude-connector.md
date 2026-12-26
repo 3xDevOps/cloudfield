@@ -39,7 +39,7 @@ below name `edge.cloudfield.ai`; nobody has checked them live there yet.
 | PKCE | "Your authorization server must support S256 PKCE." ([authentication](https://claude.com/docs/connectors/building/authentication)) | `code_challenge_methods_supported: ["S256"]` (live) |
 | CIMD | "Claude selects CIMD only when your authorization server metadata advertises both `"client_id_metadata_document_supported": true` and `"none"` in `token_endpoint_auth_methods_supported`" ([authentication](https://claude.com/docs/connectors/building/authentication)) | Both advertised, no registration endpoint (live). The listing's auth type is `oauth_cimd` |
 | Callback | "register exactly this redirect URI: `https://claude.ai/api/mcp/auth_callback`" ([authentication](https://claude.com/docs/connectors/building/authentication)) | Taken from Claude's client metadata document, which lists it; only `claude.ai` and `chatgpt.com` clients are accepted (code: `internal/connector/authorize.go`) |
-| Claude Code | "Claude Code declares `http://localhost/callback` and `http://127.0.0.1/callback` in its Client ID Metadata Document" ([authentication](https://claude.com/docs/connectors/building/authentication)) | **Refused**: the server requires an https redirect on the client's own host. Claude Code cannot connect. See [Claude Code](#claude-code) |
+| Claude Code | "Claude Code declares `http://localhost/callback` and `http://127.0.0.1/callback` in its Client ID Metadata Document" ([authentication](https://claude.com/docs/connectors/building/authentication)) | The server permits these loopback callbacks for Claude Code's specific client ID with PKCE. See [Claude Code](#claude-code) |
 | Refresh | "Rotate refresh tokens for public-client connections"; invalid ones return `invalid_grant` ([authentication](https://claude.com/docs/connectors/building/authentication)) | Rotated on each use; reusing a rotated token a minute or more later revokes the connector; `invalid_grant` (code, live) |
 | Timeouts | "up to 10 seconds for a response from your OAuth discovery, registration, and token endpoints" ([authentication](https://claude.com/docs/connectors/building/authentication)) | The server bounds token handling to 5 seconds; the edge relays it (code) |
 | Egress | "Anthropic's outbound traffic to your server originates from `160.79.104.0/21`." ([authentication](https://claude.com/docs/connectors/building/authentication)) | No allowlist on the edge. Strict `Origin` checks reject Anthropic ([testing](https://claude.com/docs/connectors/building/testing)); the server's MCP handler runs no `Origin` check |
@@ -49,7 +49,7 @@ below name `edge.cloudfield.ai`; nobody has checked them live there yet.
 | Errors | "generic errors such as "Internal Server Error" or "Bad Request" with no detail fail review" ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | Errors carry the server's message ([connectors.md](../docs/connectors.md#troubleshooting)) |
 | No conversation data | "Don't query Claude's memory, chat history, conversation summaries, or user files" ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | No tool asks for them (code) |
 | Result size | "~150,000 characters" on claude.ai and Desktop ([building](https://claude.com/docs/connectors/building)) | Capped well below ([connectors.md](../docs/connectors.md#what-it-can-do)) |
-| Privacy policy | The listing materials include a "privacy policy URL", entered in the Listing step ([submission](https://claude.com/docs/connectors/building/submission)) | Draft only: [legal/privacy-connectors.md](legal/privacy-connectors.md) |
+| Privacy policy | The listing materials include a "privacy policy URL", entered in the Listing step ([submission](https://claude.com/docs/connectors/building/submission)) | [Connector privacy policy](https://cloudfield.ai/connectors-policy#privacy) |
 | Public docs | "required by your publish date. A blog post or help-center article is sufficient" ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | [connectors.md](../docs/connectors.md) on GitHub |
 | Test account | "Test credentials: required, and they must be for a fully populated account" ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | Built, not deployed: the edge's reviewer account; see [Reviewer account](#reviewer-account) |
 | Try it first | "Exercise every tool through the MCP Inspector and as a custom connector in Claude before you submit." ([checklist](https://claude.com/docs/connectors/building/review-criteria)) | See [Test before submitting](#test-before-submitting) |
@@ -66,7 +66,7 @@ asks for, by step of the
 | `auth_type`, `callback_url` | 6. Authentication | `oauth_cimd`: OAuth sign-in with no client ID or secret entered, since Claude identifies itself with its client metadata document. `callback_url` is the redirect Claude uses; nothing to enter |
 | `name`, `one_liner`, `description` | 3. Listing | "server name up to 100 characters, one-liner up to 200 characters, description up to 2,000 characters" |
 | `categories` | 3. Listing | "one to five categories". Anthropic publishes no list; pick the closest to `Developer tools` in the portal |
-| `documentation_url`, `privacy_policy_url`, `support_contact` | 3. Listing | https URLs; support may be an email |
+| `documentation_url`, `privacy_policy_url`, `terms_of_service_url`, `support_contact` | 3. Listing | https URLs; support may be an email |
 | `icon` | 3. Listing | Reuses `web/public/icons/icon-512.png`. Anthropic states no size |
 | `slug` | 3. Listing | "The slug is permanent once published." The directory page is `https://claude.ai/directory/connectors/<slug>` |
 | `use_cases`, `prerequisites`, `access` | 4. Use cases | Use cases, "what users need before they can connect", and whether it "reads data, writes data, or both". The policy asks for "at least three working examples" |
@@ -77,8 +77,11 @@ asks for, by step of the
 
 Step 2, Tools, syncs from the server, and step 8, Test & launch, takes the
 reviewer account ([Reviewer account](#reviewer-account)); neither has a field
-in the file. The scope sentences in `description` hold only once #591, which
-checks every connector call against its granted scopes, is deployed.
+in the file. Before submitting, check the policy fields below and obtain
+the owner's approval for the listing and disclosures. The
+[connector policy](https://cloudfield.ai/connectors-policy) supplements
+Cloudfield's [terms](https://cloudfield.ai/terms), [privacy policy](https://cloudfield.ai/privacy)
+and [acceptable use policy](https://cloudfield.ai/acceptable-use).
 
 Check it and stage it for the portal:
 
@@ -88,8 +91,8 @@ make claude-connector    # writes dist/aether-claude-connector/listing.json and 
 
 `scripts/claude-connector.sh` enforces the limits above, requires the seven
 acknowledgments by name, refuses credential fields and an output directory
-that is the package itself, and prints a warning for each `PLACEHOLDER:`
-value. `make test-scripts` runs `scripts/claude-connector-test.sh`, which
+that is the package itself, and warns about incomplete fields.
+`make test-scripts` runs `scripts/claude-connector-test.sh`, which
 checks the shipped listing passes and broken ones are refused. The portal is a form, so
 copy each field in by hand.
 
@@ -98,13 +101,12 @@ copy each field in by hand.
 Claude Code connects with its own client,
 `https://claude.ai/oauth/claude-code-client-metadata`, whose only redirects
 are `http://localhost/callback` and `http://127.0.0.1/callback` with any
-port. The server refuses both: it accepts only an https redirect on the
-client id's host. The directory listing works in Claude on the web, desktop
-and mobile; Claude Code users get the consent page error `The redirect_uri
-"http://localhost:<port>/callback" is not an https URL on claude.ai that
-https://claude.ai/oauth/claude-code-client-metadata lists.` Allowing it means
-accepting loopback redirects (RFC 8252) for that one client id; that is a
-server change, not part of the listing.
+port. The server permits these callbacks only for this client ID with PKCE.
+Other clients must use a listed HTTPS redirect on their own accepted host.
+See [Claude Code setup](../docs/connectors.md#claude-code) and the
+[remote client requirements](../docs/connectors.md#client-compatibility).
+The hosted connector policy covers every client using that service, not
+only the app described in this listing.
 
 ## Test before submitting
 
@@ -116,8 +118,11 @@ directory connectors"
 
 1. In claude.ai, **Customize → Connectors → Add custom connector**, URL
    `https://edge.cloudfield.ai/mcp`, no advanced settings.
-2. **Connect**, sign in at the edge, pick the demo server, **Allow** with
-   both scopes.
+2. **Connect**, sign in at the edge and pick the demo server. Read is always
+   included. Check that **Launch and message** (`write`) and **Stop and
+   approve** (`control`) both start unchecked. The latter also permits opening
+   and merging pull requests. For the full tool test, check both and select
+   **Allow**.
 3. Check the connector shows **Connected** and all 35 tools appear under
    **Tool permissions**, read tools without a confirmation prompt.
 4. Run every [example prompt](#the-listing) and each tool at least once
@@ -252,12 +257,12 @@ what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
 | --- | --- | --- | --- | --- |
 | Universal `/mcp` URL with CIMD, S256, `iss` | Yes (#554) | Yes, verified with `curl` 2026-10-26 | No | No |
 | Sign-in hardening: the sign-in assertion bound to the browser and kept out of URLs and logs | No: #590 open | No | n/a | n/a |
-| Per-method scope enforcement: every connector call checked against its granted scopes; the listing's scope sentences depend on it | No: #591 open | No | n/a | n/a |
+| Check that the demo server enforces each call's scope, including a merge with only `write` granted (must be refused) | Implemented | Verify before submission | n/a | n/a |
 | Listing package and check (this page) | This change | n/a | No | No |
-| Privacy policy hosted at a public URL | Draft in [legal/](legal/privacy-connectors.md) | No | No | No |
-| Terms hosted at a public URL | Draft in [legal/](legal/terms-connectors.md) | No | No | No |
+| `privacy_policy_url`: [Connector privacy policy](https://cloudfield.ai/connectors-policy#privacy) | In package | Verify before submission | No | No |
+| `terms_of_service_url`: [Connector terms](https://cloudfield.ai/connectors-policy) | In package | Verify before submission | No | No |
 | Demo server with sample data | n/a | No | n/a | n/a |
 | Reviewer account that needs no email code | Built in Cloudfield; not enabled on the project edge: `aether-edge serve --reviewer-account-file` | No | No | No |
-| Claude Code loopback redirects | No | No | n/a | n/a |
+| Claude Code loopback redirects | Implemented | Verify before submission | n/a | n/a |
 | Live test from claude.ai through Anthropic's egress `160.79.104.0/21` | n/a | Not run | n/a | n/a |
 | Owner accepts the seven acknowledgments | n/a | n/a | No | No |

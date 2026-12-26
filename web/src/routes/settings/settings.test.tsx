@@ -351,6 +351,16 @@ describe('settings view', () => {
     expect(screen.queryByRole('button', { name: /Session branch prefix/ }) !== null).toBe(offered)
   })
 
+  it('finds MCP connectors by protocol or client name', () => {
+    seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] } })
+    render(<SettingsRoute params={{}} client={fakeApi()} />)
+    const search = screen.getByRole('searchbox', { name: 'Search settings' })
+    for (const value of ['ChatGPT', 'Claude Code', 'MCP']) {
+      fireEvent.change(search, { target: { value } })
+      expect(screen.getByRole('button', { name: /^MCP connectors/ })).toBeDefined()
+    }
+  })
+
   it('says which hotfix the server stays on when beta already reports its build', () => {
     seed({
       serverUpdate: serverUpdateStatus({ server_build: 412, server_hotfix: 1, latest_version: 'v0.9.0', latest_build: 412, channel: 'beta', channel_wait: true }),

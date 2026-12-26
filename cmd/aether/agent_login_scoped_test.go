@@ -47,7 +47,7 @@ func TestAgentLoginOfADefaultLoginFollowsWhereTheServerSignsItIn(t *testing.T) {
 
 func TestSignInEndedNamesTheDefaultLogin(t *testing.T) {
 	var out bytes.Buffer
-	login := protocol.AgentLogin{ID: "default", Name: "default", Kind: "subscription", Plan: "max", Email: "ada@example.test", Automatic: true, Shared: true}
+	login := protocol.AgentLogin{ID: "default", Name: "default", Kind: "subscription", Plan: "max", Email: "ada@example.test", Automatic: true}
 	if err := signInEnded(&out, "codex", "lgn-test1", &login, nil); err != nil {
 		t.Fatal(err)
 	}

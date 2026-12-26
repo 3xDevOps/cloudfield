@@ -32,7 +32,7 @@ function signInsList(over: Partial<MemberSignInsExportResult> = {}): MemberSignI
       { item: 'copilot', reason: 'no list of its fields exists yet; sign in again on the other server' },
       { item: 'your commit signing key', reason: 'cloudfield github connect makes a new one there' },
     ],
-    never_included: ['accounts teammates share with you', 'workspace secrets', "the server's keys"],
+    never_included: ['workspace secrets', "the server's keys"],
     ...over,
   }
 }
@@ -108,7 +108,7 @@ describe('sign-ins export', () => {
       'Your commit signing key: cloudfield github connect makes a new one there',
     ])
     expect([...leftOut.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['cloudfield github connect'])
-    expect(dialog.textContent).toContain("Never included: accounts teammates share with you, workspace secrets, the server's keys.")
+    expect(dialog.textContent).toContain("Never included: workspace secrets, the server's keys.")
     expect(dialog.textContent).toContain('Cloudfield cannot check whose account a subscription login is.')
     expect(within(dialog).getByText('Type a passphrase twice, or select Make one for me.')).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Download both files' }).hasAttribute('disabled')).toBe(true)
@@ -341,7 +341,7 @@ describe('sign-ins import', () => {
     expect(memberSignInsImport).toHaveBeenCalledWith({ content_base64: b64(sealed), passphrase: pass, dry_run: true }, expect.any(AbortSignal))
     const rows = await within(dialog).findByRole('list', { name: 'Sign-ins in the file' })
     expect(within(rows).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
-      'claude / importedsubscription; the file says max, ada@example.comWould add as login "imported", not sharedMoves',
+      'claude / importedsubscription; the file says max, ada@example.comWould add as login "imported"Moves',
       'codex / defaultAPI keyWould skip: sign in again here: in cloudfield terminal, run codex login --with-api-key, which reads the key from stdin',
     ])
     expect([...rows.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['cloudfield terminal', 'codex login --with-api-key'])

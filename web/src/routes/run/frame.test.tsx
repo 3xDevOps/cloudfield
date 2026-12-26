@@ -132,14 +132,9 @@ describe('run frame', () => {
     expect(StubSocket.opened).toHaveLength(1)
   })
 
-  it('names the account a usage fallback moved the run to', async () => {
-    open({ account_member_id: bob.id, requested_account_member_id: alice.id })
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account (fallback)"))
-  })
-
-  it('keeps a fallback with no login among the parts that wrap away, and off a narrow row, as before logins', async () => {
+  it('keeps a historical account with no login among the parts that wrap away, and off a narrow row, as before logins', async () => {
     const view = open({ account_member_id: bob.id, requested_account_member_id: alice.id })
-    const line = await within(screen.getByRole('banner')).findByText("On Bob's account (fallback)")
+    const line = await within(screen.getByRole('banner')).findByText("On Bob's account")
     expect(line.closest('.flex-wrap')).not.toBeNull()
     view.unmount()
 
@@ -151,17 +146,17 @@ describe('run frame', () => {
     open({ account_member_id: bob.id, requested_account_member_id: alice.id })
     await screen.findByRole('banner')
     await waitFor(() => expect(screen.getByRole('banner').textContent).not.toContain('Standard'))
-    expect(screen.getByRole('banner').textContent).not.toContain('(fallback)')
+    expect(screen.getByRole('banner').textContent).not.toContain("On Bob's account")
   })
 
-  it('names the fallback account once a run.account event moves the run', async () => {
+  it('shows the recorded owner after a run.account event', async () => {
     open({ account_member_id: alice.id })
     await act(() => applyEvent(useStore, {
       id: 'evt_1', seq: 1, time: '2026-08-14T11:00:00Z', workspace_id: workspace.id, run_id: 'run_1', actor_id: '',
       type: 'run.account',
       payload: { account_member_id: bob.id, previous_account_member_id: alice.id, requested_account_member_id: alice.id },
     }, api))
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account (fallback)"))
+    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain("On Bob's account"))
   })
 
   it('names the login a run is on, and badges it when it is billed per use', async () => {
@@ -285,15 +280,10 @@ describe('run frame', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
     })
-    const view = open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
+    open({ account_member_id: bob.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
     const line = await within(screen.getByRole('banner')).findByText("Bob's login work")
     expect(line.title).toBe("On Bob's account, login work")
     expect(screen.getByRole('banner').textContent).not.toContain('Standard')
-    view.unmount()
-
-    open({ account_member_id: bob.id, requested_account_member_id: alice.id, account_login: 'lgn-work0000001', account_login_name: 'work' })
-    const fallback = await within(screen.getByRole('banner')).findByText("Bob's login work (fallback)")
-    expect(fallback.title).toBe("On Bob's account, login work (fallback)")
   })
 
   it('names a removed login by its id, as the activity line does', async () => {
@@ -327,16 +317,16 @@ describe('run frame', () => {
     expect(within(line).getByTitle('Billed per use to your account').dataset.slot).toBe('badge')
   })
 
-  it('adds no phone account line for a fallback from a server without logins, as before them', async () => {
+  it('adds no phone account line for a run from a server without logins, as before them', async () => {
     atViewport(360, { pointer: 'coarse' })
     const view = open({ account_member_id: bob.id, requested_account_member_id: alice.id })
     await screen.findByRole('banner')
-    expect(screen.queryByText(/account \(fallback\)/)).toBeNull()
+    expect(screen.queryByText("On Bob's account")).toBeNull()
     view.unmount()
 
     useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
     open({ account_member_id: bob.id, requested_account_member_id: alice.id })
-    expect((await screen.findByText("On Bob's account (fallback)")).tagName).toBe('P')
+    expect((await screen.findByText("On Bob's account")).tagName).toBe('P')
   })
 
   it('keeps the login a run.account event set over a run snapshot read before it', async () => {
@@ -1224,7 +1214,7 @@ describe('switching the mode from More', () => {
 it('switches subscriptions from a Standard terminal using its control lease', async () => {
   useStore.setState({ info: { ...serverInfo, features: ['subscription-switch'] } })
   const choice = { account_member_id: alice.id, login: 'lgn-work', label: 'Alice (work)' }
-  vi.mocked(api.runSubscriptionList).mockResolvedValueOnce([choice])
+  vi.mocked(api.runSubscriptionList).mockResolvedValueOnce([choice, { account_member_id: bob.id, login: 'lgn-other', label: 'Bob (work)' }])
   vi.mocked(api.runSubscriptionSwitch).mockResolvedValueOnce(run({ account_login: choice.login, account_login_name: 'work' }))
   open({ mode: 'tui' }, 'terminal')
   await waitFor(() => expect(StubSocket.last()).toBeDefined())
@@ -1239,7 +1229,9 @@ it('switches subscriptions from a Standard terminal using its control lease', as
   await waitFor(() => expect(select.hasAttribute('disabled')).toBe(false))
   select.focus()
   await userEvent.keyboard('{Enter}')
-  fireEvent.click(await screen.findByRole('option', { name: choice.label }))
+  const option = await screen.findByRole('option', { name: choice.label })
+  expect(screen.queryByRole('option', { name: 'Bob (work)' })).toBeNull()
+  fireEvent.click(option)
   fireEvent.click(dialog.getByRole('button', { name: 'Switch subscription' }))
 
   await waitFor(() => expect(api.runSubscriptionSwitch).toHaveBeenCalledWith('run_1', choice, {

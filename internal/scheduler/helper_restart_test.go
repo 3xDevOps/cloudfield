@@ -75,7 +75,7 @@ func TestASessionKeepsItsVMForASubsessionARestartLeft(t *testing.T) {
 		t.Errorf("build: %v, want the refusal that names the subsession", built)
 	}
 	outcome, reason := next.tryMove(t.Context(), entry, accountMove{actor: e.member.ID})
-	if outcome != usageNoFallback || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
+	if outcome != usageStopped || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
 		t.Errorf("move = %v, %q; want the refusal that names the subsession", outcome, reason)
 	}
 	rt.fakeRuntime.mu.Lock()

@@ -70,15 +70,12 @@ func runRun(args []string) error {
 	mode := fs.String("mode", "", launchModeHelp+" (default: "+defaultModeHelp+")")
 	model := fs.String("model", "", modelHelp)
 	effort := fs.String("effort", "", effortHelp)
-	prompts := fs.String("permission-prompts", "", "ask leaves tool requests sent to Cloudfield for you. allow approves eligible ones once each. Built-in agents keep their own permission bypass either way. By default, Cloudfield approves eligible Enhanced and Background ACP requests on any account, including shared accounts. Standard leaves terminal prompts unchanged. Attached subsessions can inherit the choice. It also applies if you switch to Enhanced. Excludes sudo, plans and questions.")
+	prompts := fs.String("permission-prompts", "", "ask leaves tool requests sent to Cloudfield for you. allow approves eligible ones once each. Built-in agents keep their own permission bypass either way. By default, Cloudfield approves eligible Enhanced and Background ACP requests. Standard leaves terminal prompts unchanged. Attached subsessions can inherit the choice. It also applies if you switch to Enhanced. Excludes sudo, plans and questions.")
 	permission := fs.String("permission", "", "root, default or isolated: root lets sudo run without asking, default asks you before each sudo, isolated keeps every change outside the checkout to the session (default: default)")
 	workspace := fs.String("workspace", "", "workspace ID or name (default: the only workspace)")
-	account := fs.String("account", "", "member ID whose shared agent account to use")
-	login := fs.String("login", "", "use your own login by name or id for this new session. Codex uses your default unless you name a login from cloudfield agent logins codex. Claude Code follows the order and switches in cloudfield agent logins")
+	login := fs.String("login", "", "use your own login by name or id for this session. Codex uses your default unless you name a login from cloudfield agent logins codex. Claude Code uses the first automatic login in cloudfield agent logins unless you name one")
 	template := fs.String("template", "", "launch a saved task template instead of a prompt")
 	cachedBase := fs.String("cached-base", "", "retry a launch from an exact accepted base commit")
-	fallbackOrder := fs.String("fallback", "", fallbackHelp)
-	noFallback := fs.Bool("no-fallback", false, noFallbackHelp)
 	children := fs.String("children", "", "subsessions this session's agent may start: on or off for this session only (default: your setting, cloudfield subsessions)")
 	idempotencyKey := fs.String("idempotency-key", "", "the key a failed or interrupted launch printed: the retry returns that launch's session instead of starting another (default: a new key)")
 	noWait := fs.Bool("no-wait", false, "fail at once when the server has no memory or disk for the session, instead of waiting until it has")
@@ -146,8 +143,8 @@ func runRun(args []string) error {
 		if branchStart {
 			return errors.New("--template launches a saved definition: drop --from, --continue-branch, --from-workspace and --pr")
 		}
-		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *account != "" || *login != "" || *cachedBase != "" || *fallbackOrder != "" || *noFallback || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" || *branch != "" {
-			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --account, --login, --cached-base, --fallback, --no-fallback, --repo, --children, --linear-issue, --branch, and --idempotency-key")
+		if task != "" || fs.NArg() > 0 || *agent != "" || *model != "" || *effort != "" || *permission != "" || promptsGiven || *login != "" || *cachedBase != "" || len(repos) > 0 || *idempotencyKey != "" || *children != "" || *linearIssue != "" || *branch != "" {
+			return fmt.Errorf("--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --login, --cached-base, --repo, --children, --linear-issue, --branch, and --idempotency-key")
 		}
 		return launchTemplate(*workspace, *template, params)
 	}
@@ -176,10 +173,6 @@ func runRun(args []string) error {
 		}
 		*mode = wireMode
 	}
-	fallbacks, err := parseFallback(*fallbackOrder, *noFallback)
-	if err != nil {
-		return err
-	}
 	if promptsGiven && *prompts != protocol.PermissionPromptsAsk && *prompts != protocol.PermissionPromptsAllow {
 		return fmt.Errorf("--permission-prompts must be %s or %s", protocol.PermissionPromptsAsk, protocol.PermissionPromptsAllow)
 	}
@@ -187,10 +180,10 @@ func runRun(args []string) error {
 		return fmt.Errorf("invalid --children %q: want on or off", *children)
 	}
 	if *agent == "" || fs.NArg() > 1 || (task == "" && *mode == "headless") {
-		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [[--from <branch>] [--branch <name>] | --continue-branch <branch> | --pr <number>] [--from-workspace] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
+		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--login <name>] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [[--from <branch>] [--branch <name>] | --continue-branch <branch> | --pr <number>] [--from-workspace] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
 	}
 	fromStdin := task == "-"
-	task, err = stdinText(task, "task", stdin)
+	task, err := stdinText(task, "task", stdin)
 	if err != nil {
 		return err
 	}
@@ -226,19 +219,17 @@ func runRun(args []string) error {
 				return err
 			}
 		}
-		params := launchParams(wsID, task, *agent, *mode, *model, *effort, *account, *cachedBase)
-		params.FallbackAccountMemberIDs, params.NoFallback = fallbacks, *noFallback
+		params := launchParams(wsID, task, *agent, *mode, *model, *effort, *cachedBase)
 		if *login != "" {
 			if *agent == "codex" && *login != "default" {
 				if err := requireCodexLogins(info); err != nil {
 					return err
 				}
-				if *account != "" && *account != info.Member.ID || len(fallbacks) > 0 || *permission == "isolated" {
-					return errors.New("a named Codex login requires your own account, Default or Root permission and no fallback")
+				if *permission == "isolated" {
+					return errors.New("a named Codex login requires Default or Root permission")
 				}
-				params.NoFallback = true
 			}
-			id, err := launchLogin(c, info.Member.ID, *agent, *account, *login)
+			id, err := launchLogin(c, *agent, *login)
 			if err != nil {
 				return err
 			}
@@ -272,7 +263,9 @@ func runRun(args []string) error {
 			_, _ = fmt.Fprintf(os.Stderr, "idempotency key %s already launched session %s; nothing new was launched\n", params.IdempotencyKey, res.Run.ID)
 		}
 		fmt.Println(launchedLine(res.Run))
-		printLanded(c, res, *login)
+		if res.Run.AccountLoginPerUse {
+			fmt.Printf("started on your login %s; billed per use\n", cmp.Or(res.Run.AccountLoginName, res.Run.AccountLogin, string(domain.DefaultLogin)))
+		}
 		return nil
 	})
 }
@@ -509,17 +502,8 @@ func launchCommand(params protocol.RunLaunchParams, fromStdin bool) string {
 		args = append(args, "--permission-prompts", shellquote.Quote(params.PermissionPrompts))
 	}
 	args = append(args, "--workspace", shellquote.Quote(params.WorkspaceID))
-	if params.AccountMemberID != "" {
-		args = append(args, "--account", shellquote.Quote(params.AccountMemberID))
-	}
 	if params.Login != "" {
 		args = append(args, "--login", shellquote.Quote(params.Login))
-	}
-	if len(params.FallbackAccountMemberIDs) > 0 {
-		args = append(args, "--fallback", shellquote.Quote(strings.Join(params.FallbackAccountMemberIDs, ",")))
-	}
-	if params.NoFallback {
-		args = append(args, "--no-fallback")
 	}
 	for _, id := range params.ExtraWorkspaceIDs {
 		args = append(args, "--repo", shellquote.Quote(id))
@@ -561,39 +545,16 @@ func launchCommand(params protocol.RunLaunchParams, fromStdin bool) string {
 	return strings.Join(append(args, "--", shellquote.Quote(params.Task)), " ")
 }
 
-func launchParams(workspace, task, agent, mode, model, effort, account, cachedBase string) protocol.RunLaunchParams {
+func launchParams(workspace, task, agent, mode, model, effort, cachedBase string) protocol.RunLaunchParams {
 	return protocol.RunLaunchParams{
-		WorkspaceID:     workspace,
-		Task:            task,
-		Harness:         agent,
-		Mode:            mode,
-		Model:           model,
-		Effort:          effort,
-		AccountMemberID: account,
-		CachedBase:      cachedBase,
+		WorkspaceID: workspace,
+		Task:        task,
+		Harness:     agent,
+		Mode:        mode,
+		Model:       model,
+		Effort:      effort,
+		CachedBase:  cachedBase,
 	}
-}
-
-const (
-	fallbackHelp   = "member IDs to launch on, in order, when the account's usage is exhausted, comma separated (default: every account you may use, most usage left first)"
-	noFallbackHelp = "launch only on the requested account, even when its usage is exhausted"
-)
-
-func parseFallback(order string, none bool) ([]string, error) {
-	if order == "" {
-		return nil, nil
-	}
-	if none {
-		return nil, errors.New("--fallback and --no-fallback cannot be used together")
-	}
-	ids := strings.Split(order, ",")
-	for i, id := range ids {
-		ids[i] = strings.TrimSpace(id)
-		if ids[i] == "" {
-			return nil, fmt.Errorf("--fallback %q has an empty member ID", order)
-		}
-	}
-	return ids, nil
 }
 
 func setupOutput(err error) string {

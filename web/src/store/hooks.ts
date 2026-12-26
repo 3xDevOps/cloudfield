@@ -254,26 +254,6 @@ export function useLoginsServer(): boolean {
   return useStore((s) => !!s.info?.features?.includes('logins'))
 }
 
-/** Whether the server adds a login billed per use with Use for shares off; an older one adds every login shared. */
-export function usePerUseUnsharedServer(): boolean {
-  return useStore((s) => !!s.info?.features?.includes('logins-per-use-unshared'))
-}
-
-/** Whether the server honours `shared` on agent.login.add and remembers it; an older one adds a subscription login shared. */
-export function useShareChoiceServer(): boolean {
-  return useStore((s) => !!s.info?.features?.includes('logins-share-choice'))
-}
-
-/** Whether the server serves agent.login.usage_credits; an older one refuses it as an unknown method. */
-export function useUsageCreditsServer(): boolean {
-  return useStore((s) => !!s.info?.features?.includes('logins-usage-credits'))
-}
-
-/** Whether the server serves agent.login.usage_limit; an older one refuses it as an unknown method. */
-export function useUsageLimitServer(): boolean {
-  return useStore((s) => !!s.info?.features?.includes('logins-usage-limit'))
-}
-
 /** Whether the member reaches workspaces only through a grant, so an empty list waits on the workspace owner or a super admin. */
 export function waitsForGrant(info: ServerInfo | null | undefined): boolean {
   return info?.member.role === 'collaborator' && !!info.features?.includes(workspaceAccessFeature)

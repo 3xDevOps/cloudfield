@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
@@ -18,46 +16,36 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// UsageFallback wires reactive usage fallback: a live run whose agent hit
-// its account's usage limit continues on another account.
-type UsageFallback struct {
+// SubscriptionServices provides usage reporting and manual login switches.
+type SubscriptionServices struct {
 	Usage fallback.QuotaReader
-	// AuthorizationMu is the mutex the RPC layer holds over a launch until
-	// its admission and over a share revocation; a move holds it from
-	// choosing the account until the run records it, and not while it
-	// replaces the container.
+	// AuthorizationMu serializes admission and manual subscription changes.
 	AuthorizationMu *ctxlock.Mutex
 	// Note posts a system note to the run's room; key makes it idempotent.
 	Note func(ctx context.Context, run *domain.Run, body, key string) error
 }
 
-// UseUsageFallback attaches the seams built after the scheduler.
-func (s *Scheduler) UseUsageFallback(f UsageFallback) {
+// UseSubscriptionServices attaches the seams built after the scheduler.
+func (s *Scheduler) UseSubscriptionServices(f SubscriptionServices) {
 	s.mu.Lock()
-	s.usageFallback = &f
+	s.subscriptions = &f
 	s.mu.Unlock()
 }
 
-func (s *Scheduler) usageFallbackSeam() *UsageFallback {
+func (s *Scheduler) subscriptionServices() *SubscriptionServices {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.usageFallback
+	return s.subscriptions
 }
 
-// usageLimitReason starts the reason of a run whose account ran out with no
-// account to continue on, or whose move to one failed. The dashboard matches
-// it (web/src/lib/needs-you.ts).
+// The dashboard recognizes the usage-limit prefix on parked sessions.
 const usageLimitReason = domain.UsageLimitReasonPrefix
-
-// usageLimitSegment is the reason an account segment records for a move.
-const usageLimitSegment = "usage limit"
 
 // usageStreamRetry and usageStreamRetryMax bound the delay before the
 // usage-limit stream resubscribes after it failed.
@@ -95,30 +83,6 @@ func (a *accountSwap) to() domain.Account {
 	return domain.Account{Member: a.To, Login: a.ToLogin}
 }
 
-// noFallbackReason says why no account took over from the one the run is on:
-// none other was shared, every one is exhausted or already used by the run,
-// or the ones that may have usage left cannot run harness.
-func noFallbackReason(owner, harness string, measured fallback.Measured, from domain.Account) string {
-	others, exhausted := 0, true
-	for account, share := range measured {
-		if account == from {
-			continue
-		}
-		others++
-		exhausted = exhausted && share >= fallback.ExhaustedPercent
-	}
-	reason := usageLimitReason + owner + "'s account; "
-	switch {
-	case !fallback.Reads(harness):
-		return reason + "Cloudfield cannot read " + harness + "'s usage, so its sessions do not move to another account"
-	case others == 0:
-		return reason + "no other account is shared to fall back on"
-	case exhausted:
-		return reason + "no fallback has usage left"
-	}
-	return reason + "no account that may have usage left can run " + harness + " here"
-}
-
 // usageMovableLocked reports whether entry's run may move to another account
 // now: a live run nothing else is changing, in its terminal (Standard) when
 // terminal is set and otherwise Enhanced or headless. Caller holds s.mu.
@@ -134,13 +98,13 @@ type usageOutcome int
 
 const (
 	// usageRefused: the run is not this move's to take; it carries on as
-	// it would have without fallback.
+	// it would have without this signal.
 	usageRefused usageOutcome = iota
 	// usageSkipped: another move holds the run, or the usage limit that
 	// triggered this one was already acted on; nothing is reported.
 	usageSkipped
-	// usageNoFallback: the run stays where it is and stops with the reason.
-	usageNoFallback
+	// usageStopped: the run stays on its current login.
+	usageStopped
 	usageContinued
 	// usageFailed: the move failed with the run's container gone; the
 	// caller finalizes the run with the reason.
@@ -153,10 +117,9 @@ const (
 	usageShutdown
 )
 
-// continueLiveRun moves a run whose live agent hit the usage limit it
-// reported as message to the next account. For usageNoFallback it returns
-// the reason the run stops with.
-func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message string) (usageOutcome, string) {
+// Claim the report while recording model usage so a concurrent manual
+// switch cannot attribute the signal to the replacement login.
+func (s *Scheduler) recordLiveLimit(entry *supervised, terminal bool, message string) (usageOutcome, string) {
 	entry.lifecycleMu.Lock()
 	s.mu.Lock()
 	skipped := entry.moving || entry.usageLimit != message
@@ -177,14 +140,7 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 	}
 	ctx, cancel := context.WithTimeout(s.superCtx, usageMoveTimeout)
 	defer cancel()
-	outcome, reason := s.moveAccount(ctx, entry, usageMove)
-	switch outcome {
-	case usageContinued, usageEnded, usageShutdown:
-		return outcome, ""
-	case usageFailed:
-		s.finalizeWithReason(entry, reason)
-		return usageEnded, ""
-	}
+	reason := s.limitReason(ctx, entry)
 	if finalized, _ := s.releaseMoveClaim(entry); finalized {
 		return usageEnded, ""
 	}
@@ -203,7 +159,7 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 	if swap := s.acp.owedContinuation(entry); swap != nil {
 		s.goMove(func() { s.acp.sendContinuation(entry, swap) })
 	}
-	return usageNoFallback, reason
+	return usageStopped, reason
 }
 
 // releaseMoveClaim gives up a move's claim on a run that stays where it is.
@@ -280,49 +236,30 @@ func (s *Scheduler) releaseMoveClaim(entry *supervised) (bool, *agentstatus.Repo
 	return true, nil
 }
 
-// continueExitedRun moves a headless run whose agent exited on its usage
-// limit to the next account, from finalize, which has claimed it. It
-// reports whether the run continues; otherwise finalize goes on with the
-// reason it set.
-func (s *Scheduler) continueExitedRun(entry *supervised, code int) bool {
+func (s *Scheduler) recordExitLimit(entry *supervised, code int) {
 	s.mu.Lock()
 	candidate := code != 0 && entry.launchMode == domain.LaunchHeadless && !entry.acp &&
 		!entry.killRequested && entry.reported == "" && entry.failReason == ""
 	s.mu.Unlock()
 	if !candidate {
 		s.clearUsageLimit(entry)
-		return false
+		return
 	}
-	ctx, cancel := context.WithTimeout(s.superCtx, usageMoveTimeout)
-	defer cancel()
 	if !s.awaitUsageLimit(entry) {
-		return false
+		return
 	}
 	s.mu.Lock()
 	movable := s.usageMovableLocked(entry, false)
 	s.mu.Unlock()
 	if !movable {
 		s.clearUsageLimit(entry)
-		return false
+		return
 	}
-	// A successful move already dropped the old container's mark; a mark
-	// left now is the new container's.
-	s.mu.Lock()
-	entry.moving, entry.moveFrom = true, entry.containerID
-	s.mu.Unlock()
-	outcome, reason := s.moveAccount(ctx, entry, usageMove)
-	switch outcome {
-	case usageContinued, usageShutdown:
-		return true
-	}
-	s.mu.Lock()
-	entry.moving, entry.moveFrom = false, ""
-	s.mu.Unlock()
+	reason := s.limitReason(s.superCtx, entry)
 	s.clearUsageLimit(entry)
 	s.mu.Lock()
 	entry.failReason = reason
 	s.mu.Unlock()
-	return false
 }
 
 // clearUsageLimit drops a usage-limit mark once a move has acted on it, so a
@@ -367,9 +304,7 @@ func (s *Scheduler) awaitUsageLimit(entry *supervised) bool {
 	}
 }
 
-// UsageLimited reports whether the live run's last report, its agent's or a
-// usage move's that found no account to continue on, says its turn stopped
-// on the account's usage limit.
+// UsageLimited reports whether the last turn stopped at its login's limit.
 func (s *Scheduler) UsageLimited(run domain.RunID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -400,9 +335,7 @@ func (s *Scheduler) markUsageLimit(run domain.RunID, limit events.RunUsageLimitP
 	}
 }
 
-// setUsageLimitLocked records the agent's usage-limit message until a move
-// has acted on it, in the sidecar too, so a server that stops first moves
-// the run after its restart. Caller holds s.mu.
+// Persist the signal until it is reported, including across restarts.
 func (s *Scheduler) setUsageLimitLocked(entry *supervised, message string) {
 	entry.usageLimit = message
 	if s.runs[entry.runID] != entry {
@@ -413,13 +346,11 @@ func (s *Scheduler) setUsageLimitLocked(entry *supervised, message string) {
 	}
 }
 
-// continueStandard moves a Standard run whose agent reported message, its
-// usage limit. A run that does not move gets the report it would have had
-// without fallback, or the reason it cannot move.
-func (s *Scheduler) continueStandard(entry *supervised, message string) {
-	outcome, stopped := s.continueLiveRun(entry, true, message)
+// Apply a Standard session limit after its hook returns.
+func (s *Scheduler) reportStandardLimit(entry *supervised, message string) {
+	outcome, stopped := s.recordLiveLimit(entry, true, message)
 	switch outcome {
-	case usageContinued, usageShutdown, usageSkipped:
+	case usageSkipped:
 		return
 	}
 	s.clearUsageLimit(entry)
@@ -427,19 +358,17 @@ func (s *Scheduler) continueStandard(entry *supervised, message string) {
 	switch outcome {
 	case usageEnded:
 		return
-	case usageNoFallback:
+	case usageStopped:
 		report.Reason = stopped
 	}
-	// Applied directly: this run already had its move.
+	// Apply directly rather than re-entering the hook.
 	if _, err := s.applyAgentReport(context.Background(), entry.runID, report); err != nil {
 		slog.Warn("scheduler: report the exhausted account", "run", entry.runID, "error", err)
 	}
 }
 
-// resumeUsageMove starts the move a live run's recorded usage limit still
-// owes, after a restart or a revoke recheck that held it back, once recovery
-// has reconciled the run's development resources.
-func (s *Scheduler) resumeUsageMove(entry *supervised) {
+// Report a limit held back by a restart or an in-flight switch.
+func (s *Scheduler) resumeUsageReport(entry *supervised) {
 	s.mu.Lock()
 	message, mode, acp := entry.usageLimit, entry.launchMode, entry.acp
 	s.mu.Unlock()
@@ -456,7 +385,7 @@ func (s *Scheduler) resumeUsageMove(entry *supervised) {
 		case acp:
 			s.acp.usageLimit(entry, s.acp.current(entry.runID), mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(message)}, message)
 		case mode == domain.LaunchTUI:
-			s.continueStandard(entry, message)
+			s.reportStandardLimit(entry, message)
 		}
 	})
 }
@@ -477,13 +406,8 @@ func (s *Scheduler) goMove(move func()) {
 	}()
 }
 
-// continueTerminalRun takes a Standard run's report that its agent stopped
-// on the usage limit, and reports whether it did. The move runs behind the
-// agent's hook, which must return at once; when the run is not moved, the
-// report applies as it would have without fallback. An error is the input
-// updates' alone: the move has started by then. A report for which current,
-// if set, does not hold under the same lock is dropped.
-func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, report agentstatus.Report, current func(*supervised) bool) (bool, error) {
+// Process the limit asynchronously so the hook can return immediately.
+func (s *Scheduler) handleTerminalLimit(ctx context.Context, run domain.RunID, report agentstatus.Report, current func(*supervised) bool) (bool, error) {
 	s.mu.Lock()
 	entry := s.runs[run]
 	if current != nil && (entry == nil || !current(entry)) {
@@ -532,7 +456,7 @@ func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, r
 	if len(report.InputUpdates) != 0 {
 		_, err = s.applyAgentReport(ctx, run, agentstatus.Report{InputUpdates: report.InputUpdates})
 	}
-	s.goMove(func() { s.continueStandard(entry, report.Reason) })
+	s.goMove(func() { s.reportStandardLimit(entry, report.Reason) })
 	return true, err
 }
 
@@ -648,10 +572,7 @@ func (s *Scheduler) finalizeWithReason(entry *supervised, reason string) {
 	s.finalize(entry, -1)
 }
 
-// moveAccount moves the claimed run to the next account in its fallback
-// policy, for the reason m, and resumes the agent's session there. usageNoFallback leaves the
-// run where it is, with the reason it stops with; usageFailed means its
-// container is gone and the reason is what it fails with.
+// moveAccount replaces the sandbox only for an explicit owner request.
 func (s *Scheduler) moveAccount(ctx context.Context, entry *supervised, m accountMove) (usageOutcome, string) {
 	outcome, reason := s.tryMove(ctx, entry, m)
 	if outcome != usageContinued && s.superCtx.Err() != nil {
@@ -661,62 +582,23 @@ func (s *Scheduler) moveAccount(ctx context.Context, entry *supervised, m accoun
 }
 
 func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMove) (usageOutcome, string) {
+	stop := func(cause string) (usageOutcome, string) {
+		return usageStopped, "Switch subscription: " + cause
+	}
 	run, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err != nil {
-		return usageNoFallback, m.cannotContinue("the account owner", "load the session: "+err.Error())
+		return stop("load the session: " + err.Error())
 	}
 	from := run.Account()
-	fromName := s.accountLabel(ctx, from, run.Harness)
-	stop := func(cause string) (usageOutcome, string) {
-		return usageNoFallback, m.cannotContinue(fromName, cause)
-	}
-	usageLimit := m.actor == "" && !m.revoked
-	var asked fallback.ModelLaunch
-	if usageLimit {
-		s.noteCreditsSpent(ctx, run, from)
-	}
-	if m.actor == "" && run.Harness == "claude" {
-		home := run.HomeMember()
-		asked.UsageUnknown = func(ctx context.Context, _ domain.MemberID, login domain.Account, agent string) (bool, error) {
-			return s.LoginUsageUnknown(ctx, home, login, agent)
-		}
-		if run.Model != "" {
-			asked.Model = run.Model
-			asked.Payer = sync.OnceValues(func() (string, error) {
-				mode := run.Mode
-				if run.ACP {
-					mode = domain.LaunchACP
-				}
-				return s.LoginPayer(ctx, run.WorkspaceID, home, run.Harness, mode)
-			})
-		}
-	}
-	f := s.usageFallbackSeam()
-	var logins []domain.AgentLogin
-	var listErr error
-	if run.Harness != "codex" {
-		logins, listErr = s.cfg.Store.ListAgentLogins(ctx, from.Member, run.Harness)
+	f := s.subscriptionServices()
+	if f == nil {
+		return stop("subscription switching is not configured on this server")
 	}
 	s.mu.Lock()
 	shared := entry.sharedVMRefusalLocked("change account")
 	s.mu.Unlock()
-	if usageLimit && f != nil && f.Usage != nil && (asked.Model != "" || len(logins) > 0 && shared == "") {
-		s.noteRunOut(ctx, f, run, from, &asked)
-	}
 	if shared != "" {
 		return stop(shared)
-	}
-	if run.Harness == "codex" && from.Login.Added() {
-		return stop("a named Codex login cannot change during a session. Start a new session to use another login")
-	}
-	if m.actor == "" && run.Fallback.Disabled {
-		return usageNoFallback, m.stopped(fromName) + "fallback is off for this session"
-	}
-	if f == nil || (m.actor == "" && f.Usage == nil) {
-		return stop("usage fallback is not configured on this server")
-	}
-	if run.HomeMemberID == "" {
-		return stop("the session predates narrowed account shares, and its container mounts the account owner's whole home")
 	}
 	profile, _, err := s.launchProfile(ctx, run.HomeMember(), from.Member, run.Harness)
 	if err != nil {
@@ -728,115 +610,22 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	if session == "" {
 		session = run.HarnessSessionID
 	}
-	resume := profile.HeadlessResumeArgs
-	if run.Mode == domain.LaunchTUI {
-		resume = profile.ResumeArgs
+	if !run.ACP && len(profile.ResumeArgs) == 0 {
+		return stop(profile.Name + " cannot resume its conversation in this mode")
 	}
-	if !run.ACP {
-		switch {
-		case len(resume) == 0:
-			return stop(profile.Name + " cannot resume its conversation in this mode")
-		case !domain.ValidAgentSessionID(session):
-			return stop("the agent has not reported a conversation to resume")
-		}
+	if !domain.ValidAgentSessionID(session) {
+		return stop("the agent has not reported a conversation to resume")
 	}
-	if m.actor != "" {
-		if !domain.ValidAgentSessionID(session) {
-			return stop("the agent has not reported a conversation to resume")
-		}
-		release, capErr := s.reserveCapacity(ctx)
-		if capErr != nil {
-			return stop(capErr.Error())
-		}
-		defer release()
-		var to domain.Account
-		run, to, _, err = s.chooseMove(ctx, entry, f, m, run.ID, from, nil, &asked)
-		if err != nil {
-			return stop(err.Error())
-		}
-		return s.replaceContainer(ctx, entry, f, m, run, from, to, session, "")
-	}
-	var measured fallback.Measured
-	// reported is the vendor's message as a move off an account with added
-	// logins keeps it in the item log; it is empty otherwise.
-	var reported string
-	if m.revoked {
-		measured, err = asked.MeasureAway(ctx, s.cfg.Store, f.Usage, run.MemberID, from, run.Harness, run.Fallback)
-	} else {
-		var segments []*store.RunAccountSegment
-		segments, err = s.cfg.Store.ListRunAccountSegments(ctx, run.ID)
-		if err != nil {
-			return stop(err.Error())
-		}
-		// An account counts as used only where the agent signed in with its
-		// own login: the home's, or a shared login the runtime confirmed in
-		// the container. A shared account whose login never reached the
-		// container spent nothing of its own.
-		s.mu.Lock()
-		verified := slices.Clone(entry.verifiedLogins)
-		s.mu.Unlock()
-		used := make([]domain.Account, 0, len(segments))
-		for i, segment := range segments {
-			if i+1 < len(segments) && segments[i+1].Reason == store.RunAccountManualReason {
-				continue
-			}
-			account := segment.Account()
-			if account.Member == run.HomeMember() || slices.Contains(verified, account) {
-				used = append(used, account)
-			}
-		}
-		s.mu.Lock()
-		message := entry.usageLimit
-		s.mu.Unlock()
-		if listErr != nil {
-			return stop(listErr.Error())
-		}
-		restricted := false
-		if len(logins) > 0 {
-			reported = vendorLine(message)
-			if refusal := s.checkTeammateSignal(ctx, f, run, from); refusal != "" {
-				return usageNoFallback, m.stopped(fromName) + refusal
-			}
-			// A seat, allocation, group or model message is a restriction
-			// on the account, not a spent balance: its other logins share it
-			// and are no candidates.
-			restricted = !agentstatus.IsDepletionMessage(message)
-		}
-		if restricted {
-			s.noteRestricted(entry, from.Member)
-			m.restricted = true
-		}
-		measured, err = asked.MeasureNext(ctx, s.cfg.Store, f.Usage, run.MemberID, from, used, run.Harness, run.Fallback)
-	}
-	if err != nil {
-		return stop("read fallback usage: " + err.Error())
-	}
-	s.mu.Lock()
-	left := slices.Clone(entry.restricted)
-	s.mu.Unlock()
-	maps.DeleteFunc(measured, func(account domain.Account, _ float64) bool {
-		return account != from && slices.Contains(left, account.Member)
-	})
-	// Admitted like a launch, and held until the replacement has started.
 	release, err := s.reserveCapacity(ctx)
 	if err != nil {
 		return stop(err.Error())
 	}
 	defer release()
-	run, to, excluded, err := s.chooseMove(ctx, entry, f, m, run.ID, from, measured, &asked)
-	switch {
-	case err != nil:
+	run, err = s.chooseMove(ctx, entry, f, m, run.ID, from)
+	if err != nil {
 		return stop(err.Error())
-	case to.Member == "" && excluded != nil:
-		return stop(excluded.Error())
-	case to.Member == "" && m.revoked:
-		return usageNoFallback, m.stopped(fromName) + "no other account can run " + run.Harness
-	case to.Member == "":
-		return usageNoFallback, noFallbackReason(fromName, run.Harness, measured, from) + s.triedLogins(ctx, f, run, m)
-	case excluded != nil:
-		slog.Warn("scheduler: fallback accounts left out of a move", "run", run.ID, "error", excluded)
 	}
-	return s.replaceContainer(ctx, entry, f, m, run, from, to, session, reported)
+	return s.replaceContainer(ctx, entry, f, m, run, from, m.target, session)
 }
 
 // mayLaunch is the launch admission a member's own standing needs in every
@@ -858,66 +647,47 @@ func (s *Scheduler) mayLaunch(ctx context.Context, id domain.MemberID, workspace
 	return nil
 }
 
-// chooseMove chooses the account under the authorization mutex and writes
-// the move's marker. The run is read again under the mutex and authorised
-// for both the member whose home its container mounts and its current owner,
-// who differ after a handoff; an account measured for an earlier owner but
-// not shared with this one is left out. It returns the run as read, and no
-// account when none qualifies with excluded joining the candidate checks
-// that failed. commitMove records the account once the old container is
-// gone.
-func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageFallback, m accountMove, id domain.RunID, from domain.Account, measured fallback.Measured, asked *fallback.ModelLaunch) (*domain.Run, domain.Account, error, error) {
-	var none domain.Account
+// Recheck the owner and target login under the admission mutex before
+// removing the current sandbox. commitMove rechecks both after removal.
+func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *SubscriptionServices, m accountMove, id domain.RunID, from domain.Account) (*domain.Run, error) {
 	f.AuthorizationMu.Lock()
 	defer f.AuthorizationMu.Unlock()
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
-		return nil, none, nil, fmt.Errorf("load the session: %w", err)
+		return nil, fmt.Errorf("load the session: %w", err)
 	}
 	if run.Account() != from {
-		return nil, none, nil, fmt.Errorf("the session moved to %s's account meanwhile", s.memberName(ctx, run.AccountMember()))
+		return nil, fmt.Errorf("the session moved to %s's account meanwhile", s.memberName(ctx, run.AccountMember()))
 	}
-	if m.actor != "" && run.MemberID != m.actor {
-		return nil, none, nil, errors.New("the session was handed off meanwhile")
+	if run.MemberID != m.actor {
+		return nil, errors.New("the session was handed off meanwhile")
 	}
 	home := run.HomeMember()
 	workspaces := runWorkspaces(run)
 	for _, member := range slices.Compact([]domain.MemberID{home, run.MemberID}) {
 		if launchErr := s.mayLaunch(ctx, member, workspaces); launchErr != nil {
-			return nil, none, nil, launchErr
+			return nil, launchErr
 		}
 	}
-	var to domain.Account
-	var excluded error
-	if m.actor != "" {
-		if m.target == from {
-			return nil, none, nil, errors.New("the session is already on that subscription")
-		}
-		if checkErr := s.checkSubscription(ctx, run, m.target); checkErr != nil {
-			return nil, none, nil, checkErr
-		}
-		to = m.target
-	} else {
-		to, excluded, err = s.selectFallbackMove(ctx, run, from, measured, asked)
-		if err != nil {
-			return nil, none, nil, err
-		}
-	}
+	to := m.target
 	if to == from {
-		return run, none, excluded, nil
+		return nil, errors.New("the session is already on that subscription")
+	}
+	if err := s.checkSubscription(ctx, run, to); err != nil {
+		return nil, err
 	}
 	perUse, err := s.LoginPerUse(ctx, home, to, run.Harness)
 	if err != nil {
-		return nil, none, nil, err
+		return nil, err
 	}
 	swap := &accountSwap{From: from.Member, FromLogin: from.Login, To: to.Member, ToLogin: to.Login, perUse: perUse}
-	if run.ACP && m.shouldContinue() {
-		swap.Continuation = m.continuation(s.accountLabel(ctx, from, run.Harness), s.accountLabel(ctx, to, run.Harness))
+	if run.ACP && m.midTurn {
+		swap.Continuation = m.continuation(s.accountLabel(ctx, to, run.Harness))
 	}
 	s.mu.Lock()
 	if entry.killRequested {
 		s.mu.Unlock()
-		return nil, none, nil, errors.New("the session is being killed")
+		return nil, errors.New("the session is being killed")
 	}
 	entry.accountSwap = swap
 	err = s.writeSidecar(entry.sidecar())
@@ -926,98 +696,12 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 	}
 	s.mu.Unlock()
 	if err != nil {
-		return nil, none, nil, fmt.Errorf("persist the move: %w", err)
+		return nil, fmt.Errorf("persist the move: %w", err)
 	}
-	return run, to, excluded, nil
+	return run, nil
 }
 
-func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, from domain.Account, measured fallback.Measured, choice *fallback.ModelLaunch) (domain.Account, error, error) {
-	home, workspaces := run.HomeMember(), runWorkspaces(run)
-	mode := run.Mode
-	if run.ACP {
-		mode = domain.LaunchACP
-	}
-	var off domain.ChildChoicesOff
-	if run.ParentRunID != "" && !run.Detached {
-		settings, settingsErr := s.cfg.Store.ChildSettings(ctx, run.MemberID)
-		if settingsErr != nil {
-			return domain.Account{}, nil, fmt.Errorf("read the owner's subsession agents: %w", settingsErr)
-		}
-		off = settings.Off
-	}
-	payer := sync.OnceValues(func() (string, error) { return s.LoginPayer(ctx, run.WorkspaceID, home, run.Harness, mode) })
-	to, excluded, _ := choice.Select(ctx, s.cfg.Store, measured, run.MemberID, from, run.Harness, workspaces, run.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
-		if off.Covers(run.Harness, account.Member) {
-			return false, nil
-		}
-		if account.Login.Added() {
-			// As at launch: a variable would pay instead of the login.
-			if paidBy, payerErr := payer(); payerErr != nil || paidBy != "" {
-				return false, payerErr
-			}
-		}
-		if account.Login.Added() && run.Permission == domain.PermissionIsolated {
-			if s.cfg.Logins == nil {
-				return false, nil
-			}
-			identity, idErr := s.cfg.Logins.Identity(account.Member, run.Harness, account.Login)
-			if idErr != nil || identity.Kind == memberhome.LoginConsole {
-				return false, idErr
-			}
-		}
-		if home != run.MemberID {
-			if _, authErr := fallback.ResolveLaunchAccountIn(ctx, s.cfg.Store, home, string(account.Member), workspaces); authErr != nil {
-				if errors.Is(authErr, permissions.ErrDenied) || errors.Is(authErr, store.ErrNotFound) {
-					return false, nil
-				}
-				return false, authErr
-			}
-		}
-		// FallbackLaunchable does not look for home's own login; a read quota
-		// implies one, an Unknown one does not. A workspace variable the agent
-		// signs in with in this mode counts as one.
-		if account == domain.AccountOf(home) && measured[account] == fallback.Unknown && s.cfg.Homes != nil {
-			profile, _, profileErr := s.launchProfile(ctx, home, account.Member, run.Harness)
-			if profileErr != nil {
-				return false, profileErr
-			}
-			// The replacement mounts home's whole home, so a login counts even
-			// where accountLogins would refuse to share it.
-			paths, pathsErr := profile.LoginPaths()
-			if pathsErr != nil {
-				return false, fmt.Errorf("scheduler: %w", pathsErr)
-			}
-			signedIn, loginErr := s.cfg.Homes.LoginFound(account.Member, paths)
-			if loginErr != nil {
-				return false, loginErr
-			}
-			if !signedIn {
-				// One the server cannot read is not counted; a workspace
-				// variable may still sign the agent in.
-				own, ownErr := s.cfg.Homes.OwnerLogin(account.Member, run.Harness)
-				if ownErr != nil {
-					slog.Warn("scheduler: cannot read the login the agent keeps outside its login file", "agent", run.Harness, "account", account, "error", ownErr)
-				}
-				signedIn = own != nil
-			}
-			if !signedIn {
-				if byEnv, envErr := s.environmentSignsIn(ctx, run.WorkspaceID, run.Harness, profile, mode); envErr != nil || !byEnv {
-					return false, envErr
-				}
-			}
-		}
-		return s.FallbackLaunchable(ctx, home, from.Member, account, run.Harness, mode, run.Permission)
-	})
-	return to, excluded, nil
-}
-
-// commitMove records the run on to once its old container is gone, under
-// the authorization mutex, as a launch is admitted: the run's owner and home
-// member are admitted again and to must still be shared with both, so a
-// handoff, revocation or kill since chooseMove fails the move rather than
-// record an account the run never ran on. to need not still be automatic:
-// that switch governs the next choice, not a move that chose it.
-func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *UsageFallback, m accountMove, run *domain.Run, to domain.Account) (int, error) {
+func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *SubscriptionServices, run *domain.Run, to domain.Account) (int, error) {
 	f.AuthorizationMu.Lock()
 	defer f.AuthorizationMu.Unlock()
 	current, err := s.cfg.Store.GetRun(ctx, run.ID)
@@ -1027,14 +711,11 @@ func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *UsageF
 	if current.MemberID != run.MemberID {
 		return 0, errors.New("the session was handed off meanwhile")
 	}
-	workspaces := runWorkspaces(current)
-	for _, member := range slices.Compact([]domain.MemberID{run.HomeMember(), run.MemberID}) {
-		if launchErr := s.mayLaunch(ctx, member, workspaces); launchErr != nil {
-			return 0, launchErr
-		}
-		if authErr := fallback.ResolveLoginShared(ctx, s.cfg.Store, member, to, run.Harness, workspaces); authErr != nil {
-			return 0, authErr
-		}
+	if err := s.mayLaunch(ctx, current.MemberID, runWorkspaces(current)); err != nil {
+		return 0, err
+	}
+	if err := s.checkSubscriptionLogin(ctx, current, to); err != nil {
+		return 0, err
 	}
 	s.mu.Lock()
 	killed := entry.killRequested
@@ -1043,7 +724,7 @@ func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *UsageF
 	if killed {
 		return 0, errors.New("the session is being killed")
 	}
-	seq, err := s.cfg.Store.SetRunAccount(ctx, run.ID, to, perUse, m.segment(), time.Now().UTC())
+	seq, err := s.cfg.Store.SetRunAccount(ctx, run.ID, to, perUse, store.RunAccountManualReason, time.Now().UTC())
 	if err != nil {
 		return 0, fmt.Errorf("record the session's account: %w", err)
 	}
@@ -1052,11 +733,10 @@ func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *UsageF
 
 // replaceContainer removes the run's container, records the run on to, and
 // starts the replacement on to's login. A failure leaves no replacement.
-// reported, when set, goes to an Enhanced session's item log only.
-func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *UsageFallback, m accountMove, run *domain.Run, from, to domain.Account, session, reported string) (usageOutcome, string) {
+func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *SubscriptionServices, m accountMove, run *domain.Run, from, to domain.Account, session string) (usageOutcome, string) {
 	fromName, toName := s.accountLabel(ctx, from, run.Harness), s.accountLabel(ctx, to, run.Harness)
 	failure := func(err error) string {
-		return fmt.Sprintf("%scontinuing on %s's account failed: %v", m.stopped(fromName), toName, err)
+		return fmt.Sprintf("Switch subscription: continuing on %s's account failed: %v", toName, err)
 	}
 	s.mu.Lock()
 	cid := entry.containerID
@@ -1108,15 +788,15 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		}
 		s.mu.Unlock()
 		if held, ok := errors.AsType[*carry.HeldError](err); ok {
-			return usageNoFallback, m.cannotCarry(fromName, held.Reason, held.Detail)
+			return usageStopped, "Switch subscription: The session can only run as a carried session, and it cannot right now: " + held.Reason.Words() + "." + carry.DetailLine(held.Detail)
 		}
-		return usageNoFallback, m.cannotContinue(fromName, err.Error())
+		return usageStopped, "Switch subscription: " + err.Error()
 	}
 
 	// The container's name and creation key are the run's, and its login is
 	// mounted at creation, so the old container goes before the new exists.
 	if stopErr := s.entryDriver(entry).Stop(ctx, run.ID); stopErr != nil {
-		slog.Warn("scheduler: stop the exhausted agent", "run", run.ID, "error", stopErr)
+		slog.Warn("scheduler: stop the previous agent", "run", run.ID, "error", stopErr)
 	}
 	s.cfg.PTY.StopSessionsWithPrefix(ctx, string(ptyhost.RunShellSession(run.ID, "")))
 	if derr := s.destroyDevelopmentContainer(ctx, run.ID, cid); derr != nil && !errors.Is(derr, runtime.ErrNotFound) {
@@ -1144,17 +824,14 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		slog.Warn("scheduler: publish the removed agent's input", "run", run.ID, "error", perr)
 	}
 	s.mu.Unlock()
-	seq, err := s.commitMove(ctx, entry, f, m, run, to)
+	seq, err := s.commitMove(ctx, entry, f, run, to)
 	if err != nil {
 		return failed(err)
 	}
 	refusalsEnded := s.endRefusals(entry)
 	billed, perUse := s.billedPerUse(ctx, run.HomeMember(), to, run.Harness)
 	if run.ACP {
-		description := m.because(fromName) + "."
-		if reported != "" {
-			description += " The agent reported: " + reported
-		}
+		description := "The session owner switched subscriptions."
 		if perUse {
 			description += " " + billed
 		}
@@ -1166,15 +843,11 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		return failed(err)
 	}
 	var argv []string
-	switch {
-	case run.ACP:
-	case run.Mode == domain.LaunchTUI:
+	if !run.ACP {
 		argv = profile.ResumeCommand(session, "", run.Model, run.Effort)
-		if m.shouldContinue() {
-			argv = append(argv, m.continuation(fromName, toName))
+		if m.midTurn {
+			argv = append(argv, m.continuation(toName))
 		}
-	default:
-		argv = profile.HeadlessResumeCommand(session, m.continuation(fromName, toName), run.Model, run.Effort)
 	}
 	// As at launch: the replacement authors commits as home is now, and the
 	// co-author list written for it leaves that address out.
@@ -1288,14 +961,14 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 			}
 			s.clearAccountSwap(entry, swap)
 			s.leaveIfRevoked(ctx, entry, &next)
-			return usageNoFallback, fmt.Sprintf("%sthe session is on %s's account and its conversation could not be restored: %v", m.stopped(fromName), toName, err)
+			return usageStopped, fmt.Sprintf("Switch subscription: the session is on %s's account and its conversation could not be restored: %v", toName, err)
 		}
 	}
 	if perUse && !run.ACP {
 		s.annotateRun(ctx, run.ID, billed)
 	}
 	if f.Note != nil {
-		body := fmt.Sprintf("Continued on %s's account because %s.", toName, m.because(fromName))
+		body := fmt.Sprintf("Continued on %s's account because the session owner switched subscriptions.", toName)
 		if perUse {
 			body += " " + billed
 		}
@@ -1310,17 +983,14 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 		s.acp.sendContinuation(entry, swap)
 	case again == "":
 	case run.ACP:
-		// The follow-up move supersedes the continuation this one owed.
+		// A limit supersedes the continuation this switch owed.
 		s.clearAccountSwap(entry, swap)
 		s.goMove(func() {
 			s.acp.usageLimit(entry, s.acp.current(entry.runID), run.Mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(again)}, again)
 		})
 	case run.Mode == domain.LaunchTUI:
-		s.goMove(func() { s.continueStandard(entry, again) })
+		s.goMove(func() { s.reportStandardLimit(entry, again) })
 	}
-	// A follow-up move may give up and keep the container, so the share is
-	// checked whether or not one is pending; whichever claims the run first
-	// moves it.
 	s.leaveIfRevoked(ctx, entry, &next)
 	return usageContinued, ""
 }

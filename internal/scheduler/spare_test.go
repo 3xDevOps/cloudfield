@@ -352,7 +352,7 @@ func TestOnlyALaunchASpareCanStandInForLeavesOne(t *testing.T) {
 		spareable bool
 	}{
 		"own login":                         {profile: claude, spareable: true},
-		"shared account":                    {run: func(r *domain.Run) { r.AccountMemberID = "other" }, profile: claude, spareable: true},
+		"foreign account":                   {run: func(r *domain.Run) { r.AccountMemberID = "other" }, profile: claude},
 		"connector":                         {run: func(r *domain.Run) { r.Via = "chatgpt" }, profile: claude, spareable: true},
 		"instructions as the first message": {profile: codex, spareable: true},
 		"subsession":                        {opts: domain.LaunchOptions{ReservedRunID: "run-child", FromCommit: testBaseCommit}, profile: claude, parent: "run-parent", spareable: true},

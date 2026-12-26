@@ -217,13 +217,10 @@ function queuedMessages(run: RunRecord, ctx: StateContext): RoomMessage[] {
 }
 
 const blockedPrefix = 'blocked: '
-// Mirrors usageLimitReason in internal/scheduler/usage_fallback.go, and
-// revokedReason and loginRevokedReason in internal/scheduler/account_revoke.go.
 const usageLimitPrefix = 'Usage limit reached on '
-const revokedPrefixes = ['account share revoked: ', 'login share revoked: ']
 
 const asks = (run: RunRecord) => run.reason?.startsWith(needsInputPrefix) === true
-const leftAccount = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix) === true || revokedPrefixes.some((prefix) => run.reason?.startsWith(prefix))
+const usageLimited = (run: RunRecord) => run.reason?.startsWith(usageLimitPrefix) === true
 const diskLimited = (run: RunRecord) => run.reason?.startsWith(diskLimitPrefix) === true
 const guestStopped = (run: RunRecord) => run.reason?.startsWith(guestStoppedPrefix) === true
 const sandboxNotStarted = (run: RunRecord) => run.reason?.startsWith(sandboxNotStartedPrefix) === true
@@ -275,7 +272,7 @@ function inputReason(run: RunRecord): string | undefined {
   // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
   if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
   if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-  if (asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || run.reason === timerLoopReason || refusedTurns(run) !== undefined) return plainReason(run.reason!)
+  if (asks(run) || usageLimited(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || run.reason === timerLoopReason || refusedTurns(run) !== undefined) return plainReason(run.reason!)
 }
 
 // A notification can also appear as its session's less specific wire state. Never mute

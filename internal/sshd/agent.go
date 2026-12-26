@@ -15,7 +15,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -110,8 +109,6 @@ func (s *Server) agentModels(ctx context.Context, member domain.MemberID, raw js
 	return result, nil
 }
 
-// agentList lists member's own definitions, not the account owner's, since a
-// run uses its launcher's environment.
 func (s *Server) agentList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.AgentListParams](raw)
 	if perr != nil {
@@ -128,15 +125,17 @@ func (s *Server) agentList(ctx context.Context, member domain.MemberID, raw json
 	return protocol.AgentListResult{Agents: agents}, nil
 }
 
-// ListAgents describes every agent member can launch on account, which the
-// caller has already authorized.
+// ListAgents describes the caller's own agents.
 func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID) ([]protocol.AgentInfo, error) {
+	if account != member {
+		return nil, permissions.ErrDenied
+	}
 	describe := func(profile harness.Profile, source, executable string) (protocol.AgentInfo, error) {
 		info, err := s.describeAgent(member, account, profile, source, executable)
 		if err != nil {
 			return protocol.AgentInfo{}, fmt.Errorf("check agent %q: %w", profile.Name, err)
 		}
-		if source == "shipped" && profile.Name == "codex" && member == account && signInsInPerson(ctx) {
+		if source == "shipped" && profile.Name == "codex" && signInsInPerson(ctx) {
 			info.APIKeyLogin = s.cfg.Homes != nil && s.cfg.LoginSignIns != nil && s.cfg.LoginSignIns.SupportsCodexAPIKey()
 			if info.LoginFound != nil && *info.LoginFound {
 				if data, readErr := s.cfg.Homes.ReadExistingCredential(member, signinfile.CodexFile, signInFileLimit); readErr == nil {
@@ -144,38 +143,12 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 				}
 			}
 		}
-		if member == account && s.cfg.LoginSignIns != nil && info.LoginCommand != "" {
+		if s.cfg.LoginSignIns != nil && info.LoginCommand != "" {
 			info.SignInSandbox, info.SignInRefused = s.cfg.LoginSignIns.DefaultSignIn(ctx, member, profile.Name)
 		}
 		if info.Switchable {
 			if info.Switchable, err = s.cfg.Runs.AgentSwitchable(ctx, member, account, profile.Name); err != nil {
 				return protocol.AgentInfo{}, fmt.Errorf("check agent %q switch: %w", profile.Name, err)
-			}
-		}
-		if account != member {
-			shared, refusal, err := s.cfg.Runs.CheckSharedLaunch(ctx, member, account, profile.Name)
-			if err != nil {
-				return protocol.AgentInfo{}, fmt.Errorf("check agent %q login: %w", profile.Name, err)
-			}
-			// CheckSharedLaunch checks the default login. The picker selects
-			// an account, not a login: an automatic added login can serve it.
-			if profile.Name == "claude" && (shared == scheduler.SharedLoginMissing || shared == scheduler.SharedLoginUnavailable || info.LoginBlocksLaunch) {
-				login, loginErr := s.cfg.Runs.StartLogin(ctx, "", member, account, profile.Name, domain.LaunchMode(info.DefaultMode), domain.PermissionDefault)
-				if loginErr != nil && !errors.Is(loginErr, permissions.ErrDenied) {
-					return protocol.AgentInfo{}, fmt.Errorf("check shared %q logins: %w", profile.Name, loginErr)
-				}
-				if login.Added() {
-					info.LoginFound, info.LoginProblem, info.LoginBlocksLaunch = new(true), "", false
-					return info, nil
-				}
-			}
-			info.LoginMissing = shared == scheduler.SharedLoginMissing
-			if info.LoginMissing && info.LoginFound != nil {
-				*info.LoginFound = false
-			}
-			info.OwnAccountOnly = shared == scheduler.SharedOwnDefinitionOnly
-			if shared == scheduler.SharedLoginUnavailable {
-				info.Unavailable = refusal
 			}
 		}
 		return info, nil
@@ -217,8 +190,6 @@ func (s *Server) ListAgents(ctx context.Context, member, account domain.MemberID
 	return agents, nil
 }
 
-// describeAgent describes a launch by member on account. A member's own
-// definition runs only on their own account, so it has no install command.
 func (s *Server) describeAgent(member, account domain.MemberID, profile harness.Profile, source, executable string) (protocol.AgentInfo, error) {
 	overridden := s.cfg.Runs.AgentOverridden(profile.Name)
 	nativeSide := source == "shipped" && len(profile.SideQuestionArgs) > 0 && !overridden
@@ -264,13 +235,9 @@ func (s *Server) describeAgent(member, account domain.MemberID, profile harness.
 	if info.EnhancedInstalled {
 		info.DefaultMode = string(domain.LaunchACP)
 	}
-	// A definition whose login path is the whole home has no login file to
-	// look for; a launch on a shared account refuses it with that reason.
 	if logins, pathErr := profile.LoginPaths(); s.cfg.Homes != nil && pathErr == nil && len(logins) > 0 {
-		// A launch on another member's account signs in with the owner's
-		// login, so that is the home to look in.
 		found, loginErr := s.cfg.Homes.LoginFound(account, logins)
-		if loginErr == nil && !found && account == member {
+		if loginErr == nil && !found {
 			var own *memberhome.OwnerLogin
 			own, loginErr = s.cfg.Homes.OwnerLogin(account, profile.Name)
 			found = own != nil
@@ -287,8 +254,6 @@ func (s *Server) describeAgent(member, account domain.MemberID, profile harness.
 	return info, nil
 }
 
-// agentInstalled looks in member's home, or on another member's account in
-// the owner's home whose installation the launch borrows.
 func (s *Server) agentInstalled(member, account domain.MemberID, executable string, profile harness.Profile) (installed, acp bool, err error) {
 	if s.cfg.Homes == nil {
 		return true, len(profile.ACPArgs) > 0, nil

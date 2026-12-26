@@ -27,15 +27,6 @@ import (
 // identical launch of the member's instead of launching again.
 const duplicateWindow = 60 * time.Second
 
-// accountChoice is a launch's account and fallback policy, as
-// aether_launch_options lists them.
-type accountChoice struct {
-	AccountMemberID          string   `json:"account_member_id,omitempty"`
-	FallbackAccountMemberIDs []string `json:"fallback_account_member_ids,omitempty"`
-	NoFallback               bool     `json:"no_fallback,omitempty"`
-	ExtraWorkspaceIDs        []string `json:"extra_workspace_ids,omitempty"`
-}
-
 type connectorLaunchInput struct {
 	WorkspaceID string            `json:"workspace_id"`
 	Task        string            `json:"task,omitempty" jsonschema:"the user's request in their meaning: goal, every must-not; add no scope; prefix guesses Assumption:"`
@@ -43,17 +34,17 @@ type connectorLaunchInput struct {
 	Template    string            `json:"template,omitempty" jsonschema:"a saved template instead of task"`
 	Params      map[string]string `json:"params,omitempty" jsonschema:"template placeholder values"`
 	// TemplateVersion pins the template as aether_launch_options read it.
-	TemplateVersion string `json:"template_version,omitempty" jsonschema:"refused if the template changed"`
-	Mode            string `json:"mode,omitempty" jsonschema:"default acp if installed"`
-	Model           string `json:"model,omitempty"`
-	Effort          string `json:"effort,omitempty" jsonschema:"one of the agent's effort_levels"`
-	Children        string `json:"children,omitempty" jsonschema:"may it start subsessions; default your setting"`
-	Permission      string `json:"permission,omitempty" jsonschema:"default your saved tier"`
-	Prompts         string `json:"permission_prompts,omitempty" jsonschema:"ask or allow ACP tool requests. Agent bypass stays on. Omit for user setting."`
-	SavedDefaults   string `json:"saved_defaults,omitempty" jsonschema:"ignore sends only the given fields"`
-	LinearIssueURL  string `json:"linear_issue_url,omitempty" jsonschema:"a linear.app issue URL; default the first one in task"`
-	Branch          string `json:"branch,omitempty" jsonschema:"used as typed; omit to let the agent name it"`
-	accountChoice
+	TemplateVersion   string   `json:"template_version,omitempty" jsonschema:"refused if the template changed"`
+	Mode              string   `json:"mode,omitempty" jsonschema:"default acp if installed"`
+	Model             string   `json:"model,omitempty"`
+	Effort            string   `json:"effort,omitempty" jsonschema:"one of the agent's effort_levels"`
+	Children          string   `json:"children,omitempty" jsonschema:"may it start subsessions; default your setting"`
+	Permission        string   `json:"permission,omitempty" jsonschema:"default your saved tier"`
+	Prompts           string   `json:"permission_prompts,omitempty" jsonschema:"ask or allow ACP tool requests. Agent bypass stays on. Omit for user setting."`
+	SavedDefaults     string   `json:"saved_defaults,omitempty" jsonschema:"ignore sends only the given fields"`
+	LinearIssueURL    string   `json:"linear_issue_url,omitempty" jsonschema:"a linear.app issue URL; default the first one in task"`
+	Branch            string   `json:"branch,omitempty" jsonschema:"used as typed; omit to let the agent name it"`
+	ExtraWorkspaceIDs []string `json:"extra_workspace_ids,omitempty"`
 	// Reason is the assistant's, for the member's confirmation card; the
 	// server never sees it.
 	Reason         string `json:"reason,omitempty" jsonschema:"one line on why, shown to the member"`
@@ -325,11 +316,11 @@ func waitingForRoom(tool, key string, w *protocol.LaunchWaiting) (string, any, e
 
 // recentLaunch is the member's run in the workspace, created within
 // duplicateWindow and not stopped, with the same task, agent, mode, model,
-// effort, account, fallback policy, extra repositories, child-run setting,
+// effort, account, extra repositories, child-run setting,
 // permission tier, launch prompt policy and Linear issue. A given branch
 // matches only a session given the same name at launch; an omitted one only
 // a session whose name was not given at launch. An omitted mode, model or
-// effort matches any; an omitted account is self, the member's own.
+// effort matches any.
 func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self string, now time.Time, features []string, prompts string) (protocol.Run, bool, error) {
 	choices := slices.Contains(features, protocol.FeatureAutoAllow)
 	defaultsSupported := slices.Contains(features, protocol.FeaturePermissionPromptDefaults)
@@ -369,8 +360,7 @@ func recentLaunch(ctx context.Context, read Call, in connectorLaunchInput, self 
 			r.Task = full.Task
 		}
 		if r.Harness == in.Harness && r.Task == in.Task && (in.Mode == "" || r.Mode == in.Mode) && (in.Model == "" || r.Model == in.Model || r.RefusedModel == in.Model) && (in.Effort == "" || r.Effort == in.Effort) &&
-			cmp.Or(in.AccountMemberID, self) == cmp.Or(r.RequestedAccountMemberID, r.AccountMemberID) &&
-			slices.Equal(in.FallbackAccountMemberIDs, r.FallbackAccountMemberIDs) && in.NoFallback == r.NoFallback && in.Children == r.Children && linked == r.LinearIssueURL &&
+			r.AccountMemberID == self && in.Children == r.Children && linked == r.LinearIssueURL &&
 			(r.BranchSource == string(domain.BranchLaunch)) == (in.Branch != "") && (in.Branch == "" || in.Branch == r.Branch) &&
 			cmp.Or(in.Permission, string(domain.PermissionDefault)) == cmp.Or(r.Permission, string(domain.PermissionDefault)) &&
 			sameRepos(in.ExtraWorkspaceIDs, extras) && !domain.RunStatus(r.Status).Final() && recent(r.CreatedAt, now) &&
@@ -428,8 +418,7 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	if err != nil {
 		return "", nil, err
 	}
-	fill, err := fillSaved(saved, launchSlots{harness: &in.Harness, mode: &in.Mode, model: &in.Model, permission: &in.Permission, account: &in.accountChoice},
-		agentLister(ctx, c.read, book), book)
+	fill, err := fillSaved(saved, launchSlots{harness: &in.Harness, mode: &in.Mode, model: &in.Model, permission: &in.Permission}, listAgents(ctx, c.read))
 	if err != nil {
 		return "", nil, err
 	}
@@ -438,7 +427,6 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	}
 	l := links(info.DashboardURL)
 	params := protocol.RunLaunchParams{WorkspaceID: in.WorkspaceID, Task: in.Task, Harness: in.Harness, Mode: in.Mode, Model: in.Model, Effort: in.Effort,
-		AccountMemberID: in.AccountMemberID, FallbackAccountMemberIDs: in.FallbackAccountMemberIDs, NoFallback: in.NoFallback,
 		ExtraWorkspaceIDs: in.ExtraWorkspaceIDs, Children: in.Children, Permission: in.Permission, IdempotencyKey: in.IdempotencyKey,
 		LinearIssueURL: in.LinearIssueURL, PermissionPrompts: in.Prompts, Branch: in.Branch}
 	// A server that keeps a launch it has no room for is asked to.
@@ -490,9 +478,8 @@ func launchRun(ctx context.Context, c calls, in connectorLaunchInput) (string, a
 	}
 	out := launched(res.Run, l, book)
 	receipt := out["launch"].(*launchReceipt)
-	receipt.IdempotencyKey, receipt.Skipped = params.IdempotencyKey, res.SkippedFallbackAccounts
+	receipt.IdempotencyKey = params.IdempotencyKey
 	if !dup && !res.Replayed {
-		fill.startedOn(res.Run.AccountMemberID)
 		fill.stamp(receipt)
 	}
 	out["idempotency_key"] = params.IdempotencyKey
@@ -526,22 +513,14 @@ func withReason(params any, reason string) any {
 	return fields
 }
 
-// accountName says whose account a run launched on, and the account it
-// asked for when fallback moved it.
 func accountName(r *launchReceipt) string {
-	name := func(a *accountRef) string {
-		switch {
-		case a == nil:
-			return "an unknown account"
-		case a.Access == accessOwn:
-			return "your account"
-		}
-		return cmp.Or(a.Name, a.MemberID) + "'s account"
+	if r.Account == nil {
+		return "an unknown account"
 	}
-	if r.RequestedAccount != nil {
-		return name(r.Account) + ", as usage fallback moved it from " + name(r.RequestedAccount)
+	if r.Account.Access == accessOwn {
+		return "your account"
 	}
-	return name(r.Account)
+	return cmp.Or(r.Account.Name, r.Account.MemberID) + "'s account"
 }
 
 // sentKeys remembers the key of each keyless message by member, run, steer

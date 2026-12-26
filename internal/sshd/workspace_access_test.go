@@ -463,18 +463,12 @@ func TestRelaunchNeedsTheHomeMemberInEveryWorkspace(t *testing.T) {
 	e := newAccessEnv(t, nil)
 	ctx := context.Background()
 	_, launcher := addMember(t, e.testEnv, "L", domain.RoleCollaborator, false)
-	_, account := addMember(t, e.testEnv, "O", domain.RoleCollaborator, false)
-	for _, m := range []domain.MemberID{launcher.ID, account.ID, e.u.ID} {
+	for _, m := range []domain.MemberID{launcher.ID, e.u.ID} {
 		if err := e.db.GrantWorkspace(ctx, e.wsA.ID, m, e.member.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, m := range []domain.MemberID{e.u.ID, launcher.ID} {
-		if _, err := e.db.ShareAccount(ctx, account.ID, m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, HomeMemberID: launcher.ID, AccountMemberID: account.ID,
+	run := &domain.Run{WorkspaceID: e.wsA.ID, MemberID: e.u.ID, HomeMemberID: launcher.ID, AccountMemberID: e.u.ID,
 		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-home"}
 	if err := e.db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
@@ -496,8 +490,11 @@ func TestRelaunchNeedsTheHomeMemberInEveryWorkspace(t *testing.T) {
 	if err := e.db.GrantWorkspace(ctx, e.wsA.ID, launcher.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)}, nil); err != nil {
-		t.Fatalf("relaunch once the launcher reaches the workspace again: %v", err)
+	// Restoring workspace access cannot authorize mounting the new owner's
+	// login in the original launcher's home.
+	wantErrCode(t, u.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)}, nil), protocol.CodeDenied, "relaunch onto another member's home")
+	if calls := e.runs.Calls(); len(calls) != 0 {
+		t.Fatalf("scheduled a cross-member relaunch: %v", calls)
 	}
 }
 

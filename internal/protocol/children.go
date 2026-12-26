@@ -67,7 +67,7 @@ type ChildChoice struct {
 	// ModelsError is the last failed discovery's error; Models then holds
 	// the last list that worked, or none.
 	ModelsError string `json:"models_error,omitempty"`
-	// Status is "ready", "exhausted" (usage at the fallback threshold),
+	// Status is "ready", "exhausted" (usage at the usage limit),
 	// "not-installed", "not-signed-in" or "off" (the owner turned it off for
 	// subsessions); Detail is the exact sentence.
 	Status string `json:"status"`
@@ -99,7 +99,7 @@ type ChildStartParams struct {
 	Harness         string `json:"harness" jsonschema:"agent from aether_subsession_options"`
 	Model           string `json:"model,omitempty" jsonschema:"model id; empty keeps the agent's default"`
 	Mode            string `json:"mode,omitempty" jsonschema:"standard, enhanced or background; empty picks enhanced where installed, else standard, or background where mail cannot wake the agent in standard"`
-	AccountMemberID string `json:"account_member_id,omitempty" jsonschema:"optional account from aether_subsession_options"`
+	AccountMemberID string `json:"account_member_id,omitempty"`
 	Purpose         string `json:"purpose" jsonschema:"3-8 words shown in the dashboard, e.g. adversarial review of auth change"`
 	Task            string `json:"task" jsonschema:"everything the child needs: it sees only this text and your last commit"`
 	IdempotencyKey  string `json:"idempotency_key" jsonschema:"a stable key you choose; a retry with the same key returns the first receipt"`
@@ -189,11 +189,8 @@ type ChildKept struct {
 }
 
 // ChildSettings is a member's child-run setting; child runs are on until
-// the member turns them off. Off lists the agents and accounts subsessions
-// may not use, an entry with no account turning the agent off on every
-// account. Choices is each agent on the member's own account and on every
-// account shared with them, with its login state; ChoicesError says which
-// accounts' agents could not be listed.
+// the member turns them off. Off lists disabled choices. Choices lists the
+// caller's agents with their login state.
 type ChildSettings struct {
 	Enabled      bool                 `json:"enabled"`
 	Off          []ChildChoiceSetting `json:"off"`
@@ -201,8 +198,7 @@ type ChildSettings struct {
 	ChoicesError string               `json:"choices_error,omitempty"`
 }
 
-// ChildChoiceSetting turns one agent on or off for subsessions, on one
-// account or, with no account, on every account.
+// ChildChoiceSetting turns one agent on or off for the caller's subsessions.
 type ChildChoiceSetting struct {
 	Harness         string `json:"harness"`
 	AccountMemberID string `json:"account_member_id,omitempty"`
@@ -252,7 +248,7 @@ type RunChildrenAllowParams struct {
 }
 
 // What run.children.allow from the Assistant refuses: anything that could
-// leave a session's subsessions on, which spend its owner's accounts.
+// leave a session's subsessions on, which may cost its owner money.
 const (
 	ChildrenOthersOffOnly   = "on another member's session the Assistant only turns subsessions off; its owner changes them by hand"
 	ChildrenOnByHand        = "only you turn a session's subsessions on, from its More menu (Allow subsessions); the Assistant turns them off"

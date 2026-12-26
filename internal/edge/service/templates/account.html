@@ -9,8 +9,9 @@
 
 <section class="danger-zone" aria-labelledby="delete">
 <h2 id="delete">Delete this account</h2>
-<p>Deleting it removes this account, its devices and its browser sign-ins at this edge, and closes their connections. Each server below is told, now or when it next connects; it then unlinks this GitHub account from your membership, revokes the devices and connectors it signed in, and deletes the invitations that would add it as a new member.</p>
-<p>What stays: your membership on each server, with its role, its data and any other sign-in on it. If you sign in again later, each of these servers lets you in only through a link an admin sends you: one that links your GitHub account to your membership, or a new invitation's link, which adds you as a new member.</p>
+<p>Deleting your account removes its devices, browser sign-ins and any terms acceptance at this edge and closes their connections. The edge asks each associated server to unlink your GitHub identity and revoke its devices and connectors.</p>
+<p>For each pending request, the edge keeps your GitHub user ID, the server ID and the request time until the server confirms removal or is removed or blocked. An offline server gets the request when it reconnects. You can’t link the same GitHub account to that server again until it confirms removal.</p>
+<p>This does not delete your server memberships, roles, workspace data or other sign-ins. Invitations can remain until the server updates its directory. Ask each server administrator to confirm removal. Backups, security blocks and operational logs may retain records. A later sign-in creates a new account.</p>
 
 <h3>Servers you own</h3>
 {{if .Owned}}<ul class="rows">
@@ -48,6 +49,6 @@
 {{template "bottom" .}}{{end}}
 
 {{define "account_deleted"}}{{template "top" .}}
-<p>The account is deleted.{{with .Data.Owned}}{{if eq (len .) 1}} 1 server you owned now has no owner.{{else}} {{len .}} servers you owned now have no owner.{{end}}{{end}} Each server you owned or belonged to is told now, or when it next connects to this edge.</p>
+<p>The account is deleted.{{with .Data.Owned}}{{if eq (len .) 1}} 1 server you owned now has no owner.{{else}} {{len .}} servers you owned now have no owner.{{end}}{{end}} The edge has requested removal on associated servers. Offline servers receive the request when they reconnect. Ask their administrators to confirm removal.</p>
 <p><a class="button primary wide" href="/signin">Sign in</a></p>
 {{template "bottom" .}}{{end}}

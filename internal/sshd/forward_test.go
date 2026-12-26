@@ -343,9 +343,7 @@ func TestDirectTCPIPRunSharesRelayAndRechecksEveryChannel(t *testing.T) {
 	e := newTestEnv(t, func(c *Config) { c.revalidateInterval = time.Hour })
 	svc := installRunSSHTestService(t, e)
 	signer, member := addMember(t, e, "Browser user", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, member.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, member.ID)
 	client, err := e.dialWith(signer, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -372,13 +370,13 @@ func TestDirectTCPIPRunSharesRelayAndRechecksEveryChannel(t *testing.T) {
 	if got := len(svc.starts()); got != 1 {
 		t.Fatalf("started %d processes for one burst, want one", got)
 	}
-	if _, err := e.store.RevokeAccountShare(t.Context(), e.member.ID, member.ID); err != nil {
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	_, _, afterRevoke := client.OpenChannel("direct-tcpip", ssh.Marshal(payload))
 	var refused *ssh.OpenChannelError
 	if !errors.As(afterRevoke, &refused) || refused.Reason != ssh.Prohibited {
-		t.Fatalf("forward after account share revoked = %v, want prohibited", afterRevoke)
+		t.Fatalf("forward after steer revoked = %v, want prohibited", afterRevoke)
 	}
 	_ = client.Close()
 	eventually(t, "the idle relay to stop on disconnect", func() bool { return svc.stops() == 1 })
@@ -642,9 +640,7 @@ func TestDirectTCPIPRunRevokesOnSteerLoss(t *testing.T) {
 	listener := startForwardEchoBackend(t)
 	installRunSSHTestService(t, e)
 	signer, member := signInByTailnet(t, e, "Run user", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, member.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, member.ID)
 	// One development authorization reads membership more than once.
 	// Count failed admission checks rather than individual store reads.
 	watch := &revocationWatch{seen: make(chan struct{})}

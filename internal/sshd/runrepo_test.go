@@ -93,16 +93,13 @@ func TestRunRepoHandlersRequireAccountUseEvenForAdminReads(t *testing.T) {
 	_, other := addMember(t, e, "Other admin", domain.RoleAdmin, false)
 	params := repoParams(t, protocol.RunGitDiffParams{RunID: string(e.run.ID)})
 	_, perr := e.srv.dispatch(t.Context(), other.ID, protocol.MethodRunGitDiff, params)
-	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "has not shared") {
+	if perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("admin credential read without grant: %+v", perr)
-	}
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(fixture.dir, "selected"), []byte("shared content\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	value, perr := e.srv.dispatch(t.Context(), other.ID, protocol.MethodRunGitDiff, params)
+	value, perr := e.srv.dispatch(t.Context(), e.member.ID, protocol.MethodRunGitDiff, params)
 	if perr != nil {
 		t.Fatal(perr)
 	}
@@ -115,17 +112,16 @@ func TestRunRepoHandlersRequireAccountUseEvenForAdminReads(t *testing.T) {
 	}
 }
 
-func TestRunRepoReadRechecksAccountGrantBetweenNativeCommands(t *testing.T) {
+func TestRunRepoReadRechecksAccountBetweenNativeCommands(t *testing.T) {
 	fixture, _ := newNativeRepoFixture(t)
 	e := newTestEnv(t, func(cfg *Config) { cfg.Services.RunRepo = fixture })
-	_, other := addMember(t, e, "Shared reader", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	_, other := addMember(t, e, "Reader", domain.RoleCollaborator, false)
+	handedOffRun(t, e, other.ID)
 	fixture.native = runrepo.New(func(ctx context.Context, id runtime.ID, args []string, dir string) (int, string, string, error) {
 		code, out, stderr, err := repoLocalExec(ctx, id, args, dir)
 		if slices.Contains(args, "status") {
-			if _, revokeErr := e.store.RevokeAccountShare(ctx, e.member.ID, other.ID); revokeErr != nil {
+			e.run.AccountMemberID = e.member.ID
+			if revokeErr := e.store.UpdateRun(ctx, e.run); revokeErr != nil {
 				t.Fatal(revokeErr)
 			}
 		}
@@ -139,7 +135,7 @@ func TestRunRepoReadRechecksAccountGrantBetweenNativeCommands(t *testing.T) {
 	if err := json.Unmarshal(value, &result); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(result.Error, "has not shared") || result.Output.Stdout != "" {
+	if !strings.Contains(result.Error, "session account changed") || result.Output.Stdout != "" {
 		t.Fatalf("revoked account read exposed content: %+v", result)
 	}
 }

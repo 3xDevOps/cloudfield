@@ -362,11 +362,10 @@ describe('needs you conditions', () => {
     ['a session waiting on a tool', { state: 'waiting-tools' }, undefined],
     ['a paused request', { state: 'needs-you', paused: true }, undefined],
     ['a paused disconnect', { state: 'disconnected', paused: true }, undefined],
-    ['a usage limit Cloudfield resumes', { state: 'idle', reason: "Usage limit reached on Alice's account; moving to Bob's account" }, undefined],
     ['an interrupted Enhanced turn', { mode: 'acp', acp: true, state: 'needs-you', reason: 'turn interrupted' }, undefined],
     ['an Enhanced turn stopped short', { mode: 'acp', acp: true, state: 'needs-you', reason: 'turn ended: max_tokens' }, 'needs-input'],
     ['a cancelled Enhanced turn', { mode: 'acp', acp: true, state: 'idle', reason: 'turn cancelled' }, undefined],
-    ['a usage limit Cloudfield cannot resume', { state: 'needs-you', reason: "Usage limit reached on Alice's account; no fallback has usage left" }, 'needs-input'],
+    ['a usage limit', { state: 'needs-you', reason: "Usage limit reached on Alice's account" }, 'needs-input'],
     ['a Background request', { mode: 'headless', state: 'needs-you' }, 'needs-input'],
     ['a Background failure', { mode: 'headless', state: 'failed', outcome_unseen: true }, 'failed'],
     ["a subsession's request", { parent_run_id: 'run_parent', state: 'needs-you', reason: 'needs input: Which port?' }, 'needs-input'],
@@ -434,15 +433,6 @@ describe('needs you conditions', () => {
       wait: { kind: 'system_fault', detail: 'pr:o/r#12:checks resolved, but the agent was not woken', error: 'deliver wake: session closed' },
     })
     expect(needsYou(broken, stateContext())?.id).toBe('needs-input')
-  })
-
-  it.each([
-    "account share revoked: Alice revoked access to their account; the session is on Bob's account and its conversation could not be restored: resume failed",
-    'login share revoked: Alice turned use for shares off for login work; no other account can run claude',
-  ])('shows why a session on a revoked account or login stopped: %s', (reason) => {
-    const parked = record({ status: 'needs-attention', state: 'needs-you', reason })
-    expect(needsYou(parked, stateContext())?.id).toBe('needs-input')
-    expect(presentRun(parked, stateContext()).reason).not.toBe('Open the session to see its request')
   })
 
   it("labels a disconnected agent with the server's reason", () => {
@@ -569,7 +559,7 @@ describe('needs you conditions', () => {
     [{ acp: true, pending_inputs: [{ id: 'r1', session_id: 's1', kind: 'question' }] }, 'Answer'],
     [{ status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }, 'Reply'],
     [{ mode: 'headless', status: 'needs-attention', state: 'needs-you', reason: 'needs input: Which port?' }, 'Open'],
-    [{ status: 'needs-attention', state: 'needs-you', reason: "Usage limit reached on Alice's account; no fallback has usage left" }, 'Open'],
+    [{ status: 'needs-attention', state: 'needs-you', reason: "Usage limit reached on Alice's account" }, 'Open'],
     [{ status: 'needs-attention', state: 'failed', outcome_unseen: true }, 'Review'],
   ] satisfies [Partial<Run>, string][])('gives %o the primary action %s', (fields, label) => {
     const shown = record(fields)

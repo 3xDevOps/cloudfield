@@ -61,7 +61,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   [what the Assistant does on a card](assistant-actions.md).
 - [Give the assistant a memory and your own rules](assistant-memory.md).
 - [Link a Linear issue](linear.md), [answer from Slack](slack.md) or
-  [connect ChatGPT or Claude](connectors.md).
+  [connect a supported MCP client](connectors.md#client-compatibility).
 - [Check usage](insights.md), [see who bills for agent use](insights.md#pricing-and-limits)
   or [manage a workspace budget](teams.md#budgets).
 
@@ -73,7 +73,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   or [move off a retiring address](edge-retire.md).
 - [Give sessions less of a member's home, memory and GitHub login](scoped-sessions.md)
   on a machine people share.
-- [Review isolation and permissions](security.md), [read the privacy policy](privacy.md)
+- [Review isolation and permissions](security.md), [see what is stored and sent](privacy.md)
   and [check open source notices](notices.md).
 - [Register another machine](machines.md).
 - [Stop an idle server and start it again on a connection](server-sleep.md).

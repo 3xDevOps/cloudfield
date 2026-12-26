@@ -208,15 +208,15 @@ func TestMemberEventsReachOnlyThoseWhoSeeTheMembers(t *testing.T) {
 }
 
 // An audit entry's workspace is the one the server resolved for the call,
-// never one the caller put in params: N's successful account.revoke naming
+// never one the caller put in params: N's successful permission change naming
 // B's workspace and run lands in no workspace, and A's grant in wsA lands
 // in wsA.
 func TestAuditWorkspaceComesFromTheServer(t *testing.T) {
 	t.Parallel()
 	w := newScopeWorld(t)
-	params := map[string]string{"member_id": string(w.u.ID), "workspace_id": string(w.wsB.ID), "run_id": string(w.runB.ID)}
-	if err := w.call(t, "N", protocol.MethodAccountRevoke, params, nil); err != nil {
-		t.Fatalf("N account.revoke: %v", err)
+	params := map[string]string{"state": protocol.PermissionPromptsAsk, "was": protocol.PermissionPromptsAllow, "client": protocol.ClientDashboard, "workspace_id": string(w.wsB.ID), "run_id": string(w.runB.ID)}
+	if err := w.call(t, "N", protocol.MethodPermissionPromptsSet, params, nil); err != nil {
+		t.Fatalf("N setting: %v", err)
 	}
 	if err := w.call(t, "A", protocol.MethodWorkspaceAccessGrant, protocol.WorkspaceAccessGrantParams{
 		WorkspaceID: string(w.wsA.ID), MemberIDs: []string{string(w.u.ID)},

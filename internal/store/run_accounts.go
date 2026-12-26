@@ -32,14 +32,9 @@ const RunAccountLaunchReason = "launch"
 // switched to.
 const RunAccountManualReason = "subscription switched"
 
-// SetRunAccount moves a running run to account and appends the segment that
-// starts at, recording segment 0 for the account it leaves on its first
-// move. Earlier segments are never rewritten. The run keeps the member whose
-// account it first asked for in requested_account_member_id, cleared when
-// the run moves back to it or its owner switches it; any other move between
-// two logins of one member leaves it alone. perUse is whether account's
-// login is billed per use. A run already on account is left as it is. It
-// returns the run's current segment.
+// SetRunAccount switches to one of the owner's logins and returns the
+// current segment. On the first switch it also records the launch login.
+// Earlier segments, including ones with historical owners, never change.
 func (d *DB) SetRunAccount(ctx context.Context, id domain.RunID, account domain.Account, perUse bool, reason string, at time.Time) (int, error) {
 	startedAt, err := encodeTime(at)
 	if err != nil {
@@ -51,19 +46,22 @@ func (d *DB) SetRunAccount(ctx context.Context, id domain.RunID, account domain.
 	}
 	defer func() { _ = tx.Rollback() }()
 	var (
-		current, owner, requested string
-		currentLogin              domain.LoginID
-		launched                  int64
-		last                      int
+		current, owner domain.MemberID
+		currentLogin   domain.LoginID
+		launched       int64
+		last           int
 	)
 	err = tx.QueryRowContext(ctx,
-		`SELECT account_member_id, account_login, member_id, COALESCE(requested_account_member_id, ''), COALESCE(started_at, created_at)
-		 FROM visible_runs WHERE id = ?`, id).Scan(&current, &currentLogin, &owner, &requested, &launched)
+		`SELECT account_member_id, account_login, member_id, COALESCE(started_at, created_at)
+		 FROM visible_runs WHERE id = ?`, id).Scan(&current, &currentLogin, &owner, &launched)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
 	if err != nil {
 		return 0, fmt.Errorf("store: set session account: %w", err)
+	}
+	if account.Member != owner {
+		return 0, ErrNotFound
 	}
 	if current == "" {
 		current = owner
@@ -72,7 +70,7 @@ func (d *DB) SetRunAccount(ctx context.Context, id domain.RunID, account domain.
 		`SELECT COALESCE(MAX(seq), -1) FROM run_account_segments WHERE run_id = ?`, id).Scan(&last); err != nil {
 		return 0, fmt.Errorf("store: set session account: %w", err)
 	}
-	if (domain.Account{Member: domain.MemberID(current), Login: currentLogin}) == account {
+	if (domain.Account{Member: current, Login: currentLogin}) == account {
 		return max(last, 0), nil
 	}
 	insert := `INSERT INTO run_account_segments (run_id, seq, account_member_id, account_login, reason, started_at) VALUES (?, ?, ?, ?, ?, ?)`
@@ -85,17 +83,9 @@ func (d *DB) SetRunAccount(ctx context.Context, id domain.RunID, account domain.
 	if _, err := tx.ExecContext(ctx, insert, id, last+1, account.Member, account.Login, reason, startedAt); err != nil {
 		return 0, fmt.Errorf("store: set session account: %w", mapConstraint(err, ErrNotFound))
 	}
-	switch {
-	case reason == RunAccountManualReason || domain.MemberID(requested) == account.Member:
-		requested = ""
-	case requested == "":
-		if domain.MemberID(current) != account.Member {
-			requested = current
-		}
-	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE runs SET account_member_id = ?, account_login = ?, account_login_per_use = ?, requested_account_member_id = NULLIF(?, '') WHERE id = ?`,
-		account.Member, account.Login, perUse, requested, id); err != nil {
+		`UPDATE runs SET account_member_id = ?, account_login = ?, account_login_per_use = ?, requested_account_member_id = NULL WHERE id = ?`,
+		account.Member, account.Login, perUse, id); err != nil {
 		return 0, fmt.Errorf("store: set session account: %w", mapConstraint(err, ErrNotFound))
 	}
 	if err := tx.Commit(); err != nil {

@@ -673,7 +673,7 @@ describe('run rows', () => {
 
         useStore.setState((s) => ({ info: s.info && { ...s.info, features: ['logins'] } }))
         render(<AppShell />)
-        expect(shownDetails().getByText('Account').nextElementSibling?.textContent).toBe("On Bob's account (fallback)")
+        expect(shownDetails().getByText('Account').nextElementSibling?.textContent).toBe("On Bob's account")
       } finally {
         vi.useRealTimers()
       }

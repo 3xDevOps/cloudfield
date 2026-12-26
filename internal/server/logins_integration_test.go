@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -63,7 +62,7 @@ func addLogin(ctx context.Context, t *testing.T, srv *coordServer, dataDir strin
 	if err := logins.Settle(member, "claude", id, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.srv.Store().AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := srv.srv.Store().AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -81,52 +80,7 @@ func signInDefault(t *testing.T, dataDir string, member domain.MemberID) {
 	}
 }
 
-func TestIntegrationSharedClaudeDiscoveryWithMCPOnlyDefault(t *testing.T) {
-	ctx := t.Context()
-	e := &coordEnv{rt: newE2ERuntime(), image: "e2e/fake", usage: &stubLoginUsage{}}
-	srv := e.seed(ctx, t, false)
-	home := filepath.Join(e.dataDir, "homes", string(e.ada.id))
-	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"mcpOAuth":{"tools":{}}}`)
-	writeFile(t, filepath.Join(home, ".claude.json"), `{"primaryApiKey":"fixture-key"}`)
-	if _, err := srv.srv.Store().ShareAccount(ctx, e.ada.id, e.bo.id); err != nil {
-		t.Fatal(err)
-	}
-	ctrl, client := srv.control(t, e.bo.key)
-	defer client.Close()
-	check := func(want bool) {
-		t.Helper()
-		var list protocol.AgentListResult
-		if err := ctrl.Call(protocol.MethodAgentList, protocol.AgentListParams{AccountMemberID: string(e.ada.id)}, &list); err != nil {
-			t.Fatal(err)
-		}
-		for _, a := range list.Agents {
-			if a.Name == "claude" {
-				if a.LoginFound == nil || *a.LoginFound != want || a.LoginMissing == want || a.Unavailable != "" || a.LoginProblem != "" {
-					t.Fatalf("shared Claude Code = %+v; want available %v", a, want)
-				}
-				return
-			}
-		}
-		t.Fatal("Claude Code missing from agent.list")
-	}
-	check(false)
-	const work = domain.LoginID("lgn-work000000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, work, "work")
-	check(true)
-	if err := srv.srv.Store().SetAgentLoginShared(ctx, e.ada.id, "claude", work, false); err != nil {
-		t.Fatal(err)
-	}
-	check(false)
-}
-
-// TestIntegrationSpentFirstLoginLaunchesOnTheSecond: Ada keeps a second
-// login. Her default login is spent, so a launch that names no login starts
-// on the second one, whose files the container mounts, and the session
-// says so.
-func TestIntegrationSpentFirstLoginLaunchesOnTheSecond(t *testing.T) {
+func TestIntegrationExplicitLoginIgnoresOtherQuota(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
@@ -143,7 +97,7 @@ func TestIntegrationSpentFirstLoginLaunchesOnTheSecond(t *testing.T) {
 	defer client.Close()
 	var launched protocol.RunResult
 	if err := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: string(e.ws.ID), Task: "second login launch", Harness: "claude", Mode: string(domain.LaunchHeadless),
+		WorkspaceID: string(e.ws.ID), Task: "second login launch", Harness: "claude", Mode: string(domain.LaunchHeadless), Login: string(second),
 	}, &launched); err != nil {
 		t.Fatalf("run.launch: %v", err)
 	}
@@ -169,35 +123,19 @@ func TestIntegrationSpentFirstLoginLaunchesOnTheSecond(t *testing.T) {
 	if !found {
 		t.Fatalf("the container does not mount login second's credentials as a subpath; mounts %+v", c.spec.Mounts)
 	}
-
-	// Before a share, Bo learns nothing about Ada's logins: the launch is
-	// refused for the share alone.
-	boCtrl0, boClient0 := srv.control(t, e.bo.key)
-	defer boClient0.Close()
-	if err := boCtrl0.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: string(e.ws.ID), Task: "no share", Harness: "claude", Mode: string(domain.LaunchHeadless), AccountMemberID: string(e.ada.id),
-	}, &launched); err == nil || !strings.Contains(err.Error(), "has not shared their account with you") {
-		t.Fatalf("Bo's launch without a share: %v; want the share refusal", err)
-	}
-
-	// Only a login's owner names it: Bo, who holds a share, cannot.
-	if _, err := srv.srv.Store().ShareAccount(ctx, e.ada.id, e.bo.id); err != nil {
-		t.Fatal(err)
-	}
 	boCtrl, boClient := srv.control(t, e.bo.key)
 	defer boClient.Close()
-	err := boCtrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: string(e.ws.ID), Task: "named by a teammate", Harness: "claude", Mode: string(domain.LaunchHeadless),
-		AccountMemberID: string(e.ada.id), Login: string(second),
-	}, &launched)
-	if err == nil || !strings.Contains(err.Error(), "only a login's owner names it") {
-		t.Fatalf("Bo naming Ada's login: %v; want the refusal", err)
+	for _, login := range []string{"", string(second)} {
+		if err := boCtrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
+			WorkspaceID: string(e.ws.ID), Task: "foreign account", Harness: "claude", Mode: string(domain.LaunchHeadless),
+			AccountMemberID: string(e.ada.id), Login: login,
+		}, &launched); err == nil || !strings.Contains(err.Error(), "use your own agent login") {
+			t.Fatalf("Bo's launch on Ada's login %q: %v; want a refusal", login, err)
+		}
 	}
 }
 
-// headlessLimit runs a headless session that reports text as its usage
-// limit and exits, then resumes with the continuation continued.
-func headlessLimit(t *testing.T, rt *e2eRuntime, task, text, continued string) {
+func headlessLimit(t *testing.T, rt *e2eRuntime, task, text string) {
 	t.Helper()
 	limit, err := os.ReadFile(filepath.Join("..", "adapter", "testdata", "claude_usage_limit.jsonl"))
 	if err != nil {
@@ -212,12 +150,6 @@ func headlessLimit(t *testing.T, rt *e2eRuntime, task, text, continued string) {
 		time.Sleep(500 * time.Millisecond)
 		c.exitNow(1)
 	})
-	if continued != "" {
-		rt.script(continued, func(c *e2eContainer) {
-			c.output("resumed\r\n")
-			time.Sleep(time.Minute)
-		})
-	}
 }
 
 func waitLoginRun(t *testing.T, ctrl interface {
@@ -240,11 +172,7 @@ func waitLoginRun(t *testing.T, ctrl interface {
 	}
 }
 
-// TestIntegrationHeadlessMovesToTheSecondLogin: Ada's headless session on
-// her default login hits its usage limit; it continues on her second login
-// in a new container that resumes the agent's conversation, the account
-// segments record both logins, and the room note names them.
-func TestIntegrationHeadlessMovesToTheSecondLogin(t *testing.T) {
+func TestIntegrationHeadlessLimitKeepsLogin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
@@ -256,7 +184,7 @@ func TestIntegrationHeadlessMovesToTheSecondLogin(t *testing.T) {
 	usage.set(domain.AccountOf(e.ada.id), 50)
 	usage.set(domain.Account{Member: e.ada.id, Login: second}, 10)
 	const task = "run until the first login runs out"
-	headlessLimit(t, rt, task, "", "Your previous turn stopped because Ada's usage ran out. The session continues on Ada (second)'s account. Continue the task where you stopped.")
+	headlessLimit(t, rt, task, "")
 
 	ctrl, client := srv.control(t, e.ada.key)
 	defer client.Close()
@@ -266,27 +194,13 @@ func TestIntegrationHeadlessMovesToTheSecondLogin(t *testing.T) {
 	}, &launched); err != nil {
 		t.Fatalf("run.launch: %v", err)
 	}
-	moved := waitLoginRun(t, ctrl, launched.Run.ID, func(r protocol.Run) bool { return r.AccountLogin == string(second) })
-	if moved.Status != string(domain.RunRunning) || moved.AccountLoginName != "second" {
-		t.Fatalf("moved run %s login name %q; want running on second", moved.Status, moved.AccountLoginName)
+	ended := waitLoginRun(t, ctrl, launched.Run.ID, func(r protocol.Run) bool { return r.Status == string(domain.RunFailed) })
+	if ended.AccountLogin != "" || ended.Reason != "Usage limit reached on Ada's account" {
+		t.Fatalf("session ended on login %q: %s", ended.AccountLogin, ended.Reason)
 	}
 	segments, err := srv.srv.Store().ListRunAccountSegments(ctx, domain.RunID(launched.Run.ID))
-	if err != nil || len(segments) != 2 || segments[0].Account() != domain.AccountOf(e.ada.id) || segments[1].Account() != (domain.Account{Member: e.ada.id, Login: second}) {
-		t.Fatalf("segments = %+v, %v; want the default login then second", segments, err)
-	}
-	deadline := time.Now().Add(time.Minute)
-	for noted := false; !noted; {
-		page, err := srv.srv.Store().ListRoomMessages(ctx, e.ws.ID, domain.RunID(launched.Run.ID), "", 50)
-		if err != nil {
-			t.Fatal(err)
-		}
-		noted = slices.ContainsFunc(page.Items, func(m *store.RoomMessage) bool {
-			return m.Kind == store.RoomMessageSystem && m.Body == "Continued on Ada (second)'s account because Ada's usage ran out."
-		})
-		if !noted && time.Now().After(deadline) {
-			t.Fatal("the room has no note of the move")
-		}
-		time.Sleep(50 * time.Millisecond)
+	if err != nil || len(segments) != 1 || segments[0].Account() != domain.AccountOf(e.ada.id) {
+		t.Fatalf("segments = %+v, %v; want only the default login", segments, err)
 	}
 }
 
@@ -303,7 +217,7 @@ func TestIntegrationSeatLimitStays(t *testing.T) {
 	second := domain.LoginID("lgn-second0000")
 	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
 	const task = "run until a seat restriction"
-	headlessLimit(t, rt, task, "Your seat type doesn't include usage", "")
+	headlessLimit(t, rt, task, "Your seat type doesn't include usage")
 	ctrl, client := srv.control(t, e.ada.key)
 	defer client.Close()
 	var launched protocol.RunResult
@@ -318,49 +232,7 @@ func TestIntegrationSeatLimitStays(t *testing.T) {
 	}
 }
 
-// TestIntegrationATeammatesSignalIsChecked: Bo's session on Ada's shared
-// added login reports a usage limit that a fresh read of the login does not
-// show, so it does not move and stops with that reason.
-func TestIntegrationATeammatesSignalIsChecked(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
-	rt := newE2ERuntime()
-	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
-	srv := e.seed(ctx, t, false)
-	work := domain.LoginID("lgn-work000000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, work, "work")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, "lgn-spare00000", "spare")
-	if _, err := srv.srv.Store().ShareAccount(ctx, e.ada.id, e.bo.id); err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.srv.Store().SetAgentLoginShared(ctx, e.ada.id, "claude", domain.DefaultLogin, false); err != nil {
-		t.Fatal(err)
-	}
-	usage.set(domain.Account{Member: e.ada.id, Login: work}, 40)
-	const task = "report a limit that is not there"
-	headlessLimit(t, rt, task, "", "")
-	ctrl, client := srv.control(t, e.bo.key)
-	defer client.Close()
-	var launched protocol.RunResult
-	if err := ctrl.Call(protocol.MethodRunLaunch, protocol.RunLaunchParams{
-		WorkspaceID: string(e.ws.ID), Task: task, Harness: "claude", Mode: string(domain.LaunchHeadless), AccountMemberID: string(e.ada.id),
-	}, &launched); err != nil {
-		t.Fatalf("run.launch: %v", err)
-	}
-	if launched.Run.AccountLogin != string(work) {
-		t.Fatalf("Bo's launch on Ada's account started on %q; want work, her first shared login", launched.Run.AccountLogin)
-	}
-	ended := waitLoginRun(t, ctrl, launched.Run.ID, func(r protocol.Run) bool { return r.Status == string(domain.RunFailed) })
-	if ended.AccountLogin != string(work) || !strings.Contains(ended.Reason, "the agent reported a usage limit that Ada (work)'s usage does not show") {
-		t.Fatalf("run failed on %q with %q; want it kept on work with the checked reason", ended.AccountLogin, ended.Reason)
-	}
-}
-
-// TestIntegrationTemplateFallsBackToNextLogin: a template launch
-// names no login, so it starts from Ada's first login and, that one spent,
-// takes her second, as run.launch does.
-func TestIntegrationTemplateFallsBackToNextLogin(t *testing.T) {
+func TestIntegrationTemplateKeepsDefaultLoginAtLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
@@ -380,7 +252,7 @@ func TestIntegrationTemplateFallsBackToNextLogin(t *testing.T) {
 	if err := ctrl.Call(protocol.MethodTemplateLaunch, protocol.TemplateLaunchParams{WorkspaceID: string(e.ws.ID), Name: "nightly"}, &launched); err != nil {
 		t.Fatalf("template.launch: %v", err)
 	}
-	if launched.Run.AccountMemberID != string(e.ada.id) || launched.Run.AccountLogin != string(second) {
-		t.Fatalf("template run on %s login %q; want Ada's login second", launched.Run.AccountMemberID, launched.Run.AccountLogin)
+	if launched.Run.AccountMemberID != string(e.ada.id) || launched.Run.AccountLogin != "" {
+		t.Fatalf("template run on %s login %q; want Ada's default login", launched.Run.AccountMemberID, launched.Run.AccountLogin)
 	}
 }

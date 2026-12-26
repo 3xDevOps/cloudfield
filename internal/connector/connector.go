@@ -1,8 +1,7 @@
-// Package connector serves a server's members as a remote MCP server
-// behind its own OAuth 2.1 authorization server, for ChatGPT and Claude
-// custom connectors (docs/connectors.md). A member authorizes a connector
-// with a pairing code from `aether mcp`; its tools then run in process as
-// that member.
+// Package connector serves remote MCP clients behind the server's own
+// OAuth 2.1 authorization server (docs/connectors.md). A member authorizes
+// a connector with an edge sign-in or a pairing code from `cloudfield mcp`;
+// its tools then run in process as that member.
 package connector
 
 import (
@@ -204,7 +203,7 @@ func New(cfg Config) (http.Handler, error) {
 	})
 	for _, path := range []string{h.ownPath, edgeproto.PathUniversalMCP} {
 		// No cross-origin check: the edge rewrites Host to the server id,
-		// ChatGPT and Claude may send their own Origin, and a browser on
+		// MCP clients may send their own Origin, and a browser on
 		// another site cannot attach the bearer token, which no cookie
 		// carries.
 		h.mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {

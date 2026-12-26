@@ -98,8 +98,6 @@ func TestMemberVisibilityFollowsWorkspaceAccess(t *testing.T) {
 			for method, params := range identity(string(m.ID)) {
 				w.sameAsMissing(t, who, method, params, identity(noMember)[method])
 			}
-			w.sameAsMissing(t, who, protocol.MethodAccountShare,
-				protocol.AccountMemberParams{MemberID: string(m.ID)}, protocol.AccountMemberParams{MemberID: noMember})
 		}
 	}
 	grant := func(id string) protocol.WorkspaceAccessGrantParams {
@@ -107,9 +105,6 @@ func TestMemberVisibilityFollowsWorkspaceAccess(t *testing.T) {
 	}
 	w.sameAsMissing(t, "A", protocol.MethodWorkspaceAccessGrant, grant(string(w.n.ID)), grant(noMember))
 	w.sameAsMissing(t, "A", protocol.MethodWorkspaceAccessGrant, grant(string(w.b.ID)), grant(noMember))
-	if err := w.call(t, "U", protocol.MethodAccountShare, protocol.AccountMemberParams{MemberID: string(w.a.ID)}, nil); err != nil {
-		t.Fatalf("U shares with A, whom U sees: %v", err)
-	}
 	if err := w.call(t, "S", protocol.MethodWorkspaceAccessGrant, grant(string(w.n.ID)), nil); err != nil {
 		t.Fatalf("S grants N, whom only S sees: %v", err)
 	}

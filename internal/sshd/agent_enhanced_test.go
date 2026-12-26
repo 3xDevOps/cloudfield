@@ -31,9 +31,6 @@ func installInHome(t *testing.T, homes *memberhome.Manager, member domain.Member
 	}
 }
 
-// agent.list reports enhanced mode from the adapter or native CLI a launch
-// would run and the login from the home it signs in with: the owner's on a
-// shared account. The adapter counts only in the home the CLI comes from.
 func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 	t.Parallel()
 	s, owner := newAgentTestServer(t)
@@ -108,22 +105,6 @@ func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 	if got := own["omp"].EnhancedInstallScript; got != "" {
 		t.Fatalf("native omp enhanced install script = %q, want none", got)
 	}
-
-	if _, err := s.cfg.Store.ShareAccount(ctx, owner.ID, grantee.ID); err != nil {
-		t.Fatal(err)
-	}
-	check(list(owner.ID), map[string]state{
-		// The grantee's own claude runs, so the owner's adapter is not
-		// on the launch's PATH.
-		"claude": {false, true, "tui", true},
-		// The grantee has no pi, so the launch borrows the owner's pi and
-		// its adapter together, and an installed adapter is the default
-		// whether or not the agent prefers it.
-		"pi": {true, false, "acp", false},
-		// The grantee's own codex and adapter run, but the login is the
-		// owner's, who has none.
-		"codex": {true, false, "acp", true},
-	})
 }
 
 // A server definition replaces the shipped command and may have no ACP one, so
@@ -145,20 +126,10 @@ func TestAgentListRecommendsNoEnhancedForAnOverriddenAgent(t *testing.T) {
 	}
 }
 
-// Claude Code keeps an Anthropic Console sign-in outside its login file. It
-// is a login on the member's own account and not on one shared with them,
-// whose launches carry the owner's login file alone.
 func TestAgentListCountsAConsoleSignInOnTheMembersOwnAccountOnly(t *testing.T) {
 	t.Parallel()
 	s, owner := newAgentTestServer(t)
 	ctx := context.Background()
-	grantee := &domain.Member{DisplayName: "grantee", TailnetLogin: "grantee@example.com", Role: domain.RoleCollaborator}
-	if err := s.cfg.Store.CreateMember(ctx, grantee); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.cfg.Store.ShareAccount(ctx, owner.ID, grantee.ID); err != nil {
-		t.Fatal(err)
-	}
 	homes, err := memberhome.New(filepath.Join(t.TempDir(), "homes"), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +155,6 @@ func TestAgentListCountsAConsoleSignInOnTheMembersOwnAccountOnly(t *testing.T) {
 		return false
 	}
 	installInHome(t, homes, owner.ID, ".local/bin/claude")
-	installInHome(t, homes, grantee.ID, ".local/bin/claude")
 	if loginFound(owner.ID, owner.ID) {
 		t.Fatal("login_found before any sign-in")
 	}
@@ -197,9 +167,6 @@ func TestAgentListCountsAConsoleSignInOnTheMembersOwnAccountOnly(t *testing.T) {
 	}
 	if !loginFound(owner.ID, owner.ID) {
 		t.Fatal("the owner's Console sign-in is not a login on their own account")
-	}
-	if loginFound(grantee.ID, owner.ID) {
-		t.Fatal("the owner's Console sign-in counts as a login for a member the account is shared with")
 	}
 }
 
@@ -217,9 +184,6 @@ func TestAgentListLeavesHomesAloneAndSurvivesAnUnreadableLogin(t *testing.T) {
 	}
 	s.cfg.Homes = homes
 	s.cfg.Runs = &fakeRuns{}
-	if _, err = s.cfg.Store.ShareAccount(ctx, owner.ID, grantee.ID); err != nil {
-		t.Fatal(err)
-	}
 	list := func(account domain.MemberID) map[string]protocol.AgentInfo {
 		t.Helper()
 		raw, marshalErr := json.Marshal(protocol.AgentListParams{AccountMemberID: string(account)})
@@ -237,7 +201,7 @@ func TestAgentListLeavesHomesAloneAndSurvivesAnUnreadableLogin(t *testing.T) {
 		return agents
 	}
 
-	list(owner.ID)
+	list(grantee.ID)
 	for _, member := range []domain.MemberID{owner.ID, grantee.ID} {
 		// homes.Path would create the home it names.
 		if _, statErr := os.Lstat(filepath.Join(homes.Root(), string(member))); !os.IsNotExist(statErr) {

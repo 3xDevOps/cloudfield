@@ -280,7 +280,7 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 		t.Fatalf("on a server without the feature = %v", err)
 	}
 	implicit := protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, Source: domain.AutoAllowSourceDefault, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}
-	if line := promptsLine(implicit); !strings.Contains(line, "always allow by default") || !strings.Contains(line, "shared accounts") || strings.Contains(line, "mem-ada") || !strings.Contains(line, named("cloudfield session set r1 --permission-prompts ask")) {
+	if line := promptsLine(implicit); !strings.Contains(line, "always allow by default") || strings.Contains(line, "mem-ada") || !strings.Contains(line, named("cloudfield session set r1 --permission-prompts ask")) {
 		t.Fatalf("implicit allow = %q", line)
 	}
 	if line := promptsLine(protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, Source: domain.AutoAllowSourceSettings, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}); !strings.Contains(line, "in the dashboard under Settings > Launch") {

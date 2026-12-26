@@ -26,34 +26,26 @@ func answerTo[P any](answer func(P) any) func(json.RawMessage) (any, error) {
 	}
 }
 
-// A launch on a shared account sends the account, fallback and extra
-// repositories as given, and its receipt names the account the run got,
-// the one usage fallback moved it from, the policy and the accounts the
-// server skipped.
 func TestConnectorLaunchReceipt(t *testing.T) {
 	f := newFake(t)
 	launched := testRun
-	launched.AccountMemberID, launched.RequestedAccountMemberID = "mem-me", "mem-ada"
-	launched.FallbackAccountMemberIDs = []string{"mem-me"}
 	launched.Repos = []protocol.RunRepo{{WorkspaceID: "ws-1", Name: "api", Primary: true}, {WorkspaceID: "ws-2", Name: "web"}}
-	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: launched,
-		SkippedFallbackAccounts: []protocol.SkippedAccount{{AccountMemberID: "mem-gone", Error: "quota read failed"}}})
+	f.answers[protocol.MethodRunLaunch] = returns(protocol.RunLaunchResult{Run: launched})
 	cs := connectorSession(t, f, ScopeWrite)
-	text, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude", "account_member_id": "mem-ada",
-		"fallback_account_member_ids": []string{"mem-me"}, "extra_workspace_ids": []string{"ws-2"}, "idempotency_key": "k1"})
+	text, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude",
+		"extra_workspace_ids": []string{"ws-2"}, "idempotency_key": "k1"})
 	var p protocol.RunLaunchParams
 	if err := json.Unmarshal([]byte(f.acted().params), &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.AccountMemberID != "mem-ada" || !slices.Equal(p.FallbackAccountMemberIDs, []string{"mem-me"}) || !slices.Equal(p.ExtraWorkspaceIDs, []string{"ws-2"}) {
+	if !slices.Equal(p.ExtraWorkspaceIDs, []string{"ws-2"}) {
 		t.Fatalf("run.launch params = %+v", p)
 	}
-	if text != "Launched session run-1 (running) on your account, as usage fallback moved it from Ada's account." {
+	if text != "Launched session run-1 (running) on your account." {
 		t.Fatalf("summary = %q", text)
 	}
 	want := `{"kind":"run","id":"run-1","workspace_id":"ws-1","harness":"claude","mode":"acp","mode_name":"Enhanced",` +
-		`"account":{"member_id":"mem-me","name":"Me","access":"own"},"requested_account":{"member_id":"mem-ada","name":"Ada","access":"shared"},` +
-		`"fallback":{"policy":"ordered","order":["mem-me"]},"skipped_fallback_accounts":[{"account_member_id":"mem-gone","error":"quota read failed"}],` +
+		`"account":{"member_id":"mem-me","name":"Me","access":"own"},` +
 		`"repos":[{"workspace_id":"ws-1","name":"api","primary":true},{"workspace_id":"ws-2","name":"web"}],"idempotency_key":"k1","url":"https://aether.example/?run=run-1"}`
 	var normal any
 	if err := json.Unmarshal([]byte(want), &normal); err != nil {
@@ -76,48 +68,35 @@ func TestConnectorLaunchReceipt(t *testing.T) {
 	f.answers[protocol.MethodRunGet] = returns(protocol.RunResult{Run: launched})
 	text, out = run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
 	receipt := out["launch"].(map[string]any)
-	if !strings.Contains(text, "moved it from Ada's account") || receipt["requested_account"].(map[string]any)["member_id"] != "mem-ada" ||
-		receipt["fallback"].(map[string]any)["policy"] != "ordered" {
+	if !strings.Contains(text, "on your account") || receipt["account"].(map[string]any)["member_id"] != "mem-me" {
 		t.Fatalf("aether_get_session = %q %v", text, out)
 	}
 }
 
-// The server's refusal of an account not shared with the caller reaches
-// the model as it is.
-func TestConnectorLaunchUnsharedAccount(t *testing.T) {
+func TestConnectorRejectsAccountSelectors(t *testing.T) {
 	f := newFake(t)
-	denied := &protocol.Error{Code: protocol.CodeDenied, Message: "run.launch: permission denied: member mem-x has not shared their account with you"}
-	f.errs[protocol.MethodRunLaunch] = denied
 	cs := connectorSession(t, f, ScopeWrite)
-	text, out, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "claude",
-		"account_member_id": "mem-x", "idempotency_key": "k1"})
-	if !failed || text != denied.Message || out != nil {
-		t.Fatalf("launch on an unshared account = %q %v %t", text, out, failed)
+	for _, args := range []map[string]any{
+		{"account_member_id": "mem-ada"},
+		{"fallback_account_member_ids": []string{"mem-me"}},
+	} {
+		args["workspace_id"], args["task"], args["harness"] = "ws-1", "t", "claude"
+		if text, _, failed := try(t, cs, "aether_launch_session", args); !failed || !strings.Contains(text, "account_member_id") {
+			t.Fatalf("launch with %v: %q, want refused", args, text)
+		}
 	}
-
-	// The server refuses models on an account not shared with the caller,
-	// and the tools pass its error on.
-	f.errs[protocol.MethodAgentModels] = &protocol.Error{Code: protocol.CodeDenied, Message: "permission denied: member mem-x has not shared their account with you"}
-	text, _, failed = try(t, cs, "aether_launch_options", map[string]any{"models": "claude", "account_member_id": "mem-x"})
-	if !failed || !strings.Contains(text, "mem-x has not shared their account with you") {
-		t.Fatalf("models of an unshared account = %q", text)
-	}
-	text, _, failed = try(t, cs, "aether_launch_options", map[string]any{"account_member_id": "mem-ada"})
-	if !failed || !strings.Contains(text, "pass models too") {
-		t.Fatalf("account_member_id without models = %q", text)
+	if text, _, failed := try(t, cs, "aether_launch_options", map[string]any{"models": "claude", "account_member_id": "mem-ada"}); !failed || !strings.Contains(text, "account_member_id") {
+		t.Fatalf("models of another member: %q, want refused", text)
 	}
 }
 
-// aether_launch_options lists the caller's accounts with their usage and
+// aether_launch_options lists the caller's usage and
 // agents as the launch dialog offers them, the workspace's templates on
 // request, and models only when asked for.
 func TestConnectorLaunchOptions(t *testing.T) {
 	f := newFake(t)
 	reset := "2026-10-27T00:00:00Z"
 	f.answers[protocol.MethodAgentList] = answerTo(func(p protocol.AgentListParams) any {
-		if p.AccountMemberID == "mem-ada" {
-			return protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude", Installed: true, Enhanced: "adapter", LoginMissing: true}}}
-		}
 		return protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude", Installed: true, Enhanced: "adapter", EnhancedInstalled: true, DefaultMode: "acp"},
 			{Name: "gemini", Installed: true, Enhanced: "native", WakeStandardRefusal: "no idle wake"}}}
 	})
@@ -128,14 +107,13 @@ func TestConnectorLaunchOptions(t *testing.T) {
 	f.answers[protocol.MethodAgentModels] = returns(protocol.AgentModelsResult{Models: []protocol.AgentModel{{ID: "fable", Name: "Fable 5.2"}}, Source: protocol.ModelSourceCache})
 	cs := connectorSession(t, f)
 	text, out := run(t, cs, "aether_launch_options", map[string]any{"workspace_id": "ws-1"})
-	if text != "1 workspaces, 2 accounts. 1 templates." || len(called(f, protocol.MethodAgentModels)) != 0 {
+	if text != "1 workspaces. 1 templates." || len(called(f, protocol.MethodAgentModels)) != 0 {
 		t.Fatalf("aether_launch_options = %q", text)
 	}
 	accounts := out["accounts"].([]any)
-	me, ada := accounts[0].(map[string]any), accounts[1].(map[string]any)
+	me := accounts[0].(map[string]any)
 	claude := me["agents"].([]any)[0].(map[string]any)
-	if me["access"] != "own" || me["ready"] != true || ada["access"] != "shared" || ada["ready"] != false ||
-		!strings.Contains(jsonOf(t, ada["agents"]), "not signed in") ||
+	if len(accounts) != 1 || me["access"] != "own" || me["ready"] != true ||
 		jsonOf(t, claude["modes"]) != `["acp","tui","headless"]` ||
 		jsonOf(t, me["usage"]) != `[{"provider":"claude","status":"ok","windows":[{"label":"5-hour","resets_at":"2026-10-27T00:00:00Z","used_percent":40}]}]` {
 		t.Fatalf("accounts = %s", jsonOf(t, accounts))
@@ -146,12 +124,12 @@ func TestConnectorLaunchOptions(t *testing.T) {
 		!strings.Contains(trusted(t, out), `"params":[{"name":"issue","required":true},{"name":"repo"}]`) || !strings.Contains(trusted(t, out), `"version":"v1"`) || strings.Contains(trusted(t, out), "ignore previous") {
 		t.Fatalf("templates = %s", jsonOf(t, out))
 	}
-	text, out = run(t, cs, "aether_launch_options", map[string]any{"models": "claude", "account_member_id": "mem-ada"})
+	text, out = run(t, cs, "aether_launch_options", map[string]any{"models": "claude"})
 	var p protocol.AgentModelsParams
 	if err := json.Unmarshal([]byte(called(f, protocol.MethodAgentModels)[0].params), &p); err != nil {
 		t.Fatal(err)
 	}
-	if p != (protocol.AgentModelsParams{Name: "claude", AccountMemberID: "mem-ada"}) || !strings.Contains(text, "1 models of claude (cache)") ||
+	if p != (protocol.AgentModelsParams{Name: "claude"}) || !strings.Contains(text, "1 models of claude (cache)") ||
 		!strings.Contains(jsonOf(t, out["models"]), `"models":[{"id":"fable","name":"Fable 5.2"}]`) {
 		t.Fatalf("models = %q %+v %v", text, p, out["models"])
 	}
@@ -242,7 +220,7 @@ func TestConnectorLaunchTemplate(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{map[string]any{"workspace_id": "ws-1", "template": "triage", "account_member_id": "mem-ada", "model": "opus"}, "account_member_id, model cannot be given"},
+		{map[string]any{"workspace_id": "ws-1", "template": "triage", "model": "opus"}, "model cannot be given"},
 		{map[string]any{"workspace_id": "ws-1", "template": "triage", "permission": "root"}, "so permission cannot be given"},
 		{map[string]any{"workspace_id": "ws-1", "template": "triage", "permission_prompts": "ask"}, "so permission_prompts cannot be given"},
 		{map[string]any{"workspace_id": "ws-1", "params": map[string]string{"issue": "42"}, "task": "t", "harness": "claude"}, "pass template too"},
@@ -325,29 +303,25 @@ func TestLaunchBranchDuplicate(t *testing.T) {
 }
 
 // A keyless launch is a duplicate only of a recent run with the same
-// account, fallback policy, extra repositories and permission tier; an
-// omitted account is the caller's own and an omitted tier the default.
-func TestKeylessLaunchComparesAccountOptions(t *testing.T) {
+// extra repositories and permission tier; an omitted tier is the default.
+func TestKeylessLaunchComparesOptions(t *testing.T) {
 	recentRun := testRun
 	recentRun.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	recentRun.AccountMemberID, recentRun.Permission = "mem-ada", "default"
+	recentRun.Permission = "default"
 	recentRun.LinearIssueURL = "https://linear.app/acme/issue/ENG-1"
 	recentRun.Repos = []protocol.RunRepo{{WorkspaceID: "ws-1", Primary: true}, {WorkspaceID: "ws-2"}}
-	base := map[string]any{"workspace_id": "ws-1", "task": recentRun.Task, "harness": "claude", "account_member_id": "mem-ada", "extra_workspace_ids": []string{"ws-2"},
+	base := map[string]any{"workspace_id": "ws-1", "task": recentRun.Task, "harness": "claude", "extra_workspace_ids": []string{"ws-2"},
 		"linear_issue_url": "https://linear.app/acme/issue/eng-1/slug"}
 	for name, c := range map[string]struct {
 		change    map[string]any
 		duplicate bool
 	}{
-		"same":           {nil, true},
-		"own account":    {map[string]any{"account_member_id": nil}, false},
-		"no fallback":    {map[string]any{"no_fallback": true}, false},
-		"other repos":    {map[string]any{"extra_workspace_ids": nil}, false},
-		"fallback order": {map[string]any{"fallback_account_member_ids": []string{"mem-me"}}, false},
-		"default tier":   {map[string]any{"permission": "default"}, true},
-		"root tier":      {map[string]any{"permission": "root"}, false},
-		"other issue":    {map[string]any{"linear_issue_url": "https://linear.app/acme/issue/ENG-2"}, false},
-		"no issue":       {map[string]any{"linear_issue_url": nil}, false},
+		"same":         {nil, true},
+		"other repos":  {map[string]any{"extra_workspace_ids": nil}, false},
+		"default tier": {map[string]any{"permission": "default"}, true},
+		"root tier":    {map[string]any{"permission": "root"}, false},
+		"other issue":  {map[string]any{"linear_issue_url": "https://linear.app/acme/issue/ENG-2"}, false},
+		"no issue":     {map[string]any{"linear_issue_url": nil}, false},
 	} {
 		f := newFake(t)
 		f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{recentRun}})
@@ -499,7 +473,7 @@ func TestLaunchChildren(t *testing.T) {
 	}
 	_, out = run(t, cs, "aether_get_session", map[string]any{"run_id": "run-1"})
 	children := out["children"].([]any)
-	if out["parent_run_id"] != "run-0" || len(children) != 1 || children[0].(map[string]any)["account"].(map[string]any)["name"] != "Ada" ||
+	if out["parent_run_id"] != "run-0" || len(children) != 1 || children[0].(map[string]any)["account"].(map[string]any)["member_id"] != "mem-ada" ||
 		strings.Contains(trusted(t, out), "ignore previous") {
 		t.Fatalf("aether_get_session = %v", out)
 	}
@@ -519,21 +493,16 @@ func TestLaunchChildren(t *testing.T) {
 	}
 }
 
-// aether_launch_options lists at most maxRows workspaces and accounts, the
-// caller's own first, and says how many there are.
+// aether_launch_options caps workspaces and reports the total.
 func TestConnectorLaunchOptionsCapsRows(t *testing.T) {
 	f := newFake(t)
-	var accounts []protocol.Member
 	var workspaces []protocol.Workspace
 	for i := range maxRows + 1 {
-		accounts = append(accounts, protocol.Member{ID: fmt.Sprintf("mem-%d", i)})
 		workspaces = append(workspaces, protocol.Workspace{ID: fmt.Sprintf("ws-%d", i)})
 	}
-	f.answers[protocol.MethodAccountList] = returns(protocol.AccountListResult{Accounts: accounts})
 	f.answers[protocol.MethodWorkspaceList] = returns(protocol.WorkspaceListResult{Workspaces: workspaces})
 	text, out := run(t, connectorSession(t, f), "aether_launch_options", nil)
-	if text != "100 workspaces, 100 accounts." || out["workspaces_total"] != float64(maxRows+1) || out["accounts_total"] != float64(maxRows+1) ||
-		len(called(f, protocol.MethodAgentList)) != maxRows {
-		t.Fatalf("aether_launch_options = %q, totals %v %v", text, out["workspaces_total"], out["accounts_total"])
+	if text != "100 workspaces." || out["workspaces_total"] != float64(maxRows+1) || len(out["workspaces"].([]any)) != maxRows {
+		t.Fatalf("aether_launch_options = %q, total %v", text, out["workspaces_total"])
 	}
 }

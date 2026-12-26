@@ -42,7 +42,7 @@ func (s *Server) assistantAsk(ctx context.Context, member domain.MemberID, raw j
 	const method = protocol.MethodAssistantAsk
 	id, _ := ctx.Value(connIdentityKey{}).(connIdentity)
 	if id.connector == "" || fromAssistant(ctx) {
-		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " is for ChatGPT and Claude connectors; the Cloudfield app sends prompts with " + protocol.MethodAssistantPrompt}
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: method + " is for remote MCP connectors; the Cloudfield app sends prompts with " + protocol.MethodAssistantPrompt}
 	}
 	svc := s.cfg.Services.Assistant
 	if svc == nil {

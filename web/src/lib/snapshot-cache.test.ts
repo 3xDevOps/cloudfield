@@ -41,8 +41,8 @@ describe('snapshot cache', () => {
     window.localStorage.clear()
     const identity = 'o\u0000h\u0000m1'
     const savedDraft = {
-      version: 1, id: 'draft', workspace: 'w1', extras: [], account: 'm1',
-      fallback: { off: false, order: null, excluded: [] }, permission: 'default', childRuns: '',
+      version: 1, id: 'draft', workspace: 'w1', extras: [],
+      permission: 'default', childRuns: '',
       limits: { cpus: '', memory: '', pids: '' }, harness: 'claude', mode: 'tui', model: '', effort: '', task: 'keep me',
     }
     window.localStorage.setItem(`aether.launch-draft.v1:${encodeURIComponent(identity)}`, JSON.stringify(savedDraft))
@@ -67,8 +67,8 @@ describe('snapshot cache', () => {
     const identity = 'o\u0000h\u0000m1'
     const draftKey = `aether.launch-draft.v1:${encodeURIComponent(identity)}`
     const savedDraft = {
-      version: 1, id: 'draft', workspace: 'w1', extras: [], account: 'm1',
-      fallback: { off: false, order: null, excluded: [] }, permission: 'default', childRuns: '',
+      version: 1, id: 'draft', workspace: 'w1', extras: [],
+      permission: 'default', childRuns: '',
       limits: { cpus: '', memory: '', pids: '' }, harness: 'claude', mode: 'tui', model: '', effort: '', task: 'keep me',
     }
     window.localStorage.setItem(draftKey, JSON.stringify(savedDraft))

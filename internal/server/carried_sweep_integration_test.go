@@ -28,7 +28,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -357,15 +356,15 @@ func init() {
 		},
 		"ends the caller's own access, and with it the rest of its sweep": {
 			protocol.MethodWorkspaceAccessRevoke, protocol.MethodGrantRevoke, protocol.MethodMemberDeviceRevoke,
-			protocol.MethodAccountRevoke, protocol.MethodConnectorRevoke, protocol.MethodMemberIdentityRemove,
+			protocol.MethodConnectorRevoke, protocol.MethodMemberIdentityRemove,
 		},
 		"changes the push routing the sweep's push row reads": {protocol.MethodNotifyPrefsSet},
-		"acts on the caller's own agents, their sign-ins and who may use the caller's account; it names no session " +
+		"acts on the caller's own agents, and their sign-ins; it names no session " +
 			"and answers with logins, models or an agent definition": {
 			protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginCancel,
 			protocol.MethodAgentLoginCheck, protocol.MethodAgentLoginList, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginRemove,
-			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginShare, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit, protocol.MethodAgentModels,
-			protocol.MethodAgentRegister, protocol.MethodAgentRemove, protocol.MethodAccountShare,
+			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentModels,
+			protocol.MethodAgentRegister, protocol.MethodAgentRemove,
 		},
 		"exports or imports the caller's own sign-ins, preferences, memory and agent files as one file; it names no session": {
 			protocol.MethodMemberSignInsExport, protocol.MethodMemberSignInsImport, protocol.MethodMemberImport,
@@ -467,7 +466,6 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodWorkspaceAccessRevoke:         protocol.WorkspaceAccessResult{},
 	protocol.MethodGrantRevoke:                   protocol.GrantResult{},
 	protocol.MethodMemberDeviceRevoke:            protocol.MemberDeviceResult{},
-	protocol.MethodAccountRevoke:                 struct{}{},
 	protocol.MethodConnectorRevoke:               protocol.ConnectorRevokeResult{},
 	protocol.MethodMemberIdentityRemove:          protocol.MemberIdentityRemoveResult{},
 	protocol.MethodNotifyPrefsSet:                protocol.NotifyPrefs{},
@@ -481,13 +479,9 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodAgentLoginRemove:              struct{}{},
 	protocol.MethodAgentLoginRename:              struct{}{},
 	protocol.MethodAgentLoginResult:              protocol.AgentLogin{},
-	protocol.MethodAgentLoginShare:               struct{}{},
-	protocol.MethodAgentLoginUsageCredits:        struct{}{},
-	protocol.MethodAgentLoginUsageLimit:          struct{}{},
 	protocol.MethodAgentModels:                   protocol.AgentModelsResult{},
 	protocol.MethodAgentRegister:                 protocol.AgentRegisterResult{},
 	protocol.MethodAgentRemove:                   protocol.AgentRemoveResult{},
-	protocol.MethodAccountShare:                  struct{}{},
 	protocol.MethodMemberSignInsExport:           protocol.MemberSignInsExportResult{},
 	protocol.MethodMemberSignInsImport:           protocol.MemberSignInsImportResult{},
 	protocol.MethodMemberImport:                  protocol.MemberImportResult{},
@@ -785,9 +779,6 @@ func TestCarriedTextSweep(t *testing.T) {
 		return m
 	}
 	cy, di, eve := member("Cy", domain.RoleCollaborator), member("Di", domain.RoleCollaborator), member("Eve", domain.RoleCollaborator)
-	if _, err := srv.srv.db.ShareAccount(ctx, e.ada.id, eve.ID); err != nil {
-		t.Fatalf("Ada shares her account with Eve: %v", err)
-	}
 	if err := srv.srv.db.SetWorkspaceQuestions(ctx, e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -978,9 +969,6 @@ func TestCarriedTextSweep(t *testing.T) {
 	rootRun, err := srv.srv.db.GetRun(ctx, domain.RunID(root.ID))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if err = fallback.ResolveRunLogin(ctx, srv.srv.db, eve.ID, rootRun, nil); err != nil {
-		t.Fatalf("Eve may not use the root's login: %v", err)
 	}
 	// A start its owner allowed failed, with an error that names what the
 	// session wrote; the next request to start shows it.
@@ -1478,7 +1466,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		{"a workspace admin's Assistant", srv.srv.ssh.AssistantLocal(e.bo.id), e.bo.id, false, true},
 		{"another member's connector", srv.srv.ssh.ConnectorLocal(sshd.ConnectorGrant{Member: cy.ID}, "con-sweep", "ChatGPT",
 			[]string{sshd.ConnectorScopeRead, sshd.ConnectorScopeWrite, sshd.ConnectorScopeControl}), cy.ID, false, false},
-		{"the Assistant of a member the owner shares her account with", srv.srv.ssh.AssistantLocal(eve.ID), eve.ID, false, true},
+		{"the Assistant of another collaborator", srv.srv.ssh.AssistantLocal(eve.ID), eve.ID, false, true},
 	}
 	var leaks []string
 	agentLeak := func(pass, who, where, text string) {

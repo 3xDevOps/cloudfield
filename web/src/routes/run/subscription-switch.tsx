@@ -43,7 +43,7 @@ export function useSubscriptionSwitch(run: RunRecord, agent: AgentTerminal): { i
         setOpen(true)
       },
     } : null,
-    dialog: open && (
+    dialog: open && offered && (
       <SubscriptionSwitch run={run} lease={lease} close={() => setOpen(false)} returnFocus={(event) => {
         event.preventDefault()
         opener.current?.focus()
@@ -72,15 +72,14 @@ function SubscriptionSwitch({ run, lease, close, returnFocus }: {
   useEffect(() => {
     let live = true
     void api.runSubscriptionList(run.id).then((items) => {
-      if (live) setChoices(items)
+      if (live) setChoices(items.filter((choice) => choice.account_member_id === run.member_id))
     }, (err: unknown) => {
       if (live) setReadError(errorSentence(err))
     })
     return () => { live = false }
-  }, [run.id, attempt])
+  }, [run.id, run.member_id, attempt])
 
-  const key = (choice: RunSubscription) => JSON.stringify([choice.account_member_id, choice.login])
-  const selected = choices?.find((choice) => key(choice) === value && !choice.refusal)
+  const selected = choices?.find((choice) => choice.login === value && !choice.refusal)
   const submit = async () => {
     if (!selected || submitting.current) return
     submitting.current = true
@@ -130,7 +129,7 @@ function SubscriptionSwitch({ run, lease, close, returnFocus }: {
                 <SelectTrigger id="subscription-choice"><SelectValue placeholder={choices === null ? 'Loading subscriptions…' : 'Choose a subscription'} /></SelectTrigger>
                 <SelectContent>
                   {choices?.map((choice) => (
-                    <SelectItem key={key(choice)} value={key(choice)} disabled={Boolean(choice.refusal)} description={choice.refusal}>{choice.label}</SelectItem>
+                    <SelectItem key={choice.login} value={choice.login} disabled={Boolean(choice.refusal)} description={choice.refusal}>{choice.label}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

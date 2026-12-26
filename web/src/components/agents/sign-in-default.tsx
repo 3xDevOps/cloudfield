@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { codexCheckFailure, codexCheckUnsupported, sameCodexLogin, serverChanged, useCodexLogin } from '@/components/agents/codex-login'
 import { CodexSignIn, type CodexMethod, keyLoginFailure } from '@/components/agents/codex-sign-in'
 import { label, loginFor } from '@/components/agents/agent-copy'
-import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
+import { AddedAutomatic, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
 import { LoginAlternative, LoginFacts, NothingAdded, signInCommand, SignInElsewhere, type SignInKind, SignInKindChoice, signsInElsewhere, StepBody, Waiting } from '@/components/agents/sign-in-parts'
 import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
@@ -294,7 +294,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
                     {unchanged && <p>Your default login did not change: it is the same login and account as before this sign-in. The sign-in may have failed in the terminal, or signed in to the same account.</p>}
                   </div>
                 )}
-                {login && <AddedSwitches login={login} sharedWith={null} client={client} onChanged={logins.reload} />}
+                {login && <AddedAutomatic login={login} client={client} onChanged={logins.reload} />}
                 {loginsOn && loginsRead === 'reading' && <p className="text-ui-sm text-muted">Reading your logins…</p>}
                 {loginsOn && loginsRead === 'failed' && (
                   <div className="flex flex-col items-start gap-2">

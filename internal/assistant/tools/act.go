@@ -398,9 +398,8 @@ func (s *Server) summarizeRemember(_ context.Context, req protocol.Request, c *p
 	return nil
 }
 
-// summarizeLaunchDefaults spells out every choice the save replaces the
-// member's saved ones with, naming accounts by their owners.
-func (s *Server) summarizeLaunchDefaults(ctx context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
+// summarizeLaunchDefaults names each saved launch choice.
+func (s *Server) summarizeLaunchDefaults(_ context.Context, req protocol.Request, c *protocol.AssistantConfirmation) *protocol.Error {
 	p, err := protocol.DecodeParams[protocol.LaunchDefaultsSetParams](req.Params)
 	if err != nil {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": " + err.Error()}
@@ -409,24 +408,11 @@ func (s *Server) summarizeLaunchDefaults(ctx context.Context, req protocol.Reque
 		c.Summary = "Clear your saved launch choices, so launches start from Cloudfield's own defaults"
 		return nil
 	}
-	var members protocol.MemberListResult
-	if rpcErr := s.call(ctx, protocol.MethodMemberList, nil, &members); rpcErr != nil {
-		return rpcErr
-	}
-	account := func(id string) string {
-		if id == "" || id == s.Member {
-			return "your own account"
-		}
-		name := id
-		for _, m := range members.Members {
-			if m.ID == id && m.DisplayName != "" {
-				name = m.DisplayName
-			}
-		}
-		return fmt.Sprintf("%s's (%s) account", truncate(name), truncate(id))
-	}
 	d := p.Defaults
-	choices := []string{"launch on " + account(d.AccountMemberID)}
+	if d.AccountMemberID != "" && d.AccountMemberID != s.Member || d.Fallback != nil && len(d.Fallback.Order) != 0 {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: "launch defaults can use only your account without a fallback order"}
+	}
+	var choices []string
 	if d.Agent != "" {
 		choices = append(choices, "start with "+truncate(d.Agent))
 	}
@@ -441,21 +427,8 @@ func (s *Server) summarizeLaunchDefaults(ctx context.Context, req protocol.Reque
 		}
 		choices = append(choices, fmt.Sprintf("run %s in %s with %s", truncate(name), mode, model))
 	}
-	if f := d.Fallback; f != nil {
-		switch f.Policy {
-		case protocol.FallbackOff:
-			choices = append(choices, "never move to another account when usage runs out")
-		case protocol.FallbackOrdered:
-			order := make([]string, len(f.Order))
-			for i, id := range f.Order {
-				order[i] = account(id)
-			}
-			choices = append(choices, "when usage runs out, move only to "+strings.Join(order, ", then "))
-		case protocol.FallbackAutomatic:
-			choices = append(choices, "when usage runs out, move to any account you may launch on")
-		default:
-			choices = append(choices, fmt.Sprintf("fallback policy %q", truncate(f.Policy)))
-		}
+	if d.Permission != "" {
+		choices = append(choices, "permission "+truncate(d.Permission))
 	}
 	c.Summary = "Replace your saved launch choices: " + strings.Join(choices, "; ")
 	return nil

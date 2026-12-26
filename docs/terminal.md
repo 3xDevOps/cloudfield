@@ -672,8 +672,7 @@ its own terminals are gone.
 ### Who can connect
 
 You can connect if you may open a writable shell in the session: you may steer it,
-you own or were given the session's agent account
-([security.md](security.md#account-sharing)), and the session is running or needs
+you own the session's agent account, and the session is running or needs
 attention and is not paused. The server rechecks every three seconds and closes
 the connection when that stops being true. **Activity** shows **Connected over
 SSH** beside your avatar.
@@ -685,7 +684,6 @@ by UNKNOWN port 65535`:
 | --- | --- |
 | `cloudfield: ssh into <session-id>: session not found` | Check the id and the server you are linked to. |
 | `... permission denied: session is protected: only its owner or an admin may steer` | Ask the owner or an admin. |
-| `... permission denied: member <member-id> has not shared their account with you` | The session uses that member's agent account. |
 | `... scheduler: the session has no live environment: the session is paused` | Resume the session. A finished session says its sandbox is gone. |
 | `... you already have 8 SSH connections open to session <session-id>, the most one member takes` | Close one of yours. |
 | `... session <session-id> already has 16 SSH connections open, the most one session takes` | Close one, or ask a teammate to. |

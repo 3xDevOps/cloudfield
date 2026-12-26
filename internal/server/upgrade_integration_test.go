@@ -242,7 +242,7 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 			t.Errorf("table %s has %d rows after the upgrade, %d before", table, after[table], n)
 		}
 	}
-	for _, table := range []string{"members", "account_shares", "harness_definitions"} {
+	for _, table := range []string{"members", "harness_definitions"} {
 		if after[table] != before[table] {
 			t.Errorf("table %s has %d rows after the upgrade, %d before", table, after[table], before[table])
 		}

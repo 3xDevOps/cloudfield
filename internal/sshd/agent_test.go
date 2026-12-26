@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -345,11 +344,7 @@ func TestAgentListResolvesContainerSymlinks(t *testing.T) {
 	}
 }
 
-// Discovery on a shared account describes what a launch there would run: the
-// caller's own definitions, never the owner's, an agent installed in either
-// home, since a launch borrows the owner's installation when the caller has
-// none, and whether the owner has the login each agent needs.
-func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
+func TestAgentListOnlyDescribesTheCallersAgents(t *testing.T) {
 	t.Parallel()
 	s, owner := newAgentTestServer(t)
 	ctx := context.Background()
@@ -379,23 +374,6 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 	}
 	install(owner.ID, "claude", "mybot")
 	install(grantee.ID, "codex", "ownbot")
-	ownerHome, err := homes.Path(owner.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A nonempty file can hold MCP credentials but no shareable login.
-	writeFixture(t, ownerHome, ".claude/.credentials.json", `{"mcpOAuth":{}}`)
-	// The owner's pi links outside the directories a borrowed installation
-	// mounts, so the grantee cannot run it on the owner's account.
-	if err = os.MkdirAll(filepath.Join(ownerHome, "tools"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(ownerHome, "tools", "pi"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Symlink("/root/tools/pi", filepath.Join(ownerHome, ".local/bin", "pi")); err != nil {
-		t.Fatal(err)
-	}
 	if _, perr := callAgentRegister(t, s, owner.ID, validAgentDefinition()); perr != nil {
 		t.Fatal(perr)
 	}
@@ -405,21 +383,6 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 	own.HeadlessArgs = []string{"ownbot", "-p", harness.TaskPlaceholder}
 	if _, perr := callAgentRegister(t, s, grantee.ID, own); perr != nil {
 		t.Fatal(perr)
-	}
-	shared := func(name string) string { return string(grantee.ID) + ":" + string(owner.ID) + ":" + name }
-	const refusal = `scheduler: memberhome: login path .omp/agent in "owner" is a symlink and cannot be shared`
-	s.cfg.Runs = &fakeRuns{
-		sharedLaunches: map[string]scheduler.SharedLaunch{
-			shared("claude"): scheduler.SharedLoginMissing,
-			shared("ownbot"): scheduler.SharedOwnDefinitionOnly,
-			shared("omp"):    scheduler.SharedLoginUnavailable,
-			string(grantee.ID) + ":" + string(grantee.ID) + ":claude": scheduler.SharedLoginMissing,
-			string(grantee.ID) + ":" + string(grantee.ID) + ":omp":    scheduler.SharedLoginUnavailable,
-		},
-		sharedRefusals: map[string]string{
-			shared("omp"): refusal,
-			string(grantee.ID) + ":" + string(grantee.ID) + ":omp": refusal,
-		},
 	}
 	list := func(params []byte) map[string]protocol.AgentInfo {
 		t.Helper()
@@ -439,51 +402,11 @@ func TestAgentListDescribesSharedAccountLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, perr := s.agentList(ctx, grantee.ID, raw); perr == nil || perr.Code != protocol.CodeDenied {
-		t.Fatalf("unshared account discovery = %v, want denied", perr)
+		t.Fatalf("another account discovery = %v, want denied", perr)
 	}
-	if _, err = s.cfg.Store.ShareAccount(ctx, owner.ID, grantee.ID); err != nil {
-		t.Fatal(err)
-	}
-	agents := list(raw)
-	if _, ok := agents["mybot"]; ok {
-		t.Fatalf("the owner's definition is listed for the grantee: %+v", agents)
-	}
-	if agents["pi"].Installed {
-		t.Fatalf("pi linked outside the borrowed directories is listed as installed: %+v", agents["pi"])
-	}
-	levels := func(name string) []string {
-		profile, _ := harness.Lookup(name)
-		return profile.EffortLevels
-	}
-	for name, want := range map[string]protocol.AgentInfo{
-		"claude": {Name: "claude", DisplayName: "Claude Code", Glyph: "claude", Source: "shipped", Installed: true, Executable: "claude",
-			Enhanced: "adapter", Switchable: true, Unwindable: true, SideQuestions: true, StandardSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, LoginMissing: true, EffortLevels: levels("claude")},
-		"codex": {Name: "codex", DisplayName: "Codex", Glyph: "codex", Source: "shipped", Installed: true, Executable: "codex",
-			Enhanced: "adapter", Unwindable: true, AssistantSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, EffortLevels: levels("codex")},
-		"ownbot": {Name: "ownbot", DisplayName: "ownbot", Glyph: "custom", Source: "member", Installed: true, Executable: "ownbot",
-			Enhanced: "none", AssistantSideQuestions: true, DefaultMode: "tui", OwnAccountOnly: true},
-		"omp": {Name: "omp", DisplayName: "oh-my-pi", Glyph: "omp", Source: "shipped", Installed: false, Executable: "omp",
-			Enhanced: "native", Switchable: true, Unwindable: true, SideQuestions: true, StandardSideQuestions: true, DefaultMode: "tui", EnhancedDefault: true, Unavailable: refusal, EffortLevels: levels("omp")},
-	} {
-		got := agents[name]
-		got.InstallScript, got.EnhancedInstallScript, got.LoginCommand, got.LoginKind, got.ConsoleLoginCommand = "", "", "", "", ""
-		if (got.LoginFound != nil) != (want.Source == "shipped") || got.LoginFound != nil && *got.LoginFound {
-			t.Fatalf("shared %s login_found = %v, want false for a shipped agent and none for a member's", name, got.LoginFound)
-		}
-		got.LoginFound = nil
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("shared %s = %+v, want %+v", name, got, want)
-		}
-	}
-
-	agents = list(nil)
+	agents := list(nil)
 	if _, ok := agents["mybot"]; ok || !agents["codex"].Installed || !agents["ownbot"].Installed || agents["claude"].Installed {
 		t.Fatalf("own account agents = %+v, want only the grantee's installations and definitions", agents)
-	}
-	for _, agent := range agents {
-		if agent.LoginMissing || agent.OwnAccountOnly || agent.Unavailable != "" {
-			t.Fatalf("own account %s reports a refusal: %+v", agent.Name, agent)
-		}
 	}
 }
 

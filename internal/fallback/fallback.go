@@ -1,22 +1,17 @@
-// Package fallback decides which agent account a launch runs on: the account
-// the launcher asked for, or, when that account's vendor usage is exhausted,
-// another account the launcher may launch on.
+// Package fallback checks login ownership and provider usage. A usage
+// reading never authorizes another login, even one owned by the same member.
 package fallback
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -25,22 +20,6 @@ import (
 // counts as exhausted: at 95% one long agent turn can spend the rest within
 // minutes.
 const ExhaustedPercent = 95
-
-// exhausted reports whether a login that reads used counts as exhausted,
-// where limit is its owner's usage limit.
-func exhausted(used float64, limit int) bool {
-	return used >= min(float64(limit), ExhaustedPercent)
-}
-
-// Spent reports whether agent's login with the usage limit has used up
-// window, which has not reset. The limit holds for the windows a choice goes
-// by; any other, such as one model's week, runs out at ExhaustedPercent.
-func Spent(window quota.Window, agent string, limit int, now time.Time) bool {
-	if !slices.Contains(windows[agent], window.ID) {
-		limit = domain.NoUsageLimit
-	}
-	return exhausted(window.UsedPercent, limit) && (window.ResetsAt == nil || window.ResetsAt.After(now))
-}
 
 // ReadTimeout bounds how long a launch waits on one account's quota read. A
 // slower read counts as unreadable; it carries on and fills the quota cache
@@ -73,636 +52,41 @@ func Reads(harness string) bool {
 	return windows[harness] != nil
 }
 
-func Policy(order []string, disabled bool) (domain.AccountFallback, error) {
-	if disabled && len(order) > 0 {
-		return domain.AccountFallback{}, errors.New("fallback_account_member_ids and no_fallback cannot both be set")
+func Policy(order []string, _ bool) (domain.AccountFallback, error) {
+	if len(order) > 0 {
+		return domain.AccountFallback{}, errors.New("choose a single login for this session")
 	}
-	policy := domain.AccountFallback{Disabled: disabled}
-	for _, id := range order {
-		if id == "" {
-			return domain.AccountFallback{}, errors.New("fallback_account_member_ids cannot contain an empty member ID")
-		}
-		policy.Order = append(policy.Order, domain.MemberID(id))
-	}
-	return policy, nil
+	return domain.AccountFallback{Disabled: true}, nil
 }
 
-// ResolveLaunchAccount returns the account a launch by actor runs on: actor's
-// own, or requested when its owner has shared their agent login with actor.
-// Shares are directional. Every launch, fallback candidates included, and
-// every later use of a run's account checks it, so administrators do not
-// acquire implicit credential-use authority.
-func ResolveLaunchAccount(ctx context.Context, st store.Store, actor domain.MemberID, requested string) (domain.MemberID, error) {
-	account := domain.MemberID(requested)
-	if account == "" || account == actor {
-		return actor, nil
+// ResolveLaunchAccount checks the request before looking up the login or
+// reading quota. A stale client must not get information about another user.
+func ResolveLaunchAccount(_ context.Context, _ store.Store, actor domain.MemberID, requested string) (domain.MemberID, error) {
+	if actor == "" || requested != "" && requested != string(actor) {
+		return "", fmt.Errorf("%w: use your own agent login", permissions.ErrDenied)
 	}
-	shared, err := st.AccountSharedWith(ctx, account, actor)
-	if err != nil {
-		return "", err
-	}
-	if !shared {
-		return "", fmt.Errorf("%w: member %s has not shared their account with you", permissions.ErrDenied, account)
-	}
-	owner, err := st.GetMember(ctx, account)
-	if err != nil {
-		return "", err
-	}
-	if owner.Pending {
-		return "", fmt.Errorf("%w: the account owner's membership is pending, never admitted", permissions.ErrDenied)
-	}
-	return account, nil
+	return actor, nil
 }
 
-// ResolveLaunchAccountIn is ResolveLaunchAccount for a launch into
-// workspaces. A run works with its account owner's login, so another
-// member's account is usable only when that owner reaches every one of the
-// workspaces too.
-func ResolveLaunchAccountIn(ctx context.Context, st store.Store, actor domain.MemberID, requested string, workspaces []domain.WorkspaceID) (domain.MemberID, error) {
-	account, err := ResolveLaunchAccount(ctx, st, actor, requested)
-	if err != nil || account == actor {
-		return account, err
-	}
-	owner, err := st.GetMember(ctx, account)
-	if err != nil {
-		return "", err
-	}
-	reach := permissions.ActorOf(owner)
-	for _, ws := range workspaces {
-		if !reach.Reaches(ws) {
-			return "", fmt.Errorf("%w: the owner of account %s has no access to workspace %s", permissions.ErrDenied, account, ws)
-		}
-	}
-	return account, nil
+func ResolveLaunchAccountIn(ctx context.Context, st store.Store, actor domain.MemberID, requested string, _ []domain.WorkspaceID) (domain.MemberID, error) {
+	return ResolveLaunchAccount(ctx, st, actor, requested)
 }
 
-// Measured is the highest used share of each account's quota windows, for
-// the accounts whose usage could be read, Unknown for a candidate whose
-// usage could not be read but may still be chosen, and OnCredits for a login
-// with only usage credits left. ExhaustedPercent or more means exhausted
-// whatever the login's usage limit. Until Select, a login at its owner's
-// lower limit is heldAtLimit plus its reading. Select judges it by its
-// owner's settings then and writes back what it comes to: its reading, or 100
-// where a lower limit exhausts it or it is no candidate any more. So one
-// Measured serves one choice at a time.
-type Measured map[domain.Account]float64
-
-// heldAtLimit is added to the reading of a login that its lower usage limit
-// exhausts, so that Select can judge it again without another read. A
-// reading is at most 100, so a value above that is always such a login.
-const heldAtLimit = 100
-
-// Unknown is the Measured value of a candidate whose usage could not be read.
-const Unknown = -1
-
-// OnCredits is the Measured value of a login at its plan limit whose owner
-// lets sessions spend the account's usage credits: it has usage left, but
-// where accounts rank by usage it comes after one with plan usage left.
-const OnCredits = -2
-
-// Measure reads the usage Select decides on: the requested login's, and,
-// only when it is exhausted or OnCredits, every candidate's: Select may
-// find the credits gone. It reads vendor quota, so
-// callers run it before taking the shared authorization mutex, and under it
-// only once more, bounded by ReadTimeout, for a login chosen again there;
-// Select authorises each account again under that mutex.
-func Measure(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
-	return new(ModelLaunch).Measure(ctx, st, usage, launcher, requested, harness, policy)
-}
-
-// Measure is Measure for a launch that may ask for a model.
-func (m *ModelLaunch) Measure(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
-	return m.MeasureStart(ctx, st, usage, launcher, requested, harness, policy, false)
-}
-
-// MeasureStart is Measure for a launch that named no login and starts on
-// requested. A start billed per use (perUse) has no usage to read: it
-// counts as Unknown. In automatic Claude routing even an unreadable
-// subscription comes before one billed per use.
-func MeasureStart(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback, perUse bool) (Measured, error) {
-	return new(ModelLaunch).MeasureStart(ctx, st, usage, launcher, requested, harness, policy, perUse)
-}
-
-// MeasureStart is MeasureStart for a launch that may ask for a model.
-func (m *ModelLaunch) MeasureStart(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback, perUse bool) (Measured, error) {
-	if policy.Disabled || usage == nil {
-		return nil, nil
+// Usage reports the current login's highest active general usage window.
+func Usage(ctx context.Context, usage QuotaReader, login domain.Account, harness string) (float64, bool) {
+	provider, ok := readUsage(ctx, usage, login, harness)
+	if !ok {
+		return 0, false
 	}
-	if err := m.begin(harness); err != nil {
-		return nil, err
-	}
-	account, err := ResolveLaunchAccount(ctx, st, launcher, string(requested.Member))
-	if err != nil {
-		return nil, nil
-	}
-	requested.Member = account
-	m.perUseStart = perUse
-	used := float64(Unknown)
-	if !perUse {
-		var ok bool
-		used, m.spent, ok = m.usedPercent(ctx, usage, requested, harness)
-		if !ok {
-			if !m.held(requested, harness, Unknown) {
-				return nil, nil
-			}
-			used = Unknown
-			if m.UsageUnknown == nil {
-				used = 100
-			}
-		}
-		settings, err := LoginSettings(ctx, st, requested, harness)
-		if err != nil {
-			return nil, err
-		}
-		used = recordedAs(used, settings)
-	}
-	measured := Measured{requested: used}
-	if used >= 0 && used < ExhaustedPercent && !m.held(requested, harness, used) {
-		return measured, nil
-	}
-	// Even a lone per-use login yields to an authorized shared
-	// subscription whose usage cannot be read.
-	tryUnknown := harness == "claude" && m.UsageUnknown != nil
-	if err := m.measureCandidates(ctx, st, usage, launcher, requested, harness, policy, measured, tryUnknown); err != nil {
-		return nil, err
-	}
-	return measured, nil
-}
-
-// MeasureNext reads the usage Select decides on for a running run whose
-// vendor reported its current login's usage exhausted: current and every
-// login in used count as exhausted, so Select returns current when no other
-// candidate qualifies. A candidate whose usage cannot be read is recorded
-// as Unknown: the run has stopped either way, so Select tries it when no
-// candidate has usage known to be left.
-func MeasureNext(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, used []domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
-	return new(ModelLaunch).MeasureNext(ctx, st, usage, launcher, current, used, harness, policy)
-}
-
-// MeasureNext measures a move for the model the run will resume with.
-func (m *ModelLaunch) MeasureNext(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, used []domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
-	if policy.Disabled || usage == nil {
-		return nil, nil
-	}
-	if err := m.begin(harness); err != nil {
-		return nil, err
-	}
-	measured := Measured{current: 100}
-	for _, account := range used {
-		measured[account] = 100
-	}
-	// An agent with no quota windows is never measured, so its candidates
-	// stay out rather than all reading as Unknown.
-	if err := m.measureCandidates(ctx, st, usage, launcher, current, harness, policy, measured, Reads(harness)); err != nil {
-		return nil, err
-	}
-	return measured, nil
-}
-
-// MeasureAway reads the usage Select decides on for a running run that must
-// leave current, whose owner revoked the share it ran on: current counts as
-// exhausted, and a candidate whose usage cannot be read is Unknown for every
-// agent, so the run moves wherever its agent can run rather than stop.
-func (m *ModelLaunch) MeasureAway(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, current domain.Account, harness string, policy domain.AccountFallback) (Measured, error) {
-	if err := m.begin(harness); err != nil {
-		return nil, err
-	}
-	measured := Measured{current: 100}
-	if err := m.measureCandidates(ctx, st, usage, launcher, current, harness, policy, measured, true); err != nil {
-		return nil, err
-	}
-	return measured, nil
-}
-
-// measureCandidates reads every candidate's usage. One whose usage cannot
-// be read is recorded as Unknown when unknown is set, and at launch unless
-// the candidate is legacy: a launch never fell back on another account's
-// unreadable default login, and one where nobody added a login still does
-// not.
-func (m *ModelLaunch) measureCandidates(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback, measured Measured, unknown bool) error {
-	candidates, err := candidates(ctx, st, launcher, requested, harness, policy)
-	if err != nil {
-		return err
-	}
-	var (
-		mu   sync.Mutex
-		wait sync.WaitGroup
-	)
-	known := maps.Clone(measured)
-	for _, c := range candidates {
-		if _, ok := known[c.account]; ok {
-			continue
-		}
-		if _, err := ResolveLaunchAccount(ctx, st, launcher, string(c.account.Member)); err != nil {
-			continue
-		}
-		wait.Go(func() {
-			used, _, ok := m.usedPercent(ctx, usage, c.account, harness)
-			if !ok && !unknown && c.legacy {
-				return
-			} else if !ok && m.UsageUnknown == nil && ranOutRecently(c.account, harness, time.Now()) {
-				used = 100
-			} else if !ok {
-				used = Unknown
-			} else {
-				used = recordedAs(used, c.settings)
-			}
-			mu.Lock()
-			measured[c.account] = used
-			mu.Unlock()
-		})
-	}
-	wait.Wait()
-	return nil
-}
-
-// Launchable reports whether the launch can run on account as a fallback,
-// without borrowing the owner's agent installation. It runs under the
-// authorization mutex, so it reads local files only.
-type Launchable func(ctx context.Context, account domain.Account) (bool, error)
-
-// Select returns the login launcher's run launches on, from the usage
-// Measure read, for a run in workspaces. The caller has admitted launcher's
-// launch on requested and holds the shared authorization mutex until the
-// scheduler's durable launch boundary, so each candidate needs only its
-// account authorization checked here; a login Measure could not read, or
-// launchable refuses, is never chosen. The usage limits and credits switches
-// are those read here, not at Measure: a login measured OnCredits that may no
-// longer spend them, or whose limit was lowered to what it reads, counts as
-// exhausted, and one whose limit was raised above its reading has usage left.
-// Select records in measured what each comes to, for the caller. A
-// requested login measured as Unknown keeps its place among logins of
-// the same billing kind. Candidates come in three groups: the
-// requested account's other logins in its owner's order; the launcher's own
-// logins when the account is a teammate's and the launcher added logins;
-// and the other accounts, in the policy's order or by most usage left, each
-// served by its first login with usage known to be left. Ranked by usage,
-// a login OnCredits comes after every one with plan usage left. The first with
-// usage known to be left is taken, then an unreadable subscription, then
-// a login billed per use. A nil launchable refuses nothing. When no candidate
-// qualifies, the launch stays on the requested login. A candidate whose
-// check fails is left out like a refused one, so it never fails a launch
-// that can stay on the requested login; excluded joins those failures.
-func Select(ctx context.Context, st store.Store, measured Measured, launcher domain.MemberID, requested domain.Account, harness string, workspaces []domain.WorkspaceID, policy domain.AccountFallback, launchable Launchable) (account domain.Account, excluded error) {
-	account, excluded, _ = new(ModelLaunch).Select(ctx, st, measured, launcher, requested, harness, workspaces, policy, launchable)
-	return account, excluded
-}
-
-// Select is Select for the launch m measured. refusal is a
-// *NoModelUsageError when every login was checked, none can serve, and the
-// requested one, where the launch would stay, reads
-// ExhaustedPercent or more of its own limit. Neither its general windows
-// nor its owner's usage limit alone refuses a launch, nor does another
-// login out of the model.
-func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measured, launcher domain.MemberID, requested domain.Account, harness string, workspaces []domain.WorkspaceID, policy domain.AccountFallback, launchable Launchable) (account domain.Account, excluded, refusal error) {
-	// A reading still held on return is of a login not judged, so exhausted.
-	defer func() {
-		for held, used := range measured {
-			if used > heldAtLimit {
-				measured[held] = 100
-			}
-		}
-	}()
-	if policy.Disabled {
-		return requested, nil, nil
-	}
-	used, ok := measured[requested]
-	if ok && used < ExhaustedPercent {
-		settings, err := LoginSettings(ctx, st, requested, harness)
-		if err != nil {
-			return requested, fmt.Errorf("read the requested login's usage limit and credits: %w", err), nil
-		}
-		used = settledAs(used, settings)
-		measured[requested] = used
-	}
-	if !ok || (used != Unknown && used < ExhaustedPercent && !m.held(requested, harness, used)) {
-		return requested, nil, nil
-	}
-	candidates, err := candidates(ctx, st, launcher, requested, harness, policy)
-	if err != nil {
-		return requested, fmt.Errorf("list fallback accounts: %w", err), nil
-	}
-	for _, c := range candidates {
-		if share, ok := measured[c.account]; ok {
-			measured[c.account] = settledAs(share, c.settings)
-		}
-	}
-	// A requested login held at its limit is judged as a candidate too: one
-	// removed, or no longer the launcher's to use unnamed, is not among them.
-	if used > heldAtLimit {
-		used = measured[requested]
-		if used < ExhaustedPercent && !m.held(requested, harness, used) {
-			return requested, nil, nil
-		}
-	}
-	var (
-		failures []error
-		unknown  *domain.Account
-		perUse   *domain.Account
-		held     *domain.Account
-		best     *domain.Account
-		bestUsed float64
-		credits  *domain.Account
-		served   = map[domain.MemberID]bool{}
-	)
-	if used < ExhaustedPercent {
-		if m.perUseStart && harness == "claude" && m.UsageUnknown != nil {
-			perUse = &requested
-		} else if m.held(requested, harness, used) {
-			held = &requested
-			if used == OnCredits && ranOutRecently(requested, harness, time.Now()) {
-				measured[requested] = 100
-			}
-		} else {
-			unknown = &requested
-		}
-	}
-	for _, c := range candidates {
-		if c.account == requested || (c.group == otherAccounts && served[c.account.Member]) {
-			continue
-		}
-		if _, authErr := ResolveLaunchAccountIn(ctx, st, launcher, string(c.account.Member), workspaces); authErr != nil {
-			if !errors.Is(authErr, permissions.ErrDenied) && !errors.Is(authErr, store.ErrNotFound) {
-				failures = append(failures, &Skip{Account: c.account, Reason: ReasonAccess, Err: authErr})
-			}
-			continue
-		}
-		used, ok := measured[c.account]
-		if !ok || used >= ExhaustedPercent || (used == Unknown && unknown != nil) {
-			continue
-		}
-		if launchable != nil {
-			allowed, launchErr := launchable(ctx, c.account)
-			if launchErr != nil {
-				failures = append(failures, &Skip{Account: c.account, Reason: ReasonAgent, Err: launchErr})
-				continue
-			}
-			if !allowed {
-				continue
-			}
-		}
-		if harness == "claude" && m.UsageUnknown != nil {
-			last, err := m.UsageUnknown(ctx, launcher, c.account, harness)
-			if err != nil {
-				failures = append(failures, &Skip{Account: c.account, Reason: ReasonAgent, Err: err})
-				continue
-			}
-			if last {
-				if perUse == nil && !ranOutRecently(c.account, harness, time.Now()) {
-					perUse = &c.account
-				}
-				continue
-			}
-		}
-		if m.held(c.account, harness, used) {
-			if used == OnCredits && ranOutRecently(c.account, harness, time.Now()) {
-				measured[c.account] = 100
-			}
-			if held == nil || measured[*held] == 100 && measured[c.account] != 100 {
-				held = &c.account
-			}
-			continue
-		}
-		if used == Unknown {
-			unknown = &c.account
-			continue
-		}
-		if c.group != otherAccounts || len(policy.Order) > 0 {
-			return c.account, errors.Join(failures...), nil
-		}
-		if used == OnCredits {
-			if credits == nil || c.account.Member < credits.Member {
-				credits = &c.account
-			}
-			continue
-		}
-		served[c.account.Member] = true
-		if best == nil || used < bestUsed || (used == bestUsed && c.account.Member < best.Member) {
-			best, bestUsed = &c.account, used
-		}
-	}
-	switch {
-	case best != nil:
-		return *best, errors.Join(failures...), nil
-	case credits != nil:
-		return *credits, errors.Join(failures...), nil
-	case unknown != nil:
-		return *unknown, errors.Join(failures...), nil
-	case held != nil && measured[*held] < ExhaustedPercent:
-		// A held subscription comes before per-use unless its plan is
-		// at its limit now and Claude recently refused its credits.
-		return *held, errors.Join(failures...), nil
-	case perUse != nil && (held == nil || measured[*held] >= ExhaustedPercent):
-		return *perUse, errors.Join(failures...), nil
-	}
-	if len(failures) == 0 && m.spent != "" {
-		refusal = &NoModelUsageError{Model: m.spent}
-	}
-	return requested, errors.Join(failures...), refusal
-}
-
-// The reasons Skipped gives launchers for a left-out account. The errors
-// behind them can name member homes and other members, so they stay in the
-// server log.
-const (
-	ReasonAccess = "your access to the account could not be checked"
-	ReasonAgent  = "the account's agent could not be checked"
-	ReasonList   = "the fallback accounts could not be listed"
-)
-
-// Skip is a fallback candidate Select left out because checking it failed.
-type Skip struct {
-	Account domain.Account
-	Reason  string
-	Err     error
-}
-
-func (s *Skip) Error() string { return fmt.Sprintf("account %s: %v", s.Account, s.Err) }
-
-func (s *Skip) Unwrap() error { return s.Err }
-
-// Skipped lists what excluded, Select's second result, left out, each with
-// its reason; a failure to list the candidates names no account.
-func Skipped(excluded error) []protocol.SkippedAccount {
-	if excluded == nil {
-		return nil
-	}
-	errs := []error{excluded}
-	if joined, ok := excluded.(interface{ Unwrap() []error }); ok {
-		errs = joined.Unwrap()
-	}
-	out := make([]protocol.SkippedAccount, 0, len(errs))
-	for _, err := range errs {
-		var skip *Skip
-		if errors.As(err, &skip) {
-			out = append(out, protocol.SkippedAccount{AccountMemberID: string(skip.Account.Member), Error: skip.Reason})
-			continue
-		}
-		out = append(out, protocol.SkippedAccount{Error: ReasonList})
-	}
-	return out
-}
-
-// The groups of candidates, tried in this order.
-const (
-	sameAccount = iota
-	launcherOwn
-	otherAccounts
-)
-
-type candidate struct {
-	account domain.Account
-	group   int
-	// legacy: neither the launcher, the requested account nor the
-	// candidate's account keeps an added login.
-	legacy bool
-	// settings is the login's row, or what LoginSettings gives without one.
-	settings domain.AgentLogin
-}
-
-// candidates lists the logins a run of launcher on requested may move to.
-// The other accounts are policy's order, or launcher and every account
-// shared with launcher; launcher's own logins form a group of their own
-// only when requested is a teammate's and launcher added logins, so a
-// launcher who added none is ranked with the teammates as before logins
-// existed.
-func candidates(ctx context.Context, st store.Store, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback) ([]candidate, error) {
-	_, ownAdded, err := accountLogins(ctx, st, launcher, launcher, harness)
-	if err != nil {
-		return nil, err
-	}
-	var out []candidate
-	involved := ownAdded
-	add := func(member domain.MemberID, group int) (bool, error) {
-		logins, added, listErr := accountLogins(ctx, st, launcher, member, harness)
-		for _, l := range logins {
-			l.group, l.legacy = group, !involved && !added
-			out = append(out, l)
-		}
-		return added, listErr
-	}
-	requestedAdded, err := add(requested.Member, sameAccount)
-	if err != nil {
-		return nil, err
-	}
-	involved = involved || requestedAdded
-	members := policy.Order
-	if len(members) == 0 {
-		owners, err := st.ListAccountOwners(ctx, launcher)
-		if err != nil {
-			return nil, err
-		}
-		members = []domain.MemberID{launcher}
-		for _, owner := range owners {
-			members = append(members, owner.ID)
-		}
-	}
-	ownGroup := requested.Member != launcher && ownAdded && slices.Contains(members, launcher)
-	if ownGroup {
-		if _, err := add(launcher, launcherOwn); err != nil {
-			return nil, err
-		}
-	}
-	for _, member := range members {
-		if member == requested.Member || (ownGroup && member == launcher) {
-			continue
-		}
-		if _, err := add(member, otherAccounts); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-// accountLogins is member's logins of harness that may serve launcher
-// without being named: in their owner's order, automatic, and on for shares
-// unless launcher owns them. A member who added none has their default
-// login alone. added reports whether added logins participate in selection.
-func accountLogins(ctx context.Context, st store.Store, launcher, member domain.MemberID, harness string) (logins []candidate, added bool, err error) {
-	if harness == "codex" {
-		return []candidate{{account: domain.AccountOf(member), settings: unsetLogin}}, false, nil
-	}
-	rows, err := st.ListAgentLogins(ctx, member, harness)
-	if err != nil || len(rows) == 0 {
-		return []candidate{{account: domain.AccountOf(member), settings: unsetLogin}}, false, err
-	}
-	var out []candidate
-	for _, row := range rows {
-		if !row.Automatic || (member != launcher && !row.Shared) {
-			continue
-		}
-		account := domain.AccountOf(member)
-		if row.ID.Added() {
-			account.Login = row.ID
-		}
-		out = append(out, candidate{account: account, settings: row})
-	}
-	return out, hasAddedLogin(rows), nil
-}
-
-func hasAddedLogin(rows []domain.AgentLogin) bool {
-	return slices.ContainsFunc(rows, func(l domain.AgentLogin) bool { return l.ID.Added() })
-}
-
-// unsetLogin is a default login whose owner keeps no row for it, with its
-// usage limit and credits as they start.
-var unsetLogin = domain.AgentLogin{UsageLimit: domain.NoUsageLimit}
-
-// LoginSettings is account's login of harness, with its owner's usage limit
-// and usage credits switch.
-func LoginSettings(ctx context.Context, st store.Store, account domain.Account, harness string) (domain.AgentLogin, error) {
-	logins, err := st.ListAgentLogins(ctx, account.Member, harness)
-	id := cmp.Or(account.Login, domain.DefaultLogin)
-	if i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == id }); i >= 0 {
-		return logins[i], err
-	}
-	return unsetLogin, err
-}
-
-// atReading is what a login whose windows read used comes to by its owner's
-// settings: used itself below its limit, and 100 at a usage limit its owner
-// lowered. At the plan's it is OnCredits where its owner lets sessions spend
-// its usage credits, unless it ran out, which no read shows and the caller
-// checks.
-func atReading(used float64, login domain.AgentLogin) float64 {
-	switch {
-	case !exhausted(used, login.UsageLimit):
-		return used
-	case login.UsageLimit < domain.NoUsageLimit:
-		return 100
-	case login.SpendsCredits():
-		return OnCredits
-	}
-	return used
-}
-
-// recordedAs is the value Measure records for a login whose windows read
-// used, for Select to judge again: at a usage limit its owner lowered, the
-// reading over heldAtLimit.
-func recordedAs(used float64, login domain.AgentLogin) float64 {
-	if login.UsageLimit < domain.NoUsageLimit && exhausted(used, login.UsageLimit) {
-		return heldAtLimit + used
-	}
-	return atReading(used, login)
-}
-
-// settledAs is what a value Measure recorded comes to by login's settings
-// now. One from ExhaustedPercent to 100 stays: it can stand for a login its
-// run already used.
-func settledAs(used float64, login domain.AgentLogin) float64 {
-	switch {
-	case used > heldAtLimit:
-		return atReading(used-heldAtLimit, login)
-	case used == OnCredits && !login.SpendsCredits(),
-		used >= 0 && used < ExhaustedPercent && exhausted(used, login.UsageLimit):
-		return 100
-	}
-	return used
+	return highestUsed(provider, windows[harness], time.Now())
 }
 
 // readUsage reads account's current quota for harness, waiting at most
 // ReadTimeout.
 func readUsage(ctx context.Context, usage QuotaReader, account domain.Account, harness string) (quota.Provider, bool) {
+	if usage == nil || !Reads(harness) {
+		return quota.Provider{}, false
+	}
 	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
 	defer cancel()
 	var (
@@ -744,48 +128,6 @@ func highestUsed(provider quota.Provider, ids []string, now time.Time) (used flo
 	return used, reported
 }
 
-// ResolveRunLogin is ResolveLaunchAccountIn for the login a run is on: an
-// actor who does not own it also needs its owner to have left it on for
-// shares. Every check that asks whether a member holds a share of a run's
-// account asks this.
-func ResolveRunLogin(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID) error {
-	return ResolveLoginShared(ctx, st, actor, run.Account(), run.Harness, workspaces)
-}
-
-// ResolveLoginShared is ResolveRunLogin for a session on login, which
-// actor need not own if its owner left it on for shares. Its automatic
-// switch governs which login is chosen next, not a session already on it
-// or a move already committed to it.
-func ResolveLoginShared(ctx context.Context, st store.Store, actor domain.MemberID, login domain.Account, harness string, workspaces []domain.WorkspaceID) error {
-	if _, err := ResolveLaunchAccountIn(ctx, st, actor, string(login.Member), workspaces); err != nil || actor == login.Member {
-		return err
-	}
-	return LoginShared(ctx, st, login, harness)
-}
-
-// LoginShared refuses login for a member who does not own it unless its
-// owner left it on for shares, wrapping ErrOffForShares when they turned it
-// off. A member who keeps no login rows has only the default login, which
-// is on for shares.
-func LoginShared(ctx context.Context, st store.Store, login domain.Account, harness string) error {
-	logins, err := st.ListAgentLogins(ctx, login.Member, harness)
-	if err != nil || len(logins) == 0 {
-		return err
-	}
-	id := cmp.Or(login.Login, domain.DefaultLogin)
-	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == id })
-	switch {
-	case i < 0:
-		return fmt.Errorf("%w: login %s of this account is not shared with you", permissions.ErrDenied, id)
-	case !logins[i].Shared:
-		return fmt.Errorf("%w: login %s of this account is not shared with you: %w", permissions.ErrDenied, id, ErrOffForShares)
-	}
-	return nil
-}
-
-// runOutFor is how long a login whose usage cannot be read, or that spends
-// usage credits, is passed over after its owner's session reported it run
-// out.
 const runOutFor = 30 * time.Minute
 
 type runOut struct {
@@ -793,44 +135,17 @@ type runOut struct {
 	agent   string
 }
 
-// ResolveLoginUse is ResolveLaunchAccountIn for a container that mounts
-// login in actor's session: a login actor does not own must also be on for
-// shares and automatic, as provisioning requires. A member who keeps no
-// login rows has only the default login, which needs the share alone.
-func ResolveLoginUse(ctx context.Context, st store.Store, actor domain.MemberID, login domain.Account, harness string, workspaces []domain.WorkspaceID) error {
-	if _, err := ResolveLaunchAccountIn(ctx, st, actor, string(login.Member), workspaces); err != nil || actor == login.Member {
-		return err
-	}
-	logins, err := st.ListAgentLogins(ctx, login.Member, harness)
-	if err != nil || (len(logins) == 0 && !login.Login.Added()) {
-		return err
-	}
-	id := cmp.Or(login.Login, domain.DefaultLogin)
-	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == id })
-	switch {
-	case i < 0:
-		return fmt.Errorf("%w: login %s of this account is not available to you", permissions.ErrDenied, id)
-	case !logins[i].Shared:
-		return fmt.Errorf("%w: login %s of this account is not available to you: %w", permissions.ErrDenied, id, ErrOffForShares)
-	case !logins[i].Automatic:
-		return fmt.Errorf("%w: login %s of this account is not available to you: %w", permissions.ErrDenied, id, errAutomaticOff)
-	}
-	return nil
+func ResolveRunLogin(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID) error {
+	return ResolveLoginUse(ctx, st, actor, run.Account(), run.Harness, workspaces)
 }
 
-var (
-	// ErrOffForShares is a login its owner turned off for shares.
-	ErrOffForShares = errors.New("its owner turned it off for shares")
-	errAutomaticOff = errors.New("its owner turned it automatic off, so only they start sessions on it")
-)
+func ResolveLoginUse(ctx context.Context, st store.Store, actor domain.MemberID, login domain.Account, _ string, _ []domain.WorkspaceID) error {
+	_, err := ResolveLaunchAccount(ctx, st, actor, string(login.Member))
+	return err
+}
 
-// ResolveRunResume returns the login actor's resume of run builds its
-// sandbox on: chosen, or the login the session records when actor names
-// none. The sandbox mounts the login again, so it must still exist, and
-// actor and the member whose home it mounts need access. With login rows,
-// ResolveLoginUse also checks the session's owner, except on the default
-// Codex login, whose rules stay the same when a private login is added.
-// A refusal lists any other logins a resume may name.
+// ResolveRunResume never switches logins on its own. A missing named
+// login can only be replaced by an explicit choice of the same member.
 func ResolveRunResume(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, workspaces []domain.WorkspaceID, chosen *domain.Account) (domain.Account, error) {
 	if run.Harness == "codex" && (run.AccountLogin.Added() || chosen != nil && chosen.Login.Added()) {
 		if chosen != nil {
@@ -846,40 +161,24 @@ func ResolveRunResume(ctx context.Context, st store.Store, actor domain.MemberID
 	if !errors.Is(err, permissions.ErrDenied) && !errors.Is(err, store.ErrNotFound) {
 		return recorded, err
 	}
-	owners, listErr := st.ListAccountOwners(ctx, actor)
+	if actor != run.HomeMember() {
+		return recorded, err
+	}
+	logins, listErr := st.ListAgentLogins(ctx, actor, run.Harness)
 	if listErr != nil {
 		return recorded, errors.Join(err, listErr)
 	}
-	members := []domain.MemberID{actor}
-	for _, owner := range owners {
-		members = append(members, owner.ID)
-	}
 	var usable []string
-	for _, member := range members {
-		logins, listErr := st.ListAgentLogins(ctx, member, run.Harness)
-		if listErr != nil {
-			return recorded, errors.Join(err, listErr)
+	for _, login := range logins {
+		if login.ID.Added() && login.ID != recorded.Login && run.Harness != "codex" {
+			usable = append(usable, fmt.Sprintf("%s/%s (%s)", actor, login.ID, login.Name))
 		}
-		if len(logins) == 0 {
-			logins = []domain.AgentLogin{{ID: domain.DefaultLogin}}
-		}
-		for _, login := range logins {
-			if run.Harness == "codex" && login.ID.Added() {
-				continue
-			}
-			account := domain.AccountOf(member)
-			name := account.String()
-			if login.ID.Added() {
-				account.Login = login.ID
-				name = fmt.Sprintf("%s (%s)", account, login.Name)
-			}
-			if account != recorded && resumeLoginUse(ctx, st, actor, run, account, workspaces) == nil {
-				usable = append(usable, name)
-			}
-		}
+	}
+	if recorded.Login.Added() || recorded.Member != actor {
+		usable = append(usable, string(actor))
 	}
 	if len(usable) == 0 {
-		return recorded, fmt.Errorf("%w; no other login is open to this session, so add one, or ask the login's owner to turn it on again", err)
+		return recorded, err
 	}
 	return recorded, fmt.Errorf("%w; resume the session on another login: %s", err, strings.Join(usable, ", "))
 }
@@ -887,31 +186,21 @@ func ResolveRunResume(ctx context.Context, st store.Store, actor domain.MemberID
 // resumeLoginUse refuses account as the login a sandbox built for actor's
 // resume of run mounts.
 func resumeLoginUse(ctx context.Context, st store.Store, actor domain.MemberID, run *domain.Run, account domain.Account, workspaces []domain.WorkspaceID) error {
+	if err := ResolveLoginUse(ctx, st, actor, account, run.Harness, workspaces); err != nil {
+		return err
+	}
+	if actor != run.HomeMember() || actor != account.Member {
+		return fmt.Errorf("%w: resume only in your own environment", permissions.ErrDenied)
+	}
+	if !account.Login.Added() {
+		return nil
+	}
 	logins, err := st.ListAgentLogins(ctx, account.Member, run.Harness)
 	if err != nil {
 		return err
 	}
-	if account.Login.Added() && !slices.ContainsFunc(logins, func(l domain.AgentLogin) bool { return l.ID == account.Login }) {
+	if !slices.ContainsFunc(logins, func(l domain.AgentLogin) bool { return l.ID == account.Login }) {
 		return fmt.Errorf("%w: login %s of this account was removed", permissions.ErrDenied, account.Login)
-	}
-	if len(logins) == 0 {
-		for _, member := range []domain.MemberID{actor, run.HomeMember()} {
-			if _, err = ResolveLaunchAccountIn(ctx, st, member, string(account.Member), workspaces); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	members := []domain.MemberID{actor, run.MemberID, run.HomeMember()}
-	// Adding a private Codex login also creates a default row. Preserve
-	// the default session's share checks across a handoff.
-	if run.Harness == "codex" && !account.Login.Added() {
-		members = []domain.MemberID{actor, run.HomeMember()}
-	}
-	for _, member := range members {
-		if err := ResolveLoginUse(ctx, st, member, account, run.Harness, workspaces); err != nil {
-			return err
-		}
 	}
 	return nil
 }

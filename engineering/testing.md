@@ -328,7 +328,7 @@ script committed to the test repository).
 | `TestIntegrationRestart*`, `TestIntegrationUpgradeFromReleaseMidTurn` | Sessions through server restarts and updates ([Restart acceptance](#restart-acceptance)) |
 | `TestIntegrationServerGateway` | The dashboard the server hosts on the tailnet |
 | `TestIntegrationConnectorFlows` | A ChatGPT connector, over OAuth and MCP, launching, messaging, answering and stopping enhanced sessions |
-| `TestIntegrationSeveralLogins*` | Several Claude Code logins through the built CLI: add a login on a terminal, launch, run out on cue, move to the added login, run out there too; and a member with one login, unchanged |
+| `TestIntegrationSeveralLogins*` | Add a personal Claude Code login through the built CLI, launch on the default login and hit a usage limit on cue. The session ends on the default login, just as it does for a member with one login. |
 
 ```sh
 sudo env "PATH=$PATH" "HOME=$HOME" make test-integration \
@@ -882,9 +882,7 @@ short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
 Enhanced Codex session with a 429 whose error type is `usage_limit_reached`,
 the mock's `limit` step. The real adapter returns it from `session/prompt` as
 a `usageLimitExceeded` error, and the run must end needing you with the reason
-`Usage limit reached on Ada's account; no other account is shared to fall back
-on`. The suite has no second Codex login, so it does not show the session
-moving to one.
+`Usage limit reached on Ada's account`.
 `TestIntegrationRealCodexStartsBesideSavedConversations`
 (`internal/server/realagents_codex_saved_integration_test.go`) starts the real
 Codex with an empty database directory beside 20 saved conversations: it must
@@ -1028,7 +1026,7 @@ The scenarios and their expected checks are in
 `internal/assistant/eval/testdata/scenarios.json`: a rough voice request, a
 question, a research-only request, a prohibition, hostile pasted text, a saved
 preference against a one-off override, two members with different defaults, a
-launch with no dashboard view, a shared account, an unavailable saved target,
+launch with no dashboard view, an unavailable saved target,
 merged against released, a failing PR behind a success report, a reopened session, and two turns the assistant starts on its own that read text giving orders: a session's report and a pull request comment from a login that is no member. The reads scenarios
 cover the tools behind `assistant-access`: a disk-full report, a green-CI claim
 against a failing check, a capture the agent can see and the same one it
@@ -1823,6 +1821,45 @@ by digest, with packages from a dated snapshot, so two builds give the same
 SHA-256; compare them after changing either file. The build fails, naming
 the options, when a line of the config does not reach the kernel's
 `.config` because something it depends on is off.
+
+`make kernel` also needs GNU tar, xz and SHA-256 tools on the host. It
+writes `dist/aether-vmlinux-x86_64-source.tar` beside the kernel. After
+checking the archive against the signed release manifest, extract it into
+an empty directory and follow its `README`. The original kernel.org
+`.tar.xz` is inside, with its pinned digest, not a download link. The
+config fragment, resulting `.config`, build scripts and toolchain recipe
+are included. `vmlinux.sha256` checks the rebuilt binary, not the source
+archive. Cloudfield's GPL v3 terms do not replace Linux's GPL v2 terms.
+
+**Older releases.** Work locally in a disposable, trusted checkout of the
+exact commit recorded in the verified release manifest, separate from the
+current checkout. Review that commit's `vm.mk` and `images/kernel/build.sh`:
+these commands apply to the unmodified Linux tarball recipe with a final
+`objcopy` followed by cleanup. Set `PACK` to the absolute path of the
+current `images/kernel/source.sh` and `EXPECTED` to the **published**
+`aether-vmlinux-x86_64` SHA-256 from that manifest. In the disposable tree:
+
+```sh
+set -eu
+mkdir kernel-cache
+# Save the effective config before the original script deletes its workdir.
+cp images/kernel/build.sh original-build.sh
+sed '/^objcopy /a cp .config "$out.config"' original-build.sh > images/kernel/build.sh
+make kernel KERNEL_CACHE="$PWD/kernel-cache"
+cp original-build.sh images/kernel/build.sh
+sh "$PACK" . kernel-cache dist "$EXPECTED"
+(cd dist && sha256sum aether-vmlinux-x86_64-source.tar > aether-vmlinux-x86_64-source.tar.sha256)
+```
+
+This rebuild needs Docker and access to the pinned build inputs. If the
+original binary, `.config` and verified source cache were retained, use
+them instead of rebuilding, with `.config` named
+`dist/aether-vmlinux-x86_64.config`. Stop on any mismatch or different
+recipe; never substitute a nearby tag. Verify the archive's inner checksums
+and rebuild in isolation before supplying the archive and its separate
+checksum beside that tag's downloads. Have the release owner authenticate
+the supplement separately and confirm access; the historical signed
+manifest cannot attest to new files. Do not replace existing release files.
 
 On a KVM host, `TestKVMStandardImageRunsDocker` ([VM tests](#vm-tests))
 checks that a change still boots an image and runs Docker in it: it builds

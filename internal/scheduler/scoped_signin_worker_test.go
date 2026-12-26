@@ -299,7 +299,7 @@ func TestEveryOtherSignInIsRefusedWhereTheyRunOnWorkers(t *testing.T) {
 		want  string
 	}{
 		"a new login": {func() error {
-			_, err := e.sched.BeginLoginSignIn(ctx, member, "claude", "work", false, false, nil)
+			_, err := e.sched.BeginLoginSignIn(ctx, member, "claude", "work", false, nil)
 			return err
 		}, only},
 		"an added login again": {func() error {

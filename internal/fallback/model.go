@@ -9,72 +9,40 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/quota"
 )
 
-// ModelLaunch measures and selects for one launch that may ask for a model.
-// Its reading is the highest of the general windows and the model's own.
-// A recent refusal moves a usable subscription behind other subscriptions.
+// ModelLaunch checks the requested model on the selected login only.
 type ModelLaunch struct {
-	// Model is the model asked for, as the launch names it.
 	Model string
-	// Payer names what signs the agent in whatever the login, empty when
-	// nothing does. Where something does, no login's usage limits a model.
 	Payer func() (string, error)
-	// UsageUnknown checks the local billing kind, independently of the
-	// usage response. Per-use and unidentified logins come last.
-	UsageUnknown func(context.Context, domain.MemberID, domain.Account, string) (bool, error)
-
-	// asked: the usage of Model counts in this measure.
-	asked       bool
-	perUseStart bool
-	// spent names the model the requested login refused or exhausted.
-	spent string
 }
 
-// NoModelUsageError refuses a launch whose model no login has usage left
-// for. Model is its name in the usage read or the launch.
 type NoModelUsageError struct{ Model string }
 
 func (e *NoModelUsageError) Error() string {
-	return fmt.Sprintf("No login has %s usage left; choose another model", e.Model)
+	return fmt.Sprintf("This login has no %s usage left; choose another model", e.Model)
 }
 
-// begin starts a measure, dropping what an earlier one of the launch read.
-func (m *ModelLaunch) begin(harness string) error {
-	m.asked, m.spent, m.perUseStart = false, "", false
-	if m.Model == "" || harness != "claude" {
-		return nil
+func (m *ModelLaunch) Check(ctx context.Context, usage QuotaReader, launcher domain.MemberID, login domain.Account, harness string) error {
+	owner, err := ResolveLaunchAccount(ctx, nil, launcher, string(login.Member))
+	if err != nil || harness != "claude" || m.Model == "" {
+		return err
 	}
-	payer, err := m.Payer()
-	m.asked = err == nil && payer == ""
-	return err
-}
-
-// usedPercent reports the highest used share of account's quota windows in
-// force for harness, the model's own included. spent is what usage calls the
-// model where its own limit reads ExhaustedPercent or more. ok is false when
-// that usage cannot be read: an agent without readable quota, a missing or
-// API-key login, a failed or stale read, or a row reporting none of those
-// windows.
-func (m *ModelLaunch) usedPercent(ctx context.Context, usage QuotaReader, account domain.Account, harness string) (used float64, spent string, ok bool) {
-	ids := windows[harness]
-	if ids == nil {
-		return 0, "", false
-	}
-	provider, ok := readUsage(ctx, usage, account, harness)
-	if !ok {
-		return 0, "", false
-	}
-	now := time.Now()
-	used, ok = highestUsed(provider, ids, now)
-	if !m.asked {
-		return used, "", ok
-	}
-	for _, own := range quota.ModelWindows(provider.Windows, m.Model, now) {
-		used, ok = max(used, own.UsedPercent), true
-		if own.UsedPercent >= ExhaustedPercent {
-			spent = own.Model
+	if m.Payer != nil {
+		if payer, err := m.Payer(); err != nil || payer != "" {
+			return err
 		}
 	}
-	return used, spent, ok
+	login.Member = owner
+	if provider, ok := readUsage(ctx, usage, login, harness); ok {
+		for _, window := range quota.ModelWindows(provider.Windows, m.Model, time.Now()) {
+			if window.UsedPercent >= ExhaustedPercent {
+				return &NoModelUsageError{Model: window.Model}
+			}
+		}
+	}
+	if m.refused(login, time.Now()) {
+		return &NoModelUsageError{Model: m.Model}
+	}
+	return nil
 }
 
 // ModelRefusal holds a login back until a matching reset or a timeout.
@@ -116,15 +84,7 @@ func NoteModelRunOut(account domain.Account, model string, providers []quota.Pro
 	remember(runOut{account, "claude"}, model, refusal, at)
 }
 
-func (m *ModelLaunch) held(account domain.Account, harness string, used float64) bool {
-	now := time.Now()
-	return m.refused(account, now) || (used == Unknown || used == OnCredits) && ranOutRecently(account, harness, now)
-}
-
 func (m *ModelLaunch) refused(account domain.Account, now time.Time) bool {
-	if !m.asked {
-		return false
-	}
 	held := modelRefusals(account, now)
 	if _, ok := held[m.Model]; ok {
 		return true

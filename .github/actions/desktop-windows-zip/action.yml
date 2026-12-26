@@ -195,6 +195,11 @@ runs:
         APP: ${{ steps.package.outputs.app }}
         ZIP: ${{ runner.temp }}/aether-desktop-windows-${{ inputs.arch }}.zip
       run: |
+        # Keep the application's terms distinct from Electron's and Chromium's.
+        test -s "$APP/LICENSE.electron.txt"
+        test -s "$APP/LICENSES.chromium.html"
+        cp LICENSE "$APP/LICENSE.cloudfield.txt"
+        cp NOTICE "$APP/NOTICE.cloudfield.txt"
         python - "$APP" "$ZIP" <<'PY'
         import os, sys, zipfile
         root, out = sys.argv[1], sys.argv[2]

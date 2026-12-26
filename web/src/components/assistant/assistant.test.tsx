@@ -15,7 +15,7 @@ import { assistantSessionID } from '@/store/assistant'
 import { refreshAssistant } from '@/store/assistant-stream'
 import { viewSyncDelay } from '@/store/view-context'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
-import { alice, bob, serverInfo, workspace } from '@/test/fixtures'
+import { alice, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import { atViewport } from '@/test/viewport'
 
@@ -583,24 +583,20 @@ describe('queue', () => {
 })
 
 describe('confirmations', () => {
-  it('says what a launch starts and on whose account, and renders a message readably', async () => {
-    useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } })
+  it('says what a launch starts, and renders a message readably', async () => {
     const aside = await openPanel()
     acpOpen()
     assistantSocket().send({ status: status({ confirmations: [
-      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api on "Bob"\'s account, falling back to "mem_carol"\'s account in order: "Fix the flaky login test…"', other_member: true, other_owner: 'Bob', params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', model: 'opus', account_member_id: 'mem_bob', fallback_account_member_ids: ['mem_carol'], task: 'Fix the flaky login test\nthen open a PR' } },
+      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api: "Fix the flaky login test…"', params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', model: 'opus', task: 'Fix the flaky login test\nthen open a PR' } },
       { ...stop, id: 'm', method: 'run.inject', summary: 'Message a session', params: { run_id: 'run_9', message: 'Please stop and summarise' } },
     ] }) })
-    const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude \(acp\) in api on "Bob"'s account/ })
-    expect(within(launch).getByText('Launch claude (acp) in api on "Bob"\'s account, falling back to "mem_carol"\'s account in order')).toBeDefined()
-    expect(within(launch).getByText("Bob's account pays for this launch, so this asks even with auto-approval on.")).toBeDefined()
+    const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude \(acp\) in api/ })
+    expect(within(launch).getByText('Launch claude (acp) in api')).toBeDefined()
     const rows = Object.fromEntries(within(launch).getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent]))
     expect(rows).toEqual({
       Kind: 'Session: one agent on one task',
       Workspace: 'ws_1',
       Agent: 'Claude Code opus (Enhanced)',
-      Account: "Bob's account, shared with you",
-      Fallback: 'Then mem_carol',
       Permission: 'default',
       Task: 'Fix the flaky login test\nthen open a PR',
       'You hear back': hearBack.run,
@@ -610,35 +606,20 @@ describe('confirmations', () => {
     expect(within(inject).getByText('Please stop and summarise')).toBeDefined()
   })
 
-  it('names a fallback of your own account alone your logins only', async () => {
-    useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } })
-    const aside = await openPanel()
-    acpOpen()
-    assistantSocket().send({ status: status({ confirmations: [
-      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (acp) in api: "Add the export"',
-        params: { workspace_id: 'ws_1', harness: 'claude', mode: 'acp', fallback_account_member_ids: [alice.id], task: 'Add the export' }, defaults: { applied: ['fallback'] } },
-    ] }) })
-    const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude/ })
-    const rows = Object.fromEntries(within(launch).getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent]))
-    expect(rows.Fallback).toBe('Your logins only')
-  })
-
   it('says which launch choices match saved defaults and what the launch asks for instead of a saved one', async () => {
-    useStore.setState({ members: { [alice.id]: alice, [bob.id]: bob } })
     const aside = await openPanel()
     acpOpen()
     assistantSocket().send({ status: status({ confirmations: [
-      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (tui) in api on "Bob"\'s account (your saved default), no fallback: "Add the export"',
-        params: { workspace_id: 'ws_1', harness: 'claude', mode: 'tui', account_member_id: 'mem_bob', no_fallback: true, task: 'Add the export' },
-        defaults: { applied: ['harness', 'account_member_id', 'fallback'], skipped: [{ field: 'mode', reason: 'this launch asks for tui' },
+      { ...stop, id: 'l', method: 'run.launch', summary: 'Launch claude (tui) in api: "Add the export"',
+        params: { workspace_id: 'ws_1', harness: 'claude', mode: 'tui', task: 'Add the export' },
+        defaults: { applied: ['harness'], skipped: [{ field: 'mode', reason: 'this launch asks for tui' },
           { field: 'model', reason: "this launch leaves it to Cloudfield's default" }] } },
     ] }) })
     const launch = await within(aside).findByRole('group', { name: /^Approve this action\? Launch claude/ })
     const rows = Object.fromEntries(within(launch).getAllByRole('term').map((term) => [term.textContent, term.nextElementSibling?.textContent]))
-    expect(rows['Matches your saved defaults']).toBe('agent, account, fallback')
+    expect(rows['Matches your saved defaults']).toBe('agent')
     expect(rows['Saved mode not used']).toBe('this launch asks for tui')
     expect(rows['Saved model not used']).toBe("this launch leaves it to Cloudfield's default")
-    expect(rows.Account).toBe("Bob's account, shared with you")
   })
 
   it("shows the assistant's reason and a template's whole task as their own rows", async () => {
@@ -1336,9 +1317,9 @@ describe('approval rules', () => {
     ...stop,
     id: 'c3',
     method: 'run.launch',
-    summary: 'Launch claude (acp) in api, no fallback: "Fix the flaky login test"',
-    params: { workspace_id: workspace.id, harness: 'claude', mode: 'acp', no_fallback: true, task: 'Fix the flaky login test' },
-    rule: { wording: 'Always approve launches of Claude Code (Enhanced) in api on your account, permission default, no fallback, for any task' },
+    summary: 'Launch claude (acp) in api: "Fix the flaky login test"',
+    params: { workspace_id: workspace.id, harness: 'claude', mode: 'acp', task: 'Fix the flaky login test' },
+    rule: { wording: 'Always approve launches of Claude Code (Enhanced) in api on your account, permission default, for any task' },
   }
   const card = (aside: HTMLElement) => within(aside).findByRole('group', { name: `Approve this action? ${launch.summary}` })
 

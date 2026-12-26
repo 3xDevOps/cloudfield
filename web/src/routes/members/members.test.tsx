@@ -73,9 +73,8 @@ describe('members page', () => {
     expect(await within(row('Bob')).findByText('@mem_bob-gh')).toBeDefined()
   })
 
-  it('lists each member with login, role, account sharing and when they were last seen', async () => {
+  it('lists each member with login, role and when they were last seen', async () => {
     const client = api({
-      accountList: vi.fn(async () => ({ accounts: [alice, bob], shared_with: [] })),
       memberList: vi.fn(async () => ({ members: [alice, bob, vera] })),
     })
     seed({
@@ -87,11 +86,8 @@ describe('members page', () => {
     })
     render(<MembersRoute params={{}} client={client} />)
 
-    await waitFor(() => expect(within(row('Bob')).getByText('Shares with you')).toBeDefined())
-    expect(within(row('Bob')).getByText('Online')).toBeDefined()
+    expect(await within(row('Bob')).findByText('Online')).toBeDefined()
     expect(within(row('Bob')).getByRole('combobox', { name: 'Role of Bob' }).textContent).toBe('Collaborator')
-    expect(within(row('Bob')).getByRole('switch', { name: 'Bob can use my agent logins' }).getAttribute('aria-checked')).toBe('false')
-    expect(within(row('Bob')).getByText('Can use my agent logins')).toBeDefined()
     expect(row('Vera').textContent).toMatch(/seen .+ ago/)
     expect(within(row('Vera')).queryByText('Shares with you')).toBeNull()
     expect(within(row('Alice')).getByText('(you)')).toBeDefined()

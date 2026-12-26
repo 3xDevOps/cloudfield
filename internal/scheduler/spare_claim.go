@@ -327,7 +327,7 @@ func (s *Scheduler) spareFor(ctx context.Context, sp *spare, launch *domain.Run,
 			return nil, nil, nil, "the member's profile changed"
 		}
 	}
-	run.Task, run.Model, run.Effort, run.Fallback, run.Via = launch.Task, launch.Model, launch.Effort, launch.Fallback, launch.Via
+	run.Task, run.Model, run.Effort, run.Via = launch.Task, launch.Model, launch.Effort, launch.Via
 	run.BaseSource, run.BaseCheckedAt = launch.BaseSource, launch.BaseCheckedAt
 	if err = s.checkRunReach(ctx, run); err != nil {
 		return nil, nil, nil, "check workspace access: " + err.Error()

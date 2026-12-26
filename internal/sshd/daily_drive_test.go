@@ -801,30 +801,16 @@ func TestTerminalStartRunsTheShellItShows(t *testing.T) {
 	}
 }
 
-// TestTerminalStartCardNamesHomeAndSignIn: on a shared account the start
-// card says the shell runs with the session owner's home and identity, and
-// names the account whose agent sign-in the sandbox holds apart.
-func TestTerminalStartCardNamesHomeAndSignIn(t *testing.T) {
+func TestTerminalStartCardCannotUseAnotherMembersLogin(t *testing.T) {
 	t.Parallel()
 	e, _ := newDriveEnv(t)
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	if _, err := e.db.ShareAccount(t.Context(), bob.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
 	e.run.AccountMemberID = bob.ID
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)
 	}
-	card := mustDriveCard(t, e, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)})
-	lines := map[string]string{}
-	for _, l := range card.Card.Lines {
-		lines[l.Label] = l.Value
-	}
-	if lines["Runs with"] != "your Cloudfield home and git identity" || lines["Runs as"] != "" || lines["Agent sign-in"] != "Bob's, shared with you" {
-		t.Fatalf("start card lines = %+v", card.Card.Lines)
-	}
-	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) || factValueOf(card.Card.Facts, "agent_login") != string(bob.ID) {
-		t.Fatalf("start card facts = %+v", card.Card.Facts)
+	if _, perr := driveCard(t, e, e.member.ID, protocol.DailyDriveParams{Action: protocol.DailyDriveTerminalStart, RunID: string(e.run.ID)}); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("terminal on another member's login = %v, want denied", perr)
 	}
 }
 
@@ -834,10 +820,7 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 	t.Parallel()
 	e, _ := newDriveEnv(t)
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	if _, err := e.db.ShareAccount(t.Context(), e.member.ID, bob.ID); err != nil {
-		t.Fatal(err)
-	}
-	e.run.HomeMemberID, e.run.MemberID = e.member.ID, bob.ID
+	e.run.HomeMemberID, e.run.MemberID, e.run.AccountMemberID = e.member.ID, bob.ID, bob.ID
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)
 	}
@@ -850,7 +833,7 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 		lines[l.Label] = l.Value
 	}
 	home := cmp.Or(e.member.DisplayName, string(e.member.ID))
-	if lines["Session"] != "yours" || lines["Runs with"] != home+"'s Cloudfield home and git identity" || lines["Runs as"] != "" || lines["Agent sign-in"] != home+"'s" {
+	if lines["Session"] != "yours" || lines["Runs with"] != home+"'s Cloudfield home and git identity" || lines["Runs as"] != "" || lines["Agent sign-in"] != "yours" {
 		t.Fatalf("start card lines = %+v", card.Card.Lines)
 	}
 	if factValueOf(card.Card.Facts, "member") != string(e.member.ID) {
@@ -866,12 +849,12 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 	if drivePin(&driveChange{card: moved}) == drivePin(&driveChange{card: card.Card}) {
 		t.Fatal("the start card's pin leaves out whose home the shell runs in")
 	}
-	e.run.AccountMemberID = bob.ID
+	e.run.HomeMemberID = bob.ID
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)
 	}
-	if _, perr := runDrive(t, e, bob.ID, "card-sign-in-moved", card, card.Params); perr == nil || perr.Code != protocol.CodeConflict {
-		t.Fatalf("start after the agent sign-in changed = %+v, want refused", perr)
+	if _, perr := runDrive(t, e, bob.ID, "card-home-moved", card, card.Params); perr == nil || perr.Code != protocol.CodeConflict {
+		t.Fatalf("start after the home changed = %+v, want refused", perr)
 	}
 }
 
@@ -916,9 +899,6 @@ func TestTerminalStartCardNamesARestrictedSandbox(t *testing.T) {
 	on.Store(false)
 	check("a restricted session with assistant-carry-answers off", e.member.ID, restricted)
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	if _, err := e.db.ShareAccount(t.Context(), e.member.ID, bob.ID); err != nil {
-		t.Fatal(err)
-	}
 	e.run.HomeMemberID, e.run.MemberID = e.member.ID, bob.ID
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)

@@ -15,43 +15,37 @@ import (
 
 // On a server that runs sessions as VMs, an added login is mounted as on
 // Docker, by subpaths the guest checks before the session runs: the
-// owner's own, a teammate's on a shared one, and the sign-in's. The
+// member's session and the sign-in itself. The
 // Console rule for Isolated sessions still holds.
 func TestAddedLoginsRunOnSessionVMs(t *testing.T) {
 	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared := newShareEnv(t, func(c *Config) {
+	shared := newAccountEnv(t, func(c *Config) {
 		c.Logins = logins
 		c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
 	})
 	writeHomeFile(t, shared.adaHome, ".claude.json", `{"numStartups":2}`)
-	e := &loginShareEnv{shareEnv: shared, logins: logins}
+	e := &personalLoginEnv{accountEnv: shared, logins: logins}
 	if !e.sched.sessionVMs() {
 		t.Fatal("the scheduler does not run sessions as VMs")
 	}
-	if _, err = e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
+	account := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
+	run, launchErr := e.launchOn(t, account, "")
+	if launchErr != nil {
+		t.Fatalf("a launch on %s: %v", account.Login, launchErr)
 	}
-	own := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
-	team := e.addLogin(t, e.owner.ID, "lgn-team000000", "team", workLogin)
-	for _, account := range []domain.Account{own, team} {
-		run, launchErr := e.launchOn(t, account, "")
-		if launchErr != nil {
-			t.Fatalf("a launch on %s: %v", account.Login, launchErr)
+	waitFor(t, "the session's VM", func() bool { return e.rt.byName(string(run.ID)) != nil })
+	dir, _ := e.logins.Path(account.Member, "claude", account.Login)
+	mounted := map[string]bool{}
+	for _, m := range e.rt.byName(string(run.ID)).spec.Mounts {
+		if m.HostPath == dir {
+			mounted[m.Subpath+map[bool]string{true: " ro", false: " rw"}[m.ReadOnly]] = true
 		}
-		waitFor(t, "the session's VM", func() bool { return e.rt.byName(string(run.ID)) != nil })
-		dir, _ := e.logins.Path(account.Member, "claude", account.Login)
-		mounted := map[string]bool{}
-		for _, m := range e.rt.byName(string(run.ID)).spec.Mounts {
-			if m.HostPath == dir {
-				mounted[m.Subpath+map[bool]string{true: " ro", false: " rw"}[m.ReadOnly]] = true
-			}
-		}
-		if !mounted[memberhome.LoginCredentials+" rw"] || !mounted[memberhome.LoginAnthropic+" ro"] || len(mounted) != 2 {
-			t.Fatalf("a session on %s mounts %v from its directory", account.Login, mounted)
-		}
+	}
+	if !mounted[memberhome.LoginCredentials+" rw"] || !mounted[memberhome.LoginAnthropic+" ro"] || len(mounted) != 2 {
+		t.Fatalf("a session on %s mounts %v from its directory", account.Login, mounted)
 	}
 
 	console := e.addLogin(t, e.member.ID, "lgn-cons000000", "console", "")
@@ -69,45 +63,34 @@ func TestAddedLoginsRunOnSessionVMs(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile, _ := harness.Lookup("claude")
-	run := &domain.Run{MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: sign, Harness: "claude"}
+	run = &domain.Run{MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: sign, Harness: "claude"}
 	mounts, err := e.sched.addedLoginMounts(run, e.member.ID, profile, "/root", map[string]string{}, EnvironmentPurposeLogin, false)
 	if err != nil || len(mounts) == 0 {
 		t.Fatalf("the sign-in's mounts: %v, %v", mounts, err)
 	}
 }
 
-// The mark a cold start gives an older VM's mounts is the one a plan made
-// now gives them: on the own and a shared default login, an Isolated
-// session's, the pins over the member's own files, and an added login of
-// the member's and of a teammate's, whose account config copy stays
-// unmarked.
+// A cold start and a new plan must agree on which credential files to pin.
 func TestTheColdStartMarkIsThePlansMark(t *testing.T) {
 	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared := newShareEnv(t, func(c *Config) {
+	shared := newAccountEnv(t, func(c *Config) {
 		c.Logins = logins
 		c.Runtime = vmFakeRuntime{c.Runtime.(*fakeRuntime)}
 	})
-	e := &loginShareEnv{shareEnv: shared, logins: logins}
+	e := &personalLoginEnv{accountEnv: shared, logins: logins}
 	writeHomeFile(t, e.adaHome, ".claude.json", `{"numStartups":2}`)
 	writeHomeFile(t, e.adaHome, ".claude/.credentials.json", workLogin)
-	writeHomeFile(t, e.ownerHome, ".claude/.credentials.json", workLogin)
-	if _, err = e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
-	team := e.addLogin(t, e.owner.ID, "lgn-team000000", "team", workLogin)
 	plans := []struct {
 		run     *domain.Run
 		purpose EnvironmentPurpose
 	}{
 		{&domain.Run{ID: "run-own", AccountMemberID: e.member.ID}, EnvironmentPurposeRun},
 		{&domain.Run{ID: "run-isolated", AccountMemberID: e.member.ID, Permission: domain.PermissionIsolated}, EnvironmentPurposeRun},
-		{&domain.Run{ID: "run-shared", AccountMemberID: e.owner.ID}, EnvironmentPurposeRun},
 		{&domain.Run{ID: "run-work", AccountMemberID: work.Member, AccountLogin: work.Login}, EnvironmentPurposeRun},
-		{&domain.Run{ID: "run-team", AccountMemberID: team.Member, AccountLogin: team.Login}, EnvironmentPurposeRun},
 		{&domain.Run{ID: "run-sign", AccountMemberID: work.Member, AccountLogin: work.Login}, EnvironmentPurposeLogin},
 		{nil, EnvironmentPurposeTerminal},
 	}

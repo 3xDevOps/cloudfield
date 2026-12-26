@@ -19,7 +19,6 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { useIsMobile } from '@/lib/breakpoints'
 import { copyText } from '@/lib/clipboard'
-import { memberName } from '@/lib/member-name'
 import { runLoginName, useRunAccountOwner, useRunAccountWords, useRunPayer } from '@/lib/run-account'
 import { extraRepoCount, repoLabel } from '@/lib/repos'
 import { isSudo } from '@/lib/run-requests'
@@ -216,12 +215,9 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
   const payer = useRunPayer(run)
   const owner = useRunAccountOwner(run)
   const login = runLoginName(run)
-  // A fallback with no login to name reads, and wraps out of sight, as it did before logins.
-  const accountID = !squeeze && run.requested_account_member_id ? run.account_member_id ?? '' : ''
-  const accountOwner = useStore((s) => memberName(s, accountID))
   // Whose account pays stays in sight at every width; the viewer's own subscription login leaves first, and on a narrow row.
   const pinned = account !== null && squeeze && (payer !== null || owner !== null || !narrow && !accountFolded)
-  const shortAccount = compact && owner !== null && login ? `${owner}'s login ${login}${run.requested_account_member_id ? ' (fallback)' : ''}` : account
+  const shortAccount = compact && owner !== null && login ? `${owner}'s login ${login}` : account
   const mode = modeLabel[run.mode] ?? run.mode
   const watch = useStore((s) => runWatch(s, run.id))
   const navigate = useStore((s) => s.navigate)
@@ -279,10 +275,10 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
                 {mode}
               </span>
             </span>
-            {accountID && (
+            {!squeeze && account && (
               <span className={part}>
                 <span aria-hidden className="text-icon-faint">/</span>
-                <span className="min-w-0 truncate">On {accountOwner}&apos;s account (fallback)</span>
+                <span className="min-w-0 truncate">{account}</span>
               </span>
             )}
             {run.via && (

@@ -40,11 +40,11 @@ instruction set 1 at submission; neither value is in the repository.
 | App icon, 512x512 32-bit PNG | [`web/public/icons/icon-maskable-512.png`](../../web/public/icons/icon-maskable-512.png) - full-bleed, because Play applies its own mask |
 | Feature graphic, 1024x500 PNG with no alpha | [feature-graphic.png](feature-graphic.png); see [Feature graphic](#feature-graphic) |
 | Phone screenshots | Taken on a real phone; see below |
-| Privacy policy URL | <https://github.com/3xDevOps/cloudfield/blob/main/docs/privacy.md> ([docs/privacy.md](../../docs/privacy.md)) |
+| Privacy policy URL | <https://cloudfield.ai/privacy> ([app data guide](../../docs/privacy.md)) |
 | App access | [app-access.md](app-access.md) |
 | Data safety | [data-safety.md](data-safety.md) |
 | Category | Productivity |
-| Contact email | The publisher's support address; not in the repository |
+| Contact email | Aether Cloud Inc., <team@cloudfield.ai> |
 | Website | <https://github.com/3xDevOps/cloudfield> |
 | Release file | `aether-android.aab` from a GitHub release from `v0.11.0-nightly.15` on: that bundle holds only `ai.cloudfield.android` (`bundleCloudfieldRelease`, Makefile). The same file name on `v0.10.0` and older holds `io.aether.android`; never upload it. See [CONTRIBUTING.md](../../CONTRIBUTING.md#releases) |
 
@@ -164,27 +164,24 @@ through Google Play"
 
 ## Policy positions
 
-Two policies may be raised at review. Neither needs a code change today; these
-are the answers to give, and the decision stays with the person submitting.
+Review these policies against the release and its enabled features before
+submission.
 
 **User Generated Content**
 (<https://support.google.com/googleplay/android-developer/answer/9876937>).
 The policy covers "content that users contribute to an app, and which is
 visible to or accessible by at least a subset of the app's users" and asks for
 an "in-app system for reporting and blocking objectionable UGC and users". It
-names private-group apps explicitly; invite-only is not an exemption. Position:
-content in Cloudfield is visible only to members an administrator invited to that
-one server, administrators remove members and delete sessions from the dashboard,
-and nothing is public or discoverable. Build a reporting flow only if Play
-asks for one.
+names private-group apps explicitly; invite-only is not an exemption.
+Workspace access controls and administrative removal of members or sessions
+do not by themselves provide user reporting and blocking.
 
 **AI-Generated Content**
 (<https://support.google.com/googleplay/android-developer/answer/14094294>).
 In scope are "text-to-text AI chatbot apps, in which the AI generated chatbot
 interaction is a central feature of the app"; out of scope are "apps that
 merely host AI-generated content and are unable to create content using AI".
-Position: Cloudfield runs no model. The agents are third-party CLIs the user
-installs on their own server under their own vendor login, so the hosting
-exclusion applies. If Play disagrees, the requirement is in-app reporting of
-offensive generated content
+Cloudfield lets users prompt external agents and the Assistant, not just
+read existing output. Assess the release against the requirements for
+in-app reporting of offensive generated content
 (<https://support.google.com/googleplay/android-developer/answer/13985936>).

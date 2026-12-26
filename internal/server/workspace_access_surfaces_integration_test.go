@@ -457,48 +457,8 @@ func bridgeTransport(t *testing.T, sock string) mcp.Transport {
 	return &mcp.IOTransport{Reader: toClient, Writer: fromClient}
 }
 
-// assertAccountSharing is threat case 11's shared account: a launch on
-// another member's account needs that member to reach the workspace too.
-func (w *wsaEnv) assertAccountSharing(t *testing.T) {
-	S, A, B, U, N := w.members["S"], w.members["A"], w.members["B"], w.members["U"], w.members["N"]
-	shareCall := func(owner *wsaMember, with string) outcome {
-		return call(owner.ctrl, protocol.MethodAccountShare, protocol.AccountMemberParams{MemberID: with})
-	}
-	f := shareCall(B, U.id)
-	if !f.refused() {
-		t.Errorf("B shared an account with U, whom B cannot see: %s", f.Result)
-	}
-	assertLikeMissing(t, "B account.share with U", f, shareCall(B, missingID(U.id)), U.id, missingID(U.id))
-	access := func(method, ws string, m *wsaMember) {
-		t.Helper()
-		var err error
-		if method == protocol.MethodWorkspaceAccessGrant {
-			err = S.ctrl.Call(method, protocol.WorkspaceAccessGrantParams{WorkspaceID: ws, MemberIDs: []string{m.id}}, nil)
-		} else {
-			err = S.ctrl.Call(method, protocol.WorkspaceAccessRevokeParams{WorkspaceID: ws, MemberID: m.id}, nil)
-		}
-		if err != nil {
-			t.Fatalf("S %s %s %s: %v", method, ws, m.name, err)
-		}
-	}
-	// An owner shares with a member they see, who may later lose the
-	// workspace that made them visible; the share stays.
-	share := func(owner, with *wsaMember, via string) {
-		t.Helper()
-		if via != "" {
-			access(protocol.MethodWorkspaceAccessGrant, via, with)
-			defer access(protocol.MethodWorkspaceAccessRevoke, via, with)
-		}
-		if o := shareCall(owner, with.id); o.refused() {
-			t.Fatalf("%s account.share with %s: %+v", owner.name, with.name, o)
-		}
-		t.Cleanup(func() {
-			_ = owner.ctrl.Call(protocol.MethodAccountRevoke, protocol.AccountMemberParams{MemberID: with.id}, nil)
-		})
-	}
-	share(B, U, w.wsB)
-	share(A, U, "")
-	share(A, N, w.wsA)
+func (w *wsaEnv) assertPersonalLogins(t *testing.T) {
+	A, B, U, N := w.members["A"], w.members["B"], w.members["U"], w.members["N"]
 	launch := func(m *wsaMember, ws, account string) outcome {
 		return call(m.ctrl, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: ws, Task: "access-share", Harness: "fake",
 			Mode: string(domain.LaunchTUI), AccountMemberID: account})
@@ -508,10 +468,10 @@ func (w *wsaEnv) assertAccountSharing(t *testing.T) {
 	} else if strings.Contains(o.Message, w.wsB) {
 		t.Errorf("the refusal names B's workspace: %+v", o)
 	}
-	if o := launch(U, w.wsA, A.id); o.refused() {
-		t.Errorf("U launch in wsA on A's account, who owns wsA: %+v", o)
+	if o := launch(U, w.wsA, A.id); !o.refused() {
+		t.Errorf("U launched on workspace owner A's account: %+v", o)
 	}
-	f = launch(N, w.wsA, A.id)
+	f := launch(N, w.wsA, A.id)
 	if !f.refused() {
 		t.Errorf("N launched in unreachable wsA on A's account: %s", f.Result)
 	}

@@ -96,6 +96,9 @@ android {
         }
     }
 
+    // Generated alongside the two native CLI binaries by make android-cli.
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/cloudfield-notices"))
+
     packaging {
         jniLibs {
             // libaether.so is the CLI, an executable rather than a library.

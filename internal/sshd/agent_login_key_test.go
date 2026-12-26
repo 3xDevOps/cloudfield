@@ -261,7 +261,7 @@ func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
 	seam.stage = func() { seam.inUse = map[domain.RunID]domain.MemberID{"run-teammate": other.ID} }
 	call("in use")
 	checkFile(saved)
-	if _, perr := e.call(t, member, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "codex"}); perr == nil || perr.Code != protocol.CodeConflict || strings.Contains(perr.Message, "run-teammate") || strings.Contains(perr.Message, "account revoke") || seam.agents[len(seam.agents)-1] != "codex" {
+	if _, perr := e.call(t, member, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "codex"}); perr == nil || perr.Code != protocol.CodeConflict || strings.Contains(perr.Message, "run-teammate") || seam.agents[len(seam.agents)-1] != "codex" {
 		t.Fatal("check must protect Codex without naming a teammate's session")
 	}
 	seam.inUse = nil
@@ -270,18 +270,7 @@ func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
 	checkFile("different")
 	seam.stage = func() {}
 	call("")
-	seam.stage = func() {
-		if _, err := e.db.ShareAccount(t.Context(), member, other.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	call("shared")
-	seam.stage = func() { t.Fatal("vendor called for a shared account") }
-	call("shared")
 	checkFile(`{"OPENAI_API_KEY":"next"}`)
-	if shared, err := e.db.AccountSharedWith(t.Context(), member, other.ID); err != nil || !shared {
-		t.Fatal("share changed")
-	}
 }
 
 func TestCodexSavedLoginKind(t *testing.T) {

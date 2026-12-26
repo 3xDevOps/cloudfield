@@ -325,7 +325,7 @@ describe('action cards', () => {
       say(1, 'user', 'Launch and watch it'),
       aether(1, 't1', 'aether_launch_session', 'completed', { raw_input: launchInput, raw_output: {
         run: { id: 'run_fix' },
-        launch: { kind: 'run', id: 'run_fix', workspace_id: workspace.id, harness: 'claude', model: 'opus', mode: 'acp', mode_name: 'Enhanced', account: { member_id: 'mem_bob', name: 'Bob', access: 'shared' }, requested_account: { member_id: alice.id, name: 'Alice', access: 'own' }, fallback: { policy: 'ordered', order: ['mem_bob', alice.id] }, url: '?run=run_fix' },
+        launch: { kind: 'run', id: 'run_fix', workspace_id: workspace.id, harness: 'claude', model: 'opus', mode: 'acp', mode_name: 'Enhanced', account: { member_id: alice.id, name: 'Alice', access: 'own' }, url: '?run=run_fix' },
       } }),
       aether(1, 't2', 'aether_watch', 'completed', { raw_input: { run_id: 'run_fix' }, raw_output: {
         watch_id: 'wat-1', state: 'active', conditions: ['needs_you', 'finished'],
@@ -334,7 +334,7 @@ describe('action cards', () => {
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const launched = await card(aside, /^Launched session on main-repo with Claude Code\./)
-    expect(within(launched).getByText("session / main-repo / Claude Code opus / Bob's account, shared / fell back from your account / then mem_bob, your account")).toBeDefined()
+    expect(within(launched).getByText("session / main-repo / Claude Code opus / your account")).toBeDefined()
     const watching = await card(aside, /^Started watching session fix-login\. Done$/)
     expect(within(watching).getByText('active / on needs you, finished')).toBeDefined()
     await userEvent.click(within(watching).getByRole('button', { name: 'Open watch' }))
@@ -592,13 +592,13 @@ describe('quiet outcomes and names', () => {
       item('turn_start', 1),
       say(1, 'user', 'Fix the login test on Bob'),
       aether(1, 't1', 'aether_launch_session', 'completed', {
-        raw_input: { ...launchInput, model: 'opus', account_member_id: 'mem_bob', no_fallback: true },
+        raw_input: { ...launchInput, model: 'opus' },
         content: [{ type: 'text', text: `Launched session run_9.\n${JSON.stringify({ run_id: 'run_9', workspace_id: workspace.id, harness: 'claude', url: '?run=run_9' })}` }],
       }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const launched = await card(aside, /^Launched session on main-repo with Claude Code\. Working in the background$/)
-    expect(within(launched).getByText("session / main-repo / Claude Code opus / Bob's account, shared / no fallback")).toBeDefined()
+    expect(within(launched).getByText("session / main-repo / Claude Code opus")).toBeDefined()
     expect(within(launched).getByText(/^Cloudfield notifies you here/)).toBeDefined()
     await userEvent.click(within(launched).getByRole('button', { name: 'Open session' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_9' } })

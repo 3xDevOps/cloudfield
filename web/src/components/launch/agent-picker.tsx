@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils'
 import { openSignIn } from '@/store/sign-in-dialog'
 
 export function launchable(agent: AgentInfo): boolean {
-  return agent.installed === true && agent.login_missing !== true && agent.own_account_only !== true && !agent.unavailable
+  return agent.installed === true
 }
 
 /** Never listed by agent.list; launches only where the deployment pinned it with --agent-definitions. */
@@ -21,18 +21,10 @@ function rank(agent: AgentInfo): number {
   return launchable(agent) ? 0 : 1
 }
 
-/** Display names run to 64 characters, so `clip` keeps a row's own name in view. */
-export function needsLogin(owner = 'the owner', clip = true): string {
-  return `Needs ${clip && owner.length > 13 ? `${owner.slice(0, 12)}…` : owner}'s login`
-}
-
 /** An added login picked in Login: the launch runs on it, not on the default login agent.list speaks of. */
 export type PickedLogin = { agent: string; problem?: string }
 
-function status(agent: AgentInfo, owner: string | undefined, picked: PickedLogin | undefined): string {
-  if (agent.login_missing) return needsLogin(owner)
-  if (agent.own_account_only) return 'Your account only'
-  if (agent.unavailable) return 'Unavailable'
+function status(agent: AgentInfo, picked: PickedLogin | undefined): string {
   if (agent.name === picked?.agent) return picked.problem ? 'Signed out' : 'Ready'
   if (agent.login_problem) return signedOutState(agent)
   if (agent.source !== 'shipped' || agent.login_found === undefined) return ''
@@ -42,12 +34,12 @@ function status(agent: AgentInfo, owner: string | undefined, picked: PickedLogin
 export const installMore = '@install'
 
 /** The agents a launch can pick: installed ones, those that can launch first, then the server-defined custom agent. */
-export function agentRows(agents: AgentInfo[], owner: string | undefined, picked: PickedLogin | undefined) {
+export function agentRows(agents: AgentInfo[], picked: PickedLogin | undefined) {
   const sorted = agents.filter((agent) => agent.installed).sort((a, b) => rank(a) - rank(b))
   return [
     ...sorted.map((agent) => {
       const problem = agent.name === picked?.agent ? picked.problem : agent.login_problem
-      return { name: agent.name, glyph: agent.glyph ?? agent.name, label: agentLabel(agent, agent.name), status: status(agent, owner, picked), title: agent.login_missing ? needsLogin(owner, false) : problem || status(agent, owner, picked), warns: Boolean(problem), enabled: launchable(agent) }
+      return { name: agent.name, glyph: agent.glyph ?? agent.name, label: agentLabel(agent, agent.name), status: status(agent, picked), title: problem || status(agent, picked), warns: Boolean(problem), enabled: launchable(agent) }
     }),
     { name: customAgent, glyph: customAgent, label: customAgent, status: 'Server-defined', title: 'Server-defined', warns: false, enabled: true },
   ]
@@ -61,7 +53,6 @@ export function AgentPicker({
   value,
   onChange,
   onSetUp,
-  owner,
   picked,
   look = 'field',
   disabled = false,
@@ -71,12 +62,11 @@ export function AgentPicker({
   value: string
   onChange: (name: string) => void
   onSetUp?: () => void
-  owner?: string
   picked?: PickedLogin
   look?: 'field' | 'more'
   disabled?: boolean
 }) {
-  const rows = agentRows(agents, owner, picked)
+  const rows = agentRows(agents, picked)
   const chosen = rows.find((row) => row.name === value)
   const more = look === 'more'
   const word = chosen?.status
@@ -127,34 +117,20 @@ export function InstallMoreItem() {
   )
 }
 
-export function refusalNotes(agents: AgentInfo[], accountName: string, accountPlace: string): Note[] {
-  const loggedOut = agents.filter((agent) => agent.installed && agent.login_missing)
-  const ownOnly = agents.filter((agent) => agent.installed && agent.own_account_only)
-  const unavailable = agents.filter((agent) => agent.installed && agent.unavailable)
-  const names = (list: AgentInfo[]) => list.map((agent) => agentLabel(agent, agent.name)).join(', ')
-  return [
-    ...(loggedOut.length ? [note('logged-out', { tone: 'warning', title: `${accountName} is not signed in to ${names(loggedOut)} on this account.`, children: `${accountName} signs in from their own Environment terminal; then open New session again.` })] : []),
-    ...(ownOnly.length ? [note('own-only', { tone: 'warning', title: `Your own agent definitions run only on your own account: ${names(ownOnly)}.`, children: `Pick your own account under ${accountPlace}.` })] : []),
-    ...unavailable.map((agent) => note(`unavailable:${agent.name}`, { tone: 'warning', title: `${agentLabel(agent, agent.name)} cannot launch on this account: ${agent.unavailable}` })),
-  ]
-}
-
-/** `owner` is the shared account's owner; without it the account is the member's own. `signedIn`: a picked added login signs the agent in. */
-export function signedOutNote(agent: AgentInfo | undefined, owner: string | undefined, signedIn: boolean, canSignIn: boolean): Note | null {
+export function signedOutNote(agent: AgentInfo | undefined, signedIn: boolean, canSignIn: boolean): Note | null {
   if (!agent?.installed || !agent.login_problem) return null
   const blocks = agent.login_blocks_launch && !signedIn
   const name = `Sign in to ${agentLabel(agent, agent.name)} again`
-  const signIn = !owner && canSignIn ? () => openSignIn({ agent: agent.name, mode: 'again' }) : undefined
+  const signIn = canSignIn ? () => openSignIn({ agent: agent.name, mode: 'again' }) : undefined
   return note('signed-out', {
     tone: 'warning',
-    title: signedOutTitle(agent, owner),
+    title: signedOutTitle(agent),
     action: signIn && <Button type="button" size="card" variant="secondary" aria-label={name} hint={name} onClick={signIn}>Sign in again</Button>,
     quick: signIn && quickAction('Sign in', name, signIn),
     children: (
       <>
         <p className="font-code">{agent.login_problem}</p>
-        {owner && <p className="mt-0.5">{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</p>}
-        {blocks && <p className="mt-0.5">{owner ? 'Until then a launch here is refused' : 'Until you sign in again, a launch on your default login is refused'}, unless a workspace variable signs the agent in.</p>}
+        {blocks && <p className="mt-0.5">Until you sign in again, a launch on your default login is refused, unless a workspace variable signs the agent in.</p>}
       </>
     ),
   })

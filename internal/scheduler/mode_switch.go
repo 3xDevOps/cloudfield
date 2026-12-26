@@ -77,7 +77,7 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 	if err != nil {
 		return err
 	}
-	profile, argvs, err := s.launchProfile(ctx, r.MemberID, r.AccountMember(), r.Harness)
+	profile, argvs, err := s.launchProfile(ctx, r.HomeMember(), r.AccountMember(), r.Harness)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (s *Scheduler) SwitchMode(ctx context.Context, run domain.RunID, actor doma
 		return fmt.Errorf("%w: %s", ErrNotSwitchable, r.Harness)
 	}
 	if mode == domain.LaunchACP && s.cfg.Homes != nil {
-		installed, lookErr := s.adapterInstalled(r.MemberID, r.AccountMember(), profile, argvs)
+		installed, lookErr := s.adapterInstalled(r.HomeMember(), r.AccountMember(), profile, argvs)
 		if lookErr != nil {
 			return fmt.Errorf("look for the agent's ACP server: %w", lookErr)
 		}

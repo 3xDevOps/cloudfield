@@ -5,7 +5,7 @@ import { type Api, ApiError } from '@/lib/api'
 import type { AgentLogin, AgentLoginListResult } from '@/lib/types'
 import { useStore } from '@/store'
 import { closeSignIn, openSignIn, useSignInDialog } from '@/store/sign-in-dialog'
-import { agentInfo, bob, fakeApi, serverInfo } from '@/test/fixtures'
+import { agentInfo, fakeApi, serverInfo } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import type * as xtermHostModule from '@/components/xterm-host'
 
@@ -22,11 +22,11 @@ vi.mock('@/components/xterm-host', async (importOriginal) => {
   }
 })
 
-const fallback: AgentLogin = { id: 'default', name: 'default', kind: 'subscription', plan: 'max', automatic: true, shared: true, position: 0 }
-const work: AgentLogin = { id: 'lgn-work0000001', name: 'work', kind: 'subscription', plan: 'pro', email: 'ada@example.test', automatic: true, shared: false, position: 1, problem: 'it holds no sign-in right now' }
+const fallback: AgentLogin = { id: 'default', name: 'default', kind: 'subscription', plan: 'max', automatic: true, position: 0 }
+const work: AgentLogin = { id: 'lgn-work0000001', name: 'work', kind: 'subscription', plan: 'pro', email: 'ada@example.test', automatic: true, position: 1, problem: 'it holds no sign-in right now' }
 
 function state(over: Partial<AgentLoginListResult> = {}): AgentLoginListResult {
-  return { agent: 'claude', logins: [fallback, work], share_new: true, ...over }
+  return { agent: 'claude', logins: [fallback, work], ...over }
 }
 
 const signInSockets = () => StubSocket.opened.filter((socket) => socket.url.includes('agent_login='))
@@ -40,7 +40,7 @@ const inputs = (socket: StubSocket) => socket.frames().filter((frame) => (frame 
 beforeEach(() => {
   StubSocket.install()
   closeSignIn()
-  useStore.setState({ capabilities: { gateway: 'server', methods: ['*'], ws: ['terminal'] }, hydrated: true, agentList: null, info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared', 'logins-share-choice'] } })
+  useStore.setState({ capabilities: { gateway: 'server', methods: ['*'], ws: ['terminal'] }, hydrated: true, agentList: null, info: { ...serverInfo, features: ['logins'] } })
   onTestFinished(() => { useStore.setState({ capabilities: null, hydrated: false, agentList: null, info: null }) })
 })
 
@@ -85,75 +85,10 @@ describe('sign-in dialog: add', () => {
     }
   })
 
-  it('presets Use for shares from the remembered choice, names whom it serves, and sends the choice', async () => {
-    const user = userEvent.setup()
-    const client = show({
-      agentLoginState: vi.fn(async () => state({ share_new: false })),
-      accountList: vi.fn(async () => ({ accounts: [], shared_with: [bob] })),
-      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000001' })),
-      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
-    })
-    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
-    const dialog = await screen.findByRole('dialog')
-    const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
-    await waitFor(() => expect(share.getAttribute('aria-checked')).toBe('false'))
-    expect(await within(dialog).findByText(`Sessions of the teammates you share your account with (${bob.display_name}) can run on this login too. A Console account is added unshared, as it is billed per use.`)).toBeDefined()
-    await user.click(share)
-    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
-    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
-    expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'spare', { shared: true })
-    expect(await within(dialog).findByRole('heading', { name: 'Sign in to spare' })).toBeDefined()
-    await waitFor(() => expect(signInSockets()).toHaveLength(1))
-  })
-
-  it('shows Use for shares disabled with the reason when the account is shared with nobody, and still sends its value', async () => {
-    const user = userEvent.setup()
-    const client = show({ agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000002' })), agentLoginResult: vi.fn(() => new Promise<never>(() => {})) })
-    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
-    const dialog = await screen.findByRole('dialog')
-    const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
-    await waitFor(() => expect(share).toHaveProperty('disabled', true))
-    expect(share.getAttribute('aria-checked')).toBe('true')
-    expect(within(dialog).getByText('Your account is not shared with anyone, so this has no effect until you share it.')).toBeDefined()
-    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
-    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
-    expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'spare', { shared: true })
-  })
-
-  it('on a server that adds every login shared, says a Console login is charged per use to a teammate', async () => {
-    useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
-    show()
-    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText("This server adds every login, a Console one too, on for shares, and a teammate's session on a Console login is charged per use; turn sharing off on the last step.")).toBeDefined()
-    expect(within(dialog).queryByText(/A Console account is added unshared/)).toBeNull()
-  })
-
-  it('on a server that does not take the choice, shows Use for shares on as the server adds it, says why, and sends none', async () => {
-    const user = userEvent.setup()
-    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
-    const client = show({
-      agentLoginState: vi.fn(async () => state({ share_new: false })),
-      accountList: vi.fn(async () => ({ accounts: [], shared_with: [bob] })),
-      agentLoginAdd: vi.fn(async () => ({ login_id: 'lgn-new00000007' })),
-      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
-    })
-    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
-    const dialog = await screen.findByRole('dialog')
-    await waitFor(() => expect(client.agentLoginState).toHaveBeenCalled())
-    const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
-    expect(share).toHaveProperty('disabled', true)
-    expect(share.getAttribute('aria-checked')).toBe('true')
-    expect(within(dialog).getByText('This server always adds a subscription login for shares; turn sharing off on the last step.')).toBeDefined()
-    await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
-    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
-    expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'spare', {})
-  })
-
-  it('types a pasted code into the terminal and keeps none of it, then shows what was added with its switches', async () => {
+  it('types a pasted code into the terminal and keeps none of it, then shows what was added with the Automatic setting', async () => {
     const user = userEvent.setup()
     let end = (_: AgentLogin) => {}
-    const added: AgentLogin = { id: 'lgn-new00000003', name: 'spare', kind: 'console', per_use: true, email: 'ada@example.test', organization_name: 'Test Org', automatic: true, shared: false, position: 2 }
+    const added: AgentLogin = { id: 'lgn-new00000003', name: 'spare', kind: 'console', per_use: true, email: 'ada@example.test', organization_name: 'Test Org', automatic: true, position: 2 }
     const client = show({
       agentLoginAdd: vi.fn(async () => ({ login_id: added.id })),
       agentLoginResult: vi.fn(() => new Promise<AgentLogin>((resolve) => { end = resolve })),
@@ -186,8 +121,7 @@ describe('sign-in dialog: add', () => {
     expect(onAdded).toHaveBeenCalledExactlyOnceWith(added)
     expect(await within(dialog).findByText('Added third in your Claude Code login order.')).toBeDefined()
     expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Name, doneSign in, doneDone, done')
-    expect(within(dialog).getByRole('switch', { name: 'Use for shares' }).getAttribute('aria-checked')).toBe('false')
-    expect(within(dialog).getByText(/^Off, because a teammate's session here would be charged per use to Test Org\./)).toBeDefined()
+    expect(within(dialog).getByRole('switch', { name: 'Automatic', description: /billed per use to Test Org/ })).toBeDefined()
     await user.click(within(dialog).getByRole('button', { name: 'Done' }))
     expect(useSignInDialog.getState().target).toBeNull()
   })
@@ -358,14 +292,13 @@ describe('sign-in dialog: links', () => {
 })
 
 describe('sign-in dialog: reading the logins', () => {
-  it('starts nothing until the logins are read, so no share choice is sent from a guess', async () => {
+  it('starts nothing until the logins are read', async () => {
     const user = userEvent.setup()
     show({ agentLoginState: vi.fn(() => new Promise<never>(() => {})) })
     act(() => openSignIn({ agent: 'claude', mode: 'add' }))
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'spare')
     expect(within(dialog).getByRole('button', { name: 'Start sign-in' })).toHaveProperty('disabled', true)
-    expect(within(dialog).getByRole('switch', { name: 'Use for shares' })).toHaveProperty('disabled', true)
   })
 
   it('shows the refusal of a Start on a login removed elsewhere verbatim', async () => {
@@ -416,7 +349,7 @@ describe('sign-in dialog: returning', () => {
     const dialog = await screen.findByRole('dialog')
     await user.click(await within(dialog).findByRole('button', { name: 'Return to the sign-in' }))
     expect(within(dialog).getByRole('heading', { name: 'Sign in to work2' })).toBeDefined()
-    const added: AgentLogin = { id: signIn.login_id, name: 'work2', kind: 'subscription', automatic: true, shared: true, position: 2 }
+    const added: AgentLogin = { id: signIn.login_id, name: 'work2', kind: 'subscription', automatic: true, position: 2 }
     vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [fallback, work, added] }))
     await act(async () => end(added))
     expect(await within(dialog).findByRole('heading', { name: 'Added work2' })).toBeDefined()
@@ -435,7 +368,7 @@ describe('sign-in dialog: returning', () => {
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByRole('button', { name: 'Return to the sign-in' })
     vi.mocked(client.agentLoginState).mockImplementation(() => new Promise((_, reject) => { fail = reject }))
-    await act(async () => end({ id: signIn.login_id, name: 'elsewhere', kind: 'subscription', automatic: true, shared: true, position: 2 }))
+    await act(async () => end({ id: signIn.login_id, name: 'elsewhere', kind: 'subscription', automatic: true, position: 2 }))
     expect(within(dialog).queryByRole('button', { name: 'Return to the sign-in' })).toBeNull()
     await act(async () => fail(new Error('agent.login.list: the server is restarting')))
     expect((await within(dialog).findByRole('alert')).textContent).toContain('agent.login.list: the server is restarting')
@@ -470,7 +403,7 @@ describe('sign-in dialog: returning', () => {
     const dialog = await screen.findByRole('dialog')
     expect((await within(dialog).findByRole('status')).textContent).toContain('Sign-in for elsewhere is still running')
     vi.mocked(client.agentLoginState).mockResolvedValue(state())
-    await act(async () => end({ id: signIn.login_id, name: 'elsewhere', kind: 'subscription', automatic: true, shared: true, position: 2 }))
+    await act(async () => end({ id: signIn.login_id, name: 'elsewhere', kind: 'subscription', automatic: true, position: 2 }))
     expect(await within(dialog).findByRole('textbox', { name: 'Name' })).toBeDefined()
   })
 
@@ -615,24 +548,6 @@ describe('sign-in dialog: default login', () => {
     expect(within(dialog).getByText('https://github.com/login/device').closest('p')!.textContent).toBe('Not opened: Cloudfield opens only the sign-in pages it knows, and it knows none for Copilot. Copy the link from the terminal: https://github.com/login/device')
   })
 
-  it("shows the default login's own sharing rule on Done", async () => {
-    const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', login_found: false })
-    const client = show({ agentList: vi.fn(async () => [claude]) })
-    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared', 'logins-share-choice'] } })
-    act(() => openSignIn({ agent: 'claude', mode: 'first' }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Start sign-in' }))
-    await waitFor(() => expect(tabSockets()).toHaveLength(1))
-    accept(tabSockets()[0]!)
-    vi.mocked(client.agentList).mockResolvedValue([{ ...claude, login_found: true }])
-    vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [{ ...fallback, kind: 'console', per_use: true }] }))
-    act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
-    await within(dialog).findByRole('button', { name: 'Done' })
-    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Sign in, doneDone, done')
-    const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
-    expect(document.getElementById(share.getAttribute('aria-describedby')!)!.textContent).toBe('A share cannot use this kind of login.')
-  })
-
   it('shows Done for a default login only from the list read after the exit, with a failed read verbatim and Retry', async () => {
     const user = userEvent.setup()
     const claude = agentInfo({ display_name: 'Claude Code', login_command: 'claude auth login', login_found: false })
@@ -647,13 +562,13 @@ describe('sign-in dialog: default login', () => {
     vi.mocked(client.agentLoginState).mockImplementation(() => new Promise((_, reject) => { fail = reject }))
     act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
     expect(await within(dialog).findByText('Reading your logins…')).toBeDefined()
-    expect(within(dialog).queryByRole('switch', { name: 'Use for shares' })).toBeNull()
+    expect(within(dialog).queryByRole('switch', { name: 'Automatic' })).toBeNull()
     await act(async () => fail(new Error('agent.login.list: the server is restarting')))
     expect((await within(dialog).findByRole('alert')).textContent).toContain('agent.login.list: the server is restarting')
-    expect(within(dialog).queryByRole('switch', { name: 'Use for shares' })).toBeNull()
+    expect(within(dialog).queryByRole('switch', { name: 'Automatic' })).toBeNull()
     vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [{ ...fallback, kind: 'console', per_use: true }] }))
     await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
-    expect(await within(dialog).findByRole('switch', { name: 'Use for shares' })).toBeDefined()
+    expect(await within(dialog).findByRole('switch', { name: 'Automatic' })).toBeDefined()
   })
 
   it('reads the login back once the command exits, and says when the agent is still signed out', async () => {
@@ -742,7 +657,7 @@ describe('sign-in dialog: Claude subscription or Anthropic Console', () => {
     expect(within(dialog).getByText('Sign in to another Claude subscription or Anthropic Console account beside your default login.')).toBeDefined()
     expect(consoleDetail(dialog)).toBe('If Claude Code asks how to sign in, choose Sign in with your Console account, which creates no API key. A sign-in that saves an API key instead, as Create an API key does, adds nothing: Cloudfield does not keep an added login holding an API key.')
     await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }))
-    expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'api', { shared: true, console: true })
+    expect(client.agentLoginAdd).toHaveBeenCalledWith('claude', 'api', { console: true })
     expect(await within(dialog).findByText('claude auth login --console', { selector: 'span' })).toBeDefined()
   })
 

@@ -108,13 +108,6 @@ type RunController interface {
 	// ValidateLaunch resolves member's launch of harness on account with
 	// model and effort as Launch does, without starting it.
 	ValidateLaunch(ctx context.Context, member, account domain.MemberID, harness string, mode domain.LaunchMode, model, effort string) error
-	// CheckSharedLaunch reports whether member's launch of harness on
-	// account would be refused over the harness or the account owner's
-	// login, and why, resolving it as Launch does.
-	CheckSharedLaunch(ctx context.Context, member, account domain.MemberID, harness string) (scheduler.SharedLaunch, string, error)
-	// FallbackLaunchable reports whether member's launch of harness in mode
-	// on account can stand in for one on requested as a usage fallback,
-	// which never borrows the owner's installation.
 	// StartLogin is the login a launch by member on account starts from
 	// when it names none.
 	StartLogin(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
@@ -127,7 +120,6 @@ type RunController interface {
 	// no login counts the usage of login, its start, as unknown: billed per
 	// use, or a default login whose kind cannot be read.
 	LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, harness string) (bool, error)
-	FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, account domain.Account, harness string, mode domain.LaunchMode, permission domain.Permission) (bool, error)
 	// LoginProblem is why agent's login in account's home cannot sign it
 	// in for a launch by member, empty when the server knows of none, and
 	// whether a launch is refused over it.
@@ -148,9 +140,6 @@ type RunController interface {
 	// FinalizeBranch makes run's branch name final as it stands, before a
 	// member fetches it.
 	FinalizeBranch(ctx context.Context, run domain.RunID) error
-	// RevokeAccount starts moving grantee's live runs on owner's account,
-	// whose share was just removed, to another account, or stopping them.
-	RevokeAccount(owner, grantee domain.MemberID)
 	Release(ctx context.Context, run domain.RunID, actor domain.MemberID) error
 	// ReleaseSandbox is Release of sandbox, the instance run.get reported,
 	// refused once the session has another.

@@ -20,7 +20,7 @@ var personOnlyMethods = []string{
 	"agent.login.add", "agent.login.result", "agent.login.cancel", "agent.login.check", "agent.login.api_key", "linear.connect",
 	"github.connect", "github.oauth.start", "github.oauth.status", "github.oauth.cancel", "connector.code", "member.signins.export",
 	"member.signins.import", "home.read", "home.download", "home.write", "home.upload", "home.mkdir", "home.rename", "home.remove",
-	"account.share", "account.revoke", "agent.login.share", "agent.login.order", "agent.login.automatic", "agent.login.usage_credits", "agent.login.usage_limit", "agent.login.remove",
+	"agent.login.order", "agent.login.automatic", "agent.login.remove",
 	"workspace.access.grant", "workspace.owner.set", "member.invitation.create", "member.role", "member.remove",
 	"member.device.revoke", "member.identity.link", "member.identity.remove", "member.reviewer.link", "member.merge.start",
 	"member.merge.preview", "member.merge.propose", "member.merge.accept", "member.merge.cancel",

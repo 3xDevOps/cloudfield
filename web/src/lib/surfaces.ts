@@ -57,7 +57,7 @@ export function surfaces(cap: Capability): Surface[] {
   if (cap.hasMethod('workspace.list'))
     list.push({ name: 'workspaces', label: 'Manage workspaces', Icon: FolderGit2, place: 'admin', tabs: ['workspace'], keywords: 'repository environment access owner' })
   if (cap.hasMethod('member.list'))
-    list.push({ name: 'members', label: 'Members', Icon: Users, place: 'admin', keywords: 'invite people team roles account sharing devices' })
+    list.push({ name: 'members', label: 'Members', Icon: Users, place: 'admin', keywords: 'invite people team roles devices' })
   list.push({ name: 'settings', label: 'Settings', Icon: Settings, place: 'admin', keywords: 'preferences options' })
   if (cap.hasLocal('link.status') || (cap.hasMethod('member.git') && cap.hasMethod('agent.list')))
     list.push({ name: 'onboarding', label: 'Onboarding', Icon: Compass, place: 'link' })

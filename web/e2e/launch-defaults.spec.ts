@@ -1,10 +1,4 @@
-// Saved launch choices live on the server: Bob saves an account in the
-// New session page on a desktop browser, and a phone-sized browser of his opens
-// on it in Settings and New session. Alice, the other member, keeps her
-// own. Once Alice stops sharing, Bob's saved account shows as unusable with
-// the server's reason on both screens.
-//
-// Nothing here launches a run, so the spec needs no Docker daemon.
+// A sandbox choice saved in New session follows the member across browsers.
 
 import type { Browser, Locator, Page } from '@playwright/test'
 
@@ -22,7 +16,7 @@ async function openLaunch(page: Page, onPhone: boolean): Promise<Locator> {
   await button.click()
   const dialog = page.getByRole('region', { name: 'New session' })
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toBeVisible()
+  await expect(dialog.getByRole('radiogroup', { name: 'Sandbox access' })).toBeVisible()
   return dialog
 }
 
@@ -42,54 +36,28 @@ test('saved launch choices follow a member to every device, and each member keep
   const bobID = await memberID(bob)
   aether.installAgent(aliceID, 'claude')
   aether.installAgent(bobID, 'claude')
-  const aliceName = (await alice.api.rpc<{ member: { display_name: string } }>('server.info')).member.display_name
-  await alice.api.rpc('account.share', { member_id: bobID })
 
   const bobDesktop = await contextPage(browser, desktop, bob.url)
   let dialog = await openLaunch(bobDesktop, false)
-  await dialog.getByRole('button', { name: /^Account:/ }).click()
-  await dialog.page().getByRole('combobox', { name: 'Account' }).click()
-  await bobDesktop.getByRole('option', { name: aliceName, exact: true }).click()
-  await dialog.page().getByRole('button', { name: /^Fallback/ }).click()
-  await dialog.page().getByRole('checkbox', { name: 'Fall back to another account' }).click()
-  await dialog.page().getByRole('button', { name: 'Save as default' }).click()
-  await expect(dialog.page().getByText('Saved for every device.')).toBeVisible()
+  const saved = bobDesktop.waitForResponse((response) => response.url().endsWith('/api/v1/launch.defaults.set') && response.ok())
+  await dialog.getByRole('radio', { name: 'Isolated', exact: true }).click()
+  await saved
   if (shots) await bobDesktop.screenshot({ path: `${shots}/dialog-saved-desktop.png` })
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
 
   const bobPhone = await contextPage(browser, phone, `${bob.url}&page=settings&id=saved-launch-defaults`)
-  const accountSelect = bobPhone.getByRole('combobox', { name: 'Account' })
-  await expect(accountSelect).toHaveText(aliceName)
-  await expect(bobPhone.getByRole('combobox', { name: 'Fallback' })).toHaveText('Off')
+  await expect(bobPhone.getByText(/New session starts from these on every device/)).toBeVisible()
   if (shots) await bobPhone.screenshot({ path: `${shots}/settings-phone.png`, fullPage: true })
   await bobPhone.goto(bob.url)
   dialog = await openLaunch(bobPhone, true)
-  await dialog.getByRole('button', { name: /^Account:/ }).click()
-  await expect(dialog.page().getByRole('combobox', { name: 'Account' })).toContainText(aliceName)
-  await expect(dialog.getByRole('button', { name: /^Account:/ })).toHaveAccessibleName(`Account: ${aliceName}`)
-  await expect(dialog.page().getByRole('button', { name: /^Fallback/ })).toContainText('Off')
-  await dialog.page().getByRole('button', { name: /^Fallback/ }).scrollIntoViewIfNeeded()
+  await expect(dialog.getByRole('radio', { name: 'Isolated', exact: true })).toBeChecked()
   if (shots) await bobPhone.screenshot({ path: `${shots}/dialog-phone.png` })
 
   await page.goto(`${alice.url}&page=settings&id=saved-launch-defaults`)
   await expect(page.getByText(/Nothing saved yet/)).toBeVisible()
-  await expect(page.getByRole('combobox', { name: 'Account' })).toHaveText('Your own account')
-
-  await alice.api.rpc('account.revoke', { member_id: bobID })
-  const reason = `has not shared their account with you`
-  await bobPhone.goto(`${bob.url}&page=settings&id=saved-launch-defaults`)
-  await expect(bobPhone.getByText('Not usable now')).toBeVisible()
-  await expect(bobPhone.getByText(new RegExp(reason))).toBeVisible()
-  if (shots) await bobPhone.screenshot({ path: `${shots}/settings-revoked-phone.png`, fullPage: true })
-
-  await bobDesktop.reload()
-  dialog = await openLaunch(bobDesktop, false)
-  await dialog.getByRole('button', { name: /^Notes: / }).click()
-  await expect(dialog.getByText('Saved defaults not used')).toBeVisible()
-  await expect(dialog.getByText(new RegExp(reason))).toBeVisible()
-  await dialog.getByText('Saved defaults not used').scrollIntoViewIfNeeded()
-  if (shots) await bobDesktop.screenshot({ path: `${shots}/dialog-revoked-desktop.png` })
   await bobDesktop.goto(`${bob.url}&page=settings&id=saved-launch-defaults`)
-  await expect(bobDesktop.getByText('Not usable now')).toBeVisible()
-  if (shots) await bobDesktop.screenshot({ path: `${shots}/settings-revoked-desktop.png`, fullPage: true })
+  await bobDesktop.getByRole('button', { name: 'Clear', exact: true }).click()
+  await bobDesktop.getByRole('button', { name: 'Clear defaults' }).click()
+  await expect(bobDesktop.getByText(/Nothing saved yet/)).toBeVisible()
+  await bobPhone.goto(`${bob.url}&page=settings&id=saved-launch-defaults`)
+  await expect(bobPhone.getByText(/Nothing saved yet/)).toBeVisible()
 })

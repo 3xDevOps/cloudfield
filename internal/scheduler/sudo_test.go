@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"io"
 	"slices"
 	"strings"
@@ -367,12 +368,11 @@ func TestASudoRequestAcrossASleepIsRefused(t *testing.T) {
 func TestASudoRequestAcrossAnAccountMoveIsRefused(t *testing.T) {
 	t.Parallel()
 	var rt *acpSudoRuntime
-	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+	e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) {
 		delete(cfg.Harnesses, "claude")
 		rt = &acpSudoRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
 		cfg.Runtime = rt
 	})
-	e.share(t)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
@@ -391,13 +391,8 @@ func TestASudoRequestAcrossAnAccountMoveIsRefused(t *testing.T) {
 			<-resume
 		})
 	}
-	limit, ok := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
-	if !ok {
-		t.Fatal("the StopFailure hook was not mapped")
-	}
-	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
-		t.Fatal(err)
-	}
+	switched := make(chan error, 1)
+	go func() { switched <- e.sched.SwitchSubscription(t.Context(), run.ID, e.member.ID, second, admitNow) }()
 	<-replacing
 	var last *events.RunInputPayload
 	for drained := false; !drained; {
@@ -417,7 +412,9 @@ func TestASudoRequestAcrossAnAccountMoveIsRefused(t *testing.T) {
 	if got := <-waiting; refusal(t, got.err) != "the session moved to another account's sandbox, so this command's request was withdrawn" {
 		t.Fatalf("waiting request = %+v", got)
 	}
-	e.assertMovedToOwner(t, run.ID, notes)
+	if err = <-switched; err != nil {
+		t.Fatal(err)
+	}
 	release()
 	got := sudoAfterHold(t, e.testEnv, rt, run.ID, done)
 	if msg := refusal(t, got.err); msg != sudoRestarted || rt.ran.Load() != 0 {
@@ -431,12 +428,11 @@ func TestASudoRequestAcrossAnAccountMoveIsRefused(t *testing.T) {
 func TestASudoCommandFromBeforeAnAccountMoveDoesNotRun(t *testing.T) {
 	t.Parallel()
 	var rt *acpSudoRuntime
-	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+	e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) {
 		delete(cfg.Harnesses, "claude")
 		rt = &acpSudoRuntime{acpRuntime: cfg.Runtime.(*acpRuntime)}
 		cfg.Runtime = rt
 	})
-	e.share(t)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
@@ -445,14 +441,7 @@ func TestASudoCommandFromBeforeAnAccountMoveDoesNotRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	accepted := time.Now()
-	limit, ok := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
-	if !ok {
-		t.Fatal("the StopFailure hook was not mapped")
-	}
-	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
-		t.Fatal(err)
-	}
-	e.assertMovedToOwner(t, run.ID, notes)
+	e.switchLogin(t, run.ID, second)
 	rt.setup.Store(true)
 	p := protocol.RunSudoParams{Argv: []string{"id"}, Dir: "/"}
 	_, err = e.sched.Sudo(t.Context(), run.ID, accepted, p, nil, io.Discard, io.Discard)
@@ -829,13 +818,15 @@ func TestACloseWhoseCallerLeavesStillClearsRunInput(t *testing.T) {
 func TestASudoDecisionDuringARevokeStopIsRefused(t *testing.T) {
 	t.Parallel()
 	var rt *sudoRuntime
-	e := newShareEnv(t, func(cfg *Config) {
+	e := newAccountEnv(t, func(cfg *Config) {
+		cfg.Store = cfg.Store.(storetest.Unscoped).DB
 		rt = &sudoRuntime{fakeRuntime: cfg.Runtime.(*fakeRuntime)}
 		cfg.Runtime = rt
 	})
-	e.share(t)
-	writeHomeFiles(t, e.ownerHome, ".claude/.credentials.json")
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "install jq", "claude", domain.LaunchTUI)
+	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, e.member.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "install jq", "claude", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -851,7 +842,7 @@ func TestASudoDecisionDuringARevokeStopIsRefused(t *testing.T) {
 		once.Do(func() { close(stopping) })
 		<-release
 	}
-	if _, err = e.db.RevokeAccountShare(t.Context(), e.owner.ID, e.member.ID); err != nil {
+	if err = e.db.RevokeWorkspaceGrant(t.Context(), e.ws.ID, e.member.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
@@ -860,7 +851,7 @@ func TestASudoDecisionDuringARevokeStopIsRefused(t *testing.T) {
 	e.sched.mu.Unlock()
 	revoked := make(chan struct{})
 	go func() {
-		e.sched.leaveRevokedAccount(entry)
+		e.sched.stopRevokedRun(entry)
 		close(revoked)
 	}()
 	<-stopping
@@ -870,7 +861,7 @@ func TestASudoDecisionDuringARevokeStopIsRefused(t *testing.T) {
 	if got := refusal(t, err); got != "session "+string(run.ID)+" is being stopped, so its sudo request cannot be answered" {
 		t.Fatalf("decision during the revoke = %q", got)
 	}
-	if got := e.waitStoreStatus(t, run.ID, domain.RunFailed); !strings.HasPrefix(got.Reason, "account share revoked: ") {
+	if got := e.waitStoreStatus(t, run.ID, domain.RunFailed); !strings.HasPrefix(got.Reason, workspaceRevokedReason) {
 		t.Fatalf("reason = %q, want the revoke's", got.Reason)
 	}
 	if len(rt.ran()) != 0 {

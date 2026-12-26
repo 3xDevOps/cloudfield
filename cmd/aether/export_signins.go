@@ -51,8 +51,7 @@ var readPassphrase = func(prompt string) (string, error) {
 const signInsConsequences = `MOVES: the vendor replaces this login at each refresh, so it works on one
 server at a time. Stop using it here before you use it there. Import soon:
 once a session here refreshes it, the copy in the file is dead.
-Cloudfield cannot check whose account a subscription login is. If a teammate
-typed /login in a session on your shared account, it is theirs.
+Check the subscription login belongs to you before exporting it.
 `
 
 // exportWithSignIns is export followed by the caller's sign-ins, encrypted

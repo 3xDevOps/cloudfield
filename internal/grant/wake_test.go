@@ -117,7 +117,6 @@ type wakeFixture struct {
 func wakeSetup() *wakeFixture {
 	f := covered()
 	f.run.Status = domain.RunRunning
-	f.run.Fallback.Disabled = true
 	f.authority.Grant.Capabilities = everything()
 	f.authority.Ceiling.Capabilities = everything()
 	s := &faultStore{fakeStore: f}
@@ -260,7 +259,7 @@ func TestWakeCallNeverPassesInReleaseW(t *testing.T) {
 		params := `{"run_id":"run-1","workspace_id":"ws-1","kind":"comment"}`
 		switch m {
 		case protocol.MethodRunLaunch:
-			params = `{"workspace_id":"ws-1","no_fallback":true}`
+			params = `{"workspace_id":"ws-1"}`
 		case protocol.MethodWatchDelete:
 			params = `{"watch_id":"w-1"}`
 		case protocol.MethodQuestionAnswer:
@@ -383,7 +382,7 @@ func TestWakeDoorRefusesWhileOffHeldPausedOrRevoked(t *testing.T) {
 
 	w = wakeSetup()
 	w.store.revokedIn = []domain.WorkspaceID{"ws-2"}
-	w.wantRefused(t, wakeCall(protocol.MethodRunLaunch, `{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"],"no_fallback":true}`),
+	w.wantRefused(t, wakeCall(protocol.MethodRunLaunch, `{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"]}`),
 		"your grant in workspace ws-2 is revoked")
 
 	w = wakeSetup()
@@ -439,7 +438,7 @@ func TestWakeDoorRefusesOnReadError(t *testing.T) {
 		{"held", protocol.MethodQuestionAnswer, answer, func(w *wakeFixture) { w.facts.heldErr = fault }},
 		{"pause", protocol.MethodRunInject, `{"run_id":"run-1"}`, func(w *wakeFixture) { w.store.pauseErr = fault }},
 		{"grant", protocol.MethodQuestionAnswer, answer, func(w *wakeFixture) { w.store.authErr = fault }},
-		{"workspace owner", protocol.MethodRunLaunch, `{"workspace_id":"ws-1","no_fallback":true}`, func(w *wakeFixture) { w.facts.ownedErr = fault }},
+		{"workspace owner", protocol.MethodRunLaunch, `{"workspace_id":"ws-1"}`, func(w *wakeFixture) { w.facts.ownedErr = fault }},
 	} {
 		w := wakeSetup()
 		tc.break_(w)
@@ -539,25 +538,25 @@ func TestWakeLaunchStaysInOwnWorkspacesAndAccount(t *testing.T) {
 	t.Parallel()
 	w := wakeSetup()
 	launch := func(params string) DoorCall { return wakeCall(protocol.MethodRunLaunch, params) }
-	w.wantParked(t, launch(`{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"],"no_fallback":true}`))
-	w.wantParked(t, launch(`{"workspace_id":"ws-1","account_member_id":"m1","fallback_account_member_ids":["m1"]}`))
+	w.wantParked(t, launch(`{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"]}`))
+	w.wantParked(t, launch(`{"workspace_id":"ws-1","account_member_id":"m1"}`))
 
 	w.facts.owned = []domain.WorkspaceID{"ws-1"}
-	w.wantRefused(t, launch(`{"workspace_id":"ws-2","no_fallback":true}`), "workspace ws-2 is not your own")
-	w.wantRefused(t, launch(`{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"],"no_fallback":true}`), "workspace ws-2 is not your own")
+	w.wantRefused(t, launch(`{"workspace_id":"ws-2"}`), "workspace ws-2 is not your own")
+	w.wantRefused(t, launch(`{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"]}`), "workspace ws-2 is not your own")
 
-	const account = "the launch may move to an account that is not your own"
-	w.wantRefused(t, launch(`{"workspace_id":"ws-1","account_member_id":"m2","no_fallback":true}`), account)
+	const account = "the launch must use your account without a fallback order"
+	w.wantRefused(t, launch(`{"workspace_id":"ws-1","account_member_id":"m2"}`), account)
 	w.wantRefused(t, launch(`{"workspace_id":"ws-1","fallback_account_member_ids":["m1","m2"]}`), account)
-	w.wantRefused(t, launch(`{"workspace_id":"ws-1","fallback_account_member_ids":["m2"],"no_fallback":true}`), account)
-	w.wantRefused(t, launch(`{"workspace_id":"ws-1"}`), account)
+	w.wantRefused(t, launch(`{"workspace_id":"ws-1","fallback_account_member_ids":["m2"]}`), account)
+	w.wantParked(t, launch(`{"workspace_id":"ws-1"}`))
 }
 
 func TestWakeDoorRefusesAMissingWorkspace(t *testing.T) {
 	t.Parallel()
 	w := wakeSetup()
 	w.store.goneIn = []domain.WorkspaceID{"ws-2"}
-	w.wantRefused(t, wakeCall(protocol.MethodRunLaunch, `{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"],"no_fallback":true}`),
+	w.wantRefused(t, wakeCall(protocol.MethodRunLaunch, `{"workspace_id":"ws-1","extra_workspace_ids":["ws-2"]}`),
 		"workspace ws-2 not found")
 	w.store.run.Extras = []domain.RunRepo{{WorkspaceID: "ws-2"}}
 	w.wantRefused(t, wakeCall(protocol.MethodQuestionAnswer, answer), "workspace ws-2 not found")
@@ -681,11 +680,6 @@ func TestWakeRelaunchStaysOnOwnAccount(t *testing.T) {
 	w.wantParked(t, wakeCall(protocol.MethodRunRelaunch, `{"run_id":"run-1","account_member_id":"m1"}`))
 
 	w = wakeSetup()
-	w.store.run.Fallback = domain.AccountFallback{Order: []domain.MemberID{"m1", "m2"}}
-	w.wantRefused(t, relaunch, account)
-	w.store.run.Fallback = domain.AccountFallback{}
-	w.wantRefused(t, relaunch, account)
-	w.store.run.Fallback = domain.AccountFallback{Order: []domain.MemberID{"m1"}}
 	w.wantParked(t, relaunch)
 	w.wantRefused(t, wakeCall(protocol.MethodRunRelaunch, `{"run_id":"run-1","account_member_id":"m2"}`), account)
 }

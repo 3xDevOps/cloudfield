@@ -38,16 +38,10 @@ const (
 	cardsStillPush  = "Cards waiting for you still push."
 )
 
-// paysInPerson refuses the Assistant a call that changes which login a
-// session uses and bills: the order and automatic use of logins, removing
-// one, and stopping an account share. Only the member makes these, even
-// with a card.
+// Only the member may change which login their sessions use, even with a card.
 func paysInPerson(ctx context.Context, method string) *protocol.Error {
 	if !fromAssistant(ctx) {
 		return nil
-	}
-	if method == protocol.MethodAccountRevoke {
-		return denied(method + ": only you stop sharing your account, with cloudfield account revoke; the Assistant does not")
 	}
 	return denied(method + ": only you change which login your sessions use and bill, on the Agents page; the Assistant does not")
 }

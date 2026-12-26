@@ -1,5 +1,5 @@
 // Package children lets a run start child runs on other agents and models,
-// within the accounts, limits and budgets its owner already authorized.
+// within the limits and budgets its owner already authorized.
 package children
 
 import (
@@ -60,11 +60,10 @@ type Runs interface {
 	// minute, and the launch is tried again.
 	SpareMissed(err error) bool
 	AwaitSpare(ctx context.Context, run domain.RunID)
-	// ChildLogin resolves the first login to check at dispatch.
+	// ChildLogin checks an inherited login or resolves the owner’s personal default.
 	ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error)
 	LoginPayer(ctx context.Context, workspace domain.WorkspaceID, home domain.MemberID, harness string, mode domain.LaunchMode) (string, error)
 	LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, harness string) (bool, error)
-	FallbackLaunchable(ctx context.Context, member, requested domain.MemberID, account domain.Account, harnessName string, mode domain.LaunchMode, permission domain.Permission) (bool, error)
 	AgentModels(ctx context.Context, member, account domain.MemberID, name string, refresh bool) (protocol.AgentModelsResult, error)
 	Paused(run domain.RunID) bool
 	// ProviderRefused is how many turns in a row the model provider refused

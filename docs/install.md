@@ -89,8 +89,7 @@ Each session runs in its own virtual machine
   ([install Docker Engine](https://docs.docker.com/engine/install/)). The
   `aether-server` unit requires `docker.service`, so the snap package does
   not work, and the server reads images that exist only in Docker through it.
-  Sharing an agent account
-  between members ([teams.md](teams.md#agent-accounts)) needs Docker Engine
+  [Added logins](agents.md#several-logins) need Docker Engine
   26.0 or newer; `docker version --format '{{.Server.Version}}'` prints yours.
 - git, and `ssh-keygen` (package `openssh-client` on Debian and Ubuntu), which
   git uses to sign the commits Cloudfield makes for members who connected
@@ -360,6 +359,14 @@ also adds the system user `aether-omp` that omp's auth brokers run as.
 `install` leaves
 Sysbox out: sessions and environment terminals run their own Docker daemon in
 their VM.
+
+For source and licenses, use **Source code** on the same release as the
+installed version. On releases with `cloudfield-notices.txt` and
+`aether-vmlinux-x86_64-source.tar`, both files are covered by the signed
+manifest. The latter includes the Linux guest kernel source, GPL v2 and
+syscall exception, effective configuration and rebuild instructions. Check
+its SHA-256 against the verified manifest before extracting it. For a
+modified kernel, use a separate `--vm-kernel` path.
 
 On a host with needrestart (`/etc/needrestart` exists),
 both commands, and every server start under its systemd unit, write
@@ -1245,9 +1252,8 @@ for sleeping VMs. Zero saves a VM as soon as it falls asleep.
 The server accepts and reports the queue, CPU reserve, slice weight and
 spare settings but does not yet apply them.
 
-For Claude Code and Codex, set `account_sharing` or
-`added_logins` to `"keys_only"` to exclude subscription logins from sharing
-or added logins. Use `"subscription_logins": {"codex": "off"}` to exclude
+For Claude Code and Codex, set `added_logins` to `"keys_only"` to exclude
+subscription logins from added logins. Use `"subscription_logins": {"codex": "off"}` to exclude
 them for one agent. Set `usage_reads` to `"off"` to stop quota reads.
 
 For each change increase `seq` and replace the whole file. The server
@@ -2115,9 +2121,6 @@ time the new server takes to reconnect its sessions. During it:
   kept instead and starts on the updated server. It is kept once its base
   is captured: a caller whose connection the restart closes first sends
   it again.
-  A session that reaches its usage limit in that window is not moved to
-  another account: it stops at the limit with that refusal as the reason,
-  and nothing moves it afterwards by itself.
 - Every app and CLI older than the new server is refused until it updates
   ([Update a client](#update-a-client)).
 - A release that does not start is rolled back, which is up to three
@@ -2807,8 +2810,8 @@ What you leave out is recreated on start, with these effects:
 - `slack/`: the Slack bot stays off until `sudo cfd-server slack setup`
   runs again and the server restarts.
 - `connector/`: a connector consent form open during the move answers `This
-  form was not issued by this server. Start the connection again from ChatGPT
-  or Claude.`
+  form was not issued by this server. Start the connection again from your
+  MCP client.`
 - `scheduler/`, `coord/`, `sign/`, `runtime/` and `omp-broker/` describe
   sessions and sockets of the old host. `home-caches/` and `scratch/` are
   rebuilt; reinstall dictation with `sudo cfd-server dictation install`,
@@ -3067,7 +3070,7 @@ sudo systemctl daemon-reload
 # 2. Containers and VMs. Stopping the server does NOT remove them.
 sudo docker rm -f $(sudo docker ps -aq --filter label=aether.managed=true)
 sudo systemctl stop 'aether-vm-*'   # with session-runtime vm
-# Volumes (aether-home-…) for shared agent accounts and added logins.
+# Volumes (aether-home-…) for added logins.
 # Removing one does not delete a home or a login.
 sudo docker volume rm $(sudo docker volume ls -q --filter label=aether.managed=true)
 # Remove the standard image and saved member images according to your Docker

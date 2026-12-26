@@ -1,0 +1,18 @@
+{{define "policies"}}<a href="https://cloudfield.ai/terms" target="_blank" rel="noreferrer">Terms of Service</a> and <a href="https://cloudfield.ai/acceptable-use" target="_blank" rel="noreferrer">Acceptable Use Policy</a>{{end}}
+{{define "risks"}}You agree to <a href="https://cloudfield.ai/terms#infrastructure" target="_blank" rel="noreferrer">pay recoverable losses from all sandbox activity in full</a>, <a href="https://cloudfield.ai/terms#sandboxes" target="_blank" rel="noreferrer">release sandbox claims</a> and <a href="https://cloudfield.ai/terms#indemnification" target="_blank" rel="noreferrer">defend and pay covered claims</a>. <a href="https://cloudfield.ai/terms#limits" target="_blank" rel="noreferrer">Limits on Cloudfield’s liability</a> apply where lawful.{{end}}
+{{define "privacy"}}See how Cloudfield handles your GitHub identity and connection data in our <a href="https://cloudfield.ai/privacy" target="_blank" rel="noreferrer">Privacy Notice</a>.{{end}}
+
+{{define "consent"}}{{template "top" .}}
+<div class="consent-review">
+<p class="lead">You’re signed in with GitHub as <strong>{{template "account" .Account}}</strong>.</p>
+<p>By choosing “I agree and continue”, you agree to the {{template "policies" .}} (version {{.Data.Version}}) for the edge operated by Aether Cloud Inc.</p>
+<p>{{template "risks" .}}</p>
+<p>{{template "privacy" .}}</p>
+<form method="post" action="/consent">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="next" value="{{.Data.Next}}">
+<button class="primary" name="agree" value="{{.Data.Version}}">I agree and continue</button>
+</form>
+<p>If you don’t agree, you can sign out or <a href="/account">delete your account</a> without accepting.</p>
+</div>
+{{template "bottom" .}}{{end}}

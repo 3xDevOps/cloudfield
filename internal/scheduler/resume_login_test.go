@@ -45,48 +45,13 @@ func TestAResumeOnAnotherLoginBuildsASandboxThatMountsIt(t *testing.T) {
 	}
 }
 
-// A build checks the account share as a launch does: a session on another
-// member's account whose share was revoked while it had no sandbox shows a
-// start error, and nothing starts on that account.
-func TestABuildOnARevokedShareIsAStartError(t *testing.T) {
-	t.Parallel()
-	e, _, _ := newFallbackEnv(t, func(*Config) {})
-	e.share(t)
-	ctx := t.Context()
-	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.owner.ID, "shared account", "claude", domain.LaunchTUI)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the ended session's sandbox removed", func() bool { return e.containerCount() == 0 })
-	if _, err = e.db.RevokeAccountShare(ctx, e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{}); err != nil {
-		t.Fatalf("ResumeSession: %v", err)
-	}
-	waitFor(t, "the start to fail", func() bool { return e.sched.Sandbox(run.ID).Error != "" })
-	if got := e.sched.Sandbox(run.ID).Error; !strings.Contains(got, "check the account share") || e.containerCount() != 0 {
-		t.Fatalf("start error = %q with %d sandboxes; want the share check's refusal and none", got, e.containerCount())
-	}
-}
-
-// A session from before account shares were narrowed records no home
-// member, so a sandbox built for it mounts its account owner's whole home:
-// a resume that would mount another member's account is refused, and the
-// session stays ended.
 func TestALegacySessionNeverResumesOnAnotherMembersHome(t *testing.T) {
 	t.Parallel()
 	for name, launchedOnOwner := range map[string]bool{"launched on the owner's account": true, "resumed on the owner's login": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e := newShareEnv(t, nil)
+			e := newAccountEnv(t, nil)
 			ctx := t.Context()
-			if _, err := e.db.ShareAccount(ctx, e.owner.ID, e.member.ID); err != nil {
-				t.Fatal(err)
-			}
 			account, owners := e.member.ID, domain.AccountOf(e.owner.ID)
 			var opts ResumeOptions
 			if launchedOnOwner {
@@ -94,7 +59,7 @@ func TestALegacySessionNeverResumesOnAnotherMembersHome(t *testing.T) {
 			} else {
 				opts.Account = &owners
 			}
-			run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, account, "legacy", "fake", domain.LaunchTUI)
+			run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "legacy", "fake", domain.LaunchTUI)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,8 +68,18 @@ func TestALegacySessionNeverResumesOnAnotherMembersHome(t *testing.T) {
 			}
 			waitFor(t, "the ended session's sandbox removed", func() bool { return e.containerCount() == 0 })
 			e.waitStoreStatus(t, run.ID, domain.RunMerged)
+			if launchedOnOwner {
+				row, err := e.db.GetRun(ctx, run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row.AccountMemberID = account
+				if err = e.db.UpdateRun(ctx, row); err != nil {
+					t.Fatal(err)
+				}
+			}
 			e.clearHomeMember(t, run.ID)
-			if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, opts); err == nil || !strings.Contains(err.Error(), "predates the narrowed account share") {
+			if _, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, opts); err == nil || !strings.Contains(err.Error(), "sessions can only use the launcher's own login") {
 				t.Fatalf("ResumeSession = %v; want it refused", err)
 			}
 			if row, rowErr := e.db.GetRun(ctx, run.ID); rowErr != nil || row.Status != domain.RunMerged || row.AccountMember() != account || e.containerCount() != 0 {
@@ -119,13 +94,17 @@ func TestALegacySessionNeverResumesOnAnotherMembersHome(t *testing.T) {
 // the session's start error.
 func TestALegacySessionWithNoSandboxGetsNoNewOneOnAnotherMembersHome(t *testing.T) {
 	t.Parallel()
-	e := newShareEnv(t, nil)
+	e := newAccountEnv(t, nil)
 	ctx := t.Context()
-	run, err := e.launch(t, "fake")
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "legacy", "fake", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the session's sandbox", func() bool { return e.containerCount() == 1 })
+	run.AccountMemberID = e.owner.ID
+	if err = e.db.UpdateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
 	e.clearHomeMember(t, run.ID)
 	e.sched.mu.Lock()
 	entry := e.sched.runs[run.ID]
@@ -135,7 +114,7 @@ func TestALegacySessionWithNoSandboxGetsNoNewOneOnAnotherMembersHome(t *testing.
 	delete(e.rt.containers, cid)
 	e.rt.mu.Unlock()
 	e.sched.sandboxGone(entry, nil)
-	const refusal = "predates the narrowed account share"
+	const refusal = "sessions can only use the launcher's own login"
 	if err = e.sched.Resume(ctx, run.ID, e.member.ID); err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("Resume = %v; want the build refused", err)
 	}

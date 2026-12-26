@@ -770,7 +770,7 @@ func (s *Scheduler) checkWakeLogin(ctx context.Context, entry *supervised, run *
 	if err != nil || !revoked {
 		return err
 	}
-	s.goMove(func() { s.leaveRevokedAccount(entry) })
+	s.goMove(func() { s.stopRevokedRun(entry) })
 	return fmt.Errorf("%w: the login this session is on is no longer shared with it, so the session stops", ErrNoLiveEnvironment)
 }
 

@@ -168,7 +168,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 // sandbox of it is left running.
 func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *domain.Run, home *domain.Member, profile harness.Profile, argv []string, open *standardOpen, plan func() (*EnvironmentPlan, error)) (AgentDriver, error) {
 	s.launchAt(entry, protocol.SandboxStepStart)
-	unlock, err := s.lockRunCaches(ctx, home.ID, run.AccountMember())
+	unlock, err := s.lockRunCaches(ctx, home.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -479,8 +479,8 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if err = legacyHome(run, run.AccountMember()); err != nil {
-		return fmt.Errorf("%w; launch a new session", err)
+	if !personalAccount(run) {
+		return fmt.Errorf("%w; launch a new session", errForeignAccount)
 	}
 	if err = s.cfg.Store.ClaimRunSandbox(ctx, run); err != nil {
 		return err
@@ -614,9 +614,6 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		if reachErr := s.checkRunReach(ctx, run); reachErr != nil {
 			return nil, fmt.Errorf("check workspace access: %w", reachErr)
-		}
-		if shareErr := s.checkAccountShare(ctx, run); shareErr != nil {
-			return nil, shareErr
 		}
 		s.mu.Lock()
 		entry.egress = plan.OwnEgress
@@ -1016,7 +1013,7 @@ func (s *Scheduler) viewReason(ctx context.Context, run *domain.Run, profile har
 	if why, detail, err := s.writeCarriedSetting(run, profile); why != "" || err != nil {
 		return why, detail, err
 	}
-	home, err := s.carriedInstallHome(run, profile)
+	home, err := s.carriedInstallHome(run)
 	if err != nil {
 		return reason.InstallLink, "Detail: " + err.Error(), nil
 	}

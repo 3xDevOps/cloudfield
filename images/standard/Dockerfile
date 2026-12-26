@@ -84,6 +84,7 @@ RUN case "$(dpkg --print-architecture)" in \
     && sha256sum -c /tmp/gh.sha256 \
     && tar -xzf "${gh_tarball}" \
     && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_${gh_arch}/bin/gh" /usr/local/bin/gh \
+    && install -Dm 0644 "/tmp/gh_${GH_VERSION}_linux_${gh_arch}/LICENSE" /usr/share/doc/gh/LICENSE \
     && rm -rf "/tmp/${gh_tarball}" "/tmp/gh_${GH_VERSION}_checksums.txt" /tmp/gh.sha256 \
         "/tmp/gh_${GH_VERSION}_linux_${gh_arch}"
 
@@ -103,6 +104,9 @@ RUN curl -fsSL https://sh.rustup.rs \
         ln -s "${CARGO_HOME}/bin/${tool}" "/usr/local/bin/${tool}"; \
     done \
     && chmod -R a+w "${RUSTUP_HOME}" "${CARGO_HOME}"
+
+COPY LICENSE NOTICE /usr/share/doc/cloudfield/
+RUN dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' > /usr/share/doc/cloudfield/packages.tsv
 
 # What this image itself holds, so a member's installs can be told from it
 # in every image saved from this one. Keep this step last.

@@ -28,7 +28,7 @@ export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signi
   const now = Date.now()
   return (
     <>
-      <p className="my-3 text-ui-sm text-muted">Only you can choose these logins, in New session. A session stays on its login without fallback; a ChatGPT login serves one session at a time.</p>
+      <p className="my-3 text-ui-sm text-muted">Only you can choose these logins, in New session. A session stays on its login; a ChatGPT login serves one session at a time.</p>
       <ul aria-label="Private Codex logins" className="flex flex-col divide-y divide-seam border-t border-seam">
         {logins.map((login) => {
           const key = login.kind === 'api_key'

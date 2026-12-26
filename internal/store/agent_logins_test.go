@@ -3,8 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"maps"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -26,7 +24,7 @@ func addLogin(t *testing.T, db *DB, member domain.MemberID, name string) domain.
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, "")
+	l, err := db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +57,7 @@ func TestAgentLoginsOrderAndLeaveNoRowWhenNoneAreLeft(t *testing.T) {
 	if err != nil || !slices.Equal(loginIDs(logins), []domain.LoginID{domain.DefaultLogin, work.ID, spare.ID}) || !logins[0].Automatic || !logins[2].Automatic {
 		t.Fatalf("logins = %+v, %v; want default, work, spare, all automatic", logins, err)
 	}
-	if _, err = db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-other00000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); !errors.Is(err, ErrConflict) {
+	if _, err = db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-other00000", Name: "work", CreatedAt: time.Now()}, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second login named work: %v; want ErrConflict", err)
 	}
 	if err = db.RenameAgentLogin(ctx, ada.ID, "claude", spare.ID, "work"); !errors.Is(err, ErrConflict) {
@@ -74,11 +72,11 @@ func TestAgentLoginsOrderAndLeaveNoRowWhenNoneAreLeft(t *testing.T) {
 	if err = db.SetAgentLoginAutomatic(ctx, ada.ID, "claude", work.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	perUse, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-peruse0000", Name: "console", Shared: true, CreatedAt: time.Now()}, "")
+	perUse, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-peruse0000", Name: "console", CreatedAt: time.Now()}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	third, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-third00000", Name: "third", Shared: true, CreatedAt: time.Now()}, perUse.ID)
+	third, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-third00000", Name: "third", CreatedAt: time.Now()}, perUse.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,163 +95,22 @@ func TestAgentLoginsOrderAndLeaveNoRowWhenNoneAreLeft(t *testing.T) {
 	if n := countRows(t, db, "agent_logins"); n != 0 {
 		t.Fatalf("agent_logins rows after removing every added login = %d; want 0", n)
 	}
-	for _, set := range []func(domain.LoginID, bool) error{
-		func(id domain.LoginID, on bool) error {
-			return db.SetAgentLoginAutomatic(ctx, ada.ID, "claude", id, on)
-		},
-		func(id domain.LoginID, on bool) error { return db.SetAgentLoginShared(ctx, ada.ID, "claude", id, on) },
-	} {
-		off := func(id domain.LoginID) error { return set(id, false) }
-		on := func(id domain.LoginID) error { return set(id, true) }
-		last := addLogin(t, db, ada.ID, "last")
-		if err := off(domain.DefaultLogin); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.DeleteAgentLogin(ctx, ada.ID, "claude", last.ID); err != nil {
-			t.Fatal(err)
-		}
-		logins, err := db.ListAgentLogins(ctx, ada.ID, "claude")
-		if err != nil || len(logins) != 1 || logins[0].ID != domain.DefaultLogin || (logins[0].Automatic && logins[0].Shared) {
-			t.Fatalf("logins after removing the last added login with a switch of the default off = %+v, %v; want the default's row, the switch still off", logins, err)
-		}
-		if err := on(domain.DefaultLogin); err != nil {
-			t.Fatal(err)
-		}
-		if n := countRows(t, db, "agent_logins"); n != 0 {
-			t.Fatalf("agent_logins rows once the lone default's switch is on again = %d; want 0", n)
-		}
-	}
-}
-
-// Usage credits start off, keep through a rename and a reorder, and hold
-// the default login's row after the last added login goes, until turned off.
-func TestUsageCreditsStartOffAndStayAsSet(t *testing.T) {
-	db := openTestDB(t)
-	ctx := context.Background()
-	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
-	work := addLogin(t, db, ada.ID, "work")
-	credits := func() map[domain.LoginID]bool {
-		t.Helper()
-		logins, err := db.ListAgentLogins(ctx, ada.ID, "claude")
-		if err != nil {
-			t.Fatal(err)
-		}
-		on := map[domain.LoginID]bool{}
-		for _, l := range logins {
-			on[l.ID] = l.UsageCredits
-		}
-		return on
-	}
-	if got := credits(); len(got) != 2 || got[domain.DefaultLogin] || got[work.ID] {
-		t.Fatalf("usage credits of new logins = %v; want both off", got)
-	}
-	if err := db.SetAgentLoginUsageCredits(ctx, bo.ID, "claude", work.ID, true); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("set another member's login: %v; want ErrNotFound", err)
-	}
-	for _, id := range []domain.LoginID{work.ID, domain.DefaultLogin} {
-		if err := db.SetAgentLoginUsageCredits(ctx, ada.ID, "claude", id, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := db.RenameAgentLogin(ctx, ada.ID, "claude", work.ID, "job"); err != nil {
+	last := addLogin(t, db, ada.ID, "last")
+	if err = db.SetAgentLoginAutomatic(ctx, ada.ID, "claude", domain.DefaultLogin, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.OrderAgentLogins(ctx, ada.ID, "claude", []domain.LoginID{work.ID, domain.DefaultLogin}); err != nil {
+	if err = db.DeleteAgentLogin(ctx, ada.ID, "claude", last.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := credits(); !got[domain.DefaultLogin] || !got[work.ID] {
-		t.Fatalf("usage credits after a rename and a reorder = %v; want both on", got)
+	logins, err = db.ListAgentLogins(ctx, ada.ID, "claude")
+	if err != nil || len(logins) != 1 || logins[0].ID != domain.DefaultLogin || logins[0].Automatic {
+		t.Fatalf("logins after removing the last added login = %+v, %v; want the default still off", logins, err)
 	}
-	if err := db.DeleteAgentLogin(ctx, ada.ID, "claude", work.ID); err != nil {
+	if err = db.SetAgentLoginAutomatic(ctx, ada.ID, "claude", domain.DefaultLogin, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := credits(); len(got) != 1 || !got[domain.DefaultLogin] {
-		t.Fatalf("usage credits after removing the last added login = %v; want the default's row, still on", got)
-	}
-	if err := db.SetAgentLoginUsageCredits(ctx, ada.ID, "claude", domain.DefaultLogin, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := credits(); len(got) != 0 {
-		t.Fatalf("logins once the lone default's usage credits are off = %v; want no row", got)
-	}
-}
-
-// A usage limit starts at 100, keeps through a rename and a reorder, and
-// holds the default login's row after the last added login goes, until it is
-// 100 again.
-func TestUsageLimitStartsAt100AndStaysAsSet(t *testing.T) {
-	db := openTestDB(t)
-	ctx := context.Background()
-	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
-	work := addLogin(t, db, ada.ID, "work")
-	if work.UsageLimit != domain.NoUsageLimit {
-		t.Fatalf("the added login = %+v; want usage limit 100", work)
-	}
-	limits := func(want map[domain.LoginID]int, when string) {
-		t.Helper()
-		logins, err := db.ListAgentLogins(ctx, ada.ID, "claude")
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := map[domain.LoginID]int{}
-		for _, l := range logins {
-			got[l.ID] = l.UsageLimit
-		}
-		if !maps.Equal(got, want) {
-			t.Fatalf("usage limits %s = %v; want %v", when, got, want)
-		}
-	}
-	limits(map[domain.LoginID]int{domain.DefaultLogin: 100, work.ID: 100}, "of new logins")
-	if err := db.SetAgentLoginUsageLimit(ctx, bo.ID, "claude", work.ID, 60); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("set another member's login: %v; want ErrNotFound", err)
-	}
-	for id, percent := range map[domain.LoginID]int{work.ID: 60, domain.DefaultLogin: 35} {
-		if err := db.SetAgentLoginUsageLimit(ctx, ada.ID, "claude", id, percent); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := db.RenameAgentLogin(ctx, ada.ID, "claude", work.ID, "job"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.OrderAgentLogins(ctx, ada.ID, "claude", []domain.LoginID{work.ID, domain.DefaultLogin}); err != nil {
-		t.Fatal(err)
-	}
-	limits(map[domain.LoginID]int{domain.DefaultLogin: 35, work.ID: 60}, "after a rename and a reorder")
-	if err := db.DeleteAgentLogin(ctx, ada.ID, "claude", work.ID); err != nil {
-		t.Fatal(err)
-	}
-	limits(map[domain.LoginID]int{domain.DefaultLogin: 35}, "after removing the last added login")
-	if err := db.SetAgentLoginUsageLimit(ctx, ada.ID, "claude", domain.DefaultLogin, 100); err != nil {
-		t.Fatal(err)
-	}
-	limits(map[domain.LoginID]int{}, "once the lone default's is 100 again")
-}
-
-// Logins an older server kept migrate with usage credits off and no usage
-// limit.
-func TestUsageCreditsMigrationStartsOff(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "aether.db")
-	raw := openLegacy(t, path, 210)
-	if _, err := raw.Exec(`
-		INSERT INTO members (id, display_name, public_key, color, role, created_at)
-			VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1);
-		INSERT INTO agent_logins (member_id, agent, id, name, position, automatic, shared, created_at)
-			VALUES ('m1', 'claude', 'default', 'default', 0, 1, 1, 1), ('m1', 'claude', 'lgn-work000000', 'work', 1, 1, 0, 1);`, testKey(t, "")); err != nil {
-		t.Fatal(err)
-	}
-	if err := raw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	logins, err := db.ListAgentLogins(t.Context(), "m1", "claude")
-	if err != nil || len(logins) != 2 || logins[0].UsageCredits || logins[1].UsageCredits || !logins[1].Automatic || logins[1].Shared ||
-		logins[0].UsageLimit != 100 || logins[1].UsageLimit != 100 {
-		t.Fatalf("migrated logins = %+v, %v; want both kept, usage credits off and usage limit 100", logins, err)
+	if n := countRows(t, db, "agent_logins"); n != 0 {
+		t.Fatalf("agent_logins rows once the lone default's switch is on again = %d; want 0", n)
 	}
 }
 
@@ -285,7 +142,7 @@ func TestAgentLoginsAreKeyedByTheMember(t *testing.T) {
 }
 
 // A merge gives the survivor the absorbed member's added logins after its
-// own, renaming one whose name it uses and off for shares; the absorbed
+// own, renaming one whose name it uses; the absorbed
 // member's default login is its archived home and does not come along.
 func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	db := openTestDB(t)
@@ -301,12 +158,6 @@ func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	aWork := addLogin(t, db, a.ID, "work")
 	bWork := addLogin(t, db, b.ID, "work")
 	bSpare := addLogin(t, db, b.ID, "spare")
-	if err := db.SetAgentLoginUsageCredits(ctx, b.ID, "claude", bWork.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetAgentLoginUsageLimit(ctx, b.ID, "claude", bSpare.ID, 70); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -338,15 +189,6 @@ func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	}
 	if rest, err := db.ListAgentLogins(ctx, merge.AbsorbedID, "claude"); err != nil || len(rest) != 0 {
 		t.Fatalf("absorbed member's logins = %v, %v; want none", rest, err)
-	}
-	if !logins[0].Shared || !logins[1].Shared || logins[2].Shared || logins[3].Shared {
-		t.Fatalf("shared = %+v; want the survivor's own logins as they were and the merged ones off for shares", logins)
-	}
-	if logins[0].UsageCredits || logins[1].UsageCredits || !logins[2].UsageCredits || logins[3].UsageCredits {
-		t.Fatalf("usage credits = %+v; want only the absorbed work login's on, as its owner set it", logins)
-	}
-	if logins[0].UsageLimit != 100 || logins[1].UsageLimit != 100 || logins[2].UsageLimit != 100 || logins[3].UsageLimit != 70 {
-		t.Fatalf("usage limits = %+v; want only the absorbed spare login's 70, as its owner set it", logins)
 	}
 }
 
@@ -397,7 +239,7 @@ func TestMergeAfterGapsAndClashes(t *testing.T) {
 	if last.ID != bWork.ID || last.Name != "work-3" {
 		t.Fatalf("logins = %+v; want B's work last, renamed work-3", logins)
 	}
-	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: merge.AbsorbedID, Agent: "claude", ID: "lgn-late000000", Name: "late", Shared: true, CreatedAt: now}, ""); !errors.Is(err, ErrNotFound) {
+	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: merge.AbsorbedID, Agent: "claude", ID: "lgn-late000000", Name: "late", CreatedAt: now}, ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a login added for the absorbed member: %v; want ErrNotFound", err)
 	}
 }
@@ -407,10 +249,10 @@ func TestALoginIDBelongsToOneMember(t *testing.T) {
 	db := openTestDB(t)
 	ctx := context.Background()
 	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
-	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-same000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-same000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: bo.ID, Agent: "claude", ID: "lgn-same000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); !errors.Is(err, ErrConflict) {
+	if _, err := db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: bo.ID, Agent: "claude", ID: "lgn-same000000", Name: "work", CreatedAt: time.Now()}, ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("Bo taking Ada's login id: %v; want ErrConflict", err)
 	}
 }
@@ -420,7 +262,7 @@ func TestAddBeforeARemovedLoginGoesLast(t *testing.T) {
 	db := openTestDB(t)
 	ada := mustCreateMember(t, db)
 	work := addLogin(t, db, ada.ID, "work")
-	l, err := db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-late000000", Name: "late", Shared: true, CreatedAt: time.Now()}, "lgn-gone000000")
+	l, err := db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: "lgn-late000000", Name: "late", CreatedAt: time.Now()}, "lgn-gone000000")
 	if err != nil || l.Position <= work.Position {
 		t.Fatalf("added = %+v, %v; want it after work", l, err)
 	}

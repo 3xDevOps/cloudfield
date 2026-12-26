@@ -36,4 +36,5 @@ if [ -n "$missing" ]; then
 fi
 make -s -j"$(nproc)" KCFLAGS=-Wa,-mx86-used-note=no vmlinux
 objcopy --strip-all --remove-section=.comment vmlinux "$out"
+cp .config "$out.config"
 rm -rf "$work"

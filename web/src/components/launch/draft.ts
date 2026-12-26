@@ -1,4 +1,4 @@
-import type { Fallback, ChildRunsChoice } from '@/components/launch/launch-options'
+import type { ChildRunsChoice } from '@/components/launch/launch-options'
 import type { LimitsDraft } from '@/components/launch/run-limits'
 import type { LaunchMode, LinearLink, Permission } from '@/lib/types'
 import { message } from '@/lib/format'
@@ -13,8 +13,6 @@ export interface LaunchDraft {
   id: string
   workspace: string
   extras: string[]
-  account: string
-  fallback: Fallback
   permission: Permission
   childRuns: ChildRunsChoice
   limits: LimitsDraft
@@ -79,9 +77,8 @@ function validStart(start: BranchStart | undefined) {
 function validDraft(value: unknown, closed: boolean): value is LaunchDraft {
   const draft = value as LaunchDraft | null
   return !(!draft || typeof draft !== 'object' || draft.version !== 1 || !draft.id || (closed ? typeof draft.closedAt !== 'string' : draft.closedAt !== undefined) ||
-    !['id', 'workspace', 'account', 'harness', 'model', 'effort', 'task'].every((key) => typeof draft[key as keyof LaunchDraft] === 'string') ||
-    !strings(draft.extras) || !draft.fallback || typeof draft.fallback.off !== 'boolean' ||
-    !(draft.fallback.order === null || strings(draft.fallback.order)) || !strings(draft.fallback.excluded) ||
+    !['id', 'workspace', 'harness', 'model', 'effort', 'task'].every((key) => typeof draft[key as keyof LaunchDraft] === 'string') ||
+    !strings(draft.extras) ||
     !(draft.reopened === undefined || draft.reopened === true) ||
     !['root', 'default', 'isolated'].includes(draft.permission) || !['', 'on', 'off'].includes(draft.childRuns) ||
     !(draft.branch === undefined || typeof draft.branch === 'string') ||

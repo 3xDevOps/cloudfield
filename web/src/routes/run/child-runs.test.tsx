@@ -63,7 +63,7 @@ describe('child run usage', () => {
     render(<ChildRuns run={toRecord(parent)} inset={false} client={client} />)
     const list = await screen.findByRole('list', { name: /Subsessions of/ })
     const [first, second] = within(list).getAllByRole('listitem')
-    expect(first.textContent).toContain("On Bob's account (fallback from Alice)")
+    expect(first.textContent).toContain("On Bob's account")
     expect(first.textContent).toContain('$0.42')
     expect(second.textContent).toContain('Cost not reported')
     expect(within(second).getByText('Detached')).toBeDefined()

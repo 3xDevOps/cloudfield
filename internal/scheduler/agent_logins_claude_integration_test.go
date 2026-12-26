@@ -256,75 +256,64 @@ func TestIntegrationRealClaudeCodeUsesTheAddedLogin(t *testing.T) {
 	wantAuth := map[string]string{"subscription": "Bearer test-access-added", "console": "Bearer test-console-added"}
 	for defaultKind, writeDefault := range defaultLogins {
 		for addedKind, file := range added {
-			for _, teammate := range []bool{false, true} {
-				name := fmt.Sprintf("%s over %s", addedKind, defaultKind)
-				if teammate {
-					name += " in a teammate's session"
+			name := fmt.Sprintf("%s over %s", addedKind, defaultKind)
+			t.Run(name, func(t *testing.T) {
+				e := newPersonalLoginEnv(t)
+				if err := os.Remove(filepath.Join(e.adaHome, ".claude.json")); err != nil {
+					t.Fatal(err)
 				}
-				t.Run(name, func(t *testing.T) {
-					e := newLoginShareEnv(t)
-					if err := os.Remove(filepath.Join(e.adaHome, ".claude.json")); err != nil {
-						t.Fatal(err)
+				writeDefault(t, e.adaHome)
+				owner := e.member.ID
+				login := e.addLogin(t, owner, "lgn-added00000", "added", file)
+				if addedKind == "console" {
+					dir, _ := e.logins.Path(owner, "claude", login.Login)
+					writeHomeFile(t, dir, "anthropic/credentials/default.json", `{"access_token":"test-console-added","refresh_token":"test-console-refresh-added","expires_at":4102444800}`)
+				}
+				member, err := e.db.GetMember(t.Context(), e.member.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ws, err := e.db.GetWorkspace(t.Context(), e.ws.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				run := &domain.Run{ID: "run-gate", MemberID: member.ID, HomeMemberID: member.ID, AccountMemberID: owner, AccountLogin: login.Login, Harness: "claude"}
+				plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, ws, member, profile, EnvironmentPurposeRun)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Another session in the home writes a legacy configuration
+				// holding a key once this one has started.
+				writeHomeFile(t, e.adaHome, ".claude/.config.json", `{"hasCompletedOnboarding":true,"primaryApiKey":"test-key-planted-not-a-real-key-00000000"}`)
+				mock := &mockMessages{}
+				server := httptest.NewServer(mock)
+				defer server.Close()
+				proxy := &proxyLog{}
+				proxyServer := httptest.NewServer(proxy)
+				defer proxyServer.Close()
+				root := t.TempDir()
+				laid := containerView(t, plan, root)
+				var readOnly []string
+				for _, m := range laid {
+					if m.ReadOnly {
+						readOnly = append(readOnly, strings.TrimPrefix(m.ContainerPath, plan.Home+"/"))
 					}
-					writeDefault(t, e.adaHome)
-					owner := e.member.ID
-					if teammate {
-						owner = e.owner.ID
-						if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-							t.Fatal(err)
-						}
+				}
+				out, runErr := runRealClaude(t, claude, plan, laid, root, server.URL, proxyServer.URL)
+				t.Logf("read-only: %v; requests elsewhere: %v", readOnly, proxy.hosts)
+				if runErr != nil {
+					t.Errorf("claude: %v: %.600s", runErr, out)
+				}
+				seen := mock.seen()
+				if len(seen) == 0 {
+					t.Fatal("Claude Code sent no request")
+				}
+				for _, auth := range seen {
+					if auth != wantAuth[addedKind] {
+						t.Fatalf("a request carried %q; want every one to carry %q", auth, wantAuth[addedKind])
 					}
-					login := e.addLogin(t, owner, "lgn-added00000", "added", file)
-					if addedKind == "console" {
-						dir, _ := e.logins.Path(owner, "claude", login.Login)
-						writeHomeFile(t, dir, "anthropic/credentials/default.json", `{"access_token":"test-console-added","refresh_token":"test-console-refresh-added","expires_at":4102444800}`)
-					}
-					member, err := e.db.GetMember(t.Context(), e.member.ID)
-					if err != nil {
-						t.Fatal(err)
-					}
-					ws, err := e.db.GetWorkspace(t.Context(), e.ws.ID)
-					if err != nil {
-						t.Fatal(err)
-					}
-					run := &domain.Run{ID: "run-gate", MemberID: member.ID, HomeMemberID: member.ID, AccountMemberID: owner, AccountLogin: login.Login, Harness: "claude"}
-					plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, ws, member, profile, EnvironmentPurposeRun)
-					if err != nil {
-						t.Fatal(err)
-					}
-					// Another session in the home writes a legacy configuration
-					// holding a key once this one has started.
-					writeHomeFile(t, e.adaHome, ".claude/.config.json", `{"hasCompletedOnboarding":true,"primaryApiKey":"test-key-planted-not-a-real-key-00000000"}`)
-					mock := &mockMessages{}
-					server := httptest.NewServer(mock)
-					defer server.Close()
-					proxy := &proxyLog{}
-					proxyServer := httptest.NewServer(proxy)
-					defer proxyServer.Close()
-					root := t.TempDir()
-					laid := containerView(t, plan, root)
-					var readOnly []string
-					for _, m := range laid {
-						if m.ReadOnly {
-							readOnly = append(readOnly, strings.TrimPrefix(m.ContainerPath, plan.Home+"/"))
-						}
-					}
-					out, runErr := runRealClaude(t, claude, plan, laid, root, server.URL, proxyServer.URL)
-					t.Logf("read-only: %v; requests elsewhere: %v", readOnly, proxy.hosts)
-					if runErr != nil {
-						t.Errorf("claude: %v: %.600s", runErr, out)
-					}
-					seen := mock.seen()
-					if len(seen) == 0 {
-						t.Fatal("Claude Code sent no request")
-					}
-					for _, auth := range seen {
-						if auth != wantAuth[addedKind] {
-							t.Fatalf("a request carried %q; want every one to carry %q", auth, wantAuth[addedKind])
-						}
-					}
-				})
-			}
+				}
+			})
 		}
 	}
 }
@@ -354,7 +343,7 @@ func TestIntegrationRealClaudeCodePrefersHomeSettingsToAnAddedLogin(t *testing.T
 	for setting, want := range settings {
 		for addedKind, file := range added {
 			t.Run(setting+" over "+addedKind, func(t *testing.T) {
-				e := newLoginShareEnv(t)
+				e := newPersonalLoginEnv(t)
 				login := e.addLogin(t, e.member.ID, "lgn-added00000", "added", file)
 				member, err := e.db.GetMember(t.Context(), e.member.ID)
 				if err != nil {
@@ -412,7 +401,7 @@ func TestIntegrationRealClaudeCodeSendsADeadSubscriptionAheadOfConsole(t *testin
 	if !ok {
 		t.Fatal("no claude profile")
 	}
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	writeHomeFile(t, e.adaHome, ".claude.json", `{"hasCompletedOnboarding":true}`)
 	defaultLogins["console"](t, e.adaHome)
 	writeHomeFile(t, e.adaHome, ".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"test-access-expired","expiresAt":1000,"scopes":["user:inference"]}}`)

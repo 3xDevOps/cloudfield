@@ -20,6 +20,7 @@ type write struct {
 
 var (
 	wSignIn           = write{name: "SignIn", full: true}
+	wAcceptTerms      = write{name: "AcceptTerms", full: true}
 	wCreateSession    = write{name: "CreateSession"}
 	wUseSession       = write{name: "UseSession"}
 	wDeleteSession    = write{name: "DeleteSession", full: true}

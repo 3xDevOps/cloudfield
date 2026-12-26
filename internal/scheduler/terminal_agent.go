@@ -131,7 +131,7 @@ func (s *Scheduler) recordedConversation(ctx context.Context, entry *supervised)
 	if err != nil {
 		return nil, harness.Profile{}, "", fmt.Errorf("load session: %w", err)
 	}
-	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	profile, _, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return nil, harness.Profile{}, "", err
 	}

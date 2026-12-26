@@ -28,7 +28,7 @@ const codeConflict = -32003
 
 export const signInsConsequences = [
   'Moves: the vendor replaces this login at each refresh, so it works on one server at a time. Stop using it here before you use it there. Import soon: once a session here refreshes it, the copy in the file is dead.',
-  'Cloudfield cannot check whose account a subscription login is. If a teammate typed /login in a session on your shared account, it is theirs.',
+  'Cloudfield cannot check whose account a subscription login is. Check each login before exporting it.',
 ]
 
 export const insecureWords = 'This page is not a secure context (plain HTTP), so the dashboard does not ask for or send a sign-ins passphrase here. Open the dashboard over https or on localhost.'
@@ -197,7 +197,7 @@ function Reason({ text }: { text: string }) {
 
 function SignInRow({ s, done }: { s: MemberSignInImport; done: boolean }) {
   const linearKey = s.outcome === 'add' && s.agent === 'linear'
-  const action = linearKey ? 'as your Linear key' : s.outcome === 'add' ? `as login ${quoted(s.login)}, not shared` : <Reason text={s.reason ?? ''} />
+  const action = linearKey ? 'as your Linear key' : s.outcome === 'add' ? `as login ${quoted(s.login)}` : <Reason text={s.reason ?? ''} />
   const words = linearKey ? ['Would save', 'Saved'] : outcomeWords[s.outcome]
   return (
     <InsetListItem className="flex-wrap items-start">

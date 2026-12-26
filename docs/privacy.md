@@ -1,34 +1,49 @@
 # Privacy policy
 
-Your team runs its Cloudfield server. People with permission to view a
-session can read its transcript or terminal recording after you close it.
-[Deleting a session](#deleting-your-data) removes that history from the server.
+Guide last updated: December 26, 2026.
 
-- [Your server](#remote-development-data) holds session data and
-  [team notes](#team-memory). Your agent provider can receive prompts,
-  file contents and notes the agent uses.
-- The [Assistant](#the-assistant) has its own conversation and sign-in.
-  You can review what the dashboard shares with it before you send.
-- An [edge](#what-an-edge-stores) handles sign-in and relays traffic.
-  If your server uses the project's edge at `auth.cloudfield.ai` and
-  `edge.cloudfield.ai` or its older addresses, an invitation can send your
-  GitHub username or email, role and invitation expiry there before you sign in.
-
-This policy covers the Cloudfield Android app (`ai.cloudfield.android` or
-the older `io.aether.android`) from GitHub Releases or Google Play, the
-dashboard it shows and the project's edge. Effective 2026-10-16.
+This guide describes the Cloudfield Android app (`ai.cloudfield.android` or
+`io.aether.android`), the dashboard, self-hosted servers and edge connections.
 
 ## Who publishes it
 
-Cloudfield is published by 3xDevOps, <https://github.com/3xDevOps>.
-Email <team@cloudfield.ai> with questions about this policy or to request
-a copy or deletion of data held by the project's edge. You can delete
-your own account without a request ([What an edge stores](#what-an-edge-stores)).
+Aether Cloud Inc. publishes Cloudfield and operates the public edge at
+`auth.cloudfield.ai` and `edge.cloudfield.ai`. For those services, see our
+[Privacy Policy](https://cloudfield.ai/privacy), [Terms](https://cloudfield.ai/terms)
+and [Acceptable Use Policy](https://cloudfield.ai/acceptable-use). Contact
+<team@cloudfield.ai> for privacy questions, access or deletion requests about
+our services.
+
+**Delete your Cloudfield edge account:** open the [Account page](https://auth.cloudfield.ai/account)
+in a browser, even without the app. See [what deletion removes and what stays](#deleting-your-data)
+before you confirm. Signing out or uninstalling does not delete the account.
+
+Your organization or the person operating your server controls the data on
+that server, who has access and how long backups are kept. Contact them
+about [server records and deletion](#deleting-your-data). A separately
+operated edge has its own operator and policies.
+
+- [Your server](#remote-development-data) stores transcripts, recordings and
+  [team notes](#team-memory). Members with view access can read session
+  history after you close a session. Administrators with disk access can
+  also read credentials and other server files.
+- Agent and [Assistant](#the-assistant) providers can receive prompts, code,
+  attachments, notes and tool output. Optional integrations send data to
+  their respective services under those services' own policies.
+- An [edge](#what-an-edge-stores) handles sign-in and relays traffic. An
+  invitation can send your GitHub username or email, role and invitation
+  expiry there before you sign in. SSH protects session contents in transit;
+  the edge processes remote MCP requests, results and tokens in plaintext.
+  See the [connector terms and disclosures](https://cloudfield.ai/connectors-policy).
 
 ## What the app stores on the phone
 
 - **Which mode you chose and, in Tailscale mode, the server name you type on
   the first screen**, in the app's private storage.
+- **Update checks in both modes.** The app saves the last result, any
+  error, check times and dismissed notices. It writes the active network's
+  DNS server addresses to `update-resolv.conf` in its private files for
+  checks made by the bundled CLI.
 - **In Cloudfield Edge mode, the CLI's state**, under the app's private files
   directory in `.config/aether/`: `config.json` (the servers you linked),
   `edge-device-key` (this phone's SSH private key, mode `0600`),
@@ -36,7 +51,7 @@ your own account without a request ([What an edge stores](#what-an-edge-stores))
   regional relay last failed, mode `0600`) and `edge.lock`. Beside them,
   `resolv.conf` holds the DNS servers of the phone's current network, which
   the app reads (permission `ACCESS_NETWORK_STATE`) and rewrites when the
-  network changes. Nothing else the app writes is its own.
+  network changes.
 - **With notifications on, the push registration**, in the app's private
   storage: the distributor's address for this phone, the two Web Push keys,
   and the last error registering. The UnifiedPush connector library keeps
@@ -58,12 +73,11 @@ your own account without a request ([What an edge stores](#what-an-edge-stores))
   the mode you last launched each agent in; which update notices you
   dismissed, by version; and the onboarding wizard's progress. The dashboard writes these
   preferences in origin-local `aether.ui` storage: they are separate for each
-  server origin, including its port. Nothing reads them but the dashboard,
-  and they last until you uninstall the app. Both are private to the app.
+  server origin, including its port. Clearing app storage removes them.
 - **The unfinished New session form**, in `localStorage` under
   `aether.launch-draft.v1:<encoded identity>`. The identity includes the
   dashboard origin, server hostname and signed-in member. It holds the task,
-  repository choices, agent, account and fallback choices, mode, model,
+  repository choices, agent, login, mode, model,
   effort, permission, subsession choice and resource limits. Changes save
   immediately. Cancel, Delete draft, a successful launch or clicking outside
   the desktop form with a blank task deletes the draft. Outside clicks with
@@ -120,8 +134,8 @@ your own account without a request ([What an edge stores](#what-an-edge-stores))
   keeps this copy and the drafts only until its next start. It is keyed by
   origin, so two members who share one browser profile and one
   dashboard address see each other's saved state until the first live load
-  replaces it; sign in with separate browser profiles. It is not sent
-  anywhere. In a browser, *Clear site data* deletes it.
+  replaces it; sign in with separate browser profiles. In a browser,
+  *Clear site data* deletes it.
 - **Terminal history the dashboard loaded**, in IndexedDB under
   `aether-terminal-history`: a session terminal's output and scroll position,
   so a reopened terminal shows it at once. It is kept wherever the snapshot
@@ -130,20 +144,19 @@ your own account without a request ([What an edge stores](#what-an-edge-stores))
   each start, with its `localStorage`. In a browser, *Clear site data* deletes
   it.
 
-In Tailscale mode the app stores no account, password, token, cookie or key:
-there is no dashboard sign-in, and the phone's Tailscale login identifies it
-to your server ([networking.md](networking.md#the-dashboard)). In Edge mode the
-device key and token above are credentials, kept only on the phone. An app
-login in the remote development browser is separate server-side state, as
-described below. Uninstalling the app deletes everything stored on the phone,
-which in Edge mode includes the device key: the phone then signs in again as a
-new device. None of it is backed up: the app opts out of Google's cloud
-backup and of device-to-device transfer (`allowBackup=false` and
-`data_extraction_rules.xml`), so setting up a new phone starts again.
+In Tailscale mode the phone's Tailscale login identifies it to your server
+([networking.md](networking.md#the-dashboard)). In Edge mode the phone stores
+the private device key and presents its sign-in token to the edge. An app
+login in the remote development browser is separate server-side state.
+Clearing app storage or uninstalling removes app-private data, including the
+device key. Sign in again as a new device. The app opts out of Google's
+cloud backup and device-to-device transfer (`allowBackup=false` and
+`data_extraction_rules.xml`); these settings do not cover files you saved
+outside the app or copies held by your server or other services.
 
 ## What leaves the phone
 
-- **To your server.** In Tailscale mode every request the dashboard makes goes
+- **To your server.** In Tailscale mode dashboard requests to your server go
   over HTTPS to the server whose name you typed, which you or your team run;
   in Edge mode the dashboard talks to the gateway on the phone
   (`127.0.0.1`), which reaches the server over SSH through the edge (next
@@ -156,39 +169,44 @@ backup and of device-to-device transfer (`allowBackup=false` and
   team can see them is in [teams.md](teams.md#roles) and
   [security.md](security.md#the-dashboard-gateways). The app refuses a plain
   `http://` address, permits cleartext only for `127.0.0.1` (the Edge mode
-  gateway), and refuses mixed content, so nothing leaves the phone
-  unencrypted.
+  gateway), and refuses mixed content.
+- **Text and links shared from another app.** Android's Share action puts
+  up to 8,000 characters, including the subject if supplied, in the URL
+  that opens the New session form. In Tailscale mode that request goes to
+  your server **before you launch**, so a server or proxy that logs the
+  full URL can retain the text. In Edge mode the URL opens on the phone's
+  local gateway. The dashboard removes the text from the address and lets
+  you review the draft. Sharing alone does not launch an agent.
 - **In Edge mode, to the edge and through it.** The bundled CLI contacts the
   edge to sign in, list your servers and relay the SSH connection to the one
-  you linked; the edge holds what [What an edge
-  stores](#what-an-edge-stores) lists and cannot read the stream, which is
-  encrypted end to end between the phone and your server. The GitHub sign-in
-  happens in the phone's browser, under GitHub's own policy. While the
-  dashboard is open, the gateway also asks `github.com` for the newest
-  release's tag, as the next item describes, reusing an answer for an hour,
-  retrying a failed request after five minutes at the soonest, and asking
-  again when it restarts. The CLI resolves host names with plain DNS over
-  port 53 to the active network's DNS servers, bypassing Android Private DNS
-  (DNS-over-TLS), so that network can see which names it looks up.
-- **In both modes, to `github.com` for the newest release.** When the app
-  comes to the front, about once an hour, and when you tap **Check for
-  updates**, the bundled CLI asks `github.com` for the tag of the newest
-  Cloudfield release, so the app can say an update exists. GitHub sees the
-  phone's IP address and that request, nothing about you or your server.
-  The app downloads nothing itself: you install a release from Google Play,
-  or download its APK in the browser.
+  you linked. [What an edge stores](#what-an-edge-stores) lists the data it
+  holds. SSH encrypts the dashboard stream between the phone and your server.
+  GitHub sign-in happens in the phone's browser, under GitHub's own policy.
+  A [regional relay](edge.md#regional-relays), if used, sees the phone's
+  and server's network addresses, connection ID, timing and byte counts.
+  It receives a short-lived pass, not the device token.
+- **In both modes, to GitHub for updates.** The app checks when it comes
+  to the front if a check is due (about hourly) and when you tap **Check
+  for updates**. In Edge mode the local gateway can also check while the
+  dashboard is open. It normally reuses an answer for an hour. GitHub and
+  its release download hosts can see the phone's IP address and requests
+  for release information, including signed release files. The app opens
+  Google Play or your browser to get the update.
+- **DNS lookups.** For update checks in both modes and gateway connections
+  in Edge mode, the bundled CLI uses plain DNS on port 53 on stock Android.
+  This bypasses Android Private DNS (DNS-over-TLS). The network and its DNS
+  servers can see the hostnames the CLI looks up.
 - **In Tailscale mode, your identity reaches the server through Tailscale, not
   through the app.** The server asks its own tailscaled which tailnet login
-  owns the connecting device. The app sends no name, email, or identifier of
-  its own. In Edge mode the phone's device key and your edge account identify
+  owns the connecting device. This sign-in does not require an edge account.
+  In Edge mode the phone's device key and your edge account identify
   you instead ([edge.md](edge.md)).
 - **Tailscale mode serves only members who joined by tailnet login.** The app
-  reaches the server as the member who has your tailnet login, which only a
-  member who joined by it before GitHub sign-in has
-  ([networking.md](networking.md#who-is-let-in)). A login no member has is
-  refused, and the server stores nothing about it. Members who sign in with
-  GitHub use Edge mode. The server keeps a member's tailnet login, not the
-  publisher, until it is removed or an administrator removes the member.
+  needs the server-hosted dashboard, `tailnet-sign-in` enabled and a member
+  with your existing tailnet login from before GitHub sign-in
+  ([networking.md](networking.md#who-is-let-in)). Being on the same tailnet
+  is not enough. New members use Edge mode. Your server keeps
+  a member's tailnet login until the login or the member is removed.
 - **Your teammates see when you are online and what you have open.** The
   dashboard tells the server every 15 seconds that you are there and which
   workspace you have open, and an open session terminal adds you to that session's
@@ -200,16 +218,29 @@ backup and of device-to-device transfer (`allowBackup=false` and
   device authorization. GitHub receives the browser's requests under its own
   policy; the resulting token is kept in the member home on your server,
   not in the dashboard or Android shell.
-- **No app analytics or advertising.** The app has no analytics, no crash
-  reporting, no advertising, and no third-party library that talks to a
-  network. WebView Safe Browsing is turned off in the app, so no visited URL,
-  and no hash of one, is sent to Google. A link that leaves the dashboard
-  opens in the phone's browser, under that browser's own policy.
+- **Other connections.** The Android shell has no advertising or built-in
+  analytics. WebView Safe Browsing is off. External links open in the phone's
+  browser, under that browser's policy. Enabling [push notifications](#push-notifications)
+  involves your push service or distributor. [Dictation](#dictation) sends
+  microphone audio to your server.
 
-Dashboard requests above go to the server you chose, not to an
-Cloudfield-operated analytics service. Optional GitHub authorization and the
-server-side connections described below are separate external requests.
-Nothing is sold.
+## Other optional services
+
+- If you connect [Linear](linear.md), your server uses your personal API
+  key to request issues from Linear. Issue details included in a task can
+  reach your teammates and agent provider.
+- [Remote MCP connectors](connectors.md) send tool arguments to your
+  server through the edge and return results to the client. The client may
+  process them locally or share them with its operator or other services.
+  Even read-only results can contain source code, messages, file paths and
+  terminal output. Check [scopes](connectors.md#scopes) and the client's
+  data settings before connecting. Revocation does not erase prior results
+  or server audit records. The separate [in-session bridge](mcp-bridge.md)
+  does not send requests through the edge, but the agent can pass tool
+  results to its model provider.
+- [Slack](#slack), [GitHub](#optional-github-repository-access) and other
+  providers may keep their own records. Disconnecting them does not delete
+  data already sent.
 
 ## Optional GitHub repository access
 
@@ -306,7 +337,7 @@ needs you and is another member's, or a message mentions you, your server
 sends one HTTPS request per subscribed browser to that browser's address, and
 one more to each of those browsers when the session stops needing you or you
 have seen the message. Nothing is sent for a member with no subscribed
-browser, and nothing is sent to the publisher. The push service receives:
+browser. The push service receives:
 
 - **The address**, which is its own identifier for your browser, and your
   server's IP address.
@@ -338,12 +369,14 @@ is sent.
 In the Android app, turning it on registers the app with the UnifiedPush
 distributor app you installed, such as ntfy. The distributor's server issues
 the address; the app generates the two keys, keeps the private one on the
-phone, and sends the address and the public keys to your server, the
-same three values as above. The distributor and its server receive what a
+phone, and sends the address, public key and authentication secret to your
+server. The distributor and its server receive what a
 push service does, listed above, and relay it to the app; they cannot read
 the notification. ntfy's policy covers what ntfy.sh keeps. Turning it off
-tells your server to remove the values and the distributor to drop the
-registration. The app sends a declined assistant card's ID and the decision
+asks your server to remove the values and the distributor to drop the
+registration. If the server is unreachable, it can keep sending until the
+distributor reports the address gone. Notification text can be visible on
+the lock screen, depending on your settings. The app sends a declined assistant card's ID and the decision
 to your server, as the dashboard does.
 **Send test notification** sends the same request with the text
 `Notifications work on this device.` and no session.
@@ -362,8 +395,7 @@ member the server sends Slack the titles of the sessions that need them, the
 need lines (which can quote an agent's reason), the text and options of
 pending requests, session IDs and the dashboard's address, and, in the
 link confirmation, the member's Cloudfield display name and the server's host
-name. Replies and button presses pass through Slack to the server. Nothing is
-sent to Slack for members who never linked.
+name. Replies and button presses pass through Slack to the server.
 
 Slack keeps the messages under the workspace's retention settings. Unlinking
 or removing the bot does not delete messages already sent. The tokens stay in
@@ -374,32 +406,39 @@ or removing the bot does not delete messages already sent. The tokens stay in
 An **edge** is the GitHub sign-in service members use, and the relay that lets
 a computer running `cloudfield` reach a server over SSH with no open port
 ([edge.md](edge.md)). The Android app uses it only in Edge mode. Whoever runs
-an edge, the publisher for `auth.cloudfield.ai` and `edge.cloudfield.ai`,
-holds the following. The edge
-cannot read terminal, agent, file or dashboard content you reach over SSH,
-which is encrypted end to end between your computer and your server. An MCP
-connector's traffic is different: TLS ends at the edge, which decrypts each
-request, answer and token in memory to relay it ([edge.md](edge.md#mcp-connectors))
-and keeps none of them. Its journal logs requests it refuses before relaying,
+an edge (Aether Cloud Inc. for `auth.cloudfield.ai` and `edge.cloudfield.ai`)
+processes sign-in and connection metadata. SSH encrypts the relayed stream
+between your device and server. Remote MCP is different: TLS ends at the edge,
+which decrypts each request, response and token in memory to relay it
+([edge.md](edge.md#mcp-connectors)). Its journal logs requests it refuses before relaying,
 with the path and, from outside its trusted proxies, the client address, and
-internal relay failures; the nginx in front of it logs every request's client
-address, path, status and user agent.
+internal relay failures. Depending on the operator's configuration, a reverse
+proxy may also log the client address, request path and query, status and user agent.
 
-As of 2026-11-26 the project's edge also answers at `auth.onaether.dev` and
-`edge.onaether.dev`, for servers, devices and connectors set up there.
-Everything this page says about the project's edge applies at those
-addresses too.
+The same disclosures apply to the project's older addresses,
+`auth.onaether.dev` and `edge.onaether.dev`.
+
+The first successful GitHub sign-in creates an edge account. The edge uses
+an OAuth token to request your GitHub profile and email address list
+(`user:email`). It checks which address is primary and verified. The edge
+account record keeps only the fields below, not the GitHub token or the
+full list. Your server receives identity and connection details to check
+access. [Connecting a repository](#optional-github-repository-access) is
+separate.
 
 | What | Why | Kept |
 | --- | --- | --- |
-| Your GitHub account: an account id the edge assigns, GitHub's user id, your login, verified primary email and display name, and when you last signed in with GitHub | To sign you in and to match invitations | Until you delete it on the edge's Account page, or its operator deletes it with `aether-edge accounts delete` |
+| Your edge account: its assigned id, GitHub user id and login, display name and verified primary email if available, creation and latest GitHub sign-in times | To sign you in and to match invitations | Until you delete it on the edge's Account page, or its operator deletes it with `aether-edge accounts delete` |
 | Each signed-in device: its label (the machine's host name unless you chose one), its public key, a hash of its token, when it signed in and was last used | To let that device connect | Until you revoke it with `cfd logout` or the edge's Devices page |
-| Browser sign-ins at the edge: a hash of the cookie | To keep you signed in there | 30 days after last use |
-| A pending sign-in from `cfd login`: the device label, public key and the IP address it started from | To show you on the confirmation page where the sign-in came from | Until the device collects its token or is denied; an expired one (after 10 minutes) until the next sign-in starts |
-| Each server you claim: its id, its host name, the access policy it announces, you as its owner | To route connections and show you your servers | Until the owner removes it, or the edge's operator removes or blocks it. Deleting your account removes you as its owner |
-| Each server the edge let your account connect to: its id and your GitHub user id | To tell every server that may hold your identity when you delete your account | Until you delete your account |
-| A deletion owed to a server that was offline when you deleted your account: that server's id and your GitHub user id | To tell that server to remove your identity | Until it is sent, when the server next connects; at most 1000 per server |
-| Each server's directory: the GitHub user id, login, email and role of its members and open invitations, and each invitation's expiry and whether its account joins by signing in | To refuse strangers before they reach the server, and list the servers an account is invited to | Replaced every time the server sends it |
+| Browser sign-ins: session and account ids, cookie token hash, sign-in and expiry times | To keep you signed in at the edge | Expires after 30 days of inactivity. A new browser sign-in clears expired records. Signing out removes that session; deleting the account removes all its sessions |
+| A temporary sign-in cookie in your browser, including the return path and, on the Cloudfield sign-in form, a record that you clicked the sign-in button with the current agreement notice | To complete GitHub sign-in and associate the agreement with the correct account | Cleared at callback or expires after 10 minutes |
+| On the Cloudfield-operated edge, the account id, version of the terms and acceptable use policy you agreed to, and time of acceptance | To record your agreement and show a new version when needed | Replaced when you accept a new version; removed when the account is deleted |
+| A device sign-in request: device label, public key, starting IP address, code hashes, status, request, expiry and polling times, and account id if approved | To confirm and complete the sign-in | Removed when the device collects its token or polls a refusal. Requests expire after 10 minutes; the next device sign-in clears expired records |
+| Each server you claim: its id, host name, kind, claim time, access policy and owner | To route connections and show you your servers | Until the owner removes it, or the edge's operator removes or blocks it. Deleting your account removes you as its owner |
+| Only for [signed order receipts](edge.md#order-receipts): server, installation and statement ids, provisioning file digest, issue and expiry times and owner account link | To confirm installation and prevent reuse | The ids, digest and times remain indefinitely, even after expiry. Removing the server, changing its owner, blocking either party or deleting the account clears the account link |
+| Each server the edge let your account connect to: its id and your GitHub user id | To tell servers that may hold your identity when you delete your account | Until account deletion or server removal or blocking |
+| A pending deletion: the server id, GitHub user id and request time | To ask the server to unlink your identity, including when it reconnects | Until the server confirms removal or is removed or blocked |
+| Each server's directory: GitHub user id, login, email and role where supplied for members and invitations, invitation expiry and whether signing in is enough to join | To check access and list servers an account is invited to | Replaced when the server sends a new directory. Account deletion removes matching member entries, not invitations by login or email. An expired invitation can remain listed in the database until replacement |
 | Bytes relayed per month, not per person | To enforce the operator's bandwidth budget | Indefinitely |
 | A server id the operator blocked, and when | To refuse that server | Until the operator unblocks it |
 | An account the operator blocked: its GitHub user id, and when | To refuse its sign-ins and claims | Until the operator unblocks it, also after the account is deleted |
@@ -411,7 +450,9 @@ addresses too.
 
 A backup of `edge.db` (`aether-edge backup`, and the copy the edge takes
 before each schema upgrade in `backups/`) holds all of the above except the
-log, as it was when the copy was made.
+log, as it was when the copy was made. Deleting an account does not rewrite
+existing backups or logs. Copies can remain until deleted or expired under
+the operator's retention policy.
 
 Rate limits count requests per IP address, or per /64 for IPv6, in memory
 only; nothing is written. While you are connected, the edge also sees your
@@ -420,16 +461,9 @@ server logs the client address of a relayed connection whose grant it
 refuses (`edge: refused relayed connection ... client=<address>`). It logs
 accepted connections only at debug level, which the server does not emit.
 
-Revoking your devices removes them from the edge; the account record stays.
-To delete it yourself, open the edge's Account page,
-`https://auth.cloudfield.ai/account` for the project's edge;
-`cfd logout --delete-account` prints the page's address. The page asks
-you to sign in with GitHub in that browser within the last 5 minutes and to
-type your login ([edge.md](edge.md#deleting-an-account)). The edge then deletes the
-account, its devices and sessions, and tells each server it reached to
-remove your identity there; what a server holds is its administrator's.
-You can also ask the edge's operator, `team@cloudfield.ai` for the
-project's edge, who runs `aether-edge accounts delete`.
+Revoking devices leaves the account in place. See [Deleting your data](#deleting-your-data)
+for account deletion and [our Privacy Policy](https://cloudfield.ai/privacy#retention)
+for the public edge's backup and log retention.
 
 ## Remote-development data
 
@@ -457,7 +491,7 @@ log retain small attachment references and file paths, not copies of the bytes. 
 draft thumbnail or deleting a session does not remove the member-home file; see
 [image retention](security.md#terminal-image-uploads).
 
-The shared app browser runs on your server, not in the phone's WebView.
+The session's browser companion runs on your server, not in the phone's WebView.
 Browser input, app-terminal input, observations, frames, and explicit capture
 requests travel through your Cloudfield server. A page opened there makes its
 own network requests from the session's network namespace; those app endpoints
@@ -465,12 +499,17 @@ and any third parties the page contacts receive the usual browser requests
 under their own policies. This is separate from the Android shell's lack of
 analytics or third-party reporting.
 
+A [desktop preview of a forwarded site](local-gateway.md#forwarding-a-port)
+runs on your computer instead. The agent and members allowed to steer the
+session can still inspect, capture and control the shared page.
+
 The app browser can contain test-account cookies, tokens, personal data, page
 URLs, or secrets printed by an app or terminal. Reading the live session,
 streaming it, or taking a transient capture requires the `steer` permission
 and access to the backing account, not merely permission to view a session.
 Deliberately retained copies instead use capture access and
-expiry; review what you retain for that audience. Human members and the session
+expiry. Members who can view the session can read retained captures.
+Review what you retain for that audience. Human members and the session
 agent have distinct
 per-surface control identities; taking over a shared app surface does not
 isolate that session's other processes or credentials from it.
@@ -528,9 +567,8 @@ with the copy. The packet's later retained Git revision does not rewrite or
 attest to an earlier screenshot's Git boundary. Missing, truncated and
 expired captures are not a successful verification result.
 
-Nothing is retained automatically. Resetting the browser does not delete
-already-written PNGs, and retaining an image does not upload it to a public
-pull request. There is no credential-entry recording. Do not capture
+Resetting the browser does not delete already-written PNGs. Retaining an
+image does not itself publish it to a pull request. Do not capture
 credentials or publish app logins, cookies, tokens, or customer data; Cloudfield
 cannot reliably redact secrets an app renders in pixels or text, or those
 you include in verification notes. A member who explicitly downloads,
@@ -559,9 +597,7 @@ including the IDs and timestamps. These records
 ### Agents' conversation files
 
 An agent's CLI keeps its conversations in your member home, where they
-outlive the session's sandbox. On Docker, an oh-my-pi session on an
-[account another member shares](security.md#account-sharing) keeps them in the
-account owner's home, whose `~/.omp/agent` the session mounts:
+outlive the session's sandbox:
 
 | Agent | Conversations |
 | --- | --- |
@@ -580,10 +616,7 @@ session was created, by their birth time. A conversation begun before the
 session, such as one it resumed, stays, as does everything on a file system
 that records no birth time. A member merge makes new copies, so a
 conversation it copied into the surviving home after the session was created
-counts as made after it. An oh-my-pi conversation on Docker is
-deleted from the home of the account the session is on when it is deleted:
-one written before the session moved to another account stays in the home
-of the account it was written on. Files every conversation shares keep what
+counts as made after it. Files every conversation shares keep what
 they hold: Claude Code's prompt history, `~/.claude/history.jsonl`, and, on
 Docker, Codex's SQLite databases in `~/.codex`, which hold a copy of each
 conversation. OpenCode, GitHub Copilot CLI, Gemini CLI, Cursor CLI,
@@ -640,9 +673,8 @@ vendor's sign-in service and the new access token to its profile endpoint
 - `instructions/` holds the instructions the server gives it, and `tools/` its
   tool socket.
 
-Only the server process and your assistant's container read or write them;
-no session, environment or other member can, including members you
-[share your account](security.md#account-sharing) with. Anyone with access to
+The server and assistant container use these files. Other sessions and
+members do not get access through the dashboard. Anyone with access to
 the server's data directory, such as its administrator, can read them. Your
 prompts and the files the agent reads go to the agent's vendor under the
 account you signed the assistant in to.
@@ -721,9 +753,8 @@ text also after the session changed hands; a pack recorded without its member go
 to the session's owner only if the session was never handed off. Either
 reads it only when they may read everything it named.
 
-Removing a note takes it out of everything the server holds and out of
-every session's files and unsent messages; it cannot take it out of what
-an agent has already read. A handoff, a switch-off or a removed note
+Removing a note clears it from the note store, affected context packs and
+unsent messages, not from every copy. A handoff, a switch-off or a removed note
 does not make a running agent forget what it received: what was given
 to a session stays with that session, in its agent's context, its launch
 command and its recordings, until the session is deleted with
@@ -764,7 +795,7 @@ Team memory never reads transcripts, terminal recordings, messages between
 sessions, session-room chat, the files in a checkout, or an agent's own memory
 files such as those under `~/.claude` or `~/.codex`. Search runs locally.
 Pinned titles and search results can reach the agent's model provider.
-A [ChatGPT or Claude connector](connectors.md) with read access can
+A [remote MCP connector](connectors.md) with read access can
 also retrieve notes you can read.
 
 Notes are scanned with gitleaks. A note an agent or member writes is refused
@@ -1187,8 +1218,7 @@ else the first present of a personal access token, Bedrock keys and
 carried; the other's are left out and counted. A personal access token,
 Bedrock or any other mode is left out whole, to sign in again, and a login
 with no key or token is skipped. A file that does not parse is
-left out and listed. An empty login file holds no sign-in and is skipped,
-such as the placeholder a teammate's shared account is mounted over.
+left out and listed. An empty login file holds no sign-in and is skipped.
 
 The export skips [named Codex logins](agents.md#named-codex-logins).
 Sign in again on the other server.
@@ -1196,7 +1226,7 @@ It also skips Claude Code Console sign-ins, your assistant's sign-in and
 logins for agents outside the table. The export lists agents you added
 with `cfd agent add --login` without reading their files. Your commit
 signing key is left out too: `cfd github connect` makes a new one
-there. Never included: accounts teammates share with you, workspace secrets
+there. Never included: workspace secrets
 and the server's keys.
 
 A login that moves works on one server at a time. Claude Code and Codex
@@ -1205,9 +1235,8 @@ servers signs one of them out, and Cloudfield cannot say which. The file is
 a handover, not a backup: once a session here refreshes the login, the copy
 in the file no longer works. An API key, a GitHub token and a Linear key
 are copies; ending one at the vendor ends every copy. Cloudfield cannot
-check whose account a subscription login is: the file holds no account, and
-`/login` typed in a teammate's session on your shared account writes their
-login into yours. The account shown is what Claude Code cached.
+verify the owner of a subscription login from the file. The account shown
+is what Claude Code cached.
 
 Press Enter at the passphrase prompt and the CLI makes one, ten random words
 as the `age` tool makes them, and shows it once on the terminal. A
@@ -1356,8 +1385,7 @@ closes.
 `cfd import --logins cloudfield-logins-<YYYY-MM-DD>.age` adds each
 Claude Code sign-in of a file `cfd export --logins` made as an added
 login on this server ([agents.md](agents.md#several-logins)). It writes
-nothing in your home: no session, terminal or teammate's session that
-mounts a home login file sees an imported sign-in. It asks for the file's
+the imported sign-in outside your home. It asks for the file's
 passphrase on the terminal, under the same rule as the export (stdin and
 stderr must both be terminals), and prints what it would do before it
 asks:
@@ -1366,8 +1394,8 @@ asks:
 $ cfd import --logins cloudfield-logins-2026-12-03.age
 Passphrase (input hidden): 
 from: exported 2026-12-03, format 1, sha256 <sha256 of the file>
-claude   imported   subscription; the file says max, ada@example.com  would add as login "imported", not shared; MOVES
-claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work", not shared; MOVES
+claude   imported   subscription; the file says max, ada@example.com  would add as login "imported"; MOVES
+claude   work       subscription; the file says team, ada@example.com, Work Org  would add as login "work"; MOVES
 codex    default    API key  would skip: sign in again here: run cloudfield agent login codex --with-api-key
 github   octo-test  gh token  would skip: sign in again here: run cloudfield github connect
 linear   default    API key  would save as your Linear key
@@ -1396,8 +1424,8 @@ What happens to each sign-in:
 
 - **Claude Code**, the file's default login included, is only ever added,
   as a sign-in adds one: its kind is read from its bytes and must be a
-  subscription, it records the account the file says, it is off for shares
-  and last in the order, and the audit history records `agent.login.added`
+  subscription, it records the account the file says, it goes last in
+  the order, and the audit history records `agent.login.added`
   with its id. The file's default login is added as `imported`; an added
   login keeps its name. A login you have with that name keeps it out
   (`you have a login named "imported": ...`): rename an added login of
@@ -1520,9 +1548,8 @@ content, except a sign-ins export you make, encrypted
 
 The server reads a login's files:
 
-- to read its usage, for a subscription login: when you list your logins on
-  the CLI or the **Agents** page, when a launch or a move weighs it, and before
-  a teammate's session on it moves;
+- to check subscription usage, for example when you request usage on the
+  CLI or the **Agents** page;
 - to learn its kind and whether it holds a sign-in: when a launch or a move
   considers it, and when a session's container is built on it;
 - `identity.json`: when it lists the login to you, checks that a new sign-in
@@ -1530,8 +1557,7 @@ The server reads a login's files:
   billed per use.
 
 A usage read reuses the last answer while it is under 60 seconds old and no
-usage window in it has reset, unless the read must be fresh, as before a
-teammate's session moves; otherwise it
+usage window in it has reset, unless a fresh read is needed. Otherwise it
 sends the login's access token to Anthropic's usage endpoint,
 `https://api.anthropic.com/api/oauth/usage`, at most once every 10 seconds per
 login. After a failed request it serves the last answer, marked stale, until
@@ -1566,8 +1592,9 @@ without power), stay until you delete them; the server does not look for them.
 
 ## Dictation
 
-With [dictation](dictation.md) installed, the dashboard sends your speech to
-your server, never to the publisher or another service. A dictation's audio,
+With [dictation](dictation.md) installed, the dashboard streams speech to
+your server while you record. It sends workspace, repository and session
+names as spelling hints. Transcription runs on that server. A dictation's audio,
 at most 120 s, and the text so far live only in the server's memory for the
 length of the dictation, and are dropped when you stop or cancel, 30 s after
 the browser stops sending, and when the server stops. The server does not
@@ -1575,36 +1602,62 @@ write audio to disk, log it, or put it in audit entries or error messages, and
 the speech-to-text engine runs on the server with its log file set to
 `/dev/null` and no Docker logs. The server does not keep the transcript
 either; it returns to your browser, which puts it in the box you were typing
-in. Nothing is stored that you would need to delete.
+in. The text can then be saved as a draft, sent to a provider or retained
+in a session like text you typed.
 
 ## Permissions
 
-`INTERNET` lets the app reach your server, or in Edge mode the edge.
-`ACCESS_NETWORK_STATE` lets Edge mode read the active network's DNS servers,
-because Go's resolver finds no `/etc/resolv.conf` on Android; the app reads
-no other network state. `RECORD_AUDIO` lets the dashboard's mic button record
-for dictation. The app asks for it only the first time the page requests the
-microphone, grants it only to the dashboard's origin, and records only while
-you use the button. The app does not store the audio; the server's handling
-is under [Dictation](#dictation). The androidx library
-adds one signature-level permission the app defines for its own receivers,
-which no other app can hold and which grants nothing.
+`INTERNET` lets the app reach your server, the edge and services such as GitHub.
+`ACCESS_NETWORK_STATE` lets the app read the active network's DNS servers for
+update checks in both modes and for the Edge gateway. `RECORD_AUDIO` lets
+the dashboard use the microphone for [dictation](#dictation). The app asks
+when the dashboard requests the microphone and permission isn't already
+granted. It grants audio capture only to that dashboard's origin. You can
+revoke microphone access in Android's app settings. The app does not save
+the audio. For `POST_NOTIFICATIONS` and `WAKE_LOCK`, see
+[push notifications](#push-notifications).
 
 ## Deleting your data
 
-- On the phone: uninstall the app, or clear its storage. In Edge mode, also
-  revoke the device at the edge ([What an edge stores](#what-an-edge-stores)),
-  since the edge keeps its record of the device until you do.
-- At an edge: see [What an edge stores](#what-an-edge-stores).
+**Cloudfield edge account.** If you own a server, arrange another way to
+administer it and [transfer ownership](edge.md#ownership-and-deleting-an-account)
+first. Otherwise it stays registered without an owner. Other members keep access.
+
+1. Open the [public edge Account page](https://auth.cloudfield.ai/account)
+   in a browser. No app installation is needed. On Android you can also
+   follow the deletion link on the **Connection** screen, available from
+   the app icon’s shortcut menu. For another edge use its
+   Account page; `cfd logout --delete-account` prints the address.
+2. Sign in with GitHub in that browser, again if more than five minutes
+   have passed. Type the confirmation shown and choose **Delete this account**.
+   If you cannot sign in, contact <team@cloudfield.ai> for the public edge
+   or the operator of your edge.
+
+This removes your active edge account, registered devices, browser sessions,
+agreement record and matching member directory entries. The edge asks
+servers you owned, belonged to or reached to unlink that GitHub identity and
+revoke its devices and connectors. An offline server must reconnect. Until
+it confirms removal, you cannot link that account to it again. Ask each
+administrator to confirm. Signing in to the edge again creates a new account.
+
+This does not delete server memberships, roles, workspace data, other
+sign-ins or provider accounts. Invitations can remain until a directory
+refresh. Pending requests, blocks, logs and backups have [separate retention
+rules](#what-an-edge-stores).
+
+- On the phone: turn off notifications, then clear app storage or uninstall.
+  If keeping the edge account, revoke the phone on the edge's Devices page
+  and [on your server](edge.md#revoking-access). Remove downloads separately.
 - On the server: the server's administrator owns the data directory and can
   delete a session, a member home, or the whole directory
-  ([install.md](install.md#uninstalling)). `cfd member remove` removes
-  your environment, deletes your member record and erases your
-  member home. It refuses while the server still holds a session you
-  launched, a schedule you own, or an agent profile you pushed, so an
-  administrator deletes those first; what a session wrote stays in the data
-  directory until it is deleted too ([teams.md](teams.md#roles)). The
-  publisher holds no copy and cannot delete anything on your behalf.
+  ([install.md](install.md#uninstalling)). A super admin can use
+  `cfd member remove` to remove your membership and environment. They must
+  first reassign workspaces you own and resolve [other dependencies](teams.md#remove-access)
+  such as sessions, schedules and agent profiles. Ask the operator to check
+  for failed home or login cleanup, backups, exported files and remaining
+  records such as [audit history](connectors.md#audit-history) and
+  [team notes](#team-memory). Deleting a session does not erase all copies
+  in member homes, Git repositories, downloads or third-party services.
 - VM recovery copies: with `carry-git-work` and `durable-commits` enabled,
   deleting a session drops its recovery records. The server removes a
   block only when it is over 30 days old and two scans at least 24 hours
@@ -1643,5 +1696,6 @@ screen links to both that page and the licence text.
 
 ## Changes
 
-Changes to this policy are commits to this file; its history is public at
-<https://github.com/3xDevOps/cloudfield/commits/main/docs/privacy.md>.
+The [history of this guide](https://github.com/3xDevOps/cloudfield/commits/main/docs/privacy.md)
+is public. See the [Privacy Policy](https://cloudfield.ai/privacy) for
+updates about services operated by Aether Cloud Inc.

@@ -10,7 +10,6 @@ import (
 	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
 	agentharness "github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -41,7 +40,7 @@ func (s *Service) SetSettings(ctx context.Context, member domain.MemberID, p pro
 			st.Enabled = *p.Enabled
 		}
 		if p.Choice != nil {
-			if st.Off, err = s.turnChoice(ctx, member, st.Off, *p.Choice); err != nil {
+			if st.Off, err = turnChoice(member, st.Off, *p.Choice); err != nil {
 				return st, err
 			}
 		}
@@ -54,12 +53,14 @@ func (s *Service) SetSettings(ctx context.Context, member domain.MemberID, p pro
 	return s.settingsWire(ctx, member, st)
 }
 
-// turnChoice turns one agent on or off in off. Only an agent on the
-// member's own account or one shared with them is turned off; any entry
-// turns back on, a share revoked since included.
-func (s *Service) turnChoice(ctx context.Context, member domain.MemberID, off domain.ChildChoicesOff, c protocol.ChildChoiceSetting) (domain.ChildChoicesOff, error) {
-	choice := domain.ChildChoice{Harness: c.Harness, Account: domain.MemberID(c.AccountMemberID)}
-	out := slices.DeleteFunc(slices.Clone(off), func(e domain.ChildChoice) bool { return e == choice })
+func turnChoice(member domain.MemberID, off domain.ChildChoicesOff, c protocol.ChildChoiceSetting) (domain.ChildChoicesOff, error) {
+	if c.AccountMemberID != "" && c.AccountMemberID != string(member) {
+		return nil, fmt.Errorf("%w: subsession settings apply only to your own account", permissions.ErrDenied)
+	}
+	choice := domain.ChildChoice{Harness: c.Harness}
+	out := slices.DeleteFunc(off, func(e domain.ChildChoice) bool {
+		return e.Harness == c.Harness || e.Account != "" && e.Account != member
+	})
 	if c.On {
 		return out, nil
 	}
@@ -69,13 +70,8 @@ func (s *Service) turnChoice(ctx context.Context, member domain.MemberID, off do
 	if err := agentharness.ValidateName(choice.Harness); err != nil {
 		return nil, invalid("choice.harness: %s", err.Error())
 	}
-	if choice.Account != "" {
-		if _, err := fallback.ResolveLaunchAccount(ctx, s.cfg.Store, member, string(choice.Account)); err != nil {
-			return nil, fmt.Errorf("choice.account_member_id: %w", err)
-		}
-	}
 	if len(out) >= maxChoicesOff {
-		return nil, invalid("at most %d agents and accounts can be off", maxChoicesOff)
+		return nil, invalid("at most %d agents can be off", maxChoicesOff)
 	}
 	return append(out, choice), nil
 }
@@ -83,27 +79,16 @@ func (s *Service) turnChoice(ctx context.Context, member domain.MemberID, off do
 func (s *Service) settingsWire(ctx context.Context, member domain.MemberID, st store.ChildSettings) (protocol.ChildSettings, error) {
 	out := protocol.ChildSettings{Enabled: st.Enabled, Off: []protocol.ChildChoiceSetting{}, Choices: []protocol.ChildChoice{}}
 	for _, c := range st.Off {
-		out.Off = append(out.Off, protocol.ChildChoiceSetting{Harness: c.Harness, AccountMemberID: string(c.Account)})
+		if c.Account == "" || c.Account == member && !st.Off.Covers(c.Harness, "") {
+			out.Off = append(out.Off, protocol.ChildChoiceSetting{Harness: c.Harness})
+		}
 	}
-	accounts, err := s.sharedAccounts(ctx, member)
+	list, err := s.agentChoices(ctx, member)
 	if err != nil {
-		return protocol.ChildSettings{}, err
+		out.ChoicesError = err.Error()
+	} else {
+		out.Choices = list
 	}
-	var failed []string
-	for _, account := range accounts {
-		if _, err := fallback.ResolveLaunchAccount(ctx, s.cfg.Store, member, string(account)); errors.Is(err, permissions.ErrDenied) {
-			continue
-		} else if err != nil {
-			return protocol.ChildSettings{}, err
-		}
-		list, err := s.agentChoices(ctx, member, account)
-		if err != nil {
-			failed = append(failed, fmt.Sprintf("list the agents on account %s: %v", account, err))
-			continue
-		}
-		out.Choices = append(out.Choices, list...)
-	}
-	out.ChoicesError = strings.Join(failed, "; ")
 	return out, nil
 }
 
@@ -250,6 +235,9 @@ func (s *Service) SetLimits(ctx context.Context, p protocol.WorkspaceChildLimits
 // stopped with it again: it is refused, unless detach resumes it on its
 // own, after which it reports to no parent.
 func (s *Service) Resume(ctx context.Context, ended *domain.Run, detach bool, account *domain.Account) error {
+	if account != nil && account.Member != ended.MemberID {
+		return fmt.Errorf("%w: a subsession can use only its owner's account", permissions.ErrDenied)
+	}
 	c, err := s.cfg.Store.GetChild(ctx, ended.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -278,7 +266,7 @@ func (s *Service) Resume(ctx context.Context, ended *domain.Run, detach bool, ac
 			return nameErr
 		}
 		return fmt.Errorf("%w: session %s stays a subsession of %s, which is open, and %s",
-			permissions.ErrDenied, ended.ID, c.ParentRunID, offDetail(settings.Off, ended.Harness, account.Member, name))
+			permissions.ErrDenied, ended.ID, c.ParentRunID, offDetail(ended.Harness, name))
 	case !detach:
 		return fmt.Errorf("%w: session %s is a subsession of %s, which has ended, so it would be stopped again at once. Resume it on its own (cloudfield resume %s --on-its-own), after which it reports to no parent, or resume %s first",
 			store.ErrConflict, ended.ID, c.ParentRunID, ended.ID, c.ParentRunID)

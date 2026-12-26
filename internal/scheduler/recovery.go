@@ -774,6 +774,10 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 	if err == nil {
 		s.nameHelperHost(ctx, r.ID, &sc)
 	}
+	if err != nil && !personalAccount(r) {
+		s.recoverUnstarted(ctx, r)
+		return
+	}
 	if err != nil && (r.SandboxReleasedAt == nil || !os.IsNotExist(err)) {
 		s.endLeftStart(ctx, r.ID)
 		s.interrupt(ctx, r)
@@ -795,6 +799,14 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 			entry.lifecycleMu.Unlock()
 			s.retryDestroyPending(ctx, entry)
 		}
+		return
+	}
+	// An older server could mount a different member's login. Never
+	// reattach to it, including a sandbox partway through a switch.
+	swap := sc.AccountSwap
+	if !personalAccount(r) || sc.LoginMember != "" && domain.MemberID(sc.LoginMember) != runLauncher(r) ||
+		swap != nil && (swap.From != runLauncher(r) || swap.To != runLauncher(r)) {
+		s.recoverUnstarted(ctx, r)
 		return
 	}
 	if sc.HelperHost != "" && sc.ContainerID != "" {
@@ -824,6 +836,9 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 	// recorded the account and the run carries on where it was.
 	if swap := sc.AccountSwap; swap != nil {
 		switch {
+		case sc.ContainerID == swap.Container && r.Account() != swap.to():
+			s.didNotSurvive(ctx, r, runtime.ID(sc.ContainerID))
+			return
 		case sc.ContainerID == swap.Container && swap.Sending:
 			// The agent may be working on the continuation; sending it again
 			// would repeat it, so the session only says it may be missing.
@@ -831,7 +846,14 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 			s.acp.switchNotice(r.ID, "warning", "The continuation prompt may not have been delivered",
 				"The session moved to "+s.accountLabel(ctx, swap.to(), r.Harness)+"; the continuation prompt may not have been delivered.")
 		case sc.ContainerID == swap.Container:
-			if swap.Continuation == "" {
+			// Old servers also persisted automatic continuations. Only a
+			// switch the owner requested can send a prompt after restart.
+			if swap.Continuation != "" && swap.FromLogin != swap.ToLogin {
+				segments, readErr := s.cfg.Store.ListRunAccountSegments(ctx, r.ID)
+				if readErr != nil || len(segments) == 0 || segments[len(segments)-1].Reason != store.RunAccountManualReason {
+					s.dropAccountSwap(r.ID, &sc)
+				}
+			} else if swap.Continuation == "" {
 				s.dropAccountSwap(r.ID, &sc)
 			}
 		case r.Account() == swap.to():
@@ -889,7 +911,7 @@ func (s *Scheduler) recoverSupervised(ctx context.Context, r *domain.Run) {
 		entry := s.adoptLiveSidecar(r, sc)
 		if entry != nil {
 			s.startSupervision(entry)
-			s.resumeUsageMove(entry)
+			s.resumeUsageReport(entry)
 		}
 	}
 }
@@ -1311,7 +1333,7 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 			return
 		}
 		s.startSupervision(entry)
-		s.resumeUsageMove(entry)
+		s.resumeUsageReport(entry)
 		// An agent that exited while no server ran told nobody.
 		s.syncWoken(ctx, entry)
 		if sc.KillRequested {
@@ -1511,16 +1533,14 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		runID:  r.ID,
 		helper: helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
-		workspaceID:    r.WorkspaceID,
-		containerID:    runtime.ID(sc.ContainerID),
-		task:           r.Task,
-		memberID:       r.HomeMember(),
-		loginMember:    domain.MemberID(sc.LoginMember),
-		loginID:        sc.LoginID,
-		account:        r.Account(),
-		confined:       s.recoveredConfinement(r.ID, sc.ContainerID),
-		verifiedLogins: sc.VerifiedLogins,
-		restricted:     sc.Restricted,
+		workspaceID: r.WorkspaceID,
+		containerID: runtime.ID(sc.ContainerID),
+		task:        r.Task,
+		memberID:    r.HomeMember(),
+		loginMember: domain.MemberID(sc.LoginMember),
+		loginID:     sc.LoginID,
+		account:     r.Account(),
+		confined:    s.recoveredConfinement(r.ID, sc.ContainerID),
 		// Reattaching makes a full-screen agent repaint; without the saved
 		// report that repaint would read as work resuming.
 		reporter:            sc.Reporter,

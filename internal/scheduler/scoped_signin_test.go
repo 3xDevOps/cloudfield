@@ -85,7 +85,7 @@ func TestAScopedDefaultSignInReplacesTheLoginFromItsOwnSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if login.ID != domain.DefaultLogin || login.MemberID != e.member.ID || login.UsageLimit != domain.NoUsageLimit {
+	if login.ID != domain.DefaultLogin || login.MemberID != e.member.ID {
 		t.Fatalf("login = %+v; want the member's default login, with no usage limit", login)
 	}
 	if layer != filepath.Join(e.sched.scratchRoot(), "sign-in-"+string(e.member.ID)) {

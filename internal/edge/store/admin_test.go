@@ -432,35 +432,105 @@ func TestDeleteAccount(t *testing.T) {
 func TestPendingDeletions(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
-	// A server owed its limit, subjects 0 to 999, is owed one more.
-	if _, err := s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?)
-		INSERT INTO pending_account_deletions (server_id, provider, subject, created_at)
-		SELECT ?, 'github', CAST(i AS TEXT), ? + i FROM n`, maxPendingDeletions, serverA, unix(testNow)); err != nil {
-		t.Fatal(err)
-	}
+	claim(t, s, serverA, "alpha", owner())
 	tx, err := s.db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := strconv.Itoa(maxPendingDeletions)
-	if err = oweDeletion(ctx, tx, serverA, "github", last, testNow.Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	defer tx.Rollback() //nolint:errcheck // committed below
+	// Equal timestamps exercise insertion order, not lexical subject order.
+	const count = 1003
+	for i := range count {
+		if err = oweDeletion(ctx, tx, serverA, "github", strconv.Itoa(i), testNow); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	owed, err := s.PendingDeletions(ctx, serverA)
-	if err != nil {
+	last := edgeproto.Account{Provider: "github", Subject: strconv.Itoa(count - 1)}
+	if err := s.RecordReach(ctx, serverA, last); !errors.Is(err, edgeproto.RefusalBusy) {
+		t.Fatalf("relink before delivery: %v", err)
+	}
+	if err := s.ReplaceDirectory(ctx, serverA, []edgeproto.DirectoryEntry{{Kind: edgeproto.EntryMember, Provider: last.Provider, Subject: last.Subject, Role: "viewer"}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(owed) != maxPendingDeletions || owed[0].Subject != "1" || owed[len(owed)-1].Subject != last {
-		t.Fatalf("owed %d deletions from %+v to %+v; want the newest %d", len(owed), owed[0], owed[len(owed)-1], maxPendingDeletions)
+	if got := storedSubjects(t, s, serverA); len(got) != 0 {
+		t.Fatalf("stored member awaiting a later batch: %v", got)
 	}
-	if err := s.DeletionApplied(ctx, serverA, owed[0]); err != nil {
-		t.Fatal(err)
+	for i := 0; i < count; {
+		owed, err := s.PendingDeletions(ctx, serverA)
+		if err != nil || len(owed) == 0 || len(owed) > deletionBatch {
+			t.Fatalf("batch at %d: %d notices, %v", i, len(owed), err)
+		}
+		for _, d := range owed {
+			if d.Provider != "github" || d.Subject != strconv.Itoa(i) {
+				t.Fatalf("notice %d: %+v", i, d)
+			}
+			i++
+		}
+		// Exercise the durable acknowledgment at the end of each batch;
+		// remove the rest together to avoid a thousand fsyncs in this test.
+		if _, err := s.db.Exec(`DELETE FROM pending_account_deletions
+			WHERE server_id = ? AND CAST(subject AS INTEGER) < ?`, serverA, i-1); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeletionApplied(ctx, serverA, owed[len(owed)-1]); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if again, err := s.PendingDeletions(ctx, serverA); err != nil || len(again) != maxPendingDeletions-1 || again[0] == owed[0] {
-		t.Fatalf("after delivering %+v: %d owed, %v", owed[0], len(again), err)
+	if err := s.RecordReach(ctx, serverA, last); err != nil {
+		t.Fatalf("relink after delivery: %v", err)
+	}
+	if owed, err := s.PendingDeletions(ctx, serverA); err != nil || len(owed) != 0 {
+		t.Fatalf("after delivery: %+v, %v", owed, err)
+	}
+}
+
+func TestServerRetirementForgetsAccountNotices(t *testing.T) {
+	for _, how := range []string{"remove", "owner", "block"} {
+		t.Run(how, func(t *testing.T) {
+			ctx := t.Context()
+			s := openStore(t)
+			claim(t, s, serverA, "alpha", owner())
+			claim(t, s, serverB, "beta", owner())
+			gone := edgeproto.Account{Provider: "github", Subject: "7", Login: "gone"}
+			if _, err := s.SignIn(ctx, gone, testNow); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{serverA, serverB} {
+				for _, a := range []edgeproto.Account{owner(), gone} {
+					if err := s.RecordReach(ctx, id, a); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, err := s.DeleteAccount(ctx, gone.Provider, gone.Subject, testClock); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch how {
+			case "remove":
+				err = s.DeleteServer(ctx, serverA)
+			case "owner":
+				err = s.DeleteOwnedServer(ctx, serverA, owner())
+			case "block":
+				err = s.BlockServer(ctx, serverA, testNow)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := s.DeleteAccount(ctx, owner().Provider, owner().Subject, testClock)
+			if err != nil || !slices.Equal(d.Reached, []string{serverB}) {
+				t.Fatalf("reach after retirement: %v, %v", d.Reached, err)
+			}
+			if owed, err := s.PendingDeletions(ctx, serverA); err != nil || len(owed) != 0 {
+				t.Fatalf("retired server still owed %+v, %v", owed, err)
+			}
+			if owed, err := s.PendingDeletions(ctx, serverB); err != nil || len(owed) != 2 || owed[0].Subject != gone.Subject {
+				t.Fatalf("other server owed %+v, %v", owed, err)
+			}
+		})
 	}
 }
 
@@ -480,7 +550,7 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`INSERT INTO pending_account_deletions (server_id, provider, subject, created_at)
-		VALUES (?, 'google', 'g-0', ?), (?, 'github', '7', ?)`, serverA, unix(testNow), serverA, unix(testNow)+1); err != nil {
+		VALUES (?, 'google', '7', ?), (?, 'github', '7', ?)`, serverA, unix(testNow), serverA, unix(testNow)+1); err != nil {
 		t.Fatal(err)
 	}
 
@@ -495,6 +565,15 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 	owed, err := s.PendingDeletions(ctx, serverA)
 	if err != nil || !slices.Equal(owed, []edgeproto.AccountDeleted{{Provider: "github", Subject: "7"}}) {
 		t.Fatalf("owed to %s: %+v, %v; want the GitHub deletion only", serverA, owed, err)
+	}
+	if err := s.DeletionApplied(ctx, serverA, owed[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReach(ctx, serverA, edgeproto.Account{Provider: "github", Subject: "7"}); err != nil {
+		t.Fatalf("legacy Google notice prevented a GitHub relink: %v", err)
+	}
+	if more, err := s.PendingDeletions(ctx, serverA); err != nil || len(more) != 0 {
+		t.Fatalf("after acknowledging GitHub, owed %+v, %v", more, err)
 	}
 	if rows, err = s.ListAccounts(ctx); err != nil || len(rows) != 1 {
 		t.Fatalf("accounts after delete %+v, %v", rows, err)

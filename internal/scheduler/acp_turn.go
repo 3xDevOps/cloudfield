@@ -138,19 +138,18 @@ func (d *acpDriver) turnState(entry *supervised, r *acpRun, oneShot bool, st acp
 	}
 }
 
-// usageLimit handles a turn that failed on the account's usage limit: the
-// run continues on another account, or stops with the reason why not.
+// A usage limit parks a live conversation and fails a one-shot task.
 func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st acphost.TurnState, message string) {
-	outcome, stopped := d.s.continueLiveRun(entry, false, message)
+	outcome, stopped := d.s.recordLiveLimit(entry, false, message)
 	switch outcome {
-	case usageContinued, usageShutdown, usageSkipped:
+	case usageSkipped:
 		return
 	}
 	d.s.clearUsageLimit(entry)
 	switch outcome {
 	case usageRefused:
 		d.turnState(entry, r, oneShot, st)
-	case usageNoFallback:
+	case usageStopped:
 		report := agentstatus.Report{State: agentstatus.Idle, Reason: stopped, UsageLimit: true}
 		if !oneShot {
 			d.report(entry.runID, report)
@@ -159,8 +158,6 @@ func (d *acpDriver) usageLimit(entry *supervised, r *acpRun, oneShot bool, st ac
 		d.s.mu.Lock()
 		entry.failReason = stopped
 		d.s.mu.Unlock()
-		// A move that replaced the container took r off the run; the agent
-		// it opened, or the failed open it recorded, is the one to end.
 		d.endOneShot(entry, d.current(entry.runID), false, report)
 	}
 }

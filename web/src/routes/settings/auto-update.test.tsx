@@ -45,7 +45,6 @@ describe('automatic updates setting', () => {
       'A launch that may wait for room is kept once its base is captured and starts on the updated server; a caller whose connection the restart closes first sends it again.',
       'must update before it connects again',
       'A message sent in the instant of the stop can end Turn interrupted: send it again.',
-      'A session that reaches its usage limit in that window is not moved to another account: it stops at the limit, and nothing moves it afterwards by itself.',
       'work. This server follows nightly, so it restarts up to about once an hour.',
       'This server follows nightly, which publishes at most about once an hour, so it restarts about that often: within 5 minutes of each nightly, and more when a nightly is built by hand or a release is rolled back. Each restart cuts attached terminals and refuses launches for a moment.',
     ]) {

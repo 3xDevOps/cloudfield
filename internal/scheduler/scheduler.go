@@ -637,7 +637,7 @@ type Scheduler struct {
 	transfersEnded int
 	holdChanged    func(domain.RunID, []string) error
 	itemLogs       acphost.ReadOnlyLogCache
-	usageFallback  *UsageFallback
+	subscriptions  *SubscriptionServices
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
 	// carry are the requests carried sessions raised to a person, by run,
@@ -721,12 +721,6 @@ type supervised struct {
 	loginID domain.LoginID
 	// account is the run's account and login the container was planned on.
 	account domain.Account
-	// verifiedLogins are the account owners whose own login a container of
-	// this run was started with, as the runtime confirmed at start.
-	verifiedLogins []domain.Account
-	// restricted are the accounts this run left on a restriction message,
-	// whose logins it does not move to again.
-	restricted []domain.MemberID
 	// reporter is recovered from the sidecar, since only the launch or mode
 	// switch knew which command the container runs.
 	reporter harness.Reporter
@@ -1652,7 +1646,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
 			s.retellLimits(ctx)
-			s.leaveRevokedAccounts(ctx, nil)
+			s.stopRevokedRuns(ctx)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)
 				s.reclaimMu.Unlock()
@@ -1789,26 +1783,22 @@ func (s *Scheduler) adapterInstalled(member, account domain.MemberID, profile ha
 	return installed, err
 }
 
-// errMemberDefinitionOnly refuses member's own harness definition on
-// another member's account. A member definition declares no login the
-// owner agreed to share, so only server-wide definitions can.
-var errMemberDefinitionOnly = errors.New("is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares")
-
 // launchProfile resolves the profile and argv templates. Precedence: the
 // server-wide admin spec, then member's stored definition, then the shipped
-// registry. Only server-controlled CredentialPaths decide what a share
-// exposes, so member's own definition is refused on another member's account.
+// registry.
 func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.MemberID, harnessName string) (harness.Profile, map[domain.LaunchMode][]string, error) {
+	if member != account {
+		return harness.Profile{}, nil, errForeignAccount
+	}
 	profile, inRegistry := harness.Lookup(harnessName)
 	var tui, headless, acp []string
 	spec, ok := s.harnesses[harnessName]
-	memberDefined := false
 	if !ok {
 		memberSpec, found, err := s.memberHarnessSpec(ctx, member, harnessName)
 		if err != nil {
 			return harness.Profile{}, nil, err
 		}
-		spec, ok, memberDefined = memberSpec, found, found
+		spec, ok = memberSpec, found
 	}
 	switch {
 	case ok:
@@ -1842,9 +1832,6 @@ func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.Me
 		tui, headless, acp = profile.TUIArgs, profile.HeadlessArgs, profile.ACPArgs
 	default:
 		return harness.Profile{}, nil, fmt.Errorf("scheduler: unknown harness %q; register it with: cloudfield agent add %s", harnessName, harnessName)
-	}
-	if memberDefined && account != member {
-		return harness.Profile{}, nil, fmt.Errorf("scheduler: harness %q %w", harnessName, errMemberDefinitionOnly)
 	}
 	return profile, map[domain.LaunchMode][]string{domain.LaunchTUI: tui, domain.LaunchHeadless: headless, domain.LaunchACP: acp}, nil
 }

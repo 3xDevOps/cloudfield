@@ -319,7 +319,7 @@ func (s *Scheduler) readTimed(ctx context.Context, e *supervised) (timedRead, er
 	}
 	if run.Mode == domain.LaunchTUI {
 		// A Standard session's agent comes back by its resume command.
-		profile, _, profileErr := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+		profile, _, profileErr := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 		if profileErr != nil {
 			return timedRead{}, fmt.Errorf("read the agent's resume command: %w", profileErr)
 		}

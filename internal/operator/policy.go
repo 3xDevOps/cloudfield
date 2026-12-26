@@ -59,7 +59,6 @@ type Settings struct {
 	SubscriptionLogins    SubscriptionLogins `json:"subscription_logins"`
 	BootVCPUs             int                `json:"boot_vcpus,omitempty"`
 	BootMemoryBytes       int64              `json:"boot_memory_bytes,omitempty"`
-	AccountSharing        string             `json:"account_sharing,omitempty"`
 	AddedLogins           string             `json:"added_logins,omitempty"`
 	UsageReads            string             `json:"usage_reads,omitempty"`
 }
@@ -298,6 +297,9 @@ func (o object) UnmarshalJSON(b []byte) error {
 
 func parse(data []byte) (Snapshot, error) {
 	var v Snapshot
+	// The recovery copy may predate private-only logins. Validate its
+	// obsolete restriction without retaining it as an operator setting.
+	var legacySharing string
 	l, s := &v.limits, &v.Settings
 	fields := object{
 		"seq":           &v.Seq,
@@ -317,7 +319,7 @@ func parse(data []byte) (Snapshot, error) {
 			"subscription_logins":     object{"claude": &s.SubscriptionLogins.Claude, "codex": &s.SubscriptionLogins.Codex},
 			"boot_vcpus":              &s.BootVCPUs,
 			"boot_memory_bytes":       &s.BootMemoryBytes,
-			"account_sharing":         &s.AccountSharing,
+			"account_sharing":         &legacySharing,
 			"added_logins":            &s.AddedLogins,
 			"usage_reads":             &s.UsageReads,
 		},
@@ -345,7 +347,7 @@ func parse(data []byte) (Snapshot, error) {
 	}
 	if s.SubscriptionLogins.Claude != "" && s.SubscriptionLogins.Claude != "off" ||
 		s.SubscriptionLogins.Codex != "" && s.SubscriptionLogins.Codex != "off" ||
-		s.AccountSharing != "" && s.AccountSharing != "keys_only" ||
+		legacySharing != "" && legacySharing != "keys_only" ||
 		s.AddedLogins != "" && s.AddedLogins != "keys_only" ||
 		s.UsageReads != "" && s.UsageReads != "off" {
 		return v, errors.New("invalid login setting")
@@ -451,7 +453,6 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 		{"operator-owns", old.Managed, v.Managed},
 		{"boot_vcpus", old.Settings.BootVCPUs, v.Settings.BootVCPUs},
 		{"boot_memory_bytes", old.Settings.BootMemoryBytes, v.Settings.BootMemoryBytes},
-		{"account_sharing", old.Settings.AccountSharing, v.Settings.AccountSharing},
 		{"added_logins", old.Settings.AddedLogins, v.Settings.AddedLogins},
 		{"usage_reads", old.Settings.UsageReads, v.Settings.UsageReads},
 	} {
@@ -475,7 +476,7 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 	return nil
 }
 
-func (s Settings) KeysOnly(agent string, added, shared bool) bool {
-	return shared && s.AccountSharing == "keys_only" || added && s.AddedLogins == "keys_only" ||
+func (s Settings) KeysOnly(agent string, added bool) bool {
+	return added && s.AddedLogins == "keys_only" ||
 		agent == "claude" && s.SubscriptionLogins.Claude == "off" || agent == "codex" && s.SubscriptionLogins.Codex == "off"
 }

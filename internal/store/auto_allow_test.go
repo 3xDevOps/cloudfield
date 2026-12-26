@@ -362,15 +362,15 @@ func TestOnlyATurnOnReplacesASteerLostOff(t *testing.T) {
 	}
 }
 
-func TestRunAutoAllowDefaultCoversSharedAccountsAndFallback(t *testing.T) {
+func TestRunAutoAllowDefaultSurvivesLoginSwitch(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	ctx := t.Context()
 	w := mustCreateWorkspace(t, db)
-	owner, other := mustCreateMember(t, db).ID, mustCreateTeammate(t, db).ID
-	launch := func(policy domain.PermissionPrompts, account domain.MemberID) *domain.Run {
+	owner := mustCreateMember(t, db).ID
+	launch := func(policy domain.PermissionPrompts) *domain.Run {
 		t.Helper()
-		r := &domain.Run{WorkspaceID: w.ID, MemberID: owner, AccountMemberID: account, Harness: "claude",
+		r := &domain.Run{WorkspaceID: w.ID, MemberID: owner, Harness: "claude",
 			Mode: domain.LaunchACP, ACP: true, Status: domain.RunRunning, PromptPolicy: policy}
 		if err := db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)
@@ -383,33 +383,33 @@ func TestRunAutoAllowDefaultCoversSharedAccountsAndFallback(t *testing.T) {
 			t.Fatalf("RunAutoAllow(%s) = %+v, %v, want %+v", r.ID, got, err, want)
 		}
 	}
-	own := launch(domain.PermissionPromptsAllow, owner)
-	shared := launch(domain.PermissionPromptsAllow, other)
-	ask := launch(domain.PermissionPromptsAsk, other)
-	legacy := launch("", owner)
+	own := launch(domain.PermissionPromptsAllow)
+	second := launch(domain.PermissionPromptsAllow)
+	ask := launch(domain.PermissionPromptsAsk)
+	legacy := launch("")
 	implicit := AutoAllow{From: domain.AutoAllowMember, AutoAllowRow: AutoAllowRow{
 		On: true, SetBy: owner, Source: domain.AutoAllowSourceDefault, SetAt: own.CreatedAt}}
 	check(own, implicit)
-	sharedDefault := implicit
-	sharedDefault.SetAt = shared.CreatedAt
-	check(shared, sharedDefault)
+	secondDefault := implicit
+	secondDefault.SetAt = second.CreatedAt
+	check(second, secondDefault)
 	check(ask, AutoAllow{})
 	check(legacy, AutoAllow{})
 	if got, err := db.MemberAutoAllow(ctx, owner); err != nil || got != (AutoAllowRow{}) {
 		t.Fatalf("unset member choice = %+v, %v", got, err)
 	}
-	if ids, err := db.AutoAllowCandidates(ctx); err != nil || len(ids) != 2 || !slices.Contains(ids, own.ID) || !slices.Contains(ids, shared.ID) {
-		t.Fatalf("default candidates = %v, %v, want %s and %s", ids, err, own.ID, shared.ID)
+	if ids, err := db.AutoAllowCandidates(ctx); err != nil || len(ids) != 2 || !slices.Contains(ids, own.ID) || !slices.Contains(ids, second.ID) {
+		t.Fatalf("default candidates = %v, %v, want %s and %s", ids, err, own.ID, second.ID)
 	}
-	move := func(account domain.MemberID) {
+	move := func(login domain.LoginID) {
 		t.Helper()
-		if _, err := db.SetRunAccount(ctx, own.ID, domain.Account{Member: account}, false, "fallback", time.Now()); err != nil {
+		if _, err := db.SetRunAccount(ctx, own.ID, domain.Account{Member: owner, Login: login}, false, RunAccountManualReason, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	move(other)
+	move(addLogin(t, db, owner, "work").ID)
 	check(own, implicit)
-	move(owner)
+	move("")
 	check(own, implicit)
 	own.PromptPolicy = domain.PermissionPromptsAsk
 	if err := db.UpdateRun(ctx, own); err != nil {
@@ -420,12 +420,12 @@ func TestRunAutoAllowDefaultCoversSharedAccountsAndFallback(t *testing.T) {
 	}
 
 	parent := liveACP(t, db, w.ID, owner)
-	attachChild(t, db, parent, shared)
+	attachChild(t, db, parent, second)
 	row := AutoAllowRow{RunID: parent.ID, SetBy: owner, On: true, SetAt: time.Now().UTC(), Source: domain.AutoAllowSourceLaunch, Client: domain.AutoAllowClientCLI}
 	if err := db.SetRunAutoAllow(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	check(shared, AutoAllow{From: domain.AutoAllowParent, AutoAllowRow: row})
+	check(second, AutoAllow{From: domain.AutoAllowParent, AutoAllowRow: row})
 	if err := db.ClearRunAutoAllow(ctx, parent.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestRunAutoAllowDefaultCoversSharedAccountsAndFallback(t *testing.T) {
 		t.Fatalf("explicit ask = %+v, %v, want %+v", got, err, off)
 	}
 	check(own, AutoAllow{})
-	check(shared, AutoAllow{})
+	check(second, AutoAllow{})
 	if ids, err := db.AutoAllowCandidates(ctx); err != nil || len(ids) != 0 {
 		t.Fatalf("candidates after ask = %v, %v", ids, err)
 	}
@@ -445,7 +445,7 @@ func TestRunAutoAllowDefaultCoversSharedAccountsAndFallback(t *testing.T) {
 	if err := db.SetMemberAutoAllow(ctx, on); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range []*domain.Run{own, shared, ask, legacy} {
+	for _, r := range []*domain.Run{own, second, ask, legacy} {
 		check(r, AutoAllow{From: domain.AutoAllowMember, AutoAllowRow: on})
 	}
 }

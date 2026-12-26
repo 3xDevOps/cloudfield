@@ -168,11 +168,12 @@ func TestASessionWithASubsessionBesideItDoesNotSwitchModes(t *testing.T) {
 func TestASessionWithASubsessionBesideItDoesNotChangeAccount(t *testing.T) {
 	t.Parallel()
 	e, rt, _, parent, _ := withHelper(t)
+	e.sched.UseSubscriptionServices(SubscriptionServices{})
 	e.sched.mu.Lock()
 	entry := e.sched.runs[parent.ID]
 	e.sched.mu.Unlock()
 	outcome, reason := e.sched.tryMove(t.Context(), entry, accountMove{actor: e.member.ID})
-	if outcome != usageNoFallback || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
+	if outcome != usageStopped || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
 		t.Fatalf("move = %v, %q; want the refusal that names the subsession", outcome, reason)
 	}
 	rt.fakeRuntime.mu.Lock()

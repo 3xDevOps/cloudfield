@@ -1,24 +1,41 @@
-# ChatGPT and Claude connectors
+# Remote MCP connectors
 
-A connector is a custom MCP connector in ChatGPT or Claude that points at your
-Cloudfield server. Once you add one, you can launch sessions, see what needs
-you, answer agents, and check pull requests from a chat in ChatGPT or Claude,
-the phone apps included, with no Cloudfield app on the phone. The connector acts
-as you: the Cloudfield member who authorized it, under the same role checks as
-`cloudfield` and the dashboard.
+A Model Context Protocol (MCP) client can use Cloudfield tools to check
+sessions and pull requests, launch work or answer agents. A remote connector
+acts as the member who authorized it. Your role and the [permissions you
+grant](#scopes) determine what the client can do.
 
 ```mermaid
 flowchart LR
-    A[ChatGPT or Claude] -->|HTTPS tool calls| E[Edge]
+    A[MCP client] -->|HTTPS tool calls| E[Edge]
     E -->|forwards| S[Your Cloudfield server]
 ```
 
 The edge is a public relay your server connects out to ([edge.md](edge.md)). Your
-server hosts the connector endpoint and signs you in.
+server hosts the connector endpoint and signs you in. The edge can read MCP
+requests and responses, including tokens. Review [connector terms and privacy](#connector-terms-and-privacy)
+before you connect.
+
+## Client compatibility
+
+MCP is an open protocol. Cloudfield has two ways to use it:
+
+- **Remote connector:** for clients outside a session. It uses Streamable
+  HTTP over HTTPS and OAuth with S256 PKCE. Cloudfield currently accepts
+  OAuth client metadata documents only on `chatgpt.com` and `claude.ai`.
+  See the setup instructions for [ChatGPT](#add-it-in-chatgpt),
+  [Claude](#add-it-in-claude) and [Claude Code](#claude-code). A client that
+  supports MCP but uses a different metadata host cannot sign in just by
+  adding the URL. The [universal URL](#the-universal-url) is shared across
+  servers, not a way to authorize every client.
+- **[In-session MCP bridge](mcp-bridge.md):** for agents running inside a
+  Cloudfield session. It uses standard input and output (stdio) and the
+  session's identity, not the hosted edge. It offers session tools, not
+  remote access to your account.
 
 ## Prerequisites
 
-- A server connected to an edge. ChatGPT and Claude reach the connector at
+- A server connected to an edge. A remote client reaches the connector at
   `<edge-url>/mcp`, the [universal URL](#the-universal-url) every server on
   the edge shares, or at the server's own `<edge-url>/mcp/<server id>`. A
   server reachable only on a tailnet cannot have one. To turn the edge on, see
@@ -27,7 +44,8 @@ server hosts the connector endpoint and signs you in.
   `server <name> (<id>) runs aether-server <version>, which has no MCP endpoint; upgrade it: sudo aether-server update`.
 - A linked CLI (`cfd link`) on a device that signed in through the edge, or
   over a tailnet connection.
-- A ChatGPT or Claude plan that allows custom connectors (see below).
+- A supported client with permission to add a remote MCP server. Check
+  your provider's plan and any administrator restrictions.
 - The project edge's address is `https://edge.cloudfield.ai`. A server
   enrolled at its older address, `https://edge.onaether.dev`, needs v0.8.7 or
   later for a connector at the new one
@@ -35,10 +53,11 @@ server hosts the connector endpoint and signs you in.
 
 ## Get the URL
 
-In the app, open **Settings → Connections → ChatGPT and Claude**, or pick
-**Connect ChatGPT or Claude** in the command palette (Ctrl+K or ⌘K). The link
+In the app, open **Settings → Connections → MCP connectors**, or pick
+**Connect an MCP client** in the command palette (Ctrl+K or ⌘K). The link
 `?page=settings&id=connectors` opens the same section, and the last onboarding
-step links to it. Pick **ChatGPT** or **Claude** for that app's steps. The
+step links to it. Pick **ChatGPT** or **Claude** for that app's steps, or
+follow the [Claude Code instructions](#claude-code) in your terminal. The
 section shows the URL when the server has an edge.
 If you see the Edge guide instead, ask an admin to enable the edge. What the
 third step asks depends on your sign-ins:
@@ -47,8 +66,8 @@ third step asks depends on your sign-ins:
   in at the edge. **Watch for the connection** waits up to 10 minutes for it.
 - Otherwise: **Get a code** shows a pairing code with a live countdown.
 
-The section checks every 3 seconds and shows **ChatGPT (chatgpt.com)
-connected** with its scopes once the app connects. It lists your connectors
+The section checks every 3 seconds and shows the client and scopes once
+connected, for example **ChatGPT (chatgpt.com) connected**. It lists your connectors
 with their scopes, the URL each was added at, when each was added and last
 used, and **Reconnect** and **Revoke** buttons. Errors appear as `cfd mcp`
 prints them, with a link to the fix.
@@ -63,7 +82,7 @@ cfd mcp
 ```
 
 ```
-Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+Add this URL as a remote connector in a supported MCP client:
   URL   https://edge.cloudfield.ai/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -78,8 +97,11 @@ code` line:
   Code  ABCD-EFGH   one use, expires in 10 minutes; paste it on the page that opens when you connect, if it asks
 ```
 
-The URL is the same for both apps and every server enrolled at the same
-address of the edge. On the server, `sudo cfd-server edge status` also
+Use the URL `cfd mcp` prints for your account. Add a remote server in your
+client, choose Streamable HTTP and OAuth if prompted, and follow the browser
+sign-in or pairing steps. Check the client, server and permissions on the
+consent page before selecting **Allow**. Start with read-only access and ask
+which sessions need you. On the server, `sudo cfd-server edge status` also
 prints it while the server is connected; where `cfd-server` is not found,
 type `cloudfield-server`, the same command
 ([Old names](install.md#old-names)). Before edge protocol 3, and for a
@@ -201,9 +223,7 @@ later, can show up to a minute late.
 
 To move a connector:
 
-1. Add Cloudfield again in the app at the new URL, as in
-   [Add it in ChatGPT](#add-it-in-chatgpt) or
-   [Add it in Claude](#add-it-in-claude).
+1. Add Cloudfield again in your [MCP client](#client-compatibility) at the new URL.
 2. Ask it something, such as "What needs me in Cloudfield?", to check it
    works.
 3. Remove the old connector in the app: the app still sends its token to
@@ -226,10 +246,8 @@ Custom MCP servers are added on the web only, at chatgpt.com
    opens: **Connect ChatGPT (chatgpt.com) to <server>**. Paste the code if it
    asks for one, choose its [scopes](#scopes) and select **Allow**.
 
-As of October 2026, OpenAI says write tools need ChatGPT Business or
-Enterprise/Edu. Pro gets the read tools only
-([OpenAI help center](https://help.openai.com/en/articles/12584461)). The
-plugin then works in ChatGPT on the web, desktop and mobile.
+Check [OpenAI's plan and workspace requirements](https://help.openai.com/en/articles/12584461).
+Your plan or administrator may restrict write tools even if you grant access in Cloudfield.
 
 ## Add it in Claude
 
@@ -254,8 +272,8 @@ The connector then works in Claude on the web, desktop and mobile.
 
 ## The universal URL
 
-`https://<edge>/mcp` is one URL for every Cloudfield server, so one ChatGPT
-plugin can serve every Cloudfield user.
+`https://<edge>/mcp` is shared by the Cloudfield servers on that edge. Each
+connection authorizes one member on one server.
 
 When you connect, the edge's sign-in page opens: sign in with GitHub if you
 have not. **Choose a server** names the app you are connecting and lists your
@@ -267,7 +285,7 @@ server, its id, the client and the member: **Connect ChatGPT (chatgpt.com) to
 <server> as <member>**, with the [scopes](#scopes) and no code. Signing in at
 the edge already admits you there. A server older than this release that
 still approves each device asks for the code instead: paste the code from
-**Settings → Connections → ChatGPT and Claude** in the app, or `cfd mcp`.
+**Settings → Connections → MCP connectors** in the app, or `cfd mcp`.
 
 **Continue** posts the edge's signed statement that your GitHub account chose
 this server to the edge, never in a URL. The server binds it to the first
@@ -298,8 +316,8 @@ A connector keeps the URL it was added at. Settings marks each one
 starts a new connection: add Cloudfield again in the app with the universal URL
 (for one at `https://edge.onaether.dev`, see
 [Older edge address](#older-edge-address)).
-Settings revokes the old connector once a new one from the same client, such as
-ChatGPT or Claude, connects at the universal URL and calls Cloudfield. If none
+Settings revokes the old connector once a new one from the same client
+connects at the universal URL and calls Cloudfield. If none
 calls within 10 minutes, it leaves the old one and says so. For a Claude
 Code connector, Move and **Reconnect** show the terminal steps: add it again
 with `claude mcp add`, as in [Claude Code](#claude-code), under the name
@@ -307,7 +325,7 @@ with `claude mcp add`, as in [Claude Code](#claude-code), under the name
 directory, or `--scope user`), run `/mcp` and authenticate the new entry.
 If Claude Code answers that the name already exists, left from a move that
 did not finish, run `claude mcp remove` with that name and add it again. Remove
-the old connector in ChatGPT or Claude yourself (in Claude Code, `claude mcp
+the old connector in the client yourself (in Claude Code, `claude mcp
 remove <old name>`). From a terminal, connect again at the
 universal URL, then run `cfd mcp revoke <old id>`.
 
@@ -341,16 +359,20 @@ cannot redeem it without the PKCE verifier Claude Code holds.
 
 ## Scopes
 
-The consent page also sets the connector's scopes. ChatGPT and
-Claude do not choose them; the server ignores any scope they request other
+You choose the connector's scopes on the consent page. The server ignores
+any scope the client requests other
 than `offline_access`, the only one the OAuth metadata lists in
 `scopes_supported`.
 
 | Scope | On the page | Grants |
 | --- | --- | --- |
 | `read` | Always granted | Every read-only tool |
-| `write` | **Launch and message**, checked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
+| `write` | **Launch and message**, unchecked by default | Launching sessions; messaging, pausing, resuming, protecting and archiving sessions; answering agents' and teammates' questions; marking sessions reviewed; adding and pinning team memory; asking your assistant |
 | `control` | **Stop and approve**, unchecked by default | Deciding permission requests, stopping and closing sessions, switching a session's mode, handing sessions to teammates, opening and merging pull requests. Text an agent wrote could talk the assistant into approving or ending work without asking you |
+
+Leave both boxes unchecked for read-only access. **Stop and approve** can
+allow a merge into the target branch. Do not rely on a second prompt before a
+tool runs.
 
 A connector reads as its member does: every session whose workspace, and
 every extra repository's workspace, the member reaches
@@ -382,7 +404,7 @@ completing any other live session ends it. Every other method, such as
 connector:
 
 ```
-run.kill needs the control scope, which ChatGPT connector con-7k2m9q4xbd was not granted; select Reconnect next to it in Settings → Connections → ChatGPT and Claude and check Stop and approve on the consent page
+run.kill needs the control scope, which ChatGPT connector con-7k2m9q4xbd was not granted; select Reconnect next to it in Settings → Connections → MCP connectors and check Stop and approve on the consent page
 member.role: ChatGPT connector con-7k2m9q4xbd cannot call this method; no connector can, so use the Cloudfield app or the cloudfield CLI
 ```
 
@@ -398,7 +420,7 @@ The connector has these tools and no others:
 | Tools | What they do | Scope |
 | --- | --- | --- |
 | `aether_list_workspaces` | Workspaces, and agents (installed, signed in, Enhanced) | `read` |
-| `aether_launch_options` | What you can launch and on which account: workspaces, your accounts with their usage, each account's agents and modes, fallback, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
+| `aether_launch_options` | What you can launch: workspaces, your usage, agents and modes, a workspace's templates, and an agent's models when asked for ([Launch options](#launch-options)) | `read` |
 | `aether_list_sessions`, `aether_get_session` | Your sessions (or everyone's with `mine: false`) with their last report, filtered by workspace, activity, what needs you, or words in the title, task, workspace name or branch; one session with what it waits on (`needs_you`, its most urgent need), each question it asks its owner (`questions`, by `answer_id`), its `wait_conditions`, its latest report and its pull request; `evidence: true` adds [progress evidence](#progress-evidence); with `idempotency_key`, only what became of your message to that session with that key | `read` |
 | `aether_session_history` | A page of a session's conversation (Enhanced) or terminal (Standard, then any conversation it logged before), with the session's newest reports, the same on every page; `limit` (default 20, at most 50) caps the page and the reports. `view: "reports"` returns only its reports, each summary and body whole; `view: "messages"` only its agent's own messages, each put together from its segments | `read` |
 | `aether_needs_attention` | What needs you, the dashboard's **Needs you** list, each item naming the tool that answers it; an item whose reason shows the start of its session's newest report and not all of it (the server cuts a blocked report's reason at 256 characters and the tool any reason at 600) has `cut`, which names the read that returns the report's summary whole, as `aether_get_session`'s `needs_you` does. The mark is a hint: a reason the server shortened to fewer than 120 characters, or whose report lies behind more than 100 newer timeline entries of its session, is cut and not marked. Optional questions are in `aether_get_session` with `optional: true`, not in this list | `read` |
@@ -409,7 +431,7 @@ The connector has these tools and no others:
 | `aether_changes` | What changed since a cursor: session status, reports, agent mail, pull requests and lifecycle, oldest first, paged with `next_cursor` | `read` |
 | `search`, `fetch` | Find sessions by text, in the shape ChatGPT deep research uses | `read` |
 | `aether_watches` | Your [watches](watches.md), each with its state, conditions and last notice; with `watch_id`, one watch with its 10 newest notices and where each was delivered | `read` |
-| `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on any account you may use, with a fallback policy and extra repositories | `write` |
+| `aether_launch_session` | Start a session, from a task or a saved [template](teams.md#task-templates-and-schedules), on your account, optionally with extra repositories | `write` |
 | `aether_message_session`, `aether_answer` | Message a session; answer an agent's or a teammate's question, or, where the workspace's questions setting is on, a session's question to its owner (`ask` items; `control` for a `blocking` one, never one with pictures, in a group or `in_person`: [Where a person sees a question](coordination.md#where-a-person-sees-a-question)). A session's question with pictures, in a group or `in_person` names a person in its `answer_with`, and `aether_answer` refuses it before the server is called. A plain one past version 1 lists `version` on its item; its answer must send that `version`; without one it is refused before the server is called. An answer naming no `version` is an answer to version 1. Each answer to a session's question sends an `idempotency_key`, `connector-answer-<question-id>-v<version>` unless one is given. | `write` |
 | `aether_pause_session`, `aether_resume_session`, `aether_mark_reviewed` | Freeze an awake live session, which keeps its memory, or resume it, which also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; accept a reported success, which closes the session, put it off, or say the work is not finished | `write` |
 | `aether_session_lifecycle` | Protect or unprotect a session, archive or restore it; its `relaunch` action stays accepted and does what `aether_resume_session` does for an ended session | `write` |
@@ -427,7 +449,7 @@ Things to ask:
 - "What needs me in Cloudfield?"
 - "What is the agent working on edge doing?"
 - "Launch a Claude session in api to fix the flaky login test."
-- "Which subscription has the most usage left? Launch the docs fix on it."
+- "When does my Claude usage window reset?"
 - "What changed since I last asked?"
 - "What did my agents do today?"
 - "Is CI green on the login fix PR? What did reviewers say?"
@@ -436,7 +458,7 @@ Things to ask:
 - "Merge the login fix PR if CI is green."
 - "Tell me when the login fix session needs me or finishes."
 
-The connector tells ChatGPT and Claude to launch and write the task as
+The connector tells the client to launch and write the task as
 Cloudfield's assistant does: [What a launch's task holds](assistant.md#what-a-launchs-task-holds).
 
 Results link to the session in the dashboard when the server serves one on
@@ -684,7 +706,7 @@ key after the wait is over returns what became of it and launches nothing:
 its session, whatever that session's state by then, or how it ended. A key
 whose launch ended without a session (`cancelled`, `expired` or `refused`)
 is refused with how it ended and never launches again. A template launch does not wait: it is refused as before. Without a key, a session launch with
-the same workspace, agent, task, mode, model, account, fallback policy,
+the same workspace, agent, task, mode, model, account,
 extra repositories and `branch` (both without one, or blank) within 60
 seconds returns your earlier session, unless it
 failed, was interrupted or was abandoned, instead
@@ -707,30 +729,20 @@ time on purpose, pass a new `idempotency_key`.
 
 - `workspaces`, and `modes` with their dashboard names: `tui` Standard,
   `headless` Background, `acp` Enhanced.
-- `accounts`: the agent accounts you may launch on, your own first, then each
-  one a teammate shared with you ([Agent accounts](teams.md#agent-accounts)).
-  Each has `access` (`own` or `shared`), `ready` (some agent can launch on it),
-  its usage, and its agents. A teammate's account that is not shared with you
-  never appears. Past 100 workspaces or accounts, `workspaces_total` and
-  `accounts_total` say how many there are.
+- `accounts`: your own [agent account](teams.md#agent-accounts), its usage,
+  agents and readiness. Past 100 workspaces, `workspaces_total` says how many there are.
 - Usage is each provider's windows, labelled as the provider labels them, with
   `used_percent` and `resets_at`. It is never money. An agent with no usage row
   has unknown usage.
 - Each agent has `modes` a session may start in and
   `refused` when a launch on that account would be refused, such as an owner
   who is not signed in.
-- `fallback`: with neither `fallback_account_member_ids` nor `no_fallback`, a
-  launch whose account has used 95% of a usage window, or its Claude Code
-  login the lower [usage limit](agents.md#use-only-part-of-a-plan) its owner set,
-  moves to the usable account with the most usage left.
 - With `workspace_id`, its templates, each with its `version` and `params`,
   every placeholder of its task with `required` when it has no default (the
   defaults and tasks are under `untrusted`); pass `version` to
   `aether_launch_session` as `template_version` to refuse a template changed since.
-  With `models` (an agent name) and
-  optionally `account_member_id`, that agent's models on that account, each
-  an `id` to launch with and its `name`, such as `fable` and `Fable 5.2`, which
-  the server caches. `account_member_id` without `models` is refused. When it
+  With `models` (an agent name), the server lists the agent's models for you,
+  each with an `id` to launch with and a `name`, such as `fable` and `Fable 5.2`. When it
   lists none, launch without `model` for the agent's default, or pass the id
   the agent takes.
 - `saved`: your [saved launch choices](teams.md#saved-launch-choices) as
@@ -739,11 +751,9 @@ time on purpose, pass a new `idempotency_key`.
   the error when they could not be read. Connectors can read them but not
   change them.
 - `server.version` and `server.ops_contract`, the version of the tools' inputs
-  and results. It is 2 since launches fill omitted fields from your saved
-  choices.
+  and results. Version 3 limits launches to your own account.
 
-`aether_launch_session` takes `account_member_id`, `fallback_account_member_ids` (an
-order), `no_fallback`, `extra_workspace_ids`, `children` (`on` or `off`:
+`aether_launch_session` takes `extra_workspace_ids`, `children` (`on` or `off`:
 whether its agent may start [subsessions](teams.md#subsessions); without it, your
 setting decides), `permission` (`root`, `default` or `isolated`: the
 session's [permission tier](security.md#permission-tiers)), `linear_issue_url`
@@ -753,43 +763,25 @@ prefix added; without it, the agent
 [names the branch](coordination.md#name-the-session-branch)), as `cfd session`
 does. Any other `permission` fails with the
 tool's schema error, such as
-`validating /properties/permission: enum: admin does not equal any of: [ root default isolated]`. The server
-checks the account before anything starts: a launch with an agent
-or fallback account not shared with you fails with the server's error. A launch or template launch the server does not understand fails with
+`validating /properties/permission: enum: admin does not equal any of: [ root default isolated]`. A launch or template launch the server does not understand fails with
 `unknown param "<name>"` instead of starting without it.
 
 A launch fills each field you leave out from your saved launch choices: what
 you pass wins, then what you saved, then the server's own defaults, which for
 `permission` is Default. `harness`
-may be left out when you saved an agent that can launch on the launch's
-account; the saved agent's mode and model apply to whichever agent the launch uses. A saved mode the agent
-cannot start in on the launch's account, or a saved fallback member
-`launch.defaults.get` reports as invalid, is skipped with its reason. A saved
-model is always used: `launch.defaults.get` checks it only on the saved account
-and can only report it unknown, and the agent refuses a model it does not
-offer when the session starts. A saved account you may no longer use fails the
-launch:
-
-```
-saved account mem-7k2m9q4xbd: permission denied: member mem-7k2m9q4xbd has not shared their account with you; pass account_member_id or clear it
-```
-
-A share revoked after that check fails at launch with the server's error; the
-launch never moves to another account. With
+may be left out when you saved an agent that can launch. An invalid saved
+mode is skipped with its reason. A saved model is passed to the agent,
+which can refuse it when the session starts. With
 no agent passed and none saved, the launch fails with `harness is required: you
 have no saved agent`. Pass `saved_defaults: "ignore"` to send exactly the given
-fields. Leaving the fallback fields out cannot ask for automatic fallback while
-you saved an order or `off`: pass `saved_defaults: "ignore"` with every other
-field you want. Template launches never use saved choices. A keyed retry the
+fields. Template launches never use saved choices. A keyed retry the
 server refuses as a different launch adds `your saved defaults may have changed
 since the first attempt; pass the fields explicitly`.
 
 Each launch's result and `aether_get_session` has a
 `launch` receipt: `id`, `workspace_id`, `harness`,
 `mode`, `mode_name`, `model` (absent means the agent's default), `account`
-(`member_id`, `name`, `access`: `own`, `shared`, or `other` for a teammate's own
-session), `requested_account` when usage fallback moved the session, `fallback`
-(`policy`: `automatic`, `ordered` with `order`, or `off`), `repos`, the session's
+(`member_id`, `name` and `access`), `repos`, the session's
 own `children` setting, its `permission` tier, `via`, and `url`. An Enhanced
 session sets its model after it opens, so a launch's `model` is the one
 asked for; when the agent refuses it, `aether_get_session` names it in
@@ -801,10 +793,7 @@ and `defaults_unchecked`, each saved agent, mode or model it used without
 being able to check it on the account the session started on, with `field` and
 `reason`: an agent or mode when the agents could not be listed, which the
 server then checks at launch, and a model the server could not check there. A duplicate or replayed
-launch's receipt has none of them. It adds
-`idempotency_key` and `skipped_fallback_accounts`: the fallback accounts the
-server left out because checking them failed, each with a fixed `error` reason;
-the server log has the detail.
+launch's receipt has none of them. A keyed launch includes `idempotency_key`.
 `aether_get_session` also
 names the session's `parent_run_id` and lists its `children`, nearest first, each
 with its state, agent and account, `stale` when the session's branch moved past
@@ -889,8 +878,8 @@ that the session's pull request changed.
 
 `aether_launch_session` with `template` (a name from `aether_launch_options`
 with `workspace_id`) and `params` runs a saved template on your own account
-with its agent, mode and model. It takes no task, agent, mode, model, account,
-fallback or extra repositories, since `template.launch` has none, and refuses
+with its agent, mode and model. It takes no task, agent, mode, model or
+extra repositories, since `template.launch` has none, and refuses
 them by name. Without `template`, it needs `task`, and `harness` unless a saved
 agent fills it. Without an
 `idempotency_key`, a template launch is deduplicated only while an identical
@@ -1110,7 +1099,7 @@ view context, such as the page or file you have open. Each run of words matching
 reads `[preference withheld]`, zero-width and control characters are
 dropped, and text over 4 KiB ends with
 `[reply cut here, at byte <n> of <total>]`. A paraphrase of a preference
-gets past the check ([security.md](security.md#chatgpt-and-claude-connectors)).
+gets past the check ([security.md](security.md#remote-mcp-connectors)).
 
 Each pending card is `{card_id, card}`, where `card` is the card's summary
 followed by one `<field>: <value>` line for each parameter the call runs
@@ -1168,10 +1157,9 @@ do not hold:
 - Cancelling an Enhanced session's turn, setting its options such as effort,
   deciding a queued message, and "always" answers to permission requests.
 
-ChatGPT and Claude ask before each tool that is not read-only. ChatGPT asks by
-default and can remember your answer for a conversation. Claude offers **Allow
-once** and **Always allow** per tool. Cloudfield shows no confirmation card of
-its own for these tools, and the [assistant's
+Whether you see a prompt before a call depends on the client and its
+settings. Cloudfield shows no confirmation card of its own for these tools,
+and the [assistant's
 auto-approval](assistant.md#auto-approval) applies only inside
 [`aether_ask_assistant`](#ask-your-assistant) turns. Your role still decides: a
 viewer's launch is refused, as it is in `cloudfield`. A connector's calls stop
@@ -1184,8 +1172,8 @@ call fails with
 
 ## Attribution
 
-A session launched through a connector shows **Launched via ChatGPT** (or Claude)
-in its header. A message sent through one shows its member, then the client's
+The session header names the client that launched it, for example
+**Launched via ChatGPT**. A message sent through a connector shows its member, then the client's
 name and the word connector: `<member> (ChatGPT connector)` in the dashboard,
 Needs you and `cloudfield timeline`; where the sender is text, a client name
 longer than 80 characters is cut to 79 and `…`. The connector's `aether_get_session`
@@ -1226,7 +1214,7 @@ The server also keeps a durable audit history of:
   whose rotated refresh token was used again (`connector.reused`) and deleting
   one with its member, or when the edge account that authorized it or its
   device is unlinked or deleted (`connector.removed`)
-- account shares and revocations, member removals and role changes,
+- member removals and role changes,
   device revocations, edge sign-in removals, member merge acceptances, and
   Slack link codes and unlinks, however they were made; a device revoked with
   `cfd-server device review` on the server is written to the database
@@ -1286,24 +1274,24 @@ to your own, also for an admin. Each entry carries `"security":true` when
 it is one. **Settings → Memory** reads your last sign-ins export and import
 this way, and says `unavailable` from a server that ignores the filters. The server keeps each member's
 newest 10,000 call entries and, apart from them, their newest 10,000 connector,
-account, member and Slack changes that took effect, so a flood of calls cannot
-push a security change out of the history. A call that changed nothing, such
-as revoking a share that does not exist, is a call entry. After a member merge, the absorbed member's entries
+member and Slack changes that took effect, so a flood of calls cannot
+push a security change out of the history. A call that changed nothing
+is a call entry. After a member merge, the absorbed member's entries
 keep their id, so only super admins see them.
 
 ## Revoke a connector
 
-Select **Revoke** next to it in **Settings → Connections → ChatGPT and Claude**, or run:
+Select **Revoke** next to it in **Settings → Connections → MCP connectors**, or run:
 
 ```sh
 cfd mcp revoke con-7k2m9q4xbd
 ```
 
-The connector's next call fails, including one in a session the app already has
-open, and so does its refresh token; the app asks you to connect again with a
-new code. You can revoke your own connectors, and a super admin can revoke
+The connector's next call fails, even in an open client session, and its
+refresh token stops working. To restore access, connect again. You can
+revoke your own connectors, and a super admin can revoke
 anyone's; any other connector id fails as an unknown one.
-Removing the connector in ChatGPT or Claude does not revoke it on the server.
+Removing the connector in the client does not revoke it on the server.
 Revoke it here too.
 
 A connector also stops working at its next request when:
@@ -1330,7 +1318,7 @@ older release, such as v0.10.0.
 
 | Message | Fix |
 | --- | --- |
-| `connector.code: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart cloudfield-server` | Turn the edge on |
+| `connector.code: this server has no edge (edge-url is empty); remote MCP connectors require one; an admin turns it on with: sudo cloudfield-server config set edge-url https://edge.cloudfield.ai, then sudo systemctl restart cloudfield-server` | Turn the edge on |
 | `connector.code: this server is not connected to its edge at <edge-url>; an admin sees why with: sudo cloudfield-server edge status` | Fix the edge connection |
 | `method not found: connector.code; the server is older than this CLI, and an admin updates it with cloudfield server update` | Update the server |
 | `connector.revoke: no connector <id>; cloudfield mcp lists yours` | The id is wrong or already revoked |
@@ -1348,16 +1336,16 @@ On the page that opens when you connect:
 
 | Message | Cause |
 | --- | --- |
-| `That code is wrong, expired or already used. Get a new one from Settings → Connections → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here.` | The code is not live. A server restart also forgets codes |
+| `That code is wrong, expired or already used. Get a new one from Settings → Connections → MCP connectors in the Cloudfield app, or cloudfield mcp, and paste it here.` | The code is not live. A server restart also forgets codes |
 | `10 wrong codes came from your address in the last minute. Wait a minute, then paste the code again.` | 10 wrong codes in a minute from your address (your IPv6 /64). Other addresses are not affected |
 | `300 wrong codes came to this server from all addresses in the last minute. Wait a minute, then paste the code again.` | Someone is guessing codes from many addresses. Pairing resumes a minute after the guessing stops |
-| `Cloudfield connectors work with ChatGPT and Claude; <host> is not one of them.` | Only `chatgpt.com` and `claude.ai` can connect |
+| `This server does not accept MCP client metadata from <host>.` | The OAuth client metadata URL must use HTTPS and an accepted host. Check [client compatibility](#client-compatibility). |
 | `None of your servers can take this connection.` (edge sign-in page) | Each server listed under **Not available** says why: not connected, too old for the universal URL (an admin runs `sudo cloudfield-server update`), or an invitation you have not joined |
 | The edge sign-in page does not list your server | Your GitHub account is not bound to a member there. Link it with `cfd member link --github <login>` ([teams.md](teams.md#link-or-merge-sign-ins)) or use the `<edge>/mcp/<server id>` URL `cfd mcp` prints; for one at `https://edge.onaether.dev`, see [Older edge address](#older-edge-address) |
 | `Cannot connect as your GitHub account: <account> is not a member of <server>; ...` | That GitHub account is not bound to a member. Sign in at the edge as the right account, or connect with a code |
-| `Cannot connect as your GitHub account: the edge's sign-in for it was already used.`, `... expired at <time>` or `... was issued at <time>, and this server takes only sign-ins issued from <time>, 30s after it last started` | Start again from ChatGPT or Claude |
-| `Cannot connect as your GitHub account: the edge's sign-in for it was already opened in another browser.` or `... this consent page was opened in another browser than the one that signed in at the edge.` | The page was opened or posted from a browser other than the one that chose the server. Start again from ChatGPT or Claude in one browser |
-| `The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused.` | The server's edge speaks protocol 4, but something sent the old hand-off. Start again from ChatGPT or Claude |
+| `Cannot connect as your GitHub account: the edge's sign-in for it was already used.`, `... expired at <time>` or `... was issued at <time>, and this server takes only sign-ins issued from <time>, 30s after it last started` | Start again from your MCP client |
+| `Cannot connect as your GitHub account: the edge's sign-in for it was already opened in another browser.` or `... this consent page was opened in another browser than the one that signed in at the edge.` | The page was opened or posted from a browser other than the one that chose the server. Start again from your MCP client in one browser |
+| `The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused.` | The server's edge speaks protocol 4, but something sent the old hand-off. Start again from your MCP client |
 
 If an app asks you to sign in again, the connector was revoked or cut off.
 Connect again from the app; `cfd mcp` prints the URL and a code if the page
@@ -1365,12 +1353,28 @@ asks for one.
 
 ## Connector terms and privacy
 
-Details are being finalized.
+The [connector terms and disclosures](https://cloudfield.ai/connectors-policy)
+cover every client and integration that uses Aether Cloud Inc.'s hosted
+remote MCP service, not just the examples in this guide. See also the
+[Terms](https://cloudfield.ai/terms), [Privacy Policy](https://cloudfield.ai/privacy)
+and [Acceptable Use Policy](https://cloudfield.ai/acceptable-use). Contact
+<team@cloudfield.ai> about those services. If you use a different edge, check
+its operator's policies too.
+
+Remote MCP uses HTTPS that terminates at the edge. The edge processes
+requests, responses and authorization tokens in memory. The client receives
+tool results, which can include private code, terminal output, messages and
+team notes. Check where the client stores results and which services it sends
+them to. Connect only if you may share that material with those recipients.
+Do not expose secrets, passwords, payment card details, government IDs,
+protected health information or children's data in tool inputs or results.
+Keep pairing codes on the authorization screen, not in chat. Revoking a
+connector stops new calls. It does not stop sessions already launched or
+erase prior results, [audit entries](#audit-history) or changes already made.
 
 ## Security model
 
-The connector acts as you through the tools of its scopes and nothing else. The
-edge decrypts connector traffic, because ChatGPT and Claude need a public
-certificate, so a compromised edge can read tool calls and act as you through a
-live token. [security.md](security.md#chatgpt-and-claude-connectors) lists what
+The connector acts as you through the tools of its scopes. The edge decrypts
+remote connector traffic, so a compromised edge can read tool calls and act
+as you through a live token. [security.md](security.md#remote-mcp-connectors) lists what
 each token allows and what cuts a connector off.

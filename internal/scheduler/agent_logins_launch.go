@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +24,7 @@ import (
 // addedLoginMounts covers the default Codex directory or Claude Code's
 // three stores: the subscription sign-in file, the
 // Anthropic profile directory, and a copy of the member's configuration
-// without the account keys, as a session on a shared account gets. A
+// without the account keys. A
 // sign-in's copy is scratch in the login's directory, and Claude Code's
 // backups of it stay there too, out of the member's home.
 func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, profile harness.Profile, home string, env map[string]string, purpose EnvironmentPurpose, isolated bool) ([]runtime.Mount, error) {
@@ -98,16 +97,6 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 		if isolated && console {
 			return nil, errors.New("scheduler: an Isolated session cannot use a Console login: it is a whole directory the session could change for later sessions; launch it at Default, or on another login")
 		}
-		if run.AccountMemberID != launcher {
-			logins, listErr := s.cfg.Store.ListAgentLogins(context.Background(), run.AccountMemberID, profile.Name)
-			if listErr != nil {
-				return nil, listErr
-			}
-			i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == run.AccountLogin })
-			if i < 0 || !logins[i].Shared || (!logins[i].Automatic && !s.movingTo(run.ID, run.Account())) {
-				return nil, fmt.Errorf("%w: login %s of this account is not available to you", permissions.ErrDenied, run.AccountLogin)
-			}
-		}
 	}
 	paths, err := profile.LoginPaths()
 	if err != nil || len(paths) != 1 {
@@ -162,16 +151,6 @@ func (s *Scheduler) addedLoginMounts(run *domain.Run, launcher domain.MemberID, 
 	// none. Claude Code reads an empty one as unset.
 	env["ANTHROPIC_PROFILE"] = ""
 	return append(mounts, config...), nil
-}
-
-// movingTo reports whether a move of run chose account and has not settled:
-// turning account automatic off since governs the next choice, not that
-// move.
-func (s *Scheduler) movingTo(run domain.RunID, account domain.Account) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry := s.runs[run]
-	return entry != nil && entry.accountSwap != nil && entry.accountSwap.to() == account
 }
 
 // addedLoginPath reports whether host is where an added login's subpath
@@ -252,16 +231,7 @@ func (s *Scheduler) loginRefusal(ctx context.Context, member domain.MemberID, lo
 	if login.Login.Added() {
 		return s.addedLoginRefusal(ctx, member, login, harnessName, isolated)
 	}
-	if shareErr := s.checkDefaultLoginShared(ctx, member, login.Member, harnessName); shareErr != nil {
-		return "it is not open to you", nil
-	}
-	state, refusal, err := s.CheckSharedLaunch(ctx, member, login.Member, harnessName)
-	switch {
-	case err != nil:
-		return "", err
-	case state != SharedLaunchable:
-		return cmp.Or(refusal, "it cannot be shared"), nil
-	case s.cfg.Homes == nil:
+	if s.cfg.Homes == nil {
 		return "", nil
 	}
 	profile, _, err := s.launchProfile(ctx, member, login.Member, harnessName)
@@ -335,7 +305,7 @@ func (s *Scheduler) defaultSignInProblem(member domain.MemberID, agent string, p
 var errLoginUnread = errors.New("its files cannot be read")
 
 // addedLoginRefusal is loginRefusal for an added login: it must still
-// exist, be member's own or on for shares and automatic, have mounts the
+// exist, have mounts the
 // session can take and the runtime can verify, and sign in.
 func (s *Scheduler) addedLoginRefusal(ctx context.Context, member domain.MemberID, account domain.Account, agent string, isolated bool) (string, error) {
 	if _, err := s.addedLoginProfile(ctx, member, account.Member, agent); err != nil {
@@ -346,7 +316,7 @@ func (s *Scheduler) addedLoginRefusal(ctx context.Context, member domain.MemberI
 		return "", err
 	}
 	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == account.Login })
-	if i < 0 || (member != account.Member && (!logins[i].Shared || !logins[i].Automatic)) {
+	if i < 0 {
 		return "it is not open to you", nil
 	}
 	if refusal, err := s.addedLoginUnmountable(account, agent, isolated); err != nil || refusal != "" {
@@ -391,7 +361,7 @@ func (s *Scheduler) checkAddedLogin(ctx context.Context, member domain.MemberID,
 		return err
 	}
 	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == account.Login })
-	if i < 0 || (member != account.Member && (!logins[i].Shared || !logins[i].Automatic)) {
+	if i < 0 {
 		return fmt.Errorf("%w: login %s of this account is not available to you", permissions.ErrDenied, account.Login)
 	}
 	refusal, err := s.addedLoginUnmountable(account, agent, isolated)
@@ -432,30 +402,11 @@ func (s *Scheduler) LoginPayer(ctx context.Context, workspace domain.WorkspaceID
 	return s.loginPayer(ctx, workspace, home, agent, profile, mode)
 }
 
-// checkDefaultLoginShared refuses a launch in member's home on another
-// member's default login when its owner turned it off for shares or
-// automatic off: only its owner names a login.
-func (s *Scheduler) checkDefaultLoginShared(ctx context.Context, member, account domain.MemberID, agent string) error {
-	if member == account {
-		return nil
-	}
-	logins, err := s.cfg.Store.ListAgentLogins(ctx, account, agent)
-	if err != nil {
-		return err
-	}
-	if i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == domain.DefaultLogin }); i >= 0 && (!logins[i].Shared || !logins[i].Automatic) {
-		return fmt.Errorf("%w: the default login of this account is not available to you", permissions.ErrDenied)
-	}
-	return nil
-}
-
-// StartLogin is the login a launch by member on account starts from when
-// none is named: the account's first login in its owner's order that member
-// may use without naming it, automatic and, for a teammate, on for shares.
-// An account none of whose logins member may use is not shared with them;
-// on their own account the launch is refused, naming each login and why it
-// does not serve, since one that is automatic off serves only when named.
+// StartLogin chooses the first eligible personal login when none was named.
 func (s *Scheduler) StartLogin(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error) {
+	if member != account {
+		return "", errForeignAccount
+	}
 	if harness == "codex" {
 		return "", nil
 	}
@@ -470,9 +421,6 @@ func (s *Scheduler) StartLogin(ctx context.Context, workspace domain.WorkspaceID
 	}
 	var refused []string
 	for _, l := range logins {
-		if account != member && (!l.Automatic || !l.Shared) {
-			continue
-		}
 		if !l.Automatic {
 			refused = append(refused, l.Name+" is automatic off")
 			continue
@@ -490,18 +438,14 @@ func (s *Scheduler) StartLogin(ctx context.Context, workspace domain.WorkspaceID
 		}
 		refused = append(refused, l.Name+": "+refusal)
 	}
-	if account != member {
-		if len(refused) == 0 {
-			return "", fmt.Errorf("%w: none of this account's logins is available to you, so it is not shared with you", permissions.ErrDenied)
-		}
-		return "", fmt.Errorf("%w: none of this account's logins can serve you: %s", permissions.ErrDenied, strings.Join(refused, "; "))
-	}
 	return "", fmt.Errorf("%w: %s; name one with cloudfield session --agent %s --login <name>, or let Cloudfield choose it with cloudfield agent logins auto <name> on", ErrNoStartLogin, strings.Join(refused, "; "), harness)
 }
 
 // ChildLogin is the login a subsession of owner starts from on account.
-// For Claude only a fixed account policy supplies an inherited login.
 func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error) {
+	if owner != account {
+		return "", errForeignAccount
+	}
 	if harness == "codex" {
 		if !inherited.Added() {
 			return "", nil
@@ -511,39 +455,17 @@ func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID
 		}
 		return inherited, nil
 	}
-	logins, err := s.cfg.Store.ListAgentLogins(ctx, account, harness)
-	if err != nil || len(logins) == 0 || inherited == "" {
-		if err != nil || len(logins) == 0 {
-			return "", err
-		}
+	if inherited == "" {
 		return s.StartLogin(ctx, workspace, owner, account, harness, mode, permission)
 	}
-	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == inherited })
-	inherits := i >= 0 && logins[i].Automatic && (owner == account || logins[i].Shared)
-	login := domain.Account{Member: account, Login: loginOf(inherited)}
-	if inherits {
-		perUse, perUseErr := s.LoginPerUse(ctx, owner, login, harness)
-		inherits = perUseErr == nil && !perUse
-	}
-	if payer, payerErr := s.LoginPayer(ctx, workspace, owner, harness, mode); payerErr != nil || payer != "" {
-		return "", payerErr
-	}
-	if inherits {
-		if refusal, refusalErr := s.loginRefusal(ctx, owner, login, harness, permission == domain.PermissionIsolated); refusalErr == nil && refusal == "" {
-			return login.Login, nil
-		}
-	}
-	return s.StartLogin(ctx, workspace, owner, account, harness, mode, permission)
+	return loginOf(inherited), nil
 }
 
 // LoginPerUse reports whether login of agent, in a session in home's home,
 // is billed per use: a Console login, or, once home keeps login rows, home's
 // own default login kept as an API key or a Console profile or signed in by
 // ~/.claude/settings.json other than with a subscription token, which Claude
-// Code prefers to its login file. Another member's default login is shared only as a subscription, and a
-// member who keeps no rows is shown as before logins existed. A default
-// login whose files cannot be read is not billed per use: the flag only
-// orders and labels, and the read must not fail what would run.
+// Code prefers to its login file.
 func (s *Scheduler) LoginPerUse(ctx context.Context, home domain.MemberID, login domain.Account, agent string) (bool, error) {
 	// Keep the existing session billing mark for homes without login rows.
 	if !login.Login.Added() && login.Member == home && agent == "claude" && s.cfg.Homes != nil {
@@ -555,10 +477,7 @@ func (s *Scheduler) LoginPerUse(ctx context.Context, home domain.MemberID, login
 	return perUse, err
 }
 
-// LoginUsageUnknown reports whether a launch that names no login counts the
-// usage of login, its start, as unknown, so that it yields to a login with
-// usage known to be left: login is billed per use, or it is home's own
-// default login whose kind its files do not tell.
+// LoginUsageUnknown reports whether usage cannot be determined for a login.
 func (s *Scheduler) LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, agent string) (bool, error) {
 	perUse, unread, err := s.loginBilling(ctx, home, login, agent)
 	return perUse || unread, err
@@ -567,6 +486,9 @@ func (s *Scheduler) LoginUsageUnknown(ctx context.Context, home domain.MemberID,
 // loginBilling is LoginPerUse, and whether login is a default login whose
 // kind cannot be read.
 func (s *Scheduler) loginBilling(ctx context.Context, home domain.MemberID, login domain.Account, agent string) (perUse, unread bool, err error) {
+	if login.Member != home {
+		return false, false, errForeignAccount
+	}
 	if login.Login.Added() {
 		identity, err := s.cfg.Logins.Identity(login.Member, agent, login.Login)
 		if err != nil {
@@ -703,7 +625,10 @@ func (s *Scheduler) LoginInUse(ctx context.Context, account domain.Account, agen
 }
 
 func (s *Scheduler) operatorLogin(member domain.MemberID, account domain.Account, agent string) error {
-	if !s.cfg.Operator.Current().Settings.KeysOnly(agent, account.Login.Added(), account.Member != member) {
+	if account.Member != member {
+		return errForeignAccount
+	}
+	if !s.cfg.Operator.Current().Settings.KeysOnly(agent, account.Login.Added()) {
 		return nil
 	}
 	var id memberhome.LoginIdentity

@@ -51,7 +51,7 @@ func TestKVMHelperOtherLogin(t *testing.T) {
 	if err = logins.Settle(e.member.ID, "claude", work, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: work, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err = e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: work, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	reason := e.sched.HelperPlacement(ctx, parent, e.member.ID, domain.Account{Member: e.member.ID, Login: work}, "claude", domain.LaunchACP, domain.PermissionIsolated, 4)

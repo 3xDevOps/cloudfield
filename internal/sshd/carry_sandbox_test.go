@@ -65,11 +65,7 @@ func carryOutsiders(t *testing.T, c *liftEnv, run domain.RunID) map[string]domai
 	return map[string]domain.MemberID{"another member": bob.ID, "a workspace admin": ann.ID, "a member who controls the session": di.ID}
 }
 
-// TestCarriedSandboxReachesNoOutsider: every dev.* method on a carried
-// session needs Steer and the use of the session's login, which the tree's
-// owner shares with no outsider, so each outsider is refused before the
-// sandbox is reached. A member the owner shares their account with reaches
-// it as a person, and their Assistant is refused with the line;
+// The login owner's Assistant cannot enter another member's carried tree.
 // terminal.exec names no session and runs in the caller's own terminal.
 func TestCarriedSandboxReachesNoOutsider(t *testing.T) {
 	c := newLiftEnv(t)
@@ -106,17 +102,15 @@ func TestCarriedSandboxReachesNoOutsider(t *testing.T) {
 	}
 
 	_, eve := addMember(t, c.testEnv, "Eve", domain.RoleCollaborator, false)
-	if _, err := c.store.ShareAccount(t.Context(), c.member.ID, eve.ID); err != nil {
-		t.Fatalf("the owner shares their account with Eve: %v", err)
-	}
+	setRunLoginOwner(t, c.store, run, eve.ID)
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
 	for _, m := range methods {
 		_, perr := c.srv.AssistantLocal(eve.ID).Call(t.Context(), m, raw)
 		if perr == nil || perr.Code != protocol.CodeDenied {
-			t.Errorf("the Assistant of a member the owner shares their account with calls %s = %v, want CodeDenied", m, perr)
+			t.Errorf("Eve's Assistant calls %s = %v, want CodeDenied", m, perr)
 		}
 		if assistantReads[m] && (perr == nil || perr.Message != line) {
-			t.Errorf("the Assistant of a member the owner shares their account with calls %s = %v, want the line", m, perr)
+			t.Errorf("Eve's Assistant calls %s = %v, want the line", m, perr)
 		}
 	}
 	c.srv.cfg.AssistantActions = true
@@ -124,15 +118,15 @@ func TestCarriedSandboxReachesNoOutsider(t *testing.T) {
 		card, _ := json.Marshal(protocol.DailyDriveParams{Action: action, RunID: string(run), URL: "http://localhost:3000/"})
 		_, perr := c.srv.AssistantLocal(eve.ID).Call(t.Context(), protocol.MethodDailyDriveCard, card)
 		if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, line) {
-			t.Errorf("the Assistant of a member the owner shares their account with asks for a %s card = %v, want the line", action, perr)
+			t.Errorf("Eve's Assistant asks for a %s card = %v, want the line", action, perr)
 		}
 	}
 	if !slices.Equal(dev.members, []domain.MemberID{c.member.ID}) {
-		t.Fatalf("a shared-account member's Assistant reached the sandbox: %v", dev.members)
+		t.Fatalf("Eve's Assistant reached the sandbox: %v", dev.members)
 	}
 	_, _ = c.srv.Local(eve.ID).Call(t.Context(), protocol.MethodDevTerminalList, raw)
 	if !slices.Equal(dev.members, []domain.MemberID{c.member.ID, eve.ID}) {
-		t.Fatalf("after the shared-account member's own dev.terminal.list the sandbox was reached by %v, want the owner, then that member", dev.members)
+		t.Fatalf("after Eve's dev.terminal.list the sandbox was reached by %v, want the owner, then that member", dev.members)
 	}
 
 	exec, _ := json.Marshal(map[string]string{"run_id": string(run), "command": "cat notes"})
@@ -173,9 +167,6 @@ func TestCarriedCaptureReachesNoOutsideAgent(t *testing.T) {
 	live := installCapture(t, c.testEnv, data, 8, 8)
 	packet, retained := retainedCapture(t, c.testEnv, data, 8, 8)
 	_, eve := addMember(t, c.testEnv, "Eve", domain.RoleCollaborator, false)
-	if _, err := c.store.ShareAccount(t.Context(), c.member.ID, eve.ID); err != nil {
-		t.Fatalf("the owner shares their account with Eve: %v", err)
-	}
 	line := fmt.Sprintf(carry.HiddenLine, "Ada")
 	read := func(local *Local, params protocol.CaptureImageParams) ([]byte, *protocol.Error) {
 		t.Helper()
@@ -195,9 +186,10 @@ func TestCarriedCaptureReachesNoOutsideAgent(t *testing.T) {
 		"live":     {RunID: string(c.run.ID), ArtifactID: live.artifact.ID},
 		"retained": {RunID: string(c.run.ID), ArtifactID: retained.artifact.ID, EvidencePacketID: packet},
 	} {
+		setRunLoginOwner(t, c.store, c.run.ID, eve.ID)
 		opened := live.reads
 		if got, perr := read(c.srv.AssistantLocal(eve.ID), params); perr == nil || perr.Code != protocol.CodeDenied || perr.Message != line || len(got) != 0 {
-			t.Errorf("the Assistant of a member the owner shares their account with reads the %s capture: %d bytes, %v; want the line", name, len(got), perr)
+			t.Errorf("Eve's Assistant reads the %s capture: %d bytes, %v; want the line", name, len(got), perr)
 		}
 		if live.reads != opened {
 			t.Errorf("a refused read of the %s capture opened the live capture", name)
@@ -205,6 +197,7 @@ func TestCarriedCaptureReachesNoOutsideAgent(t *testing.T) {
 		if got, perr := read(c.srv.Local(eve.ID), params); perr != nil || !bytes.Equal(got, data) {
 			t.Errorf("Eve reads the %s capture: %d bytes, %v; want the PNG", name, len(got), perr)
 		}
+		setRunLoginOwner(t, c.store, c.run.ID, c.member.ID)
 		if got, perr := read(c.srv.AssistantLocal(c.member.ID), params); perr != nil || !bytes.Equal(got, data) {
 			t.Errorf("the owner's Assistant reads the %s capture: %d bytes, %v; want the PNG", name, len(got), perr)
 		}

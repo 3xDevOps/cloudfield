@@ -33,14 +33,12 @@ function preselect(list: AgentInfo[], saved: LaunchDefaultsResult | null, prefer
   return recent?.harness ?? ok[0]?.name ?? ''
 }
 
-/** The agent, mode, model and effort a launch uses, reloaded for each account; `preferred`
+/** The agent, mode, model and effort a launch uses; `preferred`
  * wins the first pick when that agent can launch, with `preferredModel` and `preferredEffort`;
  * `fallback` comes right after the saved agent.
  * The first pick waits for `saved`, the server's saved choices, or uses this
  * browser's when the server keeps none or cannot be read. */
-export function useAgentChoice({ account, ownAccountID, saved, preferred, preferredModel, preferredEffort, fallback, initial, open = true, hold = false, pick = 0, client = api }: {
-  account: string
-  ownAccountID: string
+export function useAgentChoice({ saved, preferred, preferredModel, preferredEffort, fallback, initial, open = true, hold = false, pick = 0, client = api }: {
   saved: LaunchDefaultsRead
   preferred?: string
   preferredModel?: string
@@ -48,15 +46,14 @@ export function useAgentChoice({ account, ownAccountID, saved, preferred, prefer
   fallback?: string
   open?: boolean
   initial?: { harness: string; mode: LaunchMode; model: string; effort: string }
-  /** Holds the first pick while the caller may still switch `account`. */
   hold?: boolean
   /** A change picks again from the saved choices, replacing the current agent. */
   pick?: number
   client?: Api
 }) {
   // current turns false while a new read runs, so the last list can stay on screen until it answers.
-  const [listed, setListed] = useState<{ account: string; agents: AgentInfo[]; current: boolean } | null>(null)
-  const agents = listed?.current && listed.account === account ? listed.agents : null
+  const [listed, setListed] = useState<{ agents: AgentInfo[]; current: boolean } | null>(null)
+  const agents = listed?.current ? listed.agents : null
   const [agentError, setAgentError] = useState<string | null>(null)
   const [harness, setHarness] = useState(initial?.harness ?? '')
   const [mode, setMode] = useState<LaunchMode>(initial?.mode ?? 'tui')
@@ -81,15 +78,15 @@ export function useAgentChoice({ account, ownAccountID, saved, preferred, prefer
     let live = true
     setListed((last) => last && { ...last, current: false })
     setAgentError(null)
-    client.agentList(account && account !== ownAccountID ? account : undefined).then((list) => {
-      if (live) setListed({ account, agents: list, current: true })
+    client.agentList().then((list) => {
+      if (live) setListed({ agents: list, current: true })
     }).catch((err) => {
       if (!live) return
-      setListed({ account, agents: [], current: true })
+      setListed({ agents: [], current: true })
       setAgentError(message(err))
     })
     return () => { live = false }
-  }, [account, ownAccountID, client, attempt, open])
+  }, [client, attempt, open])
 
   useEffect(() => {
     if (!agents || agentError !== null || !savedReady || hold) return
@@ -113,7 +110,6 @@ export function useAgentChoice({ account, ownAccountID, saved, preferred, prefer
     lastAgents: listed?.agents ?? null,
     agentError,
     agent,
-    accountMemberID: account && account !== ownAccountID ? account : undefined,
     harness,
     mode,
     setMode,
@@ -144,11 +140,10 @@ export function RunFields({ choice, task, onTask, onSetUp, disabled = false }: {
   )
 }
 
-export function AgentField({ choice, onSetUp, onChoice, owner, picked, disabled = false }: {
+export function AgentField({ choice, onSetUp, onChoice, picked, disabled = false }: {
   choice: ReturnType<typeof useAgentChoice>
   onSetUp: () => void
   onChoice?: () => void
-  owner?: string
   picked?: PickedLogin
   disabled?: boolean
 }) {
@@ -169,7 +164,6 @@ export function AgentField({ choice, onSetUp, onChoice, owner, picked, disabled 
         value={harness}
         onChange={(name) => { onChoice?.(); choice.choose(name) }}
         onSetUp={noAgents ? undefined : onSetUp}
-        owner={owner}
         picked={picked}
         disabled={disabled || agents === null}
       />
@@ -220,7 +214,7 @@ export function AgentOptions({ choice, onSetUp, onChoice, disabled = false }: {
     <>
       <ModeControl label="Mode" value={mode} onChange={(next) => { onChoice?.(); choice.setMode(next) }} refused={refusals(agent, harness)} onSetUp={onSetUp} />
       <div className={cn('grid gap-2', effort && 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]')}>
-        <ModelField harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice?.(); choice.setModel(next) }} disabled={disabled} />
+        <ModelField harness={harness} value={choice.model} onChange={(next) => { onChoice?.(); choice.setModel(next) }} disabled={disabled} />
         {effort && <EffortField levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice?.(); choice.setEffort(next) }} disabled={disabled} />}
       </div>
     </>
@@ -282,16 +276,15 @@ function TaskBox({ onTask, imageNote, className, ...props }: React.ComponentProp
   )
 }
 
-export function ModelField({ harness, accountMemberID, value, onChange, disabled = false }: {
+export function ModelField({ harness, value, onChange, disabled = false }: {
   harness: string
-  accountMemberID?: string
   value: string
   onChange: (model: string) => void
   disabled?: boolean
 }) {
   return (
     <FormField label="Model">
-      <ModelPicker harness={harness} accountMemberID={accountMemberID} value={value} onChange={onChange} disabled={disabled} />
+      <ModelPicker harness={harness} value={value} onChange={onChange} disabled={disabled} />
     </FormField>
   )
 }
