@@ -97,7 +97,7 @@ android {
     }
 
     // Generated alongside the two native CLI binaries by make android-cli.
-    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/cloudfield-notices"))
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/cloudfield-notices").get().asFile)
 
     packaging {
         jniLibs {
