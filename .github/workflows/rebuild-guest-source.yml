@@ -1,0 +1,72 @@
+name: Reproduce released guest sources
+on:
+  push:
+    branches: [cloudfield/service-kernel-sources]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: v0.8.7
+            revision: 358dd53735e056fa9ed61f57f2ead963cd1450d8
+            expected: 7917639678f38be9e665a73cc2f5e13c52913d004eae2f55c946aeace22071d7
+          - tag: v0.9.0-nightly.8
+            revision: c09f6b8aadf1883dbf48e882490eebca7cb82868
+            expected: 645c2b157222f42b7930627257edd6f42270cad1a02c79e978279315f7d7b8d4
+          - tag: v0.10.0
+            revision: 42a011b632a260499867da6673e3a7e29a311465
+            expected: 46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8
+          - tag: v0.11.0
+            revision: df183629620f20b66d86773f07855d75e64beeab
+            expected: 70737206f4bfb62d60219793493188b49d5f6d104d2ef44d2eef9735d59a7560
+          - tag: v0.12.0-nightly.1
+            revision: a70c789456e792372c9d6fa3b8028fc2ed63ff73
+            expected: 70737206f4bfb62d60219793493188b49d5f6d104d2ef44d2eef9735d59a7560
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: images/kernel
+          path: packager
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.revision }}
+          path: release
+      - name: Compare the rebuild and packaged sources with the signed release digest
+        working-directory: release
+        shell: bash
+        env:
+          EXPECTED: ${{ matrix.expected }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          mkdir kernel-cache extracted
+          cp images/kernel/build.sh original-build.sh
+          sed '/^objcopy /a cp .config "$out.config"' original-build.sh > images/kernel/build.sh
+          make kernel KERNEL_CACHE="$PWD/kernel-cache"
+          cp original-build.sh images/kernel/build.sh
+          sh ../packager/images/kernel/source.sh . kernel-cache dist "$EXPECTED"
+          archive=aether-vmlinux-x86_64-source.tar
+          (cd dist && sha256sum "$archive" > "$archive.sha256")
+          tar -xf "dist/$archive" -C extracted
+          cd extracted/aether-vmlinux-x86_64-source
+          sha256sum --check --strict SHA256SUMS
+          cmp .config ../../dist/aether-vmlinux-x86_64.config
+          mkdir cache
+          cp linux-*.tar.xz cache/
+          make kernel KERNEL_CACHE="$PWD/cache"
+          (cd dist && sha256sum --check --strict ../vmlinux.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: source-${{ matrix.tag }}
+          path: release/dist/aether-vmlinux-x86_64-source.tar*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
