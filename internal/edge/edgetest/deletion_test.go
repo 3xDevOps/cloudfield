@@ -231,6 +231,7 @@ func TestDeletionAcrossRelayOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.restart()
+	backOnline(t, h, s)
 	h.mustDial(al, s)
 	if got := s.memberOf(t, alice).ID; got != member {
 		t.Fatalf("recovered member %s, want %s", got, member)
