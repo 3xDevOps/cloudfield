@@ -238,11 +238,11 @@ func TestMailWaitsForTheContinuation(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			// The turn log precedes the idle update. Let that update finish before
+			// it can overwrite the move's working state or the restart's marker.
+			waitFor(t, "the task's turn applied", func() bool { return slices.Contains(coord.idleWakeRuns(), run.ID) })
 			sched, continuation := e.sched, continuedOnSecond
 			if after == "restart" {
-				// Close does not wait for the turn's end to be applied, which
-				// writes the sidecar again and would drop the marker below.
-				waitFor(t, "the task's turn applied", func() bool { return slices.Contains(coord.idleWakeRuns(), run.ID) })
 				if err = e.sched.Close(); err != nil {
 					t.Fatal(err)
 				}
