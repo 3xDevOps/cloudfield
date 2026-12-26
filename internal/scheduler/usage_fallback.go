@@ -673,7 +673,7 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *Subscr
 	if to == from {
 		return nil, errors.New("the session is already on that subscription")
 	}
-	if err := s.checkSubscription(ctx, run, to); err != nil {
+	if err = s.checkSubscription(ctx, run, to); err != nil {
 		return nil, err
 	}
 	perUse, err := s.LoginPerUse(ctx, home, to, run.Harness)
@@ -711,10 +711,10 @@ func (s *Scheduler) commitMove(ctx context.Context, entry *supervised, f *Subscr
 	if current.MemberID != run.MemberID {
 		return 0, errors.New("the session was handed off meanwhile")
 	}
-	if err := s.mayLaunch(ctx, current.MemberID, runWorkspaces(current)); err != nil {
+	if err = s.mayLaunch(ctx, current.MemberID, runWorkspaces(current)); err != nil {
 		return 0, err
 	}
-	if err := s.checkSubscriptionLogin(ctx, current, to); err != nil {
+	if err = s.checkSubscriptionLogin(ctx, current, to); err != nil {
 		return 0, err
 	}
 	s.mu.Lock()

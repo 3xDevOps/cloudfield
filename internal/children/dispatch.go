@@ -778,7 +778,7 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 	}
 	if !unknown {
 		asked := fallback.ModelLaunch{Model: c.Model, Payer: payer}
-		if err := asked.Check(ctx, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness); err != nil {
+		if err = asked.Check(ctx, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness); err != nil {
 			return "", domain.LaunchOptions{}, err
 		}
 	}

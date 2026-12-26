@@ -62,7 +62,7 @@ func TestConsentRequiresSuccessfulSignInFromTheSameBrowser(t *testing.T) {
 	}
 	resp, _ := b.do(t, http.MethodPost, signinPath, form, http.Header{"Sec-Fetch-Site": {"same-origin"}})
 	_, state := h.provider.authorize(t, resp.Header.Get("Location"))
-	if resp, _ := b.get(t, signinPath+"/callback?error=access_denied&state="+state); resp.StatusCode != http.StatusForbidden {
+	if resp, _ = b.get(t, signinPath+"/callback?error=access_denied&state="+state); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("denied GitHub sign-in: %s", resp.Status)
 	}
 	// A later direct sign-in must not inherit an abandoned agreement, even

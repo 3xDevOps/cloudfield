@@ -814,13 +814,28 @@ func TestTerminalStartCardCannotUseAnotherMembersLogin(t *testing.T) {
 	}
 }
 
+// UpdateRun deliberately cannot change a mounted home. Present a different
+// home on read to exercise confirmation against a changed session snapshot.
+type movedRunHome struct {
+	store.Store
+	home domain.MemberID
+}
+
+func (s movedRunHome) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	run, err := s.Store.GetRun(ctx, id)
+	if err == nil {
+		run.HomeMemberID = s.home
+	}
+	return run, err
+}
+
 // TestTerminalStartCardNamesTheHomeAfterAHandoff: a handed-off session's
 // shell runs in its launcher's home, which its card shows and pins.
 func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 	t.Parallel()
 	e, _ := newDriveEnv(t)
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	e.run.HomeMemberID, e.run.MemberID, e.run.AccountMemberID = e.member.ID, bob.ID, bob.ID
+	e.run.MemberID, e.run.AccountMemberID = bob.ID, bob.ID
 	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
 		t.Fatal(err)
 	}
@@ -849,10 +864,7 @@ func TestTerminalStartCardNamesTheHomeAfterAHandoff(t *testing.T) {
 	if drivePin(&driveChange{card: moved}) == drivePin(&driveChange{card: card.Card}) {
 		t.Fatal("the start card's pin leaves out whose home the shell runs in")
 	}
-	e.run.HomeMemberID = bob.ID
-	if err := e.store.UpdateRun(t.Context(), e.run); err != nil {
-		t.Fatal(err)
-	}
+	e.srv.cfg.Store = movedRunHome{Store: e.store, home: bob.ID}
 	if _, perr := runDrive(t, e, bob.ID, "card-home-moved", card, card.Params); perr == nil || perr.Code != protocol.CodeConflict {
 		t.Fatalf("start after the home changed = %+v, want refused", perr)
 	}

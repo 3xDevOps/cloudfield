@@ -2,19 +2,20 @@ package scheduler
 
 import (
 	"context"
-	"github.com/3xDevOps/cloudfield/internal/agentstatus"
-	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
-// A Background run moved to another account on its usage limit leaves the
+// A session switched to another personal login leaves the
 // old container's requests behind. Its row ends the move matching the new
 // container's: a row that needed a member only for a request no longer
 // does, and one with nothing to change keeps its status_seq.
@@ -29,7 +30,7 @@ func TestAMoveEndsWithTheRowOfTheNewContainersRequests(t *testing.T) {
 			e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
 			startScheduler(t, e.sched)
 			ctx := t.Context()
-			run := e.launchOwn(t, domain.LaunchTUI)
+			run := e.launchOwn(t)
 			<-e.sched.RecoveryReady()
 			if tc.permission {
 				if err := e.sched.ReportAgentState(ctx, run.ID, permissionInput("open")); err != nil {

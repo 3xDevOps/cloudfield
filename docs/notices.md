@@ -14,9 +14,15 @@ Match the commit in the release manifest and, for images, the platform and
 image digest. The checkout does not include the Linux source or all external
 dependencies. Don’t substitute the latest branch for the build you received.
 
-For earlier builds see the notices for
-[v0.11.0](https://github.com/3xDevOps/cloudfield/blob/v0.11.0/docs/notices.md)
-or [v0.10.0](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/docs/notices.md).
+Supplemental application notices are available for
+[v0.8.7](https://github.com/3xDevOps/cloudfield/releases/download/v0.8.7/cloudfield-notices.txt),
+[v0.9.0-nightly.8](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0-nightly.8/cloudfield-notices.txt),
+[v0.9.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0/cloudfield-notices.txt),
+[v0.10.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.10.0/cloudfield-notices.txt),
+[v0.11.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/cloudfield-notices.txt)
+and [v0.12.0-nightly.1](https://github.com/3xDevOps/cloudfield/releases/download/v0.12.0-nightly.1/cloudfield-notices.txt).
+These files were added after signing. Match your download to the checksums
+in the notice for your build.
 The v0.10.0 Play listing artwork uses
 [VT323](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/web/public/fonts/LICENSE-vt323.txt).
 The inventory below describes the **current source**. Earlier releases may not
@@ -44,6 +50,22 @@ Corresponding Source at no extra charge. If hosted elsewhere, give clear
 instructions next to the download and keep the source available. A list of
 packages or a link to the latest upstream code is not a substitute. See
 [Distributing source and licenses](../CONTRIBUTING.md#distributing-source-and-licenses).
+
+## Earlier guest kernels
+
+Match the full SHA-256 of `aether-vmlinux-x86_64` in your verified release
+manifest to the table, including for a beta or nightly build. Each link
+provides the source and build instructions for that exact kernel, not the
+rest of the release. These supplements postdate the signed manifests.
+Check the separate `.sha256` files beside the downloads and compare the
+rebuilt kernel with the original signed digest.
+
+| Kernel SHA-256 | Linux source and build files |
+| --- | --- |
+| `70737206f4bfb62d60219793493188b49d5f6d104d2ef44d2eef9735d59a7560` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/aether-vmlinux-x86_64-source.tar) |
+| `46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.10.0/aether-vmlinux-x86_64-source.tar) |
+| `645c2b157222f42b7930627257edd6f42270cad1a02c79e978279315f7d7b8d4` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0-nightly.8/aether-vmlinux-x86_64-source.tar) |
+| `7917639678f38be9e665a73cc2f5e13c52913d004eae2f55c946aeace22071d7` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.8.7/aether-vmlinux-x86_64-source.tar) |
 
 ## In the APK
 

@@ -567,7 +567,7 @@ func TestRunSSHEndsWhenAuthorizationOrTheRunGoes(t *testing.T) {
 			}
 		},
 		"member removed": func(t *testing.T, e *testEnv, _ *runSSHTestService, bo *domain.Member) {
-			if err := e.store.DeleteMember(t.Context(), bo.ID, ""); err != nil {
+			if err := e.srv.cfg.Store.DeleteMember(t.Context(), bo.ID, ""); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -583,6 +583,7 @@ func TestRunSSHEndsWhenAuthorizationOrTheRunGoes(t *testing.T) {
 			svc := installRunSSHTestService(t, e)
 			signer, bo := addMember(t, e, "Bo", domain.RoleCollaborator, false)
 			handedOffRun(t, e, bo.ID)
+			allowLauncherRemoval(e)
 			client := mustDialRunSSH(t, e, signer)
 			sess, err := client.NewSession()
 			if err != nil {

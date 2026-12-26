@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 type developmentRetentionGit struct{ workspace domain.WorkspaceID }
@@ -130,25 +131,44 @@ func (b *developmentRetentionBoundary) LastSeq(ctx context.Context) (uint64, err
 	}
 }
 
+func TestDevelopmentRetentionRefusesRemovedMember(t *testing.T) {
+	e, run := developmentFixture(t)
+	caller := newSteerer(t, e, "Lin", "Lin", "lin@example.test")
+	if err := e.db.DeleteMember(t.Context(), caller.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	principal := control.Principal{Kind: control.PrincipalMember, MemberID: caller.ID}
+	_, err := e.sched.CallDevelopment(t.Context(), run.ID, principal, protocol.MethodDevArtifactRetain, nil, func() error { return nil })
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("retention by a removed member: %v", err)
+	}
+}
+
 func TestDevelopmentRetentionWithdrawnBeforePublication(t *testing.T) {
 	for _, kind := range []control.PrincipalKind{control.PrincipalMember, control.PrincipalRunAgent} {
-		changes := []string{"role", "pending-membership"}
+		changes := []string{"role", "pending-membership", "removed-workspace-grant"}
 		if kind == control.PrincipalMember {
-			changes = append(changes, "workspace-steer", "removed-membership")
+			changes = append(changes, "workspace-steer")
 		}
 		for _, change := range changes {
 			t.Run(string(kind)+"/"+change, func(t *testing.T) {
-				e, run := developmentFixture(t)
+				e := newTestEnv(t, func(c *Config) {
+					c.Control = control.New(control.Config{})
+					c.Store = c.Store.(storetest.Unscoped).DB
+				})
+				run := e.launchDevelopment(t)
 				actor := e.member
 				if kind == control.PrincipalMember {
-					actor = &domain.Member{DisplayName: "Sharing caller", TailnetLogin: "caller@example.test", Role: domain.RoleCollaborator}
-					if err := e.db.CreateMember(t.Context(), actor); err != nil {
+					// After a handoff the launcher still owns the mounted login,
+					// but needs permission to steer the recipient's session.
+					recipient := newSteerer(t, e, "Lin", "Lin", "lin@example.test")
+					if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, recipient.ID, ""); err != nil {
 						t.Fatal(err)
 					}
-				}
-				run.HomeMemberID, run.AccountMemberID = actor.ID, actor.ID
-				if err := e.db.UpdateRun(t.Context(), run); err != nil {
-					t.Fatal(err)
+					run.MemberID = recipient.ID
+					if err := e.db.UpdateRun(t.Context(), run); err != nil {
+						t.Fatal(err)
+					}
 				}
 				gate := &ctxlock.Mutex{}
 				boundary := &developmentRetentionBoundary{entered: make(chan struct{}), release: make(chan struct{})}
@@ -197,8 +217,9 @@ func TestDevelopmentRetentionWithdrawnBeforePublication(t *testing.T) {
 					revokeErr = e.db.UpdateMember(t.Context(), actor)
 				case "workspace-steer":
 					revokeErr = e.db.SetWorkspaceSteerOthers(t.Context(), e.ws.ID, domain.SteerOthersAdminsOnly)
-				case "removed-membership":
-					revokeErr = e.db.DeleteMember(t.Context(), actor.ID, "")
+				case "removed-workspace-grant":
+					// A launcher referenced by a live session cannot be deleted.
+					revokeErr = e.db.RevokeWorkspaceGrant(t.Context(), e.ws.ID, actor.ID, "")
 				}
 				gate.Unlock()
 				if revokeErr != nil {
@@ -208,8 +229,8 @@ func TestDevelopmentRetentionWithdrawnBeforePublication(t *testing.T) {
 				select {
 				case callErr := <-done:
 					want := permissions.ErrDenied
-					if change == "removed-membership" {
-						want = store.ErrNotFound
+					if change == "removed-workspace-grant" {
+						want = permissions.ErrNoAccess
 					}
 					if !errors.Is(callErr, want) {
 						t.Fatalf("retention after completed %s revocation: %v", change, callErr)

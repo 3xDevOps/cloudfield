@@ -71,7 +71,7 @@ type signinState struct {
 // change or service restart falls back to the signed-in review page.
 func (s *Service) signinConsent(st signinState) []byte {
 	mac := hmac.New(sha256.New, s.consentKey)
-	fmt.Fprintf(mac, "%s:%s:%s", consentVersion, st.State, st.Verifier)
+	_, _ = fmt.Fprintf(mac, "%s:%s:%s", consentVersion, st.State, st.Verifier)
 	return mac.Sum(nil)
 }
 

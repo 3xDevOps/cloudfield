@@ -61,11 +61,10 @@ func leftHelper(t *testing.T, change func(*Config)) (e *testEnv, next *Scheduler
 func TestASessionKeepsItsVMForASubsessionARestartLeft(t *testing.T) {
 	t.Parallel()
 	e, next, rt, _, parent, _ := leftHelper(t, nil)
+	next.UseSubscriptionServices(SubscriptionServices{})
 	next.mu.Lock()
 	entry := next.runs[parent.ID]
 	switched := next.switchableLocked(entry, domain.LaunchTUI)
-	next.mu.Unlock()
-	next.mu.Lock()
 	// buildLocked returns with the lock released.
 	built := next.buildLocked(t.Context(), entry)
 	if !errors.Is(switched, ErrInvalidTransition) || !strings.Contains(switched.Error(), "shares its VM with a subsession, so it cannot switch modes") {

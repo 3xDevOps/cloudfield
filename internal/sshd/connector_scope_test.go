@@ -307,6 +307,11 @@ func TestAuditRecordsConnectorWritesForTheirMemberAndAdmins(t *testing.T) {
 		{string(e.member.ID), ViaConnector, "con-ada", protocol.MethodRunInject, runID, "ok"},
 		{string(bo.ID), ViaConnector, "con-bo", protocol.MethodRunKill, runID, "error"},
 	}
+	// A workspace admin sees the session writes but not Bo's personal setting.
+	if got := rows(list(e.srv.Local(e.member.ID), `{}`)); !slices.Equal(got, wantAll[1:]) {
+		t.Fatalf("workspace audit.list = %+v, want %+v", got, wantAll[1:])
+	}
+	asSuperAdmin(t, e)
 	if got := rows(list(e.srv.Local(e.member.ID), `{}`)); !slices.Equal(got, wantAll) {
 		t.Fatalf("admin audit.list = %+v, want %+v", got, wantAll)
 	}

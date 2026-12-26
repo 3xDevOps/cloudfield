@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -94,15 +95,16 @@ func TestCodexKeyInPersonOnly(t *testing.T) {
 		}
 	}
 	_, other := addMember(t, e.testEnv, "Other", domain.RoleCollaborator, false)
-	for _, account := range []domain.MemberID{member, other.ID} {
-		agents, err := e.srv.ListAgents(ctx, member, account)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, a := range agents {
-			if a.APIKeyLogin != (a.Name == "codex" && account == member) {
-				t.Fatalf("wrong api_key_login on %s", a.Name)
-			}
+	if listed, listErr := e.srv.ListAgents(ctx, member, other.ID); !errors.Is(listErr, permissions.ErrDenied) || len(listed) != 0 {
+		t.Fatalf("another member's login methods: got %d entries, %v; want denied", len(listed), listErr)
+	}
+	agents, err := e.srv.ListAgents(ctx, member, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		if a.APIKeyLogin != (a.Name == "codex") {
+			t.Fatalf("wrong api_key_login on %s", a.Name)
 		}
 	}
 }
@@ -322,6 +324,8 @@ func TestCodexSavedLoginKind(t *testing.T) {
 		writeFixture(t, home, signinfile.CodexFile, tc.file)
 		check(ctx, member, tc.want)
 	}
-	check(ctx, other.ID, "")
+	if agents, listErr := e.srv.ListAgents(ctx, other.ID, member); !errors.Is(listErr, permissions.ErrDenied) || len(agents) != 0 {
+		t.Fatalf("another member's agents: got %d entries, %v; want denied", len(agents), listErr)
+	}
 	check(domain.WithVia(ctx, "Slack"), member, "")
 }

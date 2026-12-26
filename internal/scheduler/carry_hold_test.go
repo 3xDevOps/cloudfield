@@ -345,7 +345,7 @@ func TestMustStayConfinedGateWalk(t *testing.T) {
 		}
 		e.confine(run.ID, true)
 		ci.set(reason.CIWrite)
-		if err := e.sched.SwitchSubscription(t.Context(), run.ID, e.member.ID, second, admitNow); err == nil || !strings.Contains(err.Error(), ciWords) {
+		if err = e.sched.SwitchSubscription(t.Context(), run.ID, e.member.ID, second, admitNow); err == nil || !strings.Contains(err.Error(), ciWords) {
 			t.Fatalf("switch refusal: %v", err)
 		}
 		row, err := e.db.GetRun(t.Context(), run.ID)

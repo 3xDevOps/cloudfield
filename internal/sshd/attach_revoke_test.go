@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // revocableEnv is gatedEnv with a fast re-validation clock.
@@ -734,12 +736,13 @@ func TestRunShellAttachDropsOnSteerAndMembershipRevocation(t *testing.T) {
 		installDevelopmentTestService(e)
 		collab, cm := signInByTailnet(t, e, "Shell viewer", domain.RoleCollaborator, false)
 		handedOffRun(t, e, cm.ID)
+		removal := allowLauncherRemoval(e)
 		c, ack := rawAttachRequest(t, e, collab, protocol.AttachRequest{Shell: "shell", ReadOnly: true}, true)
 		if !ack.OK {
 			t.Fatalf("ack = %+v, want ok", ack)
 		}
-		if err := e.store.DeleteMember(context.Background(), cm.ID, ""); err != nil {
-			t.Fatalf("delete member: %v", err)
+		if err := removal.DeleteMember(t.Context(), cm.ID, ""); err != nil {
+			t.Fatal(err)
 		}
 		c.expectExit(t, protocol.AttachExitMembershipRevoked)
 	})
@@ -958,18 +961,52 @@ func TestAttachReadOnlySurvivesSteerLossUntilMembershipGoes(t *testing.T) {
 	c.expectExit(t, protocol.AttachExitMembershipRevoked)
 }
 
+// A handed-off run still references the launcher's login. Release that
+// foreign key and delete the member together from the revalidator's point
+// of view, so it cannot observe lost login access before membership loss.
+type launcherRemoval struct {
+	storetest.Unscoped
+	run domain.RunID
+	mu  sync.Mutex
+}
+
+func allowLauncherRemoval(e *testEnv) *launcherRemoval {
+	s := &launcherRemoval{Unscoped: storetest.Unscoped{DB: e.db}, run: e.run.ID}
+	e.srv.cfg.Store = s
+	return s
+}
+
+func (s *launcherRemoval) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Unscoped.GetRun(ctx, id)
+}
+
+func (s *launcherRemoval) DeleteMember(ctx context.Context, member, by domain.MemberID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, err := s.Unscoped.GetRun(ctx, s.run)
+	if err != nil {
+		return err
+	}
+	run.AccountMemberID = run.MemberID
+	if err := s.UpdateRun(ctx, run); err != nil {
+		return err
+	}
+	return s.Unscoped.DeleteMember(ctx, member, by)
+}
+
 // Remove the caller after the first membership check, during the steering check.
 type removedDuringRunCheck struct {
 	store.Store
-	member domain.MemberID
+	remove func()
 }
 
 func (s removedDuringRunCheck) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
-	if err := s.DeleteMember(ctx, s.member, ""); err != nil {
-		return nil, err
-	}
+	s.remove()
 	return s.Store.GetRun(ctx, id)
 }
+
 func TestDevelopmentAuthorityReportsARemovalMidCheck(t *testing.T) {
 	e := revocableEnv(t)
 	installDevelopmentTestService(e)
@@ -979,7 +1016,12 @@ func TestDevelopmentAuthorityReportsARemovalMidCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.srv.cfg.Store = removedDuringRunCheck{Store: e.store, member: cm.ID}
+	removal := allowLauncherRemoval(e)
+	e.srv.cfg.Store = removedDuringRunCheck{Store: removal, remove: sync.OnceFunc(func() {
+		if removeErr := removal.DeleteMember(t.Context(), cm.ID, ""); removeErr != nil {
+			t.Fatal(removeErr)
+		}
+	})}
 	err = authorize(t.Context())
 	if got := attachExitForError(err); got != protocol.AttachExitMembershipRevoked {
 		t.Fatalf("exit for %v = %d, want membership revoked (%d)", err, got, protocol.AttachExitMembershipRevoked)

@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"github.com/3xDevOps/cloudfield/internal/store"
 	"os"
 	goruntime "runtime"
 	"slices"
@@ -11,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/store"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
@@ -27,18 +28,15 @@ func (e *personalLoginEnv) report(t *testing.T, run domain.RunID, report agentst
 	}
 }
 
-// launchOwn launches Ada's session in mode on her default login, past its
-// start, with its conversation reported.
-func (e *personalLoginEnv) launchOwn(t *testing.T, mode domain.LaunchMode) *domain.Run {
+// launchOwn launches Ada's TUI session on her default login and reports its conversation.
+func (e *personalLoginEnv) launchOwn(t *testing.T) *domain.Run {
 	t.Helper()
-	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", mode)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.waitStoreStatus(t, run.ID, domain.RunRunning)
-	if mode == domain.LaunchTUI {
-		e.report(t, run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"})
-	}
+	e.report(t, run.ID, agentstatus.Report{State: agentstatus.Working, SessionID: "sess-1"})
 	return run
 }
 
@@ -68,7 +66,7 @@ func TestRemovingALoginAMoveChoseIsRefused(t *testing.T) {
 	e.sched.UseSubscriptionServices(SubscriptionServices{Usage: usage, AuthorizationMu: mu, Note: notes.post})
 	startScheduler(t, e.sched)
 	<-e.sched.RecoveryReady()
-	run := e.launchOwn(t, domain.LaunchTUI)
+	run := e.launchOwn(t)
 	var inUse map[domain.RunID]domain.MemberID
 	var inUseErr error
 	ran := e.moveGap(run.ID, mu, func() { inUse, inUseErr = e.sched.LoginInUse(t.Context(), second, "claude") })

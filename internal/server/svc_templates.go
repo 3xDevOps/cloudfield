@@ -56,7 +56,7 @@ func (g guardedRuns) LaunchWithOptions(ctx context.Context, workspace domain.Wor
 		return asked.Check(ctx, g.ssh.Services.Usage, member, domain.Account{Member: member, Login: login}, harness)
 	}
 	if len(logins) == 0 {
-		if err := check(""); err != nil {
+		if err = check(""); err != nil {
 			return nil, err
 		}
 		return runs.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)

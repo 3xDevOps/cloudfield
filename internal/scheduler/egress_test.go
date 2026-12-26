@@ -58,7 +58,7 @@ func TestAccountMoveKeepsTheRunsEgressControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	startScheduler(t, e.sched)
-	run := e.launchOwn(t, domain.LaunchTUI)
+	run := e.launchOwn(t)
 	<-e.sched.RecoveryReady()
 	if err := e.db.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{}); err != nil {
 		t.Fatal(err)

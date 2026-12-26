@@ -83,10 +83,10 @@ func (s *Scheduler) limitReason(ctx context.Context, entry *supervised) string {
 	if run.ACP {
 		mode = domain.LaunchACP
 	}
-	if payer, err := s.LoginPayer(ctx, run.WorkspaceID, run.HomeMember(), run.Harness, mode); err != nil || payer != "" {
+	if payer, payerErr := s.LoginPayer(ctx, run.WorkspaceID, run.HomeMember(), run.Harness, mode); payerErr != nil || payer != "" {
 		return reason
 	}
-	if perUse, _, err := s.loginBilling(ctx, run.HomeMember(), login, run.Harness); err != nil || perUse {
+	if perUse, _, billingErr := s.loginBilling(ctx, run.HomeMember(), login, run.Harness); billingErr != nil || perUse {
 		return reason
 	}
 	providers, err := readLogin(ctx, f.Usage, login)

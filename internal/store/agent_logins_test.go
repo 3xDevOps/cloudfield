@@ -84,11 +84,11 @@ func TestAgentLoginsOrderAndLeaveNoRowWhenNoneAreLeft(t *testing.T) {
 	if err != nil || !slices.Equal(loginIDs(logins), []domain.LoginID{spare.ID, domain.DefaultLogin, work.ID, third.ID, perUse.ID}) || logins[2].Automatic {
 		t.Fatalf("logins after reordering = %+v, %v; want spare, default, work (not automatic), third before the per-use login", logins, err)
 	}
-	if err := db.DeleteAgentLogin(ctx, ada.ID, "claude", domain.DefaultLogin); !errors.Is(err, ErrNotFound) {
+	if err = db.DeleteAgentLogin(ctx, ada.ID, "claude", domain.DefaultLogin); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("remove the default login: %v; want ErrNotFound", err)
 	}
 	for _, l := range []domain.AgentLogin{work, spare, third, perUse} {
-		if err := db.DeleteAgentLogin(ctx, ada.ID, "claude", l.ID); err != nil {
+		if err = db.DeleteAgentLogin(ctx, ada.ID, "claude", l.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

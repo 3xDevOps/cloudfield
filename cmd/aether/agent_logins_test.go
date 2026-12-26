@@ -851,9 +851,9 @@ func TestReadLoginsListsLoginsWhoseSessionsCouldNotBeRead(t *testing.T) {
 	if err := printLogins(&out, logins); err != nil {
 		t.Fatal(err)
 	}
-	want := `#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED  YOUR SESSIONS
-1  default  -     -     -      -             5h 12%  off        off     off      -      -       -
-2  work     -     -     -      -             5h 12%  off        off     off      -      -       -
+	want := `#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  BILLED  YOUR SESSIONS
+1  default  -     -     -      -             5h 12%  off        -       -
+2  work     -     -     -      -             5h 12%  off        -       -
 `
 	if out.String() != want {
 		t.Errorf("printLogins =\n%s\nwant\n%s", out.String(), want)

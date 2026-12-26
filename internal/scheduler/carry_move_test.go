@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // An account move gives the checkouts the origin of the sandbox it starts,
@@ -24,7 +23,7 @@ func TestAccountMoveGivesTheStartedSandboxsOrigin(t *testing.T) {
 			})
 			startScheduler(t, e.sched)
 			<-e.sched.RecoveryReady()
-			run := e.launchOwn(t, domain.LaunchTUI)
+			run := e.launchOwn(t)
 			e.confine(run.ID, confined)
 			e.switchLogin(t, run.ID, second)
 			e.git.mu.Lock()

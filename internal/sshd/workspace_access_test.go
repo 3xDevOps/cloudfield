@@ -492,7 +492,7 @@ func TestRelaunchNeedsTheHomeMemberInEveryWorkspace(t *testing.T) {
 	}
 	// Restoring workspace access cannot authorize mounting the new owner's
 	// login in the original launcher's home.
-	wantErrCode(t, u.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)}, nil), protocol.CodeDenied, "relaunch onto another member's home")
+	_ = wantErrCode(t, u.Call(protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)}, nil), protocol.CodeDenied, "relaunch onto another member's home")
 	if calls := e.runs.Calls(); len(calls) != 0 {
 		t.Fatalf("scheduled a cross-member relaunch: %v", calls)
 	}

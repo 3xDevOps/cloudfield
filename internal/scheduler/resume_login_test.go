@@ -69,9 +69,9 @@ func TestALegacySessionNeverResumesOnAnotherMembersHome(t *testing.T) {
 			waitFor(t, "the ended session's sandbox removed", func() bool { return e.containerCount() == 0 })
 			e.waitStoreStatus(t, run.ID, domain.RunMerged)
 			if launchedOnOwner {
-				row, err := e.db.GetRun(ctx, run.ID)
-				if err != nil {
-					t.Fatal(err)
+				row, readErr := e.db.GetRun(ctx, run.ID)
+				if readErr != nil {
+					t.Fatal(readErr)
 				}
 				row.AccountMemberID = account
 				if err = e.db.UpdateRun(ctx, row); err != nil {

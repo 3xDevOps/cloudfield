@@ -566,14 +566,14 @@ func TestGoogleAccountFromAnEarlierVersion(t *testing.T) {
 	if err != nil || !slices.Equal(owed, []edgeproto.AccountDeleted{{Provider: "github", Subject: "7"}}) {
 		t.Fatalf("owed to %s: %+v, %v; want the GitHub deletion only", serverA, owed, err)
 	}
-	if err := s.DeletionApplied(ctx, serverA, owed[0]); err != nil {
+	if err = s.DeletionApplied(ctx, serverA, owed[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordReach(ctx, serverA, edgeproto.Account{Provider: "github", Subject: "7"}); err != nil {
+	if err = s.RecordReach(ctx, serverA, edgeproto.Account{Provider: "github", Subject: "7"}); err != nil {
 		t.Fatalf("legacy Google notice prevented a GitHub relink: %v", err)
 	}
-	if more, err := s.PendingDeletions(ctx, serverA); err != nil || len(more) != 0 {
-		t.Fatalf("after acknowledging GitHub, owed %+v, %v", more, err)
+	if owed, err = s.PendingDeletions(ctx, serverA); err != nil || len(owed) != 0 {
+		t.Fatalf("after acknowledging GitHub, owed %+v, %v", owed, err)
 	}
 	if rows, err = s.ListAccounts(ctx); err != nil || len(rows) != 1 {
 		t.Fatalf("accounts after delete %+v, %v", rows, err)
