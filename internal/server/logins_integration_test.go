@@ -195,12 +195,12 @@ func TestIntegrationHeadlessLimitKeepsLogin(t *testing.T) {
 		t.Fatalf("run.launch: %v", err)
 	}
 	ended := waitLoginRun(t, ctrl, launched.Run.ID, func(r protocol.Run) bool { return r.Status == string(domain.RunFailed) })
-	if ended.AccountLogin != "" || ended.Reason != "Usage limit reached on Ada's account" {
-		t.Fatalf("session ended on login %q: %s", ended.AccountLogin, ended.Reason)
+	if ended.AccountMemberID != string(e.ada.id) || ended.AccountLogin != "" || ended.Reason != "Usage limit reached on Ada's account" {
+		t.Fatalf("session ended on member %q login %q: %s", ended.AccountMemberID, ended.AccountLogin, ended.Reason)
 	}
 	segments, err := srv.srv.Store().ListRunAccountSegments(ctx, domain.RunID(launched.Run.ID))
-	if err != nil || len(segments) != 1 || segments[0].Account() != domain.AccountOf(e.ada.id) {
-		t.Fatalf("segments = %+v, %v; want only the default login", segments, err)
+	if err != nil || len(segments) != 0 {
+		t.Fatalf("segments = %+v, %v; a session that never switched logins has no segments", segments, err)
 	}
 }
 
