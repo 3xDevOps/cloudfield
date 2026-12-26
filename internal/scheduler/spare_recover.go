@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -46,7 +45,7 @@ func spareLeft(r *domain.Run, rec *spareRecord) *spare {
 	return &spare{
 		member: r.MemberID,
 		target: spareTarget{
-			workspace: r.WorkspaceID, harness: r.Harness, account: r.AccountMember(),
+			workspace: r.WorkspaceID, harness: r.Harness,
 			permission: cmp.Or(r.Permission, domain.PermissionDefault), limits: r.Limits, subsession: rec.Subsession,
 		},
 		cancel: func() {}, done: done, run: r.ID, since: r.CreatedAt, spec: rec.Spec, guest: rec.Guest,
@@ -205,10 +204,11 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 		return errors.New("it is older than a spare is kept")
 	}
 	member, account := run.MemberID, run.AccountMember()
-	for _, id := range []domain.MemberID{member, account} {
-		if _, err := s.cfg.Store.GetMember(ctx, id); err != nil {
-			return err
-		}
+	if member != account || !personalAccount(run) {
+		return errForeignAccount
+	}
+	if _, err := s.cfg.Store.GetMember(ctx, member); err != nil {
+		return err
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
 	if err != nil {
@@ -226,9 +226,6 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 	if target, ok := spareTargetOf(run, ws, opts, profile, sp.target.subsession); !ok || target != sp.target {
 		return errors.New("no spare stands in for its kind of launch")
 	}
-	if err = s.checkDefaultLoginShared(ctx, member, account, run.Harness); err != nil {
-		return err
-	}
 	if err = s.checkLogin(ctx, run.WorkspaceID, member, account, run.Harness, profile, run.Mode); err != nil {
 		return err
 	}
@@ -239,16 +236,7 @@ func (s *Scheduler) spareAllowed(ctx context.Context, run *domain.Run, sp *spare
 	if perUse {
 		return errors.New("its login is billed per use")
 	}
-	if err = s.checkRunReach(ctx, run); err != nil {
-		return err
-	}
-	if account == run.HomeMember() {
-		return nil
-	}
-	if err = s.resolveRunAccount(ctx, run); err != nil {
-		return err
-	}
-	return fallback.ResolveLoginUse(ctx, s.cfg.Store, run.HomeMember(), run.Account(), run.Harness, runWorkspaces(run))
+	return s.checkRunReach(ctx, run)
 }
 
 // holdSpare gives sp, made at made, to its member as a spare of its kind,

@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	edgestore "github.com/3xDevOps/cloudfield/internal/edge/store"
 )
@@ -104,6 +105,7 @@ type Retiring struct {
 type pair struct {
 	signin, relay         string
 	signinHost, relayHost string
+	hosted                bool
 	oauth                 oauth2.Config
 	githubAPI             string
 	// deviceLogins counts device tokens issued on the sign-in origin.
@@ -162,6 +164,7 @@ func newPair(p Pair, noApp string) (*pair, error) {
 	}
 	return &pair{
 		signin: signin, relay: relay, signinHost: signinHost, relayHost: relayHost,
+		hosted:    edgeclient.Hosted(relay) || sameOrigin(signin, "https://auth.cloudfield.ai") || sameOrigin(signin, "https://auth.onaether.dev"),
 		oauth:     githubConfig(*p.GitHub, signin),
 		githubAPI: strings.TrimSuffix(withDefault(p.GitHub.APIURL, "https://api.github.com"), "/"),
 	}, nil
@@ -243,6 +246,7 @@ type Service struct {
 	// notices are the unsigned notices of the retiring and retired pairs.
 	notices []edgeproto.Notice
 
+	consentKey  []byte // process-local key for the hosted GitHub sign-in notice
 	signinLimit *limiter[netip.Prefix]
 	startLimit  *limiter[netip.Prefix]
 	pollLimit   *limiter[netip.Prefix]
@@ -315,6 +319,7 @@ func New(cfg Config) (*Service, error) {
 		byHost:      byHost,
 		now:         now,
 		client:      &http.Client{Timeout: providerTimeout},
+		consentKey:  []byte(edgeproto.NewToken()),
 		signinLimit: newAddrLimiter(20, 6*time.Second, now),
 		startLimit:  newAddrLimiter(10, 30*time.Second, now),
 		// Four polls a second: twenty sign-ins at once behind one address.
@@ -529,8 +534,10 @@ func (s *Service) Handler() http.Handler {
 	registerAssets(pages)
 	pages.HandleFunc("GET /signin", s.signinPage)
 	pages.HandleFunc("GET "+signinPath, s.signinStart)
+	pages.HandleFunc("POST "+signinPath, s.signinStart)
 	pages.HandleFunc("GET "+signinPath+"/callback", s.signinCallback)
-	pages.HandleFunc("POST /signout", s.signedIn(s.signout))
+	pages.HandleFunc("POST /signout", s.withSession(s.signout))
+	pages.HandleFunc("POST /consent", s.withSession(s.acceptTerms))
 	pages.HandleFunc("GET /device", s.signedIn(s.devicePage))
 	pages.HandleFunc("POST /device", s.signedIn(s.deviceLookup))
 	pages.HandleFunc("POST /device/confirm", s.signedIn(s.deviceDecide))
@@ -538,8 +545,8 @@ func (s *Service) Handler() http.Handler {
 	pages.HandleFunc("POST /servers/remove", s.signedIn(s.serverRemove))
 	pages.HandleFunc("GET /devices", s.signedIn(s.devicesPage))
 	pages.HandleFunc("POST /devices/revoke", s.signedIn(s.deviceRevoke))
-	pages.HandleFunc("GET /account", s.signedIn(s.accountPage))
-	pages.HandleFunc("POST /account/delete", s.signedIn(s.accountDelete))
+	pages.HandleFunc("GET /account", s.withSession(s.accountPage))
+	pages.HandleFunc("POST /account/delete", s.withSession(s.accountDelete))
 	pages.HandleFunc("GET "+edgeproto.PathMCPChoose, s.signedIn(s.mcpChoose))
 	if s.reviewer != nil {
 		pages.HandleFunc("GET "+PathReviewerSignin, s.reviewerPage)

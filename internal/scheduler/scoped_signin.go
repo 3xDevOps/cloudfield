@@ -343,5 +343,5 @@ func (s *Scheduler) settleDefaultSignIn(sign *loginSignIn) (domain.AgentLogin, e
 	if err != nil {
 		return domain.AgentLogin{}, err
 	}
-	return domain.AgentLogin{MemberID: sign.member, Agent: sign.agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true, UsageLimit: domain.NoUsageLimit}, nil
+	return domain.AgentLogin{MemberID: sign.member, Agent: sign.agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true}, nil
 }

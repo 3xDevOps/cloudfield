@@ -1,4 +1,4 @@
-// A server with no edge cannot connect ChatGPT or Claude; Settings, reached
+// Remote MCP connectors require an edge. On a server without one, Settings, reached
 // from the palette, says so with the Edge guide and offers no steps or code.
 
 import type { Page } from '@playwright/test'
@@ -12,17 +12,17 @@ const stubEdge = (page: Page) => page.route('**/api/v1/server.edge', (route) => 
   body: JSON.stringify({ edge_url: 'https://edge.example', server_id: 'srv', owner: null, connected: true, claimed: true }),
 }))
 
-test('Settings shows why this server cannot connect ChatGPT or Claude', async ({ page, aether }) => {
+test('Settings shows why remote MCP connectors are unavailable without an edge', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await signInAdmin(alice, aether.server)
   await page.goto(alice.url)
   await expect(page.getByRole('navigation', { name: 'Cloudfield' })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+k')
-  await page.getByRole('option', { name: 'Connect ChatGPT or Claude' }).click()
+  await page.getByRole('option', { name: 'Connect an MCP client' }).click()
   const section = page.locator('#connectors')
   await expect(section).toBeInViewport()
   await expect(section.getByText('This server has no edge')).toBeVisible()
-  await expect(section.getByText('No connectors yet')).toHaveCount(0)
+  await expect(section.getByText('No MCP connectors yet')).toHaveCount(0)
   await expect(section.getByRole('link', { name: 'Edge guide' })).toBeVisible()
   await expect(section.getByRole('tab', { name: 'Claude' })).toHaveCount(0)
   await expect(section.getByRole('button', { name: 'Get a code' })).toHaveCount(0)

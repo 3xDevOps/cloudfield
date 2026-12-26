@@ -92,7 +92,7 @@ func (s *Scheduler) AskSideQuestion(ctx context.Context, id domain.RunID, req Si
 		}
 		return req.Assistant(ctx, prompt)
 	}
-	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	profile, _, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return "", err
 	}

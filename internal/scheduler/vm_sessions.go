@@ -321,18 +321,9 @@ func (s *Scheduler) vmStateMounts(run domain.RunID, carried bool, member domain.
 
 // vmPrograms are the programs a session VM may load from disks of their
 // own: the agent's CLI and, when the server drives the agent over ACP, its
-// ACP server. They are the member's own, in homePath, unless the session
-// borrows the account owner's installation: borrowed are the mounts of that
-// (installMounts), and the programs are then the owner's, each where those
-// mounts show it.
-func vmPrograms(homePath, home string, borrowed []runtime.Mount, profile harness.Profile, acp bool) []runtime.Program {
+// ACP server.
+func vmPrograms(homePath, home string, profile harness.Profile, acp bool) []runtime.Program {
 	from := runtime.Program{Home: homePath, Target: home}
-	if len(borrowed) > 0 {
-		from.Owner, from.Dirs = borrowed[0].HostPath, map[string]string{}
-		for _, m := range borrowed {
-			from.Dirs[m.Subpath] = m.ContainerPath
-		}
-	}
 	var names []string
 	if len(profile.TUIArgs) > 0 {
 		names = append(names, profile.TUIArgs[0])

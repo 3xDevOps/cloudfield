@@ -477,7 +477,7 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 		return terminalRead(err)
 	}
 	// The shell runs with the launcher's home and git identity, which a
-	// handoff keeps; a shared account supplies only the agent sign-in.
+	// handoff keeps.
 	home, err := s.cfg.Store.GetMember(ctx, c.run.HomeMember())
 	if err != nil {
 		return rpcError(err)
@@ -497,9 +497,6 @@ func (s *Server) startCard(ctx context.Context, member domain.MemberID, c *drive
 		runsWith = protocol.DailyLine{Label: "Runs with", Value: "this session's restricted sandbox, without the owner's GitHub login"}
 	}
 	signIn := whose(account, "yours", "'s")
-	if account.ID != home.ID {
-		signIn += ", shared with " + whose(home, "you", "")
-	}
 	c.card.Title, c.card.Confirm = "Start a terminal", "Start terminal"
 	c.card.Body = &protocol.DailyBody{Kind: protocol.DailyBodyCommand, Label: "Command", Text: strings.Join(accountShell, " ")}
 	c.card.Lines = append(c.card.Lines,

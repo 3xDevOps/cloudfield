@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -43,49 +42,34 @@ func (g guardedRuns) LaunchWithOptions(ctx context.Context, workspace domain.Wor
 	if !ok {
 		return nil, errors.New("templates: the session controller cannot launch with options")
 	}
+	if member != account || opts.RequestedAccount != "" && opts.RequestedAccount != member || len(opts.Fallback.Order) != 0 {
+		return nil, errors.New("templates: only the launcher's own login is available")
+	}
 	logins, err := g.ssh.Store.ListAgentLogins(ctx, account, harness)
 	if err != nil {
 		return nil, err
 	}
-	// A template names no login: like any launch that names none, it starts
-	// from the account's first eligible login and falls back among the
-	// account's other logins, measured before the mutex as run.launch does.
-	// The run keeps the template's own fallback for later moves.
-	policy := domain.AccountFallback{Order: []domain.MemberID{account}}
-	payer := sync.OnceValues(func() (string, error) { return g.ssh.Runs.LoginPayer(ctx, workspace, member, harness, mode) })
-	asked := &fallback.ModelLaunch{Model: opts.Model, Payer: payer, UsageUnknown: g.ssh.Runs.LoginUsageUnknown}
+	check := func(login domain.LoginID) error {
+		asked := fallback.ModelLaunch{Model: opts.Model, Payer: func() (string, error) {
+			return g.ssh.Runs.LoginPayer(ctx, workspace, member, harness, mode)
+		}}
+		return asked.Check(ctx, g.ssh.Services.Usage, member, domain.Account{Member: member, Login: login}, harness)
+	}
 	if len(logins) == 0 {
-		// The default login alone leaves nothing to choose, only a model it
-		// may have no usage left for. A payer that cannot be read is the
-		// launch's own to report.
-		if harness == "claude" && opts.Model != "" {
-			if paidBy, payerErr := payer(); payerErr == nil && paidBy == "" {
-				login := domain.AccountOf(account)
-				measured, measureErr := asked.Measure(ctx, g.ssh.Store, g.ssh.Services.Usage, member, login, harness, policy)
-				if measureErr != nil {
-					return nil, measureErr
-				}
-				if _, _, refusal := asked.Select(ctx, g.ssh.Store, measured, member, login, harness, []domain.WorkspaceID{workspace}, policy, nil); refusal != nil {
-					return nil, refusal
-				}
-			}
+		if err = check(""); err != nil {
+			return nil, err
 		}
 		return runs.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)
-	}
-	measure := func(login domain.LoginID) (fallback.Measured, error) {
-		return sshd.MeasureUnnamed(ctx, g.ssh, member, domain.Account{Member: account, Login: login}, harness, policy, asked)
 	}
 	login, err := g.ssh.Runs.StartLogin(ctx, workspace, member, account, harness, mode, opts.Permission)
 	if err != nil {
 		return nil, err
 	}
-	measured, err := measure(login)
-	if err != nil {
+	if err = check(login); err != nil {
 		return nil, err
 	}
-	// Held, as run.launch holds it, from choosing the login until the run
-	// is stored, so the login cannot be removed in between; a login chosen
-	// otherwise there is measured once more.
+	// Hold the admission mutex until the row is stored so the selected
+	// login cannot be removed between the check and launch.
 	g.ssh.AuthorizationMu.Lock()
 	unlock := sync.OnceFunc(g.ssh.AuthorizationMu.Unlock)
 	defer unlock()
@@ -94,20 +78,9 @@ func (g guardedRuns) LaunchWithOptions(ctx context.Context, workspace domain.Wor
 		return nil, err
 	}
 	if again != login {
-		login = again
-		if measured, err = measure(login); err != nil {
-			return nil, err
-		}
+		return nil, errors.New("templates: the selected login changed; launch again")
 	}
-	chosen, excluded, refusal := asked.Select(ctx, g.ssh.Store, measured, member, domain.Account{Member: account, Login: login}, harness, []domain.WorkspaceID{workspace}, policy,
-		sshd.Launchable(g.ssh.Runs, payer, member, account, harness, mode, opts.Permission))
-	if excluded != nil {
-		slog.Warn("templates: logins left out of a launch", "member", member, "error", excluded)
-	}
-	if refusal != nil {
-		return nil, refusal
-	}
-	opts.AccountLogin = chosen.Login
+	opts.AccountLogin = login
 	admitted := opts.Admitted
 	opts.Admitted = func() {
 		unlock()

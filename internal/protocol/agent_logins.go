@@ -33,18 +33,6 @@ const (
 	MethodAgentLoginRemove    = "agent.login.remove"
 	MethodAgentLoginOrder     = "agent.login.order"
 	MethodAgentLoginAutomatic = "agent.login.automatic"
-	// MethodAgentLoginShare sets whether the caller's account shares reach
-	// a login; turning it off moves teammates' running sessions off it.
-	MethodAgentLoginShare = "agent.login.share"
-	// MethodAgentLoginUsageCredits sets whether sessions keep choosing a
-	// Claude subscription login at its plan limit, where Claude Code spends
-	// the account's paid usage credits. It neither turns those on nor buys
-	// them.
-	MethodAgentLoginUsageCredits = "agent.login.usage_credits"
-	// MethodAgentLoginUsageLimit sets the used percent of its five-hour or
-	// seven-day window at which sessions stop choosing a Claude subscription
-	// login. It stops no session already on the login.
-	MethodAgentLoginUsageLimit = "agent.login.usage_limit"
 )
 
 // A sign-in agent.login.add reserved waits AgentLoginSignInOpenWithin for
@@ -83,14 +71,6 @@ func ValidateCodexAPIKey(key string) error {
 	return nil
 }
 
-// AgentLoginShareParams sets a login's use-for-shares switch; Shared is
-// required.
-type AgentLoginShareParams struct {
-	Agent   string `json:"agent"`
-	LoginID string `json:"login_id"`
-	Shared  *bool  `json:"shared"`
-}
-
 // AgentLoginParams names an agent, and for most methods one of the caller's
 // logins of it: "default" or an added login's "lgn-" id.
 type AgentLoginParams struct {
@@ -106,12 +86,8 @@ type AgentLoginListParams struct {
 }
 
 // AgentLoginAddParams names the agent and the new login. Codex takes
-// Name or Replace and refuses Shared and Console. For Claude, Shared is whether
-// the login starts on for shares; the server remembers it as the caller's
-// ShareNew. Absent, the login follows ShareNew. A login billed per use
-// starts off either way. Replace, an added login's id, signs that login in
-// again instead: Name and Shared are ignored, and on success the sign-in's
-// files replace the login's, which keeps its id, name, place and switches.
+// Name or Replace and refuses Console. Replace signs an existing login
+// in again without changing its id, name, position or settings.
 // Console runs the agent's Anthropic Console sign-in
 // (AgentInfo.ConsoleLoginCommand) instead of its subscription one for a new
 // login. For Replace the kind the login recorded decides: a Console login
@@ -120,7 +96,6 @@ type AgentLoginListParams struct {
 type AgentLoginAddParams struct {
 	Agent   string `json:"agent"`
 	Name    string `json:"name"`
-	Shared  *bool  `json:"shared,omitempty"`
 	Replace string `json:"replace,omitempty"`
 	Console bool   `json:"console,omitempty"`
 }
@@ -151,26 +126,8 @@ type AgentLoginAutomaticParams struct {
 	Automatic *bool  `json:"automatic"`
 }
 
-// AgentLoginUsageCreditsParams sets a login's usage-credits switch;
-// UsageCredits is required.
-type AgentLoginUsageCreditsParams struct {
-	Agent        string `json:"agent"`
-	LoginID      string `json:"login_id"`
-	UsageCredits *bool  `json:"usage_credits"`
-}
-
-// AgentLoginUsageLimitParams sets a login's usage limit; UsageLimit is
-// required, a percent from 5 to 100 in steps of 5.
-type AgentLoginUsageLimitParams struct {
-	Agent      string `json:"agent"`
-	LoginID    string `json:"login_id"`
-	UsageLimit *int   `json:"usage_limit"`
-}
-
-// AgentLoginListResult lists the logins in the order Cloudfield tries them,
-// and the caller's running sign-in, if any. ShareNew is the shared choice
-// of the caller's last agent.login.add that carried one, true when none
-// did. AddedRefused, when set, is why no added login of the agent can
+// AgentLoginListResult lists the caller's logins in order and their running
+// sign-in, if any. AddedRefused, when set, is why no added login of the agent can
 // start the caller's sessions on this server, the server's words verbatim;
 // a sign-in of a new login is refused with them. PaidBy, set only for a
 // request that names a workspace, is what signs the agent in there whatever
@@ -179,7 +136,6 @@ type AgentLoginListResult struct {
 	Agent        string            `json:"agent"`
 	Logins       []AgentLogin      `json:"logins"`
 	SignIn       *AgentLoginSignIn `json:"sign_in,omitempty"`
-	ShareNew     bool              `json:"share_new"`
 	AddedRefused string            `json:"added_refused,omitempty"`
 	PaidBy       *string           `json:"paid_by,omitempty"`
 }
@@ -201,15 +157,6 @@ type AgentLoginSignIn struct {
 // empty when Cloudfield finds none. Plan, Email and the organisation are
 // what Claude Code recorded at sign-in, empty when it recorded none.
 // PerUse is a login billed per use rather than by a subscription's windows.
-// Shared is whether the caller's account shares reach the login.
-// UsageCredits is whether sessions keep choosing it at its plan limit, which
-// UsageLimit below 100 keeps them from reaching.
-// UsageLimit is the used percent at which sessions stop choosing it, 100
-// where its owner set none, and unset on another agent's login.
-// CreditsRefusedUntil is set while Cloudfield passes such a login over at
-// that limit, after its owner's session was refused there. UsingCreditsAt is
-// when a session last reported spending the account's usage credits, unset
-// once one reports otherwise or the login's usage reads below its limit.
 // Problem is why an added login cannot sign its agent in, the words a launch on it is
 // refused with; empty when it can.
 type AgentLogin struct {
@@ -222,15 +169,10 @@ type AgentLogin struct {
 	OrganizationName string `json:"organization_name,omitempty"`
 	PerUse           bool   `json:"per_use,omitempty"`
 	Automatic        bool   `json:"automatic"`
-	Shared           bool   `json:"shared"`
-	UsageCredits     bool   `json:"usage_credits,omitempty"`
-	UsageLimit       int    `json:"usage_limit,omitempty"`
 	Position         int    `json:"position"`
 	Problem          string `json:"problem,omitempty"`
 
-	CreditsRefusedUntil *time.Time              `json:"credits_refused_until,omitempty"`
-	UsingCreditsAt      *time.Time              `json:"using_credits_at,omitempty"`
-	ModelRefusals       map[string]ModelRefusal `json:"model_refusals,omitempty"`
+	ModelRefusals map[string]ModelRefusal `json:"model_refusals,omitempty"`
 }
 
 // ModelRefusal is the remaining hold on a model the login could not serve.

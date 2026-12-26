@@ -53,7 +53,6 @@ type resumeWorld struct {
 	db     *store.DB
 	svc    *Service
 	member domain.MemberID
-	dana   domain.MemberID
 	ws     *domain.Workspace
 	caller *resumeCaller
 }
@@ -67,15 +66,11 @@ func newResumeWorld(t *testing.T) *resumeWorld {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ada := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.com", Color: "#3cb44b", Role: domain.RoleCollaborator}
-	dana := &domain.Member{DisplayName: "Dana", TailnetLogin: "dana@example.com", Color: "#4363d8", Role: domain.RoleCollaborator}
-	for _, m := range []*domain.Member{ada, dana} {
-		if err = db.CreateMember(t.Context(), m); err != nil {
-			t.Fatal(err)
-		}
+	if err = db.CreateMember(t.Context(), ada); err != nil {
+		t.Fatal(err)
 	}
-	w := &resumeWorld{t: t, db: db, member: ada.ID, dana: dana.ID, caller: &resumeCaller{}}
+	w := &resumeWorld{t: t, db: db, member: ada.ID, caller: &resumeCaller{}}
 	w.ws = w.workspace("api")
-	w.share(true)
 	w.svc = New(Config{Dir: filepath.Join(dir, "assistant"), Store: db, Host: &fakeHost{}, Wake: true,
 		Caller: func(domain.MemberID) tools.Caller { return w.caller }})
 	t.Cleanup(func() { _ = w.svc.Close() })
@@ -106,19 +101,6 @@ func (w *resumeWorld) reach(ws domain.WorkspaceID, on bool) {
 	}
 }
 
-func (w *resumeWorld) share(on bool) {
-	w.t.Helper()
-	var err error
-	if on {
-		_, err = w.db.ShareAccount(w.t.Context(), w.dana, w.member)
-	} else {
-		_, err = w.db.RevokeAccountShare(w.t.Context(), w.dana, w.member)
-	}
-	if err != nil {
-		w.t.Fatal(err)
-	}
-}
-
 func (w *resumeWorld) use(on bool) {
 	w.t.Helper()
 	if _, err := w.svc.SetSettings(w.t.Context(), w.member, protocol.AssistantSettingsParams{UseAssistant: &on}); err != nil {
@@ -132,11 +114,9 @@ func (w *resumeWorld) offAndOn() {
 	w.use(true)
 }
 
-// launchRule is a rule for launches on Dana's account, in no workspace.
 func (w *resumeWorld) launchRule() store.AssistantRule {
 	w.t.Helper()
-	r, err := w.db.AddAssistantRule(w.t.Context(), w.member, store.AssistantRuleKey{Method: protocol.MethodRunLaunch, Agent: "claude",
-		AccountMemberID: string(w.dana)}, "Always approve launches of Claude Code on Dana's account", "Launch claude")
+	r, err := w.db.AddAssistantRule(w.t.Context(), w.member, store.AssistantRuleKey{Method: protocol.MethodRunLaunch, Agent: "claude"}, "Always approve launches of Claude Code", "Launch claude")
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -331,19 +311,19 @@ func TestResumeBindsToHoldGeneration(t *testing.T) {
 // the rule is unchanged.
 func TestResumeDigestCoversTheRuleState(t *testing.T) {
 	w := newResumeWorld(t)
-	r := w.launchRule()
-	w.share(false)
+	r := w.killRule(w.ws)
+	w.reach(w.ws.ID, false)
 	w.offAndOn()
 	inactive := w.list()
-	if len(inactive.Items) != 1 || inactive.Items[0].ID != r.ID || inactive.Items[0].Inactive != unsharedReason {
-		t.Fatalf("resume list = %+v; want the rule, unshared", inactive.Items)
+	if len(inactive.Items) != 1 || inactive.Items[0].ID != r.ID || inactive.Items[0].Inactive != unreachedReason {
+		t.Fatalf("resume list = %+v; want the rule, without workspace access", inactive.Items)
 	}
-	w.share(true)
+	w.reach(w.ws.ID, true)
 	active := w.changed(inactive.Digest)
 	if len(active.Items) != 1 || active.Items[0].Inactive != "" || active.Digest == inactive.Digest {
-		t.Fatalf("list once shared again = %+v; want the rule active with another digest", active)
+		t.Fatalf("list once workspace access returns = %+v; want the rule active with another digest", active)
 	}
-	w.share(false)
+	w.reach(w.ws.ID, false)
 	if ok, err := w.resume(inactive.Digest); err != nil || !ok {
 		t.Fatalf("resume of the unchanged inactive rule = %v, %v; want resumed", ok, err)
 	}

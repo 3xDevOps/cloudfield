@@ -15,6 +15,11 @@ import (
 
 func sessionAccount(t *testing.T, h *harness, b *browser) edgeproto.Account {
 	t.Helper()
+	return sessionVisitor(t, h, b).Account.Account
+}
+
+func sessionVisitor(t *testing.T, h *harness, b *browser) visitor {
+	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, testSignin+"/servers", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +31,27 @@ func sessionAccount(t *testing.T, h *harness, b *browser) edgeproto.Account {
 	if err != nil || !ok {
 		t.Fatalf("browser is not signed in: ok=%v err=%v", ok, err)
 	}
-	return v.Account.Account
+	return v
+}
+
+func TestSignInTermsOnlyForCloudfieldOperatedRelays(t *testing.T) {
+	for _, relay := range []string{"https://edge.cloudfield.ai", "https://edge.onaether.dev", testRelay} {
+		t.Run(relay, func(t *testing.T) {
+			h := newHarness(t, func(cfg *Config, _ *fakeProvider) { cfg.RelayOrigin = relay })
+			resp, body := h.browser(t).get(t, "/signin?next=%2Fdevices")
+			if resp.StatusCode != http.StatusOK || !strings.Contains(body, "/signin/github?next=%2Fdevices") {
+				t.Fatalf("device sign-in: %d %s", resp.StatusCode, body)
+			}
+			if !strings.Contains(body, ">Sign in with GitHub<") {
+				t.Fatal("missing GitHub sign-in action")
+			}
+			for _, text := range []string{"By clicking “Sign in with GitHub”, you agree", "https://cloudfield.ai/terms", "https://cloudfield.ai/acceptable-use", "https://cloudfield.ai/privacy", `href="/account"`, `name="agree" value="` + consentVersion + `"`} {
+				if strings.Contains(body, text) != (relay != testRelay) {
+					t.Errorf("wrong operator terms for %s: %q", relay, text)
+				}
+			}
+		})
+	}
 }
 
 func TestSignInGitHub(t *testing.T) {
@@ -198,7 +223,7 @@ func TestProviderErrorNeedsTheBrowsersState(t *testing.T) {
 	resp, body = b.get(t, "/signin/github/callback?"+spoof.Encode())
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "<h1>GitHub sign-in failed</h1>") ||
 		!strings.Contains(body, "403 Forbidden: GitHub answered access_denied: call 555-0100") ||
-		!strings.Contains(body, `href="/signin/github?next=%2Fservers">Try again</a>`) {
+		!strings.Contains(body, `href="/signin?next=%2Fservers">Try again</a>`) {
 		t.Errorf("provider error with state: %s\n%s", resp.Status, body)
 	}
 }

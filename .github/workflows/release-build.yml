@@ -209,6 +209,10 @@ jobs:
           provenance: false
           sbom: false
           tags: ghcr.io/3xdevops/aether-browser:${{ inputs.tag }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.revision=${{ inputs.commit }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
       - name: Prove sandbox, local app, actions, captures and streams
         env:
           BROWSER_IMAGE: ghcr.io/3xdevops/aether-browser:${{ inputs.tag }}-${{ matrix.arch }}
@@ -685,6 +689,9 @@ jobs:
           if [ "$TARGET_OS" = linux ]; then linux=$platform; fi
           make release-binaries VERSION="$TAG" RELEASE_BUILD="$BUILD" RELEASE_HOTFIX="$HOTFIX" \
             SERVER_PLATFORMS="$linux" EDGE_PLATFORMS="$linux" CLI_PLATFORMS="$platform"
+      - name: Collect notices for all release platforms
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: make release-notices
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: binaries-go-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -710,10 +717,19 @@ jobs:
         run: |
           make kernel
           test -s dist/aether-vmlinux-x86_64
+          test -s dist/aether-vmlinux-x86_64-source.tar
+          mkdir "$RUNNER_TEMP/kernel-source"
+          tar -xf dist/aether-vmlinux-x86_64-source.tar -C "$RUNNER_TEMP/kernel-source"
+          source_dir="$RUNNER_TEMP/kernel-source/aether-vmlinux-x86_64-source"
+          (cd "$source_dir" && sha256sum --check --strict SHA256SUMS)
+          (cd dist && sha256sum --check --strict "$source_dir/vmlinux.sha256")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: binaries-kernel
-          path: dist/aether-vmlinux-x86_64
+          path: |
+            dist/aether-vmlinux-x86_64
+            dist/aether-vmlinux-x86_64-source.tar
+          compression-level: 0
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -1284,7 +1300,7 @@ jobs:
         with:
           name: release-values
           path: ${{ runner.temp }}/values
-      - name: Require all sixteen release assets, built from the commit
+      - name: Require the complete set of release assets, built from the commit
         working-directory: ${{ runner.temp }}/dist
         run: |
           go_binaries=(
@@ -1298,14 +1314,17 @@ jobs:
             "${go_binaries[@]}"
             aether-desktop-windows-amd64.zip aether-desktop-windows-arm64.zip
             aether-android.apk cloudfield-android.apk aether-android.aab
-            aether-vmlinux-x86_64
+            aether-vmlinux-x86_64 aether-vmlinux-x86_64-source.tar
+            cloudfield-notices.txt
           )
           # Reject unsigned Android names, unexpected files/directories and
           # missing assets rather than globbing a partial build into a release.
           diff -u <(printf '%s\n' "${assets[@]}" | sort) \
             <(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
           for asset in "${assets[@]}"; do
-            test -f "$asset" && test -s "$asset" && test ! -L "$asset"
+            test -f "$asset"
+            test -s "$asset"
+            test ! -L "$asset"
             size=$(stat -c %s "$asset")
             if [ "$size" -gt 536870912 ]; then
               echo "::error::$asset is $size bytes, above the 512 MiB any release asset may be"

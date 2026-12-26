@@ -28,7 +28,7 @@ const (
 	autoApproveWording = "Act without asking: launches, saves, and messages or stops your own sessions with no card."
 	pausedReason       = protocol.AssistantResumePaused
 	revokedReason      = "your grant in its workspace is revoked, so its calls there show a card"
-	unsharedReason     = "the account it launches on is no longer shared with you"
+	unsharedReason     = "a launch cannot use another member's account"
 	unreachedReason    = "you no longer reach its workspace"
 )
 

@@ -98,7 +98,7 @@ func (s *Server) agentLoginAPIKey(ctx context.Context, member domain.MemberID, r
 		return nil, rpcError(err)
 	}
 
-	// A launch, grant or another sign-in may have won while Codex ran.
+	// A launch or another sign-in may have won while Codex ran.
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
 	defer s.cfg.LoginSignIns.LockLogins(member)()
@@ -124,15 +124,6 @@ func (s *Server) checkCodexKey(ctx context.Context, member domain.MemberID, name
 	}
 	if named {
 		return nil
-	}
-	grantees, err := s.cfg.Store.ListAccountGrantees(ctx, member)
-	if err != nil {
-		return rpcError(err)
-	}
-	for _, grantee := range grantees {
-		if !grantee.Pending {
-			return &protocol.Error{Code: protocol.CodeConflict, Message: "your account is shared. Teammates could read and use a saved Codex API key at your expense. Review access with cloudfield account list"}
-		}
 	}
 	return s.defaultLoginInUse(ctx, member, "codex")
 }

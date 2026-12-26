@@ -242,7 +242,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 		refuse(err.Error())
 		return
 	}
-	// Decided with the account the launch fell back to and the parent as
+	// Decided with the selected login and the parent as
 	// read under the lock a handoff takes, so the answer holds until the
 	// launch has recorded where the subsession runs.
 	if ownVM := s.cfg.Runs.HelperPlacement(ctx, lead, c.OwnerID, domain.Account{Member: account, Login: opts.AccountLogin}, c.Harness, c.Mode, opts.Permission, p.limits.MaxLive); ownVM == "" {
@@ -755,22 +755,16 @@ func truncateSummary(summary string) string {
 // changes between them. lead gives the parent the launch runs under, after
 // the usage of c's account was read.
 func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReservation, lead func() (*domain.Run, error)) (domain.MemberID, domain.LaunchOptions, error) {
-	// Login order and availability can change while a subsession is queued.
-	inherited := c.AccountLogin
-	if c.Harness == "claude" && !c.Fallback.Disabled {
-		inherited = "" // Includes reservations queued under the old order.
+	if c.AccountID != c.OwnerID || len(c.Fallback.Order) != 0 {
+		return "", domain.LaunchOptions{}, errors.New("a subsession can use only its owner's account without a fallback order")
 	}
-	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, inherited, c.Harness, c.Mode, p.parent.Permission)
+	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, p.parent.Permission)
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
 	}
 	payer := sync.OnceValues(func() (string, error) {
 		return s.cfg.Runs.LoginPayer(ctx, c.WorkspaceID, c.OwnerID, c.Harness, c.Mode)
 	})
-	// A subsession names no login, so one billed per use, or whose kind
-	// cannot be read, serves it only when no login with readable usage left
-	// can, unless something else signs the agent in: that pays on every
-	// account.
 	unknown, err := s.cfg.Runs.LoginUsageUnknown(ctx, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness)
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
@@ -782,10 +776,11 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 		}
 		unknown = paidBy == ""
 	}
-	asked := &fallback.ModelLaunch{Model: c.Model, Payer: payer, UsageUnknown: s.cfg.Runs.LoginUsageUnknown}
-	measured, err := asked.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness, c.Fallback, unknown)
-	if err != nil {
-		return "", domain.LaunchOptions{}, err
+	if !unknown {
+		asked := fallback.ModelLaunch{Model: c.Model, Payer: payer}
+		if err = asked.Check(ctx, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness); err != nil {
+			return "", domain.LaunchOptions{}, err
+		}
 	}
 	parent, err := lead()
 	if err != nil {
@@ -796,25 +791,8 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
 	}
-	chosen, excluded, refusal := asked.Select(ctx, s.cfg.Store, measured, c.OwnerID, domain.Account{Member: requested, Login: login}, c.Harness, workspaces, c.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
-		if p.settings.Off.Covers(c.Harness, account.Member) {
-			return false, nil
-		}
-		if account.Login.Added() {
-			if paidBy, payerErr := payer(); payerErr != nil || paidBy != "" {
-				return false, payerErr
-			}
-		}
-		return s.cfg.Runs.FallbackLaunchable(ctx, c.OwnerID, requested, account, c.Harness, c.Mode, parent.Permission)
-	})
-	if excluded != nil {
-		slog.Warn("subsessions: fallback accounts left out of a subsession launch", "child", c.RunID, "error", excluded)
-	}
-	if refusal != nil {
-		return "", domain.LaunchOptions{}, refusal
-	}
-	return chosen.Member, domain.LaunchOptions{
-		Model: c.Model, Permission: parent.Permission, PromptParent: parent.ID, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: c.Fallback,
+	return requested, domain.LaunchOptions{
+		Model: c.Model, Permission: parent.Permission, PromptParent: parent.ID, RequestedAccount: requested, AccountLogin: login,
 		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, ExtraWorkspaces: workspaces[1:],
 		LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
 	}, nil

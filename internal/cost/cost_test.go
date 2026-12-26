@@ -443,7 +443,8 @@ func TestCostStaysWithTheAccountThatSpentIt(t *testing.T) {
 	moved := time.Now().UTC()
 	var runs []*domain.Run
 	for range 2 {
-		run := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "task", Harness: "claude", Mode: domain.LaunchHeadless, Status: domain.RunRunning}
+		// A historical session started on Ada's login and moved back to its owner.
+		run := &domain.Run{WorkspaceID: ws.ID, MemberID: grace.ID, AccountMemberID: ada.ID, Task: "task", Harness: "claude", Mode: domain.LaunchHeadless, Status: domain.RunRunning}
 		if err = db.CreateRun(ctx, run); err != nil {
 			t.Fatal(err)
 		}
@@ -528,7 +529,7 @@ func TestIncrementsAddUpPerAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "task", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: grace.ID, AccountMemberID: ada.ID, Task: "task", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
 	if err = db.CreateRun(ctx, run); err != nil {
 		t.Fatal(err)
 	}

@@ -103,7 +103,7 @@ func namedDevice(t *testing.T, e *testEnv, name, auth string, replace domain.Log
 	var id domain.LoginID
 	var err error
 	if replace == "" {
-		id, err = e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", name, false, false, nil)
+		id, err = e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", name, false, nil)
 	} else {
 		id, err = e.sched.BeginLoginReplace(ctx, e.member.ID, "codex", replace, false, nil)
 	}
@@ -167,7 +167,7 @@ func TestNamedCodexStandard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if login.Automatic || login.Shared || !login.ID.Added() {
+		if login.Automatic || !login.ID.Added() {
 			t.Fatal("not private")
 		}
 		run, err := launch(login.ID)
@@ -179,7 +179,7 @@ func TestNamedCodexStandard(t *testing.T) {
 		dialed(t, srv, 1)
 		c := e.rt.byName(string(run.ID))
 		dir, _ := e.cfg.Logins.Path(e.member.ID, "codex", login.ID)
-		if run.AccountLogin != login.ID || !run.Fallback.Disabled || hostPathAt(t, c.spec, ".codex") != filepath.Join(dir, ".codex") {
+		if run.AccountLogin != login.ID || hostPathAt(t, c.spec, ".codex") != filepath.Join(dir, ".codex") {
 			t.Fatal("wrong launch identity")
 		}
 		if _, err = e.sched.BeginLoginReplace(ctx, e.member.ID, "codex", login.ID, false, nil); err == nil || !strings.Contains(err.Error(), "cloudfield agent logins codex") {
@@ -378,7 +378,7 @@ func TestNamedCodexInterruptedDevice(t *testing.T) {
 	e, _, _ := newCodexEnv(t, namedTestConfig(t))
 	namedReady(t, e)
 	ctx := t.Context()
-	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, false, nil)
+	id, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,12 +502,12 @@ func TestNamedCodexKey(t *testing.T) {
 	if _, err := e.sched.beginLoginSignIn(pending); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, false, nil); err == nil || !strings.Contains(err.Error(), "cloudfield agent logins codex") || strings.Contains(err.Error(), "--attach") {
+	if _, err := e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, nil); err == nil || !strings.Contains(err.Error(), "cloudfield agent logins codex") || strings.Contains(err.Error(), "--attach") {
 		t.Fatalf("key sign-in busy: %v", err)
 	}
 	e.sched.endLoginSignIn(pending, domain.AgentLogin{}, context.Canceled)
 	login, err := e.sched.SignInCodexKey(ctx, e.member.ID, "work", "", rand.Text())
-	if err != nil || login.Shared || login.Automatic || !login.ID.Added() {
+	if err != nil || login.Automatic || !login.ID.Added() {
 		t.Fatalf("private key login: %v", err)
 	}
 	if e.cfg.Runtime.(*namedTestRuntime).staged.Load() != 1 {
@@ -520,7 +520,7 @@ func TestNamedCodexKey(t *testing.T) {
 	if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "another name") || !strings.Contains(err.Error(), "--replace") || strings.Contains(err.Error(), "constraint") {
 		t.Fatal("missing duplicate key login guidance")
 	}
-	if _, err = e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, false, nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "--replace") {
+	if _, err = e.sched.BeginLoginSignIn(ctx, e.member.ID, "codex", "work", false, nil); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "--replace") {
 		t.Fatal("missing duplicate device login guidance")
 	}
 	key := rand.Text()

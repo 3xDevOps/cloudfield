@@ -34,9 +34,7 @@ func TestScreensNeedSteer(t *testing.T) {
 	if err := list(); coordtransport.ErrorCode(err) != protocol.CodeDenied {
 		t.Fatalf("list without steer = %v, want denied", err)
 	}
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, other.ID)
 	if err := list(); err != nil {
 		t.Fatalf("list with steer = %v", err)
 	}

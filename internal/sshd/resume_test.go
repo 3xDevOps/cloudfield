@@ -69,7 +69,7 @@ func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
 	}
 	params := protocol.RunResumeParams{RunID: string(e.run.ID)}
 
-	// Open, the session is hers to resume with no share of its account.
+	// Open, the session is hers to resume without reopening a sandbox.
 	if perr := call(t, e, grace.ID, protocol.MethodRunResume, params, nil); perr != nil {
 		t.Fatalf("run.resume of her open session: %+v", perr)
 	}
@@ -79,18 +79,18 @@ func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
 
 	endRun(t, e)
 	perr := call(t, e, grace.ID, protocol.MethodRunResume, params, nil)
-	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "has not shared") {
+	if perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("run.resume of the ended session without its account = %+v; want it denied as a launch on that account is", perr)
 	}
 	if calls := e.runs.Calls(); len(calls) != 1 || len(children.detached) != 0 {
 		t.Fatalf("after the denied resume: scheduler calls %v, subsession ties settled %v; want nothing more", calls, children.detached)
 	}
 
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, grace.ID); err != nil {
+	if err := e.store.TransferRun(t.Context(), e.run.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
 	children.err = fmt.Errorf("%w: its parent has ended", store.ErrConflict)
-	if perr = call(t, e, grace.ID, protocol.MethodRunResume, params, nil); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "its parent has ended") {
+	if perr = call(t, e, e.member.ID, protocol.MethodRunResume, params, nil); perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, "its parent has ended") {
 		t.Fatalf("run.resume of a subsession whose parent ended = %+v; want the refusal that names both ways", perr)
 	}
 	if calls := e.runs.Calls(); len(calls) != 1 {
@@ -100,10 +100,10 @@ func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
 	children.err = nil
 	params.Detach = true
 	var reopened protocol.RunResult
-	if perr = call(t, e, grace.ID, protocol.MethodRunResume, params, &reopened); perr != nil {
-		t.Fatalf("run.resume with the account shared: %+v", perr)
+	if perr = call(t, e, e.member.ID, protocol.MethodRunResume, params, &reopened); perr != nil {
+		t.Fatalf("run.resume by the launcher: %+v", perr)
 	}
-	if calls := e.runs.Calls(); len(calls) != 2 || calls[1] != fmt.Sprintf("relaunch:%s:%s", e.run.ID, grace.ID) {
+	if calls := e.runs.Calls(); len(calls) != 2 || calls[1] != fmt.Sprintf("relaunch:%s:%s", e.run.ID, e.member.ID) {
 		t.Fatalf("scheduler calls = %v; want the ended session reopened", calls)
 	}
 	e.runs.mu.Lock()
@@ -220,7 +220,7 @@ func TestResumeOfAnEndedBackgroundSessionChoosesATerminalsLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	endRun(t, e)
-	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	params := protocol.RunResumeParams{RunID: string(e.run.ID), AccountMemberID: string(e.member.ID)}

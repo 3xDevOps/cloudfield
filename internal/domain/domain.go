@@ -550,8 +550,7 @@ type LaunchOptions struct {
 	Effort     string
 	Permission Permission
 	CachedBase string
-	// RequestedAccount is the account the launcher asked for, recorded on the
-	// run when a fallback launched it on another one.
+	// RequestedAccount is the account named in the launch request.
 	RequestedAccount MemberID
 	// AccountLogin is the added login of the account the run spends; empty
 	// for its default login.
@@ -621,14 +620,11 @@ type RunLimits struct {
 	Pids        int64
 }
 
-// AccountFallback is where a launch may move when the requested account's
-// vendor usage is exhausted.
+// AccountFallback accepts legacy launch options so callers can reject a
+// nonempty order. Disabled has no effect: a launch stays on one login.
 type AccountFallback struct {
-	// Disabled keeps every launch on the requested account.
 	Disabled bool
-	// Order is the accounts to try, first to last. Empty means every account
-	// the launcher may launch on, most remaining usage first.
-	Order []MemberID
+	Order    []MemberID
 }
 
 // Role is a member's role on the server. A super admin reaches every
@@ -1132,14 +1128,10 @@ type Run struct {
 	WorkspaceID WorkspaceID
 	// MemberID is the owning member (transferable via handoff).
 	MemberID MemberID
-	// AccountMemberID owns the vendor login and quota used by this run. A
-	// value other than MemberID is an account-share launch, which mounts only
-	// the harness's login paths from this member's home and changes neither
-	// ownership nor attribution.
+	// AccountMemberID owns the vendor login used by this run. Preserve it
+	// independently of MemberID across handoffs and on historical runs.
 	AccountMemberID MemberID
-	// RequestedAccountMemberID is the account the launcher asked for when it
-	// differs from AccountMemberID because that account's usage was
-	// exhausted; empty otherwise.
+	// RequestedAccountMemberID records a historical request for a different account.
 	RequestedAccountMemberID MemberID
 	// AccountLogin is the added login of AccountMemberID the run spends;
 	// empty for their default login. AccountLoginPerUse: that login is

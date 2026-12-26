@@ -115,12 +115,9 @@ func (s *Scheduler) settleCodex(ctx context.Context, sign *loginSignIn, identity
 		if err != nil {
 			return domain.AgentLogin{}, err
 		}
-		login, recorded, err := s.replaceable(sign, identity, rows)
+		login, err := s.replaceable(sign, identity, rows)
 		if err != nil {
 			return domain.AgentLogin{}, err
-		}
-		if !sign.apiKey && recorded != identity {
-			return domain.AgentLogin{}, errors.New("this is a different ChatGPT account, add it under another name")
 		}
 		if err = s.codexReplaceReady(ctx, sign.member, login.ID, kind); err != nil {
 			return domain.AgentLogin{}, err

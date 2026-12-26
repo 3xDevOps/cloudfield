@@ -14,14 +14,14 @@ import { signInAdmin } from './harness/setup'
 const at = () => new Date().toISOString()
 const later = () => new Date(Date.now() + 600_000).toISOString()
 
-const wording = 'Always approve launches of Claude Code (Enhanced) in api on your account, permission default, no fallback, for any task'
+const wording = 'Always approve launches of Claude Code (Enhanced) in api on your account, permission default, for any task'
 
 function launchCard(id: string, task: string, rule?: { wording: string; suggested?: boolean }) {
   return {
     id,
     method: 'run.launch',
-    summary: `Launch claude (acp) in api, no fallback: "${task}"`,
-    params: { workspace_id: 'ws-scripted', harness: 'claude', mode: 'acp', no_fallback: true, task },
+    summary: `Launch claude (acp) in api: "${task}"`,
+    params: { workspace_id: 'ws-scripted', harness: 'claude', mode: 'acp', task },
     created_at: at(),
     expires_at: later(),
     ...(rule && { rule }),
@@ -112,7 +112,7 @@ test('Always approve saves a rule, a matching launch passes, another kind asks, 
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Assistant', exact: true }).click()
   const section = page.getByRole('region', { name: 'Approval rules' })
   await expect(section).toContainText(wording)
-  await expect(section).toContainText('From: Launch claude (acp) in api, no fallback: "first"')
+  await expect(section).toContainText('From: Launch claude (acp) in api: "first"')
   await expect(section).toContainText('once')
   await section.getByRole('button', { name: `Revoke ${wording}` }).click()
   await expect.poll(() => revoked).toEqual(['rule-scripted'])
@@ -156,5 +156,5 @@ test('a launch card titles the launch up to its quoted task, whatever the worksp
   await expect(colon.getByText(`Launch claude (acp) in ${name}, permission root`, { exact: true })).toBeVisible()
   await expect(colon.getByRole('region', { name: 'What starts' })).toContainText(name)
   const plain = assistant.getByRole('group', { name: /^Approve this action\? Launch claude \(acp\) in api/ })
-  await expect(plain.getByText('Launch claude (acp) in api, no fallback', { exact: true })).toBeVisible()
+  await expect(plain.getByText('Launch claude (acp) in api', { exact: true })).toBeVisible()
 })

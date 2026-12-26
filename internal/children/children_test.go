@@ -238,10 +238,6 @@ func (f *fakeRuns) DefaultMode(_ context.Context, _, _ domain.MemberID, agent st
 	return domain.LaunchACP, nil
 }
 
-func (f *fakeRuns) FallbackLaunchable(context.Context, domain.MemberID, domain.MemberID, domain.Account, string, domain.LaunchMode, domain.Permission) (bool, error) {
-	return true, nil
-}
-
 func (f *fakeRuns) LoginPayer(context.Context, domain.WorkspaceID, domain.MemberID, string, domain.LaunchMode) (string, error) {
 	f.payerReads.Add(1)
 	return f.payer, nil
@@ -795,7 +791,7 @@ func TestASpareIsDroppedWhenItsSubsessionNeverStarts(t *testing.T) {
 		},
 		"refused": func(h *harness, parent domain.RunID) {
 			h.mustStart(parent, protocol.ChildStartParams{Harness: "codex"})
-			h.runs.childRefusal = errors.New("the login was turned off for shares")
+			h.runs.childRefusal = errors.New("the login was removed")
 			h.settle()
 		},
 		"its parent ended": func(h *harness, parent domain.RunID) {
@@ -965,12 +961,8 @@ func TestTreeUsageCountsEachRunOnceOnThePayingAccount(t *testing.T) {
 	}
 }
 
-func TestSubsessionsRunOnTheParentsOrASharedAccount(t *testing.T) {
+func TestSubsessionsUseOnlyTheirOwnersAccount(t *testing.T) {
 	h := newHarness(t)
-	carol := h.member("Carol", domain.RoleCollaborator)
-	if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
-		t.Fatal(err)
-	}
 	if err := h.db.GrantWorkspace(h.ctx, h.ws.ID, h.bob.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -989,24 +981,15 @@ func TestSubsessionsRunOnTheParentsOrASharedAccount(t *testing.T) {
 	for _, c := range out.(protocol.ChildOptionsResult).Choices {
 		listed[c.AccountMemberID+"/"+c.Harness] = c.Status
 	}
-	if len(listed) != 4 || listed[string(h.bob.ID)+"/claude"] != choiceReady || listed[string(h.ada.ID)+"/claude"] != choiceNotSignedIn {
-		t.Fatalf("options = %v, want claude and codex on Ada's and Bob's accounts only, Ada's not signed in", listed)
+	if len(listed) != 2 || listed[string(h.ada.ID)+"/claude"] != choiceNotSignedIn || listed[string(h.ada.ID)+"/codex"] != choiceNotSignedIn {
+		t.Fatalf("options = %v, want only Ada's agents, neither signed in", listed)
 	}
 
-	same := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Task: "same agent"})
-	shared := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", AccountMemberID: string(h.bob.ID), Task: "named"})
-	if same.AccountMemberID != string(h.bob.ID) || shared.AccountMemberID != string(h.bob.ID) {
-		t.Fatalf("accounts = %s, %s, want Bob's parent account and the named shared account", same.AccountMemberID, shared.AccountMemberID)
-	}
 	if _, err := h.start(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "other agent"}); code(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "Ada is not signed in to codex") {
 		t.Fatalf("another agent with no account = %v, want the owner's own account refused as not signed in", err)
 	}
-	if _, err := h.start(parent.ID, protocol.ChildStartParams{Harness: "codex", AccountMemberID: string(carol.ID), Task: "unshared"}); code(err) != protocol.CodeDenied || !strings.Contains(err.Error(), "has not shared their account") {
-		t.Fatalf("an account not shared with the owner = %v, want denied", err)
-	}
-	h.settle()
-	if len(h.runs.accounts) != 2 || h.runs.accounts[0] != h.bob.ID || h.runs.accounts[1] != h.bob.ID {
-		t.Fatalf("launched on %v, want Bob's account twice", h.runs.accounts)
+	if _, err := h.start(parent.ID, protocol.ChildStartParams{Harness: "claude", AccountMemberID: string(h.bob.ID), Task: "other account"}); code(err) != protocol.CodeDenied {
+		t.Fatalf("a workspace collaborator's account = %v, want denied", err)
 	}
 
 	handed := &domain.Run{WorkspaceID: h.ws.ID, MemberID: h.ada.ID, HomeMemberID: h.bob.ID, AccountMemberID: h.bob.ID, Task: "handed", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
@@ -1018,48 +1001,33 @@ func TestSubsessionsRunOnTheParentsOrASharedAccount(t *testing.T) {
 	}
 }
 
-// A subsession its parent's agent starts on an account shared with the
-// owner is the owner's own session in the parent's carried tree: it is
-// marked and writes under the tree's owner.
-func TestASubsessionOnASharedAccountIsOfItsCarriedTree(t *testing.T) {
+func TestASubsessionIsOfItsCarriedTree(t *testing.T) {
 	h := newHarness(t)
 	h.db.SetCarryLaunch(h.db.LaunchRule(time.Now))
-	if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.db.GrantWorkspace(h.ctx, h.ws.ID, h.bob.ID, ""); err != nil {
-		t.Fatal(err)
-	}
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
 	if _, err := h.db.AdoptCarriedTrees(h.ctx, h.ada.ID, []domain.RunID{parent.ID}, "dev-test", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	shared := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", AccountMemberID: string(h.bob.ID), Task: "on Bob's account"})
+	receipt := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Task: "child"})
 	h.settle()
-	child, err := h.db.GetRun(h.ctx, domain.RunID(shared.RunID))
+	child, err := h.db.GetRun(h.ctx, domain.RunID(receipt.RunID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if child.AccountMember() != h.bob.ID || child.MemberID != h.ada.ID || child.HomeMember() != h.ada.ID {
-		t.Fatalf("the subsession is %s's on %s's account in %s's home; want Ada's on Bob's account in Ada's home", child.MemberID, child.AccountMember(), child.HomeMember())
+	if child.AccountMember() != h.ada.ID || child.MemberID != h.ada.ID || child.HomeMember() != h.ada.ID {
+		t.Fatalf("the subsession is %s's on %s's account in %s's home; want Ada throughout", child.MemberID, child.AccountMember(), child.HomeMember())
 	}
 	if marked, err := h.db.Marked(h.ctx, child.ID); err != nil || !marked {
-		t.Errorf("the subsession on a shared account is marked %v, %v; want it marked by its carried tree", marked, err)
+		t.Errorf("the subsession is marked %v, %v; want it marked by its carried tree", marked, err)
 	}
 	if writer, err := h.db.WroteCarried(h.ctx, child.ID); err != nil || writer != h.ada.ID {
-		t.Errorf("the subsession on a shared account writes as carried for %q, %v; want Ada", writer, err)
+		t.Errorf("the subsession writes as carried for %q, %v; want Ada", writer, err)
 	}
 }
 
 func TestOwnersTurnSubsessionAgentsOff(t *testing.T) {
 	h := newHarness(t)
 	carol := h.member("Carol", domain.RoleCollaborator)
-	if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.db.GrantWorkspace(h.ctx, h.ws.ID, h.bob.ID, ""); err != nil {
-		t.Fatal(err)
-	}
 	turn := func(harness string, account domain.MemberID, on bool) (protocol.ChildSettings, error) {
 		return h.svc.SetSettings(h.ctx, h.ada.ID, protocol.ChildSettingsParams{Choice: &protocol.ChildChoiceSetting{Harness: harness, AccountMemberID: string(account), On: on}})
 	}
@@ -1070,11 +1038,11 @@ func TestOwnersTurnSubsessionAgentsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(settings.Off) != 2 || len(settings.Choices) != 4 || !settings.Enabled {
-		t.Fatalf("settings = %+v, want claude on Ada's account and codex everywhere off, with claude and codex on Ada's and Bob's accounts listed", settings)
+	if len(settings.Off) != 2 || len(settings.Choices) != 2 || !settings.Enabled {
+		t.Fatalf("settings = %+v, want both agents off", settings)
 	}
 	if _, unshared := turn("claude", carol.ID, false); !errors.Is(unshared, permissions.ErrDenied) {
-		t.Fatalf("turning off an account not shared with Ada = %v, want denied", unshared)
+		t.Fatalf("turning off another member's account = %v, want denied", unshared)
 	}
 	if _, bad := turn("bad name!", "", false); code(bad) != protocol.CodeInvalidParams {
 		t.Fatalf("turning off an invalid agent name = %v, want invalid params", bad)
@@ -1091,37 +1059,36 @@ func TestOwnersTurnSubsessionAgentsOff(t *testing.T) {
 	for _, c := range out.(protocol.ChildOptionsResult).Choices {
 		states[c.AccountMemberID+"/"+c.Harness] = c.Status
 	}
-	if states[string(h.ada.ID)+"/claude"] != choiceOff || states[string(h.bob.ID)+"/codex"] != choiceOff || states[string(h.bob.ID)+"/claude"] != choiceReady {
-		t.Fatalf("options = %v, want Ada's claude and every codex off, Bob's claude ready", states)
+	if states[string(h.ada.ID)+"/claude"] != choiceOff || states[string(h.ada.ID)+"/codex"] != choiceOff {
+		t.Fatalf("options = %v, want both agents off", states)
 	}
 	if _, own := h.start(parent.ID, protocol.ChildStartParams{Harness: "claude", AccountMemberID: string(h.ada.ID), Task: "own"}); code(own) != protocol.CodeDenied ||
-		!strings.Contains(own.Error(), "off for subsessions") || !strings.Contains(own.Error(), "cloudfield subsessions on --agent claude --account "+string(h.ada.ID)) {
+		!strings.Contains(own.Error(), "off for subsessions") || !strings.Contains(own.Error(), "cloudfield subsessions on --agent claude") {
 		t.Fatalf("claude on Ada's own account = %v, want denied as off, naming the command that turns that account back on", own)
 	}
-	if _, codex := h.start(parent.ID, protocol.ChildStartParams{Harness: "codex", AccountMemberID: string(h.bob.ID), Task: "codex"}); code(codex) != protocol.CodeDenied ||
-		!strings.HasSuffix(strings.SplitN(codex.Error(), "(", 2)[1], "cloudfield subsessions on --agent codex); cloudfield-internal subsession options lists the agents and accounts that are on") {
-		t.Fatalf("codex on Bob's account = %v, want denied: codex is off on every account, turned back on without --account", codex)
+	if _, codex := h.start(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "codex"}); code(codex) != protocol.CodeDenied ||
+		!strings.HasSuffix(strings.SplitN(codex.Error(), "(", 2)[1], "cloudfield subsessions on --agent codex); cloudfield-internal subsession options lists the agents that are on") {
+		t.Fatalf("codex = %v, want denied with the command to enable it", codex)
 	}
-	onBob := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Task: "bob"})
-	if onBob.AccountMemberID != string(h.bob.ID) {
-		t.Fatal("automatic launch did not try the enabled share")
+	if _, err = turn("claude", "", true); err != nil {
+		t.Fatal(err)
 	}
-
-	if _, err = turn("claude", h.bob.ID, false); err != nil {
+	queuedChild := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Task: "queued"})
+	if _, err = turn("claude", "", false); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if queued, getErr := h.db.GetChild(h.ctx, domain.RunID(onBob.RunID)); getErr != nil || queued.State != domain.ChildRefused || !strings.Contains(queued.Error, "turned off for subsessions after this one was queued") {
+	if queued, getErr := h.db.GetChild(h.ctx, domain.RunID(queuedChild.RunID)); getErr != nil || queued.State != domain.ChildRefused || !strings.Contains(queued.Error, "turned off for subsessions after this one was queued") {
 		t.Fatalf("queued subsession after its account was turned off = %+v, %v; want refused", queued, getErr)
 	}
-	if settings, err = turn("codex", "", true); err != nil || len(settings.Off) != 2 {
-		t.Fatalf("turning codex back on = %+v, %v; want only the two claude entries left", settings, err)
+	if settings, err = turn("codex", "", true); err != nil || len(settings.Off) != 1 {
+		t.Fatalf("turning codex back on = %+v, %v; want only claude left", settings, err)
 	}
 
-	h.agents.broken[h.bob.ID] = true
-	if settings, err = h.svc.Settings(h.ctx, h.ada.ID); err != nil || !settings.Enabled || len(settings.Choices) != 2 ||
-		!strings.Contains(settings.ChoicesError, "list the agents on account "+string(h.bob.ID)+": decode harness definition: boom") {
-		t.Fatalf("settings while Bob's agents cannot be listed = %+v, %v; want Ada's choices and the error, not a failed read", settings, err)
+	h.agents.broken[h.ada.ID] = true
+	if settings, err = h.svc.Settings(h.ctx, h.ada.ID); err != nil || !settings.Enabled || len(settings.Choices) != 0 ||
+		!strings.Contains(settings.ChoicesError, "decode harness definition: boom") {
+		t.Fatalf("settings while agents cannot be listed = %+v, %v; want the listing error, not a failed read", settings, err)
 	}
 }
 
@@ -1941,7 +1908,7 @@ func TestASubsessionOnAnAddedLoginIgnoresASignedOutDefault(t *testing.T) {
 
 func (h *harness) addLogin(member domain.MemberID, id domain.LoginID, name string) {
 	h.t.Helper()
-	if _, err := h.db.AddAgentLogin(h.ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := h.db.AddAgentLogin(h.ctx, domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -1975,11 +1942,6 @@ func (u usageByLogin) ReadLogin(_ context.Context, account domain.Account, _ boo
 	return []quota.Provider{{Provider: "claude", Status: "ok", Windows: []quota.Window{{ID: "five_hour", UsedPercent: u[account], ResetsAt: &resets}}}}, nil
 }
 
-// Where the account's owner keeps logins, a subsession is listed and
-// refused as dispatch would launch it: a default login the files show
-// signed out but that a login choice serves (one an apiKeyHelper signs in)
-// is ready, an account none of whose logins serves is not, and a spent
-// first login with a second that has usage left is not exhausted.
 func TestSubsessionOptionsJudgeTheLoginDispatchUses(t *testing.T) {
 	h := newHarness(t)
 	h.agents.missing[h.ada.ID] = true
@@ -2004,22 +1966,12 @@ func TestSubsessionOptionsJudgeTheLoginDispatchUses(t *testing.T) {
 
 	work := domain.Account{Member: h.ada.ID, Login: "lgn-work000000"}
 	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 100, work: 10}
-	if got := h.options(parent.ID)["claude"]; got.Status != choiceReady {
-		t.Fatalf("claude with the default spent and work at 10%% = %s (%s); want ready", got.Status, got.Detail)
+	if got := h.options(parent.ID)["claude"]; got.Status != choiceExhausted {
+		t.Fatalf("claude with the default spent and work at 10%% = %s (%s); want exhausted", got.Status, got.Detail)
 	}
 	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 100, work: 100}
 	if got := h.options(parent.ID)["claude"]; got.Status != choiceExhausted {
 		t.Fatalf("claude with both logins spent = %s (%s); want exhausted", got.Status, got.Detail)
-	}
-
-	for _, id := range []domain.LoginID{domain.DefaultLogin, work.Login} {
-		if err := h.db.SetAgentLoginUsageLimit(h.ctx, h.ada.ID, "claude", id, 60); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 70, work: 70}
-	if got := h.options(parent.ID)["claude"]; got.Status != choiceExhausted || got.Detail != "Ada's claude usage is at its 60% usage limit" {
-		t.Fatalf("claude with both logins at their usage limit = %s (%s); want exhausted at 60%%", got.Status, got.Detail)
 	}
 }
 
@@ -2039,20 +1991,10 @@ func TestDispatchWithoutLoginsReadsNoPayer(t *testing.T) {
 	}
 }
 
-// A subsession whose start is billed per use because something outside the
-// login signs the agent in stays on its owner's unspent account, and is
-// listed by that account's usage: that payer pays on a teammate's account
-// too.
 func TestDispatchWhereAPayerSignsInStaysOnTheOwnersAccount(t *testing.T) {
 	h := newHarness(t)
 	h.addLogin(h.ada.ID, "lgn-work000000", "work")
-	if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.db.GrantWorkspace(h.ctx, h.ws.ID, h.bob.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 10, domain.AccountOf(h.bob.ID): 10}
+	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 10}
 	h.runs.perUse, h.runs.payer = true, "apiKeyHelper in ~/.claude/settings.json signs the agent in"
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
 	h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude"})
@@ -2060,7 +2002,7 @@ func TestDispatchWhereAPayerSignsInStaysOnTheOwnersAccount(t *testing.T) {
 	if len(h.runs.accounts) != 1 || h.runs.accounts[0] != h.ada.ID {
 		t.Fatalf("subsessions launched on %v; want one on Ada's own account", h.runs.accounts)
 	}
-	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 100, domain.AccountOf(h.bob.ID): 10}
+	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 100}
 	if got := h.options(parent.ID)["claude"]; got.Status != choiceExhausted {
 		t.Fatalf("claude on Ada's spent account = %s (%s); want exhausted, as its usage reads", got.Status, got.Detail)
 	}
@@ -2589,12 +2531,9 @@ func TestNamedCodexChild(t *testing.T) {
 	if err := h.db.CreateRun(h.ctx, parent); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
-		t.Fatal(err)
-	}
 	h.runs.perUse = true
 	h.agents.missing[h.ada.ID] = true
-	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.bob.ID): 1, domain.AccountOf(h.ada.ID): 10}
+	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 10}
 	req := protocol.ChildStartParams{Harness: "codex", Task: "child", AccountMemberID: string(h.bob.ID)}
 	if _, err := h.start(parent.ID, req); code(err) != protocol.CodeDenied {
 		t.Fatal("child switched account")
@@ -2607,7 +2546,7 @@ func TestNamedCodexChild(t *testing.T) {
 	h.runs.childRefusal = nil
 	h.mustStart(parent.ID, req)
 	h.settle()
-	if len(h.runs.launched) != 1 || h.runs.accounts[0] != h.ada.ID || h.runs.launched[0].AccountLogin != id || !h.runs.launched[0].Fallback.Disabled {
+	if len(h.runs.launched) != 1 || h.runs.accounts[0] != h.ada.ID || h.runs.launched[0].AccountLogin != id {
 		t.Fatal("lost inherited login")
 	}
 }

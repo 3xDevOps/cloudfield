@@ -14,7 +14,7 @@ import (
 func init() {
 	register(command{
 		name:    "audit",
-		short:   "show audit history: connector and assistant writes, and connector, account-share, member and Slack link changes",
+		short:   "show audit history: connector and assistant writes, and connector, member and Slack link changes",
 		usage:   "cloudfield audit [--connector <connector-id>] [--limit <n>] [--before <seq>]",
 		example: "cloudfield audit --connector con-7k2m9q4xbd",
 		flags:   true,

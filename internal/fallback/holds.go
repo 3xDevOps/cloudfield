@@ -14,14 +14,11 @@ type usageHold struct {
 	at time.Time
 }
 
-// The empty model is the login-wide hold for credits or unreadable usage.
 var runOuts = struct {
 	sync.Mutex
 	holds map[runOut]map[string]usageHold
-	using map[runOut]time.Time
 }{
 	holds: make(map[runOut]map[string]usageHold),
-	using: make(map[runOut]time.Time),
 }
 
 func remember(key runOut, model string, refusal ModelRefusal, at time.Time) {
@@ -36,9 +33,6 @@ func remember(key runOut, model string, refusal ModelRefusal, at time.Time) {
 		return
 	}
 	held[model] = usageHold{refusal, at}
-	if model == "" {
-		delete(runOuts.using, key)
-	}
 }
 
 // activeHoldsLocked is the single expiry check for routing and display.
@@ -53,17 +47,9 @@ func activeHoldsLocked(key runOut, now time.Time, reading *quota.Provider) map[s
 		if reading == nil || reading.Status != "ok" || !reading.CheckedAt.After(h.at) {
 			return false
 		}
-		used, reported := highestUsed(*reading, windows[key.agent], now)
+		used, _ := highestUsed(*reading, windows[key.agent], now)
 		if used >= ExhaustedPercent {
 			return false
-		}
-		if model == "" {
-			for _, w := range reading.Windows {
-				if Spent(w, key.agent, domain.NoUsageLimit, now) {
-					return false
-				}
-			}
-			return reported
 		}
 		own := quota.ModelWindows(reading.Windows, model, now)
 		for _, w := range own {
@@ -79,16 +65,14 @@ func activeHoldsLocked(key runOut, now time.Time, reading *quota.Provider) map[s
 	return held
 }
 
-// NoteRunOut records a login-wide refusal for an unreadable or credit balance.
-func NoteRunOut(account domain.Account, agent string, at time.Time) {
-	remember(runOut{account, agent}, "", ModelRefusal{Until: at.Add(runOutFor)}, at)
-}
-
-func ranOutRecently(account domain.Account, agent string, now time.Time) bool {
+// NoteUsage releases model holds only on fresh readings of the same login.
+func NoteUsage(account domain.Account, providers []quota.Provider) {
 	runOuts.Lock()
 	defer runOuts.Unlock()
-	_, ok := activeHoldsLocked(runOut{account, agent}, now, nil)[""]
-	return ok
+	now := time.Now()
+	for _, p := range providers {
+		activeHoldsLocked(runOut{account, p.Provider}, now, &p)
+	}
 }
 
 // ModelRefusals returns a snapshot of the active per-model refusals.
@@ -99,14 +83,13 @@ func ModelRefusals(account domain.Account) map[string]ModelRefusal {
 func modelRefusals(account domain.Account, now time.Time) map[string]ModelRefusal {
 	runOuts.Lock()
 	defer runOuts.Unlock()
-	var out map[string]ModelRefusal
-	for model, hold := range activeHoldsLocked(runOut{account, "claude"}, now, nil) {
-		if model != "" {
-			if out == nil {
-				out = make(map[string]ModelRefusal)
-			}
-			out[model] = hold.ModelRefusal
-		}
+	held := activeHoldsLocked(runOut{account, "claude"}, now, nil)
+	if len(held) == 0 {
+		return nil
+	}
+	out := make(map[string]ModelRefusal, len(held))
+	for model, hold := range held {
+		out[model] = hold.ModelRefusal
 	}
 	return out
 }
@@ -118,7 +101,6 @@ func ForgetLoginRunOuts(account domain.Account, agent string) {
 	defer runOuts.Unlock()
 	key := runOut{account, agent}
 	delete(runOuts.holds, key)
-	delete(runOuts.using, key)
 }
 
 // ForgetRunOuts releases a member's logins after a removal.

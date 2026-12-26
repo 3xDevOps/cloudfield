@@ -579,8 +579,7 @@ export interface ActionNames {
   workspace: (id: string) => string | undefined
   agent: (name: string) => string | undefined
   run: (id: string) => string | undefined
-  /** The member who shares the account, or undefined for the member's own. */
-  sharer: (id: string) => string | undefined
+  accountOwner: (id: string) => string | undefined
 }
 
 export type PreferenceFacts =
@@ -649,45 +648,29 @@ export function launchLine(action: AssistantAction, names: ActionNames): string 
   if (!kind) return action.state === 'done' && action.tool === 'aether_launch_session' ? askedLaunch(action, result, names) : undefined
   const workspace = text(launch.workspace_id)
   const harness = text(launch.harness)
-  const requested = record(launch.requested_account)
   return [
     kind === 'run' ? 'session' : kind,
     workspace && (names.workspace(workspace) ?? workspace),
     harness && [names.agent(harness) ?? harness, text(launch.model)].filter(Boolean).join(' '),
     accountWords(record(launch.account), names),
-    Object.keys(requested).length > 0 && `fell back from ${accountWords(requested, names)}`,
-    fallbackWords(record(launch.fallback), names),
   ].filter(Boolean).join(' / ')
 }
 
-/** A receipt's account: `access` is own, shared (with the member) or other (a teammate's run on their own account). */
 function accountWords(account: Record<string, unknown>, names: ActionNames): string {
   const member = text(account.member_id)
-  const name = text(account.name) ?? (member && (names.sharer(member) ?? member))
+  const name = text(account.name) ?? (member && (names.accountOwner(member) ?? member))
   if (account.access === 'own' || !name) return 'your account'
-  return account.access === 'shared' ? `${name}'s account, shared` : `${name}'s account`
-}
-
-/** The receipt's fallback policy, when it is not the automatic one. */
-function fallbackWords(fallback: Record<string, unknown>, names: ActionNames): string | undefined {
-  if (fallback.policy === 'off') return 'no fallback'
-  const order = Array.isArray(fallback.order) ? fallback.order.map(text).filter((id): id is string => id !== undefined) : []
-  return order.length ? `then ${order.map((id) => names.sharer(id) ?? 'your account').join(', ')}` : undefined
+  return `${name}'s account`
 }
 
 function askedLaunch(action: AssistantAction, result: Record<string, unknown>, names: ActionNames): string {
   const input = action.input
   const workspace = text(result.workspace_id) ?? text(input.workspace_id)
   const harness = text(result.harness) ?? text(input.harness)
-  // Without account_member_id the server picks the account, and usage fallback may move it: name none.
-  const account = text(input.account_member_id)
-  const sharer = account ? names.sharer(account) : undefined
   return [
     'session',
     workspace && (names.workspace(workspace) ?? workspace),
     harness && [names.agent(harness) ?? harness, text(input.model)].filter(Boolean).join(' '),
-    account && (sharer ? `${sharer}'s account, shared` : 'your account'),
-    input.no_fallback === true ? 'no fallback' : undefined,
   ].filter(Boolean).join(' / ')
 }
 

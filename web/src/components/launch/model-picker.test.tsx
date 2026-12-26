@@ -147,13 +147,13 @@ describe('ModelPicker', () => {
   })
 
   it('refreshes through the server', async () => {
-    const { trigger } = setup({ accountMemberID: 'mem_alice' })
+    const { trigger } = setup()
     await openPicker(trigger)
     await screen.findByRole('option', { name: /^Opus 4.1/ })
-    expect(api.agentModels).toHaveBeenCalledWith('claude', 'mem_alice', false)
+    expect(api.agentModels).toHaveBeenCalledWith('claude', false)
 
     await userEvent.click(screen.getByRole('button', { name: 'Refresh models' }))
-    expect(api.agentModels).toHaveBeenLastCalledWith('claude', 'mem_alice', true)
+    expect(api.agentModels).toHaveBeenLastCalledWith('claude', true)
   })
 
   it('refreshes instead of selecting when Enter is pressed on the refresh button', async () => {
@@ -162,11 +162,11 @@ describe('ModelPicker', () => {
     await screen.findByRole('option', { name: /^Opus 4.1/ })
     screen.getByRole('button', { name: 'Refresh models' }).focus()
     await userEvent.keyboard('{Enter}')
-    expect(api.agentModels).toHaveBeenLastCalledWith('claude', undefined, true)
+    expect(api.agentModels).toHaveBeenLastCalledWith('claude', true)
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('fetches once per account and agent', async () => {
+  it('fetches once per agent', async () => {
     setup()
     await waitFor(() => expect(useStore.getState().agentModels['/claude']?.result).toBeDefined())
     cleanup()
@@ -174,9 +174,9 @@ describe('ModelPicker', () => {
     expect(api.agentModels).toHaveBeenCalledTimes(1)
 
     cleanup()
-    setup({ accountMemberID: 'mem_bob' })
+    setup({ harness: 'codex' })
     await waitFor(() => expect(api.agentModels).toHaveBeenCalledTimes(2))
-    expect(api.agentModels).toHaveBeenLastCalledWith('claude', 'mem_bob', false)
+    expect(api.agentModels).toHaveBeenLastCalledWith('codex', false)
   })
 
   it('picks the typed id on Enter even when a listed model matches it loosely', async () => {

@@ -154,13 +154,12 @@ func TestKnowledgeAStandardMoveGivesThePack(t *testing.T) {
 func standardMove(t *testing.T, exited bool) {
 	t.Helper()
 	h := &hookedMemory{}
-	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+	e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) {
 		delete(cfg.Harnesses, "claude")
 		withServerBinary(fakeServerBinary(t, "brief cli"))(cfg)
 		withHookedMemory(t, h)(cfg)
 	})
 	withCoordination(t, e.testEnv)
-	e.share(t)
 	seedKnowledge(t, e.testEnv, h.Service, true)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 	if err != nil {
@@ -179,11 +178,8 @@ func standardMove(t *testing.T, exited bool) {
 			return 0, "", nil
 		}
 	}
-	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
-	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
-		t.Fatal(err)
-	}
-	spec := e.assertMovedToOwner(t, run.ID, notes)
+	e.switchLogin(t, run.ID, second)
+	spec := e.rt.byName(string(run.ID)).spec
 	d := openDelivery(t, e.testEnv, run.ID, launch.ID)
 	want := store.KnowledgeFileWritten
 	if exited {

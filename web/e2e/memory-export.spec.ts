@@ -247,7 +247,7 @@ test('a sign-in leaves in an encrypted second file with a made passphrase and im
   const preview = page.getByRole('dialog', { name: 'Import sign-ins' })
   await preview.getByLabel('Passphrase').fill(words)
   await preview.getByRole('button', { name: 'Preview' }).click()
-  await expect(preview.getByRole('list', { name: 'Sign-ins in the file' }).getByRole('listitem')).toHaveText(['claude / importedsubscription; the file says maxWould add as login "imported", not sharedMoves'])
+  await expect(preview.getByRole('list', { name: 'Sign-ins in the file' }).getByRole('listitem')).toHaveText(['claude / importedsubscription; the file says maxWould add as login "imported"Moves'])
   await expect(preview.getByRole('status')).toHaveText('Import only a file you made: a sign-in from someone else runs your sessions on their account.')
   await shot(page, 'import-signins')
   await preview.getByRole('button', { name: 'Import 1 sign-in' }).click()

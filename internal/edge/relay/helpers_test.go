@@ -68,8 +68,9 @@ type fakeDir struct {
 	// recordErr, when set, is what recording an owner fails with.
 	recordErr error
 	// claimsRecorded counts the RecordClaim calls that recorded an owner.
-	claimsRecorded int
-	pending        map[string][]edgeproto.AccountDeleted
+	claimsRecorded                    int
+	pending                           map[string][]edgeproto.AccountDeleted
+	failDeletionRead, failDeletionAck bool
 	// owedAt is when the latest deletion owed to each server was
 	// recorded.
 	owedAt map[string]time.Time
@@ -292,12 +293,21 @@ func (d *fakeDir) DropOwner(_ context.Context, serverID string) error {
 func (d *fakeDir) PendingDeletions(_ context.Context, serverID string) ([]edgeproto.AccountDeleted, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return slices.Clone(d.pending[serverID]), nil
+	if d.failDeletionRead {
+		d.failDeletionRead = false
+		return nil, errors.New("deletion read failed")
+	}
+	pending := d.pending[serverID]
+	return slices.Clone(pending[:min(2, len(pending))]), nil
 }
 
 func (d *fakeDir) DeletionApplied(_ context.Context, serverID string, del edgeproto.AccountDeleted) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.failDeletionAck {
+		d.failDeletionAck = false
+		return errors.New("acknowledgment write failed")
+	}
 	d.pending[serverID] = slices.DeleteFunc(d.pending[serverID], func(o edgeproto.AccountDeleted) bool { return o == del })
 	return nil
 }

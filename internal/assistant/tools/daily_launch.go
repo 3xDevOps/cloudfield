@@ -29,36 +29,8 @@ func init() {
 			return launchAddition(p)
 		},
 		shape: secretscreen.Shape{Params: protocol.RunLaunchParams{},
-			Fields: []string{"run", "replayed", "skipped_fallback_accounts", "waiting", "limits", "limits_asked"}},
+			Fields: []string{"run", "replayed", "waiting", "limits", "limits_asked"}},
 	}
-	dailyFacts[protocol.MethodRunLaunch] = func(s *Server, ctx context.Context, params json.RawMessage) ([]protocol.DailyFact, *protocol.Error) {
-		p, err := protocol.DecodeParams[protocol.RunLaunchParams](params)
-		if err != nil {
-			return nil, &protocol.Error{Code: protocol.CodeInvalidParams, Message: protocol.MethodRunLaunch + ": " + err.Error()}
-		}
-		n, rpcErr := s.launchNames(ctx)
-		if rpcErr != nil {
-			return nil, rpcErr
-		}
-		return n.fallbackFacts(p), nil
-	}
-}
-
-// fallbackFacts pins the accounts launch p may fall back to: those it
-// lists that are still yours or shared with you, else every account shared
-// with you.
-func (n launchNames) fallbackFacts(p protocol.RunLaunchParams) []protocol.DailyFact {
-	if p.NoFallback {
-		return []protocol.DailyFact{}
-	}
-	ids := slices.Sorted(slices.Values(n.shared))
-	if len(p.FallbackAccountMemberIDs) > 0 {
-		ids = slices.DeleteFunc(slices.Clone(p.FallbackAccountMemberIDs), func(id string) bool {
-			_, ok := n.accounts[id]
-			return !ok && id != n.member
-		})
-	}
-	return []protocol.DailyFact{{Name: "fallback_accounts", Label: "Accounts it may fall back to", Value: cmp.Or(strings.Join(ids, ", "), "none")}}
 }
 
 // launchAddition names the first field of p only a launch made while
@@ -98,7 +70,7 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 	agent := p.Harness
 	if p.Effort != "" || cardOnly {
 		var agents protocol.AgentListResult
-		if rpcErr := s.call(ctx, protocol.MethodAgentList, protocol.AgentListParams{AccountMemberID: p.AccountMemberID}, &agents); rpcErr != nil {
+		if rpcErr := s.call(ctx, protocol.MethodAgentList, protocol.AgentListParams{}, &agents); rpcErr != nil {
 			return rpcErr
 		}
 		i := slices.IndexFunc(agents.Agents, func(a protocol.AgentInfo) bool { return a.Name == p.Harness })
@@ -136,18 +108,6 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 		used = append(used, protocol.DailyLine{Label: "Model", Value: p.Model})
 		extra += ", model " + p.Model
 	}
-	if fallback := n.fallbackLine(p); fallback.Value != "" {
-		head = strings.Replace(head, n.options(p.FallbackAccountMemberIDs, false, nil, &protocol.AssistantConfirmation{OtherMember: true}), "", 1)
-		used = append(used, fallback)
-		extra += ", " + strings.ToLower(fallback.Label) + " " + strings.ReplaceAll(fallback.Value, "\n", ", ")
-		if len(p.FallbackAccountMemberIDs) == 0 {
-			owners := make([]string, len(n.shared))
-			for i, id := range n.shared {
-				owners[i] = cmp.Or(n.accounts[id], id)
-			}
-			c.OtherOwner = strings.Join(owners, ", ")
-		}
-	}
 	lines := append([]protocol.DailyLine{{Label: "Launch", Value: strings.TrimPrefix(head, "Launch ")}}, used...)
 	if len(repos) > 0 {
 		lines = append(lines, protocol.DailyLine{Label: "Repositories", Value: strings.Join(repos, ", ")})
@@ -173,7 +133,7 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 		extra += ", tool requests ask you"
 	}
 	card := &protocol.DailyCard{Title: truncate("Launch " + agent + " in " + ws), Target: protocol.DailyTarget{Kind: protocol.DailyTargetWorkspace, ID: p.WorkspaceID, Label: truncate(ws)},
-		Lines: lines, Facts: n.fallbackFacts(p), Confirm: "Launch"}
+		Lines: lines, Facts: []protocol.DailyFact{}, Confirm: "Launch"}
 	if p.PermissionPrompts == protocol.PermissionPromptsAllow {
 		card.Warning, card.Confirm = promptsAllowNote, "Launch with Always allow"
 	}
@@ -186,28 +146,4 @@ func (s *Server) summarizeDailyLaunch(ctx context.Context, req protocol.Request,
 	c.Daily = card
 	c.Summary = fmt.Sprintf("%s%s: \"%s\"", head, extra, firstLine(p.Task))
 	return nil
-}
-
-// fallbackLine names, in order, every account launch p may fall back to,
-// each with its member id, or is empty when it falls back to none.
-func (n launchNames) fallbackLine(p protocol.RunLaunchParams) protocol.DailyLine {
-	ids, label := p.FallbackAccountMemberIDs, "Falls back to"
-	if len(ids) == 0 {
-		ids, label = n.shared, "May fall back to"
-	}
-	if p.NoFallback || len(ids) == 0 {
-		return protocol.DailyLine{}
-	}
-	accounts := make([]string, len(ids))
-	for i, id := range ids {
-		name := "your account"
-		if id != n.member {
-			name = AccountOf(cmp.Or(n.accounts[id], id))
-		}
-		accounts[i] = fmt.Sprintf("%s (%s)", name, id)
-		if len(p.FallbackAccountMemberIDs) > 0 {
-			accounts[i] = fmt.Sprintf("%d. %s", i+1, accounts[i])
-		}
-	}
-	return protocol.DailyLine{Label: label, Value: strings.Join(accounts, "\n")}
 }

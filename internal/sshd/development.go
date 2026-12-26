@@ -126,9 +126,7 @@ func (s *Server) developmentAccess(ctx context.Context, member domain.MemberID, 
 	if runID == "" {
 		return nil, principal, nil, invalidParams("run_id is required")
 	}
-	// Removing a member also drops the account shares it held, so a removal
-	// committed between these reads fails the share check. The member is
-	// read again on any failure so a removal is never reported as lost steer.
+	// Recheck membership on failure so removal is never reported as lost steer.
 	check := func(ctx context.Context) (*domain.Run, error) {
 		if err := s.checkMember(ctx, member); err != nil {
 			return nil, err

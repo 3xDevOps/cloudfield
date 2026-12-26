@@ -9,35 +9,25 @@ import (
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 )
 
-// maxPendingDeletions bounds the account deletions owed to one server. A
-// server that stays offline while more of its members delete their
-// accounts loses the oldest; the server still refuses those accounts'
-// device tokens, which the edge deleted, but keeps their identities until
-// an admin removes them there.
-const maxPendingDeletions = 1000
+// Bound the read, not the debt. Only an acknowledgment or retirement of
+// the server can remove a pending notice.
+const deletionBatch = 64
 
-// oweDeletion records that serverID is owed an edgeproto.AccountDeleted
-// for provider and subject, and drops the oldest past
-// maxPendingDeletions.
+// oweDeletion records one notice per server and identity.
 func oweDeletion(ctx context.Context, tx *sql.Tx, serverID, provider, subject string, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO pending_account_deletions (server_id, provider, subject, created_at)
+	_, err := tx.ExecContext(ctx, `INSERT INTO pending_account_deletions (server_id, provider, subject, created_at)
 		VALUES (?, ?, ?, ?) ON CONFLICT (server_id, provider, subject) DO UPDATE SET created_at = excluded.created_at`,
-		serverID, provider, subject, unix(now)); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM pending_account_deletions WHERE server_id = ? AND rowid NOT IN (
-		SELECT rowid FROM pending_account_deletions WHERE server_id = ?
-		ORDER BY created_at DESC, rowid DESC LIMIT ?)`, serverID, serverID, maxPendingDeletions)
+		serverID, provider, subject, unix(now))
 	return err
 }
 
-// PendingDeletions returns the account deletions owed to serverID, oldest
+// PendingDeletions returns a batch of deletions owed to serverID, oldest
 // first. A deletion a build from the v0.5.2-alpha.3 tag owed for a Google
 // account is left out: no server accepts it, and sending it would hold up the
 // rest.
 func (s *Store) PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error) {
 	rows, err := s.rdb.QueryContext(ctx, `SELECT provider, subject FROM pending_account_deletions
-		WHERE server_id = ? AND provider = ? ORDER BY created_at, rowid`, serverID, edgeproto.ProviderGitHub)
+		WHERE server_id = ? AND provider = ? ORDER BY created_at, rowid LIMIT ?`, serverID, edgeproto.ProviderGitHub, deletionBatch)
 	if err != nil {
 		return nil, fmt.Errorf("edgestore: read deletions owed to %s: %w", serverID, err)
 	}
@@ -56,24 +46,14 @@ func (s *Store) PendingDeletions(ctx context.Context, serverID string) ([]edgepr
 	return out, nil
 }
 
-// owedAccounts returns the accounts whose deletion PendingDeletions sends
-// serverID.
-func owedAccounts(ctx context.Context, tx *sql.Tx, serverID string) (map[edgeproto.AccountDeleted]bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT provider, subject FROM pending_account_deletions
-		WHERE server_id = ? AND provider = ?`, serverID, edgeproto.ProviderGitHub)
-	if err != nil {
-		return nil, err
+// retireServer forgets the notices and admission history of a removed
+// server. A later claim of the same key starts with neither.
+func retireServer(ctx context.Context, tx *sql.Tx, serverID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pending_account_deletions WHERE server_id = ?`, serverID); err != nil {
+		return err
 	}
-	defer rows.Close() //nolint:errcheck // read-only iteration
-	owed := map[edgeproto.AccountDeleted]bool{}
-	for rows.Next() {
-		var d edgeproto.AccountDeleted
-		if err := rows.Scan(&d.Provider, &d.Subject); err != nil {
-			return nil, err
-		}
-		owed[d] = true
-	}
-	return owed, rows.Err()
+	_, err := tx.ExecContext(ctx, `DELETE FROM account_reach WHERE server_id = ?`, serverID)
+	return err
 }
 
 // DeletionApplied forgets a deletion owed to serverID once the server
@@ -88,11 +68,25 @@ func (s *Store) DeletionApplied(ctx context.Context, serverID string, d edgeprot
 
 // RecordReach records that the relay admitted account a to serverID, which
 // may then hold a's identity: DeleteAccount owes that server the
-// deletion.
+// deletion. Do not let a returning account relink before the previous
+// deletion is durably acknowledged: a replay would unlink it again.
 func (s *Store) RecordReach(ctx context.Context, serverID string, a edgeproto.Account) error {
-	if _, err := s.exec(ctx, wRecordReach, `INSERT INTO account_reach (provider, subject, server_id) VALUES (?, ?, ?)
-		ON CONFLICT DO NOTHING`, a.Provider, a.Subject, serverID); err != nil {
-		return fmt.Errorf("edgestore: record that %s %s reached %s: %w", a.Provider, a.Subject, serverID, err)
+	tx, end, err := s.begin(ctx, wRecordReach)
+	if err != nil {
+		return fmt.Errorf("edgestore: record admission: %w", err)
 	}
-	return nil
+	defer end()
+	var pending bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pending_account_deletions
+		WHERE server_id = ? AND provider = ? AND subject = ?)`, serverID, a.Provider, a.Subject).Scan(&pending); err != nil {
+		return fmt.Errorf("edgestore: check pending deletion: %w", err)
+	}
+	if pending {
+		return edgeproto.RefusalBusy
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO account_reach (provider, subject, server_id) VALUES (?, ?, ?)
+		ON CONFLICT DO NOTHING`, a.Provider, a.Subject, serverID); err != nil {
+		return fmt.Errorf("edgestore: record admission: %w", err)
+	}
+	return tx.Commit()
 }

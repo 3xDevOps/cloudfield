@@ -377,7 +377,7 @@ describe('agents page', () => {
 describe('Claude Code logins', () => {
   const claudeRow = () => within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('listitem')[0]
   const manageLogins = () => fireEvent.click(within(claudeRow()).getByRole('button', { name: /^Manage logins, / }))
-  const loginsServer = () => useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-per-use-unshared'] } })
+  const loginsServer = () => useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
 
   beforeEach(() => {
     useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: ['events', 'attach', 'terminal'] } })
@@ -434,78 +434,36 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).getByRole('button', { name: agentLabels.addLogin })).toBeDefined()
     expect(claudeRow().textContent?.replace(agentLabels.addLogin, '')).toBe(before)
     expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
-    expect(api.accountList).not.toHaveBeenCalled()
   })
 
   it('lists a lone default login with a switch off, so it can be turned back on', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: false, shared: true, position: 0 }]))
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: false, position: 0 }]))
     vi.mocked(api.agentLoginAutomatic).mockResolvedValue({})
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
     manageLogins()
     const row = within(screen.getByRole('region', { name: 'Claude Code logins' })).getByRole('listitem', { name: 'Login default' })
     expect(within(row).queryByRole('button', { name: 'Rename default' })).toBeNull()
     expect(within(row).queryByRole('button', { name: 'Remove default' })).toBeNull()
-    expect(within(row).getByRole('switch', { name: 'Use for shares, default' }).getAttribute('aria-checked')).toBe('true')
     const logins = screen.getByRole('region', { name: 'Claude Code logins' })
     expect(logins.textContent).toContain('Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, here or with cloudfield agent logins auto default on.')
-    expect(logins.textContent).not.toContain('A running session can switch')
     const automatic = within(row).getByRole('switch', { name: 'Automatic, default' })
     expect(automatic.getAttribute('aria-checked')).toBe('false')
     automatic.focus()
-    // Turned back on, the server drops the lone row and lists the default it makes up, with both switches on.
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }]))
+    // Turned back on, the server drops the lone row and lists the default it makes up, with Automatic on.
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, position: 0 }]))
     fireEvent.click(automatic)
     expect(api.agentLoginAutomatic).toHaveBeenCalledWith('claude', 'default', true)
     await waitFor(() => expect(automatic.getAttribute('aria-checked')).toBe('true'))
     await flush()
     expect(automatic.isConnected).toBe(true)
     expect(document.activeElement).toBe(automatic)
-    expect(logins.textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage.')
-  })
-
-  it('lists a lone default login with usage credits on, so they can be turned off', async () => {
-    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-credits'] } })
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, usage_credits: true, position: 0 }]))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
-    mount()
-    await flush()
-    manageLogins()
-    const credits = screen.getByRole('switch', { name: 'Use usage credits, default' })
-    expect(credits.getAttribute('aria-checked')).toBe('true')
-    // Turned off, the server drops the lone row, and refuses to turn the switch on again without an added login.
-    vi.mocked(api.agentLoginUsageCredits).mockResolvedValue({})
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }]))
-    fireEvent.click(credits)
-    expect(api.agentLoginUsageCredits).toHaveBeenCalledWith('claude', 'default', false)
-    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Use usage credits, default' })).toBeNull())
-    expect(screen.getByRole('listitem', { name: 'Login default' })).toBeDefined()
-  })
-
-  it('lists a lone default login with a usage limit, so it can be set back to 100%', async () => {
-    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-limit'] } })
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, usage_limit: 60, position: 0 }]))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
-    mount()
-    await flush()
-    manageLogins()
-    const limit = screen.getByRole<HTMLInputElement>('slider', { name: 'Use only up to, default' })
-    expect(limit.value).toBe('60')
-    // At 100 the server drops the lone row, and refuses a limit without an added login.
-    vi.mocked(api.agentLoginUsageLimit).mockResolvedValue({})
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, usage_limit: 100, position: 0 }]))
-    fireEvent.change(limit, { target: { value: '100' } })
-    fireEvent.blur(limit)
-    expect(api.agentLoginUsageLimit).toHaveBeenCalledWith('claude', 'default', 100)
-    await waitFor(() => expect(screen.queryByRole('slider')).toBeNull())
-    expect(screen.getByRole('listitem', { name: 'Login default' })).toBeDefined()
+    expect(logins.textContent).toContain('Without a named login, Cloudfield uses your first eligible automatic login.')
   })
 
   it('lists a lone default login while a session reports usage credits in use, with no switch the server would refuse', async () => {
-    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-credits'] } })
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, using_credits_at: new Date().toISOString(), position: 0 }]))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, using_credits_at: new Date().toISOString(), position: 0 }]))
     mount()
     await flush()
     manageLogins()
@@ -516,14 +474,12 @@ describe('Claude Code logins', () => {
 
   it.each([
     ['using_credits_at', 'ended', 'Using usage credits'],
-    ['credits_refused_until', 'ended', 'Claude refused at the limit.'],
     ['using_credits_at', 'still reported', 'Using usage credits'],
   ] as const)('reads the list again once when usage answers for a login with %s, which is then %s', async (field, next, words) => {
-    const work = { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, automatic: true, shared: true, usage_credits: true, position: 1 }
-    const first = { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, shared: true, position: 0 }
+    const work = { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, automatic: true, position: 1 }
+    const first = { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, position: 0 }
     const reported = listed([first, { ...work, [field]: new Date(Date.now() + 60_000).toISOString() }])
     vi.mocked(api.agentLoginState).mockResolvedValue(reported)
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     let answer = () => {}
     vi.mocked(api.accountUsage).mockImplementation((params = {}) => new Promise((resolve) => {
       if (params.login) answer = () => resolve({ account_member_id: serverInfo.member.id, login: params.login, providers: [] })
@@ -541,12 +497,11 @@ describe('Claude Code logins', () => {
     expect(vi.mocked(api.agentLoginState).mock.calls.filter(([agent]) => agent === 'claude')).toHaveLength(1)
   })
 
-  it('opens Claude Code logins beside the agent list and names the teammates shares reach', async () => {
+  it('opens Claude Code logins beside the agent list', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([
-      { id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 },
-      { id: 'lgn-work0000001', name: 'work', kind: 'subscription', automatic: true, shared: true, position: 1 },
+      { id: 'default', name: 'default', kind: 'subscription', automatic: true, position: 0 },
+      { id: 'lgn-work0000001', name: 'work', kind: 'subscription', automatic: true, position: 1 },
     ]))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [{ id: 'mem-bob', display_name: 'Bob' } as never] })
     mount()
     await flush()
     expect(screen.queryByRole('region', { name: 'Claude Code logins' })).toBeNull()
@@ -559,14 +514,13 @@ describe('Claude Code logins', () => {
     expect(within(claudeRow()).getAllByRole('button', { name: agentLabels.addLogin })).toHaveLength(1)
     fireEvent.click(footer)
     expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'add' })
-    await waitFor(() => expect(logins.textContent).toContain('Your account is shared with Bob'))
     expect(claudeRow().textContent).toContain('2 logins')
     expect(within(logins).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['How logins work'])
   })
 
   const two = [
-    { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, shared: true, position: 0 },
-    { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, email: 'alice@work.example.test', automatic: true, shared: true, position: 1 },
+    { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, position: 0 },
+    { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, email: 'alice@work.example.test', automatic: true, position: 1 },
   ]
 
   it.each([
@@ -578,9 +532,9 @@ describe('Claude Code logins', () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed(refused ? [two[1]!, two[0]!] : two), added_refused: refused })
     mount()
     await flush()
-    expect(claudeRow().textContent).toContain(`Tries ${expected} first`)
+    expect(claudeRow().textContent).toContain(`Uses ${expected}`)
     manageLogins()
-    expect(within(screen.getByRole('listitem', { name: `Login ${expected}` })).getByText('Tried first')).toBeDefined()
+    expect(within(screen.getByRole('listitem', { name: `Login ${expected}` })).getByText('Used by default')).toBeDefined()
   })
 
   describe('an agent the server signs in nowhere', () => {
@@ -622,7 +576,7 @@ describe('Claude Code logins', () => {
     await flush()
     expect(screen.queryByText('1 ready to run')).toBeNull()
     expect(within(claudeRow()).queryByText('Ready')).toBeNull()
-    expect(claudeRow().textContent).not.toContain('Tries work first')
+    expect(claudeRow().textContent).not.toContain('Uses work')
     expect(screen.getByRole('heading', { name: '1 needs sign-in' })).toBeDefined()
     expect(within(claudeRow()).queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
     expect(within(claudeRow()).getByRole('button', { name: 'Sign in to Claude Code' })).toBeDefined()
@@ -647,14 +601,14 @@ describe('Claude Code logins', () => {
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
     const read = vi.mocked(api.accountUsage).mockClear()
     read.mockImplementation(async ({ login } = {}) => ({
-      account_member_id: 'alice',
+      account_member_id: serverInfo.member.id, login,
       providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-11-26T10:00:00Z',
         windows: [{ id: 'five_hour', label: '5 hours', used_percent: login ? 95 : 42 }] }],
     }))
-    onTestFinished(() => { read.mockResolvedValue({ account_member_id: 'alice', providers: [] }) })
+    onTestFinished(() => { read.mockResolvedValue({ account_member_id: serverInfo.member.id, providers: [] }) })
     mount()
     await flush()
-    expect(claudeRow().textContent).toContain('Tries default first')
+    expect(claudeRow().textContent).toContain('Uses default')
     expect(claudeRow().textContent).toContain('work: At its limit (5 hours)')
     expect(within(claudeRow()).getByText('Needs attention')).toBeDefined()
     expect(within(claudeRow()).queryByText('Ready')).toBeNull()
@@ -667,23 +621,20 @@ describe('Claude Code logins', () => {
   })
 
   it.each([
-    ['only past its own limit', 60, undefined, true],
-    ['at the plan limit too', 97, undefined, false],
-    ['past its own limit beside a signed-out one', 60, 'it holds no sign-in right now', false],
-  ])('keeps Claude Code ready while a login is %s only if its owner chose that', async (_, used, problem, ready) => {
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ ...two[0]!, usage_limit: 50 }, { ...two[1]!, problem }]))
+    ['below the limit', 60, undefined, true],
+    ['at the plan limit', 97, undefined, false],
+    ['beside a signed-out one', 60, 'it holds no sign-in right now', false],
+  ])('shows readiness when a login is %s', async (_, used, problem, ready) => {
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!, { ...two[1]!, problem }]))
     const read = vi.mocked(api.accountUsage)
     read.mockImplementation(async ({ login } = {}) => ({
-      account_member_id: 'alice',
+      account_member_id: serverInfo.member.id, login,
       providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-11-26T10:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: login ? 20 : used }] }],
     }))
-    onTestFinished(() => { read.mockResolvedValue({ account_member_id: 'alice', providers: [] }) })
+    onTestFinished(() => { read.mockResolvedValue({ account_member_id: serverInfo.member.id, providers: [] }) })
     mount()
     await flush()
-    const own = used < 95
-    const line = within(claudeRow()).getByText(`default: At its ${own ? '50% ' : ''}limit (5 hours)`)
-    expect(line.className.split(' ')).toContain(own ? 'text-muted' : 'text-text')
-    expect(!!line.querySelector('svg')).toBe(!own)
+    expect(!!within(claudeRow()).queryByText('default: At its limit (5 hours)')).toBe(used >= 95)
     expect(!!within(claudeRow()).queryByText('Ready')).toBe(ready)
     expect(!!within(claudeRow()).queryByText('Needs attention')).toBe(!ready)
     expect(!!screen.queryByText(/needs? attention/)).toBe(!ready)
@@ -706,7 +657,7 @@ describe('Claude Code logins', () => {
     const codex = agentInfo({ name: 'codex', display_name: 'Codex', login_found: true, saved_login_kind: 'ChatGPT sign-in' })
     vi.mocked(api.agentList).mockResolvedValue([codex])
     vi.mocked(api.accountUsage).mockResolvedValueOnce({
-      account_member_id: 'alice',
+      account_member_id: serverInfo.member.id,
       providers: [{ provider: 'codex', status: 'ok', checked_at: '2026-11-26T10:00:00Z',
         windows: [{ id: 'primary', label: '5 hours', used_percent: 24 }] }],
     })
@@ -720,7 +671,6 @@ describe('Claude Code logins', () => {
   it("shows nothing of the member the gateway was bound to before once it is bound to another", async () => {
     useStore.setState({ identityKey: 'member:alice' })
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
     manageLogins()
@@ -733,21 +683,9 @@ describe('Claude Code logins', () => {
     expect(screen.queryByText(/alice@work/)).toBeNull()
   })
 
-  it('says why whom the account is shared with is unknown instead of calling it not shared', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
-    vi.mocked(api.accountList).mockRejectedValue(new Error('account.list: server unreachable: dial tcp: connection refused'))
-    mount()
-    await flush()
-    manageLogins()
-    const logins = screen.getByRole('region', { name: 'Claude Code logins' })
-    await waitFor(() => expect(logins.textContent).toContain('Whom your account is shared with was not read: account.list: server unreachable: dial tcp: connection refused'))
-    expect(logins.textContent).not.toContain('not shared')
-  })
-
   it('offers Run when an added login is found though the default one is not', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_found: false, login_command: 'fixture', enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ ...two[0]!, kind: undefined }, two[1]!]))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     const view = mount()
     await flush()
     expect(within(claudeRow()).getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
@@ -775,7 +713,6 @@ describe('Claude Code logins', () => {
   it('shows Add login and an added login\'s Sign in again disabled with the server\'s reason, and keeps the default login\'s Sign in', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: false, enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed([{ ...two[0]!, kind: undefined }, { ...two[1]!, problem: 'it holds no sign-in right now' }]), added_refused: "only Claude Code keeps added logins: this server runs claude from its --agent-definitions entry, whose executable leaves no place for an added login" })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
     manageLogins()
@@ -793,7 +730,6 @@ describe('Claude Code logins', () => {
   it('offers Sign in again on a healthy added login, as the vendor may reject a login whose files look fine', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', console_login_command: 'claude auth login --console', login_found: true, enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
     manageLogins()
@@ -810,7 +746,6 @@ describe('Claude Code logins', () => {
   it('offers no Switch account where the server has no console_login_command, as the dialog then offers no choice of kind', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed(two))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     const view = mount()
     await flush()
     manageLogins()
@@ -860,7 +795,6 @@ describe('Claude Code logins', () => {
   it('offers Sign in again, not Run, when the default and every added login are signed out', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_command: 'claude auth login', login_found: true, login_problem: 'OAuth token has expired', login_blocks_launch: true, enhanced: 'adapter' })])
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!, { ...two[1]!, problem: 'it holds no sign-in right now' }]))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
     expect(within(claudeRow()).getAllByRole('button', { name: 'Sign in again to Claude Code' }).length).toBeGreaterThan(0)
@@ -886,7 +820,6 @@ describe('Claude Code logins', () => {
 
   it('opens Add login in the sign-in dialog, and puts Sign in again beside a signed-out login', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([two[0]!, { ...two[1]!, problem: 'it holds no sign-in right now' }]))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
     mount()
     await flush()
     manageLogins()
@@ -920,9 +853,9 @@ describe('Claude Code logins', () => {
 
   describe('order', () => {
     const three = [
-      { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, shared: true, position: 0 },
-      { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, automatic: true, shared: true, position: 1 },
-      { id: 'lgn-console0001', name: 'console', kind: 'console' as const, per_use: true, automatic: false, shared: true, position: 2 },
+      { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, position: 0 },
+      { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, automatic: true, position: 1 },
+      { id: 'lgn-console0001', name: 'console', kind: 'console' as const, per_use: true, automatic: false, position: 2 },
     ]
     let served = three
     // Each read answers when the test says, with the logins the server keeps then.
@@ -938,7 +871,6 @@ describe('Claude Code logins', () => {
       vi.mocked(api.agentLoginState).mockImplementation(() => new Promise((resolve, reject) => {
         reads.push((error) => (error ? reject(error) : resolve(listed(served.map((login, position) => ({ ...login, position }))))))
       }))
-      vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
       onTestFinished(() => { vi.mocked(api.agentLoginState).mockResolvedValue(listed(two)) })
     })
 
@@ -1068,7 +1000,7 @@ describe('agent config files', () => {
 })
 
 describe('named Codex logins', () => {
-  const work = { id: 'lgn-work', name: 'work', kind: 'subscription', automatic: false, shared: false, position: 1 } as const
+  const work = { id: 'lgn-work', name: 'work', kind: 'subscription', automatic: false, position: 1 } as const
   const project = { ...work, id: 'lgn-project', name: 'project', kind: 'api_key', per_use: true, position: 2 } as const
   const logins = [{ ...work, id: 'default', name: 'default', kind: undefined }, work, project]
 

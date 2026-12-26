@@ -98,7 +98,7 @@ func TestEdgeStatusShowsServerPublicKey(t *testing.T) {
 		return row("edge", edgeagent.DefaultURL) +
 			row("server id", id) +
 			keyRow +
-			row("connector", edgeagent.DefaultURL+"/mcp/"+id+"  (add it to ChatGPT or Claude; get a code: cloudfield mcp)") +
+			row("connector", edgeagent.DefaultURL+"/mcp/"+id+"  (add it to a supported MCP client; get a code: cloudfield mcp)") +
 			row("edge key", "not pinned yet; the server pins it when it first connects") +
 			row("owner", "none; get a claim code with `"+selfupdate.ServerCommand()+" edge claim-code`") +
 			row("connection", "never connected: no server using "+dir+" has recorded an attempt to reach the edge") +

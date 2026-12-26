@@ -12,10 +12,9 @@ import { useCapability } from '@/store/hooks'
 import type { LaunchDraft } from './draft'
 import { LoginTrigger, useOwnLogins } from './login-picker'
 
-export function useCodexPicker({ agent, owner, account, permission, open, initial, disabled, onChange }: {
+export function useCodexPicker({ agent, owner, permission, open, initial, disabled, onChange }: {
   agent?: AgentInfo
   owner: string
-  account: string
   permission: Permission
   open: boolean
   initial: LaunchDraft['codexLogin']
@@ -27,7 +26,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
   const [attempt, setAttempt] = useState(0)
   const supported = useNamedCodex() && caps.hasMethod('run.launch')
   const binding = useCodexLogin(api, !!pick, 'picker')
-  const offered = open && !binding.waiting && supported && account === owner && agent?.name === 'codex' && agent.source === 'shipped' && agent.installed === true
+  const offered = open && !binding.waiting && supported && agent?.name === 'codex' && agent.source === 'shipped' && agent.installed === true
   const read = useOwnLogins(api, offered, attempt, 'codex')
   const named = read?.logins?.filter((item) => item.id.startsWith('lgn-')) ?? []
   const selected = named.find((item) => item.id === pick?.id && item.kind === pick.kind && item.name === pick.name)
@@ -99,7 +98,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
       title: `Private login / ${codexMethod(selected)}.`,
       children: (
         <>
-          <p>{selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login without fallback.</p>
+          <p>{selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login.</p>
           {row && (row.error || row.provider?.error) && <p className="wrap-anywhere">{windows.length ? 'Last read, not current' : 'Usage unavailable'}: {row.error || row.provider?.error}</p>}
           {windows.length > 0 && <LoginMeters label={`Login ${selected.name}`} windows={windows} now={Date.now()} compact />}
         </>

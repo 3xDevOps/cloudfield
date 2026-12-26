@@ -14,7 +14,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -350,37 +349,21 @@ func TestAccountMoveAfterConfinedStartKeepsWorkspaceEgress(t *testing.T) {
 	t.Parallel()
 	confiner := &fakeConfiner{}
 	confiner.set(true, nil)
-	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+	e, _, notes, _, second := newLoginMoveEnv(t, func(cfg *Config) {
 		delete(cfg.Harnesses, "claude")
 		cfg.Egress = fakeEgress{"HTTPS_PROXY": "http://172.30.0.1:3128"}
 		cfg.Carry = confiner
 	})
-	e.share(t)
-	ctx := t.Context()
 	startScheduler(t, e.sched)
 	<-e.sched.RecoveryReady()
-	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	run := e.launchOwn(t)
 	if spec := e.rt.byName(string(run.ID)).spec; !spec.Egress {
 		t.Fatal("the confined start is not behind the proxy")
 	}
 	confiner.set(false, nil)
-	if _, err = e.bus.Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: run.ID, Payload: events.RunUsageLimitPayload{
-		Message: "You've hit your session limit · resets 3pm (UTC)", SessionID: "sess-1",
-	}}); err != nil {
+	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the usage limit recorded", func() bool {
-		sc, scErr := e.sched.readSidecar(run.ID)
-		return scErr == nil && sc.UsageLimit != ""
-	})
-	if err = e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
-	e.rt.byName(string(run.ID)).exitNow(1)
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
@@ -389,15 +372,15 @@ func TestAccountMoveAfterConfinedStartKeepsWorkspaceEgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sched.Close() })
-	sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	sched.UseSubscriptionServices(SubscriptionServices{AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 	startScheduler(t, sched)
-
-	if spec := e.assertMovedToOwner(t, run.ID, notes); spec.Egress {
+	<-sched.RecoveryReady()
+	e.sched = sched
+	e.switchLogin(t, run.ID, second)
+	if spec := e.rt.byName(string(run.ID)).spec; spec.Egress {
 		t.Fatal("the unconfined replacement went behind the proxy with the workspace's egress control off")
 	}
-}
-
-// TestColdChildOfConfinedTakenOverParent holds that a subsession started
+} // TestColdChildOfConfinedTakenOverParent holds that a subsession started
 // cold, with no mark of its own, runs confined while its parent's newest
 // sandbox is confined.
 func TestColdChildOfConfinedTakenOverParent(t *testing.T) {

@@ -940,7 +940,7 @@ func TestRestartAsksTheOwnerOfAnUnaskedHeldStart(t *testing.T) {
 // starts it.
 func TestMoveRefusedAfterRemovalAsksOwner(t *testing.T) {
 	t.Parallel()
-	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+	e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) {
 		delete(cfg.Harnesses, "claude")
 		cfg.Egress = fakeEgress{}
 	})
@@ -952,7 +952,6 @@ func TestMoveRefusedAfterRemovalAsksOwner(t *testing.T) {
 	confiner := carry.NewConfiner(svc, e.db, noLFS{}, noForge{}, ci)
 	e.sched.SetConfiner(confiner)
 	e.sched.SetCarryStarts(svc)
-	e.share(t)
 	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
@@ -965,10 +964,7 @@ func TestMoveRefusedAfterRemovalAsksOwner(t *testing.T) {
 	}
 	e.confine(run.ID, true)
 	ci.after(reason.CIWrite)
-	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
-	if err = e.sched.ReportAgentState(ctx, run.ID, limit); err != nil {
-		t.Fatal(err)
-	}
+	e.switchLogin(t, run.ID, second)
 	var request carry.Request
 	waitFor(t, "the request to start the session", func() bool {
 		waiting, waitErr := svc.Waiting(ctx, run.ID)

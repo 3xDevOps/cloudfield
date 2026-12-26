@@ -413,7 +413,7 @@ func TestAMessageHeldForTheConversationOutlivesAMoveThatLetsGo(t *testing.T) {
 		t.Fatal("the first held message was never settled")
 	}
 	// The move waits for this lock before it is refused.
-	mu := e.sched.usageFallbackSeam().AuthorizationMu
+	mu := e.sched.subscriptionServices().AuthorizationMu
 	mu.Lock()
 	switched := make(chan error, 1)
 	go func() { switched <- e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, row.Account(), admitNow) }()

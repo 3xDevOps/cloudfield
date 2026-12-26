@@ -56,8 +56,7 @@ type MergeHarnessDefinition struct {
 }
 
 // MergeSettings are a member's settings, the ones a merge keeps from one
-// member and discards from the other. AccountSharedWith lists the members
-// the member shares its agent account with; MirrorWorkspaces the
+// member and discards from the other. MirrorWorkspaces lists the
 // workspaces whose mirror fetches with its GitHub connection. Home is
 // whether it has a home on the server: agent logins, git signing key and
 // saved files. A plan leaves out GitEmail.
@@ -69,7 +68,6 @@ type MergeSettings struct {
 	Image              string                   `json:"image,omitempty"`
 	HarnessDefinitions []MergeHarnessDefinition `json:"harness_definitions"`
 	ProfileHeads       []MergeProfileHead       `json:"profile_heads"`
-	AccountSharedWith  []string                 `json:"account_shared_with"`
 	MirrorWorkspaces   []string                 `json:"mirror_workspaces"`
 	Home               bool                     `json:"home"`
 }
@@ -103,7 +101,7 @@ type MergeMember struct {
 	OwnedWorkspaces   []string `json:"owned_workspaces"`
 	GrantedWorkspaces []string `json:"granted_workspaces"`
 	// Logins are the member's added logins; the absorbed member's move to
-	// the survivor, off for shares.
+	// the survivor.
 	Logins []MergeLogin `json:"logins"`
 }
 

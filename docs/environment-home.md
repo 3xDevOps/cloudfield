@@ -8,10 +8,6 @@ An [Isolated session](security.md#permission-tiers) can read your home.
 It writes changes to a temporary copy that goes away with the sandbox.
 A login stored in a single file can still refresh in place.
 
-On a [shared agent account](teams.md#agent-accounts), you keep your home,
-Git identity and GitHub login. Your session uses the account owner's agent
-login, which can be a [whole directory](security.md#account-sharing).
-It can also borrow the owner's installation read-only if you lack one.
 The [Assistant](assistant.md#first-use) has a separate home and sign-in.
 
 Where `cfd` is not found or is another program, type `cloudfield`
@@ -132,10 +128,8 @@ do not save the environment afterwards.
 The launch form offers an agent only when its executable is in your
 `~/.local/bin`. Cloudfield follows relative symlinks, and absolute ones under
 `/root` or `/home/aether`, that stay inside your home. Broken links, links
-outside the home and files without execute permission do not count. On a shared
-account the form uses the owner's installation when you have none, and the
-owner must have logged in. With none installed, the form offers **Set up an
-agent**.
+outside the home and files without execute permission do not count. With none
+installed, the form offers **Set up an agent**.
 
 Cloudfield updates a shipped agent in `~/.local/bin` in the background when a session
 launches, at most every 6 hours
@@ -146,10 +140,8 @@ launches, at most every 6 hours
 ## Connect GitHub
 
 Connect GitHub once so your sessions can push branches, open pull requests and sign
-commits with your credentials. Sharing an agent account does not give the other
-member's sessions your GitHub login, and the GitHub connection is separate from an
+commits with your credentials. The GitHub connection is separate from your
 agent's vendor login and your server sign-in.
-
 An admin connects in the dashboard: **Settings → GitHub → Connect GitHub**, or
 **Onboarding → Repository → From GitHub → Add GitHub repository**. Choose **Copy
 code and open GitHub**, enter the code on GitHub, approve and return. Cloudfield

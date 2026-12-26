@@ -54,10 +54,11 @@ Finished: review and the rest) are in [status-identity.md](status-identity.md#se
 | Environment | A member's own long-lived sandbox with their home, for installing agents and signing in. | the sandbox |
 | Permission prompts: Ask me, Always allow | Whether Cloudfield answers an agent's tool requests for you. | Auto-allow, Prompts, Answer tool requests automatically |
 | the agent's answer words | The options of one agent request in the agent's own words and order, such as Allow and Reject; the same words in the session and in Needs you. | Yes, No |
-| the Assistant | Cloudfield's own chat helper. Always a capital A. | the assistant; "the Assistant" for ChatGPT or Claude |
+| the Assistant | Cloudfield's own chat helper. Always a capital A. | the assistant; "the Assistant" for an external MCP client |
+| MCP connector | A supported MCP client's remote connection to Cloudfield. Name the client in setup steps and attribution. | a list of brands as the feature name; "any MCP client" |
 | sign in, signed in | The act, for Cloudfield and for agents. A command keeps its own word (`agent login`). | log in, logged in |
 | login | One saved agent credential: a Claude subscription, Console, ChatGPT or API key login. | sign-in, for a credential |
-| account | A member's Cloudfield account, whose logins and usage a launch runs on ("{name}'s account"). The vendor's side is a Claude account or a ChatGPT account. | a bare "account" for the vendor's side |
+| account | A member's Cloudfield account. The vendor's side is a Claude account or a ChatGPT account. | a bare "account" for the vendor's side |
 | edge | The relay that lets devices outside your network reach the server. Its page is Settings > Remote access. | an unexplained "edge" |
 | the dashboard your server hosts, the desktop app | Where the dashboard comes from. | gateway, hosted gateway |
 | control | Who is typing into a session's terminal or browser right now. Take control when it is free or the agent holds it; Request control when a person holds it; Release to hand it back. | Take over |
@@ -92,10 +93,10 @@ Anything past that one line goes to one of three places, picked by what it is.
 These stay on the surface, in one plain line where the person decides:
 
 - The consequence of an irreversible or permission-widening choice: delete, discard, close and archive, merging
-  members, Always allow, root access in a sandbox, the Assistant acting without approval cards, sharing agent logins,
-  a connector's right to stop and approve, updating as soon as a release ships.
-- Who pays: billed per use, and whose account.
-- Who can see it: workspace variables, side questions, captures, shared logins.
+  members, Always allow, root access in a sandbox, the Assistant acting without approval cards,
+  a connector's right to stop sessions, approve requests and merge pull requests, updating as soon as a release ships.
+- Who pays: whether the selected login is billed per use.
+- Who can see it: workspace variables, side questions, captures.
 - The real error, and the exact command that fixes it.
 - The current state: On or Off, which login, which account, which access level.
 
@@ -157,7 +158,7 @@ Layout and tone of each notice are in [surfaces.md](surfaces.md#toasts) and
 - **A failed toast** names what failed, then the real error after a colon, which does not count toward the 8 words:
   "Pause failed: the server did not answer".
 - **A banner or callout says what is wrong, then what to do,** one sentence each, then the button or the exact
-  command: "This server has no edge, so ChatGPT and Claude cannot reach it. An admin turns one on: Edge guide."
+  command: "This server has no edge, so remote MCP connectors cannot reach it. An admin can enable one: Edge guide."
 - **A notice that is not a problem** says what is new and what it gives: the title "Let agents use Docker", then
   "Containers run inside each session's sandbox, isolated from this server."
 - Something the person must act on later is not a toast; it is a request in Needs you or a callout.
@@ -273,16 +274,15 @@ Each row shows a wordy draft and the line that ships. The right column names the
 | Each question your sessions ask you shows up here once it closes, with what was decided. | Answered questions appear here. | An empty state says what fills it. |
 | Yes / No, on a tool request in Needs you | Allow / Reject, as in the session | The agent's own answer words, one name per thing. |
 | Blockers now, the rest every half hour | Needs you now, the rest every 30 minutes | Glossary term; digits and one unit. |
-| The agent, mode, model, account and fallback your launches start from, on every device. | Defaults for New session, on every device. | Lead with what it is; the page lists the rest. |
+| The agent, mode and model your launches start from, on every device. | Defaults for New session, on every device. | Lead with what it is; the page lists the rest. |
 | Needs iOS 16.4 or later. In Safari, tap Share (the square with an arrow; under ⋯ if hidden), then Add to Home Screen. Chrome on iOS can add it too. Open Cloudfield from the new icon and turn this on there. | Needs iOS 16.4 or later. Add Cloudfield to your home screen, then turn this on there. | Platform steps go to the guide, linked by its task. |
 | New conversations and launches won't use it. Sessions already started keep the text they were given. Server backups and update snapshots taken earlier may still contain it until replaced. The current assistant conversation keeps it until New conversation. Copies a connected app or agent made aren't removed. | New conversations and launches won't use it. Running sessions, the current conversation, earlier backups and copies made by connected apps or agents may keep it. | Shorter, and every consequence stays. |
-| Off, because a teammate's session here would be charged per use to {payer}. Turn it on to let sessions of teammates you share your account with run here. | Off: a teammate's session here would bill {payer} per use. | State first; who pays stays. |
 | Signed in as {who}. Deletes this login's files from the server, so no session starts or moves onto it again. It does not sign the login out at Anthropic: its sign-in stays valid there until Anthropic expires it or you revoke it. | Signed in as {who}. Deletes it from the server; no session will use it again. It stays signed in at Anthropic until it expires or you revoke it. | What is lost, what stays. |
 | Set in every new session's sandbox. Anyone who can launch a session here can print them inside it, secrets included. A secret's value is never shown on this page again. | Set in every new session's sandbox. Anyone who can launch here can read them, secrets included. Secret values are not shown again. | Who can see it stays. |
 | A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server. | A session is one agent on its own branch, in its own sandbox. | Define once; the hover card on "sandbox" holds the rest. |
 | Updating replaces the server binaries and restarts the server. Sessions keep going - the server reattaches to their sandboxes when it comes back - and attached terminals reconnect on their own. Clients update after the server. | The server restarts. Sessions keep running and terminals reconnect. Apps and the CLI update after. | One idea per sentence. |
 | Your machine could not reach the network at all, so nothing was asked of the server yet. Reconnect to wifi or your VPN, then try again. | This computer has no network. Reconnect to Wi-Fi or your VPN, then retry. | What is wrong, then what to do. |
-| {account} is not logged in to {agents}, so it cannot launch on this account. {account} logs in from their own Environment terminal; then open this dialog again. | {account} is not signed in to {agents}. Ask them to sign in, then reopen this dialog. | Sign in, not log in. |
+| You are not logged in to {agents}, so you cannot launch. Log in from your Environment terminal; then open this dialog again. | You are not signed in to {agents}. Sign in from Environment, then reopen this dialog. | Sign in, not log in. |
 | Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, on Agents or with {cli} agent logins auto {name} on. | Your only login has Automatic off, so this launch is refused. Turn it on in Agents or run `{cli} agent logins auto {name} on` | The command stays exact, in code font. |
 | Untracked files over 128 MiB stay in the checkout but are not in the diff. Delete them, move them out of the checkout, or add them to .gitignore to remove this notice. | Untracked files over 128 MiB are left out of the diff. Delete, move or .gitignore them to hide this. | The limit stays exact; the fix in a few words. |
 | The Assistant can help you manage sessions and answer questions. It uses a separate sign-in. Choose an agent below, or close this panel to keep working without the Assistant. | The Assistant manages sessions and answers questions. It needs its own login: choose an agent below. | No preamble; a credential is a login. |

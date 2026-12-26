@@ -241,30 +241,10 @@ func TestInvitationRevokeCardNamesInvitee(t *testing.T) {
 	}
 }
 
-// TestAccountRevokeStaysWithThePerson: stopping an account share moves the
-// teammate's sessions to another login, so only the member does it.
-func TestAccountRevokeStaysWithThePerson(t *testing.T) {
-	t.Parallel()
-	e := workspaceCardEnv(t)
-	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
-	params := protocol.AccountMemberParams{MemberID: string(bob.ID)}
-	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodAccountShare, repoParams(t, params)); perr != nil {
-		t.Fatal(perr)
-	}
-	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodAccountRevoke, params); perr == nil {
-		t.Error("account.revoke card made")
-	}
-	refusedWith(t, "account.revoke", runAdminCard(t, e, e.member.ID, protocol.MethodAccountRevoke, params, anyCard),
-		"account.revoke: only you stop sharing your account, with cloudfield account revoke; the Assistant does not")
-	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodAccountRevoke, repoParams(t, params)); perr != nil {
-		t.Fatalf("account.revoke by hand: %v", perr)
-	}
-}
-
 func addLogins(t *testing.T, e *testEnv, names ...string) {
 	t.Helper()
 	for _, name := range names {
-		if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: domain.LoginID("l-" + name), Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+		if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: domain.LoginID("l-" + name), Name: name, CreatedAt: time.Now()}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -278,13 +258,11 @@ func TestAssistantNeverChangesWhichLoginPays(t *testing.T) {
 	e := workspaceCardEnv(t)
 	addLogins(t, e, "work", "home")
 	calls := map[string]any{
-		protocol.MethodAgentLoginOrder:        protocol.AgentLoginOrderParams{Agent: "claude", LoginIDs: []string{"l-home", "l-work", "default"}},
-		protocol.MethodAgentLoginAutomatic:    protocol.AgentLoginAutomaticParams{Agent: "claude", LoginID: "l-work", Automatic: new(false)},
-		protocol.MethodAgentLoginRemove:       protocol.AgentLoginParams{Agent: "claude", LoginID: "l-work"},
-		protocol.MethodAgentLoginUsageCredits: protocol.AgentLoginUsageCreditsParams{Agent: "claude", LoginID: "l-work", UsageCredits: new(true)},
-		protocol.MethodAgentLoginUsageLimit:   protocol.AgentLoginUsageLimitParams{Agent: "claude", LoginID: "l-work", UsageLimit: new(60)},
+		protocol.MethodAgentLoginOrder:     protocol.AgentLoginOrderParams{Agent: "claude", LoginIDs: []string{"l-home", "l-work", "default"}},
+		protocol.MethodAgentLoginAutomatic: protocol.AgentLoginAutomaticParams{Agent: "claude", LoginID: "l-work", Automatic: new(false)},
+		protocol.MethodAgentLoginRemove:    protocol.AgentLoginParams{Agent: "claude", LoginID: "l-work"},
 	}
-	for _, method := range []string{protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginRemove, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit} {
+	for _, method := range []string{protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginRemove} {
 		if _, perr := adminCardFor(t, e, e.member.ID, method, calls[method]); perr == nil {
 			t.Errorf("%s card made", method)
 		}

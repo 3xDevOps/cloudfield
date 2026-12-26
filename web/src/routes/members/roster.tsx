@@ -9,14 +9,12 @@ import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { StatusMark } from '@/components/ui/status-dot'
 import { ApiError, codeDenied, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { isAdminRole } from '@/lib/permissions'
 import type { Member, MemberIdentities, WorkspaceAccess } from '@/lib/types'
 import { chevronTurn, cn } from '@/lib/utils'
-import { AccountSharingNote, SharingInfo, useAccountSharing } from '@/routes/members/account-sharing'
 import { SignedInDevices, signedIn } from '@/routes/members/devices'
 import { MemberAccessDialog } from '@/routes/members/member-access'
 import { AttachDialog, cannotSignIn } from '@/routes/members/no-github'
@@ -163,8 +161,6 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
   const [attaching, setAttaching] = useState<Member | null>(null)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const { failures, run } = useFailure()
-  const sharing = useAccountSharing(client)
-  const canShare = caps.hasMethod('account.share') && caps.hasMethod('account.revoke')
 
   const readMembers = useCallback(() => useStore.getState().readMembers(client.memberList()), [client])
   // Accepting an invitation publishes no member event, only the new member's device.
@@ -250,7 +246,6 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
     return n === 1 ? '1 workspace' : `${n} workspaces`
   }
   const workspacesShown = canAccess || (superAdmin && scoped && Object.keys(access).length > 0) || !!invitations?.some((i) => i.workspace_ids?.length)
-  const sharable = canShare && people.length > 1
   const strandedCount = people.filter(stranded).length
 
   const memberRow = (member: Member) => {
@@ -327,22 +322,6 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
                 )
                 : <span className="@min-[50rem]:px-2">No devices</span>)}
             </span>
-            <span className={cn(cell, 'gap-2 empty:@max-[50rem]:hidden')}>
-              {canShare && !you && (
-                <>
-                  <Switch
-                    size="compact"
-                    id={`share-${member.id}`}
-                    aria-label={`${member.display_name} can use my agent logins`}
-                    checked={sharing.shares(member.id)}
-                    disabled={sharing.pending.has(member.id)}
-                    onCheckedChange={() => sharing.toggle(member)}
-                  />
-                  <label htmlFor={`share-${member.id}`} className="whitespace-nowrap text-text @min-[50rem]:sr-only">Can use my agent logins</label>
-                </>
-              )}
-              {!you && sharing.sharesWithMe(member.id) && <Badge className="min-w-0">Shares with you</Badge>}
-            </span>
           </span>
           <span className="@max-[50rem]:absolute @max-[50rem]:top-2 @max-[50rem]:right-2">
             {canRemove && !you && (
@@ -377,11 +356,6 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
               ? 'None open'
               : `${counted(invitations.filter((i) => !i.provisional && expiresSoon(i.expires_at)).length, 'expires', 'expire')} within a day`,
           },
-          sharable && {
-            label: 'Use your agent logins',
-            value: people.filter((m) => m.id !== self?.id && sharing.shares(m.id)).length,
-            line: `${counted(people.filter((m) => m.id !== self?.id && sharing.sharesWithMe(m.id)).length, 'shares', 'share')} theirs with you`,
-          },
         ]} />
       )}
       {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
@@ -390,8 +364,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
           {error}
         </Callout>
       ))}
-      {sharable && <AccountSharingNote className="@min-[50rem]:hidden" />}
-      <MembersTable sharing={sharable && <>Uses my logins<SharingInfo /></>} workspaces={workspacesShown}>
+      <MembersTable workspaces={workspacesShown}>
         {pending.length > 0 && (
           <Group aria-label="Pending members" label="Needs an admin" count={pending.length} note="Asked to join from the tailnet."
             mark={superAdmin && <StatusMark tone="needs-you" size={12} label="Needs you" />}>
@@ -406,7 +379,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
                       line={<><Badge tone={superAdmin ? 'needs-you' : undefined}>Waiting for GitHub</Badge>{login && <span className="truncate">Tailscale login {login}</span>}</>}
                     />
                     <span className={cn(cell, '@max-[50rem]:pl-10.5')}><RoleText role={member.role} /></span>
-                    <span className="flex min-w-0 items-center justify-end gap-2 @max-[50rem]:w-full @min-[50rem]:col-span-4">
+                    <span className="flex min-w-0 items-center justify-end gap-2 @max-[50rem]:w-full @min-[50rem]:col-span-3">
                       {canRemove && <Button size="sm" variant="ghost" onClick={() => askRemove(member)}>Decline</Button>}
                       {superAdmin
                         ? (
@@ -424,7 +397,6 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
           </Group>
         )}
         <Group aria-label="People" label="Members" count={people.length}>
-          {sharing.hasNotices && <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-2">{sharing.notices}</div>}
           <ul className="flex min-w-0 flex-col">
             {[...people].sort((a, b) => Number(stranded(b)) - Number(stranded(a))).map(memberRow)}
           </ul>

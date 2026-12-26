@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/3xDevOps/cloudfield/internal/assistant/tools"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -97,9 +96,8 @@ func ruleStreakKey(offer *protocol.AssistantRuleOffer) string {
 // ruleKey is the key of the rule c may become, built only from c's typed
 // params as the tool socket resolved them and from the server's own records:
 // never from the task, message, reason or other text the assistant wrote.
-// A card on another member's session, one with automatic fallback while an
-// account is shared with the member (both OtherMember), one carrying a saved
-// preference, a card with a daily payload, and every method auto-approval
+// A card on another member’s session, one carrying a saved preference,
+// a daily card, and every method auto-approval
 // does not cover is never covered by a rule.
 func (s *Service) ruleKey(ctx context.Context, m *member, c protocol.AssistantConfirmation) (protocol.AssistantRuleKey, bool) {
 	if c.Daily != nil || !s.autoApprovable(c) {
@@ -122,14 +120,11 @@ func (s *Service) ruleKey(ctx context.Context, m *member, c protocol.AssistantCo
 		}
 		// The card shows everything a rule allows: these widen a launch
 		// beyond one agent on one account in one workspace.
-		if len(p.ExtraWorkspaceIDs) > 0 || len(p.FallbackAccountMemberIDs) > 0 || p.Children != "" || p.Limits != nil || p.CachedBase != "" {
+		if p.AccountMemberID != "" && p.AccountMemberID != string(m.id) || len(p.ExtraWorkspaceIDs) > 0 || len(p.FallbackAccountMemberIDs) > 0 || p.Children != "" || p.Limits != nil || p.CachedBase != "" {
 			return key, false
 		}
 		key.WorkspaceID, key.Agent, key.Mode, key.Model, key.Effort = p.WorkspaceID, p.Harness, p.Mode, p.Model, p.Effort
-		key.Permission, key.NoFallback = cmp.Or(p.Permission, "default"), p.NoFallback
-		if p.AccountMemberID != string(m.id) {
-			key.AccountMemberID = p.AccountMemberID
-		}
+		key.Permission = cmp.Or(p.Permission, "default")
 	case protocol.MethodRunInject, protocol.MethodRunKill:
 		id, err := protocol.DecodeParams[protocol.RunIDParams](c.Params)
 		if err != nil || id.RunID == "" {
@@ -196,41 +191,11 @@ func (s *Service) ruleWording(ctx context.Context, m *member, key protocol.Assis
 	if key.Effort != "" {
 		how = append(how, fmt.Sprintf("effort %q", key.Effort))
 	}
-	account := "your account"
-	if key.AccountMemberID != "" {
-		owner, err := s.sharedAccount(ctx, m, key.AccountMemberID)
-		if err != nil {
-			return "", err
-		}
-		if owner == "" {
-			return "", fmt.Errorf("account %s is not shared with you", key.AccountMemberID)
-		}
-		account = tools.AccountOf(owner)
-	}
-	wording := fmt.Sprintf("Always approve launches of %s (%s) in %s on %s, permission %s", agent, strings.Join(how, ", "), ws.Workspace.Name, account, key.Permission)
-	if key.NoFallback {
-		wording += ", no fallback"
-	}
-	return wording + ", for any task", nil
-}
-
-// sharedAccount names the owner of account when the member may launch on
-// it, or returns "" when they may not.
-func (s *Service) sharedAccount(ctx context.Context, m *member, account string) (string, error) {
-	accounts, err := callAs(ctx, s, m, protocol.MethodAccountList, struct{}{}, new(protocol.AccountListResult))
-	if err != nil {
-		return "", err
-	}
-	for _, a := range accounts.Accounts {
-		if a.ID == account {
-			return cmp.Or(a.DisplayName, a.ID), nil
-		}
-	}
-	return "", nil
+	return fmt.Sprintf("Always approve launches of %s (%s) in %s on your account, permission %s, for any task", agent, strings.Join(how, ", "), ws.Workspace.Name, key.Permission), nil
 }
 
 // inactive says why r no longer passes cards, or "" while it does: its
-// workspace is gone, or its account is no longer shared with the member.
+// workspace is gone or it names another member’s login.
 func (s *Service) inactive(ctx context.Context, m *member, r store.AssistantRule) (string, error) {
 	if r.Key.WorkspaceID != "" {
 		_, err := callAs(ctx, s, m, protocol.MethodWorkspaceGet, protocol.WorkspaceGetParams{WorkspaceID: r.Key.WorkspaceID}, new(protocol.WorkspaceGetResult))
@@ -242,14 +207,8 @@ func (s *Service) inactive(ctx context.Context, m *member, r store.AssistantRule
 			return "", err
 		}
 	}
-	if r.Key.AccountMemberID != "" {
-		owner, err := s.sharedAccount(ctx, m, r.Key.AccountMemberID)
-		if err != nil {
-			return "", err
-		}
-		if owner == "" {
-			return fmt.Sprintf("account %s is no longer shared with you", r.Key.AccountMemberID), nil
-		}
+	if r.Key.AccountMemberID != "" && r.Key.AccountMemberID != string(m.id) {
+		return unsharedReason, nil
 	}
 	return "", nil
 }

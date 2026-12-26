@@ -28,6 +28,9 @@ type ReservedRunStore interface {
 }
 
 func validateRun(r *domain.Run, op string) error {
+	if len(r.Fallback.Order) != 0 {
+		return fmt.Errorf("store: %s session: account fallback is not supported", op)
+	}
 	if !r.Status.Valid() {
 		return fmt.Errorf("store: %s session: invalid status %q", op, r.Status)
 	}
@@ -121,10 +124,6 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 	if err != nil {
 		return fmt.Errorf("store: create session: %w", err)
 	}
-	fallbackOrder, err := jsonText(r.Fallback.Order, "[]")
-	if err != nil {
-		return fmt.Errorf("store: create session: fallback order: %w", err)
-	}
 	startPR, err := jsonText(r.StartPR, "")
 	if err != nil {
 		return fmt.Errorf("store: create session: pull request: %w", err)
@@ -144,13 +143,13 @@ func (d *DB) createRun(ctx context.Context, r *domain.Run, reserved bool, also f
 		                   reason, branch, branch_source, working_branch, start_pr, worktree, protected, created_at, started_at,
 		                   finished_at, profile_snapshot_id, title, last_commit, last_commit_at,
 		                   harness_session_id, base_commit, base_branch, base_source, base_checked_at, acp,
-		                   status_changed_at, requested_account_member_id, fallback_disabled, fallback_order, model, effort, permission, prompt_policy, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare, machine, vm_generation, continued_branch)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		                   status_changed_at, requested_account_member_id, model, effort, permission, prompt_policy, via, cpu_limit, memory_limit_bytes, pids_limit, linear_issue_url, account_login, account_login_per_use, spare, machine, vm_generation, continued_branch)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, r.WorkspaceID, r.MemberID, r.AccountMemberID, r.HomeMemberID, r.Task, r.Harness, r.Mode, r.Status,
 		r.Reason, r.Branch, r.BranchSource, r.WorkingBranch, startPR, r.Worktree, r.Protected, createdAt, startedAt, finishedAt,
 		r.ProfileSnapshotID, r.Title, r.LastCommit, lastCommitAt, r.HarnessSessionID,
 		r.BaseCommit, r.BaseBranch, r.BaseSource, baseCheckedAt, r.ACP, createdAt,
-		r.RequestedAccountMemberID, r.Fallback.Disabled, fallbackOrder, r.Model, r.Effort, r.Permission, r.PromptPolicy, r.Via,
+		r.RequestedAccountMemberID, r.Model, r.Effort, r.Permission, r.PromptPolicy, r.Via,
 		r.Limits.CPUs, r.Limits.MemoryBytes, r.Limits.Pids, r.LinearIssueURL, r.AccountLogin, r.AccountLoginPerUse, r.Spare, r.Machine, r.VMGeneration,
 		r.WorkingBranch,
 	); err != nil {
@@ -205,7 +204,6 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		lastUsedAt            *int64
 		heldForOwnerAt        *int64
 		subsessionsEndedAt    *int64
-		fallbackOrder         string
 		startPR               string
 	)
 	if err := row.Scan(&r.ID, &r.WorkspaceID, &r.MemberID, &r.AccountMemberID, &r.HomeMemberID, &r.Task, &r.Harness,
@@ -214,7 +212,7 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		&r.LastCommit, &lastCommitAt, &r.HarnessSessionID, &r.BaseCommit, &r.BaseBranch,
 		&r.BaseSource, &baseCheckedAt, &archivedAt, &r.OutcomeUnseen, &r.FinishUnopened, &statusChangedAt,
 		&r.Review, &reviewChangedAt, &r.ACP,
-		&r.RequestedAccountMemberID, &r.Fallback.Disabled, &fallbackOrder, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
+		&r.RequestedAccountMemberID, &r.Model, &r.RefusedModel, &r.ModelError, &r.Effort, &r.Permission, &r.PromptPolicy, &r.Via,
 		&r.Children, &r.ChildrenSetBy, &r.Limits.CPUs, &r.Limits.MemoryBytes, &r.Limits.Pids, &r.LinearIssueURL, &r.AccountLogin, &r.AccountLoginPerUse, &r.Spare, &r.Machine, &r.VMGeneration, &r.AdoptionNeeded, &sandboxReleasedAt, &lastUsedAt, &heldForOwnerAt, &r.HeldReason, &r.UnansweredQuestions,
 		&r.UnackedMessages, &oldestUnacked,
 		&r.ParentRunID, &r.RootRunID, &r.ChildPurpose, &r.Detached, &r.OpenSubsessions, &subsessionsEndedAt); err != nil {
@@ -224,9 +222,6 @@ func scanRun(row interface{ Scan(...any) error }) (*domain.Run, error) {
 		if err := json.Unmarshal([]byte(startPR), &r.StartPR); err != nil {
 			return nil, fmt.Errorf("store: decode session pull request: %w", err)
 		}
-	}
-	if err := json.Unmarshal([]byte(fallbackOrder), &r.Fallback.Order); err != nil {
-		return nil, fmt.Errorf("store: decode session fallback order: %w", err)
 	}
 	r.CreatedAt = decodeTime(createdAt)
 	r.StartedAt = decodeTimePtr(startedAt)
@@ -252,7 +247,7 @@ const runCols = `runs.id, runs.workspace_id, runs.member_id, runs.account_member
 	runs.reason, runs.activity, runs.status_seq, runs.status_changed_seq, runs.branch, runs.branch_source, runs.working_branch, runs.start_pr, runs.worktree, runs.protected, runs.created_at, runs.started_at, runs.finished_at, runs.profile_snapshot_id,
 	runs.title, runs.last_commit, runs.last_commit_at, runs.harness_session_id, runs.base_commit, runs.base_branch, runs.base_source,
 	runs.base_checked_at, runs.archived_at, runs.outcome_unseen, runs.finish_unopened, runs.status_changed_at,
-	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.fallback_disabled, runs.fallback_order, runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
+	runs.review, runs.review_changed_at, runs.acp, COALESCE(runs.requested_account_member_id, ''), runs.model, runs.refused_model, runs.model_error, runs.effort, runs.permission, runs.prompt_policy, runs.via,
 	runs.children, runs.children_set_by,
 	runs.cpu_limit, runs.memory_limit_bytes, runs.pids_limit, runs.linear_issue_url, runs.account_login, runs.account_login_per_use, runs.spare, runs.machine, runs.vm_generation, runs.adoption_needed, runs.sandbox_released_at, runs.last_used_at, runs.held_for_owner_at, runs.held_reason`
 

@@ -20,7 +20,7 @@ import (
 // card offers no rule.
 func TestDailyLaunchCardOnlyNeverPassedByRuleOrAutoApproval(t *testing.T) {
 	svc, m, db, sock := newDailyRuleService(t)
-	plain := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Task: "fix the login flake"}
+	plain := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", Task: "fix the login flake"}
 	c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, plain)
 	if _, err := svc.ApproveAlways(t.Context(), "m1", c.ID); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestDailyLaunchCardOnlyNeverPassedByRuleOrAutoApproval(t *testing.T) {
 // card offers no rule, and saving one from it is refused.
 func TestDailyCardOffersNoRule(t *testing.T) {
 	svc, m, _, sock := newDailyRuleService(t)
-	plain := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Task: "fix the login flake"}
+	plain := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", Task: "fix the login flake"}
 	c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, plain)
 	if _, err := svc.ApproveAlways(t.Context(), "m1", c.ID); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestDailyCardOffersNoRule(t *testing.T) {
 // one a rule whose key names that effort passes.
 func TestDailyLaunchEffortKeepsRuleKey(t *testing.T) {
 	svc, m, _, sock := newDailyRuleService(t)
-	launch := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true, Effort: "high", Task: "fix the login flake"}
+	launch := protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", Effort: "high", Task: "fix the login flake"}
 	c, done := card(t, svc, sock, m, protocol.MethodRunLaunch, launch)
 	if c.Rule == nil || c.Rule.Key.Effort != "high" {
 		t.Fatalf("card rule = %+v, want one keyed on effort high", c.Rule)

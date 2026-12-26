@@ -1,20 +1,81 @@
 # Open source notices
 
-Cloudfield, including the Android app (packages `ai.cloudfield.android` and `io.aether.android`) and the
-dashboard it shows, is licensed under the GNU General Public License version
-3. The full text is [LICENSE](../LICENSE) in this repository, which the app's
-first screen links to. The source for the exact build a release ships is the
-tag that release was cut from.
+Cloudfield, including the Android app and dashboard, is distributed under the
+[GNU General Public License version 3](../LICENSE), without warranty to the
+extent permitted by law. You may modify and redistribute it under that license.
+Bundled components retain their own licenses.
 
-These notices cover the Android APK, dashboard assets, the edge binary
-(`aether-edge`), the separately distributed standard-environment and
-browser-companion images, and the agent skills in the repository. The APK
-does not contain the server or these container images. Each bundled dependency keeps its
-own license; Cloudfield's GPL-3.0 license does not replace those terms.
+## Find source and notices for your build
+
+Select the matching tag on the [releases page](https://github.com/3xDevOps/cloudfield/releases).
+Download **Source code** for Cloudfield’s files, including the build scripts,
+patches, dependency locks and [build instructions](../CONTRIBUTING.md#build-from-source).
+Match the commit in the release manifest and, for images, the platform and
+image digest. The checkout does not include the Linux source or all external
+dependencies. Don’t substitute the latest branch for the build you received.
+
+Supplemental application notices are available for
+[v0.8.7](https://github.com/3xDevOps/cloudfield/releases/download/v0.8.7/cloudfield-notices.txt),
+[v0.9.0-nightly.8](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0-nightly.8/cloudfield-notices.txt),
+[v0.9.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0/cloudfield-notices.txt),
+[v0.10.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.10.0/cloudfield-notices.txt),
+[v0.11.0](https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/cloudfield-notices.txt)
+and [v0.12.0-nightly.1](https://github.com/3xDevOps/cloudfield/releases/download/v0.12.0-nightly.1/cloudfield-notices.txt).
+These files were added after signing. Match your download to the checksums
+in the notice for your build.
+The v0.10.0 Play listing artwork uses
+[VT323](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/web/public/fonts/LICENSE-vt323.txt).
+The inventory below describes the **current source**. Earlier releases may not
+have the same components or files. If source or notices are missing, contact
+team@cloudfield.ai with the version, platform and download location.
+
+- The release build collects Go, dashboard and edge font notices in
+  `cloudfield-notices.txt`. The dashboard includes `/third-party-notices.txt`.
+- The Windows desktop ZIP includes `LICENSE.cloudfield.txt` and
+  `NOTICE.cloudfield.txt`, separate from `LICENSE.electron.txt` and
+  `LICENSES.chromium.html`.
+- The edge, standard and browser images include `LICENSE` and `NOTICE` under
+  `/usr/share/doc/cloudfield/`. The edge image adds Go and font notices.
+  The other two record installed distribution packages and corresponding
+  source package names and versions in `packages.tsv` there.
+- The separate Linux guest kernel is [GPL version 2 only with the Linux
+  syscall exception](https://www.kernel.org/doc/html/latest/process/license-rules.html).
+  Look for `aether-vmlinux-x86_64-source.tar` beside the matching kernel.
+  It includes the upstream source, license, effective configuration and
+  build instructions. It does not cover the container images.
+
+If you redistribute downloads, keep the applicable notices and licenses
+with them. Under GPLv3 section 6(d), offer equivalent access to the complete
+Corresponding Source at no extra charge. If hosted elsewhere, give clear
+instructions next to the download and keep the source available. A list of
+packages or a link to the latest upstream code is not a substitute. See
+[Distributing source and licenses](../CONTRIBUTING.md#distributing-source-and-licenses).
+
+## Earlier guest kernels
+
+Match the full SHA-256 of `aether-vmlinux-x86_64` in your verified release
+manifest to the table, including for a beta or nightly build. Each link
+provides the source and build instructions for that exact kernel, not the
+rest of the release. These supplements postdate the signed manifests.
+Check the separate `.sha256` files beside the downloads and compare the
+rebuilt kernel with the original signed digest.
+
+| Kernel SHA-256 | Linux source and build files |
+| --- | --- |
+| `70737206f4bfb62d60219793493188b49d5f6d104d2ef44d2eef9735d59a7560` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.11.0/aether-vmlinux-x86_64-source.tar) |
+| `46759a3ce9f9a8379100a3e43b5871aa1d1202d33c7394e5584232ff945053d8` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.10.0/aether-vmlinux-x86_64-source.tar) |
+| `645c2b157222f42b7930627257edd6f42270cad1a02c79e978279315f7d7b8d4` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.9.0-nightly.8/aether-vmlinux-x86_64-source.tar) |
+| `7917639678f38be9e665a73cc2f5e13c52913d004eae2f55c946aeace22071d7` | [Source archive](https://github.com/3xDevOps/cloudfield/releases/download/v0.8.7/aether-vmlinux-x86_64-source.tar) |
 
 ## In the APK
 
-The Android app bundles the client CLI, which embeds the dashboard. The
+The two Android builds are `cloudfield-android.apk` (`ai.cloudfield.android`)
+and `aether-android.apk` (`io.aether.android`). Setup links to the license and
+notices on the main branch. For the packaged GPL and Go and dashboard notices,
+see `assets/cloudfield-notices.txt` in the APK or `base/assets/cloudfield-notices.txt`
+in the Android App Bundle. Neither packages the server or container images.
+
+The app bundles the client CLI, which embeds the dashboard. The
 dashboard JavaScript runs on the phone. The server runs on the Linux host.
 The dashboard and Go dependencies are listed in
 [`web/package.json`](../web/package.json) and [`go.mod`](../go.mod), each
@@ -27,12 +88,11 @@ The Android app links these libraries, all under the Apache License 2.0:
 - `androidx.webkit:webkit`
 - `org.unifiedpush.android:connector`, by UnifiedPush
 
-Their transitive dependencies - the Kotlin standard library, kotlinx
-coroutines, the rest of androidx, Google's Tink, Gson and Error Prone
-annotations - are Apache-2.0 as well, except Protocol Buffers
-(`com.google.protobuf:protobuf-java`, through Tink), which is under the
-BSD 3-Clause licence below. The exact versions
-and their checksums are in
+Transitive dependencies include the Kotlin standard library, kotlinx
+coroutines, AndroidX, Google's Tink, Gson and Error Prone annotations
+(Apache-2.0), and Protocol Buffers (`com.google.protobuf:protobuf-java`,
+through Tink; BSD 3-Clause below). Gradle records versions and checksums
+for build and runtime dependencies in
 [`android/gradle/verification-metadata.xml`](../android/gradle/verification-metadata.xml);
 the direct ones are in
 [`android/gradle/libs.versions.toml`](../android/gradle/libs.versions.toml).
@@ -127,22 +187,19 @@ from:
 
 Simple Icons is CC0, but its
 [disclaimer](https://github.com/simple-icons/simple-icons/blob/16.38.0/DISCLAIMER.md)
-says that does not make every icon in it CC0. OpenAI, OpenCode and GitHub
-forbid changing their marks' colours, so Codex, OpenCode and Copilot glyphs,
-and the GitHub mark on the GitHub sign-in and connect buttons, only ever take
-the text colour; OpenCode's mark also keeps its 4:5
-proportions. GitHub retired the Copilot head in early 2026 and shows Copilot
-with its Invertocat
-([GitHub brand: Copilot](https://brand.github.com/brand-identity/copilot)).
-Google's brand guidance lists product icons under "Ask first"
-([Google brand guidance](https://about.google/brand-resource-center/guidance/)).
-The Gemini CLI guidelines say its assets "should not ever be altered" and
-that the icon "is for where the brand has to be separated from the product
-name"; the Antigravity press page gives files and no terms. So neither icon
-is redrawn or tinted with an agent colour. In colour, the dashboard shows
-Google's full-colour files as served, in `web/public/agents/`. Where every
-glyph is one colour, it draws the path of Google's own one-colour file in
-that row's colour.
+says that does not make every icon in it CC0. The table records sources,
+not permission to use a trademark or a claim of endorsement. See the
+[Anthropic](https://www.anthropic.com/legal/trademark-guidelines),
+[OpenAI](https://openai.com/brand/), [OpenCode](https://opencode.ai/brand)
+and [GitHub](https://brand.github.com/foundations/logo) guidelines.
+
+Gemini CLI and Antigravity are trademarks of Google LLC. Google provides
+[product icon](https://about.google/brand-resource-center/brand-elements/#product-icons)
+and [compatibility guidance](https://partnermarketinghub.withgoogle.com/brands/google/use-cases/product-co-branding/).
+The dashboard uses the full-colour Google files in `web/public/agents/`
+for colour views and renders monochrome paths in the UI colour elsewhere.
+Text and theme colours can differ from the original files. See [NOTICE](../NOTICE)
+for the oh-my-pi, Octicons and Lucide notices.
 
 The terminal uses [xterm.js](https://github.com/xtermjs/xterm.js), including its
 fit, search and web-links addons, under the
@@ -172,8 +229,9 @@ file unchanged, under the
 the mark is GitHub's trademark, and the dashboard draws the same path.
 
 Its device sign-in pages draw the `check`, `x` and `triangle-alert` icons of
-`lucide-react` 0.548.0, the icon set the dashboard uses, under the
-[ISC license](https://cdn.jsdelivr.net/npm/lucide-react@0.548.0/LICENSE).
+`lucide-react` 0.548.0, the icon set the dashboard uses. Its
+[license file](https://cdn.jsdelivr.net/npm/lucide-react@0.548.0/LICENSE)
+includes the ISC license and the MIT license for portions derived from Feather.
 
 ## In the standard environment image
 
@@ -183,8 +241,8 @@ per-file notices recorded in `/usr/share/doc/git/copyright`. The exact
 installed version is recorded in the image's dpkg database; the
 [Ubuntu Git package page](https://packages.ubuntu.com/noble/git) links its
 copyright record and corresponding source package, including Ubuntu's
-packaging and patches. Source packages are obtained from the Ubuntu archive;
-the image does not retain a separate upstream Git tarball or build recipe.
+packaging and patches. The package page may list a newer version. The
+image installs binaries, not the corresponding source packages.
 
 The other installed toolchains and Ubuntu packages are selected by
 [`images/standard/Dockerfile`](../images/standard/Dockerfile). Ubuntu packages

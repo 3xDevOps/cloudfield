@@ -65,7 +65,6 @@ describe('assistant model setting', () => {
     act(() => answer({ ...settings, model: 'sonnet', model_agent: 'claude' }))
     await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
     expect(trigger().textContent).toBe('Sonnet 5.5')
-    expect(api.agentModels).toHaveBeenCalledWith('claude', undefined, false)
   })
 
   it('ignores a model stored for another agent', async () => {

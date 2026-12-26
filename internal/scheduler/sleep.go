@@ -751,27 +751,24 @@ func (s *Scheduler) recordAwake(entry *supervised) error {
 	return nil
 }
 
-// checkWakeLogin refuses to wake a session whose container mounts a login
-// of an account with added logins that its launcher or owner may no longer
-// use, and hands the session to the revoke path, which stops it. Caller
-// holds entry.lifecycleMu.
+// checkWakeLogin validates the mounted login against the launcher, whose
+// home stays mounted across a handoff. Caller holds entry.lifecycleMu.
 func (s *Scheduler) checkWakeLogin(ctx context.Context, entry *supervised, run *domain.Run) error {
-	if err := s.operatorLogin(run.MemberID, run.Account(), run.Harness); err != nil {
+	if err := s.operatorLogin(runLauncher(run), run.Account(), run.Harness); err != nil {
 		return err
+	}
+	revoked, err := s.accountRevoked(ctx, run)
+	if err != nil {
+		return err
+	}
+	if revoked {
+		s.goMove(func() { s.stopRevokedRun(entry) })
+		return fmt.Errorf("%w: the launcher lost workspace access, so the session stops", ErrNoLiveEnvironment)
 	}
 	if run.Harness == "codex" && run.AccountLogin.Added() {
 		return s.checkCodexReuse(ctx, run)
 	}
-	logins, err := s.cfg.Store.ListAgentLogins(ctx, run.AccountMember(), run.Harness)
-	if err != nil || len(logins) == 0 {
-		return err
-	}
-	revoked, err := s.accountRevoked(ctx, run)
-	if err != nil || !revoked {
-		return err
-	}
-	s.goMove(func() { s.leaveRevokedAccount(entry) })
-	return fmt.Errorf("%w: the login this session is on is no longer shared with it, so the session stops", ErrNoLiveEnvironment)
+	return nil
 }
 
 // untilExit is ctx ending once cid's container exits, with the exit as its

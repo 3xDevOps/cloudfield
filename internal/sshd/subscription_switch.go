@@ -46,7 +46,11 @@ func (s *Server) runSubscriptionSwitch(ctx context.Context, member domain.Member
 	if p.AccountMemberID == "" {
 		return nil, invalidParams("account_member_id is required")
 	}
-	target := domain.Account{Member: domain.MemberID(p.AccountMemberID), Login: domain.LoginID(p.Login)}
+	account, perr := s.launchAccount(ctx, member, p.AccountMemberID)
+	if perr != nil {
+		return nil, perr
+	}
+	target := domain.Account{Member: account, Login: domain.LoginID(p.Login)}
 	if !target.Login.Added() {
 		target.Login = ""
 	}

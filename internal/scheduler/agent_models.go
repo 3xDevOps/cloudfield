@@ -82,8 +82,7 @@ var errNoModelsAnswer = errors.New("no answer")
 // A failed probe still answers, with its error and the last good list, cached
 // for a minute. A caller whose context ends first gets an empty list with
 // that error while the probe finishes in the background; Close cancels it and
-// waits for it. Another member's account is probed only while its owner's
-// terminal is running.
+// waits for it.
 func (s *Scheduler) AgentModels(ctx context.Context, member, account domain.MemberID, name string, refresh bool) (protocol.AgentModelsResult, error) {
 	none := protocol.AgentModelsResult{Source: protocol.ModelSourceNone, Models: []protocol.AgentModel{}}
 	if name != "claude" && name != "codex" {
@@ -100,11 +99,6 @@ func (s *Scheduler) AgentModels(ctx context.Context, member, account domain.Memb
 	if len(cli) == 0 {
 		return none, nil
 	}
-	if account != member && s.cfg.Homes != nil {
-		if _, err = s.accountLogins(ctx, account, profile); err != nil {
-			return protocol.AgentModelsResult{}, err
-		}
-	}
 	key := agentModelsKey{account, name}
 	if !refresh {
 		s.agentModelsMu.Lock()
@@ -114,8 +108,7 @@ func (s *Scheduler) AgentModels(ctx context.Context, member, account domain.Memb
 			return entry.result, nil
 		}
 	}
-	start := account == member
-	probe := s.modelProbes.DoChan(fmt.Sprintf("%s\x00%s\x00%t", account, name, start), func() (any, error) {
+	probe := s.modelProbes.DoChan(fmt.Sprintf("%s\x00%s", account, name), func() (any, error) {
 		s.mu.Lock()
 		if s.superCtx.Err() != nil {
 			s.mu.Unlock()
@@ -126,7 +119,7 @@ func (s *Scheduler) AgentModels(ctx context.Context, member, account domain.Memb
 		s.wg.Add(1)
 		s.mu.Unlock()
 		defer s.wg.Done()
-		return s.probeAgentModels(s.superCtx, key, cli[0], profile.EnvPassthrough, start), nil
+		return s.probeAgentModels(s.superCtx, key, cli[0], profile.EnvPassthrough), nil
 	})
 	select {
 	case got := <-probe:
@@ -168,12 +161,12 @@ func (s *Scheduler) expireAgentModels(account domain.MemberID, name string) {
 	s.agentModels[key] = entry
 }
 
-func (s *Scheduler) probeAgentModels(ctx context.Context, key agentModelsKey, executable string, passthrough []string, start bool) protocol.AgentModelsResult {
+func (s *Scheduler) probeAgentModels(ctx context.Context, key agentModelsKey, executable string, passthrough []string) protocol.AgentModelsResult {
 	now := s.cfg.Now().UTC()
 	s.agentModelsMu.Lock()
 	updates := s.agentModels[key].updates
 	s.agentModelsMu.Unlock()
-	list, err := s.execAgentModels(ctx, key, executable, passthrough, start)
+	list, err := s.execAgentModels(ctx, key, executable, passthrough)
 	var result protocol.AgentModelsResult
 	if err == nil {
 		result = protocol.AgentModelsResult{
@@ -249,25 +242,20 @@ func (s *Scheduler) readCodexModelsCache(account domain.MemberID) (modelList, st
 	return list, file.FetchedAt, nil
 }
 
-func (s *Scheduler) execAgentModels(ctx context.Context, key agentModelsKey, executable string, passthrough []string, start bool) (modelList, error) {
+func (s *Scheduler) execAgentModels(ctx context.Context, key agentModelsKey, executable string, passthrough []string) (modelList, error) {
 	script, args, parse := claudeModelsScript, []string{claudeModelsRequest}, parseClaudeModels
 	if key.name == "codex" {
 		script, parse = codexModelsScript, parseCodexModels
 		args = []string{fmt.Sprintf(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"cloudfield","version":%q}}}`, version.Version), codexModelsList}
 	}
-	if start {
-		startCtx, cancelStart := context.WithTimeout(ctx, agentModelsStartTimeout)
-		_, err := s.EnsureTerminal(startCtx, key.account)
-		cancelStart()
-		if err != nil {
-			return modelList{}, fmt.Errorf("%s models: %w", key.name, err)
-		}
+	startCtx, cancelStart := context.WithTimeout(ctx, agentModelsStartTimeout)
+	_, err := s.EnsureTerminal(startCtx, key.account)
+	cancelStart()
+	if err != nil {
+		return modelList{}, fmt.Errorf("%s models: %w", key.name, err)
 	}
 	sup := s.lookupLiveTerminal(key.account)
 	if sup == nil {
-		if !start {
-			return modelList{}, fmt.Errorf("%s models: the account owner's environment is not running; start it to list this login's models", key.name)
-		}
 		return modelList{}, fmt.Errorf("%s models: %w", key.name, ErrTerminalNotRunning)
 	}
 

@@ -33,8 +33,10 @@ Cloudfield found a login file. To check that the account works,
 
 ## Who pays for usage?
 
-Your agent provider handles billing. A subscription and an API key can
-have different limits. Check which account you’re using before starting
-a large task.
+Sign in with your own provider account. Your provider handles billing.
+A subscription and an API key can have different limits. Check which login
+you’re using before starting a large task. If you hit a limit, Cloudfield
+doesn’t automatically switch logins. A teammate who can steer your session
+can incur charges on your account.
 
 [Understand usage](../docs/insights.md#understand-usage)

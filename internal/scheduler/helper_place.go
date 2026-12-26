@@ -389,6 +389,8 @@ func (p helperPlacing) otherSession() string {
 		return "the parent was handed to its owner and still runs on the previous owner's home"
 	case p.Owner != parent.MemberID:
 		return "another owner than the parent's"
+	case p.Account.Member != p.Owner || !personalAccount(parent):
+		return "a subsession requires its owner's own login"
 	case p.Account.Member != parent.AccountMember():
 		return "another account than the parent's"
 	case p.Account.Login != parent.AccountLogin:

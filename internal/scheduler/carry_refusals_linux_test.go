@@ -22,7 +22,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // madeUpForgeToken has the shape of a GitHub token and was never issued.
@@ -82,7 +81,7 @@ func TestAgentNotShippedCannotBeCarried(t *testing.T) {
 // added Console login, cannot be carried.
 func TestSignInKeptInSettingsCannotBeCarried(t *testing.T) {
 	t.Parallel()
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	claude, _ := harness.Lookup("claude")
 	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, Harness: "claude"}
 	if why, detail, err := e.sched.agentReason(run, claude); why != reason.LoginSettings || detail != "File: ~/.claude.json" || err != nil {
@@ -389,7 +388,7 @@ func TestCarriedLowerHoldsTheParentsOfItsMounts(t *testing.T) {
 // file, the carried home's own.
 func TestCarriedAddedClaudeLoginHasOneAccountConfig(t *testing.T) {
 	t.Parallel()
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	claude, _ := harness.Lookup("claude")
 	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: work.Member, AccountLogin: work.Login, Harness: "claude", Permission: domain.PermissionDefault}
@@ -409,30 +408,6 @@ func TestCarriedAddedClaudeLoginHasOneAccountConfig(t *testing.T) {
 	}
 }
 
-// A carried session on a shared account whose owner holds the agent's
-// install, which its launcher does not, has that install.
-func TestCarriedSharedAccountLinksTheOwnersInstall(t *testing.T) {
-	t.Parallel()
-	e := newShareEnv(t, nil)
-	writeCarryHome(t, e.ownerHome)
-	if err := os.Chmod(filepath.Join(e.ownerHome, claudeVersion), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	claude, _ := harness.Lookup("claude")
-	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude", Permission: domain.PermissionDefault}
-	e.confine(run.ID, true)
-	plan, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := viewOf(t, plan).files[claudeVersion]; got != "made-up claude\n" {
-		t.Errorf("~/%s = %q, want the owner's install", claudeVersion, got)
-	}
-}
-
 // A start that is not confined, after a carried start of the same run
 // linked the account owner's install, binds nothing the carried start
 // made, at any permission: the links are gone, entries in its own /tmp
@@ -443,13 +418,10 @@ func TestCarriedSharedAccountLinksTheOwnersInstall(t *testing.T) {
 func TestOrdinaryStartAfterACarriedOneReachesNoLinkedInstall(t *testing.T) {
 	t.Parallel()
 	for _, permission := range []domain.Permission{domain.PermissionDefault, domain.PermissionRoot, domain.PermissionIsolated} {
-		e := newShareEnv(t, nil)
-		writeCarryHome(t, e.ownerHome)
-		if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-			t.Fatal(err)
-		}
+		e := newAccountEnv(t, nil)
+		writeCarryHome(t, e.adaHome)
 		claude, _ := harness.Lookup("claude")
-		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude", Permission: permission}
+		run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.member.ID, Harness: "claude", Permission: permission}
 		e.confine(run.ID, false)
 		if _, err := e.sched.BuildEnvironmentPlan(t.Context(), run, e.ws, e.member, claude, EnvironmentPurposeRun); err != nil {
 			t.Fatal(err)
@@ -607,79 +579,6 @@ func TestSymlinkedLoginGivesHomeLinksThroughConfine(t *testing.T) {
 	}
 }
 
-// On a shared account, the login checked is the account owner's.
-func TestSharedAccountLoginIsCheckedInTheOwnersHome(t *testing.T) {
-	t.Parallel()
-	e := newShareEnv(t, nil)
-	writeHomeFile(t, e.adaHome, agentLogin, agentLoginContent)
-	writeHomeFile(t, e.ownerHome, ".ssh/id_ed25519", "made-up key\n")
-	homeSymlink(t, e.ownerHome, "../.ssh/id_ed25519", agentLogin)
-	claude, _ := harness.Lookup("claude")
-	run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude"}
-	if why, detail, err := e.sched.agentReason(run, claude); why != reason.HomeLinks || detail != "File: ~/"+agentLogin || err != nil {
-		t.Errorf("reason = %q, %q, %v; want %q", why, detail, err, reason.HomeLinks)
-	}
-}
-
-// On a shared account, a login file the owner lacks comes from the
-// launcher's home and is checked there.
-func TestSharedAccountChecksTheLaunchersOwnLogin(t *testing.T) {
-	t.Parallel()
-	gemini, _ := harness.Lookup("gemini")
-	for name, linked := range map[string]bool{"plain": false, "symlink": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newShareEnv(t, nil)
-			writeHomeFile(t, e.ownerHome, ".gemini/settings.json", `{"security":{"auth":{"selectedType":"oauth-personal"}}}`)
-			if linked {
-				writeHomeFile(t, e.adaHome, ".ssh/id_ed25519", "made-up key\n")
-				homeSymlink(t, e.adaHome, "../.ssh/id_ed25519", ".gemini/oauth_creds.json")
-			} else {
-				writeHomeFile(t, e.adaHome, ".gemini/oauth_creds.json", "{}\n")
-			}
-			run := &domain.Run{ID: "run-carried", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "gemini"}
-			why, detail, err := e.sched.agentReason(run, gemini)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if linked && (why != reason.HomeLinks || detail != "File: ~/.gemini/oauth_creds.json") || !linked && why != "" {
-				t.Errorf("reason = %q, %q", why, detail)
-			}
-		})
-	}
-}
-
-// CarryReason answers for the account of the member's launch defaults
-// when it is one shared with them, and names that account.
-func TestCarryReasonOnALaunchDefaultAccount(t *testing.T) {
-	t.Parallel()
-	for name, shared := range map[string]bool{"shared": true, "not shared": false} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newShareEnv(t, nil)
-			writeHomeFile(t, e.ownerHome, ".ssh/id_ed25519", "made-up key\n")
-			homeSymlink(t, e.ownerHome, "../.ssh/id_ed25519", agentLogin)
-			writeHomeFile(t, e.adaHome, agentLogin, agentLoginContent)
-			if shared {
-				if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := e.db.PutLaunchDefaults(t.Context(), e.member.ID, store.LaunchDefaults{Agent: "claude", Account: e.owner.ID, Source: "member"}, 0); err != nil {
-				t.Fatal(err)
-			}
-			why, detail, err := e.sched.CarryReason(t.Context(), e.member.ID, "claude")
-			want, wantDetail := reason.Reason(""), ""
-			if shared {
-				want, wantDetail = reason.HomeLinks, "Account: "+e.owner.DisplayName+"\nFile: ~/"+agentLogin
-			}
-			if why != want || detail != wantDetail || err != nil {
-				t.Errorf("reason = %q, %q, %v; want %q, %q", why, detail, err, want, wantDetail)
-			}
-		})
-	}
-}
-
 // CarryReason answers for a member and an agent, before any start.
 func TestCarryReasonBeforeAStart(t *testing.T) {
 	t.Parallel()
@@ -720,35 +619,6 @@ func TestCarriedLaunchStillSchedulesTheUpdate(t *testing.T) {
 	waitHarnessUpdates(t, e)
 	if !scheduled {
 		t.Error("no update of the member home's install")
-	}
-}
-
-// A carried session on a shared account whose owner alone holds the
-// agent's install schedules no update: the update runs only in its
-// launcher's own home.
-func TestCarriedLaunchNeverUpdatesTheOwnersInstall(t *testing.T) {
-	t.Parallel()
-	e := newShareEnv(t, nil)
-	writeCarryHome(t, e.ownerHome)
-	if err := os.Chmod(filepath.Join(e.ownerHome, claudeVersion), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	claude, _ := harness.Lookup("claude")
-	run := &domain.Run{ID: "run-carried", WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude"}
-	plan := &EnvironmentPlan{Home: "/root", Confined: true, Mounts: []runtime.Mount{{HostPath: t.TempDir(), ContainerPath: "/root", Overlay: t.TempDir()}}}
-	e.sched.updateHarness(run, plan, claude)
-	e.sched.mu.Lock()
-	var homes []string
-	for key := range e.sched.harnessUpdates {
-		homes = append(homes, key.home)
-	}
-	e.sched.mu.Unlock()
-	waitHarnessUpdates(t, e.testEnv)
-	if slices.Contains(homes, e.ownerHome) {
-		t.Errorf("an update was scheduled in the account owner's home: %v", homes)
 	}
 }
 
@@ -893,13 +763,10 @@ func TestCarriedGitIdentitySignsWithoutIncludedPrograms(t *testing.T) {
 func TestOrdinaryStartReadsTheCarriedDirectoryOnlyInTheCarryScope(t *testing.T) {
 	t.Parallel()
 	confiner := &fakeConfiner{}
-	e := newShareEnv(t, func(cfg *Config) { cfg.Carry = confiner })
-	writeCarryHome(t, e.ownerHome)
-	if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
+	e := newAccountEnv(t, func(cfg *Config) { cfg.Carry = confiner })
+	writeCarryHome(t, e.adaHome)
 	claude, _ := harness.Lookup("claude")
-	run := &domain.Run{ID: "run-ordinary", MemberID: e.member.ID, AccountMemberID: e.owner.ID, Harness: "claude"}
+	run := &domain.Run{ID: "run-ordinary", MemberID: e.member.ID, AccountMemberID: e.member.ID, Harness: "claude"}
 	link := filepath.Join(e.sched.carriedDir(run.ID), carriedInstallPrefix+"x")
 	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
 		t.Fatal(err)

@@ -202,7 +202,7 @@ What each person redoes afterwards:
 - Member on the Android app: nothing.
 - Member on the desktop app: nothing.
 - Someone holding an unused join link: nothing; it works until it expires.
-- Claude or ChatGPT connector user: nothing. A connector registered at the
+- Remote MCP connector user: nothing. A connector registered at the
   old address keeps working (as of 2026-11-26), and new ones are added at the
   new address ([connectors.md](connectors.md#prerequisites)).
 
@@ -976,6 +976,15 @@ command lists the servers you can reach.
 cloudfield login && cloudfield servers
 ```
 
+On the Cloudfield-operated edge, selecting **Sign in with GitHub** above the
+notice means you agree to the [Terms of Service](https://cloudfield.ai/terms)
+and [Acceptable Use Policy](https://cloudfield.ai/acceptable-use). The edge
+records the agreement only after a successful GitHub sign-in. If you skipped
+the notice or the version changed, review the terms separately when prompted.
+You can still sign out or [delete your account](#deleting-an-account) without
+agreeing. This does not affect independently operated edges or grant device
+or connector access.
+
 Stay signed in to link a server. To sign out later, `cloudfield logout`
 revokes this device's token at the edge and deletes it here.
 
@@ -1415,9 +1424,10 @@ sign-in ([networking.md](networking.md#the-dashboard)).
 
 ### MCP connectors
 
-A server's MCP connector lets ChatGPT or Claude list, launch, message and stop
-sessions as a member ([connectors.md](connectors.md)). The edge forwards it at two
-URLs, and the server authenticates every request:
+A [supported MCP client](connectors.md#client-compatibility) can list,
+launch, message or stop sessions as a member, subject to the permissions
+they grant. The edge relays remote calls at two URLs. Both require the same
+client checks, and the server authenticates every request:
 
 - `https://<relay host>/mcp`, the universal URL every server on the edge
   shares. `cfd mcp` and `sudo cfd-server edge status` print it once the
@@ -1527,8 +1537,8 @@ Edge protocol 5 brings the reviewer account. A server before protocol 5
 refuses its assertion as malformed, so **Choose a server** lists such a
 server as too old and signs it none.
 
-TLS ends at the edge, because ChatGPT and Claude connect only to a host with a
-public certificate. A compromised edge, while it runs, can read and alter every
+TLS for remote MCP ends at the edge, unlike the end-to-end SSH connection.
+A compromised edge, while it runs, can read and alter every
 connector request and answer, including tokens and the pairing code typed on the
 consent page, and act as that connector's member. Its key can also sign an
 assertion for any member, as it can sign a grant.
@@ -2810,9 +2820,12 @@ id and an error ending `relay: an account deletion owed to the server came after
 this push`, and closes the control connection. The server connects again, receives
 the deletion, and pushes its whole directory, which the edge stores. The edge
 stores no member entry from a server's directory for an account while that
-server has a deletion pending for the account. The edge forgets a pending
-deletion when the server reports it applied it, or, as the oldest of more than
-1000 pending for that server, when another is recorded.
+server has a deletion pending for the account. The edge retains the request
+until the server confirms removal or the server itself is removed or blocked.
+If an older edge already discarded a request, ask the server administrator to
+check the link and revoke access directly. Upgrading cannot recreate lost requests.
+A legacy Google identity must also be unlinked by the administrator. Pending
+GitHub removals do not wait on identities from that retired provider.
 
 A directory that is wrong, rather than unstorable, shows in one of five ways:
 
@@ -2979,9 +2992,11 @@ restore that backup with the new binary or image (older releases have no
 check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> schema
 --json` and restore the backup when `supported` is below `compat_floor`.
 
-Schema 6 requires a binary that supports schema 6 or later, even when the
-receipt commands are off. To roll back to an earlier schema, restore the
-pre-upgrade backup. Changes since that backup will be lost.
+Schema 7 adds the Cloudfield edge's account agreement record. It retains
+schema 6 as its compatibility floor. Upgrade receipt readers together with
+the edge: they require the matching schema. A schema 6 edge does not enforce
+agreement. To roll back below schema 6, restore the pre-upgrade backup.
+Changes since that backup will be lost.
 
 #### Rolling back below signed control messages
 

@@ -1,12 +1,12 @@
 {
-  "store_schema": 6,
+  "store_schema": 7,
   "store_compat_floor": 6,
   "protocol": {
     "version": 7,
     "min_version": 1
   },
   "files": {
-    "images/edge/Dockerfile": "b80d023f5fc9369ee50d4876aa4a4f3fce6b995f4d1912ac04ed775a9f5bda7a",
+    "images/edge/Dockerfile": "0afa906917f3a083180e644344243ec141a3627251546e82184eeadf4c33a5d1",
     "packaging/edge/aether-edge.env.example": "fd4f5d6d885e1a664fee1b5437eb63257c18f79c7f989d4ca8ac120ddcee602b",
     "packaging/systemd/aether-edge.service": "056fe4e4d3e773ae9b99b3d3c85382ede0e883d4ddb2c3b63346766e69a3717f"
   },

@@ -23,17 +23,15 @@ const childUsage = `usage: aether-internal subsession <options|start|list|cancel
 Dispatch fresh-context subsessions on other agents and models, within what this
 session's owner allows, and manage them. A subsession cannot start subsessions.
   options [--harness <agent>]   whether you may start subsessions, the limits,
-                                and each agent and account with its state
+                                and each agent with its state
                                 (ready, exhausted, not-installed, not-signed-in,
                                 off: your session owner turned it off);
                                 --harness also lists that agent's models
   start --harness <agent> --purpose <words> (--task <text> | --task-file <path|->)
         [--model <id>] [--mode standard|enhanced|background]
-        [--account <member-id>] [--idempotency-key <key>]
+        [--idempotency-key <key>]
                                 start a subsession from your last published commit;
-                                commit first, uncommitted changes are not included;
-                                --account takes your session owner's account or
-                                one shared with them, as options lists
+                                commit first, uncommitted changes are not included
   list [--run-id <subsession>]  your subsessions with state, latest report, branch,
                                 and account
   cancel --run-id <subsession>  stop a subsession, or drop it from the queue
@@ -111,7 +109,6 @@ func childStart(ctx context.Context, socket string, args []string, in io.Reader,
 	fs.StringVar(&p.Harness, "harness", "", "agent")
 	fs.StringVar(&p.Model, "model", "", "model id")
 	fs.StringVar(&p.Mode, "mode", "", "standard, enhanced or background")
-	fs.StringVar(&p.AccountMemberID, "account", "", "account member ID")
 	fs.StringVar(&p.Purpose, "purpose", "", "3-8 words the dashboard shows")
 	task := fs.String("task", "", "the subsession's task")
 	taskFile := fs.String("task-file", "", "read the task from a file, or - for stdin")
@@ -206,14 +203,9 @@ Steps:
    asked about it once your session ends and can resume the subsession to save
    the work, or delete it with that work, which cannot be undone:
    aether-internal subsession discard --run-id <id>.
-Cloudfield starts a Claude Code subsession on the owner's first login that
-can serve its model, then tries shared accounts. A login billed per use
-comes last. An agent does not choose or name a login.
---account picks the owner's account or one a teammate shared with the owner,
-from the accounts options lists; a choice that is not signed in is refused
-with the reason. A choice the owner turned off (state off) is refused; pick
-one options lists as ready. This session's launch fallback can still move it
-to another account the owner left on, as for any launch.
+A subsession uses its owner's login. With the same agent it keeps the
+parent's login. Pick an agent that options lists as ready; agents cannot
+choose a login.
 A subsession cannot start subsessions.
 `
 

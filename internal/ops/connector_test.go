@@ -98,8 +98,7 @@ func newFake(t *testing.T) *fakeServer {
 		protocol.MethodRunChildren:       returns(protocol.RunChildrenResult{}),
 		protocol.MethodRunCloseCheck:     returns(protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{{RunID: "run-1"}}}),
 		protocol.MethodLaunchDefaultsGet: returns(protocol.LaunchDefaultsResult{}),
-		protocol.MethodAccountList: returns(protocol.AccountListResult{Accounts: []protocol.Member{{ID: "mem-me", DisplayName: "Me"},
-			{ID: "mem-ada", DisplayName: "Ada"}}}),
+		protocol.MethodAccountList:       returns(protocol.AccountListResult{Accounts: []protocol.Member{{ID: "mem-me", DisplayName: "Me"}}}),
 	}}
 }
 

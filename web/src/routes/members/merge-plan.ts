@@ -59,7 +59,7 @@ export function acceptOutcome(proposal: MergeProposal & { plan: MergePlan }, dis
 }
 
 /** What a merge discards from a member's settings, one line each. */
-export function settingsLines(settings: MergeSettings, names: { member: (id: string) => string; workspace: (id: string) => string }): string[] {
+export function settingsLines(settings: MergeSettings, names: { workspace: (id: string) => string }): string[] {
   return [
     `Display name ${settings.display_name}`,
     `Colour ${settings.color}`,
@@ -68,7 +68,6 @@ export function settingsLines(settings: MergeSettings, names: { member: (id: str
     settings.image && `Saved environment image ${settings.image}`,
     settings.harness_definitions.length > 0 && `Custom agents: ${settings.harness_definitions.map((h) => h.name).join(', ')}`,
     settings.profile_heads.length > 0 && `Saved agent profiles: ${settings.profile_heads.map((p) => p.harness).join(', ')}`,
-    settings.account_shared_with.length > 0 && `Agent account shared with ${settings.account_shared_with.map(names.member).join(', ')}`,
     settings.mirror_workspaces.length > 0 && `GitHub connection used by the mirror of ${settings.mirror_workspaces.map(names.workspace).join(', ')}`,
     settings.home && 'Home on the server (default agent logins, files) and git signing key, archived on the server',
   ].filter((line): line is string => Boolean(line))

@@ -9,7 +9,7 @@ import { signInAdmin } from './harness/setup'
 
 test.use({ viewport: { width: 390, height: 844 } })
 
-const wording = 'Always approve launches of Claude Code (Enhanced, model "claude-opus-5-5", effort "high") in api on your account, permission isolated, no fallback, for any task'
+const wording = 'Always approve launches of Claude Code (Enhanced, model "claude-opus-5-5", effort "high") in api on your account, permission isolated, for any task'
 
 test('a launch card shows its whole title and every row it covers before Always approve, inside the screen', async ({ page, aether }) => {
   const alice = await aether.member('alice')
@@ -17,8 +17,8 @@ test('a launch card shows its whole title and every row it covers before Always 
   const card = {
     id: 'conf-1',
     method: 'run.launch',
-    summary: 'Launch claude (acp, model claude-opus-5-5, effort high) in Payments: "Phase 2", no fallback, permission isolated: "Reconcile the ledger export with the settlement report and add a regression test for the rounding bug". The assistant\'s reason: "The export and the report disagree by one cent on 14 invoices."',
-    params: { workspace_id: 'ws-scripted', harness: 'claude', mode: 'acp', model: 'claude-opus-5-5', effort: 'high', permission: 'isolated', no_fallback: true, task: 'Reconcile the ledger export with the settlement report and add a regression test for the rounding bug' },
+    summary: 'Launch claude (acp, model claude-opus-5-5, effort high) in Payments: "Phase 2", permission isolated: "Reconcile the ledger export with the settlement report and add a regression test for the rounding bug". The assistant\'s reason: "The export and the report disagree by one cent on 14 invoices."',
+    params: { workspace_id: 'ws-scripted', harness: 'claude', mode: 'acp', model: 'claude-opus-5-5', effort: 'high', permission: 'isolated', task: 'Reconcile the ledger export with the settlement report and add a regression test for the rounding bug' },
     reason: 'The export and the report disagree by one cent on 14 invoices.',
     created_at: new Date().toISOString(),
     expires_at: new Date(Date.now() + 600_000).toISOString(),
@@ -35,7 +35,7 @@ test('a launch card shows its whole title and every row it covers before Always 
   const sheet = page.getByRole('dialog', { name: 'Assistant' })
   const always = sheet.getByRole('button', { name: wording })
   await expect(always).toBeVisible()
-  await expect(sheet.getByText('Launch claude (acp, model claude-opus-5-5, effort high) in Payments: "Phase 2", no fallback, permission isolated', { exact: true })).toBeVisible()
+  await expect(sheet.getByText('Launch claude (acp, model claude-opus-5-5, effort high) in Payments: "Phase 2", permission isolated', { exact: true })).toBeVisible()
   // Only the sheet's own slide moves its box; the card's expiry bar inside it re-transitions every second.
   await sheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
 

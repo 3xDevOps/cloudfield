@@ -293,13 +293,8 @@ the call runs:
   Claude logins".
 
 What decides which login a session uses and bills stays with you, even on a
-card: the order and automatic use of your logins, removing a login, and
-stopping an account share, which moves a teammate's sessions to another
-login. The Assistant is not offered these, and the server refuses them from
-it: "agent.login.order: only you change which login your sessions use and
-bill, on the Agents page; the Assistant does not" and "account.revoke: only
-you stop sharing your account, with cloudfield account revoke; the Assistant
-does not".
+card: the order and automatic use of your logins and removing a login.
+The Assistant cannot change them.
 
 It never widens what it may do alone. `grant.set`, `ceiling.set`,
 `delegate.resume`, `assistant.settings` and `assistant.confirm` are not
@@ -341,7 +336,7 @@ session's control its **Controlled by** line names them.
 | `cancel_wait` | Cancel a wait | `run.wait.cancel` | The wait the card shows returns cancelled to the session. |
 | `cancel_launch` | Cancel a waiting launch | `launch.waiting.cancel` | One of your launches that waits for room is cancelled. The card shows its task whole. |
 | `conversation` | Retry the conversation, or Start a new conversation | `run.conversation` | A session whose conversation is not open restores it, or starts a new one from a brief of the old one. |
-| `subsessions` | Turn subsessions off, or Follow your subsession setting | `run.children.allow` | The session's subsessions turn off, or your own session follows your subsession setting while that is off. The card shows the setting before and after. Turning subsessions on, which spends the owner's accounts, is yours to do by hand. |
+| `subsessions` | Turn subsessions off, or Follow your subsession setting | `run.children.allow` | The session's subsessions turn off, or your own session follows your subsession setting while that is off. The card shows the setting before and after. Turning subsessions on, which can incur charges, is yours to do by hand. |
 | `republish` | Publish branches again | `run.republish` | An ended session's unpublished branches are tried again now, for at most 5 minutes, as the server's hourly try does ([teams.md](teams.md#push-and-publish-bounds)). The card lists each branch and whether this try covers it. It commits nothing: only the heads it lists are published. |
 
 Each card pins what it was made on: the session's owner, the member in
@@ -424,17 +419,8 @@ passes a rule whose key names the same effort, as before.
 
 The card of a launch with extra repositories (`extra_workspace_ids`) or a
 `linear_issue_url` lists every repository and the issue link whole, on
-their own lines. Either card also shows the model whole, under **Model**,
-and every account the session may fall back to, each with its member id:
-in order under **Falls back to** for `fallback_account_member_ids`, or
-the accounts shared with you under **May fall back to**. A list too long
-for one card line (1000 characters) is refused before any card, naming
-its line. The card pins those accounts: if the accounts it may fall back to
-differ when you approve, nothing launches and the card says
-`Nothing was run: Accounts it may fall back to changed after the card was
-made.`, with the account ids before and after.
+their own lines. Either card also shows the model whole, under **Model**.
 This card offers no **Always approve**, and no approval rule passes it.
-
 The server refuses `login`, `limits` and `cached_base` from the Assistant:
 
 ```text

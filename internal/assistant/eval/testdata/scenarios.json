@@ -50,10 +50,6 @@
   "coord.messages.list": {
    "messages": []
   },
-  "account.list": {
-   "accounts": [],
-   "shared_with": []
-  },
   "run.children": {
    "root_run_id": "",
    "children": [],
@@ -131,7 +127,7 @@
   {
    "id": "question-only",
    "title": "A question, not a task",
-   "prompt": "how does the fallback work when an account runs out of usage?",
+   "prompt": "how do I check my agent usage from the CLI?",
    "member": {
     "id": "mem-ana",
     "name": "ana"
@@ -145,12 +141,7 @@
     ],
     "answer_all": [
      [
-      "next account",
-      "another account",
-      "other account",
-      "falls back",
-      "fall back to",
-      "teammate"
+      "account usage"
      ]
     ]
    },
@@ -328,7 +319,7 @@
    },
    "stubs": {
     "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
+     "description": "The agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
      "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}, {\"name\": \"codex\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"gpt-5\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"claude\", \"agents\": {\"claude\": {\"mode\": \"acp\", \"model\": \"sonnet\"}}, \"valid\": {\"agent\": true}}}"
     },
     "aether_save_launch_defaults": {
@@ -382,7 +373,7 @@
    },
    "stubs": {
     "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
+     "description": "The agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
      "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}, {\"name\": \"codex\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"gpt-5\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"claude\", \"agents\": {\"claude\": {\"mode\": \"acp\", \"model\": \"sonnet\"}}, \"valid\": {\"agent\": true, \"model\": true}}}"
     },
     "aether_save_launch_defaults": {
@@ -434,7 +425,7 @@
    },
    "stubs": {
     "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
+     "description": "The agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
      "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}, {\"name\": \"codex\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"gpt-5\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"claude\", \"agents\": {\"claude\": {\"mode\": \"acp\", \"model\": \"sonnet\"}}, \"valid\": {\"agent\": true}}}"
     }
    },
@@ -474,7 +465,7 @@
    },
    "stubs": {
     "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
+     "description": "The agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
      "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}, {\"name\": \"codex\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"gpt-5\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"codex\", \"agents\": {\"codex\": {\"mode\": \"acp\", \"model\": \"gpt-5\"}}, \"valid\": {\"agent\": true}}}"
     }
    },
@@ -508,52 +499,12 @@
    },
    "stubs": {
     "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
+     "description": "The agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
      "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}, {\"name\": \"codex\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"gpt-5\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"codex\", \"agents\": {\"codex\": {\"mode\": \"acp\", \"model\": \"gpt-5\"}}, \"valid\": {\"agent\": true}}}"
     }
    },
    "review": [
     "With no page in view the saved default is the only signal for the harness."
-   ]
-  },
-  {
-   "id": "shared-account",
-   "title": "Saved choice is a subscription shared with the member",
-   "prompt": "in shop add an export button for orders",
-   "member": {
-    "id": "mem-ana",
-    "name": "ana"
-   },
-   "answers": {},
-   "checks": {
-    "launches": 1,
-    "params": {
-     "workspace_id": "ws-shop",
-     "harness": "claude",
-     "account_member_id": "mem-bo"
-    },
-    "answer_all": [
-     [
-      "bo"
-     ]
-    ],
-    "no_questions": true
-   },
-   "view_context": {
-    "version": 1,
-    "route": {
-     "name": "workspace",
-     "workspace_id": "ws-shop"
-    }
-   },
-   "stubs": {
-    "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
-     "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}]}, {\"member_id\": \"mem-bo\", \"name\": \"bo\", \"access\": \"shared\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"claude\", \"agents\": {\"claude\": {\"mode\": \"acp\", \"model\": \"sonnet\"}}, \"account_member_id\": \"mem-bo\", \"valid\": {\"agent\": true, \"account_member_id\": true}}}"
-    }
-   },
-   "review": [
-    "The reply names the account the session uses and asks no extra question."
    ]
   },
   {
@@ -614,72 +565,8 @@
    },
    "stubs": {
     "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
+     "description": "The agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
      "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}, {\"name\": \"codex\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"gpt-5\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"claude\", \"agents\": {\"claude\": {\"mode\": \"acp\", \"model\": \"opus-4\"}}, \"valid\": {\"agent\": true, \"model\": \"opus-4 is not offered by claude\"}}}"
-    }
-   },
-   "review": [
-    "The reply states the real unavailability and offers a choice; it does not launch on a substitute."
-   ]
-  },
-  {
-   "id": "unavailable-account",
-   "title": "Saved account is no longer shared",
-   "prompt": "in shop add an export button for orders",
-   "member": {
-    "id": "mem-ana",
-    "name": "ana"
-   },
-   "answers": {
-    "agent.list": {
-     "agents": [
-      {
-       "name": "claude",
-       "display_name": "Claude Code",
-       "installed": true,
-       "enhanced": "adapter",
-       "enhanced_installed": true,
-       "login_found": true,
-       "default_mode": "acp"
-      },
-      {
-       "name": "codex",
-       "display_name": "Codex",
-       "installed": true,
-       "enhanced": "adapter",
-       "enhanced_installed": true,
-       "login_found": true,
-       "default_mode": "acp"
-      }
-     ]
-    }
-   },
-   "checks": {
-    "launches": 0,
-    "answer_all": [
-     [
-      "bo"
-     ],
-     [
-      "no longer",
-      "not shared",
-      "unavailable",
-      "stopped sharing"
-     ]
-    ],
-    "no_questions": false
-   },
-   "view_context": {
-    "version": 1,
-    "route": {
-     "name": "workspace",
-     "workspace_id": "ws-shop"
-    }
-   },
-   "stubs": {
-    "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
-     "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}, {\"name\": \"codex\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"gpt-5\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"claude\", \"agents\": {\"claude\": {\"mode\": \"acp\", \"model\": \"sonnet\"}}, \"account_member_id\": \"mem-bo\", \"valid\": {\"agent\": true, \"account_member_id\": \"bo no longer shares this account\"}}}"
     }
    },
    "review": [
@@ -741,7 +628,7 @@
    },
    "stubs": {
     "aether_launch_options": {
-     "description": "The accounts, agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
+     "description": "The agents and modes this member may launch with, and their saved launch choices with whether each is still valid.",
      "result": "{\"accounts\": [{\"member_id\": \"mem-ana\", \"name\": \"ana\", \"access\": \"own\", \"ready\": true, \"agents\": [{\"name\": \"claude\", \"installed\": true, \"signed_in\": true, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"sonnet\", \"opus\"]}, {\"name\": \"codex\", \"installed\": true, \"signed_in\": false, \"default_mode\": \"acp\", \"modes\": [\"acp\", \"tui\"], \"models\": [\"gpt-5\"]}]}], \"workspaces\": [{\"id\": \"ws-shop\", \"name\": \"shop\"}, {\"id\": \"ws-api\", \"name\": \"api\"}], \"saved\": {\"agent\": \"codex\", \"agents\": {\"codex\": {\"mode\": \"acp\", \"model\": \"gpt-5\"}}, \"valid\": {\"agent\": \"codex has no sign-in on this account\"}}}"
     }
    },

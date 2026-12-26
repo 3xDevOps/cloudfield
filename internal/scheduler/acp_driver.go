@@ -679,7 +679,7 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	// A message whose instructions carry a pack holds the ownership held
 	// here while it is sent, so a pack still waiting is still owed.
 	if !owed && (latest == nil || latest.FirstMessage != store.KnowledgeFirstMessageWaiting) {
-		profile, _, perr := d.s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+		profile, _, perr := d.s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 		if perr != nil {
 			return perr
 		}
@@ -1557,8 +1557,7 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 				d.s.mu.Lock()
 				d.s.setUsageLimitLocked(entry, message)
 				d.s.mu.Unlock()
-				// The move stops this session, which waits for this
-				// callback to return.
+				// The session waits for this callback before it can stop.
 				d.s.goMove(func() { d.usageLimit(entry, r, oneShot, st, message) })
 				return
 			}
@@ -1616,9 +1615,6 @@ func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acp
 		OnTitle:    func(title string) { d.s.setRunTitle(runID, title) },
 		Cost:       cost,
 		OnSpend:    func(sp acphost.Spend) { d.charge(entry, sp) },
-		OnUsageCredits: func(using bool) {
-			d.s.UsageCredits(run.Account(), run.Harness, using)
-		},
 		OnCleared: func() {
 			if c := d.s.coordinationSeam(); c != nil && c.enabled {
 				c.svc.ConversationCleared(runID)

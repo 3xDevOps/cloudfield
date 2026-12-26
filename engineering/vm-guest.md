@@ -1003,16 +1003,6 @@ whole package.
   `versions/<version>`, so `claude update` can still add a version beside it.
 - An Isolated session's disk is built from the member's home, not from its
   overlay, so it hides a version the session installed in its overlay.
-- A session on a shared account whose member has no installation of the
-  agent runs the account owner's, mounted read-only from the owner's home:
-  `~/.local/bin` at `~/.aether/account/bin`, `~/.local/lib` at
-  `~/.aether/account/lib`, and the agent's install directory, such as
-  `~/.local/share/claude`, at its own path. Its program disk is the
-  owner's, the one the owner's own sessions attach, bound where those
-  mounts show the program. A program outside those directories gets no
-  disk, so the disk shows the session only files the mounts already do. A
-  session launched after the share is revoked gets neither the mounts nor
-  the disk.
 
 ## Forwarded sockets
 
@@ -2680,8 +2670,7 @@ its parent. A subsession takes a VM of its own when:
 
 - the switch is off, or the parent's VM is on another machine;
 - the parent was handed off and still runs on the previous owner's home;
-- its owner, account or login is not the parent's, also after a launch fell
-  back to another login;
+- its owner or chosen login is not the parent's;
 - its agent is not the parent's, or either of the two is not Enhanced;
 - its permission is not the parent's;
 - the parent runs as a carried session;
@@ -2701,7 +2690,7 @@ its parent. A subsession takes a VM of its own when:
   its session do not hold against root;
 - the VM holds as many helpers as `-helpers-per-vm`, or as the parent may
   have live;
-- the parent is changing account or mode, or is ending, or its last place
+- the parent is switching login or mode, or is ending, or its last place
   is held by another launch (`holdHelperPlace`). The launch logs the
   reason;
 - a spare VM was reserved for it when it was accepted, because the VM was
@@ -2709,8 +2698,8 @@ its parent. A subsession takes a VM of its own when:
   logs the reason.
 
 `internal/children` asks twice: when the subsession is accepted, so one
-that needs no VM takes no spare, and again once its launch knows the
-account and login it ends on, under the lock a handoff takes. The second
+that needs no VM takes no spare, and again once its launch knows which
+of the member's logins to use, under the lock a handoff takes. The second
 answer holds: the launch carries `LaunchOptions.HelperHost`.
 
 From that answer until the helper's row is written the launch holds a
@@ -2854,7 +2843,7 @@ at most: then it fails, saying that another operation on the subsession,
 as an earlier publish still being received, has not finished.
 Finding the guest has the limit an end gives it. What takes the session's
 lifecycle lock waits until the thaw: a pause, a resume, an operator's
-hold, a switch of mode or account, a new conversation and the session's
+hold, a switch of mode or login, a new conversation and the session's
 end. A prompt to a session that runs takes neither lock and does not
 wait. So that those wait no longer than they must, a publish asks for the
 quiesce and the park once where an end asks three times; the thaw keeps
@@ -3089,7 +3078,7 @@ with `-shared-helpers`:
   (`authorizationMu`), lets go of that lock, asks for the move, takes it
   again and makes every check again before it changes the owner. A handoff
   its first checks refuse moves nothing. The move takes the session's
-  lifecycle lock and then the subsession's, which a change of account
+  lifecycle lock and then the subsession's, which a login switch
   holds while it waits for `authorizationMu`. The read lock on the
   workspace that every guarded call holds stays held during the move.
 - The move is a cleanup without its clock. It publishes as a report does,
@@ -3197,7 +3186,7 @@ Claude Code runs beside a session today (`placeHelper`):
 
 The session's own handoff stays refused while a row beside it is not
 `removed`. The host and the helper also refuse what would move or rebuild
-the VM (`sharedVMRefusalLocked`): a mode switch, a change of account and
+the VM (`sharedVMRefusalLocked`): a mode switch, a login switch and
 the start of a new sandbox. A server that starts reads the live rows
 before it takes up any session (`readLeftHelpers`), so these hold after a
 restart too. A person's pause of the host freezes its helpers with it.

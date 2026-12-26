@@ -104,10 +104,8 @@ export function signedOutState(agent: AgentInfo): string {
   return agent.login_blocks_launch ? 'Signed out' : 'Sign-in refused'
 }
 
-export function signedOutTitle(agent: AgentInfo, owner?: string): string {
-  const whose = owner ? `${owner}'s ${label(agent)}` : label(agent)
-  if (agent.login_blocks_launch) return owner ? `${whose} login is signed out` : `${whose} is signed out`
-  return owner ? `${whose} sign-in was refused` : `${whose}'s sign-in was refused`
+export function signedOutTitle(agent: AgentInfo): string {
+  return agent.login_blocks_launch ? `${label(agent)} is signed out` : `${label(agent)}'s sign-in was refused`
 }
 
 export function ready(agent: AgentInfo): boolean {

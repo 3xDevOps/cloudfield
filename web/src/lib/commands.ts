@@ -725,9 +725,9 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
   if (ctx.cap.hasMethod('connector.list')) {
     list.push({
       id: 'connectors',
-      label: 'Connect ChatGPT or Claude',
+      label: 'Connect an MCP client',
       Icon: Cable,
-      value: 'connector mcp',
+      value: 'remote connectors chatgpt claude code',
       perform: (d) => d.navigate('settings', { section: 'connectors' }),
     })
   }

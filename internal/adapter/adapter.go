@@ -25,13 +25,8 @@ type Adapter interface {
 	// are ordinary PTY output.
 	ConsumeLine(line string) []events.Payload
 	// TakeResult returns the text of a result that ended a turn since its
-	// last call, and whether there was one. A usage limit, which moves the
-	// run to another account, ends none.
+	// last call, and whether there was one. A usage limit ends none.
 	TakeResult() (string, bool)
-	// TakeCredits returns whether the agent last reported that it spends
-	// the account's usage credits, and whether it reported either since the
-	// last call.
-	TakeCredits() (using, reported bool)
 }
 
 // adapters maps a run's Harness string to its adapter constructor.

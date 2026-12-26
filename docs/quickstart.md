@@ -120,7 +120,10 @@ ssh ([guide](agents.md#2-install-the-server-over-ssh)).
 ## 3. Sign in and claim your server
 
 On your computer, choose one route. Use the GitHub account that should own
-the server.
+the server. On Cloudfield’s edge, selecting **Sign in with GitHub** above
+the agreement notice accepts the [service terms](https://cloudfield.ai/terms)
+and [acceptable use policy](https://cloudfield.ai/acceptable-use) when sign-in
+succeeds. Device and connector approvals are separate.
 
 - **Desktop app** - in **Sign in to Cloudfield**, choose **Sign in with
   GitHub** and enter the code it shows in your browser. Under **Your servers**,

@@ -24,34 +24,37 @@ func (s *Scheduler) LockLogins(member domain.MemberID) (unlock func()) {
 }
 
 // replaceable returns the login sign signs in again, from logins read under
-// LockLogins, and what it recorded: it must still be there, and identity
+// LockLogins: it must still be there, and identity
 // must be of its kind and, when it recorded an email and organisation, of
 // its account.
-func (s *Scheduler) replaceable(sign *loginSignIn, identity memberhome.LoginIdentity, logins []domain.AgentLogin) (domain.AgentLogin, memberhome.LoginIdentity, error) {
+func (s *Scheduler) replaceable(sign *loginSignIn, identity memberhome.LoginIdentity, logins []domain.AgentLogin) (domain.AgentLogin, error) {
 	removed := fmt.Errorf("login %s was removed while you signed in; nothing was added", sign.name)
 	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == sign.replaces })
 	if i < 0 {
-		return domain.AgentLogin{}, memberhome.LoginIdentity{}, removed
+		return domain.AgentLogin{}, removed
 	}
 	login := logins[i]
 	dir, err := s.cfg.Logins.Path(sign.member, sign.agent, login.ID)
 	if err != nil {
-		return domain.AgentLogin{}, memberhome.LoginIdentity{}, err
+		return domain.AgentLogin{}, err
 	}
 	if info, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) || (statErr == nil && !info.IsDir()) {
-		return domain.AgentLogin{}, memberhome.LoginIdentity{}, removed
+		return domain.AgentLogin{}, removed
 	}
 	recorded, err := s.cfg.Logins.Identity(sign.member, sign.agent, login.ID)
 	if err != nil {
-		return domain.AgentLogin{}, memberhome.LoginIdentity{}, fmt.Errorf("your login %q could not be read to check this sign-in is its account, so it was not signed in again: %w", login.Name, err)
+		return domain.AgentLogin{}, fmt.Errorf("your login %q could not be read to check this sign-in is its account, so it was not signed in again: %w", login.Name, err)
 	}
 	if identity.Kind != recorded.Kind {
-		return domain.AgentLogin{}, memberhome.LoginIdentity{}, fmt.Errorf("this sign-in is a %s login and your login %q was added as a %s login, so it was not signed in again; add it as a new login", identity.Kind, login.Name, recorded.Kind)
+		return domain.AgentLogin{}, fmt.Errorf("this sign-in is a %s login and your login %q was added as a %s login, so it was not signed in again; add it as a new login", identity.Kind, login.Name, recorded.Kind)
+	}
+	if sign.agent == "codex" && !sign.apiKey && recorded != identity {
+		return domain.AgentLogin{}, errors.New("this is a different ChatGPT account, add it under another name")
 	}
 	if recorded.Email != "" && recorded.OrganizationID != "" && !identity.SameAccount(recorded) {
-		return domain.AgentLogin{}, memberhome.LoginIdentity{}, fmt.Errorf("this sign-in is %s, not %s, the account your login %q holds, so it was not signed in again; add it as a new login", accountWords(identity), accountWords(recorded), login.Name)
+		return domain.AgentLogin{}, fmt.Errorf("this sign-in is %s, not %s, the account your login %q holds, so it was not signed in again; add it as a new login", accountWords(identity), accountWords(recorded), login.Name)
 	}
-	return login, recorded, nil
+	return login, nil
 }
 
 // accountWords names identity's account as a login's row shows it.
@@ -65,18 +68,8 @@ func accountWords(identity memberhome.LoginIdentity) string {
 // replaceLogin renames sign's files over login's, under LockLogins, or on
 // a server that runs sessions as VMs, which read a login by path, makes
 // sign's directory the login's, and keeps the row's name, place and switches as they are now, so a change
-// made during the sign-in stays. The one exception: a login that recorded
-// no account to compare the sign-in with is first turned off for shares, as
-// agent.login.share does, so no teammate is moved onto an account its
-// owner has not checked.
-func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identity, recorded memberhome.LoginIdentity, login domain.AgentLogin) (domain.AgentLogin, error) {
-	if login.Shared && (recorded.Email == "" || recorded.OrganizationID == "") {
-		if err := s.cfg.Store.SetAgentLoginShared(ctx, sign.member, sign.agent, login.ID, false); err != nil {
-			return domain.AgentLogin{}, fmt.Errorf("your login %q could not be turned off for shares, so it was not signed in again: %w", login.Name, err)
-		}
-		s.RevokeLogin(domain.Account{Member: sign.member, Login: login.ID})
-		login.Shared = false
-	}
+// made during the sign-in stays.
+func (s *Scheduler) replaceLogin(ctx context.Context, sign *loginSignIn, identity memberhome.LoginIdentity, login domain.AgentLogin) (domain.AgentLogin, error) {
 	if err := s.cfg.Logins.Settle(sign.member, sign.agent, sign.id, identity); err != nil {
 		return domain.AgentLogin{}, err
 	}

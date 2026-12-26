@@ -352,6 +352,7 @@ test-scripts:
 	sh scripts/go-test-apart-test.sh
 	sh scripts/release-proof-test.sh
 	sh scripts/kvm-shards-test.sh
+	sh scripts/kernel-source-test.sh
 	sh scripts/install-sysbox-test.sh
 	sh scripts/deploy-test.sh
 	sh scripts/publish-release-test.sh
@@ -491,7 +492,9 @@ android: android-cli
 	cp android/app/build/outputs/apk/cloudfield/release/app-cloudfield-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK_NEW)
 	cp android/app/build/outputs/apk/aether/release/app-aether-$(ANDROID_BUILT) $(DIST)/$(ANDROID_APK)
 	cp android/app/build/outputs/bundle/cloudfieldRelease/app-cloudfield-release.aab $(DIST)/$(ANDROID_AAB)
+	unzip -p $(DIST)/$(ANDROID_AAB) base/assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt
 	@for apk in $(ANDROID_APK_NEW) $(ANDROID_APK); do \
+		unzip -p $(DIST)/$$apk assets/cloudfield-notices.txt | cmp - android/app/build/generated/cloudfield-notices/cloudfield-notices.txt || exit 1; \
 		for pair in $(ANDROID_CLI_ABIS); do \
 			lib=lib/$${pair%%:*}/libaether.so; \
 			unzip -l $(DIST)/$$apk | grep -q " $$lib$$" || { \
@@ -542,7 +545,11 @@ android-cli:
 			echo "building $(ANDROID_JNILIBS)/$$abi/libaether.so"; \
 			GOOS=$${platform%/*} GOARCH=$${platform#*/} go build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)" \
 				-o $(ANDROID_JNILIBS)/$$abi/libaether.so ./cmd/aether || exit 1; \
-		done'
+		done; \
+		dir=android/app/build/generated/cloudfield-notices; \
+		mkdir -p "$$dir" && \
+		sh scripts/go-notices.sh "$$dir/cloudfield-notices.txt" android $(foreach pair,$(ANDROID_CLI_ABIS),$(word 2,$(subst :, ,$(pair)))) && \
+		cat web/dist/third-party-notices.txt >> "$$dir/cloudfield-notices.txt"'
 
 # The ChatGPT plugin directory package (docs/chatgpt-plugin.md).
 chatgpt-plugin:
@@ -574,7 +581,15 @@ deploy: dashboard
 # builds Go lanes independently with SERVER_PLATFORMS, EDGE_PLATFORMS and
 # CLI_PLATFORMS.
 release: release-binaries
-	@$(MAKE) android
+	@$(MAKE) release-notices android
+
+.PHONY: release-notices
+# The dashboard build and all platform binaries share this notice file.
+release-notices:
+	@mkdir -p $(DIST)
+	sh scripts/go-notices.sh $(DIST)/cloudfield-notices.txt release $(sort $(SERVER_PLATFORMS) $(EDGE_PLATFORMS) $(CLI_PLATFORMS) android/arm64)
+	cat web/dist/third-party-notices.txt >> $(DIST)/cloudfield-notices.txt
+	cat internal/edge/service/templates/fonts/LICENSE-*.txt >> $(DIST)/cloudfield-notices.txt
 
 # The Windows .syso files come first because the Windows CLI builds read
 # them. Each build's output is captured so a failure prints whole.

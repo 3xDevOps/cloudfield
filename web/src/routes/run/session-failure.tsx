@@ -126,7 +126,7 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
         <p>This ChatGPT login can run only one session at a time.</p>
         {!valid && <p>Find the login name with <Code>cloudfield agent logins codex --json</Code> on your computer.</p>}
         <p>End this session and free its sandbox. Then start a new Standard session{valid ? ' on your computer. Replace the example task with yours.' : ' with the verified login name.'}</p>
-        {valid && <RecoveryCommand standard command={`cloudfield session "review the tests" --agent codex --mode standard --login ${name} --no-fallback`} />}
+        {valid && <RecoveryCommand standard command={`cloudfield session "review the tests" --agent codex --mode standard --login ${name}`} />}
       </div>
     )
   }
@@ -141,9 +141,7 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
       const task = run.task_bytes === undefined ? run.task : (await api.runGet(run.id)).task
       const own = run.member_id === useStore.getState().info?.member.id
       if (codexLogin && !own) return
-      const account = run.requested_account_member_id ?? run.account_member_id
       const extras = run.repos?.filter((repo) => !repo.primary).map((repo) => repo.workspace_id) ?? []
-      const fallback = run.no_fallback ? { no_fallback: true } : run.fallback_account_member_ids?.length ? { fallback_account_member_ids: run.fallback_account_member_ids } : {}
       const next = await api.runLaunch({
         workspace_id: run.workspace_id,
         task,
@@ -151,10 +149,7 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
         mode: 'tui',
         ...(run.model ? { model: run.model } : {}),
         ...(run.effort ? { effort: run.effort } : {}),
-        ...(codexLogin ? { login: codexLogin, no_fallback: true } : own ? {
-          ...(account && account !== run.member_id ? { account_member_id: account } : {}),
-          ...fallback,
-        } : {}),
+        ...(codexLogin && { login: codexLogin }),
         ...(own && run.children ? { children: run.children } : {}),
         ...(extras.length ? { extra_workspace_ids: extras } : {}),
       })
@@ -189,7 +184,7 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
             <AlertDialogDescription>
               {codexLogin ? (
                 <>
-                  Standard uses your private Codex <span className="inline-block max-w-full">login <Code className="wrap-anywhere">{runLoginName(run)}</Code></span> (billed per use) with no fallback. If the launch is refused, this session stays open.
+                  Standard uses your private Codex <span className="inline-block max-w-full">login <Code className="wrap-anywhere">{runLoginName(run)}</Code></span> (billed per use). If the launch is refused, this session stays open.
                   <span className="mt-2 block">The new session starts the same task. This one closes without merging and keeps the conversation in its history.</span>
                 </>
               ) : 'Cloudfield cannot move this conversation to Standard. It starts a new Standard session with the same task and closes this one without merging. The conversation so far stays in this session’s history.'}

@@ -20,8 +20,6 @@ import (
 // maps it to the survivor for display. A new column is added here, or
 // TestMergeClassifiesEveryMemberColumn fails.
 var memberRefs = map[string]bool{
-	"account_shares.owner_member_id":           true,
-	"account_shares.grantee_member_id":         true,
 	"connection_members.member_id":             false,
 	"connection_tools.member_id":               false,
 	"connection_review_requests.member_id":     false,
@@ -90,7 +88,6 @@ var memberRefs = map[string]bool{
 	"assistant_cards.member_id":                false,
 	"assistant_queue.member_id":                false,
 	"launch_defaults.member_id":                false,
-	"launch_defaults.account_member_id":        true,
 	"events.actor_id":                          false,
 	"evidence_packets.origin_id":               false,
 	"evidence_packets.owner_id":                false,
@@ -319,7 +316,7 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	asked := mustAsk(t, db, runC.ID, "Which chart?")
 	mustExec(t, db, `UPDATE questions SET pictures_requested_version = 1, pictures_requested_at = 1, pictures_requested_by = ?, pictures_requested_by_name = 'Bo',
 		pictures_requested_key = 'k1' WHERE id = ?`, string(b.ID), asked.ID)
-	if err := db.PutChildSettings(ctx, c.ID, ChildSettings{Enabled: true, Off: domain.ChildChoicesOff{{Harness: "claude", Account: b.ID}, {Harness: "codex"}, {Harness: "claude", Account: a.ID}}}); err != nil {
+	if err := db.PutChildSettings(ctx, c.ID, ChildSettings{Enabled: true, Off: domain.ChildChoicesOff{{Harness: "claude", Account: c.ID}, {Harness: "codex"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.BindIdentity(ctx, &domain.Identity{Member: b.ID, Provider: "github", Subject: "42", Login: "ada"}); err != nil {
@@ -328,11 +325,6 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	dev := &domain.Device{Member: b.ID, Provider: "github", Subject: "42", Credential: testKey(t, ""), Label: "laptop", Status: domain.DeviceApproved}
 	if err := db.RegisterDevice(ctx, dev); err != nil {
 		t.Fatal(err)
-	}
-	for _, s := range [][2]domain.MemberID{{a.ID, b.ID}, {b.ID, a.ID}, {b.ID, c.ID}, {c.ID, b.ID}, {c.ID, a.ID}} {
-		if _, err := db.ShareAccount(ctx, s[0], s[1]); err != nil {
-			t.Fatal(err)
-		}
 	}
 	for _, m := range []domain.MemberID{a.ID, b.ID} {
 		if _, err := db.AddRunSteerer(ctx, runC.ID, m); err != nil {
@@ -355,9 +347,9 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	}
 	launchRevisions := map[domain.MemberID]int64{}
 	for m, l := range map[domain.MemberID]LaunchDefaults{
-		a.ID: {Agent: "claude", Account: b.ID, FallbackPolicy: "ordered", FallbackOrder: []domain.MemberID{b.ID, c.ID, a.ID}, Source: "member"},
+		a.ID: {Agent: "claude", Source: "member"},
 		b.ID: {Agent: "codex", Source: "member"},
-		c.ID: {Account: b.ID, Source: "assistant"},
+		c.ID: {Source: "assistant"},
 	} {
 		if err := db.PutLaunchDefaults(ctx, m, l, 0); err != nil {
 			t.Fatal(err)
@@ -377,7 +369,7 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, db, `
-		UPDATE runs SET account_member_id = ?2, home_member_id = ?2, requested_account_member_id = ?2, fallback_order = '["' || ?2 || '"]' WHERE id = ?1;
+		UPDATE runs SET account_member_id = ?2, home_member_id = ?2, requested_account_member_id = ?2 WHERE id = ?1;
 		INSERT INTO profile_snapshots (id, member_id, harness, digest, created_at) VALUES ('ps-a', ?3, 'claude', 'd1', 1), ('ps-b', ?2, 'claude', 'd1', 1), ('ps-b2', ?2, 'codex', 'd2', 1);
 		INSERT INTO profile_heads (member_id, harness, snapshot_id) VALUES (?2, 'claude', 'ps-b'), (?2, 'codex', 'ps-b2');
 		UPDATE runs SET profile_snapshot_id = 'ps-b' WHERE id = ?4;
@@ -468,27 +460,17 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 	if steerers, gerr := db.ListRunSteerers(ctx, runC.ID); gerr != nil || len(steerers) != 1 || steerers[0].ID != a.ID {
 		t.Fatalf("steerers = %v, %v", steerers, gerr)
 	}
-	if owners, gerr := db.ListAccountOwners(ctx, a.ID); gerr != nil || len(owners) != 1 || owners[0].ID != c.ID {
-		t.Fatalf("accounts shared with the survivor = %v, %v", owners, gerr)
-	}
-	if grantees, gerr := db.ListAccountGrantees(ctx, a.ID); gerr != nil || len(grantees) != 0 {
-		t.Fatalf("survivor shares with %v, %v", grantees, gerr)
-	}
 	if p, gerr := db.GetNotifyPrefs(ctx, a.ID); gerr != nil || p.Push {
 		t.Fatalf("survivor's notification settings = %+v, %v; want the absorbed member's, push off", p, gerr)
 	}
-	if l, gerr := db.LaunchDefaults(ctx, a.ID); gerr != nil || l.Agent != "claude" || l.Account != a.ID ||
-		!slices.Equal(l.FallbackOrder, []domain.MemberID{a.ID, c.ID}) || l.Revision == launchRevisions[a.ID] {
-		t.Fatalf("survivor's launch defaults = %+v, %v; want its own, naming the survivor for the absorbed member, at a new revision", l, gerr)
+	if l, gerr := db.LaunchDefaults(ctx, a.ID); gerr != nil || l.Agent != "claude" || l.Revision != launchRevisions[a.ID] {
+		t.Fatalf("survivor's launch defaults = %+v, %v; want its own unchanged", l, gerr)
 	}
-	if l, gerr := db.LaunchDefaults(ctx, c.ID); gerr != nil || l.Account != a.ID || l.Source != "assistant" || l.Revision == launchRevisions[c.ID] {
-		t.Fatalf("Cy's launch defaults = %+v, %v; want the account moved to the survivor at a new revision", l, gerr)
+	if l, gerr := db.LaunchDefaults(ctx, c.ID); gerr != nil || l.Source != "assistant" || l.Revision != launchRevisions[c.ID] {
+		t.Fatalf("Cy's launch defaults = %+v, %v; want unchanged", l, gerr)
 	}
-	if perr := db.PutLaunchDefaults(ctx, c.ID, LaunchDefaults{Source: "member"}, launchRevisions[c.ID]); !errors.Is(perr, ErrConflict) {
-		t.Fatalf("PutLaunchDefaults with the revision read before the merge = %v, want ErrConflict", perr)
-	}
-	if cs, gerr := db.ChildSettings(ctx, c.ID); gerr != nil || !slices.Equal(cs.Off, domain.ChildChoicesOff{{Harness: "claude", Account: a.ID}, {Harness: "codex"}}) {
-		t.Fatalf("Cy's subsession agents off = %+v, %v; want the absorbed member's account moved to the survivor", cs.Off, gerr)
+	if cs, gerr := db.ChildSettings(ctx, c.ID); gerr != nil || !slices.Equal(cs.Off, domain.ChildChoicesOff{{Harness: "claude", Account: c.ID}, {Harness: "codex"}}) {
+		t.Fatalf("Cy's subsession agents off = %+v, %v; want unchanged", cs.Off, gerr)
 	}
 	if got, gerr := db.GetWatch(ctx, watchB.ID); gerr != nil || got.MemberID != a.ID || got.Version == watchB.Version {
 		t.Fatalf("absorbed member's watch = %+v, %v; want it moved with a new version", got, gerr)
@@ -503,8 +485,7 @@ func TestAcceptMergeMovesOngoingWorkAndKeepsHistory(t *testing.T) {
 
 	d := merge.Discarded
 	if d.DisplayName != "Ada on GitHub" || d.GitEmail != "ada@example.com" || d.Image != "aether-member-b:1" ||
-		len(d.HarnessDefinitions) != 1 || d.HarnessDefinitions[0].Name != "mine" || len(d.ProfileHeads) != 2 ||
-		len(d.AccountSharedWith) != 2 || !slices.Contains(d.AccountSharedWith, a.ID) || !slices.Contains(d.AccountSharedWith, c.ID) {
+		len(d.HarnessDefinitions) != 1 || d.HarnessDefinitions[0].Name != "mine" || len(d.ProfileHeads) != 2 {
 		t.Fatalf("discarded settings = %+v", d)
 	}
 	merges, err := db.ListMerges(ctx, a.ID)
@@ -562,51 +543,6 @@ func TestFailedMergeRestoresTheArchivedHome(t *testing.T) {
 	}
 	if m, err := db.GetMember(ctx, b.ID); err != nil || m.ID != b.ID || m.TailnetLogin != "b@" {
 		t.Fatalf("absorbed member after the failed merge = %+v, %v", m, err)
-	}
-}
-
-// A merged member's next added login starts off for shares when either
-// side chose off, whichever side's settings it keeps, and the plan shows
-// each side's choice.
-func TestMergeKeepsEitherSidesShareNewLoginsOff(t *testing.T) {
-	for _, offOnSurvivor := range []bool{false, true} {
-		db := openTestDB(t)
-		ctx := context.Background()
-		now := time.Now().UTC()
-		a := &domain.Member{DisplayName: "A", TailnetLogin: "a@", Color: "#3cb44b", Role: domain.RoleAdmin}
-		b := &domain.Member{DisplayName: "B", PublicKey: testKey(t, "b"), Color: "#ffe119", Role: domain.RoleCollaborator}
-		for _, m := range []*domain.Member{a, b} {
-			if err := db.CreateMember(ctx, m); err != nil {
-				t.Fatal(err)
-			}
-		}
-		off := b.ID
-		if offOnSurvivor {
-			off = a.ID
-		}
-		if err := db.SetShareNewLogins(ctx, off, false); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
-			t.Fatal(err)
-		}
-		plan, err := db.PlanMerge(ctx, "code", b.ID, "", now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if plan.Side(off).Settings.ShareNewLogins || !plan.Other(off).Settings.ShareNewLogins {
-			t.Fatalf("plan settings = %+v, %+v; want %s's share_new_logins off and the other's on", plan.Minted.Settings, plan.Proposer.Settings, off)
-		}
-		pm, err := db.ProposeMerge(ctx, MergeProposal{CodeHash: "code", Proposer: b.ID, Keep: a.ID, Digest: plan.Digest, Now: now, Expires: now.Add(time.Minute)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = db.AcceptMerge(ctx, MergeAccept{ProposalID: pm.ProposalID, Caller: a.ID, Digest: plan.Digest, Now: now}); err != nil {
-			t.Fatal(err)
-		}
-		if on, err := db.ShareNewLogins(ctx, a.ID); err != nil || on {
-			t.Fatalf("off on the survivor %v: survivor's share_new_logins after the merge = %v, %v; want off", offOnSurvivor, on, err)
-		}
 	}
 }
 

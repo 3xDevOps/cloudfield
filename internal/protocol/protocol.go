@@ -44,8 +44,6 @@ const (
 	MethodMemberGit             = "member.git"
 	MethodMemberRole            = "member.role"
 	MethodAccountList           = "account.list"
-	MethodAccountShare          = "account.share"
-	MethodAccountRevoke         = "account.revoke"
 	MethodWorkspaceAdd          = "workspace.add"
 	MethodWorkspaceDelete       = "workspace.delete"
 	MethodWorkspaceAccessList   = "workspace.access.list"

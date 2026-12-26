@@ -12,7 +12,7 @@ func listed(name string, login bool) protocol.AgentInfo {
 }
 
 // TestReadiness takes the login from the assistant's own rule, not from the
-// agent list, which looks in a shared account's home.
+// agent list, which looks in the member's home.
 func TestReadiness(t *testing.T) {
 	logins := map[string]bool{"claude": true}
 	agents, err := readiness([]protocol.AgentInfo{

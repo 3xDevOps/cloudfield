@@ -10,17 +10,14 @@ import { RouteLine, type RouteChange } from '@/components/launch/route-line'
 import type { useAgentChoice } from '@/components/launch/run-fields'
 import { stationFold } from '@/components/launch/station-fold'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { Avatar } from '@/components/ui/avatar'
-import { Button } from '@/components/ui/button'
 import { LevelBars } from '@/components/ui/level-bars'
 import { levelTones, type LevelTone } from '@/components/ui/level-track'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Tooltip } from '@/components/ui/tooltip'
 import { WorkspaceIcon } from '@/components/ui/workspace-icon'
-import type { Member, Workspace } from '@/lib/types'
-import { cn, pill } from '@/lib/utils'
+import type { Workspace } from '@/lib/types'
+import { cn } from '@/lib/utils'
 
 /** One line of a station: its icon, its control and a control held at its end. A line with neither shows empty. */
 type Line = { icon?: ReactNode; content?: ReactNode; end?: ReactNode }
@@ -29,17 +26,14 @@ type AgentStation = {
   choice: ReturnType<typeof useAgentChoice>
   onSetUp: () => void
   onChoice: () => void
-  owner?: string
   picked?: PickedLogin
   disabled: boolean
-  /** The Account popover's contents, with the account it launches on. */
-  account?: { label: string; member?: Member; content: ReactNode }
   login?: ReactNode
 }
 
 /**
  * New session's options as three stations on a route: Where, Agent and Guardrails, three lines each. A control that
- * does not apply leaves its line's place empty, so the block keeps one height whatever the agent, mode or account.
+ * does not apply leaves its line's place empty, so the block keeps one height whatever the agent or mode.
  * Wide, the stations stand in three columns under the route; narrow, they stack beside it (route-line.css).
  */
 export function LaunchStations({ workspace, where, agent, guardrails, choices, onKeyDownCapture, children }: {
@@ -113,7 +107,7 @@ function Station({ name, lines, delay }: { name: string; lines: Line[]; delay: (
   )
 }
 
-function agentLines({ choice, onSetUp, onChoice, owner, picked, disabled, account, login }: AgentStation): Line[] {
+function agentLines({ choice, onSetUp, onChoice, picked, disabled, login }: AgentStation): Line[] {
   const { agents, lastAgents, agent, harness, mode, effortLevels, noAgents } = choice
   const shown = agents ?? lastAgents
   const choose = (name: string) => { onChoice(); choice.choose(name) }
@@ -126,15 +120,14 @@ function agentLines({ choice, onSetUp, onChoice, owner, picked, disabled, accoun
       content: shown === null ? <p role="status" className="px-2 text-ui text-muted">Loading agents…</p> : (
         <AgentRail
           // The server-defined agent launches only where the deployment set it up, so it stays in More unless chosen.
-          rows={agentRows(shown, owner, picked).filter((row) => row.name !== customAgent || row.name === harness)}
+          rows={agentRows(shown, picked).filter((row) => row.name !== customAgent || row.name === harness)}
           value={harness}
           onChange={choose}
           busy={agents === null}
           disabled={disabled || agents === null}
-          more={<AgentPicker look="more" label="Agent" agents={shown} value={harness} onChange={choose} onSetUp={noAgents ? undefined : onSetUp} owner={owner} picked={picked} disabled={disabled || agents === null} />}
+          more={<AgentPicker look="more" label="Agent" agents={shown} value={harness} onChange={choose} onSetUp={noAgents ? undefined : onSetUp} picked={picked} disabled={disabled || agents === null} />}
         />
       ),
-      end: account && <AccountPill {...account} />,
     },
     harness ? {
       icon: <Layers2 />,
@@ -142,7 +135,7 @@ function agentLines({ choice, onSetUp, onChoice, owner, picked, disabled, accoun
         <>
           {/* The model's place fills the line, so effort stands at its end; it holds "Agent default" whole, and below that effort folds. */}
           <span className="flex min-w-[9.25em] flex-1">
-            <ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} />
+            <ModelPicker look="pill" aria-label="Model" harness={harness} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} />
           </span>
           {effortLevels.length > 0 && (
             // Another agent's scale is measured afresh, so its bars come back where they fit.
@@ -238,19 +231,5 @@ function AgentRail({ rows, value, onChange, busy, disabled, more }: {
       {/* Its own box, since the list's hidden form field sits beside its trigger. */}
       <span className="flex shrink-0">{more}</span>
     </div>
-  )
-}
-
-/** The account a launch runs on, as its picture; it opens the Account choices. */
-function AccountPill({ label, member, content }: { label: string; member?: Member; content: ReactNode }) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" aria-label={`Account: ${label}`} hint={`Account: ${label}`} className={cn(pill, 'coarse:min-w-11 coarse:justify-center')}>
-          <Avatar name={member?.display_name ?? label} member={member} />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent data-launch-option="" className="flex flex-col gap-3" aria-label="Account">{content}</PopoverContent>
-    </Popover>
   )
 }

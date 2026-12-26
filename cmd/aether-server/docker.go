@@ -25,8 +25,7 @@ const dockerInstall = "https://docs.docker.com/engine/install/"
 
 // checkDocker reports whether the Docker daemon answers, and says what it
 // means for runs when it does not. An engine too old for subpath mounts
-// counts as answering: only containers that touch a shared agent account
-// use them.
+// counts as answering: some sessions don't need subpath mounts.
 func checkDocker(w io.Writer) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -39,7 +38,7 @@ func checkDocker(w io.Writer) bool {
 		if strings.Contains(err.Error(), "DOCKER_API_VERSION") {
 			fix = "Unset DOCKER_API_VERSION, or raise it, wherever the server runs; upgrading Docker does not change it."
 		}
-		_, _ = fmt.Fprintf(w, "%v\nOnce someone shares their agent account, that person's containers and every session on the account fail on this Docker.\n%s\n\n", err, fix)
+		_, _ = fmt.Fprintf(w, "%v\nSessions that require subpath mounts cannot start on this Docker version.\n%s\n\n", err, fix)
 		return true
 	}
 	_, _ = fmt.Fprintf(w, "Docker does not answer: %v\n", err)

@@ -37,7 +37,7 @@ var ErrRefreshJustRotated = errors.New("store: refresh token just rotated")
 // is refused without revoking its connector.
 const RefreshReuseGrace = 60 * time.Second
 
-// Connector is a ChatGPT or Claude connector a member authorized: an
+// Connector is a remote MCP connector a member authorized: an
 // OAuth client whose tokens act as the member. Device is the edge device
 // its pairing code was minted on, empty for one minted over a member SSH
 // key or a tailnet connection. Provider and Subject are the edge account

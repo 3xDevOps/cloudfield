@@ -41,7 +41,7 @@ func (s *signInsServer) replies() map[string]*fakeReply {
 			{Agent: "linear", Login: "default", Kind: "API key"},
 		},
 		LeftOut:       []portable.LeftOut{{Item: "copilot", Reason: "no list of its fields exists yet; sign in again on the other server"}},
-		NeverIncluded: []string{"accounts teammates share with you", "workspace secrets", "the server's keys"},
+		NeverIncluded: []string{"workspace secrets", "the server's keys"},
 	}
 	return map[string]*fakeReply{
 		protocol.MethodMemberExport: {result: protocol.MemberExportResult{Content: s.readable, Size: len(s.readable), SHA256: hex.EncodeToString(sum[:]),
@@ -110,7 +110,7 @@ func TestExportLoginsWritesASecondEncryptedFile(t *testing.T) {
 		"                      2 other fields of its file left out, never copied\n" +
 		"  linear   default    API key  copy\n" +
 		"left out         copilot: no list of its fields exists yet; sign in again on the other server\n" +
-		"never included   accounts teammates share with you, workspace secrets, the server's keys\n" + signInsConsequences
+		"never included   workspace secrets, the server's keys\n" + signInsConsequences
 	if !strings.HasPrefix(out.String(), wantStart) || !strings.HasSuffix(out.String(), "wrote "+sealed+" ("+strconv.Itoa(len(srv.sealed))+" bytes), encrypted; age -d opens it too\n"+
 		"sha256 "+hexSum(srv.sealed)+"  "+filepath.Base(sealed)+"\n") {
 		t.Fatalf("output =\n%s\nwant it to start\n%s", out.String(), wantStart)

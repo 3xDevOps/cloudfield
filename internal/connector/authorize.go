@@ -146,7 +146,7 @@ type wrongCodes struct {
 // assertion; anything else arrives as a GET.
 func (h *handler) authorizePage(w http.ResponseWriter, r *http.Request, res resource, q url.Values) {
 	if res.universal() && q.Get(edgeproto.ParamServer) != h.serverID {
-		h.renderError(w, fmt.Sprintf("This request names server %q, not this server, %s. Start the connection again from ChatGPT or Claude.",
+		h.renderError(w, fmt.Sprintf("This request names server %q, not this server, %s. Start the connection again from your MCP client.",
 			q.Get(edgeproto.ParamServer), h.serverID))
 		return
 	}
@@ -157,7 +157,7 @@ func (h *handler) authorizePage(w http.ResponseWriter, r *http.Request, res reso
 		if err == nil && u.Host != "" {
 			host = u.Host
 		}
-		h.renderError(w, fmt.Sprintf("Cloudfield connectors work with ChatGPT and Claude; %s is not one of them.", host))
+		h.renderError(w, fmt.Sprintf("This server does not accept MCP client metadata from %s.", host))
 		return
 	}
 	doc, err := h.fetchClient(r.Context(), clientID)
@@ -193,7 +193,7 @@ func (h *handler) authorizePage(w http.ResponseWriter, r *http.Request, res reso
 		h.redirectError(w, r, req, "invalid_target", "resource must be "+res.base)
 		return
 	}
-	page := consentPage{Client: clientLabel(req), Write: true, Universal: res.universal(), Retiring: h.retiring(res, h.now())}
+	page := consentPage{Client: clientLabel(req), Universal: res.universal(), Retiring: h.retiring(res, h.now())}
 	bound := h.ssh.EdgeBindsSignIn()
 	if bound && r.Method == http.MethodGet && q.Has(edgeproto.ParamAssertion) {
 		h.renderError(w, "The edge put its sign-in in the URL, where logs and browser history keep it, so it is refused. "+
@@ -203,7 +203,7 @@ func (h *handler) authorizePage(w http.ResponseWriter, r *http.Request, res reso
 	if signed := q.Get(edgeproto.ParamAssertion); signed != "" && res.universal() {
 		a, name, aerr := h.assertion(r.Context(), signed, req, h.edgeBrowser(r), bound)
 		if aerr != nil {
-			h.renderError(w, "Cannot connect with your edge sign-in: "+aerr.Error()+". Start the connection again from ChatGPT or Claude.")
+			h.renderError(w, "Cannot connect with your edge sign-in: "+aerr.Error()+". Start the connection again from your MCP client.")
 			return
 		}
 		req.Asserted, page.Member, page.Account = a, name, accountLabel(a.Account)
@@ -326,7 +326,7 @@ func (h *handler) authorizeAllow(w http.ResponseWriter, r *http.Request, res res
 	payload, ok := h.open("consent", signed)
 	var req authRequest
 	if !ok || json.Unmarshal(payload, &req) != nil || req.Resource != res.base {
-		h.renderError(w, "This form was not issued by this server. Start the connection again from ChatGPT or Claude.")
+		h.renderError(w, "This form was not issued by this server. Start the connection again from your MCP client.")
 		return
 	}
 	scopes := grantedScopes(r.PostForm["scope"])
@@ -336,7 +336,7 @@ func (h *handler) authorizeAllow(w http.ResponseWriter, r *http.Request, res res
 	if req.Asserted != nil {
 		grant, err := h.assertedGrant(r.Context(), req.Asserted, h.edgeBrowser(r), now)
 		if err != nil {
-			h.renderError(w, "Cannot connect with your edge sign-in: "+err.Error()+". Start the connection again from ChatGPT or Claude.")
+			h.renderError(w, "Cannot connect with your edge sign-in: "+err.Error()+". Start the connection again from your MCP client.")
 			return
 		}
 		h.issueCode(w, r, res, req, grant, scopes, now)
@@ -351,7 +351,7 @@ func (h *handler) authorizeAllow(w http.ResponseWriter, r *http.Request, res res
 	grant, err := h.ssh.RedeemConnectorCode(r.PostFormValue("code"), now)
 	if errors.Is(err, sshd.ErrConnectorCode) {
 		h.recordWrong(from, now)
-		page.Error = "That code is wrong, expired or already used. Get a new one from Settings → Connections → ChatGPT and Claude in the Cloudfield app, or cloudfield mcp, and paste it here."
+		page.Error = "That code is wrong, expired or already used. Get a new one from Settings → Connections → MCP connectors in the Cloudfield app, or cloudfield mcp, and paste it here."
 		h.renderConsent(w, http.StatusForbidden, page)
 		return
 	}
@@ -618,6 +618,7 @@ h1{margin:0 0 16px;font-size:22px;font-weight:600;line-height:1.3}
 strong{font-weight:600}
 code{font-family:var(--font-code);font-size:.875em;background:var(--chrome);border:1px solid var(--seam);border-radius:var(--radius-chip);padding:0 4px}
 .note{color:var(--text-muted);font-size:15px}
+a{color:var(--accent-text)}
 .error{padding:12px 16px;background:var(--chrome);border-left:2px solid var(--state-failed);border-radius:0 var(--radius-control) var(--radius-control) 0}
 {{if .Retiring}}.retiring{padding:12px 16px;background:var(--chrome);border-left:2px solid var(--state-needs-you);border-radius:0 var(--radius-control) var(--radius-control) 0}
 time{white-space:nowrap}
@@ -654,21 +655,22 @@ button:hover{background:var(--accent-fill-hover)}
 <h1>Connect <strong>{{.Client}}</strong> to <strong>{{.Server}}</strong>{{if .Member}} as <strong>{{.Member}}</strong>{{end}}</h1>
 {{with .Retiring}}<p class="retiring">This address is retiring{{with .Date}} on <time>{{.}}</time>{{end}}.{{with .URL}} Add the connector at <code>{{.}}</code> instead.{{else}} Ask this server's admin where to add the connector instead.{{end}} Connecting here still works until it is retired.</p>
 {{end}}<p>Server <strong>{{.Server}}</strong> <code>{{.ServerID}}</code>{{if .Member}}, member <strong>{{.Member}}</strong>{{end}}, client <strong>{{.Client}}</strong>.</p>
-<p>It acts as you. It can always list workspaces, agents and runs and read run history; every member can read every run on this server, so it can read all of them.</p>
+<p><strong>Read access:</strong> {{.Client}} acts as you. It can read sessions you can access, including teammates’ conversations, terminal output, changes, pull requests and team memory. It can also see launch options and usage.</p>
+<p>The edge decrypts connector requests and results. Your client receives the results, which may include confidential code. Connect only with your team’s permission. Check that accessible files, logs and conversations contain no secrets or restricted personal data before connecting.</p>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <form method="post">
 <input type="hidden" name="request" value="{{.Request}}">
 {{if .Universal}}<input type="hidden" name="server" value="{{.ServerID}}">
 {{end}}<fieldset>
 <legend>Also allow it to:</legend>
-<p><label><input type="checkbox" name="scope" value="write"{{if .Write}} checked{{end}}> <span><strong>Launch and message</strong>: launch runs, message runs, answer agents' questions, pause, resume and mark runs reviewed.</span></label></p>
-<p><label><input type="checkbox" name="scope" value="control"{{if .Control}} checked{{end}}> <span><strong>Stop and approve</strong>: decide approvals and permission requests, stop and close runs. <span class="warn">Text an agent wrote that the assistant reads could then talk it into approving or ending work without asking you.</span></span></label></p>
+<p><label><input type="checkbox" name="scope" value="write"{{if .Write}} checked{{end}}> <span><strong>Launch and message</strong>: launch, relaunch, message, pause, resume, review, protect and archive sessions. Answer questions, manage watches, update team memory and use the assistant. Agents may spend money or change code.</span></label></p>
+<p><label><input type="checkbox" name="scope" value="control"{{if .Control}} checked{{end}}> <span><strong>Stop and approve</strong>: decide permissions, stop, close, switch modes and hand off sessions. <strong class="warn">This includes creating and merging pull requests.</strong> Untrusted text may influence the app to act without asking you again.</span></label></p>
 </fieldset>
-<p class="note">To change these later, revoke the connector and connect again.</p>
+<p class="note">To change permissions, revoke the connector and reconnect. For Cloudfield’s hosted edge, selecting Allow means you agree to the <a href="https://cloudfield.ai/connectors-policy" rel="noreferrer">connector terms</a>, <a href="https://cloudfield.ai/terms" rel="noreferrer">service terms</a> and <a href="https://cloudfield.ai/acceptable-use" rel="noreferrer">acceptable use policy</a>. Review <a href="https://cloudfield.ai/terms#infrastructure" rel="noreferrer">responsibility for sandbox losses</a> and <a href="https://cloudfield.ai/connectors-policy#privacy" rel="noreferrer">connector privacy</a> before continuing.</p>
 <p>Allow only if you started connecting {{.Client}} to Cloudfield yourself just now.</p>
 {{if .Member}}<p>You signed in at the edge as {{.Account}}, which this server admits as {{.Member}}.</p>
 <p><button type="submit" autofocus><strong>Allow</strong></button></p>
-{{else}}<p><label for="code">Paste the code from Settings → Connections → ChatGPT and Claude in the Cloudfield app, or <code>cloudfield mcp</code>:</label></p>
+{{else}}<p><label for="code">Paste the code from Settings → Connections → MCP connectors in the Cloudfield app, or <code>cloudfield mcp</code>:</label></p>
 <p class="row"><input id="code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required autofocus><button type="submit"><strong>Allow</strong></button></p>{{end}}
 </form>
 {{end}}

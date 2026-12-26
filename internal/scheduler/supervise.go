@@ -171,9 +171,7 @@ func (s *Scheduler) recordExitObserved(entry *supervised, code int) {
 // stop recorded on it, the agent's report, or else the exit code. Its
 // caller holds the finalizing claim.
 func (s *Scheduler) finalize(entry *supervised, code int) {
-	if s.continueExitedRun(entry, code) {
-		return
-	}
+	s.recordExitLimit(entry, code)
 	s.mu.Lock()
 	recorded, failed := entry.end != nil, !entry.killRequested && entry.reported == "" && code != 0 && entry.failReason == ""
 	s.mu.Unlock()

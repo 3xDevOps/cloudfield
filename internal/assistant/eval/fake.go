@@ -66,6 +66,8 @@ func call(s Scenario) ops.Call {
 		switch {
 		case method == protocol.MethodServerInfo:
 			raw, _ = json.Marshal(protocol.ServerInfoResult{Member: protocol.Member{ID: s.Member.ID, DisplayName: s.Member.Name}, DashboardURL: "https://aether.example"})
+		case method == protocol.MethodAccountList:
+			raw = mustMarshal(protocol.AccountListResult{Accounts: []protocol.Member{{ID: s.Member.ID, DisplayName: s.Member.Name}}})
 		case method == protocol.MethodAssistantDocs:
 			return docsAnswer(params, out)
 		case method == protocol.MethodAssistantViewContext:
@@ -82,7 +84,7 @@ func call(s Scenario) ops.Call {
 			if err := json.Unmarshal(mustMarshal(params), &p); err != nil {
 				return err
 			}
-			started = append(started, launchedRun(p, len(started)+1))
+			started = append(started, launchedRun(s.Member.ID, p, len(started)+1))
 			raw = mustMarshal(protocol.RunLaunchResult{Run: started[len(started)-1]})
 		case method == protocol.MethodRunGet && slices.ContainsFunc(started, func(r protocol.Run) bool { return r.ID == idOf(params) }):
 			raw = mustMarshal(protocol.RunResult{Run: started[slices.IndexFunc(started, func(r protocol.Run) bool { return r.ID == idOf(params) })]})
@@ -178,9 +180,9 @@ func mustMarshal(v any) json.RawMessage {
 }
 
 // launchedRun is the run a recorded launch pretends to have started.
-func launchedRun(p protocol.RunLaunchParams, n int) protocol.Run {
+func launchedRun(member string, p protocol.RunLaunchParams, n int) protocol.Run {
 	return protocol.Run{ID: fmt.Sprintf("run-eval-%d", n), WorkspaceID: p.WorkspaceID, Harness: p.Harness, Mode: p.Mode, Model: p.Model,
-		AccountMemberID: p.AccountMemberID, Status: "running", Activity: "working", PendingInputs: []domain.RunInputRequest{}}
+		MemberID: member, AccountMemberID: member, Status: "running", Activity: "working", PendingInputs: []domain.RunInputRequest{}}
 }
 
 func idOf(params any) string {

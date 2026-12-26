@@ -8,7 +8,7 @@ import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { agentInfo, alice, assistantOn, bob, otherWorkspace, run, serverInfo, vera, workspace } from '@/test/fixtures'
-import { openSelect, pickOption } from '@/test/select'
+import { openSelect } from '@/test/select'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const { fakeApi } = await import('@/test/fixtures')
@@ -35,7 +35,6 @@ beforeEach(() => {
     capabilities: null,
   })
   vi.clearAllMocks()
-  vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice], shared_with: [] })
   vi.mocked(api.agentList).mockResolvedValue([
     agentInfo(),
     agentInfo({ name: 'myagent', source: 'member', install_script: undefined }),
@@ -738,37 +737,6 @@ describe('command palette', () => {
     expect(within(agents).getByRole('option', { name: 'custom' })).toBeDefined()
   })
 
-  it('launches with the selected shared account and its agent roster', async () => {
-    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
-    vi.mocked(api.accountList).mockResolvedValue({
-      accounts: [alice, bob],
-      shared_with: [],
-    })
-    vi.mocked(api.agentList).mockImplementation(async (accountID) =>
-      accountID === bob.id
-        ? [agentInfo({ name: 'bob-agent', source: 'member', install_script: undefined })]
-        : [agentInfo()],
-    )
-    open()
-
-    fireEvent.click(await screen.findByText('New session…'))
-    fireEvent.click(await screen.findByRole('button', { name: /^Account:/ }))
-    await pickOption(await screen.findByRole('combobox', { name: 'Account' }), 'Bob')
-    await screen.findByRole('radio', { name: 'bob-agent', checked: true })
-    await launchReady()
-    fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
-
-    await waitFor(() =>
-      expect(api.runLaunch).toHaveBeenCalledWith({
-        workspace_id: workspace.id,
-        harness: 'bob-agent',
-        mode: 'tui',
-        account_member_id: bob.id,
-      }),
-    )
-    expect(api.agentList).toHaveBeenCalledWith(bob.id)
-  })
-
   it('launches a templated run into the active workspace', async () => {
     open()
 
@@ -896,7 +864,12 @@ describe('command palette', () => {
       expect(useStore.getState().route).toEqual({ name: route, params: {} })
     }
     act(() => useStore.setState({ paletteOpen: true }))
-    fireEvent.click(await screen.findByText('Connect ChatGPT or Claude'))
+    const search = await screen.findByRole('combobox')
+    for (const value of ['ChatGPT', 'Claude Code', 'MCP']) {
+      fireEvent.change(search, { target: { value } })
+      expect(await screen.findByRole('option', { name: 'Connect an MCP client' })).toBeDefined()
+    }
+    fireEvent.click(screen.getByText('Connect an MCP client'))
     expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'connectors' } })
   })
 

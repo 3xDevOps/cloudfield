@@ -10,17 +10,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 )
 
-// An imported login is only ever added: off for shares whatever the member
-// chose for new logins, last in the order, its kind read from its bytes,
+// An imported login is only ever added: last in the order, its kind read from its bytes,
 // and the account the file says recorded. A name or an account the member
 // has keeps it out, and bytes that are no subscription sign-in leave
 // nothing behind.
 func TestAnImportedLoginIsOnlyAdded(t *testing.T) {
 	e := newSignInEnv(t)
 	ctx := t.Context()
-	if err := e.db.SetShareNewLogins(ctx, e.member.ID, true); err != nil {
-		t.Fatal(err)
-	}
 	second := memberhome.LoginIdentity{Email: "ada@second.example.test", OrganizationID: "org-second", OrganizationName: "Second Org"}
 	if _, err := e.sched.ImportLogin(ctx, e.member.ID, "claude", "second", nil, second, true); err != nil {
 		t.Fatalf("a dry run = %v, want it would add", err)
@@ -33,8 +29,8 @@ func TestAnImportedLoginIsOnlyAdded(t *testing.T) {
 		t.Fatal(err)
 	}
 	logins, err := e.db.ListAgentLogins(ctx, e.member.ID, "claude")
-	if err != nil || len(logins) != 2 || logins[0].ID != domain.DefaultLogin || logins[1].ID != login.ID || logins[1].Shared || logins[1].Name != "second" {
-		t.Fatalf("logins = %+v, %v; want the default login, then %q off for shares", logins, err, "second")
+	if err != nil || len(logins) != 2 || logins[0].ID != domain.DefaultLogin || logins[1].ID != login.ID || logins[1].Name != "second" {
+		t.Fatalf("logins = %+v, %v; want the default login, then %q", logins, err, "second")
 	}
 	recorded, err := e.logins.Identity(e.member.ID, "claude", login.ID)
 	if want := (memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max", Email: second.Email, OrganizationID: second.OrganizationID, OrganizationName: second.OrganizationName}); err != nil || recorded != want {

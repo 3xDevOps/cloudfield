@@ -42,12 +42,8 @@ type inodeKey struct{ dev, ino uint64 }
 // (including object directories, so the run can add new objects),
 // unprotected files, and member homes - is chowned normally. The member's
 // live containers use one uid:gid mapping, so this pass cannot flip ownership
-// back and forth. A shared login is not held against its owner: an owner's
-// container with another uid takes the login back here, and a recipient's
-// live run on it loses access. Subpath mounts are skipped: a login pinned in
-// the member's own home is chowned with that home, and a login mounted from
-// another member's home is applyLoginOwnership's. An added login's subpath
-// mounts are chowned here, each entry alone and never its directory.
+// back and forth. Pinned logins are chowned with the home. For an added
+// login, only the subpaths exposed to the session are chowned.
 func (s *Scheduler) applyRunOwnership(ws *domain.Workspace, run *domain.Run, home domain.MemberID, mounts []runtime.Mount, user string) error {
 	if user == "" {
 		return nil
@@ -106,47 +102,6 @@ func (s *Scheduler) applyRunOwnership(ws *domain.Workspace, run *domain.Run, hom
 			if err := chownTree(filepath.Join(m.Overlay, "upper"), uid, gid, nil); err != nil {
 				return err
 			}
-		}
-	}
-	return nil
-}
-
-// applyLoginOwnership hands the login paths entry's container mounts from
-// login's home to user, after rechecking the reservations: the check made
-// when entry reserved would let this chown land after the owner's own pass.
-func (s *Scheduler) applyLoginOwnership(entry *supervised, login domain.MemberID, mounts []runtime.Mount, user string) error {
-	if user == "" || login == "" {
-		return nil
-	}
-	uid, gid, err := parseNumericUser(user)
-	if err != nil {
-		return err
-	}
-	loginHome, err := s.cfg.Homes.Path(login)
-	if err != nil {
-		return fmt.Errorf("scheduler: resolve account home: %w", err)
-	}
-	// Every container reserves under s.mu before its own ownership pass takes
-	// this lock: either the owner's reservation is seen here and the launch
-	// is refused, or the owner's pass starts after this chown and takes the
-	// login back.
-	lock := s.homeLock(login)
-	lock.Lock()
-	defer lock.Unlock()
-	s.mu.Lock()
-	s.syncRunUserReservationsLocked()
-	err = s.reservationConflictLocked(entry.memberID, login, user, "live session "+string(entry.runID))
-	s.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	for _, m := range mounts {
-		owner, added := s.addedLoginPath(m.HostPath)
-		if m.ReadOnly || m.Subpath == "" || (m.HostPath != loginHome && (!added || owner != login)) {
-			continue
-		}
-		if err := chownSubpath(m.HostPath, m.Subpath, uid, gid); err != nil {
-			return err
 		}
 	}
 	return nil

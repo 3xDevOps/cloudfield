@@ -977,21 +977,13 @@ func (s *Server) call(ctx context.Context, method string, params, out any) *prot
 	return nil
 }
 
-// launchNames names the accounts and repositories a launch's card
-// mentions; shared are the teammates' accounts shared with the member, and
-// saved the member's saved launch defaults.
+// launchNames holds the repository names and saved choices on a launch card.
 type launchNames struct {
-	member               string
-	accounts, workspaces map[string]string
-	shared               []string
-	saved                protocol.LaunchDefaults
+	workspaces map[string]string
+	saved      protocol.LaunchDefaults
 }
 
 func (s *Server) launchNames(ctx context.Context) (launchNames, *protocol.Error) {
-	var accounts protocol.AccountListResult
-	if rpcErr := s.call(ctx, protocol.MethodAccountList, nil, &accounts); rpcErr != nil {
-		return launchNames{}, rpcErr
-	}
 	var workspaces protocol.WorkspaceListResult
 	if rpcErr := s.call(ctx, protocol.MethodWorkspaceList, nil, &workspaces); rpcErr != nil {
 		return launchNames{}, rpcErr
@@ -1000,41 +992,18 @@ func (s *Server) launchNames(ctx context.Context) (launchNames, *protocol.Error)
 	if rpcErr := s.call(ctx, protocol.MethodLaunchDefaultsGet, nil, &saved); rpcErr != nil {
 		return launchNames{}, rpcErr
 	}
-	n := launchNames{member: s.Member, accounts: map[string]string{}, workspaces: map[string]string{}, saved: saved.Defaults}
-	for _, m := range accounts.Accounts {
-		n.accounts[m.ID] = cmp.Or(m.DisplayName, m.ID)
-		if m.ID != s.Member {
-			n.shared = append(n.shared, m.ID)
-		}
-	}
+	n := launchNames{workspaces: make(map[string]string, len(workspaces.Workspaces)), saved: saved.Defaults}
 	for _, w := range workspaces.Workspaces {
 		n.workspaces[w.ID] = w.Name
 	}
 	return n, nil
 }
 
-func (n launchNames) owner(id string) string {
-	return truncate(cmp.Or(n.accounts[id], id))
-}
-
-// account is whose account id is. A shared account the launch names does
-// not mark the card: the member chose it, in this launch or in their saved
-// defaults, and the server refuses one not shared with them.
-func (n launchNames) account(id string) string {
-	if id == "" || id == n.member {
-		return "your account"
-	}
-	if id == n.saved.AccountMemberID {
-		return AccountOf(n.owner(id)) + " (your saved default)"
-	}
-	return AccountOf(n.owner(id))
-}
-
 // plainName matches a member name that cannot read as more of a card.
 var plainName = regexp.MustCompile(`^[\p{L}\p{N} .'-]+$`)
 
 // AccountOf names name's account on a card. Members set their own names,
-// so one that is not plain is quoted: "Grace, no fallback" must not read
+// so one that is not plain is quoted: "Grace, permission root" must not read
 // as the card's own words.
 func AccountOf(name string) string {
 	if plainName.MatchString(name) {
@@ -1043,7 +1012,7 @@ func AccountOf(name string) string {
 	return fmt.Sprintf("%q's account", name)
 }
 
-// maxNamed bounds how many accounts, repositories or agents a card names.
+// maxNamed bounds how many repositories or agents a card names.
 const maxNamed = 6
 
 func named(items []string) string {
@@ -1052,41 +1021,6 @@ func named(items []string) string {
 		shown = append(slices.Clone(shown), fmt.Sprintf("%d more", more))
 	}
 	return strings.Join(shown, ", ")
-}
-
-// options names a launch's fallback order and extra repositories. Automatic
-// fallback while any account is shared with the member marks c as their
-// owners', since the launch may spend usage nobody chose, even when the
-// member saved automatic fallback: it also covers accounts shared after the
-// save. An explicit order does not.
-func (n launchNames) options(order []string, off bool, extras []string, c *protocol.AssistantConfirmation) string {
-	var out string
-	switch {
-	case off:
-		out = ", no fallback"
-	case len(order) == 0 && len(n.shared) > 0:
-		out = ", may fall back to accounts shared with you"
-		if !c.OtherMember {
-			owners := make([]string, len(n.shared))
-			for i, id := range n.shared {
-				owners[i] = n.owner(id)
-			}
-			c.OtherMember, c.OtherOwner = true, named(owners)
-		}
-	case len(order) > 0:
-		accounts := make([]string, len(order))
-		for i, id := range order {
-			accounts[i] = "your account"
-			if id != n.member {
-				accounts[i] = AccountOf(n.owner(id))
-			}
-		}
-		out = ", falling back to " + named(accounts) + " in order"
-	}
-	if len(extras) > 0 {
-		out += reposPrefix + named(n.repos(extras))
-	}
-	return out
 }
 
 const reposPrefix = ", with repositories "
@@ -1104,6 +1038,9 @@ func (s *Server) summarizeLaunch(ctx context.Context, req protocol.Request, c *p
 	p, err := protocol.DecodeParams[protocol.RunLaunchParams](req.Params)
 	if err != nil || p.WorkspaceID == "" || p.Harness == "" {
 		return &protocol.Error{Code: protocol.CodeInvalidParams, Message: req.Method + ": workspace_id and harness are required"}
+	}
+	if p.AccountMemberID != "" && p.AccountMemberID != s.Member || len(p.FallbackAccountMemberIDs) > 0 {
+		return &protocol.Error{Code: protocol.CodeDenied, Message: "launches can use only your account without a fallback order"}
 	}
 	ws, rpcErr := s.workspaceName(ctx, p.WorkspaceID)
 	if rpcErr != nil {
@@ -1125,10 +1062,9 @@ func (s *Server) summarizeLaunch(ctx context.Context, req protocol.Request, c *p
 		mode += ", effort " + truncate(p.Effort)
 	}
 	summary := fmt.Sprintf("Launch %s (%s) in %s", p.Harness, mode, ws)
-	if p.AccountMemberID != "" && p.AccountMemberID != s.Member {
-		summary += " on " + n.account(p.AccountMemberID)
+	if len(p.ExtraWorkspaceIDs) > 0 {
+		summary += reposPrefix + named(n.repos(p.ExtraWorkspaceIDs))
 	}
-	summary += n.options(p.FallbackAccountMemberIDs, p.NoFallback, p.ExtraWorkspaceIDs, c)
 	if p.Children != "" {
 		summary += ", subsessions " + p.Children
 	}
@@ -1246,12 +1182,6 @@ func savedUse(p protocol.RunLaunchParams, d protocol.LaunchDefaults) *protocol.A
 	choice := d.Agents[p.Harness]
 	compare("mode", choice.Mode, p.Mode)
 	compare("model", choice.Model, p.Model)
-	if d.AccountMemberID != "" && p.AccountMemberID == d.AccountMemberID {
-		u.Applied = append(u.Applied, "account_member_id")
-	}
-	if savedFallback(d.Fallback, p.FallbackAccountMemberIDs, p.NoFallback) {
-		u.Applied = append(u.Applied, "fallback")
-	}
 	if d.Permission != "" && p.Permission == d.Permission {
 		u.Applied = append(u.Applied, "permission")
 	}
@@ -1259,22 +1189,6 @@ func savedUse(p protocol.RunLaunchParams, d protocol.LaunchDefaults) *protocol.A
 		return nil
 	}
 	return &u
-}
-
-// savedFallback reports whether a launch's fallback order and no_fallback
-// are the saved fallback f.
-func savedFallback(f *protocol.LaunchFallbackDefault, order []string, off bool) bool {
-	switch {
-	case f == nil:
-		return false
-	case f.Policy == protocol.FallbackOff:
-		return off && len(order) == 0
-	case f.Policy == protocol.FallbackOrdered:
-		return !off && len(order) > 0 && slices.Equal(order, f.Order)
-	case f.Policy == protocol.FallbackAutomatic:
-		return !off && len(order) == 0
-	}
-	return false
 }
 
 // defaultsNote says on a launch card which fields match the member's saved
@@ -1467,8 +1381,7 @@ func truncate(text string) string {
 
 // Prepare checks the params of a call made for member, by the assistant's
 // socket or a connector. Either is bound to one member, so the wire never
-// names one as the actor. It may name the agent accounts a call runs on or
-// reads, the accountFields, which the server checks member may use;
+// names one as the actor or selects another member’s agent account;
 // run.list takes member_id as a read filter, where "mine" selects member;
 // run.handoff names the teammate it hands the run to; and a method of
 // namedMembers names the member its card names.
@@ -1481,7 +1394,7 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 		return nil, errors.New("params must be an object")
 	}
 	for name := range fields {
-		if strings.Contains(strings.ToLower(name), "member_id") && !slices.Contains(accountFields[method], name) &&
+		if strings.Contains(strings.ToLower(name), "member_id") &&
 			(method != protocol.MethodRunList || name != "member_id") && (method != protocol.MethodRunHandoff || name != "to_member_id") && namedMembers[method] != name {
 			return nil, fmt.Errorf("%s is not accepted: calls act as the member this socket belongs to", name)
 		}
@@ -1506,15 +1419,6 @@ func Prepare(member, method string, params json.RawMessage) (json.RawMessage, er
 // namedMembers is the param, by method behind assistant-actions, naming the
 // member a call acts on, whom its card names.
 var namedMembers = map[string]string{}
-
-// accountFields are the params, by method, that name an agent account to
-// launch on or read; the server refuses one not shared with the caller.
-var accountFields = map[string][]string{
-	protocol.MethodRunLaunch:    {"account_member_id", "fallback_account_member_ids"},
-	protocol.MethodAgentList:    {"account_member_id"},
-	protocol.MethodAgentModels:  {"account_member_id"},
-	protocol.MethodAccountUsage: {"account_member_id"},
-}
 
 func serveDocs(raw json.RawMessage) (json.RawMessage, *protocol.Error) {
 	p, err := protocol.DecodeParams[protocol.AssistantDocsParams](raw)

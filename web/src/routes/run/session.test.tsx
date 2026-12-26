@@ -2043,7 +2043,7 @@ describe('Enhanced multiplayer controls', () => {
     row.resize(row.needs() - 1)
     expect(screen.queryByText('On your account, login Work')).toBeNull()
     act(() => useStore.getState().applyRunAccount('run_1', { account_member_id: bob.id, previous_account_member_id: alice.id, requested_account_member_id: alice.id, login: 'lgn-work0002', login_name: 'Work' }))
-    expect(screen.getByText("On Bob's account, login Work (fallback)")).toBeDefined()
+    expect(screen.getByText("On Bob's account, login Work")).toBeDefined()
     expect(row.spare()).toBeGreaterThanOrEqual(0)
     expect(screen.getByRole('group', { name: 'Panels' })).toBeDefined()
   })

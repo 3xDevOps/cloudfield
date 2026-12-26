@@ -61,11 +61,10 @@ func leftHelper(t *testing.T, change func(*Config)) (e *testEnv, next *Scheduler
 func TestASessionKeepsItsVMForASubsessionARestartLeft(t *testing.T) {
 	t.Parallel()
 	e, next, rt, _, parent, _ := leftHelper(t, nil)
+	next.UseSubscriptionServices(SubscriptionServices{})
 	next.mu.Lock()
 	entry := next.runs[parent.ID]
 	switched := next.switchableLocked(entry, domain.LaunchTUI)
-	next.mu.Unlock()
-	next.mu.Lock()
 	// buildLocked returns with the lock released.
 	built := next.buildLocked(t.Context(), entry)
 	if !errors.Is(switched, ErrInvalidTransition) || !strings.Contains(switched.Error(), "shares its VM with a subsession, so it cannot switch modes") {
@@ -75,7 +74,7 @@ func TestASessionKeepsItsVMForASubsessionARestartLeft(t *testing.T) {
 		t.Errorf("build: %v, want the refusal that names the subsession", built)
 	}
 	outcome, reason := next.tryMove(t.Context(), entry, accountMove{actor: e.member.ID})
-	if outcome != usageNoFallback || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
+	if outcome != usageStopped || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
 		t.Errorf("move = %v, %q; want the refusal that names the subsession", outcome, reason)
 	}
 	rt.fakeRuntime.mu.Lock()

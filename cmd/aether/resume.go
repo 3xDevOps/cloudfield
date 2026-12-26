@@ -11,13 +11,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-const resumeUsage = "usage: cloudfield resume <session-id> [--account <member-id>] [--login <name>] [--on-its-own]"
+const resumeUsage = "usage: cloudfield resume <session-id> [--login <name>] [--on-its-own]"
 
 func init() {
 	register(command{
 		name:  "resume",
 		short: "resume a session: un-pause or wake it, start a Standard session's agent that is not running, or reopen an ended session in a new sandbox on its branch",
-		usage: "cloudfield resume <session-id> [--account <member-id>] [--login <name>] [--on-its-own]",
+		usage: "cloudfield resume <session-id> [--login <name>] [--on-its-own]",
 		example: "cloudfield resume run-d6ay38tj8j\n" +
 			"cloudfield resume run-d6ay38tj8j --login work",
 		flags: true,
@@ -28,7 +28,6 @@ func init() {
 func runResume(name string, args []string) error {
 	fs := newFlagSet(name)
 	var p protocol.RunResumeParams
-	fs.StringVar(&p.AccountMemberID, "account", "", "member ID whose shared agent account an ended session reopens on (default: the account the session records)")
 	fs.StringVar(&p.Login, "login", "", "the login an ended session reopens on, by name or id; cloudfield agent logins lists yours (default: the login the session records)")
 	fs.BoolVar(&p.Detach, "on-its-own", false, "resume a subsession whose parent session has ended without that parent: it then reports to no parent")
 	id, err := parseLeadingArg(fs, args)
@@ -54,10 +53,10 @@ func resumeRun(c *protocol.Client, w io.Writer, p protocol.RunResumeParams) erro
 	}
 	method := protocol.MethodRunResume
 	ended := domain.RunStatus(before.Status).Terminal()
-	if before.Harness == "codex" && (domain.LoginID(p.Login).Added() || domain.LoginID(before.AccountLogin).Added() && (p.AccountMemberID != "" || p.Login != "")) {
+	if before.Harness == "codex" && (domain.LoginID(p.Login).Added() || domain.LoginID(before.AccountLogin).Added() && p.Login != "") {
 		return fmt.Errorf("select a named Codex login only on a new session")
 	}
-	chosen := p.AccountMemberID != "" || p.Login != "" || p.Detach
+	chosen := p.Login != "" || p.Detach
 	if ended || chosen {
 		var info protocol.ServerInfoResult
 		if err = c.Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil {
@@ -66,12 +65,12 @@ func resumeRun(c *protocol.Client, w io.Writer, p protocol.RunResumeParams) erro
 		switch {
 		case slices.Contains(info.Features, protocol.FeatureSandbox):
 			if p.Login != "" {
-				if p.Login, err = launchLogin(c, info.Member.ID, before.Harness, p.AccountMemberID, p.Login); err != nil {
+				if p.Login, err = launchLogin(c, before.Harness, p.Login); err != nil {
 					return err
 				}
 			}
 		case chosen:
-			return fmt.Errorf("--account, --login and --on-its-own: server %s lacks the %q feature and resumes a session only as it was; update the server with %s", info.ServerVersion, protocol.FeatureSandbox, serverUpdateCommand(info))
+			return fmt.Errorf("--login and --on-its-own: server %s lacks the %q feature and resumes a session only as it was; update the server with %s", info.ServerVersion, protocol.FeatureSandbox, serverUpdateCommand(info))
 		default:
 			// A server without the feature reopens an ended session, one
 			// that kept its sandbox, only through run.relaunch.

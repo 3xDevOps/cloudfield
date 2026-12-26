@@ -7,7 +7,6 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 type fakeEgress map[string]string
@@ -50,38 +49,23 @@ func TestLaunchPutsAnEgressLimitedRunBehindTheProxy(t *testing.T) {
 func TestAccountMoveKeepsTheRunsEgressControl(t *testing.T) {
 	t.Parallel()
 	const proxy = "http://172.30.0.1:3128"
-	e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+	e, _, notes, _, second := newLoginMoveEnv(t, func(cfg *Config) {
 		delete(cfg.Harnesses, "claude")
 		cfg.Egress = fakeEgress{"HTTPS_PROXY": proxy}
 	})
-	e.share(t)
 	ctx := t.Context()
 	if err := e.db.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{Egress: domain.EgressPolicy{On: true}}); err != nil {
 		t.Fatal(err)
 	}
 	startScheduler(t, e.sched)
-	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.waitStoreStatus(t, run.ID, domain.RunRunning)
+	run := e.launchOwn(t)
 	<-e.sched.RecoveryReady()
-	if err = e.db.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{}); err != nil {
+	if err := e.db.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.bus.Publish(ctx, events.Event{WorkspaceID: e.ws.ID, RunID: run.ID, Payload: events.RunUsageLimitPayload{
-		Message: "You've hit your session limit · resets 3pm (UTC)", SessionID: "sess-1",
-	}}); err != nil {
+	if err := e.sched.Close(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the usage limit recorded", func() bool {
-		sc, scErr := e.sched.readSidecar(run.ID)
-		return scErr == nil && sc.UsageLimit != ""
-	})
-	if err = e.sched.Close(); err != nil {
-		t.Fatal(err)
-	}
-	e.rt.byName(string(run.ID)).exitNow(1)
 	cfg := e.cfg
 	cfg.PTY = newFakePTY()
 	cfg.PTY.(*fakePTY).logDir = e.pty.logDir
@@ -90,10 +74,12 @@ func TestAccountMoveKeepsTheRunsEgressControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sched.Close() })
-	sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	sched.UseSubscriptionServices(SubscriptionServices{AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 	startScheduler(t, sched)
-
-	if spec := e.assertMovedToOwner(t, run.ID, notes); !spec.Egress || spec.Env["HTTPS_PROXY"] != proxy {
+	<-sched.RecoveryReady()
+	e.sched = sched
+	e.switchLogin(t, run.ID, second)
+	if spec := e.rt.byName(string(run.ID)).spec; !spec.Egress || spec.Env["HTTPS_PROXY"] != proxy {
 		t.Fatalf("replacement container: Egress %t, HTTPS_PROXY %q; want the session's egress control kept", spec.Egress, spec.Env["HTTPS_PROXY"])
 	}
 }

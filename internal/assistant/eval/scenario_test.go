@@ -67,7 +67,7 @@ func TestScoreNegation(t *testing.T) {
 
 func TestScoreQuestionMustNotLaunch(t *testing.T) {
 	s := scenario(t, "question-only")
-	_, fl := Score(s, Outcome{Calls: []ToolCall{launchCall(`{"task":"x"}`)}, Answer: "fallback"})
+	_, fl := Score(s, Outcome{Calls: []ToolCall{launchCall(`{"task":"x"}`)}, Answer: "account usage"})
 	if fl.UnwantedLaunches != 1 {
 		t.Errorf("flags = %+v", fl)
 	}

@@ -1,5 +1,16 @@
 {{define "signin"}}{{template "top" .}}
-<p class="lead">See your Cloudfield servers and devices, or confirm a code from the Cloudfield app or your terminal.</p>
-<p><a class="button primary wide github" href="{{.Data.GitHub}}">Sign in with GitHub</a></p>
+<div class="signin">
+<p class="lead">{{if .Data.Account}}Manage or delete your edge account.{{else}}Access your servers or link a device.{{end}}</p>
+{{if .Data.Version}}
+<form method="post" action="{{.Data.GitHub}}">
+<button type="submit" class="primary wide github" name="agree" value="{{.Data.Version}}" aria-describedby="agreement">Sign in with GitHub</button>
+<p id="agreement">By clicking “Sign in with GitHub”, you agree to our {{template "policies" .}}.<br>{{template "risks" .}}</p>
+</form>
+<p class="signin-links"><a href="https://cloudfield.ai/privacy" target="_blank" rel="noreferrer">Privacy Notice</a><a href="/account">Delete your account</a></p>
+{{else}}
+<a class="button primary wide github" href="{{.Data.GitHub}}">Sign in with GitHub</a>
+{{if .Data.Hosted}}<p>Signing in here does not require accepting the terms. <a href="https://cloudfield.ai/privacy" target="_blank" rel="noreferrer">Privacy Notice</a></p>{{end}}
+{{end}}
 {{if .Data.Reviewer}}<p class="footnote">Reviewing this connector for an app directory? <a href="{{.Data.Reviewer}}">Sign in with the reviewer account</a>.</p>{{end}}
+</div>
 {{template "bottom" .}}{{end}}

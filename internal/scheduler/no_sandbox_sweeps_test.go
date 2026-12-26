@@ -158,7 +158,7 @@ func sweeps(e *testEnv, run domain.RunID) map[string]func(context.Context) {
 		"drainEvidencePublications": s.drainEvidencePublications,
 		"tickUpdates":               s.tickUpdates,
 		"checkOOMKills":             s.checkOOMKills,
-		"leaveRevokedAccounts":      func(ctx context.Context) { s.leaveRevokedAccounts(ctx, nil) },
+		"stopRevokedRuns":           s.stopRevokedRuns,
 		"reclaimDiskLocked": func(ctx context.Context) {
 			capacity := s.cfg.filesystemCapacity
 			var free atomic.Uint64

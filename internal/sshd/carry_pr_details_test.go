@@ -15,10 +15,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// TestCarriedPRReadsTheLineToOutsideAgents: pr.details, pr.check_log and
-// pr.queue answer the Assistant of a member the tree's owner shares their
-// account with, who reads the carried session's pull request, with the
-// line in place of its title, files and CI output, whether it names the
+// An outside Assistant reads the line in place of a carried tree's pull
+// request title, files and CI output, whether it names the
 // pull request by session or by number, and in place of its title among
 // the merge queue's entries; the member in person and the owner's own
 // Assistant read them.
@@ -34,9 +32,6 @@ func TestCarriedPRReadsTheLineToOutsideAgents(t *testing.T) {
 	}
 	if _, err := w.db.AdoptCarriedTrees(ctx, w.a.ID, []domain.RunID{w.run.ID}, "dev-test", time.Now()); err != nil {
 		t.Fatalf("carry the tree: %v", err)
-	}
-	if _, err := w.db.ShareAccount(ctx, w.a.ID, w.u.ID); err != nil {
-		t.Fatal(err)
 	}
 	w.gh.details.Title, w.gh.details.Files = "quokka title", []githubservice.PullFile{{Path: "quokka.go", Status: "added"}}
 	w.gh.checkLog = githubservice.CheckLog{ID: 11, Name: "test", Status: "completed", Title: "quokka check", Summary: "quokka summary",
@@ -67,6 +62,7 @@ func TestCarriedPRReadsTheLineToOutsideAgents(t *testing.T) {
 	}
 	line, _ := json.Marshal(fmt.Sprintf(carry.HiddenLine, "A"))
 	for what, params := range calls {
+		setRunLoginOwner(t, w.db, w.run.ID, w.u.ID)
 		out := call(w.srv.AssistantLocal(w.u.ID), what, params)
 		if strings.Contains(out, "quokka") || !strings.Contains(out, string(line)) {
 			t.Errorf("the outside Assistant's %s = %s, want the line in place of what the session's pull request holds", what, out)
@@ -74,7 +70,12 @@ func TestCarriedPRReadsTheLineToOutsideAgents(t *testing.T) {
 		if what == "pr.queue by number" && !strings.Contains(out, "a person's pull request") {
 			t.Errorf("the outside Assistant's %s = %s, want the title of a pull request no carried session recorded", what, out)
 		}
-		for who, client := range map[string]*Local{"the member in person": w.srv.Local(w.u.ID), "the owner's Assistant": w.srv.AssistantLocal(w.a.ID)} {
+		for _, who := range []string{"the member in person", "the owner's Assistant"} {
+			client := w.srv.Local(w.u.ID)
+			if who == "the owner's Assistant" {
+				setRunLoginOwner(t, w.db, w.run.ID, w.a.ID)
+				client = w.srv.AssistantLocal(w.a.ID)
+			}
 			if out := call(client, what, params); !strings.Contains(out, "quokka") || strings.Contains(out, string(line)) {
 				t.Errorf("%s's %s = %s, want what the session's pull request holds", who, what, out)
 			}

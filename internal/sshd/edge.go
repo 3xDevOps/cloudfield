@@ -28,7 +28,7 @@ const deviceIDExtension = "aether-device-id"
 // connections that authenticated with an edge device key, relayed or
 // direct. client and legacyClient come from the SSH
 // banner; see parseClientBanner. connector and connectorClient are set on
-// a ChatGPT or Claude connector's calls, whose device is the one its
+// a remote MCP connector's calls, whose device is the one its
 // pairing code was minted on.
 type connIdentity struct {
 	member          domain.MemberID

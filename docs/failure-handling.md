@@ -89,8 +89,7 @@ Errors an older server prints may use the older executable name
 | A running session loses its sandbox, and it is not started again | **Sandbox stopped** with what the runtime reported. The agent may also show **Turn interrupted** with the connection error. | Tries to save the checkout before removing the sandbox. | [Check the cause](#why-a-session-stopped), then **Resume** to start a new sandbox. |
 | A Standard agent exits | **Agent not running**, with `the agent exited with code <n>`. The terminal is a login shell in `/workspace`, and messages wait. | Opens a shell in place of the agent, lists the session under Needs you and sends its owner a push, `Agent not running: the agent exited with code <n>`. A subsession's parent is told once, a minute later, and stops waiting on it. It does not restart the agent on its own. | **Resume** or **Start a new conversation** on the session's page, or `cfd resume <session-id>` ([When the agent exits](terminal.md#when-the-agent-exits)). |
 | A Background agent exits | `completed`, or `failed` with `agent exited <code>: <last line of output>`. | Commits and publishes the branch, then removes the container. | Read the full output in the session's transcript. |
-| The agent hits its account's usage limit | `Usage limit reached on <owner>'s account; ...` when it cannot continue. | Moves the session to another account that has usage left. | [Usage limit mid-session](#usage-limit-mid-session). |
-| The owner of the session's shared account revokes the share | `account share revoked: <owner> revoked access to their account; ...` when it cannot continue. | Moves the session to another account the launcher may use, or fails it and removes its container. | [Account sharing](security.md#account-sharing). |
+| The agent hits its account's usage limit | A usage-limit message. | Keeps the selected login. | [Usage limit mid-session](#usage-limit-mid-session). |
 | An agent update fails, or the vendor is unreachable | Timeline note `could not update <agent> from <version>: the updater exited <code>: <output>`. | Launches whatever is installed without waiting for the update. Tries again from that home after 15 minutes. | Usually nothing. `sudo cfd-server config set agent-update false` turns updates off. |
 | An agent update an older Cloudfield interrupted left the agent's npm package missing | The launch that starts the repair may not find the agent. | Restores the copy in `~/.local/lib/.<agent>-update.*/previous` in the background, before contacting npm. | Launch again. The next launch finds the agent. |
 | An SSH connection drops during an attach | The dashboard's terminal reconnects. `cfd attach` and `cfd terminal` exit 1 with the connection's error, for example `cloudfield: cli: the connection ended before the server sent the session's exit status`. | Nothing changes for the session: its terminal lives on the server. Input that never reached the server is dropped whole. | Attach again. The full transcript replays before live output. |
@@ -597,7 +596,7 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | A broken wait (`wait-fault`), including a [stalled](#stalled) session | Yes | Once: `Wait broken, send a message to continue: <condition> ...`; for `ready-not-queued`, `Stalled: a pull request this session waits on can merge and is not queued: merge or queue it`. |
 | `working` or any waiting state, including `turn cancelled` | No | No. |
 | Any state while the session is paused | No | Checked again on resume. |
-| Any state from its agent's exit until its final status, or while it moves to another account | No in `attention.list`, push and watches: nobody can answer its requests | No. A watch keeps a request notification it already sent until the final status or the end of the move, then replaces it with `No longer needs you` if the need is gone; the session's own notification can be replaced sooner. When a move ends, whether the session moved or stayed and even when its row did not change, a need still standing that the session's own notification cleared during the move is announced again; one that stayed displayed is not sent twice. |
+| Any state from its agent's exit until its final status, or while it switches logins | No in `attention.list`, push and watches: nobody can answer its requests | No. A watch keeps a request notification it already sent until the final status or the end of the move, then replaces it with `No longer needs you` if the need is gone; the session's own notification can be replaced sooner. When a move ends, whether the session moved or stayed and even when its row did not change, a need still standing that the session's own notification cleared during the move is announced again; one that stayed displayed is not sent twice. |
 | A Standard session closed with a request open, then resumed | No: a resume starts the agent again in a new sandbox | No. |
 
 A need is announced once: opening the session or restarting the server does not
@@ -1517,7 +1516,7 @@ When an accepted commit exists, the CLI prints a one-off retry from it:
 
 ```text
 retry from cached <commit> with:
-  cfd session --agent <agent> --mode <mode> --workspace <workspace> --account <member-id> --cached-base <commit> -- <task>
+  cfd session --agent <agent> --mode <mode> --workspace <workspace> --cached-base <commit> -- <task>
 ```
 
 On Windows the line starts with `aether`: `cfd.cmd` would pass your task
@@ -1648,7 +1647,7 @@ holds the latest VM counts. A server start deletes counter rows older than
 
 | `kind` | Counted when | `op` | `cause` |
 | --- | --- | --- | --- |
-| `refusal` | Admission refused a start for memory or disk | `launch`, `launch-retry` (the server trying a waiting launch or subsession again), `wake`, `wake-auto` (a wake nobody asked for, such as the memory guard waking a VM it saved while it worked), `boot` (a stopped VM booted to commit its work), `start` (any other container or VM: a member's environment terminal, an agent sign-in, the assistant's container, a browser, an agent update, a move to another account) | `memory`, `stall`, `disk`, `unknown` (a measurement failed or timed out behind other admissions) |
+| `refusal` | Admission refused a start for memory or disk | `launch`, `launch-retry` (the server trying a waiting launch or subsession again), `wake`, `wake-auto` (a wake nobody asked for, such as the memory guard waking a VM it saved while it worked), `boot` (a stopped VM booted to commit its work), `start` (any other container or VM: a member's environment terminal, an agent sign-in, the assistant's container, a browser, an agent update, a manual login switch) | `memory`, `stall`, `disk`, `unknown` (a measurement failed or timed out behind other admissions) |
 | `wait` | A launch or a subsession the server had no room for began to wait, once for each | `launch`, `subsession` | |
 | `wait-end` | One that waited stopped waiting | `launch`, `subsession` | `started`, `refused`, `cancelled`, `expired` (a launch only) |
 | `pass` | A launch was admitted while launches waited for room | `launch` | |
@@ -1746,7 +1745,7 @@ the assistant's turn, could not be checked again when it started.
   leave what closed and sleeping sessions keep alone.
 - **What a try checks.** Everything a fresh launch checks, at that moment
   and as its member: membership and role, access to the workspace, the
-  account and whether it is still shared, the agent's login, the budget.
+  agent's login and the budget.
   What admitted the request must still admit it: a launch asked for from an
   edge device is tried only while that device is admitted, and one asked
   for through a connector as that connector, with the grant and scopes it
@@ -2185,41 +2184,17 @@ retries it for you, and its sandbox stays up until you do or you kill it.
 
 ## Usage limit mid-session
 
-When an agent reports that its account's usage limit stopped it, Cloudfield
-moves the session to another account that has usage left
-([usage fallback](teams.md#usage-fallback)): the same session, checkout and branch
-continue on the new account's login, and a room note says so. When it cannot
-move, interactive sessions park as **Needs you**, a Background session fails, and the reason says why:
-
-| Reason | Meaning |
-| --- | --- |
-| `Usage limit reached on <owner>'s account; no other account is shared to fall back on` | No other account is shared with the launcher, or with the member whose home the session mounts, or listed in its `--fallback` order. Ask a teammate to share theirs, or wait for the limit to reset. |
-| `Usage limit reached on <owner>'s account; no fallback has usage left` | Every other account was read as exhausted or was already used by this session: the launcher's own, or a shared one whose login the server confirmed in the session's sandbox. A login set to [spend usage credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as exhausted for 30 minutes after its owner's session ran out there, and one with a [usage limit](agents.md#use-only-part-of-a-plan) from that percent on. Wait for the limit to reset, or ask a teammate to share theirs. |
-| `Usage limit reached on <owner>'s account; no account that may have usage left can run <agent> here` | Accounts with usage left, or whose usage could not be read, cannot launch the agent: their owner is not signed in to it, the agent is not installed for them, or the share no longer covers the session's home. |
-| `Usage limit reached on <owner>'s account; Cloudfield cannot read <agent>'s usage, so its sessions do not move to another account` | Only `claude` and `codex` sessions move ([harnesses.md](harnesses.md#usage-limit-signals)). Wait for the limit to reset, or relaunch on another account. |
-| `Usage limit reached on <owner>'s account; fallback is off for this session` | The session was launched with `--no-fallback`. |
-| `Usage limit reached on <owner>'s account; cannot continue on another account: <reason>` | The session cannot move: for example the agent reported no session to resume, it is a member's own agent definition, or the owner may no longer launch. Nothing was changed. |
-| `Usage limit reached on <A>'s account; continuing on <B>'s account failed: <error>` | The move started and failed. The session fails. `start container: runtime: <path> in the container is inode <n>, not <login> in <B's home> ...` means the container would have signed in with another login than B's; the rest of the error says whether Docker or the container runtime left B's login out. |
-| `Usage limit reached on <A>'s account; the session is on <B>'s account and its conversation could not be restored: <error>` | The session moved, but its agent did not come back on B's login. When the agent refused to restore the conversation, the session shows **Conversation not restored** with **Retry** and **Start a new conversation** ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)); otherwise fix the cause, then **Retry Enhanced**. |
-
-A paused session, or one being closed or killed, is not moved. A move survives a
-server restart: the next start finishes it.
+The session keeps its login when the provider stops a turn at a usage
+limit. Check the message and `cfd account usage` for the affected window.
+Wait for the limit to reset, then check where the agent stopped and send
+your message again. A missing usage reading does not mean the login has
+usage left.
 
 ### Several logins
 
-On an account with added Claude Code logins
-([agents.md](agents.md#when-a-login-runs-out)) the reasons name a login as
-`Ada (work)`, and a session that has run on more than one login ends a
-usage-limit reason with the logins it left spent:
-
-| Reason | Meaning and what to do |
-| --- | --- |
-| `Usage limit reached on Ada (work)'s account; <why>; logins tried: Ada, Ada (work); the first is usable again at <time>` | No other login or account the session may use could take it; `<why>` says why, and the others may have been unable to serve rather than spent. `logins tried` lists the logins the session left because they ran out. `<time>` is the earliest of each listed login's latest reset among its windows at 95% or more, or its five-hour and seven-day ones at the login's lower [usage limit](agents.md#use-only-part-of-a-plan), in UTC, or `unknown` when a listed login's read shows no such window or no reset. Wait until then, or add a login. |
-| `Usage limit reached on Ada (work)'s account; the agent reported a usage limit that Ada (work)'s usage does not show` | A session on another member's login reported a limit that a fresh read of the login's usage does not show, so it did not move ([security.md](security.md#several-logins)). Ask the login's owner, or start a new session on another account. |
-| `login share revoked: Ada turned use for shares off for login work; <why>` | The login's owner turned **Use for shares** off and the session could not move to another login or account. `<why>` is one of the `account share revoked:` endings in [security.md](security.md#account-sharing), such as `no other account can run claude`. Start a new session on a login you may use. |
-| `scheduler: the session has no live environment: the login this session is on is no longer shared with it, so the session stops` | Waking a sleeping session whose login its launcher or owner may no longer use fails with this, and the session moves off the login or stops as in the row above. |
-| `the session moved to Ada (work); the continuation prompt may not have been delivered` | The server restarted while a Background session's continuation prompt was being sent, and the session's log does not show it. Check what the session finished before you rely on it. |
-| `permission denied: login <id> of this account is not available to you: its owner turned it off for shares; resume the session on another login: <member-id>, <member-id>/<login-id> (work)` | Resuming a session on another member's login that is now off for shares, or automatic off (`its owner turned it automatic off, so only they start sessions on it`), or removed (`login <id> of this account was removed`). The list names a member's default login by the member id and an added login as `<member-id>/<login-id> (<name>)`. Name one of your own by its name or id: `cfd resume <session-id> --login work` or `--login default`. For a teammate's, pass `--account <member-id>`, which takes the first login in their order that you may use: only a login's owner names one. With none to list the refusal ends `no other login is open to this session, so add one, or ask the login's owner to turn it on again`. |
+When you [switch subscriptions](teams.md#switch-subscriptions-mid-session)
+yourself, Cloudfield replaces the sandbox and tries to restore the conversation.
+If the agent cannot restore it, see [A conversation not restored](enhanced-sessions.md#a-conversation-not-restored).
 
 The continuation prompt is sent at most once. An Enhanced session whose server
 restarted while sending it shows **The continuation prompt may not have been
@@ -2290,8 +2265,7 @@ the two, which leaves the old file. It does not cover:
 - Docker servers.
 
 Where it is not covered, the file is empty for about a millisecond to
-everything that reads it: your other sessions and Environment terminal,
-sessions on your shared account, and the server.
+everything that reads it: your other sessions, Environment terminal and the server.
 
 When the new content is shorter, a reader outside the VM can read the new
 bytes followed by the end of the old content for a moment. A read can also
@@ -4061,11 +4035,9 @@ who reaches them, its login is one you may use, and its owner is under the
 opens as needing attention until its agent's next turn. It keeps its id,
 branch, transcript and Changes, which still count from its fork point.
 
-A resume can move the session to another login:
-`cfd resume <session-id> --login <name>`, or `--account <member-id>` for a
-teammate's shared account. When the login the session records can no
-longer be used, the refusal ends with the logins you may name in its place:
-`...; resume the session on another login: <member-id>, <member-id>/<login-id> (work)`.
+To resume on another of your own Claude Code logins, use
+`cfd resume <session-id> --login <name>`. A session with a
+[named Codex login](agents.md#named-codex-logins) keeps that login.
 
 A subsession whose parent has ended would be stopped again with it, so its
 resume is refused: `session <id> is a subsession of <parent>, which has

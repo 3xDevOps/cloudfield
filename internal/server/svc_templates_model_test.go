@@ -46,10 +46,6 @@ func (r *templateRuns) LoginPayer(context.Context, domain.WorkspaceID, domain.Me
 	return r.payer, nil
 }
 
-func (r *templateRuns) FallbackLaunchable(context.Context, domain.MemberID, domain.MemberID, domain.Account, string, domain.LaunchMode, domain.Permission) (bool, error) {
-	return true, nil
-}
-
 func (r *templateRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
 	r.launched++
 	return r.lockedRuns.LaunchWithOptions(ctx, ws, member, account, task, harness, mode, opts)
@@ -82,7 +78,7 @@ func TestATemplateLaunchNoLoginCanServeIsRefused(t *testing.T) {
 			t.Fatal("the mutex is still held after the launch")
 		}
 		if wantRefused {
-			if want := "No login has Opus usage left; choose another model"; err == nil || err.Error() != want || runs.launched != before {
+			if want := "This login has no Opus usage left; choose another model"; err == nil || err.Error() != want || runs.launched != before {
 				t.Fatalf("launch on %q = %v after %d launches; want %q and none", model, err, runs.launched-before, want)
 			}
 		} else if err != nil || runs.launched != before+1 {
@@ -105,9 +101,10 @@ func TestATemplateLaunchNoLoginCanServeIsRefused(t *testing.T) {
 	if n := usage.reads.Load(); n != 0 {
 		t.Fatalf("a template a variable pays and a Codex one read usage %d times; want none, as with no model", n)
 	}
-	if _, err := db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: work.Login, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: work.Login, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
+	usage.used[domain.AccountOf(ada.ID)]["Opus"] = 0
 	launch("opus", true)
 	launch("sonnet", false)
 }

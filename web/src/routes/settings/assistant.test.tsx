@@ -275,7 +275,7 @@ describe('approval rules', () => {
 
     await user.click(screen.getByRole('switch', { name: 'Use the Assistant' }))
     expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: true })
-    await waitFor(() => expect(listing).toHaveBeenCalledWith('claude', undefined, false))
+    await waitFor(() => expect(listing).toHaveBeenCalledWith('claude', false))
     listing.mockRestore()
   })
 

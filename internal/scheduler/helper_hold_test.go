@@ -24,6 +24,7 @@ func (e *testEnv) holds(run domain.RunID) (helpers, held int) {
 func TestASessionKeepsItsVMWhileALaunchHoldsAPlaceBesideIt(t *testing.T) {
 	t.Parallel()
 	e, _, _ := newHelperEnv(t)
+	e.sched.UseSubscriptionServices(SubscriptionServices{})
 	parent := e.launchACP(t, "lead the work")
 	var switched, built error
 	var moved string

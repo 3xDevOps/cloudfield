@@ -1,6 +1,6 @@
 package protocol
 
-// The connector methods manage the caller's ChatGPT and Claude connectors
+// The connector methods manage the caller's remote MCP connectors
 // (docs/connectors.md).
 const (
 	// MethodConnectorCode mints a one-use pairing code that authorizes a

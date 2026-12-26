@@ -12,7 +12,6 @@ const settings = (display_name: string, extra: Partial<MergeSettings> = {}): Mer
   color: '#e6194b',
   harness_definitions: [],
   profile_heads: [],
-  account_shared_with: [],
   mirror_workspaces: [],
   home: false,
   ...extra,
@@ -44,7 +43,7 @@ const plan: MergePlan = {
   role_with_keep_admin: 'admin',
   sign_ins: ['tailnet login alice@tailnet', 'github account alice-gh'],
   choices: [
-    { keep_settings_of: alice.id, absorbed_id: minted.id, discarded: settings('Alice on GitHub', { git_name: 'Alice G', account_shared_with: [bob.id] }) },
+    { keep_settings_of: alice.id, absorbed_id: minted.id, discarded: settings('Alice on GitHub', { git_name: 'Alice G' }) },
     { keep_settings_of: minted.id, absorbed_id: alice.id, discarded: settings('Alice', { home: true, image: 'aether/mem_alice:saved' }) },
   ],
   plan_digest: 'digest-1',
@@ -136,7 +135,7 @@ describe('propose a merge', () => {
     expect(merge.disabled).toBe(true)
 
     fireEvent.click(screen.getByRole('radio', { name: 'Alice (this sign-in)' }))
-    expect(discarded()).toEqual(['Display name Alice on GitHub', 'Colour #e6194b', 'Git name Alice G', 'Agent account shared with Bob'])
+    expect(discarded()).toEqual(['Display name Alice on GitHub', 'Colour #e6194b', 'Git name Alice G'])
     expect(merge.disabled).toBe(true)
     fireEvent.click(screen.getByRole('radio', { name: 'Alice on GitHub (the other sign-in)' }))
     expect(discarded()).toEqual(['Display name Alice', 'Colour #e6194b', 'Saved environment image aether/mem_alice:saved', 'Home on the server (default agent logins, files) and git signing key, archived on the server'])
@@ -148,7 +147,7 @@ describe('propose a merge', () => {
     expect(client.memberMergePropose).toHaveBeenCalledWith({ code: 'ABCD-EFGH', keep_settings_of: minted.id, plan_digest: 'digest-1', discard_ack: true })
   })
 
-  it("lists the absorbed member's added logins as they arrive, off for shares and renamed where the survivor has the name", () => {
+  it("lists the absorbed member's added logins as they arrive, renamed where the survivor has the name", () => {
     seed()
     useStore.setState({ agentList: { identity: null, agents: [agentInfo({ name: 'claude', display_name: 'Claude Code' })] } })
     const long = 'a'.repeat(32)
@@ -174,7 +173,7 @@ describe('propose a merge', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: 'Alice (this sign-in)' }))
     expect(screen.queryByText(/default logins are archived/)).toBeNull()
-    expect(screen.getByText(/added logins move to/).textContent).toBe("Alice on GitHub's added logins move to Alice, each off for shares until Alice turns Use for shares on. If Alice already has a login with the same name, the moved login is renamed <name>-2, or the next free number:")
+    expect(screen.getByText(/added logins move to/).textContent).toBe("Alice on GitHub's added logins move to Alice. If Alice already has a login with the same name, the moved login is renamed <name>-2, or the next free number:")
     expect(within(screen.getByRole('list', { name: 'Logins that move' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       'Claude Code login work, renamed work-3: Alice has a login named work',
       'Claude Code login spare',

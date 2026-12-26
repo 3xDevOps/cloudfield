@@ -1,6 +1,7 @@
 package operator
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -65,6 +66,12 @@ func TestOperatorReplacements(t *testing.T) {
 	if err = p.apply([]byte(next), func(string, string) error { return errors.New("audit unavailable") }); err == nil {
 		t.Fatal("missing audit")
 	}
+	legacy := strings.Replace(paused, `"added_logins":`, `"account_sharing":"keys_only","added_logins":`, 1)
+	if err = os.WriteFile(p.cache, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The recovery digest identifies the original bytes, including retired fields.
+	before.Digest = fmt.Sprintf("%x", sha256.Sum256([]byte(legacy)))
 	p, err = Open(src, dir)
 	if err != nil || p.Current() != before {
 		t.Fatalf("restart: %v %+v", err, p.Current())

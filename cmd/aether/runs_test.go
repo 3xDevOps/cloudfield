@@ -51,7 +51,7 @@ func TestRenderRuns(t *testing.T) {
 	archivedAt := "2026-09-10T00:00:00Z"
 	runs := []protocol.Run{
 		{ID: "r1", Status: "running", Activity: "working", Harness: "claude", Mode: "tui", MemberID: "m1", AccountMemberID: "m1", Title: "Title one", Task: "task one"},
-		{ID: "r2", Status: "needs-attention", Activity: "needs-you", Harness: "claude", Mode: "acp", MemberID: "m2", AccountMemberID: "m1", RequestedAccountMemberID: "m2",
+		{ID: "r2", Status: "needs-attention", Activity: "needs-you", Harness: "claude", Mode: "acp", MemberID: "m2", AccountMemberID: "m1",
 			Title: "Title two", Task: "task two"},
 		{ID: "r4", Status: "needs-attention", Activity: "waiting-agents", Harness: "claude", Mode: "headless", UnackedMessages: 2, MemberID: "m1", AccountMemberID: "m1",
 			Title: "Integrate", Task: "task four"},
@@ -85,33 +85,33 @@ func TestRenderRuns(t *testing.T) {
 	}{
 		{
 			name: "default hides archived sessions",
-			want: "ID   STATUS                           SANDBOX  AGENT   MODE        MEMBER  ACCOUNT        PARENT         MAIL  OVERLAP        TITLE      TASK\n" +
-				"r1   Working                                   claude  standard    m1      m1                                                 Title one  task one\n" +
-				"r2   Needs you                                 claude  enhanced    m2      m1 (fallback)                       a.go with bob  Title two  task two\n" +
-				"r4   Waiting for agents                        claude  background  m1      m1                            2                    Integrate  task four\n" +
-				"r6   Failed                                    claude              m1      m1                                                 Parked     task six\n" +
-				"r7   Failed                                    claude              m1      m1                                                 Ended      task seven\n" +
-				"r8   Finished: review                          claude              m1      m1                                                 Done       task eight\n" +
-				"r9   Finished: review                          claude              m1      m1                                                 Later      task nine\n" +
-				"r10  Waiting for CI (status unknown)           claude              m1      m1                                                 CI         task ten\n" +
-				"r11  Waiting                                   claude              m1      m1                                                 Legacy     task eleven\n" +
-				"r12  Waiting                                   claude              m1      m1                                                 Parked     task twelve\n" +
-				"r13  Needs you                                 claude              m1      m1                                                 Blocked    task thirteen\n" +
-				"r14  Needs you                                 claude              m1      m1                                                 Paused     task fourteen\n" +
-				"r15  Answered                                  claude              m1      m1                                                 Q&A        task fifteen\n" +
-				"r16  Waiting for process                       claude              m1      m1                                                 Build      task sixteen\n" +
-				"r17  Waiting for CI                            claude              m1      m1             r4                                  Sub        task seventeen\n" +
-				"r18  Failed                                    claude              m1      m1             r4                                  Held       task eighteen\n" +
-				"r19  Failed                                    claude              m1      m1             r4 (detached)                       Detached   task nineteen\n",
+			want: "ID   STATUS                           SANDBOX  AGENT   MODE        MEMBER  ACCOUNT  PARENT         MAIL  OVERLAP        TITLE      TASK\n" +
+				"r1   Working                                   claude  standard    m1      m1                                           Title one  task one\n" +
+				"r2   Needs you                                 claude  enhanced    m2      m1                            a.go with bob  Title two  task two\n" +
+				"r4   Waiting for agents                        claude  background  m1      m1                      2                    Integrate  task four\n" +
+				"r6   Failed                                    claude              m1      m1                                           Parked     task six\n" +
+				"r7   Failed                                    claude              m1      m1                                           Ended      task seven\n" +
+				"r8   Finished: review                          claude              m1      m1                                           Done       task eight\n" +
+				"r9   Finished: review                          claude              m1      m1                                           Later      task nine\n" +
+				"r10  Waiting for CI (status unknown)           claude              m1      m1                                           CI         task ten\n" +
+				"r11  Waiting                                   claude              m1      m1                                           Legacy     task eleven\n" +
+				"r12  Waiting                                   claude              m1      m1                                           Parked     task twelve\n" +
+				"r13  Needs you                                 claude              m1      m1                                           Blocked    task thirteen\n" +
+				"r14  Needs you                                 claude              m1      m1                                           Paused     task fourteen\n" +
+				"r15  Answered                                  claude              m1      m1                                           Q&A        task fifteen\n" +
+				"r16  Waiting for process                       claude              m1      m1                                           Build      task sixteen\n" +
+				"r17  Waiting for CI                            claude              m1      m1       r4                                  Sub        task seventeen\n" +
+				"r18  Failed                                    claude              m1      m1       r4                                  Held       task eighteen\n" +
+				"r19  Failed                                    claude              m1      m1       r4 (detached)                       Detached   task nineteen\n",
 		},
 		{
 			name:     "--needs-you hides archived, waiting, worker, ended, finished and held subsession runs",
 			needsYou: true,
-			want: "ID   STATUS     SANDBOX  AGENT   MODE      MEMBER  ACCOUNT        PARENT         MAIL  OVERLAP        TITLE      TASK\n" +
-				"r2   Needs you           claude  enhanced  m2      m1 (fallback)                       a.go with bob  Title two  task two\n" +
-				"r6   Failed              claude            m1      m1                                                 Parked     task six\n" +
-				"r13  Needs you           claude            m1      m1                                                 Blocked    task thirteen\n" +
-				"r19  Failed              claude            m1      m1             r4 (detached)                       Detached   task nineteen\n",
+			want: "ID   STATUS     SANDBOX  AGENT   MODE      MEMBER  ACCOUNT  PARENT         MAIL  OVERLAP        TITLE      TASK\n" +
+				"r2   Needs you           claude  enhanced  m2      m1                            a.go with bob  Title two  task two\n" +
+				"r6   Failed              claude            m1      m1                                           Parked     task six\n" +
+				"r13  Needs you           claude            m1      m1                                           Blocked    task thirteen\n" +
+				"r19  Failed              claude            m1      m1       r4 (detached)                       Detached   task nineteen\n",
 		},
 		{
 			name:     "--archived shows only archived sessions",

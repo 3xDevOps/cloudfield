@@ -78,6 +78,12 @@ type registration struct {
 	claimed      bool
 	directory    []edgeproto.DirectoryEntry
 	hasDirectory bool
+	// One deletion drain per enrollment, guarded by Relay.mu. A wake
+	// during an empty read must cause another read before it can exit.
+	drainingDeletions bool
+	deletionsQueued   bool
+	awaiting          edgeproto.AccountDeleted
+	applied           chan struct{}
 	// home is the regional relay the server last chose, empty for none
 	// and for a server below edgeproto.VersionRegionalRelay, which is
 	// handed no connection. It is guarded by Relay.mu.
@@ -580,7 +586,9 @@ func (r *Relay) serveRegistration(reg *registration) {
 	})
 	defer idle.Stop()
 	go r.keepAlive(reg)
-	go r.deliverDeletions(reg)
+	r.mu.Lock()
+	r.queueDeletionsLocked(reg)
+	r.mu.Unlock()
 
 	for {
 		m, err := reg.frames.read()
@@ -660,7 +668,13 @@ func (r *Relay) handle(reg *registration, m edgeproto.Message) error {
 		}
 		return r.ownerChanged(reg, r.recordOwner(reg, func(ctx context.Context) error { return r.dir.DropOwner(ctx, reg.id) }))
 	case edgeproto.AccountDeletionApplied:
-		r.deletionApplied(reg, edgeproto.AccountDeleted(m))
+		r.mu.Lock()
+		if reg.applied != nil && reg.awaiting == edgeproto.AccountDeleted(m) {
+			close(reg.applied)
+			reg.applied = nil
+			reg.awaiting = edgeproto.AccountDeleted{}
+		}
+		r.mu.Unlock()
 		return nil
 	case edgeproto.Home:
 		home := m.RegionalRelay
@@ -869,33 +883,91 @@ func (r *Relay) claimed(reg *registration) bool {
 	return reg.claimed
 }
 
-// deliverDeletions sends reg's server the account deletions it is owed.
-// Each stays owed until the server answers
-// edgeproto.AccountDeletionApplied: a write reaching the socket does not
-// mean the server applied it.
-func (r *Relay) deliverDeletions(reg *registration) {
-	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
-	defer cancel()
-	owed, err := r.dir.PendingDeletions(ctx, reg.id)
-	if err != nil {
-		slog.Warn("relay: account deletions not read; sent at the next enrollment", "server", reg.id, "error", err)
+func (r *Relay) queueDeletionsLocked(reg *registration) {
+	if reg.drainingDeletions {
+		reg.deletionsQueued = true
 		return
 	}
-	for _, d := range owed {
-		if err := reg.send(d); err != nil {
-			slog.Info("relay: account deletion not delivered; sent at the next enrollment", "server", reg.id, "error", err)
+	reg.drainingDeletions = true
+	go r.deliverDeletions(reg)
+}
+
+// Only one notice may be in flight. Never resend after an answer just
+// because saving it failed, or when a new deletion wakes this drain.
+func (r *Relay) deliverDeletions(reg *registration) {
+	for reg.ctx.Err() == nil {
+		var owed []edgeproto.AccountDeleted
+		if !r.retryDeletionStore(reg, func(ctx context.Context) error {
+			var err error
+			owed, err = r.dir.PendingDeletions(ctx, reg.id)
+			return err
+		}) {
 			return
+		}
+		r.mu.Lock()
+		done := len(owed) == 0 && !reg.deletionsQueued
+		reg.deletionsQueued = false
+		reg.drainingDeletions = !done
+		r.mu.Unlock()
+		if done {
+			return
+		}
+		for _, d := range owed {
+			if reg.ctx.Err() != nil {
+				return
+			}
+			applied := make(chan struct{})
+			r.mu.Lock()
+			reg.awaiting, reg.applied = d, applied
+			r.mu.Unlock()
+			if err := reg.send(d); err != nil {
+				reg.cancel(err)
+				return
+			}
+			select {
+			case <-reg.ctx.Done():
+				return
+			case <-time.After(r.idleTimeout):
+				reg.cancel(errors.New("account deletion not acknowledged"))
+				return
+			case <-applied:
+			}
+			if !r.retryDeletionStore(reg, func(ctx context.Context) error {
+				// A replacement, even at another origin, must not read a
+				// notice that this registration can still acknowledge.
+				release, err := r.turn(ctx, reg.id)
+				if err != nil {
+					return err
+				}
+				defer release()
+				if err := reg.ctx.Err(); err != nil {
+					return err
+				}
+				return r.dir.DeletionApplied(ctx, reg.id, d)
+			}) {
+				return
+			}
 		}
 	}
 }
 
-// deletionApplied forgets the deletion reg's server applied.
-func (r *Relay) deletionApplied(reg *registration, d edgeproto.AccountDeleted) {
-	ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
-	defer cancel()
-	if err := r.dir.DeletionApplied(ctx, reg.id, d); err != nil {
-		slog.Warn("relay: applied account deletion not forgotten; sent again at the next enrollment", "server", reg.id, "error", err)
+func (r *Relay) retryDeletionStore(reg *registration, store func(context.Context) error) bool {
+	for retry := r.directoryInterval; reg.ctx.Err() == nil; retry = min(retry*2, maxDirectoryRetry) {
+		ctx, cancel := context.WithTimeout(reg.ctx, directoryTimeout)
+		err := store(ctx)
+		cancel()
+		if err == nil {
+			return true
+		}
+		if reg.ctx.Err() != nil {
+			break
+		}
+		slog.Warn("relay: retrying account deletion store", "server", reg.id, "error", err)
+		if !r.waitDirectory(retry, reg.ctx.Done()) {
+			break
+		}
 	}
+	return false
 }
 
 // directoryPush is a directory reg pushed at queued, waiting to be

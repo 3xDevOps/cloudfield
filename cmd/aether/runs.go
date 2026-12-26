@@ -761,9 +761,6 @@ func renderRuns(w, stderr io.Writer, runs []protocol.Run, memberName func(string
 		if r.AccountLoginPerUse {
 			account += ", billed per use"
 		}
-		if r.RequestedAccountMemberID != "" {
-			account += " (fallback)"
-		}
 		status := displayStatus(r)
 		if r.ConversationError != "" && !standardRun(r) {
 			status += " (conversation not restored)"

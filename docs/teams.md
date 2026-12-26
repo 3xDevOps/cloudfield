@@ -204,7 +204,7 @@ signing key to `signing-key` beside it. Their agents' conversation files are
 first copied into the survivor's home, replacing nothing there
 ([privacy.md](privacy.md#agents-conversation-files)). Their added Claude Code logins
 ([agents.md](agents.md#several-logins)) move to the survivor after the
-survivor's own, off for shares and with their Automatic switch as it was, so the survivor's sessions can move onto them;
+survivor's own, with their Automatic switch as it was;
 check `cfd agent logins` afterwards. A login signed in again on a
 server that runs sessions as VMs is listed for the survivor but its files
 stay with the absorbed member, so launches on it fail until it is removed
@@ -272,8 +272,8 @@ invited, and the members bound to them.
 Where your provider controls the accounts, suspending someone there stops
 their new GitHub sign-ins, not what is already signed in. Their devices
 (which also work on the direct SSH port and over the tailnet), a tailnet login
-their member joined by before GitHub sign-in, and ChatGPT or Claude
-connectors stay open. Remove the member to close them all:
+their member joined by before GitHub sign-in, and remote MCP connectors
+stay open. Remove the member to close them all:
 
 ```sh
 cfd member list                 # their member id
@@ -330,8 +330,8 @@ revocation or session limit change that was already running re-reads
 its caller's role as it writes, so a demotion landing first refuses it with
 `cloudfield: rpc error -32003: store: conflict: member <id> is no longer a super
 admin` (or `... no longer an admin`, `... no longer administers workspace
-<id>`). Member removals and role changes,
-account shares and connector writes are kept in the audit history; `cfd
+<id>`). Member removals, role changes and connector writes are kept in
+the audit history; `cfd
 audit` shows yours, or everyone's to a super admin
 ([connectors.md](connectors.md#audit-history)).
 
@@ -858,8 +858,7 @@ grants any member into any workspace and changes its owner, which must be an
 admin or super admin. Revoking is refused while the member has a live session or
 a schedule in the workspace, counting a session handed off from them that still
 runs on their home or agent account. A live session whose home member loses the
-workspace another way, such as a role change, is stopped; one on a shared account
-whose owner loses it moves off that account. A `git fetch` or `git push` over
+workspace another way, such as a role change, is stopped. A `git fetch` or `git push` over
 SSH in progress stops when its member loses the workspace, with `cloudfield: git
 receive-pack: stopped: access ended: ...` on stderr.
 
@@ -877,7 +876,7 @@ Anyone else sees themselves, the super admins, and every member who owns, was
 granted or has a session in a workspace they reach, or whose account or home
 such a session uses; an admin also sees pending members. A member you do not see is absent from `cfd member
 list`, device lists and attention. Naming them in `cfd workspace grant`,
-`cfd account share`, `cfd member identities` or `cfd member unlink`
+`cfd member identities` or `cfd member unlink`
 fails as for an id that never existed. An admin therefore grants only members
 they see: to bring in someone new, invite them with `--workspace` or ask a super
 admin to grant them.
@@ -940,7 +939,7 @@ more than one workspace exists`. `cfd sessions` lists sessions from every worksp
 | `cfd who` | Who is online and which sessions they watch |
 | `cfd attach [--read-only] <session>` | Attach to a session's terminal. Several people can attach at once |
 | `cfd message [--steer] [--attach <path>]... <session> "..."` | Message a session's agent. It shows as a banner in your color. `--attach` sends a file with it, `--steer` adds it to an Enhanced agent's running turn |
-| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; `--login <name>` or `--account <member-id>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session, a live one normally as abandoned, and `cfd close` ends one as completed, merged or abandoned: either commits its work to its branch and removes its sandbox, and the transcript survives ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
+| `cfd pause`, `resume`, `kill <session>` | Freeze a session, which keeps its memory, thaw it, or kill it. `cfd resume` also reopens an ended session in a new sandbox on its branch, an ended Background session as a Standard one; `--login <name>` moves it to another login, and `--on-its-own` resumes a subsession whose parent has ended ([Resuming an ended session](failure-handling.md#resuming-an-ended-session)). A kill ends a session, a live one normally as abandoned, and `cfd close` ends one as completed, merged or abandoned: either commits its work to its branch and removes its sandbox, and the transcript survives ([what stays](failure-handling.md#what-stays-after-a-session-ends)) |
 | `cfd free <session>` | Commit an open session's work to its branch and remove its sandbox now, as 48 hours without use would; the session stays open, and a message or `cfd resume` starts a new sandbox ([Idle release](failure-handling.md#idle-release)) |
 | `cfd discard <session> [--yes]` | Delete the checkout the server keeps for a session because it holds work the session's branches lack, and that work, after listing what is lost ([A kept checkout](failure-handling.md#a-kept-checkout)) |
 | `cfd interrupt <session>` | Stop the agent's current turn and keep the session open: an Enhanced session, or a Standard Codex one. Any other Standard agent stops on its own key after `cfd attach` |
@@ -1179,241 +1178,16 @@ See [memory.md](memory.md).
 
 ## Agent accounts
 
-Each member signs in to each agent once, in their own environment (**Agents** >
-**Sign in** in the dashboard for an agent with a login command, or `cfd agent add <name>`, then `cfd terminal`). That home is mounted into every session they
-launch. A member's **agent account** is that vendor login, their **default login**,
-and the subscription behind it, plus, for Claude Code, the logins they added
-outside their home ([Shares and several logins](#shares-and-several-logins)).
-One member can let a collaborator launch sessions on theirs.
+Sign in to your own provider account in **Agents → Sign in** or from your
+Environment terminal. Your default login lives in your home. For Claude Code
+and Codex you can also [add a named login](agents.md#several-logins) and
+choose it in **New session** or with `cfd session "fix the test" --agent claude --login work`.
 
-The owner turns on the recipient's switch under **Uses my logins** in **Members**
-(**Can use my agent logins** in a narrow window). The
-recipient picks the owner under **New session → Account**, the avatar after
-the agent logos.
-Each row there is marked **You** or **Shared** and says what a launch of the
-chosen agent on that account meets:
-
-| Status | Meaning |
-| --- | --- |
-| `<n>% used` | Launches; the fullest usage window, `· stale` when the last read failed |
-| **Ready** | Launches; no usage is measured for it |
-| **Sign in after launch** | Your own account has no login for the agent; it launches and the agent asks you to sign in |
-| **Needs `<owner>`'s login** | The owner has no login for the agent; the launch is refused |
-| **Not installed**, **Your account only**, **Unavailable** | The launch is refused; hover **Unavailable** for the reason |
-| **Not checked** | The dashboard could not read the account's agents; hover for the error |
-
-Only your own account and accounts shared with you are listed, and the
-server refuses any other with `permission denied: member <id> has not
-shared their account with you`. From the CLI:
-
-| Who | Action | Command |
-| --- | --- | --- |
-| Owner | Share with a member | `cloudfield account share <member-id>` |
-| Either member | List accounts | `cloudfield account list` |
-| Recipient | Launch with the shared account | `cloudfield session "triage the failures" --workspace web --agent codex --account <owner-member-id>` |
-| Owner | Stop sharing | `cloudfield account revoke <member-id>` |
-
-A session on a shared account belongs to whoever launched it and uses their image,
-home, git identity and GitHub login. The shared account supplies the agent login,
-the vendor quota and the cost attribution. The recipient needs neither the agent
-nor a login of their own, but must connect their own GitHub first, because the
-session pushes and opens pull requests as them. [security.md](security.md#account-sharing)
-lists exactly what is shared.
-
-> [!WARNING]
-> `omp` shares the owner's whole `~/.omp/agent` directory. A recipient's session can
-> plant code that runs in the owner's own omp sessions with the owner's home, gh
-> token and signing key. Share an `omp` account only with someone you would give
-> your home to.
-
-- Sharing is one-way. Admins get no implicit access to anyone's account.
-- Sharing after saving a default [Codex API key](harnesses.md#codex) can let the
-  recipient read it and bill requests to it. Cloudfield refuses to save
-  a new default Codex API key while the account is shared.
-- Revoking blocks new launches and moves the recipient's running sessions on the
-  account to another account they may use, as [usage fallback](#usage-fallback)
-  picks one. A session that cannot move fails with `account share revoked:
-  <owner> revoked access to their account; no other account can run <agent>`, or
-  another reason [security.md](security.md#account-sharing) lists.
-  Revoking does not sign the login out: a session on the share could read it,
-  and a copy taken then may keep working until the agent's vendor ends that
-  sign-in.
-- An agent you defined with `cfd agent add` runs only on your own account. A
-  shared account shows it disabled as **Your account only**.
-- An owner with no login shows **Needs `<owner>`'s login**. A CLI launch fails with `Grace
-  is not logged in to claude: no login at ~/.claude/.credentials.json in their
-  home; Grace logs in to claude in their own environment terminal`.
-- A Claude Code sign-in through the Anthropic Console in the owner's home is
-  never shared ([harnesses.md](harnesses.md#claude-code)): it holds an API key
-  or a token for the API, which stays in its owner's sessions. An added
-  Console login can be ([Shares and several
-  logins](#shares-and-several-logins)). An owner with only that sign-in shows
-  **Needs `<owner>`'s login**, and a CLI launch fails with `Grace is not
-  logged in to claude with a login Cloudfield shares: ~/.claude.json
-  holds an Anthropic Console sign-in, which stays in Grace's own sessions;
-  sharing needs a subscription login at ~/.claude/.credentials.json`.
-  The file can still hold sign-ins for MCP servers after the subscription
-  is gone. Those do not sign Claude Code in. If another login is on for
-  shares and automatic, Cloudfield can use it instead.
-- Every member's containers mount their own Claude Code and Gemini login files
-  in place, so a token refresh rewrites the file instead of replacing it. A
-  server on Docker Engine older than 26.0 mounts none, and cannot share either.
-  Recipients see the owner's refreshed login, and a session on a shared account
-  keeps the owner's login mounted. A container started before v0.7.7-beta.1
-  can still replace its member's login file, which detaches the owner's login
-  from that member's sessions on shared accounts: those sessions then sign in as the
-  member. Restart such environments with **Stop environment** in **Profile**,
-  or `cfd terminal stop`, and close and resume such sessions.
-- Before the agent starts, the server checks that the container sees the
-  owner's login file itself, not the recipient's own. Otherwise the launch, or
-  the move to the account, fails with `runtime: /root/.claude/.credentials.json
-  in the container is inode <n>, not .claude/.credentials.json in <owner's
-  home> (inode <m>); Docker lists the mount, so container runtime "<name>" did
-  not apply it`, or `...; Docker did not mount it (container runtime
-  "<name>")`.
-- Shared accounts need Docker Engine 26.0 or newer on the server, or the launch
-  fails with `runtime: docker engine API "1.44" cannot mount a path beneath a
-  member home; that needs API 1.45 (Docker Engine 26.0) or newer`.
-
-### Shares and several logins
-
-Sharing a Codex account reaches only its default login.
-[Named Codex logins](agents.md#named-codex-logins) stay private.
-
-An owner can keep several Claude Code logins
-([agents.md](agents.md#several-logins)). A share reaches every one of them the
-owner left on for shares and automatic, until the owner turns one off. The
-owner chooses Use for shares as they add a login, on until they first turn
-it off, and Cloudfield keeps their last choice for their next add
-([agents.md](agents.md#add-a-login)). A login billed per use is added off
-for shares whatever they chose, so a share reaches it only once its owner
-turns it on; one added by a server without the `logins-per-use-unshared`
-feature keeps the setting it has, on unless its owner turned it off:
-
-```sh
-cfd agent logins share work off   # owner: teammates' sessions leave work; only the owner's run on it
-cfd agent logins auto work off    # owner: no new session starts on work unless the owner names it
-```
-
-A login the owner set to [spend usage
-credits](agents.md#spend-usage-credits-at-the-plan-limit) serves you past its
-plan limit, on the owner's credits. One with a [usage
-limit](agents.md#use-only-part-of-a-plan) stops being chosen for your sessions
-once its usage reads that percent; a session of yours already on it keeps
-going.
-
-The owner's order decides which login serves you: a launch on their account
-starts on the first login in their order that is on for both and can serve
-the session, and moves on in that order when one runs out. When you launch
-on your own account, your own logins come before any teammate's. When you
-launch on a teammate's account, their other logins come first, then yours if
-you added logins and your account is among the fallback accounts (it is
-unless `--fallback` leaves it out), then the other accounts.
-
-You cannot name a teammate's login: `--login` on their account fails with
-`run.launch: only a login's owner names it; a launch on a teammate's account is
-served in their order`. Cloudfield shows you a login's name wherever its
-session shows the account, `, login work` in `cfd sessions`, but not
-its email or organisation; a session on the login can still learn whose it is
-([security.md](security.md#several-logins)). An account none of whose logins
-is open to you fails with `run.launch: permission denied: none of this
-account's logins is available to you, so it is not shared with you`; one
-whose open logins cannot serve the session fails with `run.launch: permission
-denied: none of this account's logins can serve you: <login>: <why>`, with
-`; <login>: <why>` for each further open login. Launch on another account, or
-ask the owner to fix what `<why>` names.
-
-- Turning a login off for shares moves teammates' running sessions off it to
-  another login or account they may use, as revoking the share does, and
-  stops those that cannot move with a reason that starts `login share revoked:
-  <owner> turned use for shares off for login <name>; ` and says why it could
-  not move. The owner's own sessions stay.
-  Turning a login automatic off moves nothing: sessions already on it stay
-  ([agents.md](agents.md#manage-logins)).
-- A session on a login that is off for shares is handed off only to that
-  login's owner: `cannot hand off to <name>: the session is on a login its
-  owner keeps out of shares`.
-- Cloudfield starts a Claude Code subsession on the owner's first login that
-  can serve its model, then tries shared accounts. A login billed per use
-  comes last. An agent does not choose or name a login.
-
-### Usage fallback
-
-When a `claude` or `codex` launch's account has used 95% or more of its
-subscription quota, or its Claude Code login the lower [usage
-limit](agents.md#use-only-part-of-a-plan) its owner set, Cloudfield starts the
-session on another account with usage left.
-Other agents always launch as requested, and so does an account whose usage
-cannot be read (an API-key login, signed out, or a vendor read over 3 seconds),
-unless an automatic Claude launch chose a login billed per use, which yields
-to a subscription even when its usage cannot be read ([agents.md](agents.md#when-a-login-runs-out)). A launch
-that asks for a model the plan reports a figure for goes by that figure too,
-and is refused when it leaves no login to serve the model
-([agents.md](agents.md#when-a-plan-limits-one-model)). A Claude
-Code login set to [spend usage
-credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having usage
-left. On your own account, your own login on credits is used before any
-teammate's account, whatever the `--fallback` order; on a teammate's account,
-their other logins come first, then yours ([shares and several
-logins](#shares-and-several-logins)). Only the other accounts are ranked by usage, and only
-without `--fallback`: among them a login on credits comes after every account
-with a login that has plan usage left. With `--fallback` it keeps its account's place.
-
-Candidates are your own account and every account shared with you whose owner is
-logged in to the agent. The one with the most usage left wins. Where members keep
-several Claude Code logins ([shares and several
-logins](#shares-and-several-logins)), each account is scored by its first
-automatic login with usage left, after the requested account's own logins and,
-when your account is among the fallback accounts, your own. `--fallback` lists
-the other accounts; the requested account's own logins stay candidates. In
-**New session**, **Account → Fallback → Fall back to another account** (with several logins
-of your own, the **Move to another login or account when one runs out** box)
-turns it off and lists
-**Fallback accounts**, which you untick or reorder; an account a launch could
-not run on reads **Skipped:** and the reason. Your own account with no login
-file for the agent reads **No saved login**: a launch may still fall back to
-it, last, and the agent asks you to sign in, but a running session moves
-there only if an API key (`ANTHROPIC_API_KEY`, or `CODEX_API_KEY` in
-Background) qualifies it. The installed Codex adapter may still need a
-[saved login](harnesses.md#codex). A Claude Code sign-in through the Anthropic
-Console is a login on your own account, so a session can fall back to it, and
-the API then bills that session. From the CLI:
-
-```sh
-# If Grace's account is exhausted, try Lin's, then your own
-cfd session "triage the failures" --agent claude --account <grace-member-id> \
-  --fallback <lin-member-id>,<your-member-id>
-
-# Launch on the requested account even when it is exhausted
-cfd session "triage the failures" --agent claude --no-fallback
-```
-
-Passing both flags fails with `--fallback and --no-fallback cannot be used
-together`. With no qualifying account
-the session launches on the requested one, unless [a model's own
-limit](agents.md#when-a-plan-limits-one-model) refuses it. A session that fell back stays owned by its
-launcher. Its header reads **On `<name>`'s account (fallback)**, and `cfd
-sessions` appends ` (fallback)` to the `ACCOUNT` column.
-
-A session also moves to another account mid-session when its agent reports the
-usage limit. Cloudfield starts a new container on the next account and resumes
-the agent's session there. The session keeps its ID, checkout and branch, but
-processes in the old container, terminals included, end. This works for Enhanced
-and Background sessions of `claude` and `codex` and Standard `claude` sessions
-([harnesses.md](harnesses.md#usage-limit-signals)). Cost stays with the account
-that spent it. The move skips the current login and checks the
-[requested Claude model](agents.md#when-a-plan-limits-one-model) on each
-candidate. It picks an account with usage left as a launch does. When none
-has usage left, it tries one whose usage cannot be read, in the same
-order, since the session would stop anyway. Your own account qualifies there only
-with a login or an API key Cloudfield counts for that mode:
-`ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex session
-([per-agent setup](harnesses.md#per-agent-setup)). An account the session already used is
-never tried again: your own, or a shared one whose login the server confirmed
-in the session's sandbox. A shared account whose login never reached the
-container spent none of its quota, so it stays a candidate. A session that cannot
-move parks or fails with a reason that says why
-([Usage limit mid-session](failure-handling.md#usage-limit-mid-session)).
+A session keeps its login when it hits a usage limit. Check usage with
+`cfd account usage` and wait for the provider's reset before continuing.
+[Handing off a running session](#hand-off-and-finish-sessions) changes who
+can steer it, not which login pays for its work. It does not authorize the
+recipient to start new sessions with that login.
 
 ### Switch subscriptions mid-session
 
@@ -1422,14 +1196,14 @@ at launch. A session using one cannot switch or move on resume.
 
 For other sessions, open **More → Switch subscription** in a running Claude Code or Codex session,
 choose a login and confirm. The session owner can switch in Enhanced or Standard
-mode once the agent has a conversation to resume. The picker includes eligible
-subscriptions on your account and accounts shared with you. Cloudfield replaces
+mode once the agent has a conversation to resume. Choose from your own
+eligible logins. Cloudfield replaces
 the sandbox, so running processes and terminals stop. The session keeps its
 checkout, branch and conversation. If the agent was working or waiting on a
 permission or question it asked mid-turn, Cloudfield asks it to continue; an
 agent that ended its turn waits for your next message. Logins you cannot switch
-to stay in the list, greyed out, with the reason. A manual switch works with
-fallback off. On an open session with no sandbox, as after a start that
+to stay in the list, greyed out, with the reason. On an open session with
+no sandbox, as after a start that
 failed, the switch only records the login, which the next sandbox mounts. An
 ended session takes another login when you resume it:
 `cfd resume <session-id> --login <name>`
@@ -1440,9 +1214,7 @@ ended session takes another login when you resume it:
 The server keeps one set of saved launch choices per member, so every device
 and the built-in assistant can start from the same ones. They hold the agent
 to preselect, each agent's mode and model (at most 32 agents, names up to 64
-bytes with no control characters), the account to launch on, the
-fallback policy: `automatic` (every account you may launch on), `ordered` (at
-most 8 member IDs, your own allowed), or `off`, and the
+bytes with no control characters), and the
 [permission tier](security.md#permission-tiers) the launch form preselects. They hold no credentials and
 grant nothing. `run.launch` does not read them: a client fills a launch from
 them, and the launch is authorized as if nothing were saved. The built-in
@@ -1453,15 +1225,13 @@ The dashboard's **New session** page opens on them, the right half of **New
 session** launches the last agent, mode, model and permission tier at once, and
 the page saves the agent, mode and model after a launch or when leaving it
 discards a blank task. It saves the permission tier as soon as you change it.
-It saves the account and fallback only when you select
-**Save as default** under **Account**. **Settings → Launch** shows them,
+**Settings → Launch** shows your choices,
 with each invalid choice and its reason, and changes or clears them.
 
 `launch.defaults.get` returns your choices with a `revision`, which is 0 when
 none are saved. It also checks each choice now. `invalid` lists the choices a
 launch could not use, with the reason: an agent not installed on the account,
-an Enhanced mode that is not installed, or an account or fallback member who
-stopped sharing with you. `unknown` lists what it could not check:
+or an Enhanced mode that is not installed. `unknown` lists what it could not check:
 
 - a model with no current model list for that agent and account;
 - a model not in that list: it may be a full model ID for a listed alias,
@@ -1477,16 +1247,12 @@ Choices that fail a check stay saved until you replace them.
 `launch.defaults.set` replaces all your choices (`defaults`) or deletes them
 (`clear: true`). It takes the `revision` you last read. If someone saved since
 then, it fails with code `-32003`, and the error's data holds the current
-choices. Saving an account or fallback member who has not shared with you
-fails with `account_member_id: permission denied: member <id> has not shared
-their account with you`. Both methods act only on the caller, admins included.
+choices. Both methods act only on the caller, admins included.
 A save records whether the built-in assistant or the member made it
 (`source`). The built-in assistant saves only after you approve a card that
-spells out every choice, naming the account and each fallback member.
+spells out every choice.
 
 A [member merge](#link-or-merge-sign-ins) keeps the survivor's saved choices.
-Any account or fallback member that names the absorbed member, in anyone's
-choices, is moved to the survivor, and those choices get a new `revision`.
 
 ## Subsessions
 
@@ -1497,13 +1263,10 @@ in one session, split across their own subagents or workflows, and start a
 subsession only for a large, independent stream of work that needs its own
 branch or pull request, would run for hours, or needs another agent, model, or
 harness, and whenever you ask for subsessions.
-Cloudfield starts a Claude Code subsession on the owner's first login that can
-serve its model, then tries shared accounts. A login billed per use comes
-last. An agent does not choose or name a login. A session handed to you refuses
+A subsession runs on your account. The agent cannot choose a login.
+A session handed to you refuses
 subsessions, because it still runs the previous owner's agent on their home;
-launch a session of your own to use them. The
-agent can pick your account or any account shared with you whose owner reaches
-the session's workspaces instead. The subsession appears under its parent in the
+launch a session of your own to use them. The subsession appears under its parent in the
 dashboard, with its purpose, agent, model, account and state, and
 `cfd sessions` names its parent in the `PARENT` column. You open,
 message, take over or stop it like any session. Its result reaches the parent's
@@ -1568,22 +1331,16 @@ cfd session "fix the login bug" --agent claude --children off   # this session o
 
 ### Choose the agents subsessions use
 
-Subsessions may use every agent you have installed, on your own account and on
-each account shared with you. To keep them off an agent you do not want, or an
-account whose subscription no longer works, use **Subsession agents** in
+Subsessions may use every agent you have installed. To prevent them from
+using an agent, use **Subsession agents** in
 **Settings → Subsessions**, or the logos of the enabled agents after the
 checked **Subsessions** box in **New session**; a narrower window shows their
-count there, and a narrower one still only Settings. Switch off an agent to
-block it on every account, including future shares. For agents with several accounts,
-use the switches below the agent to block individual accounts. A single row
-for your own account controls the whole agent. A single row for a teammate
-controls only their account. Each change saves immediately and applies to
+count there, and a narrower one still only Settings. Each change saves immediately and applies to
 every session you own, however it was launched. From the CLI:
 
 ```sh
 cfd subsessions                                        # what is on and off
-cfd subsessions off --agent codex                      # on every account
-cfd subsessions off --agent claude --account <member-id>
+cfd subsessions off --agent codex
 cfd subsessions on --agent codex
 ```
 
@@ -1592,20 +1349,10 @@ claude on <name>'s account is off for subsessions in the owner's settings
 ...`, `subsession options` lists it as `off`, and a subsession queued before
 you turned its choice off is refused when its turn comes. Resuming an ended
 subsession whose parent is open onto such a choice, with `cfd resume <id>
---account` or `--login`, fails the same way with `permission denied: session
+--login`, fails the same way with `permission denied: session
 <id> stays a subsession of <parent>, which is open, and claude on <name>'s
 account is off for subsessions ...`; a resume on the login it records is not
-refused. A subsession's usage
-fallback, at launch or while it runs, never moves it onto an account you turned
-its agent off on, even one turned off after it started.
-
-A subsession uses its parent's launch fallback
-policy: when its Claude or Codex account has used 95% of its quota, or its
-Claude Code login the lower [usage limit](agents.md#use-only-part-of-a-plan)
-its owner set, the subsession moves to the account with the most usage left among yours and those
-shared with you, as [usage fallback](#usage-fallback) does for every launch,
-unless the parent was launched with `--no-fallback`. The agent and model never
-change.
+refused.
 
 **Allow subsessions** in a session's **More** menu, or the **Subsessions**
 box in **New session**, allows or stops them for that one session without changing your

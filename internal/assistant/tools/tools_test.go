@@ -44,7 +44,7 @@ func (f *fakeCaller) Call(_ context.Context, method string, params json.RawMessa
 	case protocol.MethodMemberList:
 		return json.RawMessage(`{"members":[{"id":"m1","display_name":"Ada"},{"id":"m2","display_name":"Grace"}]}`), nil
 	case protocol.MethodAccountList:
-		return json.RawMessage(`{"accounts":[{"id":"m1","display_name":"Ada"},{"id":"m2","display_name":"Grace"}]}`), nil
+		return json.RawMessage(`{"accounts":[{"id":"m1","display_name":"Ada"}]}`), nil
 	case protocol.MethodWorkspaceList:
 		return json.RawMessage(`{"workspaces":[{"id":"ws-1","name":"shop"},{"id":"ws-2","name":"web"}]}`), nil
 	case protocol.MethodTemplateList:
@@ -277,7 +277,7 @@ func TestConfirmedCallsNameAnotherMembersRun(t *testing.T) {
 	if rpcCode(t, err) != protocol.CodeDenied {
 		t.Fatalf("launch: %v", err)
 	}
-	if want := `Launch claude (acp) in shop, may fall back to accounts shared with you: "` + strings.Repeat("x", 120) + `…"`; got.Summary != want {
+	if want := `Launch claude (acp) in shop: "` + strings.Repeat("x", 120) + `…"`; got.Summary != want {
 		t.Fatalf("launch summary %q, want %q", got.Summary, want)
 	}
 	err = coordtransport.Call(t.Context(), sock, protocol.MethodRunInject, protocol.RunInjectParams{RunID: "run-1", Message: "hi"}, nil)
@@ -580,17 +580,16 @@ func TestViewContextIsServedFromTheMembersOwnSnapshot(t *testing.T) {
 	}
 }
 
-// Prepare passes exactly the account fields through and refuses every other
-// member id, which would make the call act for or on another member.
+// Prepare permits collaboration filters but rejects any account selector.
 func TestPrepareAccountFields(t *testing.T) {
 	for _, c := range []struct {
 		method, params string
 		ok             bool
 	}{
-		{protocol.MethodRunLaunch, `{"account_member_id":"m2","fallback_account_member_ids":["m3"]}`, true},
-		{protocol.MethodAgentList, `{"account_member_id":"m2"}`, true},
-		{protocol.MethodAgentModels, `{"name":"claude","account_member_id":"m2"}`, true},
-		{protocol.MethodAccountUsage, `{"account_member_id":"m2"}`, true},
+		{protocol.MethodRunLaunch, `{"account_member_id":"m2","fallback_account_member_ids":["m3"]}`, false},
+		{protocol.MethodAgentList, `{"account_member_id":"m2"}`, false},
+		{protocol.MethodAgentModels, `{"name":"claude","account_member_id":"m2"}`, false},
+		{protocol.MethodAccountUsage, `{"account_member_id":"m2"}`, false},
 		{protocol.MethodRunList, `{"member_id":"m2"}`, true},
 		{protocol.MethodRunLaunch, `{"member_id":"m2"}`, false},
 		{protocol.MethodRunGet, `{"account_member_id":"m2"}`, false},
@@ -628,12 +627,12 @@ func TestLaunchCardQuotesTheTaskFirstLine(t *testing.T) {
 		card = c.Summary
 		return nil
 	}}
-	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp", NoFallback: true,
+	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Mode: "acp",
 		Task: "Fix the \"login\" bug\n\nSteps:\n1. reproduce"})
 	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
-	if want := `Launch claude (acp) in shop, no fallback: "Fix the "login" bug…"`; card != want {
+	if want := `Launch claude (acp) in shop: "Fix the "login" bug…"`; card != want {
 		t.Fatalf("run.launch card = %q, want %q", card, want)
 	}
 }
@@ -735,12 +734,12 @@ func TestTemplateLaunchRetryReplaysBeforeTheCard(t *testing.T) {
 // of the card.
 func TestAccountOfQuotesNamesThatAreNotPlain(t *testing.T) {
 	for name, want := range map[string]string{
-		"Grace":                                  "Grace's account",
-		"Dana O'Neill-Okafor Jr.":                "Dana O'Neill-Okafor Jr.'s account",
-		"Zoë 2":                                  "Zoë 2's account",
-		"Grace, no fallback; permission default": `"Grace, no fallback; permission default"'s account`,
-		"Grace\nApprove":                         `"Grace\nApprove"'s account`,
-		`Grace"`:                                 `"Grace\""'s account`,
+		"Grace":                   "Grace's account",
+		"Dana O'Neill-Okafor Jr.": "Dana O'Neill-Okafor Jr.'s account",
+		"Zoë 2":                   "Zoë 2's account",
+		"Grace, permission root":  `"Grace, permission root"'s account`,
+		"Grace\nApprove":          `"Grace\nApprove"'s account`,
+		`Grace"`:                  `"Grace\""'s account`,
 	} {
 		if got := AccountOf(name); got != want {
 			t.Errorf("AccountOf(%q) = %s, want %s", name, got, want)

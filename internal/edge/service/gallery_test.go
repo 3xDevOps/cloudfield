@@ -106,6 +106,9 @@ func galleryStates(t *testing.T) []galleryState {
 
 	return []galleryState{
 		{"signin", "signin", 200, out("Sign in", signinData{GitHub: "/signin/github?next=%2Fservers"})},
+		{"signin-hosted", "signin", 200, out("Sign in", signinData{GitHub: "/signin/github?next=%2Fservers", Version: consentVersion, Hosted: true})},
+		{"signin-account", "signin", 200, out("Sign in", signinData{GitHub: "/signin/github?next=%2Faccount", Account: true, Hosted: true})},
+		{"consent", "consent", 200, in(me, consentTitle, consentData{Version: consentVersion, Next: "/device"})},
 		{"signin-reviewer", "signin", 200, out("Sign in", signinData{GitHub: "/signin/github?next=%2Fconnectors%2Fchoose", Reviewer: "/connectors/reviewer?state=s1"})},
 		{"reviewer", "reviewer", 200, out("Reviewer sign-in", reviewerData{Fields: fields})},
 		{"choose", "choose", 200, in(me, "Choose a server", choose)},
@@ -309,6 +312,10 @@ func TestPageGallery(t *testing.T) {
 	for _, st := range states {
 		csp := pageCSP
 		switch st.page {
+		case "signin":
+			if st.view.Data.(signinData).Version != "" {
+				csp += " https://github.com"
+			}
 		case "join":
 			csp += "; script-src 'self'"
 		case "choose":

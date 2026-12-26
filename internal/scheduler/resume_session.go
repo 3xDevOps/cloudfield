@@ -60,6 +60,10 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if old, err = s.cfg.Store.GetRun(ctx, run); err != nil {
 		return nil, err
 	}
+	if !personalAccount(old) && (!old.Status.Terminal() || opts.Account == nil || old.HomeMemberID == "") ||
+		opts.Account != nil && (opts.Account.Member != actor || actor != runLauncher(old)) {
+		return nil, errForeignAccount
+	}
 	if old.Harness == "codex" && opts.Account != nil && (old.AccountLogin.Added() || opts.Account.Login.Added()) {
 		return nil, errors.New("select a named Codex login only on a new session")
 	}
@@ -89,13 +93,6 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 			return nil, err
 		}
 	}
-	mounted := old.AccountMember()
-	if opts.Account != nil {
-		mounted = opts.Account.Member
-	}
-	if err = legacyHome(old, mounted); err != nil {
-		return nil, fmt.Errorf("%w; it stays closed, so launch a new session", err)
-	}
 	var login *resumeLogin
 	if opts.Account != nil && *opts.Account != old.Account() {
 		login = &resumeLogin{account: *opts.Account}
@@ -109,17 +106,6 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 		}
 	}
 	return s.resumeFresh(ctx, run, actor, login, opts.Detach)
-}
-
-// legacyHome refuses a sandbox for session run on account when run is a row
-// from before account shares were narrowed and account is not its owner's:
-// such a row records no home member, so the sandbox would mount the
-// account's whole home.
-func legacyHome(run *domain.Run, account domain.MemberID) error {
-	if run.HomeMemberID != "" || run.MemberID == account {
-		return nil
-	}
-	return fmt.Errorf("%w: session %s predates the narrowed account share, and its sandbox would mount the account owner's whole home", ErrInvalidTransition, run.ID)
 }
 
 // resumeLogin is a login a resume moves a session to, and whether it is billed

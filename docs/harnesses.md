@@ -25,7 +25,7 @@ agent once without input, commits the result and exits.
 | `copilot` | GitHub Copilot CLI | `copilot login --device-code` | Enhanced sessions cannot take back `--allow-all` |
 | `cursor` | Cursor CLI (runs as `agent`) | `NO_OPEN_BROWSER=1 agent login` | A Cursor admin policy can bring back approval prompts |
 | `gemini` | Gemini CLI | API key, or `NO_BROWSER=true gemini` | Serves paid API keys and Code Assist only |
-| `omp` | oh-my-pi | `/login` inside `omp` | Sharing an account shares a whole directory |
+| `omp` | oh-my-pi | `/login` inside `omp` | Uses an auth broker in session VMs |
 | `opencode` | OpenCode | `opencode auth login` | Never auto-updated; reports no usage |
 | `pi` | pi | `/login` inside `pi` | None known |
 
@@ -264,9 +264,7 @@ server learns of it in two ways, for the account a session runs on:
   message is kept. It is forgotten when the login file or a Claude Code
   Console sign-in changes, which a token refresh also does, or a turn on the
   account ends normally, unless a workspace variable signed that turn
-  in. A server restart forgets it too. If a teammate's session loses the
-  Claude subscription it borrowed, its refusal stays with that session:
-  it cannot use or check your own Anthropic Console sign-in.
+  in. A server restart forgets it too.
 
 The other agents' files are only checked for presence, and a Standard session
 reports no refusal, so there a signed-out agent only shows in its own terminal
@@ -303,8 +301,7 @@ existing session is not checked. A workspace variable that signs the agent in
 (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
 `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` for Claude Code;
 `CODEX_API_KEY` for a Background Codex session) lets the launch through.
-The [Codex adapter](#codex) may still need a saved login. A
-usage fallback skips an account whose login file is signed out. A sign-in
+The [Codex adapter](#codex) may still need a saved login. A sign-in
 the server cannot see, such as an `apiKeyHelper` or `env` in
 `~/.claude/settings.json`, does not lift the refusal: remove the dead OAuth
 login with the agent's own sign-out, or sign in again.
@@ -336,8 +333,7 @@ put it, without starting the CLI: the file name under
 `~/.local/share/claude/versions/` for Claude Code's native installer, or the
 `version` in the npm package's `package.json`. The session uses that answer
 only when its own `~/.local/bin` holds a CLI it can run. When it does not, or
-the server could read no version, as for a CLI installed in the image or the
-account owner's that a session on a shared account borrows, the session runs
+the server could read no version, as for a CLI installed in the image, the session runs
 `--version` of the CLI it finds on `PATH` before the adapter starts, one more
 start of the CLI, and a CLI that prints no version Cloudfield can read within
 10 seconds counts as older. Update a CLI in your home in
@@ -378,11 +374,11 @@ claude --console` ([agents.md](agents.md#claude-subscription-or-anthropic-consol
 `/status` shows which credential is active. Where the login lands depends on
 the account:
 
-| Sign-in | Command | Where Claude Code keeps it | Usage windows | Shared with an [account share](teams.md#agent-accounts) |
-| --- | --- | --- | --- | --- |
-| Claude subscription (claude.ai) | `claude auth login` | `~/.claude/.credentials.json` | Yes | Yes |
-| Anthropic Console, creating an API key | `claude auth login --console`, then **Create an API key** | `primaryApiKey` in `~/.claude.json`, or in the legacy `~/.claude/.config.json` where that exists | No: the API bills it | No |
-| Anthropic Console, without an API key | `claude auth login --console`, then **Sign in with your Console account** | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it | Only as an [added login](agents.md#several-logins) |
+| Sign-in | Command | Where Claude Code keeps it | Usage windows |
+| --- | --- | --- | --- |
+| Claude subscription (claude.ai) | `claude auth login` | `~/.claude/.credentials.json` | Yes |
+| Anthropic Console, creating an API key | `claude auth login --console`, then **Create an API key** | `primaryApiKey` in `~/.claude.json`, or in the legacy `~/.claude/.config.json` where that exists | No: the API bills it |
+| Anthropic Console, without an API key | `claude auth login --console`, then **Sign in with your Console account** | An Anthropic profile: `~/.config/anthropic/credentials/<profile>.json`, for the profile `~/.config/anthropic/active_config` names, or `default` | No: the API bills it |
 
 A home can hold more than one of these. Cloudfield labels it by the first it
 finds of a subscription, a Console API key, and an Anthropic profile, and
@@ -402,11 +398,8 @@ All three sign in your own Standard, Enhanced and Background sessions, which
 mount your whole home, and count as **Login found**. An
 Isolated session works on a copy of your home that it
 discards: a profile token Claude Code renews there is not written back, so
-sign in again if the Console sign-in stops working after one. A session on an account
-shared with you carries the owner's `~/.claude/.credentials.json` alone, so a
-Console sign-in in the owner's home never leaves the owner's sessions: sharing
-needs a subscription login, or a Console sign-in the owner added as a login
-(below). A Console sign-in the server cannot read is not counted:
+sign in again if the Console sign-in stops working after one. A Console
+sign-in the server cannot read is not counted:
 a symlink on its path, a file with another hard link or that is not JSON, a
 configuration file over 64 MiB, or a profile file over 1 MiB. A profile whose
 token has expired and holds no refresh token is not counted either. A launch
@@ -423,14 +416,13 @@ that is a symlink leaving your home. Cloudfield reads the profile directory at
 from the login's directory on the server, its `credentials.json` over
 `~/.claude/.credentials.json` and its `anthropic/` at `~/.config/anthropic`;
 the one the login does not use is read-only. `ANTHROPIC_CONFIG_DIR` points at
-`~/.config/anthropic` and `ANTHROPIC_PROFILE` is empty. Like a session on a
-shared account ([security.md](security.md#account-sharing)) it gets its own
+`~/.config/anthropic` and `ANTHROPIC_PROFILE` is empty. The session gets its own
 copy of your `~/.claude.json` without the account keys at
 `CLAUDE_CONFIG_DIR`, with the legacy `~/.claude/.config.json` masked. The
 login's files and the copy are Docker volume subpath mounts, whose inodes
 Cloudfield checks once, when the container starts, so a dropped one fails the
 launch; the mask over the legacy file is a plain bind and is not checked. This
-needs Docker Engine 26.0 or newer, as sharing does.
+needs Docker Engine 26.0 or newer.
 `TestIntegrationRealClaudeCodeUsesTheAddedLogin` in `internal/scheduler` (tag
 `integration`; it needs `claude` on `PATH` and unprivileged user and mount
 namespaces) lays out a session's mounts for each kind of added login over
@@ -530,12 +522,7 @@ Both save the default login in `~/.codex/auth.json` for Standard, Enhanced
 and Background sessions across workspaces. Completing device sign-in replaces
 the current login. To replace a saved login with a key, add `--replace`.
 Before saving a key, end Codex sessions using your login or your home.
-This includes sessions you launched on a teammate's account, even for
-your first save.
-
-Cloudfield refuses to save a default API key while your account is shared.
-`cfd account list` shows who has access. Sharing later can let teammates
-read the key and charge usage to it. Saving a key changes no shares.
+This applies even to your first save.
 
 In Background `codex exec`, `CODEX_API_KEY` overrides the default login.
 The environment key pays for the request. To verify the saved key, use
@@ -781,8 +768,8 @@ leaves the executable alone. The dashboard has **More → Remove…** on the age
 row.
 
 Removal leaves the package files, the login, the agent's settings and your sessions'
-history. Sessions already going keep going. A mode switch, resume, reattach or usage
-fallback that needs the removed agent fails until you set it up again, as do
+history. Sessions already going keep going. A mode switch, resume or reattach
+that needs the removed agent fails until you set it up again, as do
 templates that name it. Removal only touches your own home. It
 is refused while an install or an update runs in the home. A launch of a removed
 agent you defined answers `unknown harness "x"; register it with: cloudfield agent add x`.
@@ -810,8 +797,7 @@ could not update claude from 2.1.288 (Claude Code): the updater exited 1: <updat
 ```
 
 Updates skip OpenCode, agents you defined, shipped names an administrator
-overrides, agents installed in the image, and an account owner's installation
-that a recipient's session borrows. A `codex`, `pi`, `copilot` or `gemini` in
+overrides and agents installed in the image. A `codex`, `pi`, `copilot` or `gemini` in
 `~/.local/bin` that `npm` did not install is not updated and reports, for
 example, `codex in ~/.local/bin was not installed with npm, so Cloudfield cannot
 update it`.
@@ -830,8 +816,7 @@ where `cfd-server` is not found), then restart it.
 
 The dashboard shows how much of a subscription is used for Claude Code and
 Codex. The server reads the native login in your home and asks the vendor's
-usage endpoint. Credentials and the vendor's responses never reach the browser
-or a session. Only native subscription logins count: API keys, a Claude Code
+usage endpoint. The dashboard shows a summary. Only native subscription logins count: API keys, a Claude Code
 sign-in through the Anthropic Console (`unsupported`, with where the sign-in
 is), pi, oh-my-pi,
 OpenCode, Copilot, Gemini, Cursor and Antigravity have no quota display. A row
@@ -848,42 +833,10 @@ can change without notice.
 
 ### Usage-limit signals
 
-Cloudfield moves a session to another account mid-session on its own only when its
-agent reports that the account's subscription usage limit stopped it
-([usage fallback](teams.md#usage-fallback); [shared accounts](teams.md#agent-accounts)).
-The table covers these automatic moves. The owner of a Claude Code or Codex session can
-also move it with [Switch subscription](teams.md#switch-subscriptions-mid-session).
-An account counts as exhausted when a window the session draws on is at 95% used or
-more. Claude Code counts the five-hour and seven-day windows and any
-[limit on the requested model](agents.md#when-a-plan-limits-one-model).
-Codex counts the primary and secondary windows. A Claude Code login with a lower [usage
-limit](agents.md#use-only-part-of-a-plan) counts as exhausted from that percent
-on when Cloudfield chooses where a session starts or moves. One set to [spend usage
-credits](agents.md#spend-usage-credits-at-the-plan-limit), with no lower limit, counts as exhausted
-for up to 30 minutes after its owner's session reported a limit on it.
-[New usage or a credit top-up](agents.md#when-a-plan-limits-one-model) can clear the refusal sooner. A quota row that is not `ok` means unknown usage,
-not exhausted.
-
-| Agent | Moves to another account | Does not |
-| --- | --- | --- |
-| `claude` | Enhanced and Background sessions; Standard sessions while lifecycle reporting is on | Transient 429s ("Server is temporarily limiting requests (not your usage limit)") |
-| `codex` | Enhanced sessions, and Background sessions over ACP | Background `codex exec`, and Standard sessions: Cloudfield reads neither |
-| `opencode` | Nothing qualifies: Cloudfield cannot read OpenCode usage, so the session stops with the no-fallback reason | Everything else |
-| `pi`, `omp`, `copilot`, `gemini`, `cursor`, `antigravity` | Never | All usage-limit errors |
-
-If a vendor changes its signal, the session fails or ends its turn with the vendor's
-error instead of moving.
-
-Between the logins of one account ([agents.md](agents.md#when-a-login-runs-out))
-only a spent balance moves a session: a message that starts `You've hit your`,
-`You've reached your`, `You're out of usage credits`, `You're out of extra
-usage` or `Your org is out of usage`. The others in Claude Code's list, such as
-`Your seat type doesn't include usage` or `Your usage allocation has been
-disabled by your admin`, restrict the whole account: the session skips its
-other logins and moves to another account or stops. The list is the Claude
-Agent SDK's `USAGE_LIMIT_ERROR_PREFIXES`, copied into
-`internal/agentstatus/agentstatus.go`. No test here shows whether a Console
-account out of credit ends a turn with one of them.
+If a turn stops at a provider's usage limit, check the provider's message
+and the reset time for the affected window. A temporary rate limit can
+also cause a 429 error; it does not necessarily mean your plan is exhausted.
+See [Usage limit mid-session](failure-handling.md#usage-limit-mid-session).
 
 ## Launching
 
@@ -913,8 +866,7 @@ installed on the launch's account, and Standard otherwise.
 New sessions in every mode use the agent's native permission bypass where
 available. Ask and Always allow keep the same native flags, environment and
 adapter modes. In Enhanced mode, Cloudfield also answers eligible ACP tool
-requests with `allow_once` by default on your own or a shared account,
-including after account fallback, following the launcher's setting
+requests with `allow_once` by default, following the launcher's setting
 ([Always allow](enhanced-sessions.md#always-allow)). Choose **Ask me** at
 launch, or pass `--permission-prompts ask`, to leave those requests for a
 person. The [sandbox](security.md) still limits what the agent can do.
@@ -980,8 +932,8 @@ numbers its directories, and `dirs.json` beside it lists the home directory
 each number holds. A directory keeps its number when a later server
 reorders the agent's list, a directory new to the list takes the next unused
 number, and one the list drops is no longer mounted but stays on the disk.
-The disk lasts as long as the session: a resume and a
-move to another account find it again, and deleting the session removes it.
+The disk lasts as long as the session: a resume or manual login switch
+finds it again, and deleting the session removes it.
 A carried session's starts have a state disk of their own,
 `<data dir>/scheduler/vm-databases/<session id>.carried/disk.img`, which goes
 when the carried session's sandbox does; an ordinary start never mounts it,
@@ -1021,8 +973,7 @@ login, and Antigravity keeps `conversation_summaries.db` beside its login and
 `settings.json`; no setting moves the databases without the login. Each
 session therefore gets its own `~/.copilot` or `~/.gemini/antigravity-cli`,
 and every time its VM starts cold (not when it wakes from sleep) the VM copies
-these files into it from the home, or from the account owner's login on a
-shared account:
+these files into it from the home:
 
 | Agent | Copied at each cold start |
 | --- | --- |
@@ -1083,10 +1034,7 @@ session writes to them never goes back. An omp release that does not read
 
 The server checks every request: a session reaches only the broker of the
 account it runs on, while it is open and its launcher may still launch on that
-account. A session on another member's account may only read the logins,
-refresh one and report usage; storing, disabling or blocking the owner's
-logins is refused. Revoking a share cuts off the session's open requests
-within 10 seconds, and omp then reports that its broker is unreachable.
+account.
 
 A broker runs as a transient systemd unit,
 `aether-omp-broker-<member id>.service`, as the system user `aether-omp`,
@@ -1165,9 +1113,7 @@ discovers it now. A failed discovery shows the CLI's real error, for example
 `claude models: run in the environment terminal: context deadline exceeded`,
 next to the last list that worked, and is retried after a minute. With no
 earlier list since the server started, Claude Code lists nothing and Codex
-lists `~/.codex/models_cache.json`; type the id. On a shared account,
-discovery runs in the account owner's environment and never starts it; if the
-owner's terminal is not running, the error says so.
+lists `~/.codex/models_cache.json`; type the id.
 
 ### Choose an effort
 
@@ -1340,8 +1286,8 @@ banner with the line, and the transcript records it.
 The line is typed only when all of these hold. Otherwise the wake stays owed
 and the server tries again, at least every 30 seconds:
 
-- The session is running: not paused, not protected, not ending, not moving
-  to another account and not switching between Standard and Enhanced. Mail
+- The session is running: not paused, not protected, not ending, not switching
+  logins and not switching between Standard and Enhanced. Mail
   wakes a sleeping session VM first and types once its terminal is back.
 - The agent has turned on bracketed paste. The line arrives as one paste and
   Enter follows 200 ms later. With bracketed paste off nothing is typed: these
@@ -1491,9 +1437,7 @@ forwards nothing either. An agent without status reporting forwards nothing.
 `cfd config push` uploads an agent's configuration directory from your
 computer to your home on the server, and **Files → My files** edits it there
 ([environment-home.md](environment-home.md#upload-and-edit-configuration)).
-Existing and future sessions see the change at once. A shared account does not
-expose your configuration, except the `~/.omp/agent` directory an `omp` share
-mounts.
+Existing and future sessions see the change at once.
 
 ## Limits
 
@@ -1511,13 +1455,7 @@ mounts.
 - Standard Codex needs Codex 0.131.0 or newer. Its app-server ends with its
   terminal, so a `codex resume` in the shell runs without Cloudfield's status
   and message delivery.
-- Only Claude Code and Codex show subscription usage and can move to another
-  account on a usage limit.
-- In Docker sessions, sharing an `omp` account shares the whole `~/.omp/agent`
-  directory. oh-my-pi loads extensions and MCP commands from there, so a
-  recipient's session can plant code that runs in the owner's sessions. In
-  session VMs only the logins are shared, through the account's broker.
-  Share an `omp` account only with someone you would give your home to ([security.md](security.md#account-sharing)).
+- Only Claude Code and Codex show subscription usage.
 - Cloudfield does not update OpenCode, and does not roll back any update.
 - The Environment has no browser, so every OAuth login needs your own browser.
 

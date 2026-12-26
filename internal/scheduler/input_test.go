@@ -570,21 +570,19 @@ func TestInputRequestsEndWithTheirTurnAndAgent(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		opts domain.LaunchOptions
-		end  func(*testing.T, *shareEnv, domain.RunID)
+		end  func(*testing.T, *accountEnv, domain.RunID)
 	}{
-		{"usage limit with fallback off", domain.LaunchOptions{Fallback: domain.AccountFallback{Disabled: true}}, func(t *testing.T, e *shareEnv, run domain.RunID) {
+		{"usage limit", domain.LaunchOptions{}, func(t *testing.T, e *accountEnv, run domain.RunID) {
 			limit := hook(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`)
 			if err := e.sched.ReportAgentState(t.Context(), run, limit); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"account share revoked", domain.LaunchOptions{}, func(t *testing.T, e *shareEnv, _ domain.RunID) { e.revoke(t) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e, _, _ := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
-			e.share(t)
-			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "fix it", "claude", domain.LaunchTUI, tc.opts)
+			e, _, _ := newSubscriptionEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
+			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI, tc.opts)
 			if err != nil {
 				t.Fatal(err)
 			}

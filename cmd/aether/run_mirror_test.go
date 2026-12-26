@@ -10,18 +10,18 @@ import (
 )
 
 func TestLaunchParamsCachedBaseForwarding(t *testing.T) {
-	params := launchParams("ws_1", "fix it", "claude", "headless", "opus", "high", "mem_2", "0123456789abcdef0123456789abcdef01234567")
+	params := launchParams("ws_1", "fix it", "claude", "headless", "opus", "high", "0123456789abcdef0123456789abcdef01234567")
 	if params.CachedBase != "0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("cached base = %q, want explicit SHA", params.CachedBase)
 	}
 	if params.WorkspaceID != "ws_1" || params.Task != "fix it" || params.Harness != "claude" ||
-		params.Mode != "headless" || params.Model != "opus" || params.Effort != "high" || params.AccountMemberID != "mem_2" {
+		params.Mode != "headless" || params.Model != "opus" || params.Effort != "high" {
 		t.Fatalf("launch params = %+v, want all direct-run fields forwarded", params)
 	}
 }
 
 func TestLaunchParamsOmitEmptyCachedBase(t *testing.T) {
-	params := launchParams("ws_1", "fix it", "claude", "tui", "", "", "", "")
+	params := launchParams("ws_1", "fix it", "claude", "tui", "", "", "")
 	raw, err := json.Marshal(params)
 	if err != nil {
 		t.Fatal(err)
@@ -44,29 +44,23 @@ func TestCachedBaseLaunchErrorPrintsExactRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	params := launchParams("ws 1", "-fix API's cache", "claude", "headless", "opus", "high", "mem_2", "")
-	params.FallbackAccountMemberIDs = []string{"mem_3", "mem_4"}
+	params := launchParams("ws 1", "-fix API's cache", "claude", "headless", "opus", "high", "")
 	got := cachedBaseLaunchError(&protocol.Error{
 		Code:    protocol.CodeUnavailable,
 		Message: "base capture failed: mirror offline",
 		Data:    data,
 	}, params, false)
 	want := "base capture failed: mirror offline\nretry from cached " + accepted + " with:\n" +
-		"  aether session --agent claude --mode background --model opus --effort high --workspace 'ws 1' --account mem_2 --fallback mem_3,mem_4 --cached-base " + accepted + " --no-wait -- " +
+		"  aether session --agent claude --mode background --model opus --effort high --workspace 'ws 1' --cached-base " + accepted + " --no-wait -- " +
 		`'-fix API'\''s cache'`
 	if got == nil || got.Error() != want {
 		t.Fatalf("retry error = %v, want %q", got, want)
-	}
-	params.FallbackAccountMemberIDs, params.NoFallback = nil, true
-	if got := cachedBaseLaunchError(&protocol.Error{Message: "offline", Data: data}, params, false); got == nil ||
-		!strings.Contains(got.Error(), " --account mem_2 --no-fallback --cached-base ") {
-		t.Fatalf("retry error = %v, want --no-fallback carried", got)
 	}
 }
 
 func TestCachedBaseLaunchErrorLeavesUnstructuredErrorUntouched(t *testing.T) {
 	original := &protocol.Error{Code: protocol.CodeUnavailable, Message: "base capture failed"}
-	if got := cachedBaseLaunchError(original, launchParams("ws_1", "task", "claude", "tui", "", "", "", ""), false); got != original {
+	if got := cachedBaseLaunchError(original, launchParams("ws_1", "task", "claude", "tui", "", "", ""), false); got != original {
 		t.Fatalf("error without accepted commit = %v, want original error", got)
 	}
 
@@ -75,7 +69,7 @@ func TestCachedBaseLaunchErrorLeavesUnstructuredErrorUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	original.Data = data
-	if got := cachedBaseLaunchError(original, launchParams("ws_1", "task", "claude", "tui", "", "", "", ""), false); got != original {
+	if got := cachedBaseLaunchError(original, launchParams("ws_1", "task", "claude", "tui", "", "", ""), false); got != original {
 		t.Fatalf("failure without accepted commit = %v, want original error", got)
 	}
 }
@@ -101,7 +95,7 @@ func TestFormatTemplateBaseProvenance(t *testing.T) {
 // A launch call with no answer from the server may still be starting, so
 // the error names the retry that returns its run instead of a second one.
 func TestLaunchErrorNamesTheRetryWithTheKey(t *testing.T) {
-	params := launchParams("ws_1", "fix it", "claude", "tui", "", "", "", "")
+	params := launchParams("ws_1", "fix it", "claude", "tui", "", "", "")
 	params.IdempotencyKey = "k-1"
 	err := launchError(errors.New("protocol: read response: EOF"), params, false)
 	want := named("protocol: read response: EOF\nthe launch may still be starting; cloudfield sessions lists it. To retry without launching twice, run:\n") +

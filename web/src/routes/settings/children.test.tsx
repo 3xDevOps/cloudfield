@@ -53,9 +53,9 @@ describe('child run settings', () => {
     expect(client.childSettings).toHaveBeenLastCalledWith({})
   })
 
-  it('shows why no agents are listed when every account fails to list them', async () => {
-    show(['*'], { childSettings: vi.fn(async () => ({ enabled: true, off: [], choices: [], choices_error: 'list the agents on account mem_bob: decode harness definition: boom' })) })
-    expect((await screen.findByRole('alert')).textContent).toBe('list the agents on account mem_bob: decode harness definition: boom')
+  it('shows why no agents are listed when the server cannot list them', async () => {
+    show(['*'], { childSettings: vi.fn(async () => ({ enabled: true, off: [], choices: [], choices_error: 'list the agents on account mem_alice: decode harness definition: boom' })) })
+    expect((await screen.findByRole('alert')).textContent).toBe('list the agents on account mem_alice: decode harness definition: boom')
     expect(screen.queryByRole('group', { name: 'Subsession agents' })).toBeNull()
   })
 
@@ -78,7 +78,7 @@ describe('child run settings', () => {
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
   })
 
-  it('turns an agent, or one account of it, off for subsessions inline', async () => {
+  it('offers only personal agents and turns them off for subsessions inline', async () => {
     const user = userEvent.setup()
     const choices: ChildChoice[] = [
       { account_member_id: alice.id, account_name: 'Alice', harness: 'claude', display_name: 'Claude Code', status: 'ready', detail: "Alice's claude login may be signed out: token expired" },
@@ -89,18 +89,18 @@ describe('child run settings', () => {
     const client = show(['*'], { childSettings: vi.fn(async () => ({ enabled: true, off: [], choices })) })
     const menu = await screen.findByRole('group', { name: 'Subsession agents' })
     const item = (name: RegExp) => within(menu).getByRole('switch', { name })
-    expect(within(menu).getAllByRole('switch')).toHaveLength(4)
+    expect(within(menu).getAllByRole('switch')).toHaveLength(2)
     expect(within(menu).getByText('Signed out').getAttribute('aria-description')).toContain('token expired')
 
-    vi.mocked(client.childSettings).mockResolvedValueOnce({ enabled: true, off: [{ harness: 'claude', account_member_id: alice.id }], choices })
-    await user.click(item(/Your account/))
-    expect(client.childSettings).toHaveBeenLastCalledWith({ choice: { harness: 'claude', account_member_id: alice.id, on: false } })
-    await waitFor(() => expect(item(/Your account/).getAttribute('aria-checked')).toBe('false'))
-    expect(item(/Bob's account/).getAttribute('aria-checked')).toBe('true')
+    vi.mocked(client.childSettings).mockResolvedValueOnce({ enabled: true, off: [{ harness: 'claude' }], choices })
+    await user.click(item(/Claude Code/))
+    expect(client.childSettings).toHaveBeenLastCalledWith({ choice: { harness: 'claude', on: false } })
+    await waitFor(() => expect(item(/Claude Code/).getAttribute('aria-checked')).toBe('false'))
+    expect(within(menu).queryByText('Bob')).toBeNull()
 
-    vi.mocked(client.childSettings).mockResolvedValueOnce({ enabled: true, off: [{ harness: 'claude', account_member_id: alice.id }, { harness: 'codex' }], choices })
+    vi.mocked(client.childSettings).mockResolvedValueOnce({ enabled: true, off: [{ harness: 'claude' }, { harness: 'codex' }], choices })
     await user.click(item(/Codex/))
-    expect(client.childSettings).toHaveBeenLastCalledWith({ choice: { harness: 'codex' } })
+    expect(client.childSettings).toHaveBeenLastCalledWith({ choice: { harness: 'codex', on: false } })
     await waitFor(() => expect(item(/Codex/).getAttribute('aria-checked')).toBe('false'))
   })
 })

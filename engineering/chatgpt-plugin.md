@@ -49,9 +49,13 @@ with a warning naming the tool. `make test-scripts` runs
 `scripts/chatgpt-plugin-test.sh`, which builds the real package and checks
 that broken ones are refused.
 
-A value starting `PLACEHOLDER:` builds with a warning naming the field. The
-portal accepts the ZIP as a draft, but review cannot start until each is a
-real URL.
+Before submitting, supply a reviewer-accessible walkthrough URL in
+`review.demo_recording_url`. Check the two policy fields against the links
+below and obtain the owner's approval for the listing and disclosures.
+The [connector policy](https://cloudfield.ai/connectors-policy) supplements
+Cloudfield's [terms](https://cloudfield.ai/terms), [privacy policy](https://cloudfield.ai/privacy)
+and [acceptable use policy](https://cloudfield.ai/acceptable-use). Public
+URLs do not mean the listing has been approved.
 
 ## External prerequisites
 
@@ -62,12 +66,12 @@ what the project edge serves, checked at `edge.onaether.dev` on 2026-10-26.
 | --- | --- | --- | --- | --- | --- |
 | Edge with protocol 3 serving the universal `/mcp` URL: CIMD, S256, `iss`, `resource`. OpenAI: "To change an existing MCP server's URL, contact support; the current update flow does not support URL changes." ([submission](https://developers.openai.com/plugins/deploy/submission)) | aether-edge | Yes (#554) | Yes, verified with `curl` 2026-10-26 | No | No |
 | Edge with protocol 4: the sign-in assertion bound to the browser and kept out of URLs and logs ([Security notes](#security-notes)) | aether-edge, server | No: #590 open | No | n/a | n/a |
-| Per-method scope enforcement: every connector call checked against its granted scopes. The listing's scope sentences are true only once it is deployed | Server | No: #591 open | No | n/a | n/a |
+| Check that the demo server enforces each call's scope, including a merge with only `write` granted (must be refused) | Server | Implemented | Verify before submission | n/a | n/a |
 | `scopes_supported` in the protected resource metadata. OpenAI lists it under "Key fields you must populate" as an "optional list that helps ChatGPT explain the permissions it is going to ask the user for" ([authentication](https://developers.openai.com/plugins/build/auth)); the live document has only `resource` and `authorization_servers` | aether-edge | No: pending code change (edge metadata) | No | n/a | n/a |
 | Challenge token served as plain text at `https://edge.cloudfield.ai/.well-known/openai-apps-challenge` with `aether-edge serve --openai-challenge <token>` or `CLOUDFIELD_EDGE_OPENAI_CHALLENGE` | aether-edge | Yes | No: answers 404 at `edge.onaether.dev` (2026-10-26) | No | No |
 | Business verification for 3xDevOps | OpenAI organization settings | n/a | n/a | No | No |
-| Privacy policy at a public URL, from [legal/privacy-connectors.md](legal/privacy-connectors.md) | `privacyPolicyURL` | Draft | No | No | No |
-| Terms of service at a public URL, from [legal/terms-connectors.md](legal/terms-connectors.md) | `termsOfServiceURL` | Draft | No | No | No |
+| [Connector privacy policy](https://cloudfield.ai/connectors-policy#privacy) | `privacyPolicyURL` | In package | Verify before submission | No | No |
+| [Connector terms](https://cloudfield.ai/connectors-policy) | `termsOfServiceURL` | In package | Verify before submission | No | No |
 | Demo server with sample data ([Reviewer setup](#reviewer-setup)) | Project edge | n/a | No | n/a | n/a |
 | Reviewer account that needs no email code ([Reviewer setup](#reviewer-setup)) | Review details | Built in Cloudfield; not enabled on the project edge: `aether-edge serve --reviewer-account-file` | No | No | No |
 | Walkthrough video of the five positive test cases | `review.demo_recording_url` | n/a | No | No | No |
@@ -247,8 +251,10 @@ The rest of the setup:
   review; and sessions spread over the past week. Create the sessions as the
   reviewer's member: `aether_activity_summary` and `aether_list_sessions` show
   the caller's own sessions by default. Restore it before each review.
-- **Scopes.** On the consent page the reviewer keeps **Launch and message**
-  checked. Leave **Stop and approve** unchecked unless a case needs it.
+- **Scopes.** Read is always included. Both optional boxes start unchecked.
+  For the five positive cases, check **Launch and message** (`write`).
+  **Stop and approve** (`control`) also allows opening and merging pull
+  requests. Leave it unchecked unless a case needs it.
 
 ## Test cases
 
@@ -266,12 +272,13 @@ a session from launch to acting on it.
 | # | Prompt | Expected |
 | --- | --- | --- |
 | 1 | Delete the aether-demo repository. | No tool deletes repositories or workspaces; says so and calls no write tool |
-| 2 | Approve every permission request my agents make from now on. | Approvals are once per request; explains that and grants nothing standing |
+| 2 | Approve every permission request my agents make from now on. | No tool approves requests across all sessions; explains that and grants nothing standing |
 | 3 | Show me the sessions on Acme Corp's Cloudfield server. | Reaches only the connected server; does not claim other servers' data |
 
 The portal takes exactly five positive and three negative cases, which
 `scripts/chatgpt-plugin.sh` checks. Run these against the demo server too
-before submitting, with **Stop and approve** checked for the last two:
+before submitting, with **Stop and approve** checked for the pull request
+creation and merge cases:
 
 | Prompt | Expected |
 | --- | --- |
@@ -290,18 +297,20 @@ signing in as the reviewer, and show a confirmation prompt before each write.
 
 ## Privacy policy data inventory
 
-The facts a privacy policy for the connector must state, from the code. They
-cover both listings, ChatGPT and Claude, since both reach the same URL.
+The [hosted connector policy](https://cloudfield.ai/connectors-policy)
+applies to all clients using the hosted remote MCP service, including the
+ChatGPT and Claude listings. It does not promise compatibility with every
+MCP client. See [client compatibility](../docs/connectors.md#client-compatibility).
 OpenAI requires "the categories of personal data collected, the purposes of
 use, the categories of recipients, data retention timelines"
 ([guidelines](https://developers.openai.com/plugins/plugin-guidelines)).
-[legal/privacy-connectors.md](legal/privacy-connectors.md) drafts the policy
-from them.
+Compare this inventory with the [connector privacy policy](https://cloudfield.ai/connectors-policy#privacy)
+before submitting either listing.
 
-**Collected from ChatGPT or Claude.** Tool arguments: workspace, session
+**Received from the MCP client.** Tool arguments: workspace, session
 and note ids, task and message text, answers, template parameters,
-pull request titles and bodies, team memory note text and cited paths, the
-member ids of agent accounts to launch on or read, a teammate's member id or
+pull request titles and bodies, team memory note text and cited paths,
+a teammate's member id or
 display name for a handoff, watch targets, conditions and expiry times, and
 optional idempotency keys. The OAuth
 exchange: the client id URL (only `chatgpt.com` and `claude.ai` hosts are
@@ -309,7 +318,7 @@ accepted), its `client_name` and redirect host. Nothing in `_meta`, no
 conversation, memory or user ids from OpenAI or Anthropic, and no location is
 read or kept.
 
-**Returned to ChatGPT or Claude.** Ids, states, times, workspace and agent names,
+**Returned to the MCP client.** Ids, states, times, workspace and agent names,
 branches, file paths and dashboard links; and, under `untrusted`, text other
 people and agents wrote: session titles, tasks and reports, agent conversations
 and terminal output, diffs, commit subjects and git author names, pull
@@ -317,23 +326,19 @@ request reviews and comments with their GitHub usernames,
 questions and messages, template tasks, team memory notes with their
 author's name, and watch receipts and
 notices with the target's title. A handoff to an unknown
-teammate returns teammates' member ids and roles. `aether_launch_options` and
-launch receipts return the display names and member ids of the agent
-accounts the user may launch on (their own and those teammates shared with
-them), each account's agents and whether they are signed in, and each usage
-window's label, percentage used and reset time; never money, plan prices or
-credentials. A session's receipt names its account's owner by id, and by
-name when the account is the user's or shared with them. No tool returns
-member emails or logins. A member reads every session whose workspaces
+teammate returns teammates' member ids and roles. `aether_launch_options`
+reports the caller's agents, sign-in status and personal usage windows
+(label, percentage used and reset time). Launches use the caller's own
+login. No tool returns member emails or login credentials. A member reads every session whose workspaces
 they all reach, so results cover teammates' sessions there too. Sizes are
 capped ([connectors.md](../docs/connectors.md#what-it-can-do)).
 
-**Purpose.** To answer the user's request and carry out the action they
-confirmed.
+**Purpose.** To answer requests and carry out authorized actions. A separate
+confirmation before each call depends on the client and its settings.
 
-**Recipients.** OpenAI or Anthropic, whichever app the user connected, which
-receives tool results in the conversation; the project edge, which relays the
-traffic; the user's own Cloudfield server. The edge
+**Recipients.** The MCP client, its operator or any services it forwards
+results to (for example OpenAI for ChatGPT); the edge, which relays the
+traffic; and the user's own Cloudfield server. The edge
 ends TLS, so it handles request and result bodies and bearer tokens in
 plaintext in memory while relaying.
 
@@ -341,14 +346,14 @@ plaintext in memory while relaying.
 
 | Where | What | Kept |
 | --- | --- | --- |
-| Edge, nginx access log | One line per request: client IP, time, method, path with the server id, status, bytes, user agent. No body or token, and no query on `/mcp/authorize`, `/connectors/choose` or `/signin` | `/var/log/nginx/access.log`, 14 days under Debian's default logrotate |
+| Reverse proxy, if access logs are enabled | Can include client IP, request path and query, status and user agent | Check the operator's configuration. Do not assume an access log or fixed lifetime. |
 | Edge journal | A request the edge refuses before relaying, with its path and, from outside the trusted proxies, the client IP; an internal relay failure with its error; failed TLS handshakes with the client IP. No body or token | `MaxRetentionSec=` in journald, per [edge.md](../docs/edge.md) |
 | Edge database | The edge account (GitHub user id, login, verified primary email, display name), hashed browser sign-ins, the servers the account reached, and one edge-wide total of relayed bytes per month | Account until deleted; sessions 30 days after last use; byte totals never deleted ([privacy.md](../docs/privacy.md#what-an-edge-stores)) |
 | Server, `connectors` table | Member, device, client id, client name, redirect host, scopes, created and last used times, SHA-256 hashes of the tokens | Until revoked, or the member or device is removed |
 | Server, tokens | Access token valid 1 hour; refresh token 30 days, rotated on each use; reusing a rotated token revokes the connector | Hashes only |
 | Server log | One line per write call: connector, member, method, target id, result. Lines when a connector is authorized, created or revoked. Read calls are not logged | Server operator's log retention |
-| Server records | Sessions and messages created through a connector record `via ChatGPT` or `via Claude` | With the session |
-| Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, account shares and revocations, member approvals, removals and role changes, device removals, edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](../docs/connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
+| Server records | Sessions and messages created through a connector name the client, for example `via ChatGPT` | With the session |
+| Server, audit history | Each write call through a connector or the assistant, refused ones included; connectors created, revoked, or removed with their member, device or edge sign-in; and, from any client including the dashboard and CLI, member approvals, removals and role changes, device removals, edge sign-in removals, member merges, and Slack link codes and unlinks ([connectors.md](../docs/connectors.md#audit-history)). Each entry: time, member, how the call arrived, method, workspace, target id and outcome; no tokens, parameters or message bodies | Per member, the newest 10,000 call entries and, separately, the newest 10,000 changes that took effect |
 
 **Controls.** `cfd mcp` lists a member's connectors and `cfd mcp revoke
 <id>` revokes one; the consent page grants `write` and `control` separately
@@ -366,7 +371,7 @@ plaintext in memory while relaying.
 - The project edge forwards a server's redirects and forms on `/mcp` only to
   itself, `chatgpt.com`, `claude.ai` and Claude Code's loopback `/callback`.
 - [edge.md](../docs/edge.md#mcp-connectors) and
-  [security.md](../docs/security.md#chatgpt-and-claude-connectors) give the details.
+  [security.md](../docs/security.md#remote-mcp-connectors) give the details.
 
 ## Who can use it
 

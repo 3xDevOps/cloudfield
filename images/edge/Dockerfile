@@ -18,7 +18,8 @@ ARG COMMIT=unknown
 ARG RELEASE_BUILD=0
 ARG RELEASE_HOTFIX=0
 WORKDIR /src
-COPY go.mod go.sum ./
+COPY go.mod go.sum LICENSE NOTICE ./
+COPY scripts/go-notices.sh scripts/
 COPY cmd/aether-edge cmd/aether-edge
 COPY internal internal
 # The root module replaces the wire module with this directory.
@@ -35,6 +36,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       -ldflags "-s -w -X github.com/3xDevOps/cloudfield/internal/version.Version=${version:-dev} -X github.com/3xDevOps/cloudfield/internal/version.Commit=${commit:-unknown} -X github.com/3xDevOps/cloudfield/internal/version.Build=$RELEASE_BUILD -X github.com/3xDevOps/cloudfield/internal/version.Hotfix=$RELEASE_HOTFIX" \
       -o /out/bin/cloudfield-edge ./cmd/aether-edge && \
     ln -s cloudfield-edge /out/bin/aether-edge && \
+    sh scripts/go-notices.sh /out/go-notices.txt edge "$TARGETOS/$TARGETARCH" && \
     mkdir -p /out/state && mkdir -m 0700 /out/state/aether-edge
 
 # CA certificates for GitHub's API, a passwd entry for uid 65532, and no
@@ -47,6 +49,8 @@ LABEL org.opencontainers.image.title="aether-edge" \
 # aether-edge stays beside cloudfield-edge: installed updaters run it with
 # docker exec. A directory copy keeps the link.
 COPY --from=build /out/bin/ /usr/local/bin/
+COPY --from=build /src/LICENSE /src/NOTICE /out/go-notices.txt /usr/share/doc/cloudfield/
+COPY --from=build /src/internal/edge/service/templates/fonts/LICENSE-*.txt /usr/share/doc/cloudfield/
 # Copied as an entry of its parent: copying the directory itself would
 # create the destination 0755 and drop its mode.
 COPY --from=build --chown=65532:65532 /out/state/ /var/lib/

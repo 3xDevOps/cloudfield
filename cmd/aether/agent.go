@@ -21,12 +21,11 @@ func init() {
 		name:  "agent",
 		short: "manage agents: add, list, models, login, logins, remove",
 		usage: "cloudfield agent list [--json]\n" +
-			"cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]\n" +
+			"cloudfield agent models <name> [--refresh] [--json]\n" +
 			"cloudfield agent login <name> [--console] [--as <login>]\n" +
 			"cloudfield agent login codex [--with-api-key [--replace]]\ncloudfield agent login codex --as <login> [--with-api-key] [--replace]\n" +
 			"  Use a ChatGPT device code by default. For API billing, enter the key at the hidden prompt or pipe it on stdin.\n" +
 			"  " + codexExecBilling + "\n" +
-			"  Sharing your account later can expose a default key. Named logins are private.\n" +
 			"  Choose one with cloudfield session --agent codex --login <login> on Docker at Default or Root.\n" +
 			"  A named ChatGPT login allows one session at a time. Free its sandbox or choose another login.\n" +
 			"cloudfield agent login <name> --attach <login-id>\n" +
@@ -35,9 +34,6 @@ func init() {
 			"cloudfield agent logins remove <login> [--agent codex] [--yes]\n" +
 			"cloudfield agent logins order <login> [<login> ...]\n" +
 			"cloudfield agent logins auto <login> on|off\n" +
-			"cloudfield agent logins share <login> on|off\n" +
-			"cloudfield agent logins credits <login> on|off\n" +
-			"cloudfield agent logins limit <login> <percent>\n" +
 			"cloudfield agent add <name> [--enhanced] [--standard <argv>] [--background <argv>] [--acp <argv>] [--acp-mode <id>] [--login <path>]\n" +
 			"cloudfield agent remove <name>",
 		example: "cloudfield agent list --json\n" +
@@ -192,13 +188,12 @@ func printAgents(w io.Writer, agents []protocol.AgentInfo) error {
 }
 
 func agentModels(args []string) error {
-	const usage = "usage: cloudfield agent models <name> [--account <member-id>] [--refresh] [--json]"
+	const usage = "usage: cloudfield agent models <name> [--refresh] [--json]"
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return errors.New(named(usage))
 	}
 	params := protocol.AgentModelsParams{Name: args[0]}
 	fs := newFlagSet("agent models")
-	fs.StringVar(&params.AccountMemberID, "account", "", "member ID whose shared agent account to list (default: your own)")
 	fs.BoolVar(&params.Refresh, "refresh", false, "ask the agent again instead of the list the server cached")
 	jsonOut := fs.Bool("json", false, "print the server's answer as JSON")
 	if err := fs.Parse(args[1:]); err != nil {

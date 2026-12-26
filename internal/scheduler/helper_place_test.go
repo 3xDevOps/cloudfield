@@ -19,10 +19,10 @@ func sharedPlacing() helperPlacing {
 	return helperPlacing{
 		Enabled: true,
 		Parent: &domain.Run{
-			ID: "run-parent", MemberID: "mem-owner", AccountMemberID: "mem-account", AccountLogin: "work", HomeMemberID: "mem-owner",
+			ID: "run-parent", MemberID: "mem-owner", AccountMemberID: "mem-owner", AccountLogin: "work", HomeMemberID: "mem-owner",
 			Harness: "claude", Mode: domain.LaunchACP, Permission: domain.PermissionIsolated,
 		},
-		Owner: "mem-owner", Account: domain.Account{Member: "mem-account", Login: "work"}, Harness: "claude", Mode: domain.LaunchACP, Permission: domain.PermissionIsolated,
+		Owner: "mem-owner", Account: domain.Account{Member: "mem-owner", Login: "work"}, Harness: "claude", Mode: domain.LaunchACP, Permission: domain.PermissionIsolated,
 		Guest:  guestSays(guest.Info{Helpers: true, HelperKeepers: true, HelperLacks: []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}}, nil),
 		Placed: 1, Room: 4, MaxLive: 8,
 	}
@@ -51,8 +51,8 @@ func TestPlaceHelper(t *testing.T) {
 		{"the parent's VM is elsewhere", func(p *helperPlacing) { p.Parent.Machine = "host-2" }, "another machine"},
 		{"a handed-off parent", func(p *helperPlacing) { p.Parent.HomeMemberID = "mem-before" }, "handed to its owner"},
 		{"another owner", func(p *helperPlacing) { p.Owner = "mem-other" }, "another owner"},
-		{"another account", func(p *helperPlacing) { p.Account.Member = "mem-other" }, "another account"},
-		{"another login, as after a fallback", func(p *helperPlacing) { p.Account.Login = "spare" }, "another login"},
+		{"another account", func(p *helperPlacing) { p.Account.Member = "mem-other" }, "own login"},
+		{"another login", func(p *helperPlacing) { p.Account.Login = "spare" }, "another login"},
 		{"the default login beside an added one", func(p *helperPlacing) { p.Account.Login = "" }, "another login"},
 		{"another agent", func(p *helperPlacing) { p.Harness = "codex" }, "another agent"},
 		{"a Standard subsession", func(p *helperPlacing) { p.Mode = domain.LaunchTUI }, "only an Enhanced subsession"},

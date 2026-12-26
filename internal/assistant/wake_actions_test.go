@@ -250,7 +250,7 @@ func TestAOneOffsCallIsTheSameWithActionsOn(t *testing.T) {
 		return p
 	}
 	launch := func(fields map[string]any) map[string]any {
-		p := map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "fix", "no_fallback": true}
+		p := map[string]any{"workspace_id": "ws-1", "harness": "claude", "task": "fix"}
 		for k, v := range fields {
 			p[k] = v
 		}
@@ -331,7 +331,7 @@ func TestAOneOffsParkedLaunchRunsTheSameWithActionsOn(t *testing.T) {
 			approved := func(actions bool) string {
 				o := newOneOffWorld(t, actions)
 				reply, _ := o.call(t, needFacts{version: 1, grants: true}, protocol.MethodRunLaunch, map[string]any{"workspace_id": "ws-1", "harness": "claude",
-					"task": "fix", "no_fallback": true, "run_id": "run-1", tc.field: tc.value})
+					"task": "fix", "run_id": "run-1", tc.field: tc.value})
 				if reply != fmt.Sprintf(parkedText, "CARD-1") {
 					t.Fatalf("launch = %q, want it parked", reply)
 				}

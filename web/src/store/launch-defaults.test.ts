@@ -34,10 +34,10 @@ describe('saved launch defaults', () => {
   it('runs saves one after another, each from the last one\'s answer', async () => {
     await Promise.all([
       saveLaunchDefaults((d) => ({ ...d, agent: 'codex' })),
-      saveLaunchDefaults((d) => ({ ...d, account_member_id: 'mem_bo' })),
+      saveLaunchDefaults((d) => ({ ...d, permission: 'isolated' })),
     ])
     expect(vi.mocked(api.launchDefaultsSet).mock.calls.map(([p]) => p.revision)).toEqual([3, 4])
-    expect(useLaunchDefaults.getState().result?.defaults).toMatchObject({ agent: 'codex', account_member_id: 'mem_bo' })
+    expect(useLaunchDefaults.getState().result?.defaults).toMatchObject({ agent: 'codex', permission: 'isolated' })
   })
 
   it('reads fresh defaults after an in-flight save settles', async () => {

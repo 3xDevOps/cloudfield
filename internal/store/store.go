@@ -150,14 +150,6 @@ type Store interface {
 	// (ErrConflict).
 	DeleteMember(ctx context.Context, id, by domain.MemberID) error
 
-	// ShareAccount and RevokeAccountShare report whether the grant changed:
-	// false for one that already existed or was already absent.
-	ShareAccount(ctx context.Context, owner, grantee domain.MemberID) (bool, error)
-	RevokeAccountShare(ctx context.Context, owner, grantee domain.MemberID) (bool, error)
-	AccountSharedWith(ctx context.Context, owner, grantee domain.MemberID) (bool, error)
-	ListAccountOwners(ctx context.Context, grantee domain.MemberID) ([]*domain.Member, error)
-	ListAccountGrantees(ctx context.Context, owner domain.MemberID) ([]*domain.Member, error)
-
 	GetTerminal(ctx context.Context, member domain.MemberID) (*domain.Terminal, error)
 	PutTerminal(ctx context.Context, terminal *domain.Terminal) error
 	DeleteTerminal(ctx context.Context, member domain.MemberID) error

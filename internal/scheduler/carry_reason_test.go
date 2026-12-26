@@ -13,7 +13,6 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
-	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -170,68 +169,6 @@ func TestATurnsStopReasonReadsAsItsSessionsText(t *testing.T) {
 	for _, stop := range []string{"linker failed", "max_tokens: linker failed", "MAX_TOKENS", "the setup script stopped", strings.Repeat("linker failed ", 40)} {
 		if reason := publicRunStatusReason(acpIdleReason(stop)); !carry.SessionReason(reason, domain.ActivityNeedsYou) {
 			t.Errorf("%q reads as the server's", reason)
-		}
-	}
-}
-
-// TestAMovedSessionsRestoreErrorReadsAsItsSessionsText: the reason of a
-// session moved to another account, for a usage limit or a revoked share,
-// whose conversation did not open there is the session's text when the error
-// holds what its agent printed or answered, also once the middle of a long
-// one is left out, and the server's when it holds neither.
-func TestAMovedSessionsRestoreErrorReadsAsItsSessionsText(t *testing.T) {
-	t.Parallel()
-	printed := func(text string) error {
-		stderr := &tailBuffer{max: acpStderrTail}
-		_, _ = stderr.Write([]byte(text))
-		return adapterError(errors.New("open the agent conversation: EOF"), stderr)
-	}
-	for _, tc := range []struct {
-		name  string
-		err   error
-		wrote bool
-	}{
-		{"error output", printed("linker failed"), true},
-		{"long error output", printed(strings.Repeat("linker failed ", 40)), true},
-		{"an answered error", fmt.Errorf("acphost: session/load: %w", &acp.RequestError{Code: -32603, Message: "linker failed"}), true},
-		{"the server's own error", errors.New("exec: no such file"), false},
-	} {
-		for _, revoked := range []bool{false, true} {
-			e, rt, _ := newFallbackEnv(t, enhancedClaude)
-			e.share(t)
-			var run *domain.Run
-			if revoked {
-				run = e.launchOnGrace(t)
-			} else {
-				var err error
-				if run, err = e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP); err != nil {
-					t.Fatal(err)
-				}
-				waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
-			}
-			rt.mu.Lock()
-			rt.startErr = tc.err
-			rt.mu.Unlock()
-			lead := "Usage limit reached on Ada's account; the session is on "
-			if revoked {
-				lead = "account share revoked: Grace revoked access to their account; the session is on "
-				e.revoke(t)
-			} else {
-				_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
-			}
-			var got *domain.Run
-			waitFor(t, "the moved session's reason", func() bool {
-				row, err := e.db.GetRun(t.Context(), run.ID)
-				got = row
-				return err == nil && strings.HasPrefix(row.Reason, lead)
-			})
-			if carry.SessionReason(got.Reason, got.Activity) != tc.wrote {
-				t.Errorf("%s: %q reads as the session's text %v, want %v", tc.name, got.Reason, !tc.wrote, tc.wrote)
-			}
-			off := accountMove{revoked: true, offLogin: "Grace turned use for shares off for login work"}.stopped("Grace")
-			if reason := publicRunStatusReason(off + "the session is on " + strings.TrimPrefix(got.Reason, lead)); carry.SessionReason(reason, got.Activity) != tc.wrote {
-				t.Errorf("%s: %q reads as the session's text %v, want %v", tc.name, reason, !tc.wrote, tc.wrote)
-			}
 		}
 	}
 }

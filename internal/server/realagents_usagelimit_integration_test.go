@@ -23,7 +23,7 @@ func TestIntegrationRealCodexEnhancedUsageLimit(t *testing.T) {
 	turn := a.marker + "/turn"
 	r.model.script(turn, step{limit: true})
 	r.launch(t, a, tagged(turn)+" do the scripted step.")
-	const want = "Usage limit reached on Ada's account; no other account is shared to fall back on"
+	const want = "Usage limit reached on Ada's account"
 	a.waitFor(ctx, t, "the usage limit in the run", func() bool { return a.get(t).Reason == want })
 	if run := a.get(t); !needsYou(run) {
 		t.Errorf("run %s/%s (%s) does not need you, want it to", run.Status, run.Activity, run.Reason)

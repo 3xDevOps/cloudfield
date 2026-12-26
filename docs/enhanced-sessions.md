@@ -25,8 +25,7 @@ first to install and sign in to an agent. Other terms are in the
 `antigravity` has no Enhanced mode ([Agents](harnesses.md#antigravity-cli)).
 
 Like Standard, a new Enhanced session starts with the agent's native bypass
-where available. Cloudfield also answers eligible ACP tool requests by default
-on your own or a shared account, including after account fallback. **Ask me**
+where available. Cloudfield also answers eligible ACP tool requests by default. **Ask me**
 leaves those requests for you without changing the agent's native bypass. An
 agent's policy and safety checks can still ask.
 
@@ -205,10 +204,9 @@ by its member, among the largest storage owners.
   On the production host the 2 would have served 91 to 94 of 100
   subsessions, where a spare for each lead served 31 to 66.
 - **Which launches.** An Enhanced session in one repository, on your
-  default login or on the default login of an account shared with you, from
+  default login, from
   the dashboard, the CLI or a connector, and a subsession a lead session
-  starts. A launch on an added or per-use login, one moved to another
-  account by usage fallback, one with extra repositories or a Linear issue,
+  starts. A launch on an added or per-use login, one with extra repositories or a Linear issue,
   one that waited for room, one of an agent that takes its effort only
   when it starts (GitHub Copilot CLI), one that names a model for an agent
   that takes it in its environment (OpenCode with `--model`), and a
@@ -285,8 +283,7 @@ by its member, among the largest storage owners.
   again when the subsession starts, and reserves a spare for that launch.
   A subsession no spare can stand in for (extra repositories, a Linear
   issue in its task or on its lead, an added login, also one the server
-  chose because it comes first among the account's logins, a move to
-  another account by usage fallback, a workspace with a setup script, a
+  chose because it comes first among the account's logins, a workspace with a setup script, a
   model its agent takes in its environment) reserves
   none. Nor does one that is queued behind its lead's limit of busy
   subsessions ([`--child-max-live`](teams.md#limits-and-usage)): the spare
@@ -303,21 +300,18 @@ by its member, among the largest storage owners.
 - **Removal.** A spare is removed 8 hours after your last launch of its
   kind, when memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
-  when its workspace is deleted, when the share of
-  the account it runs on is revoked or its login turned off for shares, and
-  when you or the owner of the account it runs on are removed, merged into
+  when its workspace is deleted, and when you are removed, merged into
   another member, change role or lose a workspace grant. Nothing of a spare
   is kept, so its removal kills the processes of its VM and asks nothing of
   the guest, whose vCPUs are stopped.
 - **Server restart.** A spare that waits with its vCPUs stopped stays as it
   is while the server restarts or updates. The next server keeps it in the
   pool of the same kind of launch, a spare for subsessions under no lead as
-  before, after it has checked again what the start of a new spare checks: you, the account's owner and the workspace exist, the agent
+  before, after it has checked again what the start of a new spare checks: you and the workspace exist, the agent
   still starts an Enhanced session that takes an effort while it runs, the
-  account's default login is shared with you, signed in and not billed per
-  use, and you and the account's owner reach the workspace. It removes a
-  spare that fails a check, so a share revoked while no server ran leaves
-  none. It also removes one made more than 8 hours ago, one that was
+  default login is signed in and not billed per use, and you reach the
+  workspace. It removes a spare that fails a check. It also removes one
+  made more than 8 hours ago, one that was
   still starting, being claimed or reserved for a subsession when the server
   stopped, one past the limits above or past 2 of its kind, one a server
   from before the pools made for the subsessions of one lead, and one whose
@@ -345,8 +339,7 @@ A spare never serves another member, account, workspace or permission
 tier: a subsession is reserved only under a spare of its own member,
 workspace, agent, account and tier, the claim compares member, account and
 workspace with the launch and its sandbox with the one the launch would
-start, checks your access to the workspace again, and your launch has
-passed the checks of the account's share before it looks for a spare. A
+start, and checks your access to the workspace again before it looks for a spare. A
 spare carries nothing from one lead to another: it has had no prompt, its
 agent has opened no conversation, so it has read no instruction file,
 started no MCP server and written no transcript, and its checkout is
@@ -903,9 +896,8 @@ session gets no mail about it.
 ### Always allow
 
 Always allow makes Cloudfield answer the agent's own permission requests to
-use a tool in a running Enhanced session. New sessions on your own or a shared
-account start with it on unless you explicitly chose Ask. Account fallback
-keeps the launcher's choice. Custom command definitions get no implicit ACP
+use a tool in a running Enhanced session. New sessions start with it on
+unless you explicitly chose Ask. Custom command definitions get no implicit ACP
 answer. Existing sessions keep their behavior. Cloudfield picks the
 request's allow once option as the request arrives, never the agent's own
 always option. Turning it on answers no request already waiting; an answer
@@ -915,8 +907,8 @@ mode, or you switch away from it, the implicit default leaves requests for you.
 An explicit Always allow choice still applies.
 
 **Upgrading with Always allow turned off.** Older servers deleted the
-member setting when you turned it off. After upgrade, new sessions on your
-own or a shared account answer eligible tool requests automatically until
+member setting when you turned it off. After upgrade, new sessions
+answer eligible tool requests automatically until
 you choose **Ask me** again. To save Ask for future launches, turn off **Settings →
 Launch → Always allow tool requests**. Cloudfield now stores that choice.
 The upgrade leaves existing sessions, their recorded agent modes and
@@ -925,7 +917,7 @@ requests already waiting alone.
 | Choice | Where | What it covers |
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
-| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own or a shared account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. It follows the launcher after account fallback. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
+| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
 | **Permission prompts**: **Ask me** or **Always allow** | **New session** in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
@@ -1338,8 +1330,7 @@ Every time Cloudfield starts a session's agent again, it reopens the
 conversation the session records and starts another in its place only in
 the cases at the end of this section:
 after a restart above, a server restart, a wake, a resume of a paused
-session, a resume of an ended session, a
-move to another account and a switch to Enhanced.
+session, a resume of an ended session, a login switch and a switch to Enhanced.
 A switch to Enhanced that the agent refuses fails with the agent's error and
 the session stays Standard
 ([Switching a running agent](#switching-a-running-agent)). In every other
@@ -1407,8 +1398,8 @@ conversation back ([When the agent exits](terminal.md#when-the-agent-exits)).
 
 A message sent while no conversation is open is answered as `sent` with
 `agent_delivery: "queued"` and `awaits_conversation`: no turn runs, and it
-reaches the agent, in the order sent, once one opens. A move to another
-account keeps it for the conversation the move restores, and a server
+reaches the agent, in the order sent, once one opens. A manual login
+switch keeps it for the restored conversation, and a server
 restart keeps it waiting. If the session closes, stops or switches to
 Standard first, the message reads **Not sent**: send it again. Protecting the
 session cancels it at once, unless you may steer the protected session: an
@@ -1506,14 +1497,8 @@ can switch and has reported a conversation, which it does on its first turn.
 Otherwise, as after a failed start, it starts a new Standard session with the
 same task and closes this one without merging, after asking.
 
-A turn that fails on the account's usage limit does not park with
-`enhanced turn failed:`. The session moves to another account
-([usage fallback](teams.md#usage-fallback)): its container is replaced by one on
-the new account, the log gets a **Continued on `<B>`'s account** notice, and the
-session is prompted to continue. The session must be restorable there, or the session
-parks with `enhanced session failed: <error>`. With no account to move to, the session
-parks with a `Usage limit reached on <A>'s account; ...` reason that says why
-([Usage limit mid-session](failure-handling.md#usage-limit-mid-session)).
+When a turn stops at a provider's usage limit, the session keeps its login.
+See [Usage limit mid-session](failure-handling.md#usage-limit-mid-session).
 
 ## Switch to a different agent
 
@@ -1537,7 +1522,7 @@ If the new agent fails to open, Cloudfield shows the error and tries to
 reopen the previous conversation. An interrupted turn does not restart.
 
 Only the owner can switch, in a session using their own home and default
-login. A switch cannot change mounts. For a named or shared login, an
+login. A switch cannot change mounts. For a named login, an
 Isolated, scoped or confined sandbox, or a subsession, start a new session.
 In a [session VM](harnesses.md#agents-in-session-vms), agents that need a
 private database mount also require a new session. If the new agent needs a
@@ -1607,8 +1592,8 @@ six without the server, use the agent's headless command line. Claude Code keeps
 
 The Chat view of such a session has no composer while it is open
 ("Background sessions take no input."). The task is the only prompt. By default, Cloudfield gives an
-eligible ACP tool request a single `allow_once` on both your own and shared
-accounts. It refuses other permission requests and never chooses a persistent
+eligible ACP tool request a single `allow_once`. It refuses other
+permission requests and never chooses a persistent
 allow option. With **Ask me**, ACP tool requests wait in **Needs you**.
 Answer once there or with `cfd answer <session-id> <request-id> <option-id>`.
 Background cannot turn on Always allow from an answer. A non-ACP Background

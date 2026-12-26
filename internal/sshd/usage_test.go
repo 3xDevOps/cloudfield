@@ -83,7 +83,7 @@ func dispatchUsage(t *testing.T, e *testEnv, member domain.MemberID, params json
 	return result, nil
 }
 
-func TestAccountUsageSelfAndSharedAccount(t *testing.T) {
+func TestAccountUsageSelf(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	reader := &usageReaderStub{providers: usageProviderFixture()}
@@ -104,19 +104,8 @@ func TestAccountUsageSelfAndSharedAccount(t *testing.T) {
 		t.Fatalf("self timestamps = %+v", self.Providers[0])
 	}
 
-	_, grantee := addMember(t, e, "Grace", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(context.Background(), e.member.ID, grantee.ID); err != nil {
-		t.Fatal(err)
-	}
-	shared, perr := dispatchUsage(t, e, grantee.ID, usageParams(t, protocol.AccountUsageParams{AccountMemberID: string(e.member.ID)}))
-	if perr != nil {
-		t.Fatalf("shared account.usage: %+v", perr)
-	}
-	if len(self.Providers[0].CreditNotes) != 1 || len(shared.Providers[0].CreditNotes) != 0 {
-		t.Fatalf("credit notes for owner %v and grantee %v", self.Providers[0].CreditNotes, shared.Providers[0].CreditNotes)
-	}
-	if shared.AccountMemberID != string(e.member.ID) || reader.Calls() != 2 {
-		t.Fatalf("shared result/calls = %+v/%d", shared, reader.Calls())
+	if len(self.Providers[0].CreditNotes) != 1 || reader.Calls() != 1 {
+		t.Fatalf("credit notes = %v after %d calls", self.Providers[0].CreditNotes, reader.Calls())
 	}
 }
 
@@ -169,13 +158,10 @@ func TestAccountUsageDeniesPendingCallerAndMalformedRequest(t *testing.T) {
 	}
 }
 
-func TestAccountUsageRevocationAfterReadCannotReturnData(t *testing.T) {
+func TestAccountUsageRemovalAfterReadCannotReturnData(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
 	_, grantee := addMember(t, e, "Grace", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(context.Background(), e.member.ID, grantee.ID); err != nil {
-		t.Fatal(err)
-	}
 	reader := &usageReaderStub{
 		providers: usageProviderFixture(),
 		started:   make(chan struct{}),
@@ -185,16 +171,16 @@ func TestAccountUsageRevocationAfterReadCannotReturnData(t *testing.T) {
 
 	result := make(chan *protocol.Error, 1)
 	go func() {
-		_, perr := dispatchUsage(t, e, grantee.ID, usageParams(t, protocol.AccountUsageParams{AccountMemberID: string(e.member.ID)}))
+		_, perr := dispatchUsage(t, e, grantee.ID, nil)
 		result <- perr
 	}()
 	<-reader.started
-	if _, perr := e.srv.accountRevoke(context.Background(), e.member.ID, accountParams(t, grantee.ID)); perr != nil {
-		t.Fatalf("revoke account: %+v", perr)
+	if err := e.store.DeleteMember(t.Context(), grantee.ID, ""); err != nil {
+		t.Fatal(err)
 	}
 	close(reader.release)
-	if perr := <-result; perr == nil || perr.Code != protocol.CodeDenied {
-		t.Fatalf("revoked account.usage = %+v, want denied", perr)
+	if perr := <-result; perr == nil {
+		t.Fatalf("removed account.usage = %+v, want denied", perr)
 	}
 }
 

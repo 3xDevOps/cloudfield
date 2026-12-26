@@ -34,7 +34,7 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 	if reader == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "account.usage: usage service not configured"}
 	}
-	login, perr := s.usageLogin(ctx, member, account, params.Login)
+	login, perr := s.usageLogin(ctx, member, params.Login)
 	if perr != nil {
 		return nil, perr
 	}
@@ -56,16 +56,11 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 	}
 	fallback.NoteUsage(domain.Account{Member: account, Login: login}, providers)
 
-	// The account grant and caller membership are checked again after the
-	// potentially slow provider read. A revoke or removal during the read
-	// must not turn a private result into a successful response.
+	// Membership or the login may have changed during the provider read.
 	if err := s.checkMember(ctx, member); err != nil {
 		return nil, rpcError(err)
 	}
-	if _, perr := s.launchAccount(ctx, member, string(account)); perr != nil {
-		return nil, perr
-	}
-	if _, perr := s.usageLogin(ctx, member, account, params.Login); perr != nil {
+	if _, perr := s.usageLogin(ctx, member, params.Login); perr != nil {
 		return nil, perr
 	}
 
@@ -83,7 +78,7 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 			CheckedAt: provider.CheckedAt.UTC().Format(time.RFC3339),
 			Error:     provider.Error,
 		}
-		if account == member && provider.Status == "ok" {
+		if provider.Status == "ok" {
 			row.CreditNotes = provider.CreditNotes
 		}
 		if provider.UpdatedAt != nil {
@@ -112,16 +107,10 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 	return out, nil
 }
 
-// usageLogin resolves the login account.usage reads: one of the caller's
-// own logins. A share reaches its owner's default login only,
-// so a login named on another member's account is refused.
-func (s *Server) usageLogin(ctx context.Context, member, account domain.MemberID, login string) (domain.LoginID, *protocol.Error) {
+func (s *Server) usageLogin(ctx context.Context, member domain.MemberID, login string) (domain.LoginID, *protocol.Error) {
 	id := domain.LoginID(login)
 	if !id.Added() {
 		return "", nil
-	}
-	if account != member {
-		return "", &protocol.Error{Code: protocol.CodeDenied, Message: "account.usage: a login is named only on your own account; a share reaches its owner's default login"}
 	}
 	if _, ok := s.cfg.Services.Usage.(fallback.LoginReader); !ok {
 		return "", errNoAddedLogins

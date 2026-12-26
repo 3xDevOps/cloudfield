@@ -254,7 +254,7 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, provisioned, s
 		}
 		_, _ = fmt.Fprintf(tw, "retiring\t%s\n", line)
 	}
-	_, _ = fmt.Fprintf(tw, "connector\t%s  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n", origin+edgeproto.MCPPath(id))
+	_, _ = fmt.Fprintf(tw, "connector\t%s  (add it to a supported MCP client; get a code: cloudfield mcp)\n", origin+edgeproto.MCPPath(id))
 	if status.Connected && stale == nil && status.Protocol >= edgeproto.VersionUniversalMCP {
 		_, _ = fmt.Fprintf(tw, "universal\t%s  (the connector URL for members with a GitHub account linked; cloudfield mcp prints each member's)\n",
 			origin+edgeproto.PathUniversalMCP)

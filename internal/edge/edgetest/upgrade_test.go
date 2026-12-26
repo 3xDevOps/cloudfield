@@ -503,7 +503,8 @@ func (q *qualify) patched(name string, steps ...migrationStep) string {
 			q.t.Fatal(err)
 		}
 	}
-	for _, p := range []string{"go.mod", "go.sum"} {
+	q.mkdir(filepath.Join(dir, "scripts"), 0o755)
+	for _, p := range []string{"go.mod", "go.sum", "LICENSE", "NOTICE", "scripts/go-notices.sh"} {
 		data, err := os.ReadFile(filepath.Join(q.root, p))
 		if err != nil {
 			q.t.Fatal(err)

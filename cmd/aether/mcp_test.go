@@ -27,20 +27,20 @@ func TestPrintConnectors(t *testing.T) {
 		code *protocol.ConnectorCodeResult
 		want string
 	}{
-		{"older server", protocol.ConnectorListResult{Connectors: connectors[:1]}, code, named(`Add this server to ChatGPT or Claude as a custom connector:
+		{"older server", protocol.ConnectorListResult{Connectors: connectors[:1]}, code, named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://edge.onaether.dev/mcp/abc
   Code  ABCD-EFGH   one use, expires in 10 minutes; paste it on the page that opens when you connect, if it asks
 Connected:
   con-1  ChatGPT (chatgpt.com)  scopes read,write  added 2026-10-18  last used 2h ago  at https://edge.onaether.dev/mcp/abc
 Remove one: cloudfield mcp revoke <id>
 `)},
-		{"no GitHub account", protocol.ConnectorListResult{URL: own, UniversalURL: universal}, code, named(`Add this server to ChatGPT or Claude as a custom connector:
+		{"no GitHub account", protocol.ConnectorListResult{URL: own, UniversalURL: universal}, code, named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://edge.onaether.dev/mcp/abc
   Code  ABCD-EFGH   one use, expires in 10 minutes; paste it on the page that opens when you connect, if it asks
 To use the one URL https://edge.onaether.dev/mcp instead, link a GitHub account: cloudfield member link --github <login>
 `)},
 		{"signing in replaces the code", protocol.ConnectorListResult{Connectors: connectors, URL: universal, UniversalURL: universal, SignIn: true}, nil,
-			named(`Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+			named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://edge.onaether.dev/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -52,7 +52,7 @@ Remove one: cloudfield mcp revoke <id>
 `)},
 		{"at the edge's other relay address", protocol.ConnectorListResult{Connectors: []protocol.Connector{connectors[1], other}, URL: universal,
 			UniversalURL: universal, UniversalURLs: []string{universal, otherUniversal}, SignIn: true}, nil,
-			named(`Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+			named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://edge.onaether.dev/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -60,7 +60,7 @@ Connected:
   con-3  ChatGPT (chatgpt.com)  scopes read  added 2026-10-18  never used  universal URL
 Remove one: cloudfield mcp revoke <id>
 `)},
-		{"no URL", protocol.ConnectorListResult{Connectors: connectors[:1]}, nil, named(`Add this server to ChatGPT or Claude as a custom connector:
+		{"no URL", protocol.ConnectorListResult{Connectors: connectors[:1]}, nil, named(`Add this URL as a remote connector in a supported MCP client:
   URL   
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -100,7 +100,7 @@ func TestPrintConnectorsAtRetiringAddress(t *testing.T) {
 	}{
 		{"no notice", protocol.ConnectorListResult{Connectors: []protocol.Connector{at("con-1", newUniversal, nil)}, URL: newUniversal,
 			UniversalURL: newUniversal, UniversalURLs: []string{oldUniversal, newUniversal}, SignIn: true}, nil,
-			named(`Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+			named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://relay-new.example.test/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -112,7 +112,7 @@ Remove one: cloudfield mcp revoke <id>
 			at("con-2", oldOwn, &protocol.ConnectorNotice{State: "retiring", URL: newOwn, Date: "2027-03-01"}),
 			at("con-3", newUniversal, nil),
 		}, URL: newUniversal, UniversalURL: newUniversal, UniversalURLs: []string{oldUniversal, newUniversal}, SignIn: true}, nil,
-			named(`Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+			named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://relay-new.example.test/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -127,7 +127,7 @@ Remove one: cloudfield mcp revoke <id>
 		{"retiring without a date, own URL", protocol.ConnectorListResult{Connectors: []protocol.Connector{
 			at("con-2", oldOwn, &protocol.ConnectorNotice{State: "retiring", URL: newOwn}),
 		}, URL: newOwn}, code,
-			named(`Add this server to ChatGPT or Claude as a custom connector:
+			named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://relay-new.example.test/mcp/abc
   Code  ABCD-EFGH   one use, expires in 10 minutes; paste it on the page that opens when you connect, if it asks
 Connected:
@@ -139,7 +139,7 @@ Remove one: cloudfield mcp revoke <id>
 			at("con-1", oldUniversal, &protocol.ConnectorNotice{State: "retired", URL: newUniversal}),
 			at("con-2", oldOwn, &protocol.ConnectorNotice{State: "retired"}),
 		}, URL: newUniversal, UniversalURL: newUniversal, UniversalURLs: []string{newUniversal}, SignIn: true}, nil,
-			named(`Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+			named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://relay-new.example.test/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -152,7 +152,7 @@ Remove one: cloudfield mcp revoke <id>
 		{"no URL the server takes yet", protocol.ConnectorListResult{Connectors: []protocol.Connector{
 			at("con-1", oldUniversal, &protocol.ConnectorNotice{State: "retiring", Date: "2027-03-01"}),
 		}, URL: oldUniversal, UniversalURL: oldUniversal, UniversalURLs: []string{oldUniversal}, SignIn: true}, nil,
-			named(`Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+			named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://relay-old.example.test/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:
@@ -163,7 +163,7 @@ Remove one: cloudfield mcp revoke <id>
 		{"own URL at a retiring address, signing in elsewhere", protocol.ConnectorListResult{Connectors: []protocol.Connector{
 			at("con-2", oldOwn, &protocol.ConnectorNotice{State: "retiring", URL: newOwn}),
 		}, URL: newUniversal, UniversalURL: newUniversal, UniversalURLs: []string{oldUniversal, newUniversal}, SignIn: true}, nil,
-			named(`Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:
+			named(`Add this URL as a remote connector in a supported MCP client:
   URL   https://relay-new.example.test/mcp
   No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow
 Connected:

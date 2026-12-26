@@ -343,17 +343,12 @@ func TestGitAccessLossStopsATransferWhoseClientStopsReading(t *testing.T) {
 	}
 }
 
-// A launch needs every workspace it names, and a shared account's owner
-// must reach them too.
 func TestLaunchNeedsEveryWorkspace(t *testing.T) {
 	t.Parallel()
 	w := newScopedWorld(t, nil)
 	ctx := context.Background()
 	_, u := w.granted(t, "Una", domain.RoleCollaborator, w.ws.ID)
 	_, owner := w.granted(t, "Otto", domain.RoleCollaborator, w.foreign.ID)
-	if _, err := w.db.ShareAccount(ctx, owner.ID, u.ID); err != nil {
-		t.Fatal(err)
-	}
 	launch := func(p protocol.RunLaunchParams) *protocol.Error {
 		t.Helper()
 		p.Harness = "claude"
@@ -376,7 +371,7 @@ func TestLaunchNeedsEveryWorkspace(t *testing.T) {
 		t.Fatalf("launch with a foreign extra workspace = %v, want %v", perr, missing)
 	}
 	perr := launch(protocol.RunLaunchParams{WorkspaceID: string(w.ws.ID), AccountMemberID: string(owner.ID)})
-	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "has no access to workspace "+string(w.ws.ID)) {
+	if perr == nil || perr.Code != protocol.CodeDenied {
 		t.Fatalf("launch on an account whose owner lacks the workspace = %v, want denied", perr)
 	}
 	if calls := w.runs.Calls(); len(calls) != 0 {
@@ -385,8 +380,8 @@ func TestLaunchNeedsEveryWorkspace(t *testing.T) {
 	if err := w.db.GrantWorkspace(ctx, w.ws.ID, owner.ID, w.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if perr := launch(protocol.RunLaunchParams{WorkspaceID: string(w.ws.ID), AccountMemberID: string(owner.ID)}); perr != nil {
-		t.Fatalf("launch on the shared account once its owner reaches the workspace: %v", perr)
+	if perr := launch(protocol.RunLaunchParams{WorkspaceID: string(w.ws.ID), AccountMemberID: string(owner.ID)}); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("foreign launch should still be denied once its owner reaches the workspace: %v", perr)
 	}
 }
 

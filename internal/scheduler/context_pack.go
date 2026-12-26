@@ -101,7 +101,7 @@ func acpChannel(profile harness.Profile) string {
 // taskSlot reports whether run's Standard command has a place for its
 // task: a custom command may have none.
 func (s *Scheduler) taskSlot(ctx context.Context, run *domain.Run) (bool, error) {
-	_, argvs, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	_, argvs, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return false, err
 	}
@@ -649,7 +649,7 @@ func (s *Scheduler) restoreInstructionsFile(ctx context.Context, entry *supervis
 	if err != nil {
 		return fmt.Errorf("read the session: %w", err)
 	}
-	profile, _, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	profile, _, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return err
 	}

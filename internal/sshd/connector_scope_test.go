@@ -87,7 +87,7 @@ func TestConnectorScopesGateEachMethod(t *testing.T) {
 	}{
 		{"read scope reads", connector(read), protocol.MethodRunGet, run, ""},
 		{"read scope cannot write", connector(read), protocol.MethodRunPause, run,
-			"run.pause needs the write scope, which ChatGPT connector con-test was not granted; select Reconnect next to it in Settings → Connections → ChatGPT and Claude and check Launch and message on the consent page"},
+			"run.pause needs the write scope, which ChatGPT connector con-test was not granted; select Reconnect next to it in Settings → Connections → MCP connectors and check Launch and message on the consent page"},
 		{"read scope cannot launch", connector(read), protocol.MethodRunLaunch, json.RawMessage(`{}`), "run.launch needs the write scope"},
 		{"read scope cannot stop", connector(read), protocol.MethodRunKill, run, "run.kill needs the control scope"},
 		{"write scope writes", connector(write), protocol.MethodRunPause, run, ""},
@@ -158,7 +158,7 @@ func TestConnectorAnswerNeedsTheRequestsScope(t *testing.T) {
 		{"read cannot answer", connector(), "ask", "run.input.respond needs the write or control scope"},
 		{"write answers a question", connector(ConnectorScopeWrite), "ask", ""},
 		{"write cannot decide a permission", connector(ConnectorScopeWrite), "perm",
-			"run.input.respond needs the control scope, which ChatGPT connector con-test was not granted; select Reconnect next to it in Settings → Connections → ChatGPT and Claude and check Stop and approve on the consent page"},
+			"run.input.respond needs the control scope, which ChatGPT connector con-test was not granted; select Reconnect next to it in Settings → Connections → MCP connectors and check Stop and approve on the consent page"},
 		{"control decides a permission", connector(ConnectorScopeControl), "perm", ""},
 		{"control cannot answer a question", connector(ConnectorScopeControl), "ask", "run.input.respond needs the write scope"},
 		{"dashboard decides a permission", e.srv.Local(e.member.ID), "perm", ""},
@@ -276,8 +276,8 @@ func TestAuditRecordsConnectorWritesForTheirMemberAndAdmins(t *testing.T) {
 	if _, perr := e.srv.AssistantLocal(e.member.ID).Call(ctx, protocol.MethodRunResume, run); perr != nil {
 		t.Fatalf("assistant run.resume: %v", perr)
 	}
-	if _, perr := e.srv.Local(bo.ID).Call(ctx, protocol.MethodAccountShare, json.RawMessage(`{"member_id":"`+string(cy.ID)+`","run_id":"`+string(e.run.ID)+`"}`)); perr != nil {
-		t.Fatalf("account.share: %v", perr)
+	if _, perr := e.srv.Local(bo.ID).Call(ctx, protocol.MethodPermissionPromptsSet, repoParams(t, protocol.PermissionPromptsSetParams{State: protocol.PermissionPromptsAsk, Was: protocol.PermissionPromptsAllow, Client: protocol.ClientDashboard})); perr != nil {
+		t.Fatalf("permission prompts: %v", perr)
 	}
 
 	list := func(l *Local, params string) protocol.AuditListResult {
@@ -302,11 +302,16 @@ func TestAuditRecordsConnectorWritesForTheirMemberAndAdmins(t *testing.T) {
 	}
 	runID := string(e.run.ID)
 	wantAll := []row{
-		{string(bo.ID), ViaDashboard, "", protocol.MethodAccountShare, string(cy.ID), "ok"},
+		{string(bo.ID), ViaDashboard, "", protocol.MethodPermissionPromptsSet, protocol.PermissionPromptsAsk, "ok"},
 		{string(e.member.ID), ViaAssistant, "", protocol.MethodRunResume, runID, "ok"},
 		{string(e.member.ID), ViaConnector, "con-ada", protocol.MethodRunInject, runID, "ok"},
 		{string(bo.ID), ViaConnector, "con-bo", protocol.MethodRunKill, runID, "error"},
 	}
+	// A workspace admin sees the session writes but not Bo's personal setting.
+	if got := rows(list(e.srv.Local(e.member.ID), `{}`)); !slices.Equal(got, wantAll[1:]) {
+		t.Fatalf("workspace audit.list = %+v, want %+v", got, wantAll[1:])
+	}
+	asSuperAdmin(t, e)
 	if got := rows(list(e.srv.Local(e.member.ID), `{}`)); !slices.Equal(got, wantAll) {
 		t.Fatalf("admin audit.list = %+v, want %+v", got, wantAll)
 	}
@@ -431,10 +436,10 @@ func TestAuditNamesTargetsAndKeepsOnlyChangesSecure(t *testing.T) {
 	if _, perr = assistant.Call(ctx, protocol.MethodMemoryPin, json.RawMessage(`{"workspace_id":"`+string(e.ws.ID)+`","id":"`+added.Item.ID+`"}`)); perr != nil {
 		t.Fatalf("memory.pin: %v", perr)
 	}
-	share := json.RawMessage(`{"member_id":"` + string(cy.ID) + `"}`)
-	for _, method := range []string{protocol.MethodAccountRevoke, protocol.MethodAccountShare, protocol.MethodAccountShare, protocol.MethodAccountRevoke} {
-		if _, perr = ada.Call(ctx, method, share); perr != nil {
-			t.Fatalf("%s: %v", method, perr)
+	asSuperAdmin(t, e)
+	for _, role := range []domain.Role{domain.RoleCollaborator, domain.RoleViewer, domain.RoleViewer, domain.RoleCollaborator} {
+		if _, perr = ada.Call(ctx, protocol.MethodMemberRole, repoParams(t, protocol.MemberRoleParams{MemberID: string(cy.ID), Role: string(role)})); perr != nil {
+			t.Fatalf("set role %s: %v", role, perr)
 		}
 	}
 	entries, err := e.store.(store.AuditStore).ListAudit(ctx, store.AuditQuery{Limit: 10})
@@ -447,10 +452,10 @@ func TestAuditNamesTargetsAndKeepsOnlyChangesSecure(t *testing.T) {
 	}
 	ws, cyID := string(e.ws.ID), string(cy.ID)
 	want := []string{
-		protocol.MethodAccountRevoke + " " + cyID + "  true",
-		protocol.MethodAccountShare + " " + cyID + "  false",
-		protocol.MethodAccountShare + " " + cyID + "  true",
-		protocol.MethodAccountRevoke + " " + cyID + "  false",
+		protocol.MethodMemberRole + " " + cyID + "  true",
+		protocol.MethodMemberRole + " " + cyID + "  false",
+		protocol.MethodMemberRole + " " + cyID + "  true",
+		protocol.MethodMemberRole + " " + cyID + "  false",
 		protocol.MethodMemoryPin + " " + added.Item.ID + " " + ws + " false",
 		protocol.MethodMemoryAdd + " " + added.Item.ID + " " + ws + " false",
 		protocol.MethodRunPause + " " + string(e.run.ID) + " " + ws + " false",

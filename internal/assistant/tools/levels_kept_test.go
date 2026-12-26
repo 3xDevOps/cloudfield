@@ -453,7 +453,7 @@ var outsidePaths = func() map[string][]string {
 		run = `account_login account_login_name auto_allow.client auto_allow.from auto_allow.set_at auto_allow.set_by
 			auto_allow.source auto_allow_lost_by auto_allow_off base_branch base_commit base_source branch cause
 			checkout_refused.error checkout_refused.reported checkout_refused.since child_purpose children
-			conversation_error effort fallback_account_member_ids[] harness last_commit last_interruption.at
+			conversation_error effort harness last_commit last_interruption.at
 			last_interruption.console_until last_interruption.evidence last_interruption.reason linear_issue linear_issue_url liveness.connected_at
 			liveness.last_progress_at liveness.phase liveness.transport mode model model_error pending_inputs[].for
 			pending_inputs[].id pending_inputs[].kind pending_inputs[].session_id pending_inputs[].title permission
@@ -515,7 +515,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodRunRelaunch:   runResult,
 		protocol.MethodRunResume:     runResult,
 		protocol.MethodRunModeSwitch: runResult,
-		protocol.MethodRunLaunch: under("run.", run) + ` skipped_fallback_accounts[].account_member_id waiting.harness
+		protocol.MethodRunLaunch: under("run.", run) + ` waiting.harness
 			waiting.idempotency_key waiting.refusal waiting.task`,
 		protocol.MethodTemplateLaunch: under("run.", run) + " base_branch base_commit base_source",
 		protocol.MethodRunRepublish:   under("publish_refusals[].", "branch command error head note"),
@@ -581,7 +581,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodMemberDeviceList: under("devices[].", "account approved_by fingerprint label provider"),
 		protocol.MethodAgentList: under("agents[].", `console_login_command default_mode display_name effort_levels[] enhanced
 			enhanced_install_script executable glyph install_script login_command login_kind login_problem name saved_login_kind
-			sign_in_refused source unavailable wake_standard_refusal`),
+			sign_in_refused source wake_standard_refusal`),
 		protocol.MethodAuditList: under("entries[].", "client method target via workspace_id"),
 		protocol.MethodConnectorRevoke: under("connector.", `client_id client_name notice.date notice.state notice.url
 			redirect_host resource`),
@@ -624,7 +624,7 @@ var outsidePaths = func() map[string][]string {
 		protocol.MethodMemorySearch:            under("items[].", note),
 		protocol.MethodMemoryRm:                "warnings[]",
 		protocol.MethodRunSideAsk:              "side_question.answer side_question.error side_question.question",
-		protocol.MethodAccountList:             under("accounts[].", account) + " " + under("shared_with[].", account),
+		protocol.MethodAccountList:             under("accounts[].", account),
 		protocol.MethodWorkspaceList:           under("workspaces[].", workspace),
 		protocol.MethodWorkspaceGet:            under("workspace.", workspace),
 		protocol.MethodConnectorList: `connectors[].client_id connectors[].client_name connectors[].created_at

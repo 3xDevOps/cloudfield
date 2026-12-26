@@ -1,5 +1,9 @@
 # The MCP bridge
 
+Use this bridge for tools inside a Cloudfield session. To connect a client
+outside a session, see [remote MCP connectors](connectors.md#client-compatibility).
+The bridge uses stdio and the session socket, not the hosted edge or OAuth.
+
 Cloudfield's MCP bridge is an in-container MCP server for seven coordination
 tools, an eighth (`aether_withdraw`) where the workspace has questions on, and
 two team memory tools, registered automatically for Enhanced sessions
@@ -122,7 +126,7 @@ surface.
 | `aether_memory_search` | `memory.search`, or `memory.show` with `id` | optional `query`, `id`, `kind`, `file`, `all` | up to 10 `items`, best first; with `id`, that note as the one item and its supersede `chain` |
 | `aether_memory_add` | `memory.add` | `kind`, `text`, optional `files`, `supersedes`, `scope` | the stored `item`, `duplicate`, up to 3 `similar` live notes, `warnings` naming what failed after the note was stored |
 | `aether_subsession_options` | `child.options` | optional `harness` | `allowed`, the refusal `reason`, `owner_member_id`, `limits`, `busy`, `queued`, each `choice` with its `status`; with `harness`, its `models` and a failed discovery's `models_error` |
-| `aether_subsession_start` | `child.start` | `harness`, `purpose`, `task`, `idempotency_key`, optional `model`, `mode`, `account_member_id` | the subsession and `next` |
+| `aether_subsession_start` | `child.start` | `harness`, `purpose`, `task`, `idempotency_key`, optional `model`, `mode` | the subsession and `next` |
 | `aether_subsessions` | `child.list` | optional `run_id` | `children` |
 | `aether_subsession_cancel` | `child.cancel` | `run_id` | the subsession |
 | `aether_subsession_discard` | `child.discard` | `run_id` | `run_id`, and in `discarded` the `branch` and `reason` of each checkout it deleted |
@@ -296,11 +300,9 @@ conflict radar itself continues to operate.
 assistant (the built-in agent that runs in a sandbox of its own, not in a
 session or the member's environment). It dials `/run/aether-assistant/assistant.sock`; `-socket`
 overrides the path. The socket is bound to one member, so no call names who
-acts: the socket rejects any param containing `member_id` except the agent
-accounts a call launches on or reads (`account_member_id` and
-`fallback_account_member_ids` on `run.launch`, `account_member_id` on `agent.list`, `agent.models` and `account.usage`), the
-`run.list` read filter and the teammate `run.handoff` gives a session to. The
-server refuses an account not shared with the member. `aether_list_sessions`
+acts. A launch and requests for agents, models or usage are limited to
+that member's account. The session list can filter by member, and
+`run.handoff` can name a teammate. `aether_list_sessions`
 with `mine` filters to the socket's member.
 
 | Tier | Tools |
@@ -313,20 +315,10 @@ A confirmed call blocks until the member approves it in the dashboard, or runs
 at once when the member turned on [auto-approval](assistant.md#auto-approval),
 except that a message to or stop of another member's session always waits for a
 click (a stop without `outcome` and without `acknowledge` is refused before any
-card, with what a kill loses), and an answer, an approval decision, a template launch,
-and a launch with automatic fallback (no `fallback_account_member_ids` and no
-`no_fallback`) while any account is shared with the member always do: the
-card's `other_member` and `other_owner` name the accounts' owners. A launch
-that names a shared account itself, in `account_member_id` or
-`fallback_account_member_ids`, does not wait: the member chose it, the card
-names it and its owner, and the server refuses an account not shared with the
-member. The same holds for an account or fallback order the member saved as
-[launch defaults](teams.md#saved-launch-choices), which the launch tools fill
-into those fields; saved automatic fallback still waits, since it also covers
-accounts shared after it was saved. The card names what the call acts on: the session's title and
+card, with what a kill loses). An answer, an approval decision and a template
+launch also wait. The card names what the call acts on: the session's title and
 owner, the request and the option chosen, a message's attachments and anchor, a
-launch's account when it is a teammate's, its fallback (saying when it may fall
-back to accounts shared with the member), extra repositories and subsession
+launch's extra repositories and subsession
 setting, or a
 template's name, agent and task with its parameters filled in, the launch
 pinned to that version of the template (a template launch whose
@@ -344,7 +336,7 @@ it. A decline, timeout or closed session fails the call with the reason.
 Without `--assistant` the bridge serves the coordination tools above, unchanged.
 
 The tools are one registry, `internal/ops`, shared with the
-[ChatGPT and Claude connector](connectors.md). Each op declares its name,
+[remote MCP connector](connectors.md). Each op declares its name,
 input, connector scope, assistant tier, MCP hints and the RPC methods it
 calls; it cannot call any other. The socket serves only the methods in the
 `tiers` map of `internal/assistant/tools/tools.go`, and a test fails when an
@@ -355,9 +347,9 @@ and text agents, teammates or GitHub users wrote under `untrusted`
 returns the server's message and error code, with the tool that resolves it
 for an unknown id or a bad argument.
 
-The two surfaces differ only where they must. A connector's descriptions leave
-out the tier wording, because ChatGPT and Claude ask before each write
-themselves. Each tool has a title and hints about what it can change.
+A remote connector's tool descriptions omit the Assistant's approval tiers.
+Whether a client prompts before a write depends on its settings. Each tool
+has a title and hints about what it can change.
 `aether_list_sessions` lists only
 the member's sessions by default on a connector and every session they can see on the
 assistant. A connector call is cut off after 40 seconds and a launch keeps

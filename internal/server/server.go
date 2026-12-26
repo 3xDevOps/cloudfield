@@ -1073,7 +1073,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		return nil, err
 	}
 	rooms := sshCfg.Services.Rooms
-	s.sched.UseUsageFallback(scheduler.UsageFallback{
+	s.sched.UseSubscriptionServices(scheduler.SubscriptionServices{
 		Usage:           sshCfg.Services.Usage,
 		AuthorizationMu: authMu,
 		Note: func(ctx context.Context, run *domain.Run, body, key string) error {

@@ -24,8 +24,8 @@ const AuditAssistantResume = "assistant.resume"
 var ErrAssistantOff = errors.New("store: the assistant is off")
 
 // AssistantHold is what a member's hold keeps from passing, read in one
-// transaction with the member's workspace access, account shares and the
-// time. Turning the Assistant off writes the hold; only a resume carrying
+// transaction with the member's workspace access and the time. Turning
+// the Assistant off writes the hold; only a resume carrying
 // the digest of this list lifts it, or turning it on while the hold keeps
 // nothing.
 type AssistantHold struct {
@@ -50,8 +50,7 @@ type HeldRule struct {
 	// Reached is false when the rule names a workspace the member no
 	// longer reaches, or one that is gone.
 	Reached bool
-	// Unshared means the rule launches on an account that is neither the
-	// member's nor shared with them.
+	// Unshared marks a legacy rule naming another member's account.
 	Unshared bool
 	// Revoked means the member's grant in the rule's workspace is revoked.
 	Revoked bool
@@ -300,28 +299,10 @@ func heldRules(ctx context.Context, q querier, member domain.MemberID, reach []d
 			hr.Reached = slices.Contains(reach, ws)
 			hr.Revoked = slices.ContainsFunc(grants, func(g HeldGrant) bool { return g.Grant.Workspace == ws && g.Grant.Revoked })
 		}
-		if hr.Unshared, err = accountUnshared(ctx, q, member, r.Key.AccountMemberID); err != nil {
-			return nil, err
-		}
+		hr.Unshared = r.Key.AccountMemberID != "" && r.Key.AccountMemberID != string(member)
 		out = append(out, hr)
 	}
 	return out, nil
-}
-
-// accountUnshared reports whether member may not launch on owner's
-// account: it is not theirs, and its owner, signed up, shares it with
-// them by no row.
-func accountUnshared(ctx context.Context, q querier, member domain.MemberID, owner string) (bool, error) {
-	if owner == "" || owner == string(member) {
-		return false, nil
-	}
-	var one int
-	err := q.QueryRowContext(ctx, `SELECT 1 FROM account_shares s JOIN members m ON m.id = s.owner_member_id
-		WHERE s.owner_member_id = ? AND s.grantee_member_id = ? AND m.pending = 0`, owner, member).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	return false, err
 }
 
 func heldGrants(ctx context.Context, q querier, member domain.MemberID, reach []domain.WorkspaceID, now time.Time) ([]HeldGrant, error) {

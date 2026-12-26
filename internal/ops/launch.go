@@ -7,35 +7,30 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	templatesvc "github.com/3xDevOps/cloudfield/internal/templates"
 )
 
 // ContractVersion is the version of the ops' inputs and results; it rises
 // when one changes in a way a client that relied on it would notice.
-const ContractVersion = 2
+const ContractVersion = 3
 
 // modeNames are the dashboard's names of the launch modes.
 var modeNames = map[string]string{"tui": "Standard", "headless": "Background", "acp": "Enhanced"}
 
 const (
-	accessOwn    = "own"
-	accessShared = "shared"
-	accessOther  = "other"
+	accessOwn   = "own"
+	accessOther = "other"
 )
 
-// accountRef is an agent account: the member whose vendor login a run
-// uses, and whether it is the caller's own, shared with the caller, or
-// neither, such as a teammate's own run.
+// accountRef identifies whose login a session uses, including sessions a teammate owns.
 type accountRef struct {
 	MemberID string `json:"member_id"`
 	Name     string `json:"name,omitempty"`
 	Access   string `json:"access"`
 }
 
-// accountBook is account.list: the accounts the caller may launch on, their
-// own first.
+// accountBook identifies the caller in session receipts.
 type accountBook []protocol.Member
 
 func accounts(ctx context.Context, read Call) (accountBook, error) {
@@ -43,7 +38,7 @@ func accounts(ctx context.Context, read Call) (accountBook, error) {
 	if err := read(ctx, protocol.MethodAccountList, nil, &res); err != nil {
 		return nil, err
 	}
-	return res.Accounts, nil
+	return res.Accounts[:min(1, len(res.Accounts))], nil
 }
 
 func (b accountBook) self() string {
@@ -57,31 +52,10 @@ func (b accountBook) ref(id string) *accountRef {
 	if id == "" {
 		return nil
 	}
-	i := slices.IndexFunc(b, func(m protocol.Member) bool { return m.ID == id })
-	switch {
-	case i == 0:
-		return &accountRef{MemberID: id, Name: b[i].DisplayName, Access: accessOwn}
-	case i > 0:
-		return &accountRef{MemberID: id, Name: b[i].DisplayName, Access: accessShared}
+	if id == b.self() {
+		return &accountRef{MemberID: id, Name: b[0].DisplayName, Access: accessOwn}
 	}
 	return &accountRef{MemberID: id, Access: accessOther}
-}
-
-// fallbackPolicy is where a launch may move when its account's usage is
-// exhausted: automatic, the accounts in order, or off.
-type fallbackPolicy struct {
-	Policy string   `json:"policy"`
-	Order  []string `json:"order,omitempty"`
-}
-
-func policyOf(order []string, off bool) fallbackPolicy {
-	switch {
-	case off:
-		return fallbackPolicy{Policy: "off"}
-	case len(order) > 0:
-		return fallbackPolicy{Policy: "ordered", Order: order}
-	}
-	return fallbackPolicy{Policy: "automatic"}
 }
 
 // choice is an agent a run runs: its harness, mode and model on an account. No model is the agent's default.
@@ -104,17 +78,13 @@ type repoRef struct {
 }
 
 // launchReceipt is what a launch started and on what, the result field
-// launch of aether_launch_session and aether_get_session. RequestedAccount is set when usage
-// fallback moved a run off the account asked for.
+// launch of aether_launch_session and aether_get_session.
 type launchReceipt struct {
 	Kind        string `json:"kind"`
 	ID          string `json:"id"`
 	WorkspaceID string `json:"workspace_id"`
 	*choice
-	RequestedAccount *accountRef               `json:"requested_account,omitempty"`
-	Fallback         fallbackPolicy            `json:"fallback"`
-	Skipped          []protocol.SkippedAccount `json:"skipped_fallback_accounts,omitempty"`
-	Repos            []repoRef                 `json:"repos,omitempty"`
+	Repos []repoRef `json:"repos,omitempty"`
 	// Children is a run's own child-run setting, on or off; absent follows
 	// its owner's.
 	Children   string `json:"children,omitempty"`
@@ -146,7 +116,7 @@ func nextAfterLaunch(r protocol.Run) string {
 func runReceipt(r protocol.Run, l links, book accountBook) *launchReceipt {
 	run := choiceOf(r.Harness, r.Mode, r.Model, r.AccountMemberID, book)
 	out := &launchReceipt{Kind: "run", ID: r.ID, WorkspaceID: r.WorkspaceID, choice: &run,
-		RequestedAccount: book.ref(r.RequestedAccountMemberID), Fallback: policyOf(r.FallbackAccountMemberIDs, r.NoFallback), Children: r.Children,
+		Children:   r.Children,
 		Permission: r.Permission, Via: r.Via, RefusedModel: clip(r.RefusedModel, maxReport), URL: l.run(r.ID)}
 	for _, repo := range r.Repos {
 		out.Repos = append(out.Repos, repoRef{WorkspaceID: repo.WorkspaceID, Name: repo.Name, Primary: repo.Primary})
@@ -155,14 +125,13 @@ func runReceipt(r protocol.Run, l links, book accountBook) *launchReceipt {
 }
 
 type launchOptionsInput struct {
-	WorkspaceID     string `json:"workspace_id,omitempty" jsonschema:"add its templates"`
-	Models          string `json:"models,omitempty" jsonschema:"an agent: add its models"`
-	AccountMemberID string `json:"account_member_id,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"add its templates"`
+	Models      string `json:"models,omitempty" jsonschema:"an agent: add its models"`
 }
 
 var launchOps = []Op{
 	opOf("aether_launch_options", "Launch options", ScopeRead, true, nextWorkspaces,
-		"Use this when choosing what to launch: workspaces, accounts with usage, agents and modes, fallback, saved defaults.", launchOptions).
+		"Use this when choosing what to launch: workspaces, your usage, agents and modes, saved defaults.", launchOptions).
 		offer(TierRead).calling(protocol.MethodServerInfo, protocol.MethodWorkspaceList, protocol.MethodAccountList, protocol.MethodAgentList, protocol.MethodLaunchDefaultsGet,
 		protocol.MethodAccountUsage, protocol.MethodTemplateList, protocol.MethodAgentModels),
 }
@@ -204,15 +173,8 @@ func signedIn(a protocol.AgentInfo) (in *bool, signedOut string) {
 func rowOfAgent(a protocol.AgentInfo) agentRow {
 	row := agentRow{Name: a.Name, Installed: a.Installed, DefaultMode: a.DefaultMode, Modes: []string{"tui", "headless"}}
 	row.SignedIn, row.SignedOut = signedIn(a)
-	switch {
-	case !a.Installed:
+	if !a.Installed {
 		row.Refused = "not installed"
-	case a.LoginMissing:
-		row.Refused = "the account's owner is not signed in to it"
-	case a.OwnAccountOnly:
-		row.Refused = "a member's own agent runs only on their own account"
-	case a.Unavailable != "":
-		row.Refused = a.Unavailable
 	}
 	enhanced := a.Enhanced != "none" && a.EnhancedInstalled
 	if enhanced {
@@ -244,28 +206,14 @@ type accountRow struct {
 	AgentError string     `json:"agents_error,omitempty"`
 }
 
-// optionReads bounds accountRows' calls in flight: the assistant's socket
-// takes 16 connections at once and refuses the rest.
-const optionReads = 4
-
 func accountRows(ctx context.Context, read Call, book accountBook) []accountRow {
 	rows := make([]accountRow, len(book))
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, optionReads)
-	bounded := func(ctx context.Context, method string, params, out any) error {
-		slots <- struct{}{}
-		defer func() { <-slots }()
-		return read(ctx, method, params, out)
-	}
 	for i := range book {
 		rows[i].accountRef = *book.ref(book[i].ID)
-		param := book[i].ID
-		if i == 0 {
-			param = ""
-		}
 		wg.Go(func() {
 			var agents protocol.AgentListResult
-			if err := bounded(ctx, protocol.MethodAgentList, protocol.AgentListParams{AccountMemberID: param}, &agents); err != nil {
+			if err := read(ctx, protocol.MethodAgentList, protocol.AgentListParams{}, &agents); err != nil {
 				rows[i].AgentError = err.Error()
 			}
 			rows[i].Agents = []agentRow{}
@@ -277,7 +225,7 @@ func accountRows(ctx context.Context, read Call, book accountBook) []accountRow 
 		})
 		wg.Go(func() {
 			var usage protocol.AccountUsageResult
-			if err := bounded(ctx, protocol.MethodAccountUsage, protocol.AccountUsageParams{AccountMemberID: param}, &usage); err != nil {
+			if err := read(ctx, protocol.MethodAccountUsage, protocol.AccountUsageParams{}, &usage); err != nil {
 				rows[i].UsageError = err.Error()
 			}
 			rows[i].Usage = []usageRow{}
@@ -295,9 +243,6 @@ func accountRows(ctx context.Context, read Call, book accountBook) []accountRow 
 }
 
 func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string, any, error) {
-	if in.AccountMemberID != "" && in.Models == "" {
-		return "", nil, invalid("account_member_id names the account whose models to list; pass models too")
-	}
 	info, err := serverInfo(ctx, c.read)
 	if err != nil {
 		return "", nil, err
@@ -314,14 +259,12 @@ func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string,
 	for _, w := range ws.Workspaces[:min(len(ws.Workspaces), maxRows)] {
 		workspaces = append(workspaces, repoRef{WorkspaceID: w.ID, Name: w.Name})
 	}
-	rows := accountRows(ctx, c.read, book[:min(len(book), maxRows)])
+	rows := accountRows(ctx, c.read, book)
 	out := map[string]any{
 		"server":     map[string]any{"version": info.ServerVersion, "ops_contract": ContractVersion},
 		"workspaces": workspaces, "accounts": rows, "modes": modeNames,
-		"fallback": fmt.Sprintf("Without fallback_account_member_ids or no_fallback, a launch whose account has used %d%% of a usage window, or its Claude Code login the lower usage limit its owner set, "+
-			"moves to the usable account with the most usage left. Usage is unknown for agents with no usage row.", fallback.ExhaustedPercent),
 	}
-	summary := fmt.Sprintf("%d workspaces, %d accounts.", len(workspaces), len(rows))
+	summary := fmt.Sprintf("%d workspaces.", len(workspaces))
 	var saved protocol.LaunchDefaultsResult
 	if err := c.read(ctx, protocol.MethodLaunchDefaultsGet, nil, &saved); err != nil {
 		out["saved_error"] = err.Error()
@@ -333,9 +276,6 @@ func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string,
 	}
 	if len(ws.Workspaces) > len(workspaces) {
 		out["workspaces_total"] = len(ws.Workspaces)
-	}
-	if len(book) > len(rows) {
-		out["accounts_total"] = len(book)
 	}
 	if in.WorkspaceID != "" {
 		var res protocol.TemplateListResult
@@ -380,7 +320,7 @@ func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string,
 	}
 	if in.Models != "" {
 		var res protocol.AgentModelsResult
-		if err := c.read(ctx, protocol.MethodAgentModels, protocol.AgentModelsParams{Name: in.Models, AccountMemberID: in.AccountMemberID}, &res); err != nil {
+		if err := c.read(ctx, protocol.MethodAgentModels, protocol.AgentModelsParams{Name: in.Models}, &res); err != nil {
 			return "", nil, err
 		}
 		models := make([]map[string]string, 0, min(len(res.Models), maxRows))
@@ -414,8 +354,7 @@ func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string,
 func launchTemplate(ctx context.Context, c calls, in connectorLaunchInput) (string, any, error) {
 	var named []string
 	for field, set := range map[string]bool{"task": in.Task != "", "harness": in.Harness != "", "mode": in.Mode != "", "model": in.Model != "", "effort": in.Effort != "",
-		"account_member_id": in.AccountMemberID != "", "fallback_account_member_ids": len(in.FallbackAccountMemberIDs) > 0,
-		"no_fallback": in.NoFallback, "extra_workspace_ids": len(in.ExtraWorkspaceIDs) > 0, "children": in.Children != "", "permission": in.Permission != "", "permission_prompts": in.Prompts != "", "linear_issue_url": in.LinearIssueURL != "", "branch": in.Branch != ""} {
+		"extra_workspace_ids": len(in.ExtraWorkspaceIDs) > 0, "children": in.Children != "", "permission": in.Permission != "", "permission_prompts": in.Prompts != "", "linear_issue_url": in.LinearIssueURL != "", "branch": in.Branch != ""} {
 		if set {
 			named = append(named, field)
 		}
