@@ -735,6 +735,9 @@ A session on a joined machine uses the same Git `origin` as a session on
 the main server. If the address contains a query, a fragment or user
 information other than the SSH user `git`, new sessions stay on the main
 server. Use a credential-free address to run them on joined machines.
+If you change the address later to one a joined machine cannot use,
+sessions already there can still resume. A restored checkout keeps its
+remote. A new checkout for that session starts without an `origin`.
 
 ### Working on branches
 

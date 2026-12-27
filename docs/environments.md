@@ -586,6 +586,11 @@ paused or put to sleep holds its awake session until its sandbox has
 stopped. If a VM fails to halt or wakes only partway, it still counts
 while its virtual CPUs run. Retrying the wake uses the same place.
 
+The awake session limit covers the main server and all joined machines.
+Only sessions on the main server count against its available cores.
+A session waiting for room on the main server keeps its place while a
+session that fits on a joined machine can start there.
+
 A free awake session goes to the starts that wait in one order, whichever
 way they were asked for: a person's start before an unattended one (a
 subsession, a scheduled session, a wake nobody asked for), then the start

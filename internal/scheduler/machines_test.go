@@ -890,3 +890,72 @@ func TestALocalWakeWaitingForMemoryLetsAJoinedLaunchStart(t *testing.T) {
 		t.Fatalf("local wake once memory is free: %v", err)
 	}
 }
+
+func TestLaunchAdmissionUsesTheSelectedMachine(t *testing.T) {
+	for _, tc := range []struct {
+		name, pin, mainFull, want string
+		continued, joinedFull     bool
+	}{
+		{"automatic", "", "memory", "joined", false, false},
+		{"pinned", "rack", "disk", "joined", false, false},
+		{"pin main", protocol.RunMachineServer, "", "main", false, false},
+		{"pin full main", protocol.RunMachineServer, "disk", "wait", false, false},
+		{"pin full machine", "rack", "", "refuse", false, true},
+		{"automatic fallback", "", "", "main", false, true},
+		{"both full", "", "memory", "wait", false, true},
+		{"continue", "", "", "main", true, false},
+		{"continue when full", "", "memory", "wait", true, false},
+		{"continue pinned", "rack", "", "refuse", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			machines := &fakeMachines{}
+			e, rt := newAdmissionEnv(t, func(c *Config) {
+				c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{machine: "workers:none"}
+				c.MinFreeBytes, c.filesystemCapacity = 1<<30, healthyAdmissionData
+			})
+			host := joinMachine(t, e, domain.HostOn)
+			machines.answer = string(host.ID)
+			opts := domain.LaunchOptions{Machine: tc.pin}
+			if tc.pin == "rack" {
+				opts.Machine = string(host.ID)
+			}
+			if tc.continued {
+				opts.Base = &domain.LaunchBase{Commit: strings.Repeat("a", 40), Branch: "main", WorkingBranch: "orders"}
+			}
+			if tc.joinedFull {
+				machines.answer = ""
+				if tc.pin != "" {
+					machines.err = errors.New("machine rack has no free memory")
+				}
+			}
+			main := healthyAdmissionHost()
+			switch tc.mainFull {
+			case "memory":
+				main.MemoryAvailableBytes = 1
+			case "disk":
+				main.Filesystems[0].FreeBytes = 1
+			}
+			rt.setHost(main)
+			run, err := e.launchLimited(t, opts)
+			switch tc.want {
+			case "wait":
+				if !IsCapacityRefusal(err) {
+					t.Fatalf("want a capacity refusal, got %v", err)
+				}
+			case "refuse":
+				var refusal *protocol.Error
+				if !errors.As(err, &refusal) || refusal.Code != protocol.CodeInvalidParams {
+					t.Fatalf("want a pin refusal, got %v", err)
+				}
+			default:
+				if err != nil || tc.want == "joined" && run.ChosenMachine != host.ID || tc.want == "main" && run.ChosenMachine != "" {
+					t.Fatalf("want %s, got %+v, %v", tc.want, run, err)
+				}
+			}
+			if (tc.continued || tc.pin == protocol.RunMachineServer) && len(machines.needs) != 0 {
+				t.Fatal("asked a joined machine for a local session")
+			}
+		})
+	}
+}

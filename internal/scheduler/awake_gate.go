@@ -782,7 +782,9 @@ func (s *Scheduler) StartOrder(ctx context.Context, queue string, asks []domain.
 		}
 		var ranked, held []domain.StartAsk
 		for _, ask := range asks {
-			_, has := g.waiting[ask.Run]
+			previous, has := g.waiting[ask.Run]
+			// A queue's list can omit the placement known at its last try.
+			ask.OnMachine = ask.OnMachine || previous.ask.OnMachine
 			if settings.StartBrakes && !has && g.waitingCapLocked(ask, limit, now, settings.Wait()) != nil {
 				held = append(held, ask)
 				continue

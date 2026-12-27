@@ -43,6 +43,10 @@ type MachineLoad struct {
 	Full string
 }
 
+// StartsOnMachines reports whether a launch can use a joined machine
+// when the main server has no room.
+func (s *Scheduler) StartsOnMachines() bool { return s.cfg.Machines != nil }
+
 // ownSandboxes reports whether this server makes sandboxes itself: always,
 // unless workers that are not its joined machines make every one.
 func (s *Scheduler) ownSandboxes() bool {

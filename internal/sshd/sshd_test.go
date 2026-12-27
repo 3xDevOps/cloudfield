@@ -948,6 +948,8 @@ func (f *fakeRuns) Machine(context.Context) scheduler.MachineStatus { return sch
 
 func (f *fakeRuns) VMs() domain.VMCounts { return domain.VMCounts{} }
 
+func (f *fakeRuns) StartsOnMachines() bool { return false }
+
 func (f *fakeRuns) AwakeSessions() []domain.AwakeSession { return f.awake }
 
 func (f *fakeRuns) StartWaits(_ context.Context, queue string, ask domain.StartAsk) error {
