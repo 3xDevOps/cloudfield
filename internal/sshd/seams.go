@@ -92,6 +92,7 @@ type RunController interface {
 	// AwakeSessions lists the sessions that hold an awake session, and
 	// StartOrder the order free ones go to the starts that wait.
 	// ApplyAwakeSettings puts changed awake settings into force.
+	StartsOnMachines() bool
 	AwakeSessions() []domain.AwakeSession
 	StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error)
 	// StartWaits gives a start queue has just taken its place in that

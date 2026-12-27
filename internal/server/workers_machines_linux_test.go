@@ -350,6 +350,18 @@ func TestARemovalThatWasCutShortIsSettled(t *testing.T) {
 	r.s.settleRemovals(r.ctx, "w0")
 	r.asItWas("undone")
 
+	cut()
+	r.fleet.asked = func() {
+		r.fleet.asked = nil
+		r.s.settleRemovals(r.ctx, "w0")
+	}
+	r.s.settleRemovals(r.ctx, "w1")
+	if r.fleet.asked != nil {
+		r.fleet.asked = nil
+		r.s.settleRemovals(r.ctx, "w0")
+	}
+	r.asItWas("both machines reconnected")
+
 	// The mode is put back before the machine is linked, and what a person
 	// sets afterwards stays.
 	cut()

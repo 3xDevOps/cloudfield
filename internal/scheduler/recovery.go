@@ -1538,8 +1538,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		helper = &helperSandbox{host: sc.HelperHost, links: sc.HelperLinks}
 	}
 	entry := &supervised{
-		runID:  r.ID,
-		helper: helper,
+		runID:     r.ID,
+		onMachine: r.ChosenMachine != "",
+		helper:    helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
 		workspaceID: r.WorkspaceID,
 		containerID: runtime.ID(sc.ContainerID),

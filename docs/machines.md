@@ -148,6 +148,10 @@ each goes to its owner's Needs you, to
 a session cannot be saved, the removal stops and names it. You can then remove
 the machine anyway, which gives that work up.
 
+If you turned off sessions on joined machines, restore the
+[main server settings](#before-you-start) before removing a machine that
+still has sessions.
+
 If the machine cannot confirm its sessions have stopped, power it off and
 make sure its old VMs will never resume. Pausing the machine is insufficient.
 Confirm the power-off in the dashboard or add `--powered-off` to the removal

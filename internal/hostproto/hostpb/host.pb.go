@@ -1920,7 +1920,9 @@ type CheckoutStage struct {
 	Gid    uint32 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
 	// The workspace branch the base came from: origin/<base_branch> in the
 	// checkout points at the base, as after a clone. Empty: no such ref.
-	BaseBranch    string `protobuf:"bytes,7,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	BaseBranch string `protobuf:"bytes,7,opt,name=base_branch,json=baseBranch,proto3" json:"base_branch,omitempty"`
+	// The origin the guest sets on first boot of a new checkout.
+	Origin        string `protobuf:"bytes,8,opt,name=origin,proto3" json:"origin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2000,6 +2002,13 @@ func (x *CheckoutStage) GetGid() uint32 {
 func (x *CheckoutStage) GetBaseBranch() string {
 	if x != nil {
 		return x.BaseBranch
+	}
+	return ""
+}
+
+func (x *CheckoutStage) GetOrigin() string {
+	if x != nil {
+		return x.Origin
 	}
 	return ""
 }
@@ -2249,7 +2258,7 @@ const file_host_proto_rawDesc = "" +
 	"\x06target\x18\x01 \x01(\tR\x06target\x12\x1b\n" +
 	"\tread_only\x18\x02 \x01(\bR\breadOnly\x12\x18\n" +
 	"\aoverlay\x18\x03 \x01(\bR\aoverlay\x12\x16\n" +
-	"\x06pinned\x18\x04 \x01(\bR\x06pinned\"\xbd\x01\n" +
+	"\x06pinned\x18\x04 \x01(\bR\x06pinned\"\xd5\x01\n" +
 	"\rCheckoutStage\x12\x1f\n" +
 	"\vpack_digest\x18\x01 \x01(\tR\n" +
 	"packDigest\x12\x16\n" +
@@ -2259,7 +2268,8 @@ const file_host_proto_rawDesc = "" +
 	"\x03uid\x18\x05 \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\x06 \x01(\rR\x03gid\x12\x1f\n" +
 	"\vbase_branch\x18\a \x01(\tR\n" +
-	"baseBranch\"^\n" +
+	"baseBranch\x12\x16\n" +
+	"\x06origin\x18\b \x01(\tR\x06origin\"^\n" +
 	"\fProgramStage\x12\x16\n" +
 	"\x06digest\x18\x01 \x01(\tR\x06digest\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1e\n" +
