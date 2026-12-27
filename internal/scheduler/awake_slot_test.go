@@ -327,7 +327,7 @@ func TestASessionThatStaysAwakeLeavesTheNextToYield(t *testing.T) {
 	}
 	waitFor(t, "the session with no command in its foreground to sleep", func() bool {
 		if asleep() == 0 {
-			e.sched.yieldAwake(1)
+			e.sched.yieldAwake(1, false)
 			time.Sleep(50 * time.Millisecond)
 		}
 		return asleep() > 0

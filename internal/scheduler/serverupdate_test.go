@@ -641,3 +641,25 @@ func TestLaunchAndRelaunchAreRefusedWhileStartsAreClosed(t *testing.T) {
 		t.Fatalf("Relaunch after reopen = %+v, %v; want it open", reopened, err)
 	}
 }
+
+func TestJoinedLaunchKeepsAdmissionThroughBaseCapture(t *testing.T) {
+	t.Parallel()
+	e, _, host := newMachineEnv(t, domain.HostOn)
+	e.sched.UseBaseCapture(baseCaptureFunc(func(ctx context.Context, ws domain.WorkspaceID, cached string) (mirror.CaptureResult, error) {
+		busy, reopen := e.sched.CloseStarts(ctx, false)
+		if reopen != nil {
+			reopen()
+		}
+		if busy.Starting < 1 || reopen != nil {
+			t.Errorf("during base capture: starting %d, closed %t", busy.Starting, reopen != nil)
+		}
+		return e.base.Capture(ctx, ws, cached)
+	}))
+	run, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(host.ID)})
+	if err != nil || run.ChosenMachine != host.ID {
+		t.Fatalf("launch = %+v, %v", run, err)
+	}
+	if busy, reopen := e.closeStarts(t, false); busy.Starting != 0 || reopen == nil {
+		t.Fatalf("after launch: starting %d, closed %t", busy.Starting, reopen != nil)
+	}
+}

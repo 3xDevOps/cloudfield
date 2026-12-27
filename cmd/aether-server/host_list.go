@@ -104,15 +104,13 @@ func removeHost(ctx context.Context, w io.Writer, db *store.DB, id domain.HostID
 	if h.RemovedAt != nil {
 		return fmt.Errorf("machine %s (%s) was removed at %s", h.ID, printable(h.Name), h.RemovedAt.UTC().Format(time.RFC3339))
 	}
-	sessions, err := db.HostSessions(ctx)
-	if err != nil {
-		return err
-	}
-	if n := sessions[id]; n > 0 {
+	err = db.RemoveIdleHost(ctx, id, now)
+	var busy *store.HostBusyError
+	if errors.As(err, &busy) {
 		return fmt.Errorf("machine %s (%s) still has %d sessions, and their newest work may be on it alone: remove it on the dashboard's Machines page or with `cfd machine remove %s`, which saves them first",
-			h.ID, printable(h.Name), n, h.ID)
+			h.ID, printable(h.Name), busy.Sessions, h.ID)
 	}
-	if err = db.RemoveHost(ctx, id, "", now); err != nil {
+	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(w, "Removed machine %s (%s). Its key is refused from now on; a connected machine is disconnected at its next heartbeat.\n", h.ID, printable(h.Name))

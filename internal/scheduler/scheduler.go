@@ -693,6 +693,7 @@ func (r *credentialUserReservation) blocks(home, login domain.MemberID, user str
 
 // supervised is the in-memory state of one run with a live container.
 type supervised struct {
+	onMachine   bool
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID

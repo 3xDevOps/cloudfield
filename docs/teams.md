@@ -585,6 +585,8 @@ recovery after a restart, or when a kill stops its launch, has 1 minute,
 and the publish after it has 1 minute of its own; neither ends when the
 request that started them does, and their outcome is kept even when
 that request has gone. A kill or close answers once both have ended.
+If a joined machine stops answering during the final save, the main
+server retries the commit and publish before removing the sandbox.
 When the commit, or the
 publish for a reason other than the bound, fails, the server keeps git's
 error, cut to 2 KiB, with the session, for each repository of the session
@@ -729,6 +731,14 @@ check `git remote get-url origin` first. The timeline note for a change says
 was ever set this way, rotate it: it reached every member who could read the
 workspace, the agents that ran in it, and anything that read its timeline.
 
+A session on a joined machine uses the same Git `origin` as a session on
+the main server. If the address contains a query, a fragment or user
+information other than the SSH user `git`, new sessions stay on the main
+server. Use a credential-free address to run them on joined machines.
+If you change the address later to one a joined machine cannot use,
+sessions already there can still resume. A restored checkout keeps its
+remote. A new checkout for that session starts without an `origin`.
+
 ### Working on branches
 
 A workspace's base is a default, not a merge requirement. In **New session**,
@@ -744,6 +754,9 @@ not a branch fetched from the source. Two branches can have the same name.
 | Finish work on a shared branch | **Continue** on `orders` | `--continue-branch orders` |
 | Address PR feedback | Search for `#42` and select the PR | `--pr 42` |
 | Start from a Cloudfield backup instead of the source | Select the **Workspace** entry | `--from cloudfield/orders --from-workspace` |
+
+Sessions that continue a branch or start from a pull request run on the
+main server.
 
 Each session gets a separate checkout, even when two people continue the same
 branch. The starting commit stays fixed while a launch waits for room. A PR

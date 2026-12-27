@@ -187,7 +187,7 @@ func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Im
 	if err = p.unpack(ctx, repo, (&hoststage.Stager{Dir: stage}).PackPath(c.GetCommit()), b); err != nil {
 		return err
 	}
-	checkout, branch, err := g.CreateNamedRunCheckoutAt(ctx, ws, domain.RunID(key), c.GetCommit(), c.GetBaseBranch(), c.GetBranch(), "", false)
+	checkout, branch, err := g.CreateNamedRunCheckoutAt(ctx, ws, domain.RunID(key), c.GetCommit(), c.GetBaseBranch(), c.GetBranch(), c.GetOrigin(), false)
 	if err != nil {
 		return err
 	}
