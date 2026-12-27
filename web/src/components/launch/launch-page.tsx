@@ -627,9 +627,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       tone: 'neutral', title: 'No workspace to launch in yet.', children: 'A session runs on a workspace\'s repository.',
       action: <Button type="button" size="card" variant="secondary" onClick={() => goTo('workspaces')}>Add a workspace</Button>,
     }),
-    machineOffered && !machine && pickable.length > 0 && !pickable.some((host) => host.home_allowed) && note('machine-permission', {
-      tone: 'neutral', title: 'Your sessions run on the main machine until you allow a machine in Settings > Machines.',
-    }),
     childRunsOffered && childRunsRefused && note('background', { tone: 'neutral', title: childRunsRefused }),
     branchStart && branchNote,
     ...(loginWarns ? [] : loginChoice),

@@ -251,24 +251,3 @@ func TestLaunchMachine(t *testing.T) {
 		}
 	}
 }
-
-func TestMachinePermissionOnlyChangesTheCallersChoice(t *testing.T) {
-	for _, allowed := range []bool{true, false} {
-		h := protocol.Host{ID: "host-1", Name: "studio", Mode: "on", HomeAllowed: !allowed}
-		replies := fakeMachines(h)
-		h.HomeAllowed = allowed
-		set := &fakeReply{result: h}
-		replies[protocol.MethodHostMemberSet] = set
-		var out strings.Builder
-		if err := machinePermission(fakeControlMethods(t, replies), &out, h.Name, allowed); err != nil {
-			t.Fatal(err)
-		}
-		var got protocol.HostMemberSetParams
-		if err := json.Unmarshal(set.params(), &got); err != nil || got.HostID != h.ID || got.Allowed != allowed || replies[protocol.MethodHostSet].params() != nil {
-			t.Fatalf("member change %s, machine change %s: %v", set.params(), replies[protocol.MethodHostSet].params(), err)
-		}
-		if !strings.Contains(out.String(), h.Name) || strings.Contains(out.String(), loginsReadable) != allowed {
-			t.Fatalf("allow %v: %s", allowed, out.String())
-		}
-	}
-}

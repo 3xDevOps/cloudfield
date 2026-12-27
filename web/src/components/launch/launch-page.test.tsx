@@ -124,11 +124,8 @@ describe('reopening', () => {
     await open()
     expect(api.hostList).toHaveBeenCalled()
     expect(screen.getByRole('combobox', { name: 'Machine' })).toBeDefined()
-    const notice = 'Your sessions run on the main machine until you allow a machine in Settings > Machines.'
-    const visibleNote = () => document.querySelector('[data-slot="notes-title"]')?.textContent
-    expect(visibleNote()).not.toBe(notice)
     act(() => useStore.getState().setMachines({ hosts: [{ ...machine, home_allowed: false }] }))
-    expect(visibleNote()).toBe(notice)
+    expect(document.querySelector('[data-slot=notes-title]')?.textContent ?? '').not.toContain('until you allow a machine')
   })
 
   it('starts a fresh form when New session opens again after Close', async () => {

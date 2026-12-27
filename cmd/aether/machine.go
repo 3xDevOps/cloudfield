@@ -24,11 +24,9 @@ import (
 func init() {
 	register(command{
 		name:  "machine",
-		short: "list the machines that run sessions for the main machine, choose which can run your sessions, or add, drain, resume, rename or remove one",
+		short: "list the machines that run sessions for the main machine, or add, drain, resume, rename or remove one",
 		usage: "cloudfield machine list\n" +
 			"cloudfield machine add [--address <host:port>]\n" +
-			"cloudfield machine allow <machine>\n" +
-			"cloudfield machine disallow <machine>\n" +
 			"cloudfield machine drain <machine>\n" +
 			"cloudfield machine resume <machine> [--fingerprint <SHA256:...>]\n" +
 			"cloudfield machine rename <machine> <name>\n" +
@@ -54,7 +52,7 @@ const (
 )
 
 func runMachine(args []string) error {
-	usage := errors.New(named("usage: cloudfield machine <list|add|allow|disallow|drain|resume|rename|remove>"))
+	usage := errors.New(named("usage: cloudfield machine <list|add|drain|resume|rename|remove>"))
 	if len(args) == 0 {
 		return usage
 	}
@@ -83,12 +81,6 @@ func runMachine(args []string) error {
 			*address = dialedAddress(cfg)
 		}
 		return withControl(func(c *protocol.Client) error { return machineAdd(c, os.Stdout, *address, time.Now()) })
-	case "allow", "disallow":
-		name, err := parseLeadingArg(newFlagSet("machine "+sub), args)
-		if err != nil {
-			return errors.New(named("usage: cloudfield machine " + sub + " <machine>"))
-		}
-		return withControl(func(c *protocol.Client) error { return machinePermission(c, os.Stdout, name, sub == "allow") })
 	case "drain":
 		name, err := parseLeadingArg(newFlagSet("machine drain"), args)
 		if err != nil {
@@ -290,23 +282,6 @@ func setMachine(c *protocol.Client, params protocol.HostSetParams) (protocol.Hos
 	var h protocol.Host
 	err := c.Call(protocol.MethodHostSet, params, &h)
 	return h, err
-}
-
-func machinePermission(c *protocol.Client, w io.Writer, name string, allowed bool) error {
-	h, err := findMachine(c, name)
-	if err != nil {
-		return err
-	}
-	params := protocol.HostMemberSetParams{HostID: h.ID, Allowed: allowed}
-	if err = c.Call(protocol.MethodHostMemberSet, params, &h); err != nil {
-		return err
-	}
-	if allowed {
-		_, err = fmt.Fprintf(w, "Your sessions can run on %s.\n%s\n", printable(h.Name), loginsReadable)
-	} else {
-		_, err = fmt.Fprintf(w, "New sessions won’t run on %s for you.\n", printable(h.Name))
-	}
-	return err
 }
 
 func machineDrain(c *protocol.Client, w io.Writer, name string) error {
