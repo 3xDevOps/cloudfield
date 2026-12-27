@@ -1,0 +1,81 @@
+package sshd
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+)
+
+type startsOnMachines struct {
+	*fakeRuns
+	local domain.RunID
+}
+
+func (r startsOnMachines) StartsOnMachines() bool { return true }
+
+func (r startsOnMachines) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
+	if opts.Machine == protocol.RunMachineServer {
+		return nil, &scheduler.AwakeRefusal{Room: true}
+	}
+	return r.fakeRuns.LaunchWithOptions(ctx, ws, member, account, task, harness, mode, opts)
+}
+
+func (r startsOnMachines) Resume(ctx context.Context, run domain.RunID, actor domain.MemberID) error {
+	if run == r.local {
+		return &scheduler.AwakeRefusal{Room: true}
+	}
+	return r.fakeRuns.Resume(ctx, run, actor)
+}
+
+func TestAWaitingLaunchOnAJoinedMachineGetsATryWhenLocalCoresAreFull(t *testing.T) {
+	e := newWaitEnv(t)
+	local, err := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "local", MachineID: protocol.RunMachineServer, Wait: true})
+	if err != nil || local.Waiting == nil {
+		t.Fatalf("local: %+v, %v", local, err)
+	}
+	other, err := e.launch(e.member.ID, protocol.RunLaunchParams{Task: "joined", MachineID: "host-0000000001", Wait: true})
+	if err != nil || other.Waiting == nil {
+		t.Fatalf("joined: %+v, %v", other, err)
+	}
+	e.runs.startOrder = func([]domain.RunID) []domain.RunID {
+		return []domain.RunID{domain.RunID(local.Waiting.ID), domain.RunID(other.Waiting.ID)}
+	}
+	e.srv.cfg.Runs = startsOnMachines{fakeRuns: e.runs}
+	e.setRoom(true)
+	e.srv.startWaitingLaunches(t.Context(), time.Now().Add(launchRetryEvery))
+	if state := e.intent(local.Waiting.ID).State; state != domain.IntentWaiting {
+		t.Fatalf("local start: %v", state)
+	}
+	if state := e.intent(other.Waiting.ID).State; state != domain.IntentStarted {
+		t.Fatalf("joined start: %v, want started", state)
+	}
+}
+
+func TestAWaitingResumeOnAJoinedMachineGetsATryWhenLocalCoresAreFull(t *testing.T) {
+	e := newTestEnv(t, nil)
+	e.runs.setErr(&scheduler.AwakeRefusal{Awake: 2, Limit: 2})
+	var ids []domain.RunID
+	for range 2 {
+		run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+		if err := e.store.CreateRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, run.ID)
+		e.runs.setPaused(run.ID, true)
+		_, perr := callJSON(t, e, e.member.ID, protocol.MethodRunResume, protocol.RunIDParams{RunID: string(run.ID)})
+		if perr == nil || perr.Code != protocol.CodeUnavailable {
+			t.Fatalf("resume: %v", perr)
+		}
+	}
+	e.runs.setErr(nil)
+	e.runs.startOrder = func([]domain.RunID) []domain.RunID { return ids }
+	e.srv.cfg.Runs = startsOnMachines{fakeRuns: e.runs, local: ids[0]}
+	e.srv.resumeWaiting(t.Context(), time.Now())
+	if !e.srv.resumeWaitsFor(ids[0]) || e.srv.resumeWaitsFor(ids[1]) {
+		t.Fatal("only the local resume should still wait")
+	}
+}

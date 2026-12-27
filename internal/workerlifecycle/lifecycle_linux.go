@@ -659,14 +659,14 @@ func (l *Lifecycle) expired(ctx context.Context, run domain.RunID, p store.Worke
 	if err != nil {
 		return p, fmt.Errorf("%w: %w", ErrUnsettled, errors.Join(cause, err))
 	}
-	if ok && r.Worker != "" {
+	if ok {
 		return l.late(ctx, run, p, r, cause)
 	}
 	return l.notMade(ctx, run, p, cause)
 }
 
-// late answers a create past its time to start whose reservation r
-// selected a worker, with what settle reads of it.
+// late answers a create past its time to start with what settle
+// reads of its reservation.
 func (l *Lifecycle) late(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, cause error) (store.WorkerPlacement, error) {
 	now, note, err := l.settle(ctx, run, p, r, newWorkerLists())
 	switch {
@@ -680,8 +680,8 @@ func (l *Lifecycle) late(ctx context.Context, run domain.RunID, p store.WorkerPl
 	return p, fmt.Errorf("%w: session %s generation %d: %s: %w", ErrUnsettled, run, p.Generation, note, cause)
 }
 
-// settle moves run, placing at p with the worker of r selected, only on
-// what is kept or what that worker itself says of exactly r's create, and
+// settle moves run, placing at p with reservation r, only on
+// what is kept or what the selected worker says of exactly r's create, and
 // returns the session's placement with a note of what was read.
 //
 // A create stored as made places the session. So does one that left with
@@ -696,6 +696,10 @@ func (l *Lifecycle) late(ctx context.Context, run domain.RunID, p store.WorkerPl
 func (l *Lifecycle) settle(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, lists workerLists) (store.WorkerPlacement, string, error) {
 	now := l.cfg.Now()
 	switch {
+	case r.Worker == "" && (r.Create.State != "" || !r.Expired(now)):
+		return p, "no worker is selected yet", nil
+	case r.Worker == "":
+		return l.discard(ctx, run, p, r, "no worker was selected before the create's time to start had passed")
 	case r.Create.State == hostcall.StatusDone:
 		return l.place(ctx, run, p, r.Worker, "its create was answered as made")
 	case r.Create.State == "" && !r.Expired(now):
@@ -747,14 +751,24 @@ func (l *Lifecycle) discard(ctx context.Context, run domain.RunID, p store.Worke
 			return p, "", err
 		}
 		r = closed
+		// Closure and release are separate writes. Retry the release even
+		// if the worker's name was never stored.
+		if r.Held {
+			if _, err = l.cfg.Placer.Abandon(ctx, string(run), p.Generation); err != nil {
+				return p, "", err
+			}
+		}
 	}
-	if err := l.cfg.Unstage(ctx, run, r); err != nil {
-		return p, fmt.Sprintf("%s, and worker %s did not confirm that it holds nothing of it: %v", why, r.Worker, err), nil
+	if r.Worker != "" {
+		if err := l.cfg.Unstage(ctx, run, r); err != nil {
+			return p, fmt.Sprintf("%s, and worker %s did not confirm that it holds nothing of it: %v", why, r.Worker, err), nil
+		}
+		why = fmt.Sprintf("%s, and worker %s confirmed that it holds nothing of it", why, r.Worker)
 	}
 	if err := l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now()); err != nil {
 		return p, "", err
 	}
-	return store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}, fmt.Sprintf("%s, and worker %s confirmed that it holds nothing of it", why, r.Worker), nil
+	return store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}, why, nil
 }
 
 // refused answers a create its selected worker refused: the worker made

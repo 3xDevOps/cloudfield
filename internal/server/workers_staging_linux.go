@@ -41,6 +41,7 @@ type packRecord struct {
 	Commit     string `json:"commit"`
 	Branch     string `json:"branch"`
 	BaseBranch string `json:"base_branch"`
+	Origin     string `json:"origin,omitempty"`
 	// File is the pack's name beside the record.
 	File string `json:"file"`
 	// Target, UID and GID are where the create's spec puts the checkout
@@ -51,7 +52,7 @@ type packRecord struct {
 }
 
 func (r packRecord) stage() *hostpb.CheckoutStage {
-	return &hostpb.CheckoutStage{PackDigest: r.Digest, Commit: r.Commit, Branch: r.Branch, BaseBranch: r.BaseBranch}
+	return &hostpb.CheckoutStage{PackDigest: r.Digest, Commit: r.Commit, Branch: r.Branch, BaseBranch: r.BaseBranch, Origin: r.Origin}
 }
 
 // named is the checkout as the create's spec names it.
@@ -98,7 +99,7 @@ func (p *checkoutPacks) read(d string) (packRecord, bool, error) {
 // names another commit or branch is refused. What earlier generations of
 // run left is removed, since each of them was settled before this one was
 // reserved. With no writer it only reads an earlier epoch's answer.
-func (p *checkoutPacks) stage(run string, generation int64, commit, branch, baseBranch string, write func(io.Writer) error) (*hostpb.CheckoutStage, error) {
+func (p *checkoutPacks) stage(run string, generation int64, commit, branch, baseBranch string, write func(io.Writer) (string, error)) (*hostpb.CheckoutStage, error) {
 	d, err := p.at(run, generation)
 	if err != nil {
 		return nil, err
@@ -130,11 +131,16 @@ func (p *checkoutPacks) stage(run string, generation int64, commit, branch, base
 	if err = os.MkdirAll(d, 0o700); err != nil {
 		return nil, fmt.Errorf("server: %w", err)
 	}
-	path, size, digest, err := sshd.SpoolPack(d, write)
+	var origin string
+	path, size, digest, err := sshd.SpoolPack(d, func(w io.Writer) error {
+		var writeErr error
+		origin, writeErr = write(w)
+		return writeErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	r = packRecord{Digest: digest, Size: size, Commit: commit, Branch: branch, BaseBranch: baseBranch, File: filepath.Base(path)}
+	r = packRecord{Digest: digest, Size: size, Commit: commit, Branch: branch, BaseBranch: baseBranch, Origin: origin, File: filepath.Base(path)}
 	if err = p.write(d, r); err != nil {
 		return nil, fmt.Errorf("server: keep the checkout of session %s generation %d: %w", run, generation, errors.Join(err, os.Remove(path)))
 	}
@@ -166,7 +172,7 @@ func (p *checkoutPacks) name(run string, generation int64, checkout *hostpb.Chec
 	case err != nil:
 		return err
 	case !ok || !filepath.IsAbs(checkout.GetTarget()) || !proto.Equal(r.stage(), &hostpb.CheckoutStage{
-		PackDigest: checkout.GetPackDigest(), Commit: checkout.GetCommit(), Branch: checkout.GetBranch(), BaseBranch: checkout.GetBaseBranch(),
+		PackDigest: checkout.GetPackDigest(), Commit: checkout.GetCommit(), Branch: checkout.GetBranch(), BaseBranch: checkout.GetBaseBranch(), Origin: checkout.GetOrigin(),
 	}):
 		return fmt.Errorf("server: the create of session %s generation %d names a checkout this server did not answer for it", run, generation)
 	case r.Target == "":

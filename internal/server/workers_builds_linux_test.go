@@ -56,9 +56,9 @@ func (e *evidenceSite) reservations() workerplacement.Dir {
 // named keeps a checkout for generation 1 of run-1 as its create named it.
 func (e *evidenceSite) named(t *testing.T) *hostpb.CheckoutStage {
 	t.Helper()
-	answered, err := e.s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) error {
+	answered, err := e.s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) (string, error) {
 		_, writeErr := w.Write([]byte("pack"))
-		return writeErr
+		return "", writeErr
 	})
 	if err != nil {
 		t.Fatal(err)

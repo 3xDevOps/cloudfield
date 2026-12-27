@@ -132,16 +132,6 @@ func (l *Lifecycle) reconcile(ctx context.Context, run domain.RunID, lists worke
 		case !kept:
 			finding.Note = "no create was asked for yet"
 			return finding, nil
-		case r.Worker == "" && r.Expired(l.cfg.Now()):
-			if err = l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now()); err != nil {
-				return Finding{}, err
-			}
-			finding.Now = store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}
-			finding.Note = "no worker was selected before the create's time to start had passed"
-			return finding, nil
-		case r.Worker == "":
-			finding.Note = "no worker is selected yet"
-			return finding, nil
 		}
 		if finding.Now, finding.Note, err = l.settle(ctx, run, p, r, lists); err != nil {
 			return Finding{}, err

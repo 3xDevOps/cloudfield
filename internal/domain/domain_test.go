@@ -305,6 +305,19 @@ func TestLoginNamesCannotLookLikeLoginIDs(t *testing.T) {
 	}
 }
 
+func TestMachineOriginAllowed(t *testing.T) {
+	for _, address := range []string{"", "https://example.org/team/repo.git", "git@example.org:team/repo.git", "ssh://git@example.org/team/repo.git", "/dev/null"} {
+		if !MachineOriginAllowed(address) {
+			t.Errorf("refused %q", address)
+		}
+	}
+	for _, address := range []string{"https://member@example.org/repo", "https://example.org/repo?branch=main", "git@example.org:team/repo#main", "ssh://person@example.org/team/repo", "-x"} {
+		if MachineOriginAllowed(address) {
+			t.Errorf("accepted %q", address)
+		}
+	}
+}
+
 func TestOriginForNote(t *testing.T) {
 	shown := []string{"", "https://github.com/acme/shop.git", "http://git.example.test:8080/shop", "/srv/git/shop.git", "git://git.example.test/shop.git"}
 	hidden := []string{

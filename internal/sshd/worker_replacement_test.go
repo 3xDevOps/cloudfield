@@ -45,7 +45,7 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 		return
 	}
 	b.mu.Lock()
-	full := b.noRoom
+	full, fullAtCommit := b.noRoom, b.noRoomAtCommit
 	b.mu.Unlock()
 	if full {
 		_, _ = io.ReadFull(ch, make([]byte, 1))
@@ -76,6 +76,10 @@ func (b *residentBed) stage(nc ssh.NewChannel) {
 	}
 	if linkwire.WriteLine(ch, answer) == nil && !refuse {
 		if line, lineErr := linkwire.ReadLine(ch); lineErr == nil && line == linkwire.Commit {
+			if fullAtCommit {
+				_ = linkwire.WriteLine(ch, linkwire.NoRoom)
+				return
+			}
 			step.committed = true
 			_ = linkwire.WriteLine(ch, linkwire.Taken)
 		}

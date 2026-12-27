@@ -620,11 +620,6 @@ func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
 		}
 	}
 	g := &recoveryCheckout{t: t, dir: s.checkout}
-	conflict := func() {
-		t.Helper()
-		id := g.git("", strings.NewReader("theirs"), "hash-object", "-w", "--stdin")
-		g.git("", strings.NewReader("100644 "+id+" 2\tconflicted.txt\n100644 "+id+" 3\tconflicted.txt\n"), "update-index", "--index-info")
-	}
 	partly := func(n byte, text string) {
 		t.Helper()
 		writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), text)
@@ -633,7 +628,7 @@ func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
 		}
 	}
 
-	conflict()
+	s.conflict(t)
 	partly(1, "one")
 	stands("with nothing whole", 0, "one", artifact.Digest{1})
 	g.git("", nil, "read-tree", "HEAD")
@@ -642,9 +637,30 @@ func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
 		t.Fatalf("a whole save left out %v, %v", left, err)
 	}
 	stands("saved whole", 2, "two", artifact.Digest{2})
-	conflict()
+	s.conflict(t)
 	partly(3, "three")
 	stands("saved in part", 2, "two", artifact.Digest{2}, artifact.Digest{3})
+	t.Run("whole save temporarily unavailable", func(t *testing.T) {
+		dir := captureDir(archive, run.ID)
+		digest, err := os.ReadFile(filepath.Join(dir, carryLatest))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, string(digest)+".json")
+		away := filepath.Join(t.TempDir(), "manifest")
+		if err := os.Rename(path, away); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := save(4); err == nil {
+			t.Error("a save went ahead without reading the last whole save")
+		}
+		if err := os.Rename(away, path); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(kept, artifact.Digest{2}) {
+			t.Errorf("disks kept after the failed save = %v; want the whole save kept", kept)
+		}
+	})
 	partly(4, "four")
 	stands("saved in part again", 2, "two", artifact.Digest{2}, artifact.Digest{4})
 	g.git("", nil, "read-tree", "HEAD")
@@ -839,8 +855,15 @@ func TestASessionsArchiveHoldsItsNewestSave(t *testing.T) {
 	if _, held, err = archiveSize(archive); err != nil || held < 6*size {
 		t.Fatalf("the leftovers make the archive %d bytes, %v; want over twice the limit", held, err)
 	}
+	tmp := filepath.Join(archive, "objects", "pack", "tmp_pack_left")
+	if err = os.WriteFile(tmp, make([]byte, 5*size), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err = save(saves); err != nil {
 		t.Fatalf("a save after one that failed = %v", err)
+	}
+	if _, err = os.Stat(tmp); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("temporary pack after compaction: %v", err)
 	}
 	if latest, err = os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest)); err != nil {
 		t.Fatal(err)
@@ -853,5 +876,118 @@ func TestASessionsArchiveHoldsItsNewestSave(t *testing.T) {
 	}
 	if _, err = s.e.verifiedCapture(ctx, run.ID, archive, string(latest)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCompactedSaveOutlivesEvidence(t *testing.T) {
+	ctx := t.Context()
+	s := newCarriedSession(t)
+	run := capturedRun(s)
+	archive := savedRepo(s.repo, run.ID)
+	c := artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000, 0), Live: true}
+	save := func() {
+		t.Helper()
+		c.At = c.At.Add(time.Minute)
+		if left, err := s.e.SaveRunning(ctx, run, c, noState); err != nil || len(left) != 0 {
+			t.Fatalf("save left out %v: %v", left, err)
+		}
+	}
+	for n := range compactPacks {
+		if err := os.WriteFile(filepath.Join(s.checkout, "pending"), []byte(strconv.Itoa(n)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		save()
+		packs, _, err := archiveSize(archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if packs >= compactPacks {
+			break
+		}
+		if n+1 == compactPacks {
+			t.Fatalf("only %d packs before compaction", packs)
+		}
+	}
+	if _, err := s.e.CaptureEvidence(ctx, run.ID, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	save()
+	if err := s.e.RemoveEvidence(ctx, run.WorkspaceID, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.e.pruneEvidence(ctx, run.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]bool{}
+	if err := ownObjects(ctx, "git", filepath.Join(archive, "objects"), []string{s.base}, held); err != nil {
+		t.Fatal(err)
+	}
+	if held[s.base] {
+		t.Fatal("the archive copied the workspace's history")
+	}
+	if _, err := s.e.verifiedCapture(ctx, run.ID, archive, string(latest)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoveryDoesNotPairPublishedFilesWithASavedDisk(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := startSaving(t)
+	key := s.run.ID
+	s.mustSave(t, 1, false)
+	_, saved, err := savedCapture(s.archive, s.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), "after the save")
+	tree, head, _, err := s.e.StageCommit(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, carry, _, carryErr := s.e.carryUncarried(ctx, key, nil); carryErr != nil || carry == nil {
+		t.Fatalf("carry at close: %v, %v", carry, carryErr)
+	}
+	meta, err := s.e.readRunMeta(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.VM = true
+	if err = s.e.writeRunMeta(key, meta); err != nil {
+		t.Fatal(err)
+	}
+	store, err := s.e.snapshotStorePath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, store, "fetch", "-q", s.checkout, "HEAD:refs/heads/"+meta.Branch)
+	if err = recordVMHead(key, store, head); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, store, "update-ref", snapshotPublishedRef, tree)
+	gitOutput(t, store, "update-ref", snapshotPublishedHeadRef, head)
+	if disk, readErr := s.e.SavedState(s.run); readErr != nil || disk != saved.State || disk == (artifact.Digest{}) {
+		t.Fatalf("saved disk: %v, %v", disk, readErr)
+	}
+	if published, readErr := s.e.publishedWork(ctx, s.run); readErr != nil || published.tree == saved.Tree {
+		t.Fatalf("expected different published files: %s, %v", published.tree, readErr)
+	}
+	if err = os.Remove(filepath.Join(carryDir(s.archive, key), saved.Carry+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if work, readErr := s.e.workerWork(ctx, s.run); !errors.Is(readErr, fs.ErrNotExist) {
+		t.Fatalf("missing carry for saved tree %s: got tree %s, %v", saved.Tree, work.tree, readErr)
+	}
+	later := *s.run
+	later.VMGeneration++
+	if disk, readErr := s.e.SavedState(&later); readErr != nil || disk != (artifact.Digest{}) {
+		t.Fatalf("disk without a save: %v, %v", disk, readErr)
+	}
+	if work, readErr := s.e.workerWork(ctx, &later); readErr != nil || work.tree != tree {
+		t.Fatalf("without a save: %s, %v", work.tree, readErr)
 	}
 }

@@ -465,12 +465,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 			return awakeErr
 		}
 		defer awake.release()
-		admitted, admitErr := s.admitStart(ctx)
-		if admitErr != nil {
-			return admitErr
-		}
-		release, err = s.reserveLaunch(ctx, entry.runID, false, nil)
-		admitted()
+		release, err = s.reserveRestart(ctx, entry.runID)
 		if err != nil {
 			return err
 		}
@@ -488,6 +483,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	s.mu.Lock()
 	entry.releasedAt = time.Time{}
+	entry.onMachine = run.ChosenMachine != ""
 	// A member merge since the last sandbox moved the session's home.
 	entry.memberID = run.HomeMember()
 	s.mu.Unlock()
@@ -1003,7 +999,13 @@ func (s *Scheduler) noteCheckoutReset(ctx context.Context, run *domain.Run) {
 
 func (s *Scheduler) checkoutOrigins(ctx context.Context, run *domain.Run, ws *domain.Workspace) (map[domain.WorkspaceID]string, error) {
 	confined := s.sandboxConfined(run.ID)
-	origins := map[domain.WorkspaceID]string{ws.ID: checkoutOrigin(run, ws, confined)}
+	origin := checkoutOrigin(run, ws, confined)
+	// A workspace can change its origin after placement. A restored
+	// checkout already has its remote, and a fresh one can omit it.
+	if run.ChosenMachine != "" && !domain.MachineOriginAllowed(origin) {
+		origin = gitengine.NoCheckoutOrigin
+	}
+	origins := map[domain.WorkspaceID]string{ws.ID: origin}
 	for _, extra := range run.Extras {
 		extraWS, err := s.cfg.Store.GetWorkspace(ctx, extra.WorkspaceID)
 		if err != nil {
