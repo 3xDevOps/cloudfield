@@ -511,7 +511,11 @@ func TestARefusedMessageReadsNotSent(t *testing.T) {
 	e, _, run := workingACP(t)
 	_, send, _ := protectedRoom(t, e, run)
 	id := queuedSend(t, send, acpmock.PromptRefuse)
-	endTheTurn(t, e, run.ID)
+	// The refusal restarts the agent, so there may be no session to ask, as
+	// endTheTurn does.
+	if err := e.sched.ACPCancel(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
 	waitState(t, e, id, store.RoomMessageNotSent)
 	if m, err := e.db.GetRoomMessage(t.Context(), id); err != nil || m.Failure == nil || m.Failure.Code != "agent_refused" {
 		t.Fatalf("the refused message is %+v, %v; want not sent, as the agent refused it", m, err)

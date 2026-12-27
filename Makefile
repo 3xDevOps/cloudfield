@@ -79,12 +79,20 @@ TEST_PKGS = $(filter-out $(TEST_SKIP),$(shell go list ./... | sed 's|^$(MODULE)|
 # wait on a timer or a socket overlap instead of queueing behind GOMAXPROCS.
 TEST_RACE ?= -race
 
+# Turns off checkptr, which -race turns on, for the SQLite library's packages
+# only; every other package keeps it, a new modernc.org one included.
+SQLITE_NOCHECKPTR = \
+	-gcflags='modernc.org/sqlite/...=-d=checkptr=0' \
+	-gcflags='modernc.org/libc/...=-d=checkptr=0' \
+	-gcflags='modernc.org/memory=-d=checkptr=0' \
+	-gcflags='modernc.org/mathutil=-d=checkptr=0'
+
 # With -race, leaves the SQLite library's transpiled C and scrypt, a pure
 # function, uninstrumented: every other package keeps the race detector and
 # checkptr, and so does the SQLite driver, but for checkptr, so a race on data
-# passed to the database is still found.
-RACE_GCFLAGS = \
-	-gcflags='modernc.org/sqlite/...=-d=checkptr=0' \
+# passed to the database is still found. The last pattern a package matches
+# applies.
+RACE_GCFLAGS = $(SQLITE_NOCHECKPTR) \
 	-gcflags='modernc.org/sqlite/lib=-race=0' \
 	-gcflags='modernc.org/libc/...=-race=0' \
 	-gcflags='modernc.org/memory=-race=0' \
@@ -281,12 +289,13 @@ test-store:
 # INTEGRATION_SKIP_PATTERN. The run and skip patterns are optional; they are
 # quoted so the shell does not interpret their metacharacters.
 # A non-empty INTEGRATION_NORACE turns the race detector off; with it on,
-# RACE_GCFLAGS applies, as in `test`.
+# SQLITE_NOCHECKPTR applies: under RACE_GCFLAGS, which `test` uses, the
+# scheduler suite runs faster and its timing bugs fail it.
 # INTEGRATION_SHARDS is a number of processes to spread each package's tests
 # over, all running at once (scripts/go-test-shards.sh); `test-agents` reads
 # it too.
 INTEGRATION_EXEC = $(if $(INTEGRATION_SHARDS),-exec "sh '$(CURDIR)/scripts/go-test-shards.sh' $(INTEGRATION_SHARDS)")
-INTEGRATION_GO_TEST = $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(RACE_GCFLAGS)) -timeout=30m -tags integration $(INTEGRATION_EXEC)
+INTEGRATION_GO_TEST = $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC)
 
 # The watchdog test re-executes systemd, which fails container starts in the
 # other packages, so unless INTEGRATION_RUN picks tests it runs alone, after.
@@ -307,7 +316,7 @@ test-integration:
 # containers more than they compute. INTEGRATION_PKGS names the one package
 # and INTEGRATION_RUN the tests.
 test-integration-apart:
-	sh scripts/go-test-apart.sh $(INTEGRATION_PKGS) '$(INTEGRATION_RUN)' $(if $(INTEGRATION_NORACE),,-race $(RACE_GCFLAGS)) -tags integration
+	sh scripts/go-test-apart.sh $(INTEGRATION_PKGS) '$(INTEGRATION_RUN)' $(if $(INTEGRATION_NORACE),,-race) -tags integration
 
 agents-image:
 	docker build --tag '$(AGENTS_IMAGE)' --build-arg 'BASE=$(AGENTS_BASE)' --file images/agents/Dockerfile .
@@ -315,7 +324,7 @@ agents-image:
 # Real Claude Code, Codex and OpenCode runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
-	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(RACE_GCFLAGS)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
+	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
 		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationRealCodexStartsBesideSavedConversations|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser

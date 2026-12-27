@@ -203,9 +203,12 @@ Without `sudo`, session containers use your uid, because the scheduler hands the
 checkout to the container user and an unprivileged process can only hand
 files to itself.
 
-`make test-integration` and `make test-agents` run with `-race` and the
-`-gcflags` of [`make test`](#unit-tests). A non-empty `INTEGRATION_NORACE`
-drops both. CI runs the Docker suites with `-race` in the merge queue and on
+`make test-integration` and `make test-agents` run with `-race` and without
+checkptr for the SQLite library's packages (`SQLITE_NOCHECKPTR`). They keep
+race instrumentation in the packages [`make test`](#unit-tests) leaves out:
+without it the scheduler suite runs a third faster, and timing bugs in its
+tests failed three of five runs. A non-empty `INTEGRATION_NORACE` drops both
+settings. CI runs the Docker suites with `-race` in the merge queue and on
 `main`.
 
 `TestRootWatchdogFreezesThirtySecondsAfterTheLastFeed` in `internal/hostfreeze`
