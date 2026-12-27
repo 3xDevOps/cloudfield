@@ -84,7 +84,7 @@ export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
   return (
     <>
       <p className="text-ui-sm text-muted">
-        New sessions run on the machine with the most room, including the main machine. You can turn off individual machines for your sessions.
+        Your sessions can run on the main machine and any joined machine. The one with the most room takes the next session.
       </p>
       {error && (
         <Callout tone="failed" role="alert" title={hosts ? 'Could not read the machines; what is below is from the last good read' : 'Could not read the machines'} actions={<TryAgain onClick={refresh} />}>
