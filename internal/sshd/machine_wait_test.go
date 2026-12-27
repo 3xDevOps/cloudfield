@@ -79,3 +79,35 @@ func TestAWaitingResumeOnAJoinedMachineGetsATryWhenLocalCoresAreFull(t *testing.
 		t.Fatal("only the local resume should still wait")
 	}
 }
+
+type recordingStarts struct {
+	startsOnMachines
+	ask domain.StartAsk
+}
+
+func (r *recordingStarts) StartWaits(_ context.Context, _ string, ask domain.StartAsk) error {
+	r.ask = ask
+	return nil
+}
+
+func TestAQueuedLaunchRecordsOnlyLocalShortages(t *testing.T) {
+	for _, tc := range []struct {
+		err   error
+		local bool
+	}{
+		{scheduler.ErrMemoryPressure, true},
+		{scheduler.ErrDiskFull, true},
+		{scheduler.ErrCapacityUnknown, true},
+		{&scheduler.AwakeRefusal{Room: true}, false},
+		{&scheduler.AwakeRefusal{Awake: 2, Limit: 2}, false},
+	} {
+		e := newWaitEnv(t)
+		runs := &recordingStarts{startsOnMachines: startsOnMachines{fakeRuns: e.runs}}
+		e.srv.cfg.Runs = runs
+		params := protocol.RunLaunchParams{Task: "queued", WorkspaceID: string(e.ws.ID), Harness: "claude", MachineID: protocol.RunMachineServer, Wait: true}
+		in, _, perr := e.srv.waitForRoom(t.Context(), e.member.ID, "", params, domain.RunLimits{}, tc.err, nil)
+		if perr != nil || in == nil || runs.ask.Run != in.ID || runs.ask.LocalRefusal != tc.local {
+			t.Fatalf("after %v: %+v, %v", tc.err, runs.ask, perr)
+		}
+	}
+}
