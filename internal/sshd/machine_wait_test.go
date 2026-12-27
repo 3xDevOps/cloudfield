@@ -33,7 +33,7 @@ func (r startsOnMachines) Resume(ctx context.Context, run domain.RunID, actor do
 
 func enableTestMachine(t *testing.T, e *testEnv) {
 	t.Helper()
-	h := joinTestHost(t, e, "box")
+	h := joinTestHost(t, e, "queue-worker")
 	mode := domain.HostOn
 	if _, err := e.db.UpdateHost(t.Context(), h.ID, domain.HostChange{Mode: &mode}, "", time.Now()); err != nil {
 		t.Fatal(err)
