@@ -87,6 +87,17 @@ func TestMachineDrainLeavesJoinedMachineUnverified(t *testing.T) {
 	}
 }
 
+func TestMachineDrainReportsRemainingSession(t *testing.T) {
+	replies := fakeMachines(protocol.Host{ID: "host-1", Name: "studio", Mode: "on", Sessions: 1})
+	var out strings.Builder
+	if err := machineDrain(fakeControlMethods(t, replies), &out, "studio"); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "studio takes no new sessions. 1 session left.\n" {
+		t.Fatalf("drain: %q", got)
+	}
+}
+
 func TestMachineAmbiguousName(t *testing.T) {
 	a, b := protocol.Host{ID: "host-1", Name: "rack"}, protocol.Host{ID: "host-2", Name: "rack"}
 	replies := fakeMachines(a, b)

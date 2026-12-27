@@ -322,11 +322,7 @@ func machineDrain(c *protocol.Client, w io.Writer, name string) error {
 	if h, err = setMachine(c, protocol.HostSetParams{HostID: h.ID, Mode: &mode}); err != nil {
 		return err
 	}
-	if h.Sessions == 0 {
-		_, err = fmt.Fprintf(w, "%s takes no new session, and none is on it\n", printable(h.Name))
-		return err
-	}
-	_, err = fmt.Fprintf(w, "%s takes no new session; the %s on it stay until they end\n", printable(h.Name), sessionCount(h.Sessions))
+	_, err = fmt.Fprintf(w, "%s takes no new sessions. %s left.\n", printable(h.Name), sessionCount(h.Sessions))
 	return err
 }
 
@@ -378,7 +374,7 @@ func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, p
 		what := "No session is on it."
 		switch {
 		case h.Sessions > 0 && h.Link == protocol.HostLinkConnected:
-			what = fmt.Sprintf(named("The %s on it stop. The main machine saves each one first, and running processes are lost.\nTo lose nothing: cloudfield machine drain %s, then remove it once they have ended."), sessionCount(h.Sessions), h.ID)
+			what = fmt.Sprintf(named("The main machine saves and stops %s. Running processes are lost.\nTo keep the sessions running, use cloudfield machine drain %s and remove the machine once they have ended."), sessionCount(h.Sessions), h.ID)
 		case h.Sessions > 0:
 			what = fmt.Sprintf("It is not connected, so the %s on it cannot be saved now. Work after each one's last save is lost.", sessionCount(h.Sessions))
 		}
