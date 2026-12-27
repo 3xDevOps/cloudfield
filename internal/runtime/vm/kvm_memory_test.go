@@ -264,8 +264,9 @@ func TestKVMIdleMemoryAtBootCeilings(t *testing.T) {
 	}
 	small, large := idle(8), idle(16)
 	t.Logf("median host bytes at 8 GiB: %d, at 16 GiB: %d, difference: %d", small, large, large-small)
-	if large-small > 150<<20 {
-		t.Errorf("idle host memory grew by %d bytes, want at most 150 MiB", large-small)
+	// The guest kernel's page records alone take 128 MiB for the 8 GiB more.
+	if large-small > 192<<20 {
+		t.Errorf("idle host memory grew by %d bytes, want at most 192 MiB", large-small)
 	}
 }
 
