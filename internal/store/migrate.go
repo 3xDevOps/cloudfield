@@ -5166,6 +5166,13 @@ WHERE a.method = 'host.member.set' AND a.security = 1
 GROUP BY a.target, a.member_id
 ON CONFLICT (host_id, member_id) DO NOTHING;
 ALTER TABLE host_workspaces ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
+INSERT INTO host_workspaces (host_id, workspace_id, allowed_by, created_at, refused)
+SELECT a.target, a.workspace_id, a.member_id, a.ts, 1 FROM audit a
+JOIN hosts h ON h.id = a.target AND h.removed_at IS NULL
+JOIN workspaces w ON w.id = a.workspace_id
+WHERE a.method = 'host.workspace.set' AND a.security = 1 AND a.workspace_id != ''
+ORDER BY a.seq DESC
+ON CONFLICT (host_id, workspace_id) DO NOTHING;
 `,
 }
 
