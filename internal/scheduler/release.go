@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // Release removes the sandbox a session has now. An open session's release
@@ -33,14 +34,32 @@ func (s *Scheduler) ReleaseSandbox(ctx context.Context, run domain.RunID, actor 
 	return s.release(ctx, run, actor, &sandbox)
 }
 
+// A relaunch can replace the entry, and a new sandbox on the same entry
+// can reuse its runtime ID. Removing the old sandbox advances sleepGen.
+type releaseTarget struct {
+	entry *supervised
+	id    runtime.ID
+	gen   uint64
+}
+
+func targetOf(entry *supervised) releaseTarget {
+	if entry == nil {
+		return releaseTarget{}
+	}
+	return releaseTarget{entry, entry.containerID, entry.sleepGen}
+}
+
 // release is Release, of only sandbox when it is set.
 func (s *Scheduler) release(ctx context.Context, run domain.RunID, actor domain.MemberID, sandbox *string) error {
+	s.mu.Lock()
+	target := targetOf(s.runs[run])
+	s.mu.Unlock()
 	r, err := s.cfg.Store.GetRun(ctx, run)
 	if err != nil {
 		return err
 	}
 	if !r.Status.Terminal() {
-		return s.releaseOpen(ctx, run, actor, sandbox)
+		return s.releaseOpen(ctx, run, actor, sandbox, target)
 	}
 	entry, _, err := s.reconcileRetainedSidecarForDelete(ctx, run)
 	if err != nil {
@@ -67,7 +86,7 @@ func (s *Scheduler) release(ctx context.Context, run domain.RunID, actor domain.
 }
 
 // releaseOpen is Release of run's open session, which actor asked for.
-func (s *Scheduler) releaseOpen(ctx context.Context, run domain.RunID, actor domain.MemberID, sandbox *string) error {
+func (s *Scheduler) releaseOpen(ctx context.Context, run domain.RunID, actor domain.MemberID, sandbox *string, target releaseTarget) error {
 	ctx = s.answering(ctx)
 	s.mu.Lock()
 	entry := s.runs[run]
@@ -76,7 +95,7 @@ func (s *Scheduler) releaseOpen(ctx context.Context, run domain.RunID, actor dom
 	switch {
 	case entry == nil:
 		refused = fmt.Errorf("%w: session has no live sandbox", ErrInvalidTransition)
-	case !sandboxNamed(entry, sandbox):
+	case targetOf(entry) != target || !sandboxNamed(entry, sandbox):
 		refused = ErrSandboxChanged
 	case entry.releasingLocked():
 		done = s.goEndLocked(entry)
@@ -94,14 +113,11 @@ func (s *Scheduler) releaseOpen(ctx context.Context, run domain.RunID, actor dom
 			return err
 		}
 		var err error
-		var still func(*endIntent) error
-		if sandbox != nil {
-			still = func(*endIntent) error {
-				if !sandboxNamed(entry, sandbox) {
-					return ErrSandboxChanged
-				}
-				return nil
+		still := func(*endIntent) error {
+			if targetOf(entry) != target || !sandboxNamed(entry, sandbox) {
+				return ErrSandboxChanged
 			}
+			return nil
 		}
 		if done, err = s.startRelease(entry, actor, still); done == nil {
 			entry.lifecycleMu.Unlock()

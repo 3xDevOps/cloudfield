@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestKillDuringProvisioning pins the invariant that a Kill landing while
@@ -150,6 +152,41 @@ func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 	})
 	if c := e.rt.byName(string(run.ID)); c == container {
 		t.Fatal("the resume reused the sandbox the close removed")
+	}
+}
+
+// Delay only Release's first read. The relaunched sandbox is idle and
+// eligible for a new release before that read returns.
+func TestReleaseDelayedUntilAfterRelaunch(t *testing.T) {
+	t.Parallel()
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+	})
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "release before a relaunch")
+	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+
+	var replacement *fakeContainer
+	relaunch := func(id domain.RunID) {
+		hook.Store(nil)
+		if _, err := e.sched.Relaunch(ctx, id, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitAwake(t, e.sched, id)
+		entry := e.entryOf(id)
+		waitFor(t, "the new sandbox to be idle", func() bool { return e.sched.releaseHold(entry) == "" })
+		replacement = e.rt.byName(string(id))
+	}
+	hook.Store(&relaunch)
+	err := e.sched.Release(ctx, run.ID, e.member.ID)
+	if err != nil && !errors.Is(err, ErrInvalidTransition) {
+		t.Fatal(err)
+	}
+	if replacement == nil || e.rt.byName(string(run.ID)) != replacement || replacement.currentState() != "running" {
+		t.Fatal("the delayed release did not leave the replacement sandbox running")
 	}
 }
 

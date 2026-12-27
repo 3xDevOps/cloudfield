@@ -75,7 +75,7 @@ func TestAVerifiedCarryOnAnyReleaseDropsTheImagesItReplaced(t *testing.T) {
 			if tc.idle {
 				e.unused(run.ID)
 				e.releasePasses(t, run.ID)
-			} else if err = e.sched.releaseOpen(ctx, run.ID, e.member.ID, nil); err != nil {
+			} else if err = e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
 				t.Fatal(err)
 			}
 			e.waitReleased(t, run.ID)
