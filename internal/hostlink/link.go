@@ -259,7 +259,7 @@ func (l *linker) session(ctx context.Context) error {
 		}
 		return passed(l.dataDir, reply.GetEpoch())
 	}
-	bulk, err := dial(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
+	bulk, err := dial(ctx, l.link.Primary, l.link.ServerID, l.signer)
 	if err != nil {
 		return err
 	}

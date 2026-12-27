@@ -104,6 +104,43 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	if got, readErr := s.wantedEnvironments(ctx, func(context.Context, domain.MemberID) (string, error) { return used, nil }); readErr != nil || len(got) != 0 {
 		t.Errorf("wanted for a member on the standard image = %+v, %v; want none", got, readErr)
 	}
+
+	// A handoff changes the owner, but a replacement VM still uses the launcher's home.
+	recipient := &domain.Member{DisplayName: "Two", Role: domain.RoleSuperAdmin, Image: "aether/member-two:1"}
+	if err = db.CreateMember(ctx, recipient); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ShareAccount(ctx, recipient.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	shared := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, AccountMemberID: recipient.ID,
+		Task: "shared login", Harness: "claude", Branch: "shared", Mode: domain.LaunchTUI, Status: domain.RunRunning, ChosenMachine: named}
+	if err = db.CreateRun(ctx, shared); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.TransferRun(ctx, shared.ID, recipient.ID); err != nil {
+		t.Fatal(err)
+	}
+	mode := domain.HostOff
+	if _, err = db.UpdateHost(ctx, named, domain.HostChange{Mode: &mode}, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.wantedEnvironments(ctx, func(ctx context.Context, id domain.MemberID) (string, error) {
+		m, readErr := db.GetMember(ctx, id)
+		if readErr != nil {
+			return "", readErr
+		}
+		return m.Image, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range got {
+		if w.Ref == image && slices.Contains(w.Machines, string(named)) {
+			return
+		}
+	}
+	t.Errorf("after handoff wanted = %+v, want %s on %s", got, image, named)
 }
 
 func TestOnlyASavedEnvironmentIsNamedByDigest(t *testing.T) {

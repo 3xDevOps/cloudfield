@@ -666,9 +666,24 @@ func TestABrokenPackedCopyIsPackedAgain(t *testing.T) {
 	}
 	s.holding(t, "aether/member-one:1")
 	s.holding(t, "aether/member-two:1", "a")
-	// For a machine that holds nothing both are packed.
+	// There is only room for a replacement once the truncated copy goes.
 	s.reports("a")
+	s.before = func(string) error {
+		if _, err := os.Stat(s.file(one)); err == nil {
+			return &disk.Shortage{}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
 	s.pack(t)
+	if err := p.Pull(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.holding(t, "aether/member-one:1", "a")
+	if _, err := store.LookupBase(Ref(one)); err != nil {
+		t.Fatal(err)
+	}
 	serve := s.http.Config.Handler
 	s.http.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, one) {
@@ -687,10 +702,6 @@ func TestABrokenPackedCopyIsPackedAgain(t *testing.T) {
 		t.Errorf("the machine holds %v, want the second alone", got)
 	}
 	s.http.Config.Handler = serve
-	if err := p.Pull(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	s.holding(t, "aether/member-one:1", "a")
 }
 
 // On a machine its server removed every copy goes, but for the disk a VM

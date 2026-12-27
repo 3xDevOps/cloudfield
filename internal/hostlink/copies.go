@@ -24,9 +24,7 @@ type Copies struct {
 	client *ssh.Client
 }
 
-// DialContext opens a connection to that service. The network and the
-// address are the link's, whatever is asked for.
-func (c *Copies) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+func (c *Copies) connection(ctx context.Context) (*ssh.Client, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.client == nil {
@@ -34,27 +32,40 @@ func (c *Copies) DialContext(ctx context.Context, _, _ string) (net.Conn, error)
 		if err != nil {
 			return nil, err
 		}
-		signer, err := sshd.LoadOrCreateHostKey(KeyPath(c.DataDir))
+		signer, err := sshd.LoadHostKey(KeyPath(c.DataDir))
 		if err != nil {
 			return nil, err
 		}
-		if c.client, err = dial(ctx, link.Primary, link.ServerID, hostproto.UserLink, signer); err != nil {
+		if c.client, err = dial(ctx, link.Primary, link.ServerID, signer); err != nil {
 			return nil, err
 		}
 	}
-	client := c.client
-	// An open that is never answered ends with the connection.
+	return c.client, nil
+}
+
+// DialContext opens a connection to that service. The network and the
+// address are the link's, whatever is asked for.
+func (c *Copies) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	client, err := c.connection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Close must be able to interrupt an unanswered open. net/http may
+	// detach the dial from its request, so openChannel also bounds the wait.
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
-	ch, reqs, err := client.OpenChannel(hostproto.ChannelCopy, nil)
-	if !stop() && err == nil {
+	ch, err := openChannel(client, hostproto.ChannelCopy)
+	if !stop() {
 		err = ctx.Err()
 	}
 	if err != nil {
 		_ = client.Close()
-		c.client = nil
+		c.mu.Lock()
+		if c.client == client {
+			c.client = nil
+		}
+		c.mu.Unlock()
 		return nil, err
 	}
-	go ssh.DiscardRequests(reqs)
 	return chanconn.New(ch, client.LocalAddr(), client.RemoteAddr()), nil
 }
 

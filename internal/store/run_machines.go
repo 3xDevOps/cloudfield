@@ -34,8 +34,8 @@ type RunMachineStore interface {
 	// SavedEnvironments is every member's saved environment and whose it
 	// is, that of the member who launched a session last first.
 	SavedEnvironments(ctx context.Context) ([]*SavedEnvironment, error)
-	// MembersOnMachine is the members with a session that was given to
-	// machine and is there or may be again.
+	// MembersOnMachine lists whose homes the sessions on machine use,
+	// including sessions whose VMs may be made there again.
 	MembersOnMachine(ctx context.Context, machine domain.HostID) ([]domain.MemberID, error)
 	// HostSessions counts the sessions each joined machine has, or may
 	// have, a VM of: one released from it is not counted.
@@ -98,7 +98,8 @@ func (d *DB) SavedEnvironments(ctx context.Context) ([]*SavedEnvironment, error)
 
 func (d *DB) MembersOnMachine(ctx context.Context, machine domain.HostID) ([]domain.MemberID, error) {
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT DISTINCT r.member_id FROM run_machines m JOIN visible_runs r ON r.id = m.run_id WHERE m.machine = ? ORDER BY 1`, machine)
+		`SELECT DISTINCT COALESCE(NULLIF(r.home_member_id, ''), NULLIF(r.account_member_id, ''), r.member_id)
+		 FROM run_machines m JOIN visible_runs r ON r.id = m.run_id WHERE m.machine = ? ORDER BY 1`, machine)
 	if err != nil {
 		return nil, fmt.Errorf("store: list the members with a session on machine %s: %w", machine, err)
 	}

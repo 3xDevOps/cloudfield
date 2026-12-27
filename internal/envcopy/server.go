@@ -265,9 +265,9 @@ func (s *Server) packOne(ctx context.Context, w want) error {
 	return s.storeLocked()
 }
 
-// dropFilesLocked deletes every packed copy that no machine lacks or may
-// lack, and with pressed also those only machines that do not report may
-// lack. A download under way keeps its open file.
+// dropFilesLocked deletes incomplete copies and those no machine may lack.
+// With pressed it also drops copies kept only for silent machines.
+// A download under way keeps its open file.
 func (s *Server) dropFilesLocked(pressed bool) error {
 	files, err := os.ReadDir(s.cfg.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -278,11 +278,14 @@ func (s *Server) dropFilesLocked(pressed bool) error {
 	}
 	keep := map[string]bool{indexFile: true}
 	for _, w := range s.wants {
-		digest := s.entries[w.id].Digest
+		e, known := s.entries[w.id]
+		if !known || !s.whole(e) {
+			continue
+		}
 		if slices.ContainsFunc(w.Machines, func(m string) bool {
-			return s.lacksLocked(m, digest) || !pressed && !s.held[m].digests[digest]
+			return s.lacksLocked(m, e.Digest) || !pressed && !s.held[m].digests[e.Digest]
 		}) {
-			keep[s.entries[w.id].Digest+packedExt] = true
+			keep[e.Digest+packedExt] = true
 		}
 	}
 	for _, f := range files {

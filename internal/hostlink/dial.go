@@ -34,11 +34,11 @@ func refused(format string, args ...any) error { return &Refused{Reason: fmt.Spr
 
 var errWrongPrimary = errors.New("wrong primary key")
 
-// dial opens an SSH connection to the primary at addr as user, checking
+// dial opens an SSH connection to the primary at addr as a host, checking
 // before it authenticates that the primary's key is the one serverID
 // names.
-func dial(ctx context.Context, addr, serverID, user string, signer ssh.Signer) (*ssh.Client, error) {
-	client, _, err := dialKey(ctx, addr, serverID, user, signer, nil)
+func dial(ctx context.Context, addr, serverID string, signer ssh.Signer) (*ssh.Client, error) {
+	client, _, err := dialKey(ctx, addr, serverID, hostproto.UserLink, signer, nil)
 	return client, err
 }
 

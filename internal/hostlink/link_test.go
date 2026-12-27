@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,8 @@ type fakePrimary struct {
 	verified func(net.Conn) error
 	// bulks gets each bulk connection the same way.
 	bulks chan *ssh.ServerConn
+	// copies gets connections whose copy channel opens are left unanswered.
+	copies chan *ssh.ServerConn
 }
 
 func give[T any](c chan T, v T) {
@@ -89,7 +92,7 @@ func startPrimary(t *testing.T) *fakePrimary {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &fakePrimary{key: newKey(t), ln: ln, mode: "joined"}
+	p := &fakePrimary{key: newKey(t), ln: ln, mode: "joined", copies: make(chan *ssh.ServerConn, 1)}
 	cfg := &ssh.ServerConfig{PublicKeyCallback: func(cm ssh.ConnMetadata, _ ssh.PublicKey) (*ssh.Permissions, error) {
 		if kind, _ := hostproto.ParseUser(cm.User()); kind == hostproto.UserMember {
 			return nil, errors.New("not a host")
@@ -128,6 +131,10 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	defer sconn.Close() //nolint:errcheck // test
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
+		if nc.ChannelType() == hostproto.ChannelCopy {
+			give(p.copies, sconn)
+			continue
+		}
 		if nc.ChannelType() == hostproto.ChannelStream {
 			give(p.streams, nc)
 			continue
@@ -349,6 +356,50 @@ func TestStalledPrimaryKeepsStatusFreshAndStops(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("host serve did not stop while a channel open stalled")
+	}
+}
+
+func TestCopiesCloseStopsAnUnansweredOpen(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	code, err := hostproto.NewJoinCode(edgeproto.ServerID(p.key.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := &Copies{DataDir: t.TempDir()}
+	if _, err = Join(t.Context(), copies.DataDir, p.ln.Addr().String(), code, "", false); err != nil {
+		t.Fatal(err)
+	}
+	// net/http can keep a dial in progress after its request is canceled.
+	transport := &http.Transport{DialContext: copies.DialContext, DisableKeepAlives: true}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://server.example/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		resp, requestErr := transport.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		done <- requestErr
+	}()
+	peer := receive(t, "copy channel open", p.copies)
+	defer func() { _ = peer.Close() }()
+	cancel()
+	if err = receive(t, "canceled request", done); !errors.Is(err, context.Canceled) {
+		t.Fatalf("request = %v, want cancellation", err)
+	}
+	go func() {
+		_ = copies.Close()
+		done <- peer.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close waited for the primary to answer the copy channel open")
 	}
 }
 

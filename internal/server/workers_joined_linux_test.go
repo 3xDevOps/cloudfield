@@ -356,6 +356,30 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 		t.Fatal("the machine holds the environment and the server does not know it")
 	}
 
+	// Losing the local key says nothing about removal. The cached tag stays.
+	_ = machine.Close()
+	if err = os.Remove(hostlink.KeyPath(at)); err != nil {
+		t.Fatal(err)
+	}
+	check, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	var pullErr error
+	puller.Removed = func(err error) bool {
+		pullErr = err
+		stop()
+		return hostlink.IsRemoved(err)
+	}
+	puller.Run(check)
+	if !errors.Is(pullErr, os.ErrNotExist) || hostlink.IsRemoved(pullErr) {
+		t.Errorf("pull without the machine's key = %v, want a missing key", pullErr)
+	}
+	if _, err = own.LookupBase(envcopy.Ref(digest)); err != nil {
+		t.Fatalf("cached environment after the machine lost its key: %v", err)
+	}
+	if err = os.WriteFile(hostlink.KeyPath(at), pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	if err = s.issuer.Withdraw(ctx, enrolled.WorkerID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
