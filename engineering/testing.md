@@ -36,14 +36,15 @@ pull request sessions are in
 
 ## Unit tests
 
-`make test` runs `go test -race` over every package, with `-d=checkptr=0`
-passed through `-gcflags` to `modernc.org/sqlite/...`,
-`modernc.org/libc/...`, `modernc.org/memory` and `modernc.org/mathutil`:
-checkptr, which `-race` turns on, is off for the SQLite library's packages
-and stays on for every other package. `make test TEST_RACE=` drops the race
-detector and those `-gcflags`; the SQLite driver is transpiled C, which the
-detector slows ten to twenty times (`internal/store` takes 26 s without it and
-over five minutes with it). In CI every unit test runs with
+`make test` runs `go test -race` over every package. The `-gcflags` in the
+Makefile's `RACE_GCFLAGS` leave two libraries without race instrumentation:
+SQLite's transpiled C (`modernc.org/sqlite/lib`, `modernc.org/libc/...`,
+`modernc.org/memory` and `modernc.org/mathutil`), which it slowed about four
+times, and scrypt with its `pbkdf2`. Every other package keeps it, the SQLite
+driver `modernc.org/sqlite` included, so a race on data a test or the server
+passes to the database is still reported. The driver runs without checkptr,
+which `-race` turns on. `make test TEST_RACE=` drops the race detector and
+those `-gcflags`. In CI every unit test runs with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
@@ -61,14 +62,11 @@ process, so a package with many of them fills one CPU however many the
 machine has; `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs the
 four processes at once, and `-O` keeps their output apart.
 `make test-shards-1of2` and `make test-shards-2of2` run two of the four
-processes each. `make test-shards-1of4` to `make test-shards-4of4` run two
-each of eight processes, whose ranges, `TEST_SHARDS_8`, are those four cut in
-two.
+processes each.
 
 `make test-store` is `make test-shards` for `internal/store` alone, always
 under `-race`. CI leaves `internal/store` out of `build-and-test`'s
-`make test` and runs it on every event as the two `store-tests` jobs, a half
-each.
+`make test` and runs it on every event as the `store-tests` job.
 
 ```sh
 make test                                   # everything
@@ -206,9 +204,9 @@ checkout to the container user and an unprivileged process can only hand
 files to itself.
 
 `make test-integration` and `make test-agents` run with `-race` and the
-`-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
-SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
-runs the Docker suites with `-race` in the merge queue and on `main`.
+`-gcflags` of [`make test`](#unit-tests). A non-empty `INTEGRATION_NORACE`
+drops both. CI runs the Docker suites with `-race` in the merge queue and on
+`main`.
 
 `TestRootWatchdogFreezesThirtySecondsAfterTheLastFeed` in `internal/hostfreeze`
 runs `systemctl daemon-reexec` as root, and a container that starts during the
@@ -2262,11 +2260,11 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that is not a pull request's | `make fmt-check lint-workflows lint` |
 | `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, and the tests of the `wire/` module (`make test-wire`), which `make test` runs when it is given no `TEST_PKGS`; then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
-| `unit-tests (scheduler 1/4)` to `(scheduler 4/4)`, `(sshd 1/4)` to `(sshd 4/4)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli 1/2)`, `(cli 2/2)`, `(server)`, `(coord)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS`, `CLI_PKGS`, `SERVER_PKGS` and `COORD_PKGS`, with `-race`; two processes on each runner for the first four lists, one for the last two | `make -j2 -O test-shards-1of4 TEST_PKGS="..."` to `test-shards-4of4` for the scheduler and sshd lists, `test-shards-1of2` and `test-shards-2of2` for gitengine and cli, `make test TEST_PKGS="..."` for the last two |
-| `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
+| `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli)`, `(server)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS`, `CLI_PKGS` and `SERVER_PKGS`, with `-race`; two processes at once on each runner for the first four lists, one for the last | `make -j2 -O test-shards-1of2 TEST_PKGS="..."` and `test-shards-2of2` for the scheduler and gitengine lists, `test-shards` for sshd and cli, `make test TEST_PKGS="..."` for the last |
+| `store-tests` | `internal/store`'s unit tests, always with `-race`, in four processes, two at once | `make -j2 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, smoke)`, `integration (agents)`, `integration (gitengine)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
-| `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
+| `dashboard` | `bun run test` in two shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in four shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |

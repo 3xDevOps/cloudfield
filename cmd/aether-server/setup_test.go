@@ -27,7 +27,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/reachability"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/sysbox"
 )
 
@@ -156,7 +156,7 @@ const startable = "127.0.0.1"
 func tailnetMemberDir(t *testing.T) (string, *domain.Member) {
 	t.Helper()
 	dataDir := t.TempDir()
-	db, err := store.Open(server.StorePath(dataDir))
+	db, err := storetest.Open(server.StorePath(dataDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -974,7 +974,7 @@ func TestPrintNextStepsTurnsOnGitHubSignInWithoutTheEdge(t *testing.T) {
 func TestPrintNextStepsClaimsAServerWithMembersForAnAdmin(t *testing.T) {
 	t.Setenv("SUDO_USER", "")
 	dataDir, tia := tailnetMemberDir(t)
-	db, err := store.Open(server.StorePath(dataDir))
+	db, err := storetest.Open(server.StorePath(dataDir))
 	if err != nil {
 		t.Fatal(err)
 	}

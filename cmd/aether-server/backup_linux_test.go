@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func TestBackupRestoreConversation(t *testing.T) {
@@ -31,7 +32,7 @@ func TestBackupRestoreConversation(t *testing.T) {
 	if err = os.Symlink("aether.db", filepath.Join(src, "cloudfield.db")); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(server.StorePath(src))
+	db, err := storetest.Open(server.StorePath(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,7 @@ func TestRestoreSavedRepositoriesWithoutTheSource(t *testing.T) {
 	if _, err := serverID(src); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(server.StorePath(src))
+	db, err := storetest.Open(server.StorePath(src))
 	if err != nil {
 		t.Fatal(err)
 	}

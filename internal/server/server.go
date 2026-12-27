@@ -477,7 +477,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	openDB := openStore
 	if cfg.DurableCommits {
-		openDB = store.OpenDurable
+		openDB = openDurableStore
 	}
 	if s.db, err = openDB(StorePath(cfg.DataDir)); err != nil {
 		return nil, err
@@ -1291,9 +1291,12 @@ func databaseFile(path string) (string, bool) {
 	return path, info.Mode().IsRegular()
 }
 
-// openStore is a variable so the package's tests start a server on a copy of
-// a migrated database (docs/testing.md).
-var openStore = store.Open
+// openStore and openDurableStore are variables so the package's tests start
+// a server on a copy of a migrated database (docs/testing.md).
+var (
+	openStore        = store.Open
+	openDurableStore = store.OpenDurable
+)
 
 // HostKeyPath is where the server keeps its SSH host key under dataDir.
 // The key derives the server's id at an edge.

@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
@@ -39,7 +40,7 @@ type sessionRows struct {
 
 func newSessionRows(t *testing.T) *sessionRows {
 	t.Helper()
-	db, err := store.OpenDurable(StorePath(t.TempDir()))
+	db, err := storetest.OpenDurable(StorePath(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +250,7 @@ func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) 
 	if err = os.WriteFile(HostKeyPath(dir), pem.EncodeToMemory(block), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.OpenDurable(StorePath(dir))
+	db, err := storetest.OpenDurable(StorePath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

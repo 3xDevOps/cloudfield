@@ -32,7 +32,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
@@ -717,7 +717,7 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 	}
 	git := func() *gitengine.Engine { return nil }
 	homes := &streamTestHomes{}
-	db, err := store.OpenDurable(StorePath(dir))
+	db, err := storetest.OpenDurable(StorePath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

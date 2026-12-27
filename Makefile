@@ -74,19 +74,23 @@ INTEGRATION_PKGS = $(filter-out $(INTEGRATION_SKIP),$(shell \
 # Every package, minus TEST_SKIP. Assigned lazily - only `test` reads it.
 TEST_PKGS = $(filter-out $(TEST_SKIP),$(shell go list ./... | sed 's|^$(MODULE)|.|'))
 
-# Race detector for `test`, which CI runs with it on every event. The SQLite driver is
-# transpiled C, which the detector slows ten to twenty times; set this empty
-# for a quick local pass. -parallel 16 lets the tests that
+# Race detector for `test`, which CI runs with it on every event; set this
+# empty for a quick local pass. -parallel 16 lets the tests that
 # wait on a timer or a socket overlap instead of queueing behind GOMAXPROCS.
 TEST_RACE ?= -race
 
-# Turns off checkptr, which -race turns on, for the SQLite library's packages
-# only; every other package keeps it, a new modernc.org one included.
-SQLITE_NOCHECKPTR = \
+# With -race, leaves the SQLite library's transpiled C and scrypt, a pure
+# function, uninstrumented: every other package keeps the race detector and
+# checkptr, and so does the SQLite driver, but for checkptr, so a race on data
+# passed to the database is still found.
+RACE_GCFLAGS = \
 	-gcflags='modernc.org/sqlite/...=-d=checkptr=0' \
-	-gcflags='modernc.org/libc/...=-d=checkptr=0' \
-	-gcflags='modernc.org/memory=-d=checkptr=0' \
-	-gcflags='modernc.org/mathutil=-d=checkptr=0'
+	-gcflags='modernc.org/sqlite/lib=-race=0' \
+	-gcflags='modernc.org/libc/...=-race=0' \
+	-gcflags='modernc.org/memory=-race=0' \
+	-gcflags='modernc.org/mathutil=-race=0' \
+	-gcflags='golang.org/x/crypto/scrypt=-race=0' \
+	-gcflags='golang.org/x/crypto/pbkdf2=-race=0'
 
 # Release matrix. The server and the edge are Linux-only by design; the CLI
 # additionally ships for macOS and Windows clients.
@@ -206,7 +210,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-shards-1of4 test-shards-2of4 test-shards-3of4 test-shards-4of4 test-shard-rest-of-8 test-wire test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-wire test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -235,7 +239,7 @@ browser-smoke:
 # In CI (GITHUB_EVENT_NAME set) go test runs through scripts/go-test-ci.sh,
 # which in the merge queue runs a failed test once more.
 GO_TEST_CMD = $(if $(GITHUB_EVENT_NAME),sh '$(CURDIR)/scripts/go-test-ci.sh',go test)
-GO_TEST = $(GO_TEST_CMD) $(TEST_RACE)$(if $(TEST_RACE), $(SQLITE_NOCHECKPTR))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
+GO_TEST = $(GO_TEST_CMD) $(TEST_RACE)$(if $(TEST_RACE), $(RACE_GCFLAGS))$(if $(TEST_P), -p $(TEST_P)) -parallel 16 -timeout 20m
 
 # wire/ is a module of its own, which ./... does not reach. A caller that
 # names its packages, as each shard of CI's unit tests does, leaves it to
@@ -267,19 +271,7 @@ test-shard-rest:
 test-shard-%:
 	$(GO_TEST) -run '[$*]$$' $(TEST_PKGS)
 
-# The same tests in eight processes, two on each of four machines: each
-# process above cut in two, the last again skipping every range.
-TEST_SHARDS_8 = a-d e f-m n o-r s t
-TEST_SHARD_8_TARGETS = $(TEST_SHARDS_8:%=test-shard-%) test-shard-rest-of-8
-test-shards-1of4: $(wordlist 1,2,$(TEST_SHARD_8_TARGETS))
-test-shards-2of4: $(wordlist 3,4,$(TEST_SHARD_8_TARGETS))
-test-shards-3of4: $(wordlist 5,6,$(TEST_SHARD_8_TARGETS))
-test-shards-4of4: $(wordlist 7,8,$(TEST_SHARD_8_TARGETS))
-test-shard-rest-of-8:
-	$(GO_TEST) -skip '[$(subst $(space),,$(TEST_SHARDS_8))]$$' $(TEST_PKGS)
-
-# internal/store under the race detector, as the two halves of CI's
-# store-tests job run it between them.
+# internal/store under the race detector, as CI's store-tests job runs it.
 test-store:
 	+$(MAKE) test-shards TEST_RACE=-race TEST_PKGS=./internal/store
 
@@ -289,12 +281,12 @@ test-store:
 # INTEGRATION_SKIP_PATTERN. The run and skip patterns are optional; they are
 # quoted so the shell does not interpret their metacharacters.
 # A non-empty INTEGRATION_NORACE turns the race detector off; with it on,
-# checkptr is off for the SQLite library's packages, as in `test`.
+# RACE_GCFLAGS applies, as in `test`.
 # INTEGRATION_SHARDS is a number of processes to spread each package's tests
 # over, all running at once (scripts/go-test-shards.sh); `test-agents` reads
 # it too.
 INTEGRATION_EXEC = $(if $(INTEGRATION_SHARDS),-exec "sh '$(CURDIR)/scripts/go-test-shards.sh' $(INTEGRATION_SHARDS)")
-INTEGRATION_GO_TEST = $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -timeout=30m -tags integration $(INTEGRATION_EXEC)
+INTEGRATION_GO_TEST = $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(RACE_GCFLAGS)) -timeout=30m -tags integration $(INTEGRATION_EXEC)
 
 # The watchdog test re-executes systemd, which fails container starts in the
 # other packages, so unless INTEGRATION_RUN picks tests it runs alone, after.
@@ -315,7 +307,7 @@ test-integration:
 # containers more than they compute. INTEGRATION_PKGS names the one package
 # and INTEGRATION_RUN the tests.
 test-integration-apart:
-	sh scripts/go-test-apart.sh $(INTEGRATION_PKGS) '$(INTEGRATION_RUN)' $(if $(INTEGRATION_NORACE),,-race) -tags integration
+	sh scripts/go-test-apart.sh $(INTEGRATION_PKGS) '$(INTEGRATION_RUN)' $(if $(INTEGRATION_NORACE),,-race $(RACE_GCFLAGS)) -tags integration
 
 agents-image:
 	docker build --tag '$(AGENTS_IMAGE)' --build-arg 'BASE=$(AGENTS_BASE)' --file images/agents/Dockerfile .
@@ -323,7 +315,7 @@ agents-image:
 # Real Claude Code, Codex and OpenCode runs in AGENTS_IMAGE against a mock model. It
 # needs Docker and real git, and `make agents-image` first.
 test-agents:
-	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(SQLITE_NOCHECKPTR)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
+	AETHER_AGENTS_IMAGE='$(AGENTS_IMAGE)' $(GO_TEST_CMD) $(if $(INTEGRATION_NORACE),,-race $(RACE_GCFLAGS)) -count=1 -timeout=40m -tags integration $(INTEGRATION_EXEC) \
 		-run '^(TestIntegrationRealAgents|TestIntegrationSilentModelParksAsPossibleStall|TestIntegrationClaudeEnhancedSleepsAndWakes|TestIntegrationAlwaysAllowAnswersClaudeCodesPermissionRequests|TestIntegrationWaitWakesASleeper|TestIntegrationRefusedWakeIsKept|TestIntegrationClaudeQueuedMessage|TestIntegrationRealCodexEnhancedUsageLimit|TestIntegrationRealCodexEnhancedSession|TestIntegrationRealCodexStartsBesideSavedConversations|TestIntegrationALimitNoticeReachesRunningAgents)$$' -v ./internal/server
 
 # The dashboard end-to-end suite drives the built SPA in a real browser
