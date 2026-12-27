@@ -73,11 +73,17 @@ func TestAnEarlierSessionIsGivenToNoMachine(t *testing.T) {
 	if _, err := raw.Exec(`
 		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m1', 'Ada', '#e6194b', 'admin', 1);
 		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m2', 'Bea', '#e6194b', 'admin', 1);
+		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m3', 'Cam', '#e6194b', 'admin', 1);
 		INSERT INTO workspaces (id, name, created_at) VALUES ('w1', 'proj', 1);
 		INSERT INTO hosts (id, name, public_key, joined_at) VALUES ('host-a', 'rack', 'key', 1);
 		INSERT INTO host_members (host_id, member_id, created_at) VALUES ('host-a', 'm1', 1);
 		INSERT INTO host_members (host_id, member_id, created_at) VALUES ('host-a', 'm2', 1);
 		DELETE FROM host_members WHERE member_id = 'm2';
+		INSERT INTO audit (ts, member_id, via, method, target, code, security) VALUES
+			(1, 'm1', 'dashboard', 'host.member.set', 'host-a', 0, 1),
+			(1, 'm2', 'dashboard', 'host.member.set', 'host-a', 0, 1),
+			(2, 'm2', 'dashboard', 'host.member.set', 'host-a', 0, 1),
+			(3, 'm3', 'dashboard', 'host.member.set', 'host-a', 1, 0);
 		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at)
 			VALUES ('run-held', 'w1', 'm1', 'm1', 'task', 'claude', 'tui', 'running', 'b', '', 1);
 	`); err != nil {
@@ -90,6 +96,9 @@ func TestAnEarlierSessionIsGivenToNoMachine(t *testing.T) {
 	ctx := context.Background()
 	if machine, err := db.PlacedMachine(ctx, "run-held"); err != nil || machine != "" {
 		t.Fatalf("PlacedMachine of an earlier session = %q, %v; want this server", machine, err)
+	}
+	if takes, err := db.MachineTakes(ctx, "host-a", "w1", "m3"); err != nil || !takes {
+		t.Fatalf("MachineTakes without a saved choice = %v, %v; want true", takes, err)
 	}
 	if takes, err := db.MachineTakes(ctx, "host-a", "w1", "m1", "m2"); err != nil || takes {
 		t.Fatalf("MachineTakes after a withdrawal before upgrade = %v, %v; want false", takes, err)
