@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // A session VM made with an end keeps it in its record and state, and its
@@ -49,5 +52,34 @@ func TestHostCreatesASessionWithTheEndItIsGiven(t *testing.T) {
 	}
 	if _, err := host.State(t.Context(), "run-c"); err == nil {
 		t.Error("a session whose end has passed has a VM")
+	}
+}
+
+// A host that keeps teams apart makes a team's sign-in as a VM of its own
+// kind, which always has an end and carries no session's ID.
+func TestHostCreatesATeamsSignInOnlyWithAnEnd(t *testing.T) {
+	const name = "0123456789abcdefghijklmnopqrstuv"
+	h := newTeamHarness(t)
+	host := &Host{e: h.engine}
+	key := "tabcdefghijkl-" + name
+	spec := sessionSpec(key)
+	delete(spec.Env, coordtransport.RunIDEnv)
+	ends := time.Now().Add(10 * time.Minute)
+	if err := host.Create(t.Context(), spec); err == nil {
+		t.Error("a sign-in with no end was made")
+	}
+	if err := host.Create(EndingAt(t.Context(), ends), sessionSpec(key)); err == nil {
+		t.Error("a sign-in with a session's ID was made")
+	}
+	alone := spec
+	alone.CreationKey = name
+	if err := host.Create(EndingAt(t.Context(), ends), alone); err == nil {
+		t.Error("a sign-in of no team was made")
+	}
+	if err := host.Create(EndingAt(t.Context(), ends), spec); err != nil {
+		t.Fatal(err)
+	}
+	if rec := mustLoad(t, h.engine, key); rec.Kind != vmkind.SignIn || rec.session() || !rec.EndsAt.Equal(ends) {
+		t.Errorf("the record is of kind %q and ends %s", rec.Kind, rec.EndsAt)
 	}
 }

@@ -849,14 +849,17 @@ func (s *Server) workspaceImportCard(ctx context.Context, member domain.MemberID
 func childChoices(c protocol.ChildSettings) string {
 	off := make([]string, 0, len(c.Off))
 	for _, o := range c.Off {
-		off = append(off, o.Harness+" on "+cmp.Or(o.AccountMemberID, "every account"))
+		off = append(off, o.Harness)
 	}
 	return fmt.Sprintf("%s; off: %s", onOff(c.Enabled), cmp.Or(strings.Join(off, ", "), "none"))
 }
 
-// subsessionsOnFromAssistant refuses the Assistant turning subsessions, or
-// one choice of them, on: they may cost money, so only the member does.
-func subsessionsOnFromAssistant(ctx context.Context, p protocol.ChildSettingsParams) *protocol.Error {
+func (s *Server) checkChildSettings(ctx context.Context, member domain.MemberID, p protocol.ChildSettingsParams) *protocol.Error {
+	if p.Choice != nil {
+		if _, perr := s.launchAccount(ctx, member, p.Choice.AccountMemberID); perr != nil {
+			return perr
+		}
+	}
 	if fromAssistant(ctx) && (p.Enabled != nil && *p.Enabled || p.Choice != nil && p.Choice.On) {
 		return denied(protocol.MethodChildSettings + ": only you turn subsessions on, in Settings → Subsessions; the Assistant turns them off")
 	}
@@ -870,7 +873,7 @@ func (s *Server) childSettingsCard(ctx context.Context, member domain.MemberID, 
 	if perr != nil {
 		return protocol.DailyCard{}, perr
 	}
-	if perr = subsessionsOnFromAssistant(ctx, p); perr != nil {
+	if perr = s.checkChildSettings(ctx, member, p); perr != nil {
 		return protocol.DailyCard{}, perr
 	}
 	if p.Enabled == nil && p.Choice == nil {
@@ -890,14 +893,10 @@ func (s *Server) childSettingsCard(ctx context.Context, member domain.MemberID, 
 		card.Lines = append(card.Lines, protocol.DailyLine{Label: "Subsessions", Value: beforeAfter(onOff(now.Enabled), onOff(*p.Enabled))})
 	}
 	if c := p.Choice; c != nil {
-		account := cmp.Or(c.AccountMemberID, "every account")
-		if c.AccountMemberID != "" {
-			account = s.adminMemberName(ctx, member, domain.MemberID(c.AccountMemberID)) + "'s account"
-		}
 		before := !slices.ContainsFunc(now.Off, func(o protocol.ChildChoiceSetting) bool {
-			return o.Harness == c.Harness && o.AccountMemberID == c.AccountMemberID
+			return o.Harness == c.Harness
 		})
-		card.Lines = append(card.Lines, protocol.DailyLine{Label: c.Harness + " on " + account, Value: beforeAfter(onOff(before), onOff(c.On))})
+		card.Lines = append(card.Lines, protocol.DailyLine{Label: c.Harness, Value: beforeAfter(onOff(before), onOff(c.On))})
 	}
 	return card, nil
 }

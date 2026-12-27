@@ -116,6 +116,8 @@ func main() {
 		report(args)
 	case codexapp.Command:
 		os.Exit(codexapp.Launch(args, os.Stderr))
+	case "codex-prepare":
+		exitOn(codexapp.Prepare(context.Background()))
 	case "carry-hook":
 		os.Exit(carryHook())
 	case "codex-bridge":
@@ -207,14 +209,15 @@ report what is installed, or delete it (docs/dictation.md)
 example:
   sudo cloudfield-server dictation install
 `,
-	"edge": `usage: cloudfield-server edge status [--config <file>]
+	"edge": `usage: cloudfield-server edge status [--show-server-public-key] [--config <file>]
        cloudfield-server edge claim-code [--admin <member-id>] [--config <file>]
        cloudfield-server edge trust [--config <file>]
        cloudfield-server edge move <address> [--config <file>]
        cloudfield-server edge leave [--config <file>]
 
 status prints the edge, access policy, server id and connection; it exits 0
-when connected, 3 when not connected yet, and 1 on an error
+when connected, 3 when not connected yet, and 1 on an error;
+--show-server-public-key adds the server's Ed25519 public key
 
 move sets edge-url to another address of the same edge, once that edge
 speaks edge protocol 6 or later and announces both addresses; links and
@@ -369,6 +372,7 @@ type serveOptions struct {
 	dataDir              *string
 	operatorFile         *string
 	operatorMembership   *bool
+	operatorFirstOwner   *bool
 	durableCommits       *bool
 	addr                 *string
 	webPort              *int
@@ -432,6 +436,7 @@ type serveOptions struct {
 func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o := &serveOptions{}
 	o.operatorFile = fs.String("operator-file", "", "root-owned JSON file with operator limits and compute policy")
+	o.operatorFirstOwner = fs.Bool("operator-first-owner", false, "record the first owner and answer POST /v1/first-owner/acceptance on operator.sock")
 	o.operatorMembership = fs.Bool("operator-membership", false, "answer POST /v1/membership on operator.sock with one account's role and revision; needs -operator-file")
 	o.dataDir = fs.String("data-dir", server.DefaultDataDir, "server data directory")
 	o.durableCommits = fs.Bool("durable-commits", false, "sync database commits and session history to disk before acknowledging them")
@@ -601,6 +606,9 @@ func serve(args []string) error {
 	if *o.assistantActions && !*o.assistantAccess {
 		return errors.New("-assistant-actions needs -assistant-access: turn both on, or neither")
 	}
+	if *o.operatorFirstOwner && (*o.operatorFile == "" || *o.provisioningFile == "") {
+		return errors.New("-operator-first-owner needs -operator-file and -provisioning-file")
+	}
 	if *o.operatorMembership && *o.operatorFile == "" {
 		return errors.New("-operator-membership needs -operator-file: the lookup answers only for the operator file's team")
 	}
@@ -731,6 +739,7 @@ func serve(args []string) error {
 		RunDiskBytes:         *o.runDisk,
 		UsageMetrics:         *o.usageMetrics,
 		OperatorMembership:   *o.operatorMembership,
+		OperatorFirstOwner:   *o.operatorFirstOwner,
 
 		ContainerRuntime: *o.containerRuntime,
 		SessionRuntime:   *o.sessionRuntime,
@@ -892,6 +901,10 @@ func applyConfigFile(fs *flag.FlagSet, path string, optional bool) (map[string]s
 	values, err := serversetup.Load(path)
 	if err != nil {
 		return nil, "", err
+	}
+	// Apply takes a key for every flag in fs; this one is command line only.
+	if _, ok := values[showServerPublicKeyFlag]; ok {
+		return nil, "", fmt.Errorf("serversetup: unknown option %q", showServerPublicKeyFlag)
 	}
 	retired, err := serversetup.Apply(fs, values)
 	if err != nil {

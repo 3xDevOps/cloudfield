@@ -4,6 +4,9 @@
 *
 !go.mod
 !go.sum
+!LICENSE
+!NOTICE
+!scripts/go-notices.sh
 !cmd/aether-edge/
 !internal/
 !wire/

@@ -48,7 +48,8 @@ func TestADigestDropsARunWhoseOwnerLostTheWorkspace(t *testing.T) {
 	h := newHarness(t)
 	phone := h.subscribe(h.ada)
 	run := h.run(h.ada, "Upgrade the linter", domain.LaunchACP)
-	h.finish(run)
+	h.quietForHalfHour()
+	h.liveFailure(run)
 	h.eventuallyQueued(h.ada, 1)
 
 	if err := h.db.RevokeWorkspaceGrant(h.ctx, h.ws.ID, h.ada.ID, ""); err != nil {

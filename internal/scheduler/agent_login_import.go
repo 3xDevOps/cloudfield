@@ -19,12 +19,12 @@ var ErrLoginKept = errors.New("an imported login is only ever added, never writt
 // ImportLogin adds a login of agent named name to member's from a sign-ins
 // file, as a sign-in adds one: credentials becomes its sign-in file, its
 // kind is read from those bytes and must be a subscription, and recorded,
-// the account the file says it is, is what it records. It arrives off for
-// shares and last in the order. A login of that name, or one recorded as
+// the account the file says it is, is what it records. It arrives last
+// in the order. A login of that name, or one recorded as
 // the same account, refuses it with ErrLoginKept. With dryRun it only
 // checks those.
 func (s *Scheduler) ImportLogin(ctx context.Context, member domain.MemberID, agent, name string, credentials []byte, recorded memberhome.LoginIdentity, dryRun bool) (domain.AgentLogin, error) {
-	if s.cfg.Operator.Current().Settings.KeysOnly(agent, true, false) {
+	if s.cfg.Operator.Current().Settings.KeysOnly(agent, true) {
 		return domain.AgentLogin{}, errors.New("added logins set by your operator")
 	}
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {

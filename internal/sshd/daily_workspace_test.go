@@ -630,6 +630,13 @@ func TestSubsessionsCardOnlyTurnsOff(t *testing.T) {
 		t.Fatalf("off card = %+v", off)
 	}
 	mustAdminCard(t, e, e.member.ID, protocol.MethodChildSettings, protocol.ChildSettingsParams{Choice: &protocol.ChildChoiceSetting{Harness: "claude"}})
+	foreign := protocol.ChildSettingsParams{Choice: &protocol.ChildChoiceSetting{Harness: "claude", AccountMemberID: "other"}}
+	if _, perr := adminCardFor(t, e, e.member.ID, protocol.MethodChildSettings, foreign); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("foreign choice card = %v, want denied", perr)
+	}
+	if _, perr := e.srv.Local(e.member.ID).Call(t.Context(), protocol.MethodChildSettings, repoParams(t, foreign)); perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("foreign choice = %v, want denied", perr)
+	}
 	const want = "child.settings: only you turn subsessions on, in Settings → Subsessions; the Assistant turns them off"
 	for _, p := range []protocol.ChildSettingsParams{
 		{Enabled: new(true)},

@@ -560,7 +560,12 @@ func TestTransferOwner(t *testing.T) {
 	if err := a.TransferOwner(next); err == nil || !strings.Contains(err.Error(), "claim code") {
 		t.Fatalf("transfer of a server without an owner = %v, want refused", err)
 	}
-	if err := a.state.writeOwner(testOwner); err != nil {
+	use := testUse
+	use.ProvisioningSHA256 = strings.Repeat("b", 64)
+	if err := a.state.beginFirstOwner(use); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.state.finishFirstOwner(testOwner); err != nil {
 		t.Fatal(err)
 	}
 	// The transfer stands only once the edge answers that it recorded it.
@@ -582,6 +587,9 @@ func TestTransferOwner(t *testing.T) {
 	}
 	if owner, _ := a.state.Owner(); owner == nil || *owner != testOwner {
 		t.Fatalf("owner after a refused transfer = %+v, want the previous one", owner)
+	}
+	if ok, err := a.state.OriginalFirstOwner(use.StatementID, use.ProvisioningSHA256, use.Owner); err != nil || !ok {
+		t.Fatalf("original owner after a refused transfer = %v, %v", ok, err)
 	}
 	if err := transfer(""); err != nil {
 		t.Fatal(err)

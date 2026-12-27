@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func TestStorePathReadsEitherDatabaseName(t *testing.T) {
@@ -80,7 +81,7 @@ func TestStoreOpenedThroughTheOldNameWritesBesideTheRealFile(t *testing.T) {
 	}
 	dir := t.TempDir()
 	real := filepath.Join(dir, "cloudfield.db")
-	db, err := store.Open(real)
+	db, err := storetest.Open(real)
 	if err != nil {
 		t.Fatal(err)
 	}

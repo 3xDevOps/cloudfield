@@ -14,12 +14,10 @@ function resetIn(at: string, now: number): string {
   return `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`
 }
 
-/** A login's run-out, a warning unless it is only at the limit its owner set. */
 export function LimitLine({ name, limit }: { name?: string; limit: LoginLimit }) {
-  const own = limit.own !== undefined
   return (
-    <span className={cn('flex items-center gap-1.5 text-ui-sm wrap-anywhere', own ? 'text-muted' : 'text-text')}>
-      {!own && <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />}
+    <span className="flex items-center gap-1.5 text-ui-sm wrap-anywhere text-text">
+      <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />
       {name ? `${name}: ${limit.words}` : limit.words}
     </span>
   )

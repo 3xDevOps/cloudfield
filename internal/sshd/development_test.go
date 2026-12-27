@@ -101,9 +101,7 @@ func TestDevelopmentReadsRequireSteerAndAccountUse(t *testing.T) {
 	if _, err := local.Call(t.Context(), protocol.MethodDevTerminalList, raw); err == nil || err.Code != protocol.CodeDenied {
 		t.Fatalf("read without account-use = %v", err)
 	}
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, other.ID)
 	if _, err := local.Call(t.Context(), protocol.MethodDevTerminalList, raw); err != nil {
 		t.Fatal(err)
 	}
@@ -171,13 +169,11 @@ func TestDevelopmentShellIncarnationAndSurfaceGeneration(t *testing.T) {
 	}
 }
 
-func TestDevelopmentBrowserIdleStreamClosesOnAccountRevocation(t *testing.T) {
+func TestDevelopmentBrowserIdleStreamClosesOnSteerRevocation(t *testing.T) {
 	e := newTestEnv(t, nil)
 	installDevelopmentTestService(e)
 	_, other := addMember(t, e, "browser observer", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, other.ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	stream, err := e.srv.Local(other.ID).BrowserFrames(ctx, protocol.DevBrowserStreamRequest{DevBrowserPageTarget: protocol.DevBrowserPageTarget{DevBrowserTarget: protocol.DevBrowserTarget{DevRunParams: protocol.DevRunParams{RunID: string(e.run.ID)}, SessionID: "browser"}, PageID: "page", PageRevision: 1}})
@@ -185,13 +181,13 @@ func TestDevelopmentBrowserIdleStreamClosesOnAccountRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = stream.Close() }()
-	if _, revokeErr := e.store.RevokeAccountShare(t.Context(), e.member.ID, other.ID); revokeErr != nil {
+	if revokeErr := e.store.SetRunProtected(t.Context(), e.run.ID, true); revokeErr != nil {
 		t.Fatal(revokeErr)
 	}
 	_, err = stream.Read(make([]byte, 1))
 	var exit *protocol.RemoteExitError
 	if !errors.As(err, &exit) || exit.Status != protocol.AttachExitSteerRevoked {
-		t.Fatalf("idle account revocation = %v", err)
+		t.Fatalf("idle steer revocation = %v", err)
 	}
 }
 
@@ -633,9 +629,7 @@ func (s *developmentBrowserStreamService) BrowserFrames(ctx context.Context, _ d
 func TestDevelopmentBrowserStalledSSHTransportReleasesSubscription(t *testing.T) {
 	e := newTestEnv(t, nil)
 	key, member := addMember(t, e, "stalled browser viewer", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, member.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, member.ID)
 	service := &developmentBrowserStreamService{
 		developmentTestService: &developmentTestService{env: e},
 		frames:                 make(chan protocol.DevBrowserFrame, 1),
@@ -657,7 +651,7 @@ func TestDevelopmentBrowserStalledSSHTransportReleasesSubscription(t *testing.T)
 		Data:     []byte("pixels"),
 	}
 	waitDevelopmentSignal(t, raw.blocked, 3*time.Second, "outgoing browser frame")
-	if _, err := e.store.RevokeAccountShare(t.Context(), e.member.ID, member.ID); err != nil {
+	if err := e.store.SetRunProtected(t.Context(), e.run.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	waitDevelopmentSignal(t, streamCtx.Done(), 3*time.Second, "browser context cancellation")

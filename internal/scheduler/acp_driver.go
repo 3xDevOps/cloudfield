@@ -23,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/codexapp"
 	"github.com/3xDevOps/cloudfield/internal/coordhooks"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -287,7 +288,12 @@ func (d *acpDriver) Deliver(ctx context.Context, run *domain.Run, _ *domain.Memb
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ptyhost.ErrNoSession, err)
 	}
-	return d.prompt(ctx, sess, run, prompt, steer, delivered)
+	outcome, err := d.prompt(ctx, sess, run, prompt, steer, delivered)
+	// A new conversation took the session's place before it had the prompt.
+	if errors.Is(err, acphost.ErrPromptUnsent) && d.hold(ctx, run, prompt, steer, delivered) {
+		return acphost.OutcomeQueued, nil
+	}
+	return outcome, err
 }
 
 func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *domain.Run, prompt domain.AgentPrompt, steer bool, delivered func(error)) (string, error) {
@@ -350,15 +356,32 @@ func (d *acpDriver) prompt(ctx context.Context, sess *acphost.Session, run *doma
 	if brief != "" {
 		blocks = append(blocks, instructionsBlock(brief))
 	}
+	member := slices.Clip(blocks)
+	// The waits the prompt leaves held, as they stand when it is sent.
+	withHeld := func(ctx context.Context) []acp.ContentBlock {
+		if line := d.s.heldLine(ctx, run.ID, prompt.Text); line != "" {
+			return append(member, instructionsBlock(line))
+		}
+		return member
+	}
+	blocks = withHeld(ctx)
+	rebuild := func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+		return withHeld(ctx), func() {}
+	}
 	if instructions.text != "" {
-		ctx = acphost.WithRebuild(ctx, d.rebuildInstructions(run.ID, slices.Clip(blocks), instructions, settleInstructions))
+		again := d.rebuildInstructions(run.ID, instructions, settleInstructions)
+		rebuild = func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+			return again(ctx, withHeld(ctx))
+		}
 		blocks = append(blocks, instructionsBlock(instructions.text))
 	}
+	ctx = acphost.WithRebuild(ctx, rebuild)
 	// A frozen agent cannot answer a steer.
 	steer = steer && !d.s.standsStill(run.ID)
 	receipt, err := sess.Prompt(acphost.WithTag(ctx, prompt.MessageID), blocks, steer, func(queued bool, taken error) {
 		settle(taken)
 		if taken == nil {
+			d.s.promptAccepted(run.ID)
 			if answerErr := d.s.answerReached(run.ID, sent); answerErr != nil {
 				slog.Warn("scheduler: a member's message reached the agent", "run", run.ID, "error", answerErr)
 			}
@@ -562,13 +585,13 @@ func (d *acpDriver) ownInstructions(ctx context.Context, run domain.RunID, c *cl
 }
 
 // rebuildInstructions gives a prompt that waited for a turn to end, whose
-// own blocks are member, the instructions c it took as ownInstructions
+// other blocks are member, the instructions c it took as ownInstructions
 // gives them when it is sent. When it cannot, the prompt goes without
 // them and settle gives them back to the next one; a later send of the
 // same prompt goes without them too.
-func (d *acpDriver) rebuildInstructions(run domain.RunID, member []acp.ContentBlock, c *claimedInstructions, settle func(error)) acphost.Rebuild {
+func (d *acpDriver) rebuildInstructions(run domain.RunID, c *claimedInstructions, settle func(error)) acphost.Rebuild {
 	var gaveBack atomic.Bool
-	return func(ctx context.Context, _ []acp.ContentBlock) ([]acp.ContentBlock, func()) {
+	return func(ctx context.Context, member []acp.ContentBlock) ([]acp.ContentBlock, func()) {
 		if gaveBack.Load() {
 			return member, func() {}
 		}
@@ -656,7 +679,7 @@ func (d *acpDriver) packSurviving(ctx context.Context, entry *supervised, reason
 	// A message whose instructions carry a pack holds the ownership held
 	// here while it is sent, so a pack still waiting is still owed.
 	if !owed && (latest == nil || latest.FirstMessage != store.KnowledgeFirstMessageWaiting) {
-		profile, _, perr := d.s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+		profile, _, perr := d.s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 		if perr != nil {
 			return perr
 		}
@@ -994,13 +1017,19 @@ func (d *acpDriver) openRestored(ctx context.Context, entry *supervised, how acp
 // launch that claims the spare goes on from there as a new session's does:
 // the agent hears of its first conversation then, in the checkout and with
 // the instructions of that launch. An agent that refuses it is started again.
-func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen) (err error) {
+func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen) error {
+	return d.openAgent(parent, entry, how, nil)
+}
+
+func (d *acpDriver) openAgent(parent context.Context, entry *supervised, how acpOpen, change *harnessSwitch) (err error) {
 	ctx, cancel := context.WithTimeout(parent, acpConnectTimeout)
 	defer cancel()
 	// A launch's open gives its first delivery under the hold of the
 	// session's ownership that the launch took.
 	var releaseOwner func()
-	if how == openNew {
+	if change != nil {
+		releaseOwner = change.releaseOwner
+	} else if how == openNew {
 		releaseOwner = d.s.takeLaunchHold(entry.runID)
 	}
 	defer func() {
@@ -1027,17 +1056,30 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	if held == nil {
 		if stopErr := d.stopAdapterLocked(ctx, entry.runID); stopErr != nil {
+			if change != nil {
+				return stopErr
+			}
 			slog.Warn("scheduler: stop the previous ACP server", "run", entry.runID, "error", stopErr)
 		}
 	}
 
+	if change != nil {
+		intent := &harnessIntent{Target: change.Harness, PreviousMode: d.s.recordedMode(entry.runID), Since: time.Now().UTC()}
+		if err = d.persist(entry, func() { entry.harnessIntent = intent }); err != nil {
+			return fmt.Errorf("record the agent switch: %w", err)
+		}
+	}
 	d.s.mu.Lock()
 	paused, cid, coordDir, cachedSession, task, home := entry.paused, entry.containerID, entry.coordDir, entry.agentSessionID, entry.task, entry.home
 	resuming := entry.resuming
 	oneShot := entry.launchMode == domain.LaunchHeadless
 	marked := entry.usageLimit != ""
 	kept := entry.agentKeeper != nil
-	chosen := entry.conversationChosen
+	chosen, intent := entry.conversationChosen, entry.harnessIntent
+	if change != nil {
+		cachedSession, chosen = "", true
+	}
+	switched := entry.adapterHarness != "" || change != nil
 	d.s.mu.Unlock()
 	if paused && how != openTakeUp {
 		// Docker cannot exec into a frozen container; Resume connects. A
@@ -1067,7 +1109,12 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			ahead = nil
 		}
 	}
-	a, err := d.agentCommand(ctx, entry.runID)
+	var a *agentCommand
+	if change != nil {
+		a = change.command
+	} else {
+		a, err = d.agentCommand(ctx, entry.runID)
+	}
 	if err == nil {
 		err = d.s.checkMountedCodex(ctx, a.run, cid, home)
 	}
@@ -1087,9 +1134,12 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	run, profile, adapter, command, managed := a.run, a.profile, a.adapter, a.command, a.managed
 	sessionID := cmp.Or(run.HarnessSessionID, cachedSession)
-	unwound := d.s.owedUnwind(entry.runID)
-	if unwound != nil {
-		sessionID = unwound.Conversation
+	var unwound *acphost.Unwind
+	if change == nil {
+		unwound = d.s.owedUnwind(entry.runID)
+		if unwound != nil {
+			sessionID = unwound.Conversation
+		}
 	}
 	// A session that had a turn and records no conversation gets a new one
 	// with a brief of the earlier one, never its task again; so does one a
@@ -1114,8 +1164,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// keeper of the unfinished open holds.
 	fresh := how == openNew || (how == openRestore || how == openContinue || how == openWake) && sessionID == "" && !replaced
 	mode := profile.ACPMode
-	if fresh {
+	if fresh || change != nil {
 		sessionID = ""
+	} else if intent != nil {
+		// An uncommitted agent may have already logged its own mode.
+		mode = cmp.Or(intent.PreviousMode, mode)
 	} else if recorded := d.s.recordedMode(entry.runID); recorded != "" {
 		// A restored session may come back in the agent's default mode.
 		mode = recorded
@@ -1313,6 +1366,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	case keeper != nil:
 		_, _ = stderr.Write([]byte(keeper.State().Stderr))
 	default:
+		var env []string
 		if ahead != nil {
 			<-ahead.done
 			late := ahead.ctx.Err() != nil
@@ -1337,7 +1391,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			if err = d.stopStaleExec(ctx, entry); err != nil {
 				return err
 			}
-			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command)
+			if switched {
+				env, err = d.s.adapterEnvironment(ctx, run, profile)
+				if err != nil {
+					return err
+				}
+			}
+			exec, keeper, bridge, err = d.startKept(ctx, entry, managed, cid, adapter[0], command, env)
 		}
 		if err == nil {
 			break
@@ -1348,7 +1408,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		// A container staged before keepers existed has a binary without
 		// one: its adapter runs as before and ends with this process.
 		slog.Warn("scheduler: run the agent's ACP server under a keeper", "run", entry.runID, "error", err)
-		if exec, err = d.startDirect(ctx, entry, managed, cid, adapter[0], command, stderr); err != nil {
+		if exec, err = d.startDirect(ctx, entry, managed, cid, adapter[0], command, env, stderr); err != nil {
 			return err
 		}
 		stdout, stdin = exec.Attachment().Stdout(), exec.Attachment().Stdin()
@@ -1489,9 +1549,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		Confirm:         d.s.confirm,
 		OnState: func(st acphost.TurnState) {
 			<-published
-			// A turn the driver ends by closing its session reports
-			// interrupted, which would ask the member to continue a run
-			// they closed.
+			// Closing the session ourselves is not a turn interruption.
 			if d.stopping(r) {
 				return
 			}
@@ -1499,8 +1557,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				d.s.mu.Lock()
 				d.s.setUsageLimitLocked(entry, message)
 				d.s.mu.Unlock()
-				// The move stops this session, which waits for this
-				// callback to return.
+				// The session waits for this callback before it can stop.
 				d.s.goMove(func() { d.usageLimit(entry, r, oneShot, st, message) })
 				return
 			}
@@ -1558,18 +1615,24 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		OnTitle:    func(title string) { d.s.setRunTitle(runID, title) },
 		Cost:       cost,
 		OnSpend:    func(sp acphost.Spend) { d.charge(entry, sp) },
-		OnUsageCredits: func(using bool) {
-			d.s.UsageCredits(run.Account(), run.Harness, using)
-		},
 		OnCleared: func() {
 			if c := d.s.coordinationSeam(); c != nil && c.enabled {
 				c.svc.ConversationCleared(runID)
 			}
 		},
+		OnTurnEnd: func(stop string) {
+			if !oneShot {
+				d.turnEnded(entry, stop)
+			}
+		},
+		Files:       d.s.turnFiles(run, profile),
 		OnPart:      func(name string) { runtime.Part(ctx, name) },
 		Adopt:       adopt,
 		Hold:        run.Spare,
 		Initialized: initialized,
+	}
+	if change != nil {
+		cfg.AgentChange = &change.AgentChange
 	}
 	if build, ok := ctx.Value(buildKey{}).(*sandboxBuild); ok {
 		cfg.OnFirstProgress = func(at time.Time) { build.firstOutput("enhanced", at) }
@@ -1610,6 +1673,12 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	if adopt != nil {
 		runtime.Part(ctx, "adopt")
 	}
+	if err == nil && change != nil {
+		err = d.s.cfg.Store.SetRunHarness(ctx, runID, run.MemberID, run.Harness, sess.SessionID(), run.AccountLoginPerUse)
+		if err != nil {
+			_ = sess.Close()
+		}
+	}
 	if err != nil {
 		close(published)
 		// watch starts only after the conversation opens. An exit frame
@@ -1637,7 +1706,11 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		} else {
 			d.forget(entry, exec)
 		}
-		return adapterError(fmt.Errorf("open the agent conversation: %w", err), stderr)
+		err = fmt.Errorf("open the agent conversation: %w", err)
+		if late, ok := errors.AsType[*acphost.NoAnswerError](err); ok && run.Harness == "codex" && late.Method == acp.AgentMethodInitialize {
+			err = fmt.Errorf("%w; %s", err, codexapp.ReadsSaved)
+		}
+		return adapterError(err, stderr)
 	}
 	if starting != nil {
 		d.s.startedPack(ctx, owned, starting, nil)
@@ -1679,7 +1752,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	// Recorded once the session is set up: a restart that finds none opens
 	// the run's first session again.
-	if id := sess.SessionID(); id != run.HarnessSessionID {
+	if id := sess.SessionID(); change == nil && id != run.HarnessSessionID {
 		if err := d.s.cfg.Store.SetRunAgentSession(ctx, runID, id); err != nil {
 			slog.Warn("scheduler: record agent session", "run", runID, "error", err)
 		}
@@ -1687,6 +1760,13 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	started := adopt == nil && sess.SessionID() != sessionID
 	d.record(entry, func() {
 		entry.agentSessionID, entry.conversationLeft = sess.SessionID(), false
+		entry.harnessIntent = nil
+		if change != nil {
+			entry.harness, entry.adapterHarness, entry.conversationChosen = run.Harness, run.Harness, true
+			entry.agentCost, entry.agentCostUnknown = 0, false
+			entry.sideBoundary = &standardSideBoundary{Since: intent.Since}
+			entry.sessionLostAt, entry.authLostAt = time.Time{}, time.Time{}
+		}
 		if started {
 			entry.ownConversation = sess.SessionID()
 		}
@@ -1700,14 +1780,42 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	case started && sessionID != "":
 		d.s.publishAgentNote(ctx, run.WorkspaceID, runID, "", fmt.Sprintf(
 			"started a new conversation: the agent restores none, as its ACP server declared neither session/resume nor session/load, so %s was not continued", sessionID))
+	case change != nil:
+		d.s.publishAgentNote(ctx, run.WorkspaceID, runID, run.MemberID, "switched from "+change.Previous+" to "+run.Harness)
 	case replaced && !left && unwound == nil:
 		d.s.publishTimeline(ctx, run.WorkspaceID, runID, "", events.TimelineNote, "started a new conversation: the session recorded none to restore")
 	}
 	// A conversation that took the place of an earlier one is told of it
 	// with the first prompt it answers, whatever restarts before that.
 	var brief string
-	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) && (chosen && unwound == nil || acphost.EarlierTurn(sess.Log())) {
-		brief = d.s.conversationBrief(ctx, run)
+	firstMessage := task == ""
+	if !oneShot && !inFlight && !acphost.Answered(sess.Log()) {
+		var notCarried string
+		last, readErr := sess.Log().LastAgentChange()
+		// A replacement agent never got the launch instructions, even
+		// if the sandbox was rebuilt. A mode switch resumes the same agent.
+		if last.AgentChange != nil && last.AgentChange.Harness == run.Harness {
+			firstMessage = true
+		}
+		switch {
+		case readErr != nil:
+			slog.Warn("scheduler: omit the brief because the last agent change could not be read", "run", runID, "error", readErr)
+		case last.AgentChange != nil && last.AgentChange.Harness != run.Harness:
+			// A failed switch left the previous conversation in place.
+		case last.AgentChange != nil && !last.AgentChange.CarryContext:
+			// A subsequent recovery can summarize work since the opt-out,
+			// never the earlier task, reports or messages.
+			if sess.Log().TurnStartSeq() > last.Seq && acphost.LastItem(sess.Log(), acphost.KindReset).Seq > last.Seq {
+				brief, notCarried = d.s.conversationBrief(ctx, run, last.Time)
+			}
+		case chosen && unwound == nil || last.AgentChange != nil || acphost.EarlierTurn(sess.Log()):
+			brief, notCarried = d.s.conversationBrief(ctx, run, time.Time{})
+		}
+		if started && notCarried != "" {
+			if err := sess.Notice("info", "Started a new agent conversation", notCarried); err != nil {
+				slog.Warn("scheduler: record what the new conversation leaves out", "run", runID, "error", err)
+			}
+		}
 	}
 	if reopened, built := d.takeRebuilt(runID); built && !oneShot {
 		line := d.s.newSandboxLine(run, reopened, sessionID != "" && sess.SessionID() == sessionID)
@@ -1739,7 +1847,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			instructions, pending = d.s.armPack(ctx, owned, instructions, pack, &pendingPack{route: route, guide: guide, unpacked: unpacked})
 		}
 	}
-	if systemPrompt == "" && (task == "" && (fresh || !acphost.Answered(sess.Log())) || pending != nil) {
+	if systemPrompt == "" && (firstMessage && (fresh || !acphost.Answered(sess.Log())) || pending != nil) {
 		if pending == nil && !packed {
 			route := launchRoute(channelFirstMessage)
 			if !fresh {
@@ -1775,6 +1883,9 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// After the session is published: a prompt sent meanwhile is parked
 	// behind those the open hands on, or finds the session.
 	d.s.setConversationError(entry, "", false)
+	if started {
+		d.s.refusalsOver(entry)
+	}
 	if held == nil {
 		go d.watch(entry, r)
 	}
@@ -1912,9 +2023,9 @@ func taskBlocks(task, instructions string, packed bool) []acp.ContentBlock {
 	return []acp.ContentBlock{acp.TextBlock(task), instructionsBlock(instructions)}
 }
 
-// instructionsBlock carries run instructions, or a conversation's brief,
-// held for a later prompt to the agent, opening with a blank line after
-// the prompt's text; the transcript does not record it.
+// instructionsBlock carries run instructions or a conversation's brief held
+// for a later prompt to the agent, or a prompt's held waits. It opens with a blank
+// line after the prompt's text; the transcript does not record it.
 func instructionsBlock(instructions string) acp.ContentBlock {
 	return acphost.RecordAs(acp.TextBlock("\n\n"+instructions), "")
 }

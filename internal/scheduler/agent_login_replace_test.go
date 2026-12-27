@@ -164,23 +164,20 @@ func TestSignInAgainReplacesTheLoginInPlace(t *testing.T) {
 		if orderErr := e.db.OrderAgentLogins(ctx, e.member.ID, "claude", []domain.LoginID{work.ID, domain.DefaultLogin}); orderErr != nil {
 			t.Error(orderErr)
 		}
-		if limitErr := e.db.SetAgentLoginUsageLimit(ctx, e.member.ID, "claude", work.ID, 60); limitErr != nil {
-			t.Error(limitErr)
-		}
 		save(spec)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if login.ID != work.ID || login.Name != "job" || login.Automatic || !login.Shared || login.Position != 0 || login.UsageLimit != 60 {
-		t.Fatalf("login = %+v; want %s as renamed, automatic off, first, shared, usage limit 60", login, work.ID)
+	if login.ID != work.ID || login.Name != "job" || login.Automatic || login.Position != 0 {
+		t.Fatalf("login = %+v; want %s as renamed, automatic off, first", login, work.ID)
 	}
 	if len(reported) != 1 || reported[0].ID != work.ID {
 		t.Fatalf("reported %+v; want %s once", reported, work.ID)
 	}
 	logins, err := e.db.ListAgentLogins(ctx, e.member.ID, "claude")
-	if err != nil || len(logins) != 2 || logins[0].ID != work.ID || logins[0].Name != "job" || logins[0].Automatic || !logins[0].Shared {
-		t.Fatalf("logins = %+v, %v; want job first, automatic off, shared, and default", logins, err)
+	if err != nil || len(logins) != 2 || logins[0].ID != work.ID || logins[0].Name != "job" || logins[0].Automatic {
+		t.Fatalf("logins = %+v, %v; want job first, automatic off, and default", logins, err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, memberhome.LoginCredentials)); string(data) != againLoginFile {
 		t.Fatalf("credentials after = %s; want the new sign-in's", data)
@@ -277,14 +274,9 @@ func TestSignInAgainRunsTheKindTheLoginRecorded(t *testing.T) {
 	}
 }
 
-// A login that recorded no account is signed in again by a sign-in of its
-// kind, and turned off for shares, as agent.login.share off does.
-func TestSignInAgainOfALoginWithNoAccountTurnsSharesOff(t *testing.T) {
+func TestSignInAgainOfALoginWithNoRecordedAccount(t *testing.T) {
 	e := newSignInEnv(t)
 	work := e.addWork(t, true)
-	if !work.Shared {
-		t.Fatalf("work = %+v; want it shared before", work)
-	}
 	before := e.snapshot(t, work.ID)
 	if _, _, err := e.replace(t, work.ID, e.saving(t, "ada@example.test", "org-default", false)); err == nil ||
 		err.Error() != `this sign-in is the account and organisation your login "default" is signed in to, so your login "work" was not signed in again; sign in to the account it holds` {
@@ -296,8 +288,8 @@ func TestSignInAgainOfALoginWithNoAccountTurnsSharesOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	logins, listErr := e.db.ListAgentLogins(t.Context(), e.member.ID, "claude")
-	if listErr != nil || len(logins) != 2 || login.ID != work.ID || login.Shared || logins[1].Shared {
-		t.Fatalf("login = %+v, logins = %+v, %v; want work signed in again and off for shares", login, logins, listErr)
+	if listErr != nil || len(logins) != 2 || login.ID != work.ID {
+		t.Fatalf("login = %+v, logins = %+v, %v; want work signed in again", login, logins, listErr)
 	}
 	if identity, err := e.logins.Identity(e.member.ID, "claude", work.ID); err != nil || identity.Email != "ada@work.example.test" {
 		t.Fatalf("identity = %+v, %v; want the new sign-in's account", identity, err)
@@ -413,7 +405,7 @@ func TestSignInAgainOfAnotherMembersLoginIsNotFound(t *testing.T) {
 // Building a session's mounts of a login waits for its owner's logins'
 // lock, which a replace holds while it swaps the files.
 func TestMountsOfAnAddedLoginWaitForItsLock(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	profile, err := e.sched.addedLoginProfile(t.Context(), e.member.ID, e.member.ID, "claude")
 	if err != nil {

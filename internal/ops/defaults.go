@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -26,13 +27,6 @@ type savedFill struct {
 	Applied   []string
 	Skipped   []defaultSkip
 	Unchecked []defaultSkip
-	// modelCheckedOn is the account get checked the saved model on, when the
-	// launch used it and no note says it went unchecked.
-	modelCheckedOn string
-	// Account is the saved account, for a launch that names none, or
-	// AccountErr why it cannot be used.
-	Account    string
-	AccountErr error
 }
 
 func (f *savedFill) apply(field string) { f.Applied = append(f.Applied, field) }
@@ -51,15 +45,6 @@ func (f *savedFill) unchecked(field string, listErr error) {
 
 func (f savedFill) stamp(r *launchReceipt) {
 	r.DefaultsApplied, r.DefaultsSkipped, r.DefaultsUnchecked = f.Applied, f.Skipped, f.Unchecked
-}
-
-// startedOn notes the saved model unchecked when usage fallback started the
-// run on another account than the one get checked it on.
-func (f *savedFill) startedOn(account string) {
-	if f.modelCheckedOn != "" && account != "" && account != f.modelCheckedOn {
-		f.Unchecked = append(f.Unchecked, defaultSkip{Field: "model",
-			Reason: fmt.Sprintf("it was saved and checked for account %s, and usage fallback started the session on %s", f.modelCheckedOn, account)})
-	}
 }
 
 // savedDefaults reads the caller's saved launch choices for a launch that
@@ -89,83 +74,32 @@ func savedIssue(issues []protocol.LaunchDefaultIssue, field, value string) (stri
 	return issues[i].Reason, true
 }
 
-// agentLister lists, once per account, the agents a launch may use on it.
-func agentLister(ctx context.Context, read Call, book accountBook) func(account string) ([]protocol.AgentInfo, error) {
-	listed := map[string][]protocol.AgentInfo{}
-	return func(account string) ([]protocol.AgentInfo, error) {
-		if agents, ok := listed[account]; ok {
-			return agents, nil
-		}
-		param := account
-		if account == book.self() {
-			param = ""
-		}
+type agentLister func() ([]protocol.AgentInfo, error)
+
+func listAgents(ctx context.Context, read Call) agentLister {
+	return sync.OnceValues(func() ([]protocol.AgentInfo, error) {
 		var res protocol.AgentListResult
-		if err := read(ctx, protocol.MethodAgentList, protocol.AgentListParams{AccountMemberID: param}, &res); err != nil {
-			return nil, err
-		}
-		listed[account] = res.Agents
-		return res.Agents, nil
-	}
+		err := read(ctx, protocol.MethodAgentList, protocol.AgentListParams{}, &res)
+		return res.Agents, err
+	})
 }
 
 // launchSlots are the fields of a launch's input the saved choices may
 // fill.
 type launchSlots struct {
 	harness, mode, model, permission *string
-	account                          *accountChoice
 }
 
-// fillSaved fills each field in slots the caller left empty from saved,
-// explicit fields first, then saved, then the server's own defaults. An
-// unusable saved account fails the launch rather than starting it on
-// another; an unusable saved agent, mode or fallback member is skipped with
-// its reason. The agent and mode are checked on the account the launch
-// resolved to. get checked the model on the saved account, and only ever
-// reports it unknown, so a saved model is used and reported unchecked when
-// get could not check it or the launch uses another account; the agent
-// refuses a model it does not offer when the run starts.
-func fillSaved(saved protocol.LaunchDefaultsResult, slots launchSlots, agentsOn func(string) ([]protocol.AgentInfo, error), book accountBook) (savedFill, error) {
+// fillSaved skips unavailable agents and modes, but lets the agent check an unknown model.
+func fillSaved(saved protocol.LaunchDefaultsResult, slots launchSlots, agentsOn agentLister) (savedFill, error) {
 	var fill savedFill
 	d := saved.Defaults
-	if d.AccountMemberID != "" {
-		if reason, bad := savedIssue(saved.Invalid, "account_member_id", d.AccountMemberID); bad {
-			fill.AccountErr = invalid("saved account %s: %s; pass account_member_id or clear it", d.AccountMemberID, reason)
-		} else {
-			fill.Account = d.AccountMemberID
-		}
-	}
-	a := slots.account
-	if a.AccountMemberID == "" && d.AccountMemberID != "" {
-		if fill.AccountErr != nil {
-			return fill, fill.AccountErr
-		}
-		a.AccountMemberID = fill.Account
-		fill.apply("account_member_id")
-	}
-	if f := d.Fallback; f != nil && len(a.FallbackAccountMemberIDs) == 0 && !a.NoFallback {
-		switch f.Policy {
-		case protocol.FallbackOff:
-			a.NoFallback = true
-		case protocol.FallbackOrdered:
-			for _, id := range f.Order {
-				if reason, bad := savedIssue(saved.Invalid, "fallback.order", id); bad {
-					fill.skip("fallback_account_member_ids", id+": "+reason)
-					continue
-				}
-				a.FallbackAccountMemberIDs = append(a.FallbackAccountMemberIDs, id)
-			}
-			// An empty list is automatic fallback, which was not saved.
-			a.NoFallback = len(a.FallbackAccountMemberIDs) == 0
-		}
-		fill.apply("fallback")
-	}
 	if *slots.permission == "" && d.Permission != "" {
 		*slots.permission = d.Permission
 		fill.apply("permission")
 	}
 	if *slots.harness == "" && d.Agent != "" {
-		reason, err := agentRefused(d.Agent, a.AccountMemberID, agentsOn, book)
+		reason, err := agentRefused(d.Agent, agentsOn)
 		if reason != "" {
 			fill.skip("harness", reason)
 		} else {
@@ -186,7 +120,7 @@ func fillSaved(saved protocol.LaunchDefaultsResult, slots launchSlots, agentsOn 
 		return fill, nil
 	}
 	if *slots.mode == "" && choice.Mode != "" {
-		reason, err := modeRefused(*slots.harness, choice.Mode, a.AccountMemberID, agentsOn, book)
+		reason, err := modeRefused(*slots.harness, choice.Mode, agentsOn)
 		if reason != "" {
 			fill.skip("mode", reason)
 		} else {
@@ -198,14 +132,8 @@ func fillSaved(saved protocol.LaunchDefaultsResult, slots launchSlots, agentsOn 
 	if *slots.model == "" && choice.Model != "" {
 		*slots.model = choice.Model
 		fill.apply("model")
-		checked, launched := cmp.Or(d.AccountMemberID, book.self()), cmp.Or(a.AccountMemberID, book.self())
-		if checked != launched {
-			fill.Unchecked = append(fill.Unchecked, defaultSkip{Field: "model",
-				Reason: fmt.Sprintf("it was saved and checked for account %s, and this launch runs on %s", checked, launched)})
-		} else if reason, unknown := savedIssue(saved.Unknown, "agents."+*slots.harness+".model", choice.Model); unknown {
+		if reason, unknown := savedIssue(saved.Unknown, "agents."+*slots.harness+".model", choice.Model); unknown {
 			fill.Unchecked = append(fill.Unchecked, defaultSkip{Field: "model", Reason: reason})
-		} else {
-			fill.modelCheckedOn = checked
 		}
 	}
 	return fill, nil
@@ -215,8 +143,8 @@ func fillSaved(saved protocol.LaunchDefaultsResult, slots launchSlots, agentsOn 
 // A failed agent list is listErr, not a refusal: agent.list fails whole
 // when any one agent cannot be read, and run.launch checks the one asked
 // for.
-func agentOn(harness, account string, agentsOn func(string) ([]protocol.AgentInfo, error), book accountBook) (info protocol.AgentInfo, refusal string, listErr error) {
-	agents, err := agentsOn(cmp.Or(account, book.self()))
+func agentOn(harness string, agentsOn agentLister) (info protocol.AgentInfo, refusal string, listErr error) {
+	agents, err := agentsOn()
 	if err != nil {
 		return protocol.AgentInfo{}, "", err
 	}
@@ -229,8 +157,8 @@ func agentOn(harness, account string, agentsOn func(string) ([]protocol.AgentInf
 
 // agentRefused is why harness cannot launch on account, as
 // aether_launch_options says, or "".
-func agentRefused(harness, account string, agentsOn func(string) ([]protocol.AgentInfo, error), book accountBook) (string, error) {
-	info, reason, err := agentOn(harness, account, agentsOn, book)
+func agentRefused(harness string, agentsOn agentLister) (string, error) {
+	info, reason, err := agentOn(harness, agentsOn)
 	if reason != "" || err != nil {
 		return reason, err
 	}
@@ -239,8 +167,8 @@ func agentRefused(harness, account string, agentsOn func(string) ([]protocol.Age
 
 // modeRefused is why harness cannot start in mode on account, as
 // aether_launch_options lists its modes, or "".
-func modeRefused(harness, mode string, account string, agentsOn func(string) ([]protocol.AgentInfo, error), book accountBook) (string, error) {
-	info, reason, err := agentOn(harness, account, agentsOn, book)
+func modeRefused(harness, mode string, agentsOn agentLister) (string, error) {
+	info, reason, err := agentOn(harness, agentsOn)
 	if reason != "" || err != nil {
 		return reason, err
 	}

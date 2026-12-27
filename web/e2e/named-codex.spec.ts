@@ -10,12 +10,12 @@ for (const width of [390, 1440]) {
     const owner = await memberID(member)
     await page.setViewportSize({ width, height: 844 })
     const agent = { name: 'codex', display_name: 'Codex', source: 'shipped', installed: true, login_found: false, api_key_login: true, login_command: 'codex login --device-auth' }
-    const work = { id: 'lgn-work0000001', name: 'work', kind: 'subscription', automatic: false, shared: false, position: 1 }
+    const work = { id: 'lgn-work0000001', name: 'work', kind: 'subscription', automatic: false, position: 1 }
     const project = { ...work, id: 'lgn-project0001', name: 'project', kind: 'api_key', per_use: true, position: 2 }
     await page.route('**/api/v1/agent.list', (route) => route.fulfill({ json: { agents: [agent] } }))
     await page.route('**/api/v1/agent.models', (route) => route.fulfill({ json: { models: [] } }))
     await page.route('**/api/v1/agent.login.list', (route) => route.fulfill({ json: {
-      agent: 'codex', logins: [{ id: 'default', name: 'default', automatic: true, shared: true, position: 0 }, work, project],
+      agent: 'codex', logins: [{ id: 'default', name: 'default', automatic: true, position: 0 }, work, project],
     } }))
     await page.route('**/api/v1/account.usage', (route) => route.fulfill({ json: {
       account_member_id: owner, login: work.id,
@@ -52,7 +52,7 @@ for (const width of [390, 1440]) {
     await expect(launch.getByRole('meter')).toHaveCount(0)
     const sent = page.waitForRequest('**/api/v1/run.launch')
     await launch.getByRole('button', { name: 'Launch', exact: true }).click()
-    expect((await sent).postDataJSON()).toMatchObject({ harness: 'codex', login: project.id, no_fallback: true })
+    expect((await sent).postDataJSON()).toMatchObject({ harness: 'codex', login: project.id })
     await expect(launch.getByText('Launch failed')).toBeVisible()
   })
 }

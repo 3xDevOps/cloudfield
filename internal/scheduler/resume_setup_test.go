@@ -308,7 +308,7 @@ func TestResumeWaitingForSetup(t *testing.T) {
 		defer b.timer.Stop()
 		ctx = context.WithValue(ctx, buildKey{}, b)
 		time.Sleep(time.Minute)
-		release, err := s.lockRunCaches(ctx, first.MemberID, first.MemberID)
+		release, err := s.lockRunCaches(ctx, first.MemberID)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -68,8 +68,8 @@ func (s *Service) keptNotice(ctx context.Context, c *domain.ChildReservation, ke
 	cli := s.cfg.Runs.RunCLI(ctx, c.ParentRunID)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Cloudfield keeps the checkout of your subsession %s (%s), which ended: it holds work no branch has.", c.RunID, c.Purpose)
-	fmt.Fprintf(&b, "\nTo delete the checkout with that work, which cannot be undone: %s subsession discard --run-id %s", cli, c.RunID)
-	b.WriteString("\nIf the work matters, leave it: Cloudfield keeps the checkout, and asks your session's owner about it once your session ends. They can resume the subsession to save the work.")
+	b.WriteString("\nKeep the checkout if the work matters or you are unsure. Mention any unpublished work that matters in your report to the owner, with the subsession ID so they can resume it.")
+	fmt.Fprintf(&b, "\nOnly if the work is disposable, delete it permanently with: %s subsession discard --run-id %s", cli, c.RunID)
 	for _, row := range kept {
 		fmt.Fprintf(&b, "\nBranch %s: %s", row.Branch, row.Failure)
 	}

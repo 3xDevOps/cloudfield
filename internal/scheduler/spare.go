@@ -54,7 +54,6 @@ type runHider interface {
 type spareTarget struct {
 	workspace  domain.WorkspaceID
 	harness    string
-	account    domain.MemberID
 	permission domain.Permission
 	limits     domain.RunLimits
 	// subsession is the kind another session starts, whichever session:
@@ -149,12 +148,12 @@ type memberSpare struct {
 // removes the spare it takes.
 func spareTargetOf(run *domain.Run, ws *domain.Workspace, opts domain.LaunchOptions, profile harness.Profile, subsession bool) (spareTarget, bool) {
 	target := spareTarget{
-		workspace: run.WorkspaceID, harness: run.Harness, account: run.AccountMember(),
+		workspace: run.WorkspaceID, harness: run.Harness,
 		// No tier named is the default tier.
 		permission: cmp.Or(run.Permission, domain.PermissionDefault), limits: run.Limits, subsession: subsession,
 	}
 	return target, run.Mode == domain.LaunchACP && run.ACP && !profile.ACPEffortArgs && len(profile.ModelLaunchEnv(run.Model)) == 0 &&
-		run.RequestedAccountMemberID == "" && run.AccountLogin == "" && !run.AccountLoginPerUse &&
+		run.AccountMember() == run.MemberID && personalAccount(run) && run.RequestedAccountMemberID == "" && run.AccountLogin == "" && !run.AccountLoginPerUse &&
 		len(run.Extras) == 0 && run.LinearIssueURL == "" && opts.Base == nil && !opts.Intent && (opts.FromCommit == "") == !subsession &&
 		(!subsession || ws.Environment.SetupPolicy.Script == "")
 }
@@ -313,8 +312,8 @@ func (s *Scheduler) goSpares(member domain.MemberID) {
 // launch of it.
 func (s *Scheduler) makeSpare(ctx context.Context, sp *spare) bool {
 	began := time.Now()
-	_, err := s.launch(ctx, sp.target.workspace, sp.member, sp.target.account, "", sp.target.harness, domain.LaunchACP, domain.LaunchOptions{
-		Permission: sp.target.permission, Limits: sp.target.limits, RequestedAccount: sp.target.account,
+	_, err := s.launch(ctx, sp.target.workspace, sp.member, sp.member, "", sp.target.harness, domain.LaunchACP, domain.LaunchOptions{
+		Permission: sp.target.permission, Limits: sp.target.limits, RequestedAccount: sp.member,
 	}, sp)
 	s.mu.Lock()
 	run := sp.run
@@ -434,7 +433,7 @@ func (s *Scheduler) ReserveSpare(ctx context.Context, workspace domain.Workspace
 	}
 	// A launch that cannot be chosen now is refused when it is started.
 	account, opts, err := launch()
-	if err != nil {
+	if err != nil || account != member || opts.RequestedAccount != "" && opts.RequestedAccount != member || len(opts.Fallback.Order) != 0 {
 		return ""
 	}
 	// No spare stands in for any of these, and the launch captures a base
@@ -721,17 +720,13 @@ func (s *Scheduler) dropSpares(ctx context.Context, wait bool, match func(*spare
 	return len(removed) > 0
 }
 
-// DropSpares removes the spares kept for member and those their teammates
-// keep on member's account, and forgets what they were made for, so none is
-// made again before the next launch of that kind. With wait it returns once
-// their sandboxes are gone.
+// DropSpares forgets the member's previous launch kinds and removes the
+// spares kept for them. With wait it returns once their sandboxes are gone.
 func (s *Scheduler) DropSpares(ctx context.Context, member domain.MemberID, wait bool) {
 	s.mu.Lock()
-	for id, m := range s.members {
+	if m := s.members[member]; m != nil {
+		m.dropped++
 		for target, slot := range m.slots {
-			if id != member && target.account != member {
-				continue
-			}
 			// One with a spare goes with the sweep after dropSpares has
 			// taken that.
 			if slot.last = (time.Time{}); len(slot.spares) == 0 {
@@ -739,11 +734,8 @@ func (s *Scheduler) DropSpares(ctx context.Context, member domain.MemberID, wait
 			}
 		}
 	}
-	if m := s.members[member]; m != nil {
-		m.dropped++
-	}
 	s.mu.Unlock()
-	s.dropSpares(ctx, wait, func(sp *spare) bool { return sp.member == member || sp.target.account == member })
+	s.dropSpares(ctx, wait, func(sp *spare) bool { return sp.member == member })
 }
 
 // removeWorkspaceSpares removes the spares made in workspace before it is
@@ -834,7 +826,7 @@ func (s *Scheduler) specDigest(ctx context.Context, run *domain.Run, actor *doma
 	if err != nil {
 		return "", fmt.Errorf("scheduler: digest the session's sandbox: %w", err)
 	}
-	_, argv, err := s.launchProfile(ctx, run.MemberID, run.AccountMember(), run.Harness)
+	_, argv, err := s.launchProfile(ctx, run.HomeMember(), run.AccountMember(), run.Harness)
 	if err != nil {
 		return "", err
 	}

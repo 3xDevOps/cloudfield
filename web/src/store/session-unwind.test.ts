@@ -76,6 +76,15 @@ it('offers the undo of an unwind to the first message, and its messages again af
   expect(words(rowsOf(turns))).toEqual(['one', 're one'])
 })
 
+it('stops offering undo when another agent takes over, even before its first message', () => {
+  const one = turn(1, 'one')
+  const unwind = item('unwind', 1, { unwind: { from: one[0]!.seq, messages: 1 } })
+  const change = item('reset', 1, { agent_change: { previous: 'claude', harness: 'codex', carry_context: true } })
+  const turns = appendItems([], [...one, unwind, change])
+  expect(unwindsOf(turns)).toMatchObject({ undoable: undefined, start: change.seq })
+  expect(words(rowsOf(turns))).toContain('unwound 1')
+})
+
 it('offers only the message that started a turn', () => {
   const items = [item('turn_start', 1), say(1, 'user', 'start'), say(1, 'user', 'steered')]
   const rows = turnRows({ turn: 1, items, closed: false })

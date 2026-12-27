@@ -115,12 +115,13 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const streamed = acp && !run.switching
   const autoWrite = useRef(automaticWrite)
   autoWrite.current = automaticWrite
+  // Switching agents keeps the run and its history, but the new agent has its own ACP snapshot.
   useEffect(() => {
     if (!streamed) return
     const unsubscribe = subscribeSession(useStore, runID, autoWrite.current)
     useStore.getState().touchAcpSession(runID, sessionStreamOpen)
     return unsubscribe
-  }, [streamed, runID])
+  }, [streamed, runID, run.harness])
   useEffect(() => {
     if (streamed && automaticWrite) allowSessionAutoWrite(runID)
   }, [streamed, automaticWrite, runID])

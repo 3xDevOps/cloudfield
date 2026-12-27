@@ -281,32 +281,26 @@ describe('agent login methods', () => {
     await api.agentLoginApiKey('fabricated', true, 'link-a')
     await api.agentLoginList('claude')
     await api.agentLoginAdd('claude', 'work')
-    await api.agentLoginAdd('claude', 'work', { shared: false, replace: 'lgn-old00000001' })
+    await api.agentLoginAdd('claude', 'work', { replace: 'lgn-old00000001' })
     await api.agentLoginResult('claude', 'lgn-new00000001')
     await api.agentLoginCancel('claude', 'lgn-new00000001')
     await api.agentLoginRename('claude', 'lgn-new00000001', 'office')
     await api.agentLoginRemove('claude', 'lgn-new00000001')
     await api.agentLoginOrder('claude', ['lgn-new00000001', 'default'])
     await api.agentLoginAutomatic('claude', 'default', false)
-    await api.agentLoginShare('claude', 'default', false)
-    await api.agentLoginUsageCredits('claude', 'default', true)
-    await api.agentLoginUsageLimit('claude', 'default', 60)
 
     expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(init?.body as string)])).toEqual([
       ['/api/v1/agent.login.api_key', { agent: 'codex', api_key: 'fabricated' }],
       ['/api/v1/agent.login.api_key', { agent: 'codex', api_key: 'fabricated', replace: true, gateway_link: 'link-a' }],
       ['/api/v1/agent.login.list', { agent: 'claude' }],
       ['/api/v1/agent.login.add', { agent: 'claude', name: 'work' }],
-      ['/api/v1/agent.login.add', { agent: 'claude', name: 'work', shared: false, replace: 'lgn-old00000001' }],
+      ['/api/v1/agent.login.add', { agent: 'claude', name: 'work', replace: 'lgn-old00000001' }],
       ['/api/v1/agent.login.result', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.cancel', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.rename', { agent: 'claude', login_id: 'lgn-new00000001', name: 'office' }],
       ['/api/v1/agent.login.remove', { agent: 'claude', login_id: 'lgn-new00000001' }],
       ['/api/v1/agent.login.order', { agent: 'claude', login_ids: ['lgn-new00000001', 'default'] }],
       ['/api/v1/agent.login.automatic', { agent: 'claude', login_id: 'default', automatic: false }],
-      ['/api/v1/agent.login.share', { agent: 'claude', login_id: 'default', shared: false }],
-      ['/api/v1/agent.login.usage_credits', { agent: 'claude', login_id: 'default', usage_credits: true }],
-      ['/api/v1/agent.login.usage_limit', { agent: 'claude', login_id: 'default', usage_limit: 60 }],
     ])
     expect(api.agentLoginSocket('lgn-new00000001')).toContain('/ws/terminal?agent_login=lgn-new00000001&token=tok_logins')
   })

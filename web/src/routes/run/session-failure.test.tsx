@@ -423,7 +423,7 @@ describe('open in Standard', () => {
     expect(screen.getByText(/End this session and free its sandbox/i)).toBeDefined()
     screen.getByRole('button', { name: 'Copy Standard command' }).focus()
     await user.keyboard('{Enter}')
-    expect(copy).toHaveBeenCalledExactlyOnceWith('cloudfield session "review the tests" --agent codex --mode standard --login work --no-fallback')
+    expect(copy).toHaveBeenCalledExactlyOnceWith('cloudfield session "review the tests" --agent codex --mode standard --login work')
     expect(launch).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
   })
@@ -468,11 +468,11 @@ describe('open in Standard', () => {
     const launch = vi.spyOn(api, 'runLaunch').mockRejectedValue(new Error('private login unavailable'))
     const close = vi.spyOn(api, 'runClose')
     const error = vi.spyOn(toast, 'error')
-    renderCallout(adapterFailure, { ...namedKey, fallback_account_member_ids: ['mem_bob'] }, switchable)
+    renderCallout(adapterFailure, namedKey, switchable)
     screen.getByRole('button', { name: 'Open in Standard' }).focus()
     await user.keyboard('{Enter}')
     const dialog = await screen.findByRole('alertdialog')
-    expect(dialog.textContent).toMatch(/private Codex login work.*no fallback.*this session stays open.*same task.*without merging.*history/i)
+    expect(dialog.textContent).toMatch(/private Codex login work.*this session stays open.*same task.*without merging.*history/i)
     expect(dialog.textContent).toContain('billed per use')
     const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start a Standard session' })
     await waitFor(() => expect(start.disabled).toBe(false))
@@ -481,7 +481,7 @@ describe('open in Standard', () => {
     expect(document.activeElement).toBe(start)
     await user.keyboard('{Enter}')
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('private login unavailable')))
-    expect(launch).toHaveBeenCalledExactlyOnceWith({ workspace_id: run().workspace_id, task: run().task, harness: 'codex', mode: 'tui', login: namedCodex.account_login, no_fallback: true })
+    expect(launch).toHaveBeenCalledExactlyOnceWith({ workspace_id: run().workspace_id, task: run().task, harness: 'codex', mode: 'tui', login: namedCodex.account_login })
     expect(close).not.toHaveBeenCalled()
   })
 
@@ -507,12 +507,12 @@ describe('open in Standard', () => {
     expect(launch).not.toHaveBeenCalled()
   })
 
-  it('relaunches on the account, fallback, child-run setting and repositories of the run it replaces', async () => {
+  it('relaunches with the child-run setting and repositories of the run it replaces', async () => {
     const launch = vi.spyOn(api, 'runLaunch').mockResolvedValue(run({ id: 'run_2', status: 'running' }))
     vi.spyOn(api, 'runClose').mockResolvedValue(run({ id: 'run_1', status: 'completed' }))
     const record = runRecords(run({
       id: 'run_1', harness: 'claude', status: 'running', member_id: 'mem-me', account_member_id: 'mem-me', requested_account_member_id: 'mem-ada',
-      model: 'opus', fallback_account_member_ids: ['mem-me'], children: 'off',
+      model: 'opus', children: 'off',
       repos: [{ workspace_id: 'ws-1', name: 'api', path: '/repos/api', branch: 'b', primary: true }, { workspace_id: 'ws-2', name: 'web', path: '/repos/web', branch: 'b', primary: false }],
     })).run_1!
     const session = { turns: [{ items: [{ kind: 'notice', notice: { title: 'Enhanced agent failed' } }] }], live: false } as unknown as AcpSession
@@ -523,7 +523,7 @@ describe('open in Standard', () => {
     await startStandard()
     await waitFor(() => expect(launch).toHaveBeenCalledWith({
       workspace_id: record.workspace_id, task: record.task, harness: 'claude', mode: 'tui', model: 'opus',
-      account_member_id: 'mem-ada', fallback_account_member_ids: ['mem-me'], children: 'off', extra_workspace_ids: ['ws-2'],
+      children: 'off', extra_workspace_ids: ['ws-2'],
     }))
   })
 
@@ -586,7 +586,7 @@ describe('open in Standard', () => {
   it("launches a teammate's run on the viewer's own account and settings", async () => {
     const launch = vi.spyOn(api, 'runLaunch').mockResolvedValue(run({ id: 'run_2', status: 'running' }))
     vi.spyOn(api, 'runClose').mockResolvedValue(run({ id: 'run_1', status: 'completed' }))
-    const record = runRecords(run({ id: 'run_1', harness: 'claude', status: 'running', member_id: 'mem-ada', account_member_id: 'mem-carol', no_fallback: true, children: 'on' })).run_1!
+    const record = runRecords(run({ id: 'run_1', harness: 'claude', status: 'running', member_id: 'mem-ada', account_member_id: 'mem-carol', children: 'on' })).run_1!
     const session = { turns: [{ items: [{ kind: 'notice', notice: { title: 'Enhanced agent failed' } }] }], live: false } as unknown as AcpSession
     useStore.setState({ acpSessions: { run_1: session }, info: { member: { id: 'mem-me' } } as never })
     const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }

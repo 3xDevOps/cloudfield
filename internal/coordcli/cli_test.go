@@ -343,7 +343,7 @@ func TestCLIMutationsBodiesWaitAckAndReceipts(t *testing.T) {
 	if code, _ = runCLI(t, s.path, []string{"report", "--outcome", "needs-input", "--summary", "which region?", "--idempotency-key", "ask-user"}, ""); code != ExitOK {
 		t.Fatalf("needs-input report exit = %d, want %d", code, ExitOK)
 	}
-	if code, _ = runCLI(t, s.path, []string{"report", "waiting", "--for", "ci", "--summary", "CI on PR 12", "--idempotency-key", "wait-ci"}, ""); code != ExitOK {
+	if code, _ = runCLI(t, s.path, []string{"report", "waiting", "--for", "ci", "--drop-waits", "--summary", "CI on PR 12", "--idempotency-key", "wait-ci"}, ""); code != ExitOK {
 		t.Fatalf("waiting report exit = %d, want %d", code, ExitOK)
 	}
 	if code, _ = runCLI(t, s.path, []string{"send", "--to", "run-2", "--body", "retry", "--idempotency-key", "send-fixed"}, ""); code != ExitOK {
@@ -361,7 +361,7 @@ func TestCLIMutationsBodiesWaitAckAndReceipts(t *testing.T) {
 	for _, req := range seen {
 		var p protocol.CoordReportParams
 		if req.Method == protocol.MethodCoordReport && json.Unmarshal(req.Params, &p) == nil && p.Outcome == protocol.CoordOutcomeWaiting {
-			waited = p.WaitingFor == protocol.CoordWaitingForCI && p.Summary == "CI on PR 12"
+			waited = p.WaitingFor == protocol.CoordWaitingForCI && p.Summary == "CI on PR 12" && p.DropWaits
 		}
 	}
 	if !asked || !waited {

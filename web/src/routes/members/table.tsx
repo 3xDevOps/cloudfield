@@ -6,10 +6,10 @@ import type { Member } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
 
 /**
- * Member, role, workspaces, devices, agent-login sharing and the row's action; in a table narrower than 50rem a row wraps
+ * Member, role, workspaces, devices and the row's action; in a table narrower than 50rem a row wraps
  * as an inset list row. The role and workspaces columns grow with the text size, so "Super admin" stays whole at Larger.
  */
-export const tableColumns = '@min-[50rem]:grid @min-[50rem]:grid-cols-[minmax(150px,1fr)_calc(var(--text-ui-sm)*11.7)_var(--workspaces-column)_96px_144px_30px] @min-[50rem]:items-center @min-[50rem]:gap-x-2.5'
+export const tableColumns = '@min-[50rem]:grid @min-[50rem]:grid-cols-[minmax(150px,1fr)_calc(var(--text-ui-sm)*11.7)_var(--workspaces-column)_96px_30px] @min-[50rem]:items-center @min-[50rem]:gap-x-2.5'
 
 export const tableRow = cn(
   tableColumns,
@@ -28,15 +28,14 @@ export const roleIcon: Record<Member['role'], LucideIcon> = {
 }
 
 /** Without `workspaces` the Workspaces column closes, as for a viewer who can neither see nor change anyone's. */
-export function MembersTable({ sharing, workspaces, children }: { sharing?: ReactNode; workspaces: boolean; children: ReactNode }) {
+export function MembersTable({ workspaces, children }: { workspaces: boolean; children: ReactNode }) {
   return (
     <div className={cn('flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card @max-[50rem]:[&>section:first-of-type]:border-t-0', workspaces ? '[--workspaces-column:calc(var(--text-ui-sm)*9.7)]' : '[--workspaces-column:0px]')}>
-      <div aria-hidden={!sharing} className={cn(tableColumns, 'hidden h-9 px-3.5 pr-2.5 text-ui-sm text-icon-faint')}>
+      <div aria-hidden className={cn(tableColumns, 'hidden h-9 px-3.5 pr-2.5 text-ui-sm text-icon-faint')}>
         <span>Member</span>
         <span className="px-2">Role</span>
         <span className="px-2">{workspaces && 'Workspaces'}</span>
         <span className="px-2">Devices</span>
-        <span className="flex min-w-0 items-center gap-1">{sharing}</span>
         <span />
       </div>
       {children}

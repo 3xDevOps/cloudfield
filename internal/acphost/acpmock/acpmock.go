@@ -205,6 +205,9 @@ type Fixture struct {
 	// RefuseNext, shared by every agent given the fixture, makes them
 	// refuse that many prompts with authRequired, then accept.
 	RefuseNext *atomic.Int32 `json:"-"`
+	// ProviderRefuses, shared as RefuseNext is, ends every turn with the
+	// stop reason refusal while it is set.
+	ProviderRefuses *atomic.Bool `json:"-"`
 	// RefuseSessionsNext, shared as RefuseNext is, makes them refuse that
 	// many session/new, then accept.
 	RefuseSessionsNext *atomic.Int32 `json:"-"`
@@ -269,6 +272,10 @@ func (f Fixture) SessionID() string {
 
 // replyIDPrefix starts the message ids of the agent's replies, as in the recordings.
 const replyIDPrefix = "msg_"
+
+// quietReplyID is the reply PromptGoQuiet leaves unfinished, which no fork
+// finds.
+const quietReplyID = replyIDPrefix + "quiet"
 
 type Agent struct {
 	fix   Fixture
@@ -488,7 +495,11 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 		for _, b := range p.Prompt {
 			text.WriteString(b.Text)
 		}
-		return a.prompt(ctx, text.String())
+		result, rerr := a.prompt(ctx, text.String())
+		if rerr == nil && a.fix.ProviderRefuses != nil && a.fix.ProviderRefuses.Load() {
+			return map[string]any{"stopReason": "refusal"}, nil
+		}
+		return result, rerr
 	case "_session/steering":
 		a.mu.Lock()
 		running := a.turn != nil && a.turn.Err() == nil
@@ -500,7 +511,7 @@ func (a *Agent) handle(ctx context.Context, method string, params json.RawMessag
 	case acp.AgentMethodSessionFork:
 		// As Claude's and Codex's adapters do, which know every message of
 		// the conversation, also one an earlier process of theirs held.
-		if at := p.Meta.Jetbrains.Air.Fork.MessageID; !strings.HasPrefix(at, replyIDPrefix) {
+		if at := p.Meta.Jetbrains.Air.Fork.MessageID; !strings.HasPrefix(at, replyIDPrefix) || at == quietReplyID {
 			return nil, acp.NewInvalidParams(map[string]any{"messageId": at})
 		}
 		return map[string]any{"sessionId": "fork-" + rand.Text()}, nil
@@ -874,7 +885,7 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 		}
 	case PromptLongTool, PromptGoQuiet:
 		if text == PromptGoQuiet {
-			thought, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_thought_chunk", "messageId": "msg_quiet", "content": map[string]any{"type": "text", "text": "hm"}})
+			thought, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_thought_chunk", "messageId": quietReplyID, "content": map[string]any{"type": "text", "text": "hm"}})
 			a.update(ctx, thought)
 		} else {
 			a.update(ctx, demoTool("long-tool", "execute", "make build", "in_progress", nil))

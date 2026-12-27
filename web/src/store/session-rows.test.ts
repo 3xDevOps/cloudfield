@@ -301,6 +301,10 @@ describe('autonomous turns and background tasks', () => {
     expect(finish('cancelled')).toMatchObject({ kind: 'finished', text: 'Cancelled in 1s', tone: 'paused' })
     expect(finish('interrupted')).toMatchObject({ kind: 'finished', text: 'Interrupted', tone: 'failed' })
   })
+
+  it('says the model provider refused a refused turn', () => {
+    expect(turnRows(turnOf([item('turn_start', 1), item('turn_end', 1, { stop_reason: 'refusal' })])).at(-1)).toMatchObject({ kind: 'finished', text: 'The model provider refused this turn', tone: 'failed' })
+  })
 })
 
 describe('turns', () => {

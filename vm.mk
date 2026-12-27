@@ -82,8 +82,9 @@ kernel:
 		apt-get update -qq; \
 		DEBIAN_FRONTEND=noninteractive apt-get install -qq --no-install-recommends $(KERNEL_PACKAGES) >/dev/null; \
 		sh /src/build.sh /out/aether-vmlinux-x86_64; \
-		chown $(shell id -u):$(shell id -g) /out/aether-vmlinux-x86_64 /cache/*'
-	@echo 'built $(DIST)/aether-vmlinux-x86_64'
+		chown $(shell id -u):$(shell id -g) /out/aether-vmlinux-x86_64 /out/aether-vmlinux-x86_64.config /cache/*'
+	sh images/kernel/source.sh . '$(KERNEL_CACHE)' '$(DIST)' "$$(sha256sum $(DIST)/aether-vmlinux-x86_64 | cut -d' ' -f1)"
+	@echo 'built $(DIST)/aether-vmlinux-x86_64 and its -source.tar'
 
 # The `kvm`-tagged tests boot real Cloud Hypervisor VMs, so they need root
 # on a host with /dev/kvm and `make kernel` first. The test binaries and the

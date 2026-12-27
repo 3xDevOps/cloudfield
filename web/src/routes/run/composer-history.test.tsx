@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { usePromptHistory } from '@/routes/run/composer-history'
-import { saveComposerDraft, useComposerDraft } from '@/routes/run/composer-state'
+import { composerDraft, saveComposerDraft, useComposerDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
-import { alice, roomMessage, serverInfo } from '@/test/fixtures'
+import { alice, bob, roomMessage, serverInfo } from '@/test/fixtures'
 
 const runID = 'run_history'
 
@@ -26,10 +26,9 @@ function mount(draft: string) {
   })
   saveComposerDraft(runID, { body: draft })
   const Box = () => {
-    const { body } = useComposerDraft(runID)
-    const setBody = (next: string) => saveComposerDraft(runID, { body: next })
-    const recall = usePromptHistory(runID, body, setBody)
-    return <textarea aria-label="Message the agent" value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={recall} />
+    const draft = useComposerDraft(runID)
+    const recall = usePromptHistory(runID, draft, (next) => saveComposerDraft(runID, next))
+    return <textarea aria-label="Message the agent" value={draft.body} onChange={(e) => saveComposerDraft(runID, { body: e.target.value })} onKeyDown={recall} />
   }
   render(<Box />)
   return screen.getByRole('textbox', { name: 'Message the agent' }) as HTMLTextAreaElement
@@ -60,6 +59,19 @@ describe('usePromptHistory', () => {
     expect(box.value).toBe('half typed')
     press(box, 'ArrowDown')
     expect(box.value).toBe('half typed')
+  })
+
+  it('brings a prompt back with whom it mentions, and the draft with its own', () => {
+    const box = mount('')
+    act(() => {
+      useStore.setState({ roomMessages: { [runID]: [sent('1', 'ask Bob now', { mentions: [{ member_id: bob.id, start: 4, length: 3 }] })] } })
+      saveComposerDraft(runID, { body: '@Alice ', mentions: [{ member_id: alice.id, start: 0, length: 6 }] })
+    })
+    box.setSelectionRange(0, 0)
+    press(box, 'ArrowUp')
+    expect(composerDraft(runID)).toMatchObject({ body: 'ask @Bob now', mentions: [{ member_id: bob.id, start: 4, length: 4 }] })
+    press(box, 'ArrowDown')
+    expect(composerDraft(runID)).toMatchObject({ body: '@Alice ', mentions: [{ member_id: alice.id, start: 0, length: 6 }] })
   })
 
   it('leaves the arrows to the caret unless the box is empty or the caret is at the start', () => {

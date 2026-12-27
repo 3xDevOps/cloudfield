@@ -88,7 +88,7 @@ func TestIntegrationRunWaitWakesTheAgent(t *testing.T) {
 	// it cannot verify.
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
 		r := get(waiter)
-		if r.Wait != nil && r.Wait.Kind == domain.WaitCondition && strings.HasPrefix(r.Wait.Detail, "run:"+string(target)+":finished") {
+		if r.Wait != nil && r.Wait.Kind == domain.WaitCondition && r.Wait.Detail == "another session's end" {
 			break
 		}
 		if time.Now().After(deadline) {

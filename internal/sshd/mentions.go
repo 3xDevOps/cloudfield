@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/collab"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -80,32 +78,22 @@ func (s *Server) runRoomMentionSeen(ctx context.Context, member domain.MemberID,
 	return struct{}{}, nil
 }
 
-// unseenMentions are actor's newest unseen mentions in the sessions they
-// still reach, in workspace alone when it is set, oldest first.
-func (s *Server) unseenMentions(ctx context.Context, actor permissions.Actor, workspace domain.WorkspaceID) ([]protocol.AttentionMention, error) {
-	ids, err := s.cfg.Store.UnseenMentionRuns(ctx, actor.ID)
-	if err != nil || len(ids) == 0 {
-		return nil, err
-	}
-	listed, err := s.cfg.Store.ListRunsByID(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	runs := map[domain.RunID]*domain.Run{}
-	for _, run := range listed {
-		if run.ArchivedAt == nil && reachesRun(actor, run) && (workspace == "" || run.WorkspaceID == workspace) {
-			runs[run.ID] = run
-		}
-	}
-	messages, err := s.cfg.Store.ListUnseenMentions(ctx, actor.ID, slices.Collect(maps.Keys(runs)), protocol.AttentionMaxMentions)
+// unseenMentions are member's newest unseen mentions as attention.list returns
+// them, in workspace alone when it is set.
+func (s *Server) unseenMentions(ctx context.Context, member domain.MemberID, workspace domain.WorkspaceID) ([]protocol.AttentionMention, error) {
+	unseen, _, err := collab.UnseenMentions(ctx, s.cfg.Store, member, workspace, protocol.AttentionMaxMentions)
 	if err != nil {
 		return nil, err
 	}
 	var out []protocol.AttentionMention
-	for _, m := range messages {
-		run := runs[m.RunID]
+	for _, u := range unseen {
+		m, run := u.Message, u.Run
+		first := u.FirstID
+		if first == m.ID {
+			first = ""
+		}
 		out = append(out, protocol.AttentionMention{
-			MessageID: m.ID, Kind: protocol.RoomMessageKind(m.Kind), RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
+			MessageID: m.ID, FirstMessageID: first, Kind: protocol.RoomMessageKind(m.Kind), RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID),
 			Title: push.RunTitle(run), Harness: run.Harness, From: string(m.ActorID), Body: m.Body, Mentions: m.Mentions,
 			Since: since(&m.CreatedAt), Ended: run.Status.Terminal(),
 		})

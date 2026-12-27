@@ -154,6 +154,15 @@ describe('landing on a note', () => {
     await waitFor(() => expect(focused()).toContain('note 1'))
   })
 
+  it('says a chat message whose link does not say so is not a note here', async () => {
+    useStore.setState({ roomMessages: { [record.id]: [note(1), note(2, { id: 's1', kind: 'steer_request' })] } })
+    useStore.getState().landOnMessage(record.id, { messageID: 's1' })
+    render(thread(room()))
+    expect(await screen.findByText('This note is no longer here.')).toBeDefined()
+    expect(pending()).toBeUndefined()
+    expect(seen).not.toHaveBeenCalled()
+  })
+
   it('leaves a chat message to Chat', async () => {
     const of = room()
     land('s1', 'steer_request')

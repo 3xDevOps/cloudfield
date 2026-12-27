@@ -1,4 +1,4 @@
-// A session the server ended, listed in Needs you until it is opened,
+// An interrupted session stays in history without a Needs you card,
 // against a real server and gateway; e2e/ended-session.ts plants it, and a
 // session of each ended status keeps its message box. Then a real session
 // closed from its header: the page shows the end saving its work, then the
@@ -8,23 +8,16 @@
 // hands the agent the message once it is up.
 
 import { expect, test } from './fixtures'
-import { endedReason, filledButtons, plantEnded } from './ended-session'
+import { filledButtons, plantEnded } from './ended-session'
 import { dockerReachable } from './harness/server'
 import { holdEnd } from './held-end'
 import { answeredSession, failSetup, holdSetup, setupRefusal } from './new-sandbox'
 
-test('a session the server ended asks to be opened, shows its unmerged work, and clears once opened', async ({ page, aether }) => {
+test('an interruption needs no dismissal and the session still shows its unmerged work', async ({ page, aether }) => {
   const { url } = await plantEnded(page, aether)
   await page.goto(`${url}&page=needs-you`)
-
-  const card = page.getByRole('list', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: 'Add retry to the nightly export job' })
-  await expect(card).toContainText(endedReason)
-  const sidebar = page.getByRole('button', { name: /^Interrupted · Add retry to the nightly export job · Ended by a server restart with unmerged work on cloudfield\/run-ended-1/ })
-  await expect(sidebar).toBeVisible()
-
-  await expect(card.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
-  await card.getByRole('button', { name: 'Add retry to the nightly export job' }).click()
+  await expect(page.getByText('Nothing needs you')).toBeVisible()
+  await page.goto(`${url}&run=run-ended-1&view=session`)
   const box = page.getByRole('region', { name: 'Finish' })
   const row = box.getByRole('button', { name: /^Interrupted / })
   await expect(row).toContainText('PR #412 open')
@@ -36,9 +29,7 @@ test('a session the server ended asks to be opened, shows its unmerged work, and
   await expect(box.getByRole('button', { name: 'Pull branch' })).toBeEnabled()
   await expect(box).not.toContainText('refuses')
 
-  await expect(sidebar).toHaveCount(0)
-  await page.goBack()
-  await expect(page.getByText('Nothing needs you')).toBeVisible()
+
 })
 
 for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted']) {

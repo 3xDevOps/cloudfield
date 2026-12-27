@@ -1,7 +1,4 @@
 import { toast } from 'sonner'
-import { loginAgent } from '@/components/agents/agent-logins'
-import { automaticFallback, fallbackParams, ownLoginsOnly } from '@/components/launch/launch-options'
-import { fallbackFromSaved, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { LaunchDefaultsResult, LaunchMode } from '@/lib/types'
@@ -30,37 +27,19 @@ export function useLastLaunch(): { last: LastLaunch | null; saved: LaunchDefault
 
 /** Whether the saved choices name `last` in a way a launch would refuse; the panel shows why. */
 export function savedRefused(last: LastLaunch, saved: LaunchDefaultsResult | null): boolean {
-  return (saved?.invalid ?? []).some((issue) => issue.field === 'agent' || issue.field === 'account_member_id' || issue.field === `agents.${last.harness}` || issue.field.startsWith(`agents.${last.harness}.`))
+  return (saved?.invalid ?? []).some((issue) => issue.field === 'agent' || issue.field === `agents.${last.harness}` || issue.field.startsWith(`agents.${last.harness}.`))
 }
 
-/** Starts a run on `last` with no task, on the saved account and fallback, with subsessions allowed whatever the member setting says. */
+/** Starts a run on `last` with no task, with subsessions allowed whatever the member setting says. */
 export async function quickLaunch(last: LastLaunch, saved: LaunchDefaultsResult | null): Promise<void> {
-  const { activeWorkspace, info, capabilities, upsertRun, navigate } = useStore.getState()
-  const own = info?.member.id ?? ''
+  const { activeWorkspace, capabilities, upsertRun, navigate } = useStore.getState()
   try {
-    const wanted = saved?.defaults.account_member_id ?? ''
-    const policy = saved?.defaults.fallback
-    let account = ''
-    let fallback = automaticFallback
-    let accounts = [] as Awaited<ReturnType<typeof api.accountList>>['accounts']
-    if (wanted || (policy && policy.policy !== 'automatic')) {
-      accounts = (await api.accountList()).accounts
-      if (wanted && wanted !== own && !accounts.some((member) => member.id === wanted)) throw new Error('your saved account is no longer shared with you; choose another in New session')
-      account = wanted === own ? '' : wanted
-      fallback = fallbackFromSaved(policy, accounts)
-    }
-    // As the launch dialog sends it: on the member's own account, Claude Code on a server with logins reads an order naming that
-    // account alone as its own logins only while it has several, or, saved so, while the list cannot be read; anything else as Off.
-    const logins = !account && last.harness === loginAgent && !!info?.features?.includes('logins') && ownLoginsOnly(fallback, accounts, own) &&
-      await api.agentLoginList(loginAgent).then((list) => list.length > 1, () => savedOwnLogins(saved?.defaults, own))
     const run = await api.runLaunch({
       workspace_id: activeWorkspace,
       harness: last.harness,
       mode: last.mode,
       ...(last.model ? { model: last.model } : {}),
       ...(saved?.defaults.permission ? { permission: saved.defaults.permission } : {}),
-      ...(account ? { account_member_id: account } : {}),
-      ...(accounts.length ? fallbackParams(fallback, accounts, account || own, logins) : {}),
       ...(capability(capabilities).hasMethod('run.children.allow') ? { children: 'on' as const } : {}),
     })
     upsertRun(run)

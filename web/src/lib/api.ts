@@ -4,7 +4,6 @@
 import { ConnectionError, connectionMessage, type ConnectionOptions } from '@/lib/connection'
 import { randomID } from '@/lib/random'
 import type {
-  AccountAccess,
   AgentDefinition,
   AgentInstallResult,
   AgentModelsResult,
@@ -646,11 +645,8 @@ export interface RunLaunchParams {
   /** Omitted to follow the server default or member setting. Older auto-allow servers accept it only in Enhanced mode. */
   permission_prompts?: 'ask' | 'allow'
   client?: 'dashboard'
-  account_member_id?: string
   /** One of the caller's own logins, `default` or `lgn-…`; absent lets the server choose. */
   login?: string
-  fallback_account_member_ids?: string[]
-  no_fallback?: boolean
   extra_workspace_ids?: string[]
   /** The run's own child-run setting; absent follows the owner's. */
   children?: 'on' | 'off'
@@ -704,9 +700,8 @@ export const api = {
     call<{ text: string }>('dictation.transcribe', { audio_base64: audioBase64, hints }, signal),
   dictationStream: (params: DictationStreamParams) => call<DictationStreamResult>('dictation.stream', params),
   memberList: () => call<MemberList>('member.list'),
-  accountList: () => call<AccountAccess>('account.list'),
   /** `login` reads one of the caller's own logins; empty is the default login. */
-  accountUsage: (params: { account_member_id?: string; login?: string; refresh?: boolean } = {}) =>
+  accountUsage: (params: { login?: string; refresh?: boolean } = {}) =>
     call<UsageResult>('account.usage', params),
   insightsGet: (params: InsightsParams) => call<InsightsResult>('insights.get', params),
   systemStats: (params: SystemStatsParams, signal?: AbortSignal) => call<SystemStatsResult>('system.stats', params, signal),
@@ -733,10 +728,6 @@ export const api = {
     call<{ item: KnowledgeItemResult['item']; superseded: KnowledgeItemResult['item'] }>('knowledge.supersede', params),
   knowledgeInvalidate: (workspaceID: string, id: string, reason: string) =>
     call<KnowledgeItemResult>('knowledge.invalidate', { workspace_id: workspaceID, id, reason }),
-  accountShare: (memberID: string) =>
-    call<unknown>('account.share', { member_id: memberID }),
-  accountRevoke: (memberID: string) =>
-    call<unknown>('account.revoke', { member_id: memberID }),
   runList: (params: RunListParams = {}) => call<RunListResult>('run.list', params),
   runGet: (runID: string) =>
     call<{ run: Run }>('run.get', { run_id: runID }).then((r) => r.run),
@@ -856,7 +847,7 @@ export const api = {
   /** Ends the wait of the session's Resume for a free awake session, and pauses nothing. */
   runStopWaiting: (runID: string) => call<unknown>('run.pause', { run_id: runID, stop_waiting: true }),
   /** On an ended session, a server with the `sandbox` feature reopens it in a new sandbox; `detach` resumes a subsession whose parent ended on its own, reporting to no parent. */
-  runResume: (runID: string, params: { account_member_id?: string; login?: string; detach?: boolean } = {}) =>
+  runResume: (runID: string, params: { login?: string; detach?: boolean } = {}) =>
     call<unknown>('run.resume', { run_id: runID, ...params }),
   runWake: (runID: string) => call<unknown>('run.wake', { run_id: runID }),
   /** Opens the conversation of a session whose agent did not restore it: `retry` restores it again, `new` starts another in its place. */
@@ -867,12 +858,13 @@ export const api = {
     runID: string,
     message: string,
     idempotencyKey: string,
-    opts?: { steer?: boolean; lease?: SessionLease; attachments?: string[] },
+    opts?: { steer?: boolean; lease?: SessionLease; attachments?: string[]; mentions?: RoomMention[] },
   ) =>
     call<RoomPostResult>('run.inject', {
       run_id: runID,
       message,
       idempotency_key: idempotencyKey,
+      ...(opts?.mentions?.length ? { mentions: opts.mentions } : {}),
       ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
       ...(opts?.steer ? { steer: true } : {}),
       ...opts?.lease,
@@ -916,7 +908,7 @@ export const api = {
       ...(values ? { values } : {}),
       ...(always ? { always, client: 'dashboard' } : {}),
     }),
-  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
+  attentionList: (params: { defaulted_since?: string } = {}) => call<{ items: AttentionItem[]; optional?: AttentionItem[]; defaulted?: AttentionItem[]; mentions?: AttentionMention[]; read_at?: string }>('attention.list', params),
   /** `seen` binds the answer to the version on screen; a retry with the same key returns the first answer's result. */
   questionAnswer: (questionID: string, answer: { option_id: string; shown_checkout?: ShownCheckout } | { text: string }, seen?: { version: number; idempotency_key: string }) =>
     call<QuestionAnswerResult>('question.answer', { question_id: questionID, ...answer, ...seen }),
@@ -988,15 +980,17 @@ export const api = {
     call<{ run: Run }>('run.subscription.switch', { run_id: runID, account_member_id, login, ...lease }).then((r) => r.run),
   runModeSwitch: (runID: string, mode: 'tui' | 'acp', lease?: SessionLease) =>
     call<{ run: Run }>('run.mode.switch', { run_id: runID, mode, ...lease }).then((r) => r.run),
+  runHarnessSwitch: (runID: string, harness: string, carryContext: boolean, lease?: SessionLease) =>
+    call<{ run: Run }>('run.harness.switch', { run_id: runID, harness, carry_context: carryContext, ...lease }).then((r) => r.run),
   /** Takes the agent's conversation back to before the message of item `seq`, or with `undo` takes back the unwind of that item. */
-  runUnwind: (runID: string, seq: number, undo: boolean, lease?: SessionLease) =>
-    call<{ run: Run }>('run.unwind', { run_id: runID, seq, ...(undo ? { undo } : {}), ...lease }).then((r) => r.run),
+  runUnwind: (runID: string, seq: number, how: { undo?: true; restore_files?: true }, lease?: SessionLease) =>
+    call<{ run: Run }>('run.unwind', { run_id: runID, seq, ...how, ...lease }).then((r) => r.run),
   runClose: (runID: string, outcome: 'merged' | 'abandoned') =>
     call<{ run: Run }>('run.close', { run_id: runID, outcome }).then((r) => r.run),
   runReview: (runID: string, action: 'complete' | 'later' | 'not-yet') =>
     call<{ run: Run }>('run.review', { run_id: runID, action }).then((r) => r.run),
   /** Without `close` it checks the caller's sessions in Finished: review; with it, closes those, each checked again first. */
-  runReviewFinished: (params: { workspace_id?: string; ready_only?: boolean; close?: ReviewFinishedClose[] }) =>
+  runReviewFinished: (params: { workspace_id?: string; close?: ReviewFinishedClose[] }) =>
     call<RunReviewFinishedResult>('run.review_finished', params),
   runHandoff: (runID: string, toMemberID: string) =>
     call<unknown>('run.handoff', { run_id: runID, to_member_id: toMemberID }),
@@ -1307,19 +1301,16 @@ export const api = {
     ),
   scheduleDelete: (workspaceID: string, template: string) =>
     call<unknown>('schedule.delete', { workspace_id: workspaceID, template }),
-  agentList: (accountMemberID?: string) =>
-    call<{ agents: AgentInfo[] }>('agent.list', {
-      ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
-    }).then((r) => r.agents),
+  agentList: () => call<{ agents: AgentInfo[] }>('agent.list', {}).then((r) => r.agents),
   agentLoginList: (agent: string) =>
     call<AgentLoginListResult>('agent.login.list', { agent }).then((r) => r.logins),
-  /** The logins with the running sign-in and the remembered share choice, and with `workspaceID` what pays there instead of them. */
+  /** The logins with the running sign-in, and with `workspaceID` what pays there instead of them. */
   agentLoginState: (agent: string, workspaceID?: string) => call<AgentLoginListResult>('agent.login.list', { agent, ...(workspaceID && { workspace_id: workspaceID }) }),
   /**
-   * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
+   * Reserves the sign-in that agentLoginSocket then runs.
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.
    */
-  agentLoginAdd: (agent: string, name: string, options: { shared?: boolean; replace?: string; console?: boolean } = {}) =>
+  agentLoginAdd: (agent: string, name: string, options: { replace?: string; console?: boolean } = {}) =>
     call<{ login_id: string }>('agent.login.add', { agent, ...(name && { name }), ...options }),
   /** Waits for the sign-in to end: the new login, or the reason it was not added. */
   agentLoginResult: (agent: string, loginID: string, signal?: AbortSignal) => call<AgentLogin>('agent.login.result', { agent, login_id: loginID }, signal),
@@ -1345,17 +1336,9 @@ export const api = {
   agentLoginOrder: (agent: string, loginIDs: string[]) => call<unknown>('agent.login.order', { agent, login_ids: loginIDs }),
   agentLoginAutomatic: (agent: string, loginID: string, automatic: boolean) =>
     call<unknown>('agent.login.automatic', { agent, login_id: loginID, automatic }),
-  /** Off moves teammates' sessions off the login. */
-  agentLoginShare: (agent: string, loginID: string, shared: boolean) =>
-    call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
-  agentLoginUsageCredits: (agent: string, loginID: string, usageCredits: boolean) =>
-    call<unknown>('agent.login.usage_credits', { agent, login_id: loginID, usage_credits: usageCredits }),
-  agentLoginUsageLimit: (agent: string, loginID: string, usageLimit: number) =>
-    call<unknown>('agent.login.usage_limit', { agent, login_id: loginID, usage_limit: usageLimit }),
-  agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
+  agentModels: (name: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,
-      ...(accountMemberID ? { account_member_id: accountMemberID } : {}),
       ...(refresh ? { refresh } : {}),
     }),
   agentRegister: (definition: AgentDefinition) =>

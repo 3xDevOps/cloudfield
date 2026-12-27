@@ -84,18 +84,13 @@ type MergeSettings struct {
 	Image              string                   `json:"image"`
 	HarnessDefinitions []MergeHarnessDefinition `json:"harness_definitions"`
 	ProfileHeads       []MergeProfileHead       `json:"profile_heads"`
-	AccountSharedWith  []domain.MemberID        `json:"account_shared_with"`
 	MirrorWorkspaces   []domain.WorkspaceID     `json:"mirror_workspaces"`
-	// ShareNewLogins is not discarded: the merged member keeps it off when
-	// either side chose off.
-	ShareNewLogins bool `json:"share_new_logins"`
 }
 
 // MergeSnapshot is one member as a merge plan read it. Devices carry no
-// approval code, last-seen time or signed-in time. SharedWithMe lists the
-// members sharing their agent account with it, OpenInvitations the open
-// invitations it created or that link to it. The workspaces it owns and
-// was granted go to the survivor.
+// approval code, last-seen time or signed-in time. OpenInvitations lists
+// the open invitations it created or that link to it. The workspaces it
+// owns and was granted go to the survivor.
 type MergeSnapshot struct {
 	Member            domain.Member         `json:"member"`
 	Identities        []*domain.Identity    `json:"identities"`
@@ -103,7 +98,6 @@ type MergeSnapshot struct {
 	Runs              int                   `json:"runs"`
 	Schedules         int                   `json:"schedules"`
 	Settings          MergeSettings         `json:"settings"`
-	SharedWithMe      []domain.MemberID     `json:"shared_with_me"`
 	OpenInvitations   []domain.InvitationID `json:"open_invitations"`
 	OwnedWorkspaces   []domain.WorkspaceID  `json:"owned_workspaces"`
 	GrantedWorkspaces []domain.WorkspaceID  `json:"granted_workspaces"`
@@ -478,9 +472,6 @@ func mergeSnapshot(ctx context.Context, tx *sql.Tx, id domain.MemberID) (*MergeS
 	snap := &MergeSnapshot{Member: *m}
 	s := &snap.Settings
 	s.DisplayName, s.Color, s.GitName, s.GitEmail, s.Image = m.DisplayName, m.Color, m.GitName, m.GitEmail, m.Image
-	if err = tx.QueryRowContext(ctx, `SELECT share_new_logins FROM members WHERE id = ?`, id).Scan(&s.ShareNewLogins); err != nil {
-		return nil, fmt.Errorf("store: plan merge: share new logins: %w", err)
-	}
 	if snap.Logins, err = mergeLogins(ctx, tx, id); err != nil {
 		return nil, fmt.Errorf("store: plan merge: logins: %w", err)
 	}
@@ -536,8 +527,6 @@ func mergeSnapshot(ctx context.Context, tx *sql.Tx, id domain.MemberID) (*MergeS
 		query string
 		set   func([]string)
 	}{
-		{`SELECT grantee_member_id FROM account_shares WHERE owner_member_id = ? ORDER BY 1`, func(v []string) { s.AccountSharedWith = idsOf[domain.MemberID](v) }},
-		{`SELECT owner_member_id FROM account_shares WHERE grantee_member_id = ? ORDER BY 1`, func(v []string) { snap.SharedWithMe = idsOf[domain.MemberID](v) }},
 		{`SELECT workspace_id FROM workspace_mirrors WHERE github_member_id = ? ORDER BY 1`, func(v []string) { s.MirrorWorkspaces = idsOf[domain.WorkspaceID](v) }},
 		{`SELECT id FROM identity_invitations WHERE consumed_at IS NULL AND (created_by = ?1 OR member_id = ?1) ORDER BY 1`,
 			func(v []string) { snap.OpenInvitations = idsOf[domain.InvitationID](v) }},

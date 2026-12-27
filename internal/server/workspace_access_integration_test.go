@@ -136,7 +136,7 @@ func TestIntegrationWorkspaceAccessMatrix(t *testing.T) {
 			}
 		})
 	}
-	t.Run("account sharing", func(t *testing.T) { w.assertAccountSharing(t) })
+	t.Run("personal logins", func(t *testing.T) { w.assertPersonalLogins(t) })
 	t.Run("coordination", func(t *testing.T) { w.assertCoordination(ctx, t) })
 	t.Run("admin", func(t *testing.T) { w.assertAdminActions(t) })
 	t.Run("handoff", func(t *testing.T) { w.assertHandoff(t) })

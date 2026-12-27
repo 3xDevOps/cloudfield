@@ -116,9 +116,18 @@ func (r *realAgents) restoreCases(ctx context.Context, t *testing.T) {
 		after := a.marker + "/after"
 		r.model.script(after, step{command: reportCommand("answered", after)})
 		a.inject(t, after, "carry on.")
-		a.waitFor(ctx, t, "the new conversation's first request, with the brief", func() bool {
-			return r.model.saw(tagged(after), "could not be continued, so this is a new one")
+		var first string
+		a.waitFor(ctx, t, "the new conversation's first request", func() bool {
+			requests := r.model.bodies(tagged(after))
+			if len(requests) == 0 {
+				return false
+			}
+			first = requests[0]
+			return true
 		})
+		if !strings.Contains(first, row.Task) || strings.Contains(first, realAgentOutput) {
+			t.Fatal("the first request must include the earlier task as context without the earlier command's output")
+		}
 	})
 }
 

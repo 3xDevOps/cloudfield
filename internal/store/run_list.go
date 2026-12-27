@@ -289,17 +289,10 @@ const awaitsReview = `r.status = 'completed' AND r.review IN ('ready', 'later') 
 // liveRun is idx_runs_live's WHERE, word for word.
 const liveRun = `r.status NOT IN (` + terminalStatuses + `)`
 
-// endedUnopened keeps the runs that the server ended, failed with no report
-// from their agent or interrupted, and that no member has opened since; its
-// first three terms are idx_runs_ended_unopened's WHERE, word for word. A
-// failure the agent reported is that report's to tell. A subsession
-// attached to a parent still open is the parent's to deal with: the parent
-// was told when it ended. One its carried parent kept from starting is the
-// person's: only they can fix the cause.
+// Only a refused carried start needs the owner after the session ends.
+// The first terms match idx_runs_ended_unopened's partial predicate.
 const endedUnopened = `r.finish_unopened = 1 AND r.status IN ('failed', 'interrupted') AND (r.status = 'interrupted' OR r.outcome_unseen = 0)
-		AND r.archived_at IS NULL AND (r.reason LIKE 'provisioning: ` + domain.CarriedParentReasonPrefix + `%' OR NOT EXISTS (
-		SELECT 1 FROM run_children c JOIN visible_runs p ON p.id = c.parent_run_id
-		WHERE c.run_id = r.id AND c.detached = 0 AND p.status NOT IN (` + terminalStatuses + `)))`
+		AND r.archived_at IS NULL AND r.status = 'failed' AND r.reason LIKE 'provisioning: ` + domain.CarriedParentReasonPrefix + `%'`
 
 // Whether the run under alias r, and the one under p, sits in the Archived
 // list: a finished run someone archived.
@@ -389,9 +382,7 @@ func subsessions(runs []domain.RunID, reach []domain.WorkspaceID) (with, where s
 	return below(bound), where, append(args, kept...), nil
 }
 
-// ListEndedUnopened returns the runs f keeps that ended failed or
-// interrupted at or after since and that no member has opened since,
-// oldest first, but for subsessions attached to a parent still open.
+// ListEndedUnopened lists unopened carried start refusals since the cutoff.
 func (d *DB) ListEndedUnopened(ctx context.Context, f RunFilter, since time.Time) ([]*domain.Run, error) {
 	f = d.searchedBy(f)
 	query, args, err := endedUnopenedQuery(f, since)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -41,6 +42,7 @@ const (
 type GitHub interface {
 	Credentials(ctx context.Context, member domain.MemberID) (string, github.Account, error)
 	PullRequestSnapshot(ctx context.Context, token, repo string, number int, prev *github.Snapshot) (github.Snapshot, error)
+	CommitSnapshot(ctx context.Context, token, repo, ref, pinned string, prev *github.Snapshot) (github.Snapshot, error)
 	RequiredChecks(ctx context.Context, token string, prev, snap *github.Snapshot) error
 	MergeQueueState(ctx context.Context, token, repo string, number int) (github.MergeQueue, error)
 }
@@ -86,11 +88,32 @@ type prMember struct {
 	limitErr *prError
 	// queueLimit is GraphQL's rate limit, a budget apart from REST's.
 	queueLimit *prError
-	// refused is when each pull request, by repo#number, began answering
-	// 403 or 404; one alone may be GitHub's own glitch, and every read
-	// within prReuse of it counts as that one.
+	// refused is when each pull request, by repo#number, or commit, by
+	// repo@ref, began answering 403 or 404; one alone may be GitHub's own
+	// glitch, and every read within prReuse of it counts as that one.
 	refused map[string]time.Time
+	// commits are the last reads of commits with no pull request.
+	commits map[commitKey]commitRead
 }
+
+// commitKey is a branch or sha of repo pinned to a commit.
+type commitKey struct{ repo, ref, pinned string }
+
+type commitRead struct {
+	snap github.Snapshot
+	at   time.Time
+}
+
+// commitKept is how long a commit's last read is kept for the next one to
+// ask conditionally.
+const commitKept = 3 * PRPollIdle
+
+// maxCommitsKept bounds the commits kept for one member, and maxRefusedKept
+// the refusals; the oldest goes. A refusal forgotten early is asked again.
+const (
+	maxCommitsKept = 32
+	maxRefusedKept = 256
+)
 
 // NewPRs builds the pull request source for Service.UsePRSource.
 func NewPRs(cfg PRConfig) (*PRs, error) {
@@ -146,7 +169,7 @@ func (p *PRs) member(id domain.MemberID) *prMember {
 	defer p.mu.Unlock()
 	m := p.members[id]
 	if m == nil {
-		m = &prMember{turn: make(chan struct{}, 1), refused: map[string]time.Time{}}
+		m = &prMember{turn: make(chan struct{}, 1), refused: map[string]time.Time{}, commits: map[commitKey]commitRead{}}
 		p.members[id] = m
 	}
 	return m
@@ -306,39 +329,144 @@ func (p *PRs) MergeQueue(ctx context.Context, member domain.MemberID, repo strin
 	return github.MergeQueue{}, &prError{msg: fmt.Sprintf("read the merge queue of pull request %s#%d: %v", repo, number, err), transient: true}
 }
 
-// read reads repo#number conditionally against prev, and the required
-// checks when ci; only the required checks when recent.
-func (p *PRs) read(ctx context.Context, member domain.MemberID, m *prMember, repo string, number int, prev *github.Snapshot, ci, recent, create bool) (github.Snapshot, error) {
+// CommitSnapshot reads the checks on the commit ref, a branch or a sha,
+// names in repo, with member's credentials and no pull request; none when
+// pinned is set and ref names another commit. When only the checks cannot be
+// read, the snapshot still names the commit. It is bounded as snapshot is.
+func (p *PRs) CommitSnapshot(ctx context.Context, member domain.MemberID, repo, ref, pinned string, fresh bool) (github.Snapshot, error) {
+	m := p.member(member)
+	if err := p.lock(ctx, m); err != nil {
+		return github.Snapshot{}, err
+	}
+	defer p.unlock(m)
+	key := commitKey{repo, ref, pinned}
+	last, read := m.commits[key]
+	if read && !fresh && p.now().Sub(last.at) < prReuse {
+		return last.snap, nil
+	}
+	if m.limitErr != nil && p.now().Before(m.limitErr.retryAt) {
+		return github.Snapshot{}, m.limitErr
+	}
+	var prev *github.Snapshot
+	if read {
+		prev = &last.snap
+	}
+	at := p.now()
+	var snap github.Snapshot
+	err := p.withToken(ctx, member, m, func(token string) (err error) {
+		snap, err = p.github.CommitSnapshot(ctx, token, repo, ref, pinned, prev)
+		return err
+	})
+	var login *prError
+	if errors.As(err, &login) {
+		return github.Snapshot{}, err
+	}
+	name := repo + "@" + ref
+	var pull *github.PullRequestError
+	var api *github.APIError
+	if errors.As(err, &pull) && errors.Is(err, github.ErrMoved) {
+		return github.Snapshot{}, &prError{msg: name + ": GitHub answers 301, the repository or branch was renamed", gone: true}
+	}
+	if errors.As(err, &pull) && errors.As(err, &api) && !errors.Is(err, github.ErrSSO) &&
+		slices.Contains([]int{http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity}, api.Status) {
+		// The same words whichever it is: GitHub's status could tell a
+		// session that may not read the repository that it exists.
+		return github.Snapshot{}, &prError{msg: name + ": no such repository, branch or commit for your GitHub login", gone: m.refusedAgain(name, p.now())}
+	}
+	delete(m.refused, name)
+	if err != nil {
+		return github.Snapshot{HeadSHA: snap.HeadSHA}, p.readError(ctx, m, "commit "+name, err)
+	}
+	maps.DeleteFunc(m.commits, func(_ commitKey, r commitRead) bool { return at.Sub(r.at) > commitKept })
+	if pinned == "" || pinned == snap.HeadSHA {
+		if len(m.commits) >= maxCommitsKept {
+			oldest := slices.MinFunc(slices.Collect(maps.Keys(m.commits)), func(a, b commitKey) int { return m.commits[a].at.Compare(m.commits[b].at) })
+			delete(m.commits, oldest)
+		}
+		m.commits[commitKey{repo, ref, snap.HeadSHA}] = commitRead{snap: snap, at: at}
+	}
+	return snap, nil
+}
+
+// refusedAgain notes that GitHub refused name at now, and reports whether
+// it has for at least prReuse.
+func (m *prMember) refusedAgain(name string, now time.Time) bool {
+	first, before := m.refused[name]
+	if !before {
+		if len(m.refused) >= maxRefusedKept {
+			delete(m.refused, slices.MinFunc(slices.Collect(maps.Keys(m.refused)), func(a, b string) int { return m.refused[a].Compare(m.refused[b]) }))
+		}
+		first = now
+		m.refused[name] = first
+	}
+	return now.Sub(first) >= prReuse
+}
+
+// withToken calls get with member's token, and again with a newly verified
+// one when GitHub rejects a cached one. It returns a *prError when member
+// has no token to use. Called with m locked.
+func (p *PRs) withToken(ctx context.Context, member domain.MemberID, m *prMember, get func(token string) error) error {
 	cached := m.token != ""
 	token, err := p.token(ctx, member, m, false)
 	if err != nil {
-		return github.Snapshot{}, err
+		return err
 	}
-	get := func(token string) (github.Snapshot, error) {
-		if recent {
-			snap := *prev
-			return snap, p.github.RequiredChecks(ctx, token, prev, &snap)
+	err = get(token)
+	if errors.Is(err, github.ErrUnauthorized) && cached {
+		if token, err = p.token(ctx, member, m, true); err != nil {
+			return err
 		}
-		snap, readErr := p.github.PullRequestSnapshot(ctx, token, repo, number, prev)
+		err = get(token)
+	}
+	return err
+}
+
+// readError is err, a failed read of what, as the watch or wait shows it.
+func (p *PRs) readError(ctx context.Context, m *prMember, what string, err error) error {
+	var limited *github.RateLimitError
+	var apiErr *github.APIError
+	switch {
+	case errors.As(err, &limited):
+		return p.limited(m, limited)
+	case errors.Is(err, github.ErrUnauthorized):
+		m.token = ""
+		return credentialsError(err)
+	case errors.Is(err, github.ErrSSO):
+		return &prError{transient: true, msg: fmt.Sprintf(
+			"read %s: your GitHub token needs SAML single sign-on authorization for this organization (%v)", what, err)}
+	case ctx.Err() != nil:
+		return err
+	case errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden:
+		return &prError{transient: true, msg: fmt.Sprintf(
+			"read %s: GitHub refuses its checks, statuses or reviews to your login (%v); a fine-grained token needs Checks, Commit statuses and Pull requests read", what, err)}
+	}
+	return &prError{msg: fmt.Sprintf("read %s: %v", what, err), transient: true}
+}
+
+// read reads repo#number conditionally against prev, and the required
+// checks when ci; only the required checks when recent.
+func (p *PRs) read(ctx context.Context, member domain.MemberID, m *prMember, repo string, number int, prev *github.Snapshot, ci, recent, create bool) (github.Snapshot, error) {
+	var snap github.Snapshot
+	err := p.withToken(ctx, member, m, func(token string) (err error) {
+		if recent {
+			snap = *prev
+			return p.github.RequiredChecks(ctx, token, prev, &snap)
+		}
+		snap, err = p.github.PullRequestSnapshot(ctx, token, repo, number, prev)
 		switch {
-		case readErr != nil:
+		case err != nil:
 		case ci:
-			readErr = p.github.RequiredChecks(ctx, token, prev, &snap)
+			err = p.github.RequiredChecks(ctx, token, prev, &snap)
 		default:
 			snap.KeepRequired(prev)
 		}
-		return snap, readErr
-	}
-	snap, err := get(token)
-	if errors.Is(err, github.ErrUnauthorized) && cached {
-		if token, err = p.token(ctx, member, m, true); err != nil {
-			return github.Snapshot{}, err
-		}
-		snap, err = get(token)
+		return err
+	})
+	var login *prError
+	if errors.As(err, &login) {
+		return github.Snapshot{}, err
 	}
 	ref := fmt.Sprintf("%s#%d", repo, number)
-	firstRefused, refusedBefore := m.refused[ref]
-	var limited *github.RateLimitError
 	var apiErr *github.APIError
 	var pull *github.PullRequestError
 	refusal := !errors.Is(err, github.ErrSSO) && errors.As(err, &pull) && errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusForbidden)
@@ -348,14 +476,6 @@ func (p *PRs) read(ctx context.Context, member domain.MemberID, m *prMember, rep
 	switch {
 	case err == nil:
 		return snap, nil
-	case errors.As(err, &limited):
-		return github.Snapshot{}, p.limited(m, limited)
-	case errors.Is(err, github.ErrUnauthorized):
-		m.token = ""
-		return github.Snapshot{}, credentialsError(err)
-	case errors.Is(err, github.ErrSSO):
-		return github.Snapshot{}, &prError{transient: true, msg: fmt.Sprintf(
-			"read pull request %s: your GitHub token needs SAML single sign-on authorization for this organization (%v)", ref, err)}
 	case errors.As(err, &pull) && errors.Is(err, github.ErrMoved):
 		return github.Snapshot{}, &prError{gone: true, msg: fmt.Sprintf(
 			"pull request %s is not reachable with your GitHub login: GitHub answers 301, the repository was renamed or transferred (%v); create the watch again under its new owner/name", ref, err)}
@@ -365,21 +485,12 @@ func (p *PRs) read(ctx context.Context, member domain.MemberID, m *prMember, rep
 			cause = "GitHub answers 403, so your login may no longer read it"
 		}
 		msg := fmt.Sprintf("pull request %s is not reachable with your GitHub login: %s (%v); give that login access, or connect one that has it with cloudfield github connect", ref, cause, err)
-		if !refusedBefore {
-			firstRefused = p.now()
-		}
-		m.refused[ref] = firstRefused
-		if !create && p.now().Sub(firstRefused) < prReuse {
+		if !m.refusedAgain(ref, p.now()) && !create {
 			return github.Snapshot{}, &prError{msg: msg + "; asking once more before the watch stops"}
 		}
 		return github.Snapshot{}, &prError{gone: true, msg: msg + ", then create the watch again"}
-	case ctx.Err() != nil:
-		return github.Snapshot{}, err
-	case errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden:
-		return github.Snapshot{}, &prError{transient: true, msg: fmt.Sprintf(
-			"read pull request %s: GitHub refuses its checks, statuses or reviews to your login (%v); a fine-grained token needs Checks, Commit statuses and Pull requests read", ref, err)}
 	}
-	return github.Snapshot{}, &prError{msg: fmt.Sprintf("read pull request %s: %v", ref, err), transient: true}
+	return github.Snapshot{}, p.readError(ctx, m, "pull request "+ref, err)
 }
 
 // Validate implements PRSource.

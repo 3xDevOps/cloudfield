@@ -19,9 +19,7 @@ flowchart LR
 Your **home directory** is a folder on the server, mounted as `$HOME` in your
 environment and in every session you launch ([environment-home.md](environment-home.md)).
 Before you save, only the home is shared. After **Save environment**, new sessions
-also get the software you installed outside it. A session on another member's
-shared agent account still starts from the image of the member who launches
-it ([teams.md](teams.md#agent-accounts)).
+also get the software you installed outside it.
 
 ## The standard image
 
@@ -668,31 +666,34 @@ machine instead of a container, and so do each member's environment
 terminal, assistant and agent updater, and the
 [dictation](dictation.md#the-engine-container) engine. The development
 browser runs inside the session's VM.
-This is work in progress.
 
 ```sh
-sudo cfd-server config set session-runtime vm
-sudo cfd-server vm install
+sudo cfd-server vm install &&
+sudo cfd-server config set session-runtime vm &&
 sudo systemctl restart cloudfield-server
 ```
 
 The server runs as root to start each VM in a systemd unit, set up its
 network and clean up session files. The host needs `/dev/kvm`, systemd
 and Docker. [Hosts for VM sessions](install.md#hosts-for-vm-sessions)
-lists supported hosts. On v0.10.0, `cloudfield-server vm install` checks
-for KVM and installs Cloud Hypervisor, disk and firewall tools and the
+lists supported hosts. `cfd-server vm install` checks
+for KVM and for a data directory on XFS with reflink, and installs Cloud
+Hypervisor, disk and firewall tools and the
 release's guest kernel at `/usr/local/lib/aether/vmlinux`.
 
 Use the supplied kernel unless you build your own. The `--vm-kernel`
-flag (config key `vm-kernel`) selects another path. Start from the
-[kernel configuration for v0.10.0](https://github.com/3xDevOps/cloudfield/blob/v0.10.0/images/kernel/config-x86_64)
-or the matching file for your release. Leave `CONFIG_PARAVIRT_SPINLOCKS`
-off, which the v0.10.0 configuration turns on: with it, a VM on a host from
+flag (config key `vm-kernel`) selects another path. Start from
+[`images/kernel/config-x86_64`](../images/kernel/config-x86_64) at your
+release's tag. Leave `CONFIG_PARAVIRT_SPINLOCKS`
+off, as that file does: with it, a VM on a host from
 Linux 6.15 on can freeze until it gets an NMI
-([What happens when](failure-handling.md#what-happens-when)).
+([What happens when](failure-handling.md#what-happens-when)). The guest
+kernel of v0.10.0 has it on, so its VMs can freeze there. The kernel of
+v0.11.0 has it off. After an update, a VM that was running keeps the old
+kernel until it next starts from its disks.
 
-**Developer nightly.** For fast iteration with a custom guest kernel,
-use Linux 5.14 or newer so Git can write checkout objects. Enable
+A custom guest kernel must be Linux 5.14 or newer so Git can write checkout
+objects. Enable
 `CONFIG_NAMESPACES`, `CONFIG_NET_NS`, `CONFIG_SECCOMP`,
 `CONFIG_SECCOMP_FILTER` and `CONFIG_TMPFS`. The guest also needs
 `/proc/kpageflags` (`CONFIG_PROC_PAGE_MONITOR`) and zeroed allocations.
@@ -847,9 +848,7 @@ What changes:
 - The agent's program loads from a read-only disk the server builds for
   each version the home holds.
   omp (296 MB), Claude Code (377 MB) and its ACP adapter (299 MB) take
-  about 1 GB per member who has them installed; a session that runs
-  another member's installation on a shared account attaches that member's
-  disks. A version's disk is deleted once a newer one
+  about 1 GB per member who has them installed. A version's disk is deleted once a newer one
   exists and no VM uses it, and the newest once no VM has used it for 7
   days.
 - No ownership pass runs over the home: every file in it shows as the
@@ -1053,9 +1052,8 @@ fails with `sudo: an isolated session cannot run commands as root`, and so does
 its launch.
 
 There is no time limit. The launch waits for it, and so does another launch by
-the same member or on the same agent account; other launches do not. Install
+the same member; other members’ launches do not. Install
 dependencies here and leave builds and tests to the agent.
-
 If the script exits non-zero, the container is removed and the launch fails:
 
 ```
