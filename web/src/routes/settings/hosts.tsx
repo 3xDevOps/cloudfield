@@ -520,7 +520,7 @@ function RemoveDialog({ host: h, client, saved, close }: { host: Host; client: H
             {sessions === 0
               ? 'No session is on it. The main machine refuses its key from now on.'
               : h.link === 'connected'
-                ? `The ${sessionCount(sessions)} on it stop. The main machine saves each one first. Lost: ${lostWithMachine}.`
+                ? `The main machine saves and stops ${sessionCount(sessions)}. Lost: ${lostWithMachine}.`
                 : `It is not connected, so the ${sessionCount(sessions)} on it cannot be saved now. Lost: work after each one's last save, ${lostWithMachine}.`}
           </DialogDescription>
         </DialogHeader>

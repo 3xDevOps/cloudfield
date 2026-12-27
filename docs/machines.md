@@ -154,7 +154,7 @@ cfd machine remove big-1
 Or press **Remove…** in **Settings > Machines**. The main machine saves each
 session on the machine, then stops trusting the machine. Its sessions stop, and
 each goes to its owner's Needs you, to
-[start again on the main machine](#start-a-session-again-on-the-main-server). If
+[start again on the main machine](#start-a-session-again-on-the-main-machine). If
 a session cannot be saved, the removal stops and names it. You can then remove
 the machine anyway, which gives that work up.
 
