@@ -300,6 +300,15 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 		return false, nil
 	}
 	sc, err := s.readSidecar(id)
+	// A restart can leave the launch without a sidecar, even after its
+	// machine received the create. The same cleanup owns both cases.
+	if s.joinedLaunch(r) && (err == nil || os.IsNotExist(err)) {
+		err = nil
+		sc.DestroyPending = true
+		if sc.RunID == "" {
+			sc.RunID = string(id)
+		}
+	}
 	if err != nil {
 		s.mu.Unlock()
 		if os.IsNotExist(err) {
@@ -336,12 +345,12 @@ func (s *Scheduler) reconcileActiveDestroyPending(ctx context.Context, id domain
 	}
 	current, readErr := s.readSidecar(id)
 	if readErr != nil {
-		if os.IsNotExist(readErr) {
+		if os.IsNotExist(readErr) && !s.joinedLaunch(r) {
 			return false, nil
 		}
 		return false, fmt.Errorf("scheduler: recheck destroy-pending sidecar: %w", readErr)
 	}
-	if current.DestroyPending {
+	if current.DestroyPending || s.joinedLaunch(r) {
 		return false, errors.New("scheduler: destroy-pending owner admission failed")
 	}
 	return true, nil
@@ -354,7 +363,7 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 	if err != nil {
 		return err
 	}
-	if heldElsewhere(r) {
+	if !s.joinedLaunch(r) && s.heldElsewhere(ctx, r) {
 		return fmt.Errorf("stop session %s: it is on machine %q, and this server cannot stop a session on another machine", id, r.Machine)
 	}
 	s.mu.Lock()
@@ -400,6 +409,11 @@ func (s *Scheduler) killUnsupervised(ctx context.Context, id domain.RunID, actor
 		return s.dismissFinished(ctx, id, actor)
 	}
 
+	if s.joinedLaunch(r) && allowed != nil {
+		if err = allowed(); err != nil {
+			return err
+		}
+	}
 	// Resolve an active durable cleanup owner before committing/publishing
 	// the ordinary kill transition. This is needed when a process rebooted
 	// after recording DestroyPending but before recoverRuns admitted it.
