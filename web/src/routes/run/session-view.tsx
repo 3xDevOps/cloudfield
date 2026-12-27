@@ -783,7 +783,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           {!changesBeside && <ChangesNote run={run} go={nav.go} />}
           <FinishBox run={run} />
         </SessionNotices>
-        <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} onUnwind={unwind.pick} />
+        <Composer run={run} agent={agent} room={room} textarea={textarea} chat={active && !covered ? viewport : undefined} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} onUnwind={unwind.pick} />
       </div>
       {unwind.dialog}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
