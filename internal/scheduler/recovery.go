@@ -570,6 +570,10 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 		s.mu.Unlock()
 		return err
 	}
+	if s.joinedLaunch(fresh) && s.heldElsewhere(ctx, fresh) {
+		s.mu.Unlock()
+		return fmt.Errorf("session %s is still waiting for its machine to confirm removal", fresh.ID)
+	}
 	if !fresh.Status.Terminal() {
 		reason := "server restarted"
 		if entry.exitObserved {
