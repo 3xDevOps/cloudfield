@@ -98,5 +98,5 @@ func (s *Server) environmentDigest(ctx context.Context, run, image string) (stri
 			return digest, nil
 		}
 	}
-	return "", errors.New("the machine has no copy of this session's saved environment yet; the server copies it in the background, so try again in a few minutes")
+	return "", errors.New("the machine has no copy of this session's saved environment yet. The main machine copies it in the background, so try again in a few minutes")
 }
