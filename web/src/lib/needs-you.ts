@@ -328,7 +328,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     state: 'disconnected',
     target: 'run',
     background: true,
-    always: true,
+    scope: 'all',
     holds: (run) => run.machine?.state === 'lost' && isLive(run),
     resolvers: (run) => [run.member_id],
     reason: (run) => `${run.machine!.name} is gone. Start again to go on from the last save.`,
