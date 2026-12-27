@@ -718,7 +718,7 @@ func TestEdgeStatusListsMembersWithoutSignIn(t *testing.T) {
 	if err := printWithoutSignIn(&out, dir, true); err != nil || out.Len() != 0 {
 		t.Fatalf("no store: %q, %v; want nothing", out.String(), err)
 	}
-	db, err := store.Open(server.StorePath(dir))
+	db, err := storetest.Open(server.StorePath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

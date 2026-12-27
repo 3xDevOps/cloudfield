@@ -36,14 +36,15 @@ pull request sessions are in
 
 ## Unit tests
 
-`make test` runs `go test -race` over every package, with `-d=checkptr=0`
-passed through `-gcflags` to `modernc.org/sqlite/...`,
-`modernc.org/libc/...`, `modernc.org/memory` and `modernc.org/mathutil`:
-checkptr, which `-race` turns on, is off for the SQLite library's packages
-and stays on for every other package. `make test TEST_RACE=` drops the race
-detector and those `-gcflags`; the SQLite driver is transpiled C, which the
-detector slows ten to twenty times (`internal/store` takes 26 s without it and
-over five minutes with it). In CI every unit test runs with
+`make test` runs `go test -race` over every package. The `-gcflags` in the
+Makefile's `RACE_GCFLAGS` leave two libraries without race instrumentation:
+SQLite's transpiled C (`modernc.org/sqlite/lib`, `modernc.org/libc/...`,
+`modernc.org/memory` and `modernc.org/mathutil`), which it slowed about four
+times, and scrypt with its `pbkdf2`. Every other package keeps it, the SQLite
+driver `modernc.org/sqlite` included, so a race on data a test or the server
+passes to the database is still reported. The driver runs without checkptr,
+which `-race` turns on. `make test TEST_RACE=` drops the race detector and
+those `-gcflags`. In CI every unit test runs with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
@@ -206,8 +207,7 @@ checkout to the container user and an unprivileged process can only hand
 files to itself.
 
 `make test-integration` and `make test-agents` run with `-race` and the
-`-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
-SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
+`-gcflags` of [`make test`](#unit-tests). A non-empty `INTEGRATION_NORACE` drops both. CI
 runs the Docker suites with `-race` in the merge queue and on `main`.
 
 `TestRootWatchdogFreezesThirtySecondsAfterTheLastFeed` in `internal/hostfreeze`
