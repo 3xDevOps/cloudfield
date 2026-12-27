@@ -178,6 +178,8 @@ func (s *Scheduler) chooseMachine(ctx context.Context, ws *domain.Workspace, mem
 // is stored (store.ErrCarriedOnMachine).
 func notOnMachines(ws *domain.Workspace, member *domain.Member, opts domain.LaunchOptions, limits domain.RunLimits) string {
 	switch {
+	case opts.Base != nil && opts.Base.WorkingBranch != "":
+		return "it continues an existing branch"
 	case len(opts.ExtraWorkspaces) > 0:
 		return "it has more than one repository"
 	case ws.Environment.Egress.On || opts.Permission == domain.PermissionIsolated:

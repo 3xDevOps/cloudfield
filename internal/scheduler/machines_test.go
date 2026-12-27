@@ -93,6 +93,10 @@ func TestWhatAMachineCannotRunStaysHere(t *testing.T) {
 		change func(*testEnv, *domain.Host, *domain.LaunchOptions) error
 		want   string
 	}{
+		"existing branch": {domain.HostOn, func(_ *testEnv, _ *domain.Host, o *domain.LaunchOptions) error {
+			o.Base = &domain.LaunchBase{WorkingBranch: "orders", Branch: "main"}
+			return nil
+		}, "it continues an existing branch"},
 		"limited network": {domain.HostOn, func(_ *testEnv, _ *domain.Host, o *domain.LaunchOptions) error {
 			o.Permission = domain.PermissionIsolated
 			return nil

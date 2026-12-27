@@ -745,6 +745,9 @@ not a branch fetched from the source. Two branches can have the same name.
 | Address PR feedback | Search for `#42` and select the PR | `--pr 42` |
 | Start from a Cloudfield backup instead of the source | Select the **Workspace** entry | `--from cloudfield/orders --from-workspace` |
 
+Sessions that continue a branch or start from a pull request run on the
+main server.
+
 Each session gets a separate checkout, even when two people continue the same
 branch. The starting commit stays fixed while a launch waits for room. A PR
 start uses the open PR's head on an adopted GitHub source, including a fork,
