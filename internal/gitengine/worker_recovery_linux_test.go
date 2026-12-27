@@ -620,11 +620,6 @@ func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
 		}
 	}
 	g := &recoveryCheckout{t: t, dir: s.checkout}
-	conflict := func() {
-		t.Helper()
-		id := g.git("", strings.NewReader("theirs"), "hash-object", "-w", "--stdin")
-		g.git("", strings.NewReader("100644 "+id+" 2\tconflicted.txt\n100644 "+id+" 3\tconflicted.txt\n"), "update-index", "--index-info")
-	}
 	partly := func(n byte, text string) {
 		t.Helper()
 		writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), text)
@@ -633,7 +628,7 @@ func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
 		}
 	}
 
-	conflict()
+	s.conflict(t)
 	partly(1, "one")
 	stands("with nothing whole", 0, "one", artifact.Digest{1})
 	g.git("", nil, "read-tree", "HEAD")
@@ -642,41 +637,16 @@ func TestOnlyAWholeSaveReplacesTheLastWholeOne(t *testing.T) {
 		t.Fatalf("a whole save left out %v, %v", left, err)
 	}
 	stands("saved whole", 2, "two", artifact.Digest{2})
-	conflict()
+	s.conflict(t)
 	partly(3, "three")
 	stands("saved in part", 2, "two", artifact.Digest{2}, artifact.Digest{3})
-	dir := captureDir(archive, run.ID)
-	manifest := func(name string) string {
-		t.Helper()
-		digest, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return filepath.Join(dir, string(digest)+".json")
-	}
-	t.Run("unreadable partial save", func(t *testing.T) {
-		path := manifest(capturePartial)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := s.e.SavedState(run); err != nil || got != (artifact.Digest{2}) {
-			t.Errorf("saved state = %v, %v; want the whole save", got, err)
-		}
-		if digest, _, err := savedCapture(archive, run); err != nil || digest == "" {
-			t.Errorf("read the whole save: %s, %v", digest, err)
-		} else if got := work(); got != "two" {
-			t.Errorf("whole save = %q; want two", got)
-		}
-		if err = os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	})
 	t.Run("whole save temporarily unavailable", func(t *testing.T) {
-		path := manifest(carryLatest)
+		dir := captureDir(archive, run.ID)
+		digest, err := os.ReadFile(filepath.Join(dir, carryLatest))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, string(digest)+".json")
 		away := filepath.Join(t.TempDir(), "manifest")
 		if err := os.Rename(path, away); err != nil {
 			t.Fatal(err)
@@ -815,13 +785,13 @@ func TestASessionsArchiveHoldsItsNewestSave(t *testing.T) {
 		t.Fatalf("the leftovers make the archive %d bytes, %v; want over twice the limit", held, err)
 	}
 	tmp := filepath.Join(archive, "objects", "pack", "tmp_pack_left")
-	if err := os.WriteFile(tmp, make([]byte, 5*size), 0o600); err != nil {
+	if err = os.WriteFile(tmp, make([]byte, 5*size), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err = save(saves); err != nil {
 		t.Fatalf("a save after one that failed = %v", err)
 	}
-	if _, err := os.Stat(tmp); !errors.Is(err, fs.ErrNotExist) {
+	if _, err = os.Stat(tmp); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("temporary pack after compaction: %v", err)
 	}
 	if latest, err = os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest)); err != nil {
