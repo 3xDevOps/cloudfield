@@ -96,6 +96,10 @@ func TestWhatAMachineCannotRunStaysHere(t *testing.T) {
 		change func(*testEnv, *domain.Host, *domain.LaunchOptions) error
 		want   string
 	}{
+		"origin with a query": {domain.HostOn, func(e *testEnv, _ *domain.Host, _ *domain.LaunchOptions) error {
+			e.ws.Origin = "https://example.org/team/repo.git?ref=main"
+			return nil
+		}, "the workspace origin"},
 		"existing branch": {domain.HostOn, func(_ *testEnv, _ *domain.Host, o *domain.LaunchOptions) error {
 			o.Base = &domain.LaunchBase{WorkingBranch: "orders", Branch: "main"}
 			return nil

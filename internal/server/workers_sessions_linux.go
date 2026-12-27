@@ -210,8 +210,24 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	write := func(w io.Writer) error {
-		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
+	write := func(w io.Writer) (string, error) {
+		if packErr := h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w); packErr != nil || !h.s.joined {
+			return "", packErr
+		}
+		// The workspace can change after launch. A PR may also have a
+		// different destination from its workspace.
+		engine := h.s.git()
+		if engine == nil {
+			return "", errors.New("the git engine is not started")
+		}
+		checkout, ok, checkoutErr := engine.VMCheckout(r.ID, 0, 0)
+		if checkoutErr != nil {
+			return "", checkoutErr
+		}
+		if !ok || !domain.MachineOriginAllowed(checkout.Origin) {
+			return "", fmt.Errorf("server: session %s has no checkout that can run on a joined machine", r.ID)
+		}
+		return checkout.Origin, nil
 	}
 	if _, _, err = h.s.placer.Reservation(run, generation); errors.Is(err, workerplacement.ErrSuperseded) {
 		// A new pack would look like proof that no earlier create named it.

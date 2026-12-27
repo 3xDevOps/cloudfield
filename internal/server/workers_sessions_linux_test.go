@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -215,6 +216,66 @@ func TestANewSessionGoesOnWorkers(t *testing.T) {
 		if _, err = rows.db.WorkerPlacement(ctx, refused.ID); !errors.Is(err, store.ErrNotFound) || rows.row(refused.ID).Machine != "" {
 			t.Fatalf("a refused session with %s was assigned: %v, row on %q", name, err, rows.row(refused.ID).Machine)
 		}
+	}
+}
+
+func TestAJoinedMachineGetsTheCheckoutOriginChosenAtLaunch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rows := newSessionRows(t)
+	rows.s.workers = &workers[*sshd.HostConn]{placer: newWorkerSite(t).placer}
+	rows.s.joined = true
+	engine, err := gitengine.New(gitengine.Config{ReposDir: t.TempDir(), CheckoutsDir: t.TempDir(), VM: &gitengine.VM{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	rows.s.git = func() *gitengine.Engine { return engine }
+	repo, err := engine.InitWorkspaceRepo(ctx, rows.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = repo
+		cmd.Env = []string{"HOME=" + repo, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+		out, runErr := cmd.CombinedOutput()
+		if runErr != nil {
+			t.Fatalf("git %v: %v: %s", args, runErr, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	base := git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit-tree", git("mktree"), "-m", "initial")
+	git("update-ref", "refs/heads/main", base)
+	run := rows.run(func(r *domain.Run) { r.BaseCommit = base })
+	const origin = "https://example.org/team/repo.git"
+	if _, _, err = engine.CreateNamedRunCheckoutAt(ctx, rows.ws, run.ID, base, "main", run.Branch, origin, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = rows.db.SetWorkspaceOrigin(ctx, rows.ws, "https://example.org/team/later.git"); err != nil {
+		t.Fatal(err)
+	}
+	hosts := workerHosts{s: rows.s}
+	stage, err := hosts.Checkout(ctx, string(run.ID), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stage.GetOrigin() != origin {
+		t.Error("the checkout did not keep its launch origin")
+	}
+	stage.Target = "/work"
+	if err = rows.s.packs.name(string(run.ID), 1, stage); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := (&checkoutPacks{dir: rows.s.packs.dir}).named(string(run.ID), 1)
+	if err != nil || saved.GetOrigin() != origin {
+		t.Errorf("the recorded checkout lost its origin: %v", err)
+	}
+	rows.s.joined = false
+	hosted, err := hosts.Checkout(ctx, string(run.ID), 2)
+	if err != nil || hosted.GetOrigin() != "" {
+		t.Errorf("unexpected hosted checkout origin or error: %v", err)
 	}
 }
 
@@ -442,9 +503,9 @@ func TestACreateIsStagedOnlyOnAWorkerShownToRunTheBuild(t *testing.T) {
 	// A create that was selected before, as one sent before a restart is,
 	// does not leave again for a worker outside the set: it stops before
 	// the lifecycle is asked.
-	answered, err := s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) error {
+	answered, err := s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) (string, error) {
 		_, writeErr := w.Write([]byte("pack"))
-		return writeErr
+		return "", writeErr
 	})
 	if err != nil {
 		t.Fatal(err)
