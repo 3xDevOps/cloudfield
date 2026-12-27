@@ -66,6 +66,34 @@ func TestASessionIsPlacedOnlyOnTheMachineItWasGivenTo(t *testing.T) {
 	}
 }
 
+func TestWorkspaceMachineChoicesSurviveUpgrade(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 221)
+	if _, err := raw.Exec(`
+		INSERT INTO workspaces (id, name, created_at) VALUES ('w1', 'one', 1), ('w2', 'two', 1), ('w3', 'three', 1);
+		INSERT INTO hosts (id, name, public_key, joined_at) VALUES ('host-a', 'rack', 'key', 1);
+		INSERT INTO host_workspaces (host_id, workspace_id, allowed_by, created_at) VALUES ('host-a', 'w2', 'm1', 1);
+		INSERT INTO audit (ts, member_id, via, method, target, workspace_id, code, security) VALUES
+			(1, 'm1', 'dashboard', 'host.workspace.set', 'host-a', 'w1', 0, 1),
+			(2, 'm2', 'dashboard', 'host.workspace.set', 'host-a', 'w1', 0, 1),
+			(1, 'm1', 'dashboard', 'host.workspace.set', 'host-a', 'w2', 0, 1),
+			(3, 'm1', 'dashboard', 'host.workspace.set', 'host-a', '', 0, 1),
+			(4, 'm1', 'dashboard', 'host.workspace.set', 'host-a', 'deleted', 0, 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db := openDurableDB(t, path)
+	for ws, want := range map[domain.WorkspaceID]bool{"w1": false, "w2": true, "w3": true} {
+		if got, err := db.MachineTakes(t.Context(), "host-a", ws, "m1"); err != nil || got != want {
+			t.Errorf("MachineTakes after upgrade for %s = %v, %v; want %v", ws, got, err, want)
+		}
+	}
+}
+
 // A session from before there were choices has none after the upgrade.
 func TestAnEarlierSessionIsGivenToNoMachine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "aether.db")
