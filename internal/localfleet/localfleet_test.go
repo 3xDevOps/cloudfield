@@ -916,6 +916,11 @@ func TestAPickedSessionGetsItsRoom(t *testing.T) {
 		})
 		return err
 	}
+	need.MemoryBytes = 30 * gib
+	if err := hold(0); !errors.Is(err, workerplacement.ErrUnavailable) {
+		t.Fatalf("a create larger than the room picked for it = %v; want unavailable", err)
+	}
+	need.MemoryBytes = 20 * gib
 	for n := range 3 {
 		if err := hold(n); err != nil {
 			t.Fatalf("the create of picked session %d is refused: %v", n+1, err)
@@ -1064,5 +1069,42 @@ func TestDocumentsDatedAheadAreSignedAgain(t *testing.T) {
 	}
 	if order.IssuedAt.After(now) || order.Seq <= aheadOrder.Seq {
 		t.Errorf("the order is number %d of %s, after number %d", order.Seq, order.IssuedAt, aheadOrder.Seq)
+	}
+}
+
+func TestConcurrentResumesShareTheMachinesRoom(t *testing.T) {
+	s := newSite(t)
+	b := s.enrol()
+	if err := b.report(); err != nil {
+		t.Fatal(err)
+	}
+	s.issuer.cfg.Machines.Linked = func(string) error { return nil }
+	scope := s.issuer.Scope()
+	const sessions = 64
+	start := make(chan struct{})
+	results := make(chan error, sessions)
+	for n := range sessions {
+		session := fmt.Sprintf("run-%d", n)
+		s.set(func() { s.placed[session] = testMachine })
+		go func() {
+			<-start
+			_, err := s.issuer.Hold(t.Context(), workerplacement.HoldRequest{
+				Version: 1, Cell: scope.Cell, Team: scope.Team, Controller: scope.ControllerKey, Epoch: epoch, Session: session, Generation: 2, Kind: "session",
+				Class: Class, Shape: placementv1.Shape{CPUMillis: 1000, MemoryBytes: 40 * gib}, CreateID: fmt.Sprintf("%032d", n), EndBy: signed.At(time.Now().Add(time.Hour)),
+			})
+			results <- err
+		}()
+	}
+	close(start)
+	held := 0
+	for range sessions {
+		if err := <-results; err == nil {
+			held++
+		} else if !errors.Is(err, workerplacement.ErrUnavailable) {
+			t.Errorf("resume: %v", err)
+		}
+	}
+	if held != 1 {
+		t.Fatalf("held %d sessions of 40 GiB on a machine with 64 GiB; want one", held)
 	}
 }

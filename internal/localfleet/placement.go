@@ -50,7 +50,7 @@ func (i *Issuer) used(id, but string, cpus int64, now time.Time) (cpu, memory in
 	}
 	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return !now.Before(c.until) })
 	for _, c := range i.claims {
-		if c.machine == id {
+		if c.machine == id && c.session != but {
 			cpu, memory, sessions = cpu+min(c.cpu, cpus), memory+c.memory, sessions+1
 		}
 	}
@@ -299,7 +299,7 @@ func (r reservation) reply() workerplacement.Reply {
 
 // reserve holds room for one create, once however often it is asked. The
 // room is what the machine reported less what other sessions hold there,
-// and is not asked again for a session that was just picked for it.
+// and a pick covers up to the amount it reserved.
 // The host's mode is not asked: it says where new sessions go, and this one
 // was given its machine when it was launched.
 func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, issuedAt, createBy signed.Time) (reservation, error) {
@@ -319,6 +319,8 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 	if err != nil {
 		return none, fmt.Errorf("%w: machine %s: %w", workerplacement.ErrUnavailable, id, err)
 	}
+	i.picking.Lock()
+	defer i.picking.Unlock()
 	need := Need{Session: ask.Session, CPUMillis: ask.Shape.CPUMillis, MemoryBytes: ask.Shape.MemoryBytes}
 	m.SessionCap = 0
 	load := i.loadOf(m, ask.Session, i.cfg.Now())
@@ -326,7 +328,8 @@ func (i *Issuer) reserve(ctx context.Context, ask workerplacement.HoldRequest, i
 	i.mu.Lock()
 	// The room of a session that was picked is counted since its pick, and
 	// nobody was given it meanwhile.
-	picked := i.claimed(id, need) >= 0
+	at := i.claimed(id, need)
+	picked := at >= 0 && need.MemoryBytes <= i.claims[at].memory
 	i.mu.Unlock()
 	if !picked {
 		why = load.room(need)

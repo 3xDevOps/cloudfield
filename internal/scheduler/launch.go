@@ -296,7 +296,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if admitted, err = s.admitStart(ctx); err != nil {
 			return nil, err
 		}
-		defer admitted()
+		defer func() { admitted() }()
 		ended := s.launchBegan(member)
 		defer func() { ended(made, target, s.SpareMissed(err)) }()
 	}
@@ -499,8 +499,8 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		// It starts no VM: the room it runs in is its session's.
 		release = func() {}
 	case machine != "":
-		// Its machine has the room.
-		release = func() {}
+		// There is no local reservation to take over the admission.
+		release, admitted = admitted, func() {}
 	default:
 		release, err = s.reserveLaunch(ctx, reservedID, opts.Retry, opts.Reclaim)
 	}
@@ -543,6 +543,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if roomErr != nil {
 			return nil, roomErr
 		}
+		release()
 		release, run.ChosenMachine = room, ""
 		err = create()
 	}
