@@ -359,9 +359,9 @@ func TestHostJoinCode(t *testing.T) {
 			t.Errorf("host.join_code %q = %v", bad, perr)
 		}
 	}
-	want, err := hostproto.DefaultJoinAddress(e.addr)
-	if err != nil {
-		t.Fatal(err)
+	want, addressErr := hostproto.DefaultJoinAddress(e.addr)
+	if addressErr != nil {
+		t.Fatal(addressErr)
 	}
 	first, perr := newCode("")
 	if perr != nil || first.Address != want {
