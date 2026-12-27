@@ -125,6 +125,18 @@ func (s lastSave) PublishSaved(_ context.Context, _ *domain.Run, digest, _ strin
 	return gitengine.PublishedSave{Commit: "0123456789abcdef0123456789abcdef01234567"}, nil
 }
 
+type machineGit struct {
+	GitEngine
+	lastSave
+}
+
+func (st machineStore) configure(t *testing.T, cfg *Config, workers *leavingWorkers, fails *atomic.Bool) {
+	t.Helper()
+	cfg.Store, cfg.WorkerSessions = st, workers
+	cfg.StateObjects, cfg.StatePoints = moveObjects(t), st.DB
+	cfg.Git = machineGit{cfg.Git, lastSave{at: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), did: workers.did, fails: fails}}
+}
+
 func moveObjects(t *testing.T) *artifact.Folder {
 	t.Helper()
 	objects, err := artifact.OpenLocal(t.TempDir())
@@ -150,11 +162,9 @@ func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 	workers := &leavingWorkers{did: &did}
 	s, run, _ := restartOnWorkers(t, link, &workers.recoveringWorkers, func(cfg *Config, sc *sidecar) {
 		st = machineStore{Unscoped: cfg.Store.(storetest.Unscoped), run: domain.RunID(sc.RunID), removed: &removed, mu: &sync.Mutex{}, move: &store.RunTransfer{}}
-		cfg.Store, cfg.WorkerSessions = st, workers
+		st.configure(t, cfg, workers, nil)
 	})
 	<-s.RecoveryReady()
-	s.cfg.StateObjects = moveObjects(t)
-	s.saves, s.moves = lastSave{at: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), did: &did}, st
 	owner := &supervised{runID: run, status: domain.RunRunning, done: make(chan struct{})}
 	s.mu.Lock()
 	s.runs[run] = owner
@@ -243,11 +253,9 @@ func lostSession(t *testing.T) (s *Scheduler, st machineStore, run domain.RunID,
 	workers := &leavingWorkers{did: did}
 	s, run, _ = restartOnWorkers(t, &linkedRuntime{down: true, inspects: 1 << 30}, &workers.recoveringWorkers, func(cfg *Config, sc *sidecar) {
 		st = machineStore{Unscoped: cfg.Store.(storetest.Unscoped), run: domain.RunID(sc.RunID), removed: removed, mu: &sync.Mutex{}, move: &store.RunTransfer{}}
-		cfg.Store, cfg.WorkerSessions = st, workers
+		st.configure(t, cfg, workers, fails)
 	})
 	<-s.RecoveryReady()
-	s.cfg.StateObjects = moveObjects(t)
-	s.saves, s.moves = lastSave{at: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), did: did, fails: fails}, st
 	return s, st, run, did, fails
 }
 
