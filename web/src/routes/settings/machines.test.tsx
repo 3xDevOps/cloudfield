@@ -539,6 +539,30 @@ describe('Machines with hosts', () => {
     expect(client.hostRemove).toHaveBeenLastCalledWith('host-0123456789', true)
   })
 
+  test.each(['unsaved_sessions', 'machine_running'])('polling while removal turns off new sessions keeps the %s refusal', async (reason) => {
+    const machine = host({ mode: 'on', sessions: 1 })
+    const client = hostsClient([machine])
+    const pending = Promise.withResolvers<Awaited<ReturnType<Api['hostRemove']>>>()
+    client.hostRemove.mockReturnValueOnce(pending.promise)
+    await showHosts(client)
+    unfold(machine.name)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove machine' }))
+
+    const poll = async (mode: Host['mode']) => {
+      client.hostList.mockResolvedValueOnce({ hosts: [{ ...machine, mode }] })
+      await act(async () => useStore.setState({ connection: 'offline' }))
+      await act(async () => useStore.setState({ connection: 'live' }))
+    }
+    await poll('off')
+    expect(screen.getByRole('button', { name: 'Remove machine' }).getAttribute('aria-busy')).toBe('true')
+    await act(async () => pending.reject(new ApiError(409, 'Removal refused', -32002, { reason })))
+    await poll('on')
+    expect(screen.getByRole('alert').textContent).toBe('Removal refused')
+    expect(screen.getByRole('button', { name: 'Remove anyway' }).hasAttribute('disabled')).toBe(reason === 'machine_running')
+    if (reason === 'machine_running') expect(screen.getByRole('checkbox', { name: /powered off/, checked: false })).toBeDefined()
+  })
+
   test.each(['Cancel', 'Escape', 'another session arrives'])('a refusal no longer authorizes discarding work after %s', async (exit) => {
     const machine = host({ mode: 'off', link: 'unreachable', sessions: 1 })
     const client = hostsClient([machine])

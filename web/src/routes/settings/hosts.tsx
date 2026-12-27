@@ -170,7 +170,8 @@ function HostSection({ host: h, client, refresh, patch }: { host: Host; client: 
             >
               {removing && (
                 <RemoveDialog
-                  key={JSON.stringify([h.name, h.fingerprint, h.mode, h.link, h.link_since, h.session_link_down, h.sessions, residents.map((r) => r.id)])}
+                  // Removal itself turns off new sessions while it saves the existing ones.
+                  key={JSON.stringify([h.name, h.fingerprint, h.link, h.link_since, h.session_link_down, h.sessions, residents.map((r) => r.id)])}
                   host={h}
                   client={client}
                   saved={() => saved(null)}
