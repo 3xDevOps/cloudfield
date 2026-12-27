@@ -378,6 +378,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		return nil, err
 	}
 	var awake awakeHold
+	var ask domain.StartAsk
 	if sp == nil {
 		if err = s.cfg.Store.CheckLiveSessionLimit(ctx, member); err != nil {
 			return nil, err
@@ -385,17 +386,12 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if err = s.checkCPUFloor(ctx, opts.Limits); err != nil {
 			return nil, err
 		}
-		ask := domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
+		ask = domain.StartAsk{Run: reservedID, Member: member, Unattended: opts.Unattended || opts.Scheduled, AskedAt: opts.AskedAt}
 		if opts.Scheduled {
 			if err = s.scheduledInTime(ctx, ask); err != nil {
 				return nil, err
 			}
 		}
-		if awake, err = s.admitLaunch(ctx, ask); err != nil {
-			return nil, err
-		}
-		// The session's record shows it awake once the launch returns.
-		defer awake.release()
 	}
 	if sp != nil || reserved != "" || s.cfg.Helpers == nil || !s.cfg.PlaceHelpers {
 		// A spare, and a subsession reserved under one, has a VM of its own.
@@ -438,6 +434,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if machine != "" {
 			createID = session
 		}
+	}
+	if sp == nil {
+		ask.OnMachine = machine != ""
+		if awake, err = s.admitLaunch(ctx, ask); err != nil {
+			return nil, err
+		}
+		defer awake.release()
 	}
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
@@ -535,6 +538,11 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 		if roomErr != nil {
 			return nil, roomErr
 		}
+		if err = s.takeLocalCores(ctx, nil, awake); err != nil {
+			room()
+			return nil, err
+		}
+		release()
 		release, run.ChosenMachine = room, ""
 		err = create()
 	}
@@ -602,6 +610,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 	}
 	entry := &supervised{
 		helper:      helper,
+		onMachine:   run.ChosenMachine != "",
 		spare:       sp,
 		runID:       run.ID,
 		workspaceID: run.WorkspaceID,
@@ -769,7 +778,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	}
 	if err != nil {
 		if release, back := s.backFromMachine(ctx, entry, run, err); back {
-			defer release()
+			defer s.acp.afterOpening(run.ID, release)
 			s.mu.Lock()
 			if entry.userReservation != nil {
 				delete(s.credentialUsers, entry.userReservation)

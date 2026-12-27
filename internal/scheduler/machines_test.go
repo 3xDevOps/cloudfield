@@ -34,7 +34,10 @@ func (f *fakeMachines) Pick(_ context.Context, need MachineNeed) (string, error)
 func newMachineEnv(t *testing.T, mode domain.HostMode) (*testEnv, *fakeMachines, *domain.Host) {
 	t.Helper()
 	machines := &fakeMachines{}
-	e := newTestEnv(t, func(c *Config) { c.WorkerSessions, c.Machines = &fakeWorkerSessions{}, machines })
+	e := newTestEnv(t, func(c *Config) {
+		c.WorkerSessions, c.Machines = &fakeWorkerSessions{}, machines
+		hostMemoryAvailable(24 << 30)(c)
+	})
 	h := joinMachine(t, e, mode)
 	machines.answer = string(h.ID)
 	return e, machines, h
@@ -466,4 +469,176 @@ func TestClosingAJoinedSessionRetriesItsSaveBeforeRemoval(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAJoinedSessionRestartsWithTheMainServerFull(t *testing.T) {
+	for _, start := range []string{"resume", "rebuild"} {
+		for _, shortage := range []string{"memory", "disk"} {
+			t.Run(start+"/"+shortage, func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				machines := &fakeMachines{}
+				e, rt := newAdmissionEnv(t, func(c *Config) {
+					c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{machine: "workers:none"}
+					c.MinFreeBytes, c.filesystemCapacity = 1<<30, healthyAdmissionData
+				})
+				host := joinMachine(t, e, domain.HostOn)
+				machines.answer = string(host.ID)
+				run, err := e.launchLimited(t, domain.LaunchOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if run.ChosenMachine != host.ID {
+					t.Fatal("expected a session on the joined machine")
+				}
+				if start == "resume" {
+					if err = e.end(t, run.ID, "close"); err != nil {
+						t.Fatal(err)
+					}
+					e.waitEnded(t, run.ID)
+					_, reopen := e.sched.CloseStarts(ctx, true)
+					_, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{})
+					reopen()
+					if !errors.Is(err, ErrServerUpdating) {
+						t.Fatalf("resume during update: %v", err)
+					}
+				} else {
+					if err = e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
+						t.Fatal(err)
+					}
+					e.waitReleased(t, run.ID)
+				}
+				full := healthyAdmissionHost()
+				if shortage == "memory" {
+					full.MemoryAvailableBytes = 1
+				} else {
+					full.Filesystems[0].FreeBytes = 1
+				}
+				rt.setHost(full)
+				if _, err = e.launchLimited(t, domain.LaunchOptions{Machine: protocol.RunMachineServer}); !IsCapacityRefusal(err) {
+					t.Fatalf("local start under %s pressure: %v", shortage, err)
+				}
+				if start == "resume" {
+					_, err = e.sched.ResumeSession(ctx, run.ID, e.member.ID, ResumeOptions{})
+				} else {
+					err = e.sched.Resume(ctx, run.ID, e.member.ID)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := waitBuilt(t, e.sched, run.ID); got.State != protocol.SandboxAwake {
+					t.Fatalf("sandbox after %s: %+v", start, got)
+				}
+				if row, readErr := e.db.GetRun(ctx, run.ID); readErr != nil || row.ChosenMachine != host.ID {
+					t.Fatalf("placement after %s: %v, %v", start, row, readErr)
+				}
+			})
+		}
+	}
+}
+
+func TestOnlySessionsHereCountAgainstTheServersCores(t *testing.T) {
+	cores := hostCores
+	hostCores = func() (int, bool) { return 4, true }
+	t.Cleanup(func() { hostCores = cores })
+	e, _, host := newMachineEnv(t, domain.HostOn)
+	settings := domain.AwakeSettings{CPUFloor: 1.5, HostCPUReserve: 1}
+	e.setAwake(t, settings)
+	launch := func(machine string) *domain.Run {
+		t.Helper()
+		run, err := e.launchLimited(t, domain.LaunchOptions{Machine: machine})
+		if err != nil {
+			t.Fatalf("launch on %q: %v", machine, err)
+		}
+		if machine == protocol.RunMachineServer && run.ChosenMachine != "" || machine != protocol.RunMachineServer && run.ChosenMachine != host.ID {
+			t.Fatalf("launch on %q chose %q", machine, run.ChosenMachine)
+		}
+		return run
+	}
+	launch(protocol.RunMachineServer)
+	launch(protocol.RunMachineServer)
+	if load, err := e.sched.Here(t.Context()); err != nil || !strings.Contains(load.Full, "2 awake sessions") {
+		t.Errorf("main server offered for a third local start: %+v, %v", load, err)
+	}
+	hold, err := e.sched.admitLaunch(t.Context(), domain.StartAsk{Member: e.member.ID, OnMachine: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.takeLocalCores(t.Context(), nil, hold); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("return to a full main server: %v", err)
+	}
+	hold.release()
+	joined := launch(string(host.ID))
+	launch("")
+	if err := e.end(t, joined.ID, "close"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitEnded(t, joined.ID)
+	if _, err := e.sched.ResumeSession(t.Context(), joined.ID, e.member.ID, ResumeOptions{}); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	waitAwake(t, e.sched, joined.ID)
+	settings.MaxAwakeSessions = 4
+	e.setAwake(t, settings)
+	var refused *AwakeRefusal
+	if _, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(host.ID)}); !errors.As(err, &refused) || refused.Room || refused.Awake != 4 {
+		t.Fatalf("joined start at the awake limit: %v", err)
+	}
+	settings.MaxAwakeSessions = 0
+	settings.CPUFloor = 1
+	e.setAwake(t, settings)
+	if load, err := e.sched.Here(t.Context()); err != nil || load.Full != "" {
+		t.Fatalf("main server with cores free: %+v, %v", load, err)
+	}
+	launch(protocol.RunMachineServer)
+	if _, err := e.launchLimited(t, domain.LaunchOptions{Machine: protocol.RunMachineServer}); !errors.As(err, &refused) || !refused.Room || refused.Awake != 3 {
+		t.Fatalf("local start with three local sessions: %v", err)
+	}
+}
+
+func TestAJoinedSessionWakesWithTheMainServerFull(t *testing.T) {
+	t.Parallel()
+	machines := &fakeMachines{}
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(cfg *Config) {
+		cfg.VMSleepAfter = time.Nanosecond
+		cfg.Machines, cfg.WorkerSessions = machines, &fakeWorkerSessions{machine: "workers:none"}
+	})
+	machines.answer = string(joinMachine(t, e, domain.HostOn).ID)
+	ctx := t.Context()
+	run := e.runOf(t, e.launchVM(t, mr, "say pong", 1<<30))
+	if machine, err := e.db.PlacedMachine(ctx, run); err != nil || machine != machines.answer {
+		t.Fatalf("placement: %q, %v", machine, err)
+	}
+	e.sleepRun(t, run)
+	mr.setAvailable(100 << 20)
+	if err := e.sched.WakeRun(ctx, run, e.member.ID); err != nil || e.asleep(run) {
+		t.Fatalf("wake on joined machine: %v, asleep %t", err, e.asleep(run))
+	}
+}
+
+func TestALaunchReturnedToTheServerKeepsRoomUntilTheAgentStarts(t *testing.T) {
+	t.Parallel()
+	workers, machines := &returningWorkers{fakeWorkerSessions: &fakeWorkerSessions{machine: "workers:none"}}, &fakeMachines{}
+	e, rt := newACPEnv(t, func(c *Config) { c.WorkerSessions, c.Machines = workers, machines })
+	machines.answer, workers.rt = string(joinMachine(t, e, domain.HostOn).ID), e.rt
+	e.rt.createErr = errors.New("the machine has no room")
+	room := func() uint64 {
+		e.sched.capacityGate <- struct{}{}
+		defer func() { <-e.sched.capacityGate }()
+		var bytes uint64
+		for _, claim := range e.sched.memoryClaims {
+			bytes += claim.bytes
+		}
+		return bytes
+	}
+	run, open := e.launchOpening(t, rt, "")
+	if workers.asked != 1 {
+		t.Fatalf("asked to return %d times", workers.asked)
+	}
+	if got := room(); got != startupMemoryBytes {
+		t.Fatalf("memory held while opening: %d, want %d", got, startupMemoryBytes)
+	}
+	open(nil)
+	e.opened(t, run.ID)
+	waitFor(t, "the returned session to release its memory claim", func() bool { return room() == 0 })
 }

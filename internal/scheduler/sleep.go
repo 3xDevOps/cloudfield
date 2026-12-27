@@ -619,7 +619,7 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 	defer func() { awake.release() }()
 	err = errLeftMemory
 	if resident && s.runHalted(ctx, entry.runID) {
-		awake = s.countAwake(entry.runID, run.HomeMember())
+		awake = s.countAwake(run)
 		stop := s.needGuest(cid)
 		how, err = s.startAsleep(ctx, entry, true)
 		stop()
@@ -638,7 +638,11 @@ func (s *Scheduler) wakeLive(ctx context.Context, entry *supervised) (how woke, 
 		entry.admitting = true
 		s.mu.Unlock()
 		var release func()
-		release, err = s.reserveWake(ctx, entry.runID, cid, false)
+		if s.cfg.Machines != nil && run.ChosenMachine != "" {
+			release, err = s.admitStart(ctx)
+		} else {
+			release, err = s.reserveWake(ctx, entry.runID, cid, false)
+		}
 		if err == nil {
 			defer release()
 			defer s.needGuest(cid)()

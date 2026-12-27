@@ -210,6 +210,16 @@ func (s *Scheduler) Here(ctx context.Context) (MachineLoad, error) {
 		load.Full = err.Error()
 	} else {
 		release()
+		settings, readErr := s.AwakeSettings(ctx)
+		if readErr != nil {
+			return MachineLoad{}, readErr
+		}
+		if !s.cfg.ControllerOnly && settings.CPUFloor > 0 {
+			refusal := s.awakeRefusal(settings)
+			if refusal.lacksCores(s.AwakeSessions()) {
+				load.Full = refusal.Error()
+			}
+		}
 	}
 	s.capacityGate <- struct{}{}
 	for _, claim := range s.memoryClaims {
@@ -281,7 +291,10 @@ func (s *Scheduler) backFromMachine(ctx context.Context, entry *supervised, run 
 	for until := time.Now().Add(roomWait); ; {
 		room, err := s.reserveLaunch(ctx, run.ID, true, nil)
 		if err == nil {
-			return room, true
+			if err = s.takeLocalCores(ctx, entry, awakeHold{}); err == nil {
+				return room, true
+			}
+			room()
 		}
 		s.mu.Lock()
 		killed := entry.killStandsLocked()

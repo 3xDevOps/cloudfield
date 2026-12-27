@@ -532,6 +532,10 @@ or is removed. A [spare session](enhanced-sessions.md#spare-sessions), a
 paused sandbox and a sleeping one are not awake. A sandbox that sleeps
 with its memory kept wakes without being counted first.
 
+With joined machines, `max_awake_sessions` counts sessions across all
+machines. Only sessions running on the main server count against its
+cores for `cpu_floor`.
+
 The settings need the server's `awake-settings` option, off by default:
 
 ```sh

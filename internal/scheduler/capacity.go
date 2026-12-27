@@ -195,6 +195,27 @@ func (s *Scheduler) reserveLaunch(ctx context.Context, run domain.RunID, retry b
 	return s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: op, run: run, reclaim: reclaim, admitted: true})
 }
 
+// reserveRestart keeps a start admitted through the rebuild. Only a
+// sandbox on this server needs a reservation of its memory and disk.
+func (s *Scheduler) reserveRestart(ctx context.Context, run domain.RunID) (func(), error) {
+	admitted, err := s.admitStart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.Machines != nil {
+		machine, readErr := s.cfg.Store.PlacedMachine(ctx, run)
+		if readErr != nil {
+			admitted()
+			return nil, readErr
+		}
+		if machine != "" {
+			return admitted, nil
+		}
+	}
+	defer admitted()
+	return s.reserveLaunch(ctx, run, false, nil)
+}
+
 // reserveWake admits the wake of a sleeping container: a saved VM must fit
 // the memory its restore loads back, and the disk needs startupDiskBytes
 // free that no write under way has booked, but not the reserve.

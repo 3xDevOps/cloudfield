@@ -464,12 +464,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 			return awakeErr
 		}
 		defer awake.release()
-		admitted, admitErr := s.admitStart(ctx)
-		if admitErr != nil {
-			return admitErr
-		}
-		release, err = s.reserveLaunch(ctx, entry.runID, false, nil)
-		admitted()
+		release, err = s.reserveRestart(ctx, entry.runID)
 		if err != nil {
 			return err
 		}
@@ -487,6 +482,7 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	}
 	s.mu.Lock()
 	entry.releasedAt = time.Time{}
+	entry.onMachine = run.ChosenMachine != ""
 	// A member merge since the last sandbox moved the session's home.
 	entry.memberID = run.HomeMember()
 	s.mu.Unlock()
