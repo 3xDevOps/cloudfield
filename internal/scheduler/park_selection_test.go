@@ -81,7 +81,7 @@ type noImages struct{ checkoutImages }
 func TestAReleaseThatRemovesACheckoutStopsItsImageFromBeingRestored(t *testing.T) {
 	t.Parallel()
 	manual := func(t *testing.T, e *testEnv, run domain.RunID) {
-		if err := e.sched.releaseOpen(t.Context(), run, e.member.ID, nil); err != nil {
+		if err := e.sched.Release(t.Context(), run, e.member.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
