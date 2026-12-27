@@ -619,14 +619,14 @@ func TestOnlySessionsHereCountAgainstTheServersCores(t *testing.T) {
 	launch(protocol.RunMachineServer)
 	launch(protocol.RunMachineServer)
 	if load, err := e.sched.Here(t.Context()); err != nil || !strings.Contains(load.Full, "2 awake sessions") {
-		t.Errorf("main server offered for a third local start: %+v, %v", load, err)
+		t.Errorf("main machine offered for a third local start: %+v, %v", load, err)
 	}
 	hold, err := e.sched.admitLaunch(t.Context(), domain.StartAsk{Member: e.member.ID, OnMachine: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = e.sched.takeLocalCores(t.Context(), nil, hold); !errors.Is(err, ErrAwakeLimit) {
-		t.Fatalf("return to a full main server: %v", err)
+		t.Fatalf("return to a full main machine: %v", err)
 	}
 	hold.release()
 	joined := launch(string(host.ID))
@@ -649,7 +649,7 @@ func TestOnlySessionsHereCountAgainstTheServersCores(t *testing.T) {
 	settings.CPUFloor = 1
 	e.setAwake(t, settings)
 	if load, err := e.sched.Here(t.Context()); err != nil || load.Full != "" {
-		t.Fatalf("main server with cores free: %+v, %v", load, err)
+		t.Fatalf("main machine with cores free: %+v, %v", load, err)
 	}
 	launch(protocol.RunMachineServer)
 	if _, err := e.launchLimited(t, domain.LaunchOptions{Machine: protocol.RunMachineServer}); !errors.As(err, &refused) || !refused.Room || refused.Awake != 3 {
@@ -940,7 +940,7 @@ func TestALocalWakeWaitingForMemoryLetsAJoinedLaunchStart(t *testing.T) {
 	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 2})
 	mr.setAvailable(100 << 20)
 	if err := e.sched.WakeRun(t.Context(), local, e.member.ID); !errors.Is(err, ErrMemoryPressure) {
-		t.Fatalf("wake on the main server: %v, want no memory", err)
+		t.Fatalf("wake on the main machine: %v, want no memory", err)
 	}
 	if run, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(host.ID)}); err != nil || run.ChosenMachine != host.ID {
 		t.Fatalf("joined launch: %v, %v", run, err)
@@ -1027,7 +1027,7 @@ func TestLaunchBeforeMemberAllowsMachine(t *testing.T) {
 	h := joinMachineBeforeConsent(t, e, domain.HostOn)
 	machines.answer = string(h.ID)
 	if run, err := e.launchLimited(t, domain.LaunchOptions{}); err != nil || run.ChosenMachine != "" {
-		t.Errorf("automatic launch = %+v, %v; want main server", run, err)
+		t.Errorf("automatic launch = %+v, %v; want main machine", run, err)
 	}
 	if _, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(h.ID)}); err == nil || !strings.Contains(err.Error(), "takes no session") {
 		t.Errorf("pinned launch = %v; want refusal", err)

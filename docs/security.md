@@ -39,7 +39,7 @@ Email <team@cloudfield.ai> instead.
 | [Push notifications](#push-notifications) | The server posts only to public HTTPS endpoints, and the payload is encrypted to your browser. | A notice shows run text (title and reason) or a message that mentions you on your device. |
 | [Agent configuration and Files](#agent-configuration-and-files) | `cfd config push` skips credential files and leaves out files with secrets. Files will not show a known credential file. | Files acts on your whole home. A credential under an unrecognized name is not locked. |
 | [SSH into a session and port forwarding](#ssh-into-a-session) | Same admission as a session shell. Forwards reach only the session's own loopback. | Sessions are not recorded. Attaching an editor lets the session's agent reach your computer through the editor. |
-| [Joined machines](#joined-machines) | A machine joins only with a single-use code that a super admin or root on the main server makes, after proving its key. It pins the main server's key and signs in as a reserved user no member can use. | Whoever is root on a joined machine can read the logins of the sessions it runs. Compare its fingerprint before turning it on. |
+| [Joined machines](#joined-machines) | A machine joins only with a single-use code that a super admin or root on the main machine makes, after proving its key. It pins the main machine's key and signs in as a reserved user no member can use. | Whoever is root on a joined machine can read the logins of the sessions it runs. Compare its fingerprint before turning it on. |
 | [Edge](#edge-remote-access) | SSH stays end to end. The server decides membership: only an invited GitHub account becomes a member. | A taken-over GitHub account or edge reaches the server as that member. The edge sees connection metadata. |
 | [Remote MCP connectors](#remote-mcp-connectors) | A client acts as the member who authorized it, within the granted scopes. | TLS ends at the edge, which processes tool calls, results and tokens. A GitHub sign-in can replace the pairing code, not consent. |
 | [Linear](#linear) | Each member's personal Linear API key stays in a `0600` file on the server, outside the database, and never reaches a container or an agent. Each member's methods use only their own key. No call returns it but a [sign-ins export](privacy.md#sign-ins) you make, encrypted. | The key has the access you gave it in Linear, usually your whole Linear workspace, and the server administrator can read it. Removing a member deletes the file but does not revoke the key in Linear. |
@@ -1546,32 +1546,32 @@ machine and forwards it only to the terminal the link appeared in.
 
 ## Joined machines
 
-A [joined machine](machines.md) runs sessions for the main server, the
+A [joined machine](machines.md) runs sessions for the main machine, the
 machine your Cloudfield server is installed on. The root user of a joined
 machine can read the logins of the sessions it runs, so join only machines
 you control.
 
 - It joins only with a code that a super admin makes (`host.join_code`) or
-  root prints on the main server (`sudo cfd-server host join-code`): single
+  root prints on the main machine (`sudo cfd-server host join-code`): single
   use, 30 minutes, 5 attempts, only its hash stored. An attempt is
   spent only after the joining machine proved it holds its key, so a scan
   cannot use the code up without one.
-- The machine checks the main server's SSH host key against the server id in
+- The machine checks the main machine's SSH host key against the server id in
   the code at the join and at every reconnection, before it authenticates.
 - It signs in as the reserved SSH user `host`, which no member can use and
   which never reaches member sign-in or tailnet identity. Its key under any
   other user name is refused. A machine's key signs in no member or device,
   and a device's key cannot join as a machine.
-- On its connections it reports on itself, takes the main server's orders and
-  serves the sessions the main server gave it. It cannot open a terminal of
+- On its connections it reports on itself, takes the main machine's orders and
+  serves the sessions the main machine gave it. It cannot open a terminal of
   another session, push to a workspace or call a dashboard method.
 - A second machine with a copy of the key is refused while the first is
-  connected, and the main server records when.
+  connected, and the main machine records when.
 - A removed machine's key stays refused. If it is connected, it is
   disconnected within a few seconds.
-- It runs [bare VMs](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#bare-vms-on-a-host) for the main server
+- It runs [bare VMs](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#bare-vms-on-a-host) for the main machine
   only when it joined with `--bare-vms`, which is off by default, and then
-  only for placement grants signed with the key the main server showed at that
+  only for placement grants signed with the key the main machine showed at that
   join. No server release shows one yet.
 
 A machine can instead join a [fleet service](https://github.com/3xDevOps/cloudfield/blob/main/engineering/joined-machines.md#join-a-fleet-service)
@@ -1714,40 +1714,40 @@ labels, client addresses, timing and byte counts
 
 ## Who may change a joined machine
 
-The main server checks this on every call:
+The main machine checks this on every call:
 
 | Change | Who | Method |
 | --- | --- | --- |
 | Turn a machine on or off, rename it, set its session limit | a super admin | `host.set` |
-| Make a join code | a super admin; on the main server, `sudo cfd-server host join-code` | `host.join_code` |
-| Remove a machine and close its connections | a super admin; on the main server, `sudo cfd-server host remove <host-id>` once no session is on it | `host.remove` |
+| Make a join code | a super admin; on the main machine, `sudo cfd-server host join-code` | `host.join_code` |
+| Remove a machine and close its connections | a super admin; on the main machine, `sudo cfd-server host remove <host-id>` once no session is on it | `host.remove` |
 | Keep one workspace off a machine, or allow it again | a super admin | `host.workspace.set` |
-| Keep your sessions off a machine, or allow them again | each member, for their own home only | `host.member.set` |
+| Allow a machine to run your sessions, or withdraw permission | each member, for their own home only | `host.member.set` |
 
 - A new machine takes nothing until a super admin turns it on. Before you do,
   compare the fingerprint the dashboard shows with the one the machine printed
   when it joined.
-- A machine that is on takes sessions of every workspace and member that did
-  not refuse it. Only you can refuse or allow it for your own sessions:
-  `host.member.set` names no member.
+- A machine that is on can serve your home only after you allow it. Its
+  administrator can read your agent logins. Nobody else, a super admin
+  included, can turn that on for you. `host.member.set` names no member.
 - The built-in assistant can read a filtered machine list through
   `server_state` but cannot make any of the five changes above.
   Connectors cannot call these methods or `host.list`.
 - Each change through these methods is kept in the
   [audit history](connectors.md#audit-history) with the machine's id, whoever
-  made it. `cfd-server host remove` on the main server writes the
+  made it. `cfd-server host remove` on the main machine writes the
   database directly and is not recorded there.
 - `host.list` is open to every member. A member who is not a super admin
   does not see the workspaces a machine is allowed, and sees a fixed sentence
   in place of the reason a machine cannot run sessions, which can name a
   path on it. Nobody sees a machine's address there.
-- On the main server, `sudo cfd-server host list` prints the machines from
+- On the main machine, `sudo cfd-server host list` prints the machines from
   the database, without migrating it. Whether each is connected lives in
   the running server's memory, so the console prints `unknown from the
   console` for it. A name or release with a character a terminal would act
   on is printed quoted. `host list` and `host remove` refuse a database
   older than the binary: `update the server first`.
-- A machine removed on the main server's console is disconnected at its next
+- A machine removed on the main machine's console is disconnected at its next
   heartbeat; one removed with `host.remove` is disconnected at once.
 
 ## Remote MCP connectors

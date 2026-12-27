@@ -105,7 +105,7 @@ func (s *Scheduler) comesHere(ctx context.Context, r *domain.Run, asked bool) (b
 	case asked && !s.canMove():
 		return false, none
 	case asked && r.ChosenMachine == "":
-		return false, fmt.Errorf("%w: session %s is on the main server already", ErrInvalidTransition, r.ID)
+		return false, fmt.Errorf("%w: session %s is on the main machine already", ErrInvalidTransition, r.ID)
 	}
 	return asked, nil
 }
@@ -334,9 +334,9 @@ func (s *Scheduler) restoreMoved(ctx context.Context, run *domain.Run, settle fu
 func movedHere(work movedWork, published gitengine.PublishedSave) string {
 	var text string
 	if work.At.IsZero() {
-		text = fmt.Sprintf("This session is now on the main server. No files were saved from %s, so it has the last commit the main server has (%s).", work.Machine, published.Commit[:min(len(published.Commit), 10)])
+		text = fmt.Sprintf("This session is now on the main machine. No files were saved from %s, so it has the last commit the main machine has (%s).", work.Machine, published.Commit[:min(len(published.Commit), 10)])
 	} else {
-		text = fmt.Sprintf("This session is now on the main server, with its last save on %s, made %s. Later changes to its files are lost, and so is what was running.",
+		text = fmt.Sprintf("This session is now on the main machine, with its last save on %s, made %s. Later changes to its files are lost, and so is what was running.",
 			work.Machine, work.At.UTC().Format("2006-01-02 15:04 UTC"))
 		if published.Beside != "" {
 			text += fmt.Sprintf(" Its branch has other commits by now, so its checkout is at those, and the saved files are the commit %s there.", published.Beside)

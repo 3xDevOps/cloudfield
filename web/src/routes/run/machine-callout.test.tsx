@@ -20,14 +20,14 @@ afterEach(() => {
 const on = (machine?: Partial<NonNullable<Run['machine']>>, fields: Parameters<typeof run>[0] = {}) =>
   runRecords(run({ id: 'run_1', status: 'running', ...(machine && { machine: { id: 'host-1', name: 'old-name', state: 'connected', ...machine } }), ...fields })).run_1!
 
-const joined = () => useStore.setState({ machines: [{ id: 'host-1', name: 'big-1' } as Host], mainServerName: 'Main server' })
+const joined = () => useStore.setState({ machines: [{ id: 'host-1', name: 'big-1' } as Host], mainServerName: 'Main machine' })
 
 describe('MachineLabel', () => {
-  it.each(['Main server', 'Automatic', 'server'])('labels a joined machine named %s with its ID in the picker and badge', (name) => {
+  it.each(['Main machine', 'Automatic', 'server'])('labels a joined machine named %s with its ID in the picker and badge', (name) => {
     const machine = { id: 'host-1', name, mode: 'on', link: 'connected', home_allowed: true } as Host
-    useStore.setState({ machines: [machine], mainServerName: 'Main server' })
+    useStore.setState({ machines: [machine], mainServerName: 'Main machine' })
     render(<>
-      <MachinePicker machines={[machine]} mainName="Main server" value={machine.id} onChange={vi.fn()} />
+      <MachinePicker machines={[machine]} mainName="Main machine" value={machine.id} onChange={vi.fn()} />
       <MachineLabel run={on({ name })} />
     </>)
     expect(screen.getByRole('combobox', { name: 'Machine' }).textContent).toContain(machine.id)
@@ -39,7 +39,7 @@ describe('MachineLabel', () => {
     expect(container.textContent).toBe('')
     act(joined)
     rerender(<MachineLabel run={on()} />)
-    expect(screen.getByTitle('Machine: Main server')).toBeDefined()
+    expect(screen.getByTitle('Machine: Main machine')).toBeDefined()
     // The name is the one people gave the machine since.
     rerender(<MachineLabel run={on({})} />)
     expect(screen.getByTitle('Machine: big-1')).toBeDefined()
@@ -59,20 +59,20 @@ describe('MachineCallout', () => {
     joined()
     render(<MachineCallout run={on({ state: 'unreachable', since: '2026-11-11T09:00:00Z', save_error: 'the disk is full' })} />)
     expect(screen.getByText(/big-1 is unreachable since/)).toBeDefined()
-    expect(screen.getByText('Not saved to the main server yet.')).toBeDefined()
+    expect(screen.getByText('Not saved to the main machine yet.')).toBeDefined()
     expect(screen.getByText('the disk is full')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull()
   })
 
-  it('starts a lost session again on the main server, keeping the real error of a try that failed', async () => {
+  it('starts a lost session again on the main machine, keeping the real error of a try that failed', async () => {
     const lost = on({ state: 'lost' }, { last_commit: '0123456789abcdef' })
     useStore.setState({ runs: { run_1: lost } })
-    const start = vi.spyOn(api, 'runStartElsewhere').mockRejectedValueOnce(new ApiError(503, 'the main server has no room'))
+    const start = vi.spyOn(api, 'runStartElsewhere').mockRejectedValueOnce(new ApiError(503, 'the main machine has no room'))
     render(<MachineCallout run={lost} noComposer />)
-    expect(screen.getByText(/No files were saved from old-name\./).textContent).toMatch(/^Starts again on the main server from the last commit there \(012345678\)/)
+    expect(screen.getByText(/No files were saved from old-name\./).textContent).toMatch(/^Starts again on the main machine from the last commit there \(012345678\)/)
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start again' })))
     expect(start).toHaveBeenCalledWith('run_1')
-    expect(composerDraft('run_1').error).toContain('the main server has no room')
+    expect(composerDraft('run_1').error).toContain('the main machine has no room')
     start.mockResolvedValueOnce(run({ id: 'run_1', status: 'provisioning' }))
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start again' })))
     expect(useStore.getState().runs.run_1?.status).toBe('provisioning')

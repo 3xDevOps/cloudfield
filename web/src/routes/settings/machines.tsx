@@ -115,7 +115,7 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   const unknown = hosts.error.includes('method not found')
   // A failed read after an empty list keeps the page hostless; one before any list shows the error.
   const listed = hosting !== null && !unknown && ((hosts.result?.length ?? 0) > 0 || (hosts.error !== '' && hosts.result === null))
-  const title = listed ? mainName || 'Main server' : "The server's machine"
+  const title = listed ? mainName || 'Main machine' : "The server's machine"
   const joinCode = client.hostJoinCode
   const hostList = listed && hosting && (
     <Hosts

@@ -1,24 +1,24 @@
 # Run sessions on more machines
 
-Sessions normally run on the machine your Cloudfield server is installed on,
-the **main server**. You can join more machines to it. Each new session then
-starts on the machine with the most room. The dashboard, your repositories
-and your team stay on the main server.
+The **main machine** runs Cloudfield Server, the dashboard and your repositories.
+A cluster is the main machine and the machines joined to it. Each member
+chooses which machines can run their sessions. Only you can give this
+permission, even if someone else is a super admin.
 
 **Developer nightly only.** This requires a newer build than v0.12.0.
 
 Only Linux machines with KVM can join and run sessions. On macOS or Windows
 you can use the dashboard and CLI to start sessions on the Linux machines.
-A joined machine connects to the main server over SSH and needs no open port.
+A joined machine connects to the main machine over SSH and needs no open port.
 
 > The root user of a joined machine can read the logins of the sessions it
 > runs. Join only machines you control.
 
 ## Before you start
 
-On the main server, sessions must run in VMs (`session-runtime` is `vm`), and
+On the main machine, sessions must run in VMs (`session-runtime` is `vm`), and
 these two [options](install.md#server-options) must be on. Without them every
-session stays on the main server. `durable-commits` writes each change to disk
+session stays on the main machine. `durable-commits` writes each change to disk
 before it is reported as saved. `carry-git-work` keeps stashes and unfinished
 git work when a session's VM is replaced.
 
@@ -38,7 +38,7 @@ The new machine needs:
 
 The join checks KVM and the disk before it uses the code, and prints the
 commands that fix either. You also need the super admin role in Cloudfield.
-The new machine must reach the main server's SSH port, 2222 unless you set `addr`.
+The new machine must reach the main machine's SSH port, 2222 unless you set `addr`.
 Over a tailnet it must be a [tagged node](networking.md#joined-machines-on-a-tailnet).
 
 ## Add a machine
@@ -50,13 +50,13 @@ Over a tailnet it must be a [tagged node](networking.md#joined-machines-on-a-tai
    cfd machine add --address server.example:2222
    ```
 
-   `--address` is the main server's address as the new machine reaches it.
+   `--address` is the main machine's address as the new machine reaches it.
    Without it, the command uses the address your computer uses. The code
    works once, for 30 minutes and 5 attempts. A new code replaces it.
 
 2. Run the command it shows on the new machine, and paste the code when it
    asks. It also asks for the machine's name, with its hostname as the
-   default. Choose a unique name. `server`, `Main server`, `Automatic` and
+   default. Choose a unique name. `server`, `Main machine`, `Automatic` and
    names that look like machine IDs are reserved. The command installs `cloudfield-server` and the packages it
    needs, joins the machine and starts `aether-host.service`. It ends with
    the machine's fingerprint, `SHA256:...`.
@@ -69,12 +69,22 @@ Over a tailnet it must be a [tagged node](networking.md#joined-machines-on-a-tai
    cfd machine resume <machine>
    ```
 
+4. To run your sessions there, turn on **Run my sessions on this machine**.
+   Or run the following command with the name you chose in step 2.
+
+   ```sh
+   cfd machine allow big-1
+   ```
+
+   Until you allow a machine, your sessions run on the main machine.
+   The administrator of a machine you allow can read your agent logins.
+
 If the join is interrupted, or says that the server did not answer, run
 `sudo cfd-server host join` with the same address again. It finishes the join
-and asks for no other code. A machine belongs to one main server: it joins
+and asks for no other code. A machine belongs to one main machine: it joins
 another only after the first one removed it.
 
-If you have no dashboard, root on the main server can print a code with
+If you have no dashboard, root on the main machine can print a code with
 `sudo cfd-server host join-code --address server.example:2222`.
 
 ## Check it
@@ -104,23 +114,23 @@ prints the link's state and the last error.
 If a machine that is on takes no new session, `cfd machine list` and
 **Settings > Machines** say why.
 
-A joined machine installs each release the main server runs by itself. Its
+A joined machine installs each release the main machine runs by itself. Its
 sessions pause while it restarts.
 
 ## Choose where sessions run
 
-You do not have to choose. The machine with the most free memory, CPU and
-disk takes the next session, and the main server counts as one of them. A
+Of the machines you allow and the main machine, the one with the most free
+memory, CPU and disk takes the next session automatically. A
 session stays on the machine it started on. Sessions from before you joined a
-machine stay on the main server.
+machine stay on the main machine.
 
 | To | Do this |
 | --- | --- |
-| Start one session on one machine | Pick it beside the workspace in **New session**, or pass `--machine <name>`. `--machine server` is the main server |
+| Start one session on one machine | Pick it beside the workspace in **New session**, or pass `--machine <name>`. `--machine server` is the main machine |
 | Use a machine only when a launch picks it | Set **New sessions** to **Only when picked** |
 | Limit its sessions | Set **Session limit**; 0 is no limit |
 | Keep a workspace off it | Untick the workspace under **Workspaces** |
-| Keep your own sessions off it | Turn off **Run my sessions on this machine**. Sessions already there keep running |
+| Keep your own sessions off it | Turn off **Run my sessions on this machine** or run `cfd machine disallow <machine>`. Sessions already there keep running |
 | Rename it | Use **Name**, or `cfd machine rename <machine> <name>` |
 
 ## Drain a machine
@@ -141,15 +151,15 @@ are left. `cfd machine resume big-1` turns it on again.
 cfd machine remove big-1
 ```
 
-Or press **Remove…** in **Settings > Machines**. The main server saves each
+Or press **Remove…** in **Settings > Machines**. The main machine saves each
 session on the machine, then stops trusting the machine. Its sessions stop, and
 each goes to its owner's Needs you, to
-[start again on the main server](#start-a-session-again-on-the-main-server). If
+[start again on the main machine](#start-a-session-again-on-the-main-server). If
 a session cannot be saved, the removal stops and names it. You can then remove
 the machine anyway, which gives that work up.
 
 If you turned off sessions on joined machines, restore the
-[main server settings](#before-you-start) before removing a machine that
+[main machine settings](#before-you-start) before removing a machine that
 still has sessions.
 
 If the machine cannot confirm its sessions have stopped, power it off and
@@ -165,18 +175,18 @@ a new code.
 
 ## When a machine goes away
 
-If the main server hears nothing for 30 seconds, it shows the machine as
+If the main machine hears nothing for 30 seconds, it shows the machine as
 unreachable, and its sessions pause. They go on by themselves when the machine
 is back. Cloudfield never decides that a machine is lost: only removing it
 does.
 
-The main server saves the work of each session on another machine every 10
+The main machine saves the work of each session on another machine every 10
 minutes. A session on an unreachable machine shows when it was last saved.
 
-### Start a session again on the main server
+### Start a session again on the main machine
 
 If the machine will not come back, remove it. Its sessions are then in their
-owners' Needs you. Press **Start again** on one: it goes on on the main server
+owners' Needs you. Press **Start again** on one: it goes on on the main machine
 from its last save. For now it cannot go to another joined machine.
 
 | Comes back | Is lost |
@@ -186,7 +196,7 @@ from its last save. For now it cannot go to another joined machine.
 | | Installed packages, `/tmp` and anything else outside the checkout |
 | | Running processes |
 
-Check the session timeline for any files the save left out. The main server
+Check the session timeline for any files the save left out. The main machine
 puts the saved files in a commit on the session’s branch. If the branch
 advanced, the checkout keeps its newer tip and the timeline names the
 separate Git ref for the saved commit. Keep that commit before deleting
@@ -195,9 +205,9 @@ the session.
 Without a file save, the checkout starts from the last commit the main
 server has. The agent may start a new conversation even when files return.
 
-### After you restore the main server from a backup
+### After you restore the main machine from a backup
 
-`cfd-server backup` does not save the keys the main server uses for its
+`cfd-server backup` does not save the keys the main machine uses for its
 machines. After you restore a backup, or a full copy of the data directory,
 remove each machine and join it again. The sessions that were on them do not
 come back by themselves.
@@ -211,14 +221,14 @@ come back by themselves.
 
 3. [Add the machine](#add-a-machine) with a new code. The join makes a new key.
 
-## What stays on the main server
+## What stays on the main machine
 
 The dashboard, repositories, members' homes, Environments and the Assistant
-stay on the main server. If it stops, sessions on every machine pause until it
+stay on the main machine. If it stops, sessions on every machine pause until it
 is back.
 
 Sessions that start from a saved environment (`cfd env save`) run only on
-the main server. If you pin one to a joined machine, the launch is refused.
+the main machine. If you pin one to a joined machine, the launch is refused.
 
 For now these sessions also run there, and a launch that picks another machine
 for one is refused with the reason:

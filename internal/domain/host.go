@@ -15,7 +15,7 @@ var machineIDName = regexp.MustCompile(`^host-[0-9a-hjkmnp-tv-z]{10}$`)
 // and from the IDs printed in commands, even after a machine is removed.
 func ReservedMachineName(name string) bool {
 	name = strings.ToLower(name)
-	return name == "server" || name == "main server" || name == "automatic" || machineIDName.MatchString(name)
+	return name == "server" || name == "main machine" || name == "automatic" || machineIDName.MatchString(name)
 }
 
 // HostMode says what the primary, the Cloudfield server that keeps the

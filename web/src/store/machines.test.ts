@@ -56,7 +56,7 @@ it('reads the last save and removal time even when the last machine disappears o
   vi.mocked(client.runGet).mockResolvedValue(lost)
   await read()
   expect(current().machine).toEqual(lost.machine)
-  expect(placementOf(current(), [{ ...host, id: 'host-2' }], 'Main server')?.name).toBe('renamed')
+  expect(placementOf(current(), [{ ...host, id: 'host-2' }], 'Main machine')?.name).toBe('renamed')
 })
 
 it('discards a late empty list from before a session appeared on a new machine', async () => {

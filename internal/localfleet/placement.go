@@ -68,7 +68,7 @@ func (i *Issuer) ready(m Machine, now time.Time) string {
 	case l.at.IsZero() || now.Sub(l.at) > reportLife:
 		return "it is not connected"
 	case !strings.EqualFold(l.report.BuildSHA256, i.cfg.Build):
-		return "it runs another build than the main server and is to be updated first"
+		return "it runs another build than the main machine and is to be updated first"
 	case l.report.State == fleetv1.StateDraining || l.report.State == fleetv1.StateDrained:
 		return "it is turned off"
 	case l.report.State == fleetv1.StateTesting && l.report.Reason == fleetv1.ReasonSessionImage:
@@ -82,7 +82,7 @@ func (i *Issuer) ready(m Machine, now time.Time) string {
 	}
 	if err := i.cfg.Machines.Linked(m.ID); err != nil {
 		slog.Debug("localfleet: a machine takes no create now", "machine", m.ID, "error", err)
-		return "its link to the main server is not ready"
+		return "its link to the main machine is not ready"
 	}
 	return ""
 }
@@ -168,7 +168,7 @@ func (i *Issuer) Pick(ctx context.Context, n Need) (string, error) {
 	if n.Pin != "" {
 		at := slices.IndexFunc(machines, func(m Machine) bool { return m.ID == n.Pin })
 		if at < 0 {
-			return "", pinRefused{n.Pin, "no such machine is joined to the main server"}
+			return "", pinRefused{n.Pin, "no such machine is joined to the main machine"}
 		}
 		m := machines[at]
 		switch m.Mode {

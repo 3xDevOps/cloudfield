@@ -194,7 +194,7 @@ func notOnMachines(ws *domain.Workspace, member *domain.Member, opts domain.Laun
 	case ws.Environment.Egress.On || opts.Permission == domain.PermissionIsolated:
 		return "its network access is limited"
 	case member.Image != "":
-		return "it starts from your saved environment, which only the main server has"
+		return "it starts from your saved environment, which only the main machine has"
 	case limits.CPUs <= 0 || limits.MemoryBytes <= 0:
 		return "it has no CPU or memory limit"
 	}

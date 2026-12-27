@@ -161,14 +161,14 @@ The shipped unit runs as root. For another user, run `sudo tailscale set
 
 ### Joined machines on a tailnet
 
-A [joined machine](machines.md) signs in to the main server with its own SSH
-key, never by its tailnet identity. When the main server can ask tailscaled
+A [joined machine](machines.md) signs in to the main machine with its own SSH
+key, never by its tailnet identity. When the main machine can ask tailscaled
 about the connection, the machine's node must be tagged, at the join and at
 every connection; an untagged one is refused with `a host on a tailnet must
 be a tagged node`, so a joined machine cannot be a person's device. Tag it in
 your Tailscale ACLs, for example `tag:cloudfield-host`.
 
-The main server also gives no tailnet identity to the address a joined
+The main machine also gives no tailnet identity to the address a joined
 machine last connected from: a person on that machine gets the refusal above
 and signs in with GitHub. A server that started without tailscaled checks
 none of this, as for members.

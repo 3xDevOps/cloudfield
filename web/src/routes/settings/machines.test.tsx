@@ -307,7 +307,7 @@ describe('Machines with hosts', () => {
     }
     return {
       serverCapacity: vi.fn(async () => full()),
-      hostList: vi.fn<Api['hostList']>(async () => ({ hosts, server_name: 'Main server' })),
+      hostList: vi.fn<Api['hostList']>(async () => ({ hosts, server_name: 'Main machine' })),
       hostJoinCode: vi.fn<Api['hostJoinCode']>(async (address) => ({ code: 'srv-secret', address: address ?? 'main:2222', expires_at: '2026-11-27T10:30:00Z' })),
       hostSet: vi.fn<Api['hostSet']>(async (id, over) => change(id, over)),
       hostRemove: vi.fn<Api['hostRemove']>(async (id) => {
@@ -377,7 +377,7 @@ describe('Machines with hosts', () => {
   test('a super admin compares the fingerprint, turns a joined host on, sets its cap and workspaces, and removes it', async () => {
     const client = hostsClient([host()])
     await showHosts(client)
-    expect(screen.getByRole('heading', { name: 'Main server' })).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'Main machine' })).toBeDefined()
     const card = within(screen.getByRole('region', { name: 'build-box' }))
     expect(card.getByText('Compare it with the one the join command printed, then turn the machine on.')).toBeDefined()
     expect(card.getByText(fingerprint)).toBeDefined()
@@ -464,7 +464,7 @@ describe('Machines with hosts', () => {
     // Both have a problem to read, or are folded: the one that is well is.
     unfold('twin-box')
     const twin = within(screen.getByRole('region', { name: 'twin-box' }))
-    expect(twin.getByRole('alert').textContent).toMatch(/^Another machine connected with this machine's key .*; the main server closed it\.$/)
+    expect(twin.getByRole('alert').textContent).toMatch(/^Another machine connected with this machine's key .*; the main machine closed it\.$/)
     expect(twin.getByText('open /dev/kvm: no such file or directory')).toBeDefined()
     expect(twin.getByText('Round trip 2.4 ms.')).toBeDefined()
     expect(twin.getByRole('meter', { name: 'Memory available on twin-box' }).getAttribute('aria-valuetext')).toBe('48.0\u00a0GiB free of 64.0\u00a0GiB; kept free 4.0\u00a0GiB')
@@ -496,7 +496,7 @@ describe('Machines with hosts', () => {
   test('says the hosts are as last read when the server is not connected', async () => {
     await showHosts(hostsClient([host({ mode: 'on' })]))
     await act(async () => useStore.setState({ connection: 'offline' }))
-    expect(screen.getByRole('status').textContent).toMatch(/^Not connected to the main server, so the machines below are as read /)
+    expect(screen.getByRole('status').textContent).toMatch(/^Not connected to the main machine, so the machines below are as read /)
     expect(screen.getByRole('region', { name: 'build-box' })).toBeDefined()
   })
 
@@ -638,7 +638,7 @@ describe('Machines with hosts', () => {
     cleanup()
     await showHosts(client, alice, methods)
     fireEvent.click(screen.getByRole('button', { name: 'Add machine…' }))
-    fireEvent.change(screen.getByLabelText('Address of the main server'), { target: { value: 'server.example:2222' } })
+    fireEvent.change(screen.getByLabelText('Address of the main machine'), { target: { value: 'server.example:2222' } })
     fireEvent.click(screen.getByRole('button', { name: 'Make a join code' }))
     await act(async () => {})
     expect(client.hostJoinCode).toHaveBeenCalledWith('server.example:2222')
@@ -656,7 +656,7 @@ describe('Machines with hosts', () => {
     expect(joinCommand('a:2222', 'dev')).toContain('--role none && sudo')
   })
 
-  test('machines with a problem come first and open, above the main server', async () => {
+  test('machines with a problem come first and open, above the main machine', async () => {
     const client = hostsClient([
       host({ id: 'h1', name: 'fine-box', mode: 'on', sessions: 2 }),
       host({ id: 'h2', name: 'full-box', mode: 'on', takes_none: 'Takes no new session: its disk is full.' }),
@@ -664,7 +664,7 @@ describe('Machines with hosts', () => {
     await showHosts(client)
     const names = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)
     expect(names.slice(0, 2)).toEqual(['full-boxOn, disk fullNo new sessions', 'fine-boxOn / 2 sessionsConnected'])
-    expect(names.indexOf('Main server')).toBeGreaterThan(1)
+    expect(names.indexOf('Main machine')).toBeGreaterThan(1)
     expect(screen.getByText('Takes no new session: its disk is full.')).toBeDefined()
     expect(screen.queryByText('2 sessions on this machine.')).toBeNull()
   })

@@ -86,7 +86,7 @@ func runRun(args []string) error {
 	cont := fs.String("continue-branch", "", "work on this existing branch instead of creating a new one; does not push")
 	fromWorkspace := fs.Bool("from-workspace", false, "read --from or --continue-branch from the workspace instead of its mirror source")
 	pr := fs.String("pr", "", "work on the head branch of this GitHub pull request `number`; does not push")
-	machine := fs.String("machine", "", "run on this machine, by its name in cloudfield machine list, or on the main server with server (default: the one with the most room)")
+	machine := fs.String("machine", "", "run on this machine, by its name in cloudfield machine list, or on the main machine with server (default: the one with the most room)")
 	var repos stringList
 	fs.Var(&repos, "repo", "also check out this workspace ID or name at /repos/<name> with its own session branch (repeatable)")
 	params := kvFlag{}
