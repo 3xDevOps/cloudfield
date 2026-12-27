@@ -187,14 +187,17 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 		_ = linkwire.WriteLine(ch, linkwire.Refused)
 		return
 	}
-	var size int64
-	for _, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
-		if image != nil {
-			size += image.Size
+	for i, image := range []*linkwire.Image{h.State, h.Park, h.Pack} {
+		if image == nil {
+			continue
 		}
-	}
-	if _, err = io.CopyN(io.Discard, ch, size); err != nil {
-		return
+		var body io.Reader = ch
+		if h.Blocks != 0 && i < 2 {
+			body = linkwire.NewBlocks(ch, image.Size, nil, nil)
+		}
+		if _, err = io.CopyN(io.Discard, body, image.Size); err != nil {
+			return
+		}
 	}
 	l.mu.Lock()
 	refuse := l.made[linkMade(h.Run, h.Generation)]

@@ -35,7 +35,7 @@ func TestHostListAndRemoveCommands(t *testing.T) {
 		}
 		return out.String()
 	}
-	if got := list(); got != "No host has joined this server.\n" {
+	if got := list(); got != "No machine has joined this server.\n" {
 		t.Fatalf("host list with no host = %q", got)
 	}
 
@@ -60,7 +60,7 @@ func TestHostListAndRemoveCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := list()
-	for _, want := range []string{string(h.ID), `"box\x1b[2J"`, "joined", ssh.FingerprintSHA256(signer.PublicKey()), "never",
+	for _, want := range []string{string(h.ID), `"box\x1b[2J"`, "not turned on yet", ssh.FingerprintSHA256(signer.PublicKey()), "never",
 		"unknown from the console"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("host list = %q, want %q in it", got, want)
@@ -68,16 +68,16 @@ func TestHostListAndRemoveCommands(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err = removeHost(ctx, &out, db, h.ID, time.Now()); err != nil || !strings.Contains(out.String(), "Removed host "+string(h.ID)+` ("box\x1b[2J")`) {
+	if err = removeHost(ctx, &out, db, h.ID, time.Now()); err != nil || !strings.Contains(out.String(), "Removed machine "+string(h.ID)+` ("box\x1b[2J")`) {
 		t.Fatalf("host remove = %q, %v", out.String(), err)
 	}
-	if got := list(); got != "No host has joined this server.\n" {
+	if got := list(); got != "No machine has joined this server.\n" {
 		t.Fatalf("host list after remove = %q", got)
 	}
 	if err = removeHost(ctx, &out, db, h.ID, time.Now()); err == nil || !strings.Contains(err.Error(), "was removed at") {
 		t.Fatalf("second host remove = %v", err)
 	}
-	if err = removeHost(ctx, &out, db, "host-none", time.Now()); err == nil || !strings.Contains(err.Error(), "no host host-none") {
+	if err = removeHost(ctx, &out, db, "host-none", time.Now()); err == nil || !strings.Contains(err.Error(), "no machine host-none") {
 		t.Fatalf("host remove of no host = %v", err)
 	}
 	if _, err = db.GetHostByPublicKey(ctx, h.PublicKey); err != nil {
@@ -117,7 +117,7 @@ func TestHostCommandsArguments(t *testing.T) {
 	if err = hostRemove(nil); err == nil || err.Error() != hostRemoveUsage {
 		t.Fatalf("host remove without an id = %v", err)
 	}
-	if err = hostRemove([]string{"host-none", "--config", config, "--data-dir", dir}); err == nil || !strings.Contains(err.Error(), "no host host-none") {
+	if err = hostRemove([]string{"host-none", "--config", config, "--data-dir", dir}); err == nil || !strings.Contains(err.Error(), "no machine host-none") {
 		t.Fatalf("host remove of no host = %v", err)
 	}
 

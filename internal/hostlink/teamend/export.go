@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 
 	"golang.org/x/crypto/ssh"
 
@@ -51,7 +52,7 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 	}
 	go ssh.DiscardRequests(reqs)
 	defer func() { _ = raw.Close() }()
-	_ = x.Source.Export(ctx, fleetsession.ExportRequest{
+	err = x.Source.Export(ctx, fleetsession.ExportRequest{
 		Run: domain.RunID(ask.Run), Generation: ask.Generation, CreateID: ask.Create, Epoch: ask.Epoch,
 		Kind: fleetsession.ExportKind(ask.Kind), Finish: ask.Finish,
 	}, func(e fleetsession.Export) error {
@@ -59,6 +60,9 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 		defer ch.Stop()
 		return x.send(ch, e)
 	})
+	if err != nil {
+		slog.Warn("teamend: an export is refused or was cut", "session", ask.Run, "kind", ask.Kind, "error", err)
+	}
 }
 
 // send is the take of fleetsession.Exports.Export: it returns nil only

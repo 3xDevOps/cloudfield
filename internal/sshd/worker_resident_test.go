@@ -59,9 +59,12 @@ type residentBed struct {
 	asks   []linkwire.ExportAsk
 	bodies int
 	// staged is each stage stream the worker took, and noStage has it
-	// refuse the next one once its bytes arrived.
-	staged  []stagedStep
-	noStage bool
+	// refuse the next one once its bytes arrived. noRoom has it answer so
+	// at the first byte of an image.
+	staged         []stagedStep
+	noStage        bool
+	noRoom         bool
+	noRoomAtCommit bool
 }
 
 func (b *residentBed) Call(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {

@@ -1008,6 +1008,9 @@ func (g *fakeHelper) PowerOff(ctx context.Context) error {
 	if g.unresponsive {
 		return context.DeadlineExceeded
 	}
+	if g.units.vmm(g.key) == nil {
+		return errors.New("fake: the guest is off")
+	}
 	return g.units.Stop(ctx, unitName(g.key))
 }
 

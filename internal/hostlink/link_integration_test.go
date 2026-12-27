@@ -226,7 +226,7 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	t0 := time.Now()
 	host := serve()
 	eventually(t, "the host links up", 30*time.Second, connectedSince(t0))
-	if out := hostStatus(t, hostDir); !strings.HasPrefix(out, "link: connected") || !strings.Contains(out, "this machine: host "+string(hosts[0].ID)) {
+	if out := hostStatus(t, hostDir); !strings.HasPrefix(out, "link: connected") || !strings.Contains(out, "this machine: "+string(hosts[0].ID)) {
 		t.Fatalf("host status:\n%s", out)
 	}
 	eventually(t, "the primary logs the host's report", 30*time.Second, func() bool {
@@ -303,6 +303,6 @@ func TestHostJoinsAndKeepsItsLink(t *testing.T) {
 	}
 	eventually(t, "the host is told it was removed:\n"+hostStatus(t, hostDir), 30*time.Second, func() bool {
 		return strings.Contains(hostStatus(t, hostDir), "link: refused since") &&
-			strings.Contains(hostStatus(t, hostDir), "this machine is not a host of this server")
+			strings.Contains(hostStatus(t, hostDir), "the main server removed this machine")
 	})
 }

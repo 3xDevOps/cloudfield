@@ -161,6 +161,20 @@ func residentVMs(dataDir string) (int, error) {
 	return len(runs), nil
 }
 
+// vmsHere is residentVMs on a machine whose VMs are its own, and on one
+// that runs a server's sessions the number of sessions it holds.
+func vmsHere(dataDir string) (int, error) {
+	joined, err := fleetlink.ReadJoined(dataDir)
+	if err != nil && !errors.Is(err, fleetlink.ErrNotJoined) {
+		return 0, err
+	}
+	if err != nil || !joined.OfServer {
+		return residentVMs(dataDir)
+	}
+	held, err := heldSessions(dataDir)
+	return len(held), err
+}
+
 // neverHeldVMs is nil on a machine that has taken no VM call: an empty
 // machine that has taken one may have held work, and nothing here can yet
 // check that its controller received that work before the VM left.
@@ -190,7 +204,16 @@ func hostFleetServe(ctx context.Context, dir string) error {
 		go f.FeedWhileFrozen(ctx)
 		freezer = f
 	}
-	opts := fleetlink.Options{
+	opts := fleetOptions(dir)
+	if workerSessions() {
+		return hostWorkerServe(ctx, dir, opts, freezer, workerParts{})
+	}
+	return fleetlink.Serve(ctx, dir, opts)
+}
+
+// fleetOptions is what a machine reports of itself to its fleet service.
+func fleetOptions(dir string) fleetlink.Options {
+	return fleetlink.Options{
 		Machine:  fleetMachine(dir),
 		VMs:      func(context.Context) (int, error) { return residentVMs(dir) },
 		Released: func() error { return neverHeldVMs(dir) },
@@ -203,10 +226,6 @@ func hostFleetServe(ctx context.Context, dir string) error {
 			return goruntime.NumCPU(), m.MemoryTotalBytes, disk
 		},
 	}
-	if workerSessions() {
-		return hostWorkerServe(ctx, dir, opts, freezer, workerParts{})
-	}
-	return fleetlink.Serve(ctx, dir, opts)
 }
 
 // hostSelfTest prints every check of this machine and what it read. A
@@ -288,7 +307,7 @@ func hostDrain(w io.Writer, dataDir string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	vms, err := residentVMs(dataDir)
+	vms, err := vmsHere(dataDir)
 	if err != nil {
 		return err
 	}
@@ -297,7 +316,7 @@ func hostDrain(w io.Writer, dataDir string, now time.Time) error {
 		_, _ = fmt.Fprintln(w, "no session VM is left on it")
 		return nil
 	}
-	_, _ = fmt.Fprintf(w, "%d session VMs are still on it; each leaves when its server releases it, and `%s host status` counts them\n", vms, selfupdate.ServerCommand())
+	_, _ = fmt.Fprintf(w, "%s still on it: each leaves when its server releases it, and `%s host status` counts them\n", countOf(vms, "session VM"), selfupdate.ServerCommand())
 	return nil
 }
 
@@ -321,11 +340,11 @@ func drainStatus(w io.Writer, dataDir string) error {
 	if err != nil || mark == nil {
 		return err
 	}
-	vms, err := residentVMs(dataDir)
+	vms, err := vmsHere(dataDir)
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "drain: draining since %s, %d session VMs left", mark.Since.Local().Format("2006-01-02 15:04:05 MST"), vms)
+	_, _ = fmt.Fprintf(w, "drain: draining since %s, %s left", mark.Since.Local().Format("2006-01-02 15:04:05 MST"), countOf(vms, "session VM"))
 	if !mark.Deadline.IsZero() {
 		_, _ = fmt.Fprintf(w, ", deadline %s", mark.Deadline.Local().Format("2006-01-02 15:04:05 MST"))
 	}

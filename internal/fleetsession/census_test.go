@@ -67,6 +67,12 @@ func TestTheCensusCountsEveryTeamsVMsOnce(t *testing.T) {
 	if got := read(); got[a].State != VMStopped {
 		t.Errorf("a stopped VM reads as %+v", got[a])
 	}
+	h.yard.mu.Lock()
+	h.yard.vms[teamA+"-run-1"].UnitActive, h.yard.vms[teamA+"-run-1"].Exited = true, true
+	h.yard.mu.Unlock()
+	if got := read(); got[a].State != VMStopped {
+		t.Errorf("a stopped VM whose unit lingers reads as %+v", got[a])
+	}
 
 	// A record whose VM the engine does not list is stopped, with no disk.
 	h.yard.mu.Lock()

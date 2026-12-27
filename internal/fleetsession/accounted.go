@@ -189,7 +189,7 @@ func (r *Residents) SettleAccounts(ctx context.Context, list func(context.Contex
 	for _, h := range holds {
 		v, made := listed[h.ID.Team.String()+"-"+h.ID.Session]
 		switch {
-		case made && !v.Paused && (v.UnitActive || v.Booting):
+		case made && !v.Paused && (v.Booting || v.UnitActive && !v.Exited):
 			err = a.Up(h)
 		case made && !v.Partial && !v.Booted && v.Boots == 0:
 			continue

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
@@ -21,8 +22,13 @@ import (
 )
 
 // Image is one disk image as a controller sends it: its bytes, and the
-// length and SHA-256 they must have.
+// length and SHA-256 they must have. File is the file on this machine that
+// Data reads, where the caller has checked its bytes and gives it away: it
+// is moved and not read again.
 type Image struct {
+	File string
+	// Blocks says that Digest is the image's artifact.BlocksDigest.
+	Blocks bool
 	Data   io.Reader
 	Size   int64
 	Digest [sha256.Size]byte
@@ -47,6 +53,13 @@ func (p *Provider) receive(dir string, b hostvm.Binding, image Image) (path stri
 			remove()
 		}
 	}()
+	if image.File != "" && os.Rename(image.File, tmp.Name()) == nil {
+		return tmp.Name(), remove, tmp.Close()
+	}
+	if image.Blocks {
+		// Only such a file is given, and its digest is checked at its use.
+		return "", nil, errors.New("worker disks: an image named by its blocks is a file on this filesystem")
+	}
 	sum := sha256.New()
 	// One byte more than the image has is read, so a longer one is seen.
 	n, copyErr := copySparse(tmp, sum, io.LimitReader(image.Data, image.Size+1))
@@ -93,7 +106,8 @@ func copySparse(dst *os.File, sum io.Writer, src io.Reader) (n int64, err error)
 // StageState keeps state as the state disk a create of exactly b finds,
 // before that create's disks are bound: it refuses a session that has
 // disks bound, at any generation, one staged for another create, and a
-// state disk that is there already.
+// state disk that is there already. A joined machine can finish the same
+// transfer after a restart if its staged state still matches.
 // dirs is the directories the controller says the image holds, which are
 // this machine's one configured name and no other. Nothing is kept of an
 // image whose bytes are not the ones it names.
@@ -115,6 +129,9 @@ func (p *Provider) StageState(_ context.Context, b hostvm.Binding, dirs []string
 	dir := statePath(root, b.Run, b.Generation)
 	disk := filepath.Join(dir, stateDisk)
 	if _, err = os.Lstat(disk); !errors.Is(err, fs.ErrNotExist) {
+		if err == nil && state.File != "" {
+			return p.StateStaged(b, state.Size, state.Digest)
+		}
 		return fmt.Errorf("worker disks: session %s generation %d has a state disk already: %w", b.Run, b.Generation, errors.Join(err, fs.ErrExist))
 	}
 	received, done, err := p.receive(dir, b, state)
@@ -177,9 +194,13 @@ func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Im
 	if branch != c.GetBranch() || checkout != checkoutPath(root, key) {
 		return fmt.Errorf("worker disks: the checkout of session %s was made on %q at %s", b.Run, branch, checkout)
 	}
+	digest := hex.EncodeToString(image.Digest[:])
+	if image.Blocks {
+		digest = artifact.BlocksName(image.Digest)
+	}
 	// No VM of this create exists: its disks are not bound yet.
 	if err = p.whileStopped(domain.RunID(key), func() error {
-		return g.RestoreVMCheckoutDisk(ctx, domain.RunID(key), received, hex.EncodeToString(image.Digest[:]), "", "")
+		return g.RestoreVMCheckoutDisk(ctx, domain.RunID(key), received, digest, "", "")
 	}); err != nil {
 		return fmt.Errorf("worker disks: install the checkout of session %s: %w", b.Run, err)
 	}

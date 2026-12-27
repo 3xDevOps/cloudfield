@@ -43,8 +43,9 @@ func hostFreezeGroupCmd(args []string) error {
 	return f.StoppedFreeze(context.Background())
 }
 
-// hostServe keeps the link with the session VMs frozen until the
-// primary thaws them on it. Only aether-host.service runs VMs; run any
+// hostServe keeps the link and runs the sessions of the server this machine
+// joined, or, on a machine that joined with --bare-vms, its bare VMs, with
+// the VMs frozen until the primary thaws them. Only aether-host.service runs VMs; run any
 // other way, as the integration tests run it beside a server, it only
 // links and freezes nothing.
 func hostServe(ctx context.Context, dir string) error {
@@ -66,7 +67,7 @@ func hostServe(ctx context.Context, dir string) error {
 	if err = reloadUnits(ctx, changed, runSystemctl); err != nil {
 		return err
 	}
-	if err := f.Start(ctx); err != nil {
+	if err = f.Start(ctx); err != nil {
 		return err
 	}
 	// systemd gives the watchdog to a process it starts, so one started
@@ -75,13 +76,20 @@ func hostServe(ctx context.Context, dir string) error {
 	if os.Getenv("WATCHDOG_USEC") == "" {
 		return fmt.Errorf("%s.service runs host serve without its watchdog; exiting so systemd starts it again under %s", serversetup.HostServiceName, serversetup.HostUnitPath)
 	}
-	if err := checkServiceWatchdogs(ctx, runSystemctl); err != nil {
+	if err = checkServiceWatchdogs(ctx, runSystemctl); err != nil {
 		return err
 	}
-	if err := f.LoadHolds(); err != nil {
+	if err = f.LoadHolds(); err != nil {
 		return err
 	}
 	go f.FeedWhileFrozen(ctx)
+	link, err := hostlink.ReadLink(dir)
+	if err != nil {
+		return err
+	}
+	if !link.BareVMs {
+		return hostOwnServe(ctx, dir, f)
+	}
 	opts, closeCalls, startErr := hostEngine(ctx, dir, f)
 	if startErr != nil {
 		return startErr

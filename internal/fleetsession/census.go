@@ -23,7 +23,9 @@ import (
 // record whose VM the engine does not list, as after a create that made
 // nothing, is read as stopped and has no disk.
 //
-// Awake is a VM whose unit is up or that is booting, and is not paused.
+// Awake is a VM whose unit is up or that is booting, and is not paused. One
+// whose session's processes ended is stopped, also while its unit lingers:
+// its floor went with its stop.
 // A team's sandboxes are its VMs the engine lists. A worker makes no
 // member VM.
 func (r *Residents) Census(list func(context.Context) ([]vm.VM, error), staged func() ([]Staged, error)) func(context.Context) (Census, error) {
@@ -82,7 +84,7 @@ func CensusOf(records func() []workercheck.Resident, list func(context.Context) 
 			switch {
 			case made && v.Paused:
 				state = VMPaused
-			case made && (v.UnitActive || v.Booting):
+			case made && v.Booting, made && v.UnitActive && !v.Exited:
 				state = VMAwake
 			}
 			census.Sessions = append(census.Sessions, VM{
