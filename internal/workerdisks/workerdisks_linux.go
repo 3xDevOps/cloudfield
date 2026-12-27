@@ -138,6 +138,7 @@ type record struct {
 	Commit      string `json:"commit"`
 	Branch      string `json:"branch"`
 	BaseBranch  string `json:"base_branch"`
+	Origin      string `json:"origin,omitempty"`
 	Target      string `json:"target"`
 	UID         uint32 `json:"uid"`
 	GID         uint32 `json:"gid"`
@@ -147,7 +148,7 @@ func recordOf(b hostvm.Binding) record {
 	c := b.Checkout
 	return record{
 		Team: b.Team.String(), Run: b.Run, CheckoutKey: checkoutKey(b.Team, b.Run), Generation: b.Generation, Create: b.Create,
-		PackDigest: c.GetPackDigest(), Commit: c.GetCommit(), Branch: c.GetBranch(), BaseBranch: c.GetBaseBranch(),
+		PackDigest: c.GetPackDigest(), Commit: c.GetCommit(), Branch: c.GetBranch(), BaseBranch: c.GetBaseBranch(), Origin: c.GetOrigin(),
 		Target: c.GetTarget(), UID: c.GetUid(), GID: c.GetGid(),
 	}
 }
@@ -298,7 +299,7 @@ func (p *Provider) Prepare(ctx context.Context, b hostvm.Binding) error {
 	if err = p.unpack(ctx, repo, (&hoststage.Stager{Dir: stage}).PackPath(c.GetCommit()), b); err != nil {
 		return err
 	}
-	checkout, branch, err := g.CreateNamedRunCheckoutAt(ctx, ws, domain.RunID(key), c.GetCommit(), c.GetBaseBranch(), c.GetBranch(), "", false)
+	checkout, branch, err := g.CreateNamedRunCheckoutAt(ctx, ws, domain.RunID(key), c.GetCommit(), c.GetBaseBranch(), c.GetBranch(), c.GetOrigin(), false)
 	if err != nil {
 		return err
 	}

@@ -602,14 +602,17 @@ func TestARoutedExecRefusesAFrozenHostGroup(t *testing.T) {
 func TestRemoteGitSurfacesATransientListFailure(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
-	r, _ := bootedRemoteRun(t, h, hosts)
+	r, id := bootedRemoteRun(t, h, hosts)
 	// A transient List failure of a live VM must not read as not running, or
 	// Files would serve its old recorded tree as if it were current.
 	hosts.mu.Lock()
-	hosts.listFails = 1
+	hosts.listFails = 2
 	hosts.mu.Unlock()
-	if _, err := r.Git(t.Context(), "run-a"); err == nil || errors.Is(err, guest.ErrVMNotRunning) {
-		t.Fatalf("git on a transient List failure = %v; want a surfaced error, not ErrVMNotRunning", err)
+	if _, err := r.Git(t.Context(), "run-a"); !errors.As(err, new(*runtime.MachineListError)) || errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("git on a transient List failure = %v; want a machine list error", err)
+	}
+	if err := r.BootForCapture(t.Context(), id); !errors.As(err, new(*runtime.MachineListError)) {
+		t.Errorf("capture on a transient List failure = %v; want a machine list error", err)
 	}
 	// Once Main has exited the VM stays up for the work on its checkout, and
 	// its git answers. Once it is off, git reports it not running.

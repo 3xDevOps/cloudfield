@@ -49,6 +49,9 @@ func (p *Provider) claim(root string, b hostvm.Binding) error {
 	if b.Generation < 1 || b.Create == "" || b.Checkout.GetBranch() == "" || b.Checkout.GetBranch() == b.Checkout.GetBaseBranch() {
 		return errors.New("worker disks: a binding names a generation, a create and its checkout's branch, which is not its base branch")
 	}
+	if !domain.MachineOriginAllowed(b.Checkout.GetOrigin()) {
+		return errors.New("worker disks: invalid checkout origin")
+	}
 	want := recordOf(b)
 	p.staging.Lock()
 	defer p.staging.Unlock()

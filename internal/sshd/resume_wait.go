@@ -170,7 +170,7 @@ func (s *Server) keepResume(ctx context.Context, run *domain.Run, member domain.
 	if was == nil {
 		s.publishResumeWaiting(ctx, run.ID, w, true)
 	}
-	if err := s.cfg.Runs.StartWaits(ctx, resumeQueue, domain.StartAsk{Run: run.ID, Member: member, AskedAt: w.askedAt}); err != nil {
+	if err := s.cfg.Runs.StartWaits(ctx, resumeQueue, domain.StartAsk{Run: run.ID, Member: member, OnMachine: run.ChosenMachine != "", AskedAt: w.askedAt}); err != nil {
 		slog.Warn("resume: give a resume that waits its place in the order", "run", run.ID, "error", err)
 	}
 	return true
@@ -278,7 +278,7 @@ func (s *Server) resumeWaiting(ctx context.Context, now time.Time) {
 		case now.Sub(w.askedAt) >= wait:
 			expire(run, w)
 		default:
-			asks = append(asks, domain.StartAsk{Run: run, Member: w.member, AskedAt: w.askedAt})
+			asks = append(asks, domain.StartAsk{Run: run, Member: w.member, OnMachine: row.ChosenMachine != "", AskedAt: w.askedAt})
 		}
 	}
 	order, err := s.cfg.Runs.StartOrder(ctx, resumeQueue, asks)
@@ -351,7 +351,7 @@ func (s *Server) tryResume(ctx context.Context, run domain.RunID, w *resumeWait,
 	case perr == nil:
 		return false, false, ""
 	case try.refused != nil:
-		return true, true, ""
+		return true, !s.localCapacityOnly(try.refused), ""
 	case try.stale:
 		return false, false, ""
 	case try.unadmitted != nil:
