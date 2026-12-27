@@ -31,6 +31,8 @@ type RunMachineStore interface {
 	// machine, or one whose machine is neither: a machine that does not
 	// answer is not lost.
 	MoveRunMachine(ctx context.Context, run domain.RunID, from, to domain.HostID, now time.Time) error
+	// MachineReleased reports whether a session on workers is unplaced.
+	MachineReleased(ctx context.Context, run domain.RunID) (bool, error)
 	// HostSessions counts the sessions each joined machine has, or may
 	// have, a VM of: one released from it is not counted.
 	HostSessions(ctx context.Context) (map[domain.HostID]int, error)
@@ -96,6 +98,14 @@ func (d *DB) MoveRunMachine(ctx context.Context, run domain.RunID, from, to doma
 		return fmt.Errorf("store: move session %s to machine %s: %w", run, to, mapConstraint(err, ErrNotFound))
 	}
 	return nil
+}
+
+func (d *DB) MachineReleased(ctx context.Context, run domain.RunID) (bool, error) {
+	var released bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM worker_placements WHERE run_id = ? AND state = 'unplaced')`, run).Scan(&released); err != nil {
+		return false, fmt.Errorf("store: check the release of session %s: %w", run, err)
+	}
+	return released, nil
 }
 
 func (d *DB) HostSessions(ctx context.Context) (map[domain.HostID]int, error) {
