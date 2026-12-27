@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,13 +156,23 @@ func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 	}
 }
 
+type beforeReleaseRead struct{}
+
+type releaseReadStore struct{ storetest.Unscoped }
+
+func (s releaseReadStore) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	if before, ok := ctx.Value(beforeReleaseRead{}).(func()); ok {
+		before()
+	}
+	return s.Unscoped.GetRun(ctx, id)
+}
+
 // Delay only Release's first read. The relaunched sandbox is idle and
 // eligible for a new release before that read returns.
 func TestReleaseDelayedUntilAfterRelaunch(t *testing.T) {
 	t.Parallel()
-	hook := &atomic.Pointer[func(domain.RunID)]{}
 	e := newTestEnv(t, func(cfg *Config) {
-		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+		cfg.Store = releaseReadStore{cfg.Store.(storetest.Unscoped)}
 	})
 	ctx := t.Context()
 	run, _ := e.launchFake(t, "release before a relaunch")
@@ -172,18 +181,16 @@ func TestReleaseDelayedUntilAfterRelaunch(t *testing.T) {
 	}
 
 	var replacement *fakeContainer
-	relaunch := func(id domain.RunID) {
-		hook.Store(nil)
-		if _, err := e.sched.Relaunch(ctx, id, e.member.ID); err != nil {
+	releaseCtx := context.WithValue(ctx, beforeReleaseRead{}, sync.OnceFunc(func() {
+		if _, err := e.sched.Relaunch(ctx, run.ID, e.member.ID); err != nil {
 			t.Fatal(err)
 		}
-		waitAwake(t, e.sched, id)
-		entry := e.entryOf(id)
+		waitAwake(t, e.sched, run.ID)
+		entry := e.entryOf(run.ID)
 		waitFor(t, "the new sandbox to be idle", func() bool { return e.sched.releaseHold(entry) == "" })
-		replacement = e.rt.byName(string(id))
-	}
-	hook.Store(&relaunch)
-	err := e.sched.Release(ctx, run.ID, e.member.ID)
+		replacement = e.rt.byName(string(run.ID))
+	}))
+	err := e.sched.Release(releaseCtx, run.ID, e.member.ID)
 	if err != nil && !errors.Is(err, ErrInvalidTransition) {
 		t.Fatal(err)
 	}
