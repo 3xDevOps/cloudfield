@@ -83,9 +83,9 @@ type StateDirStager interface {
 // EnvironmentStager is a SessionStager whose machines hold copies of saved
 // environments, which no registry has.
 type EnvironmentStager interface {
-	// Environment is the SHA-256 machines name image's disk by, and empty
-	// for an image that is no saved environment.
-	Environment(image string) (string, error)
+	// Environment names image by the digest run's machine holds, or refuses
+	// a saved image that has not reached that machine.
+	Environment(ctx context.Context, run, image string) (string, error)
 }
 
 // SessionSleeper pauses a worker session and keeps its state disk before
@@ -764,7 +764,7 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		return refuse("a user that is not a numeric uid:gid")
 	}
 	if e, ok := stager.(EnvironmentStager); ok {
-		if hs.ImageDigest, err = e.Environment(spec.Image); err != nil {
+		if hs.ImageDigest, err = e.Environment(ctx, run, spec.Image); err != nil {
 			return nil, nil, nil, fmt.Errorf("vm runtime: %w", err)
 		}
 	}

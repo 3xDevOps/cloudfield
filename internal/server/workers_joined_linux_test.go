@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -40,6 +41,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/localfleet"
 	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
@@ -347,12 +350,41 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	}
 	// Its first report says that it holds nothing; the copy is packed then.
 	puller := envcopy.NewPuller(copies, "https://server.example:2222", own)
-	for _, step := range []func(context.Context) error{puller.Pull, s.environments.Pack, puller.Pull} {
+	for _, step := range []func(context.Context) error{puller.Pull, s.environments.Pack} {
 		if err = step(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	digest, err := s.environmentDigest(image)
+	if s.environments.Digest(image) == "" {
+		t.Fatal("the saved environment was not packed")
+	}
+	workers := s.workers.(*workerSessions)
+	rows := rowsForSessions(t, workers)
+	rows.member = member.ID
+	run := rows.run(func(r *domain.Run) { r.ChosenMachine = host.ID })
+	if _, err = workers.Session(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := vm.NewController(ctx, vm.ControllerConfig{DataDir: dir, Images: images, Hosts: workers.hosts()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(r *domain.Run) {
+		t.Helper()
+		id := string(r.ID)
+		spec := runtime.Spec{CreationKey: id, Env: map[string]string{"AETHER_RUN_ID": id}, User: "1000:1000", Image: image}
+		if _, createErr := rt.Create(ctx, spec); createErr == nil || !strings.Contains(createErr.Error(), "no copy of this session's saved environment yet") {
+			t.Errorf("resume before the machine reports the copy: %v", createErr)
+		}
+		if _, reserved, getErr := workers.placer.Reservation(id, 1); getErr != nil || reserved {
+			t.Fatalf("resume without a copy reserved a generation: %t, %v", reserved, getErr)
+		}
+	}
+	refused(run)
+	if err = puller.Pull(ctx); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := s.environmentDigest(ctx, string(run.ID), image)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,6 +398,12 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if held := s.environments.Holding(image, []string{enrolled.WorkerID}); len(held) != 1 {
 		t.Fatal("the machine holds the environment and the server does not know it")
 	}
+	other := rows.joinMachine()
+	second := rows.run(func(r *domain.Run) { r.ChosenMachine, r.Branch = other.ID, "other" })
+	if _, err = workers.Session(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	refused(second)
 
 	// Losing the local key says nothing about removal. The cached tag stays.
 	_ = machine.Close()

@@ -58,6 +58,10 @@ func (c *Copies) DialContext(ctx context.Context, _, _ string) (net.Conn, error)
 		err = ctx.Err()
 	}
 	if err != nil {
+		var open *ssh.OpenChannelError
+		if errors.As(err, &open) && open.Reason == ssh.ResourceShortage {
+			return nil, err
+		}
 		_ = client.Close()
 		c.mu.Lock()
 		if c.client == client {

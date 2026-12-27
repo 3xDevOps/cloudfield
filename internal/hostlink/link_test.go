@@ -70,7 +70,8 @@ type fakePrimary struct {
 	// bulks gets each bulk connection the same way.
 	bulks chan *ssh.ServerConn
 	// copies gets connections whose copy channel opens are left unanswered.
-	copies chan *ssh.ServerConn
+	copies   chan *ssh.ServerConn
+	copyBusy atomic.Bool
 }
 
 func give[T any](c chan T, v T) {
@@ -132,6 +133,10 @@ func (p *fakePrimary) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	go ssh.DiscardRequests(reqs)
 	for nc := range chans {
 		if nc.ChannelType() == hostproto.ChannelCopy {
+			if p.copyBusy.Load() {
+				_ = nc.Reject(ssh.ResourceShortage, "busy")
+				continue
+			}
 			give(p.copies, sconn)
 			continue
 		}
@@ -356,6 +361,33 @@ func TestStalledPrimaryKeepsStatusFreshAndStops(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("host serve did not stop while a channel open stalled")
+	}
+}
+
+func TestCopyChannelLimitLeavesTheOtherStreamOpen(t *testing.T) {
+	t.Parallel()
+	p := startPrimary(t)
+	client, err := dial(t.Context(), p.ln.Addr().String(), edgeproto.ServerID(p.key.PublicKey()), newKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := &Copies{client: client}
+	defer func() { _ = copies.Close() }()
+	stream, err := openChannel(client, hostproto.ChannelFleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	p.copyBusy.Store(true)
+	var refused *ssh.OpenChannelError
+	if _, err = copies.DialContext(t.Context(), "", ""); !errors.As(err, &refused) || refused.Reason != ssh.ResourceShortage {
+		t.Fatalf("extra channel: %v", err)
+	}
+	if _, err = stream.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.ReadFull(stream, make([]byte, 1)); err != nil {
+		t.Fatal(err)
 	}
 }
 

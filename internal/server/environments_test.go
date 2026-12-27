@@ -142,10 +142,10 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 
 func TestOnlyASavedEnvironmentIsNamedByDigest(t *testing.T) {
 	s := &Server{}
-	if digest, err := s.environmentDigest("ghcr.io/3xdevops/cloudfield-standard:v1"); digest != "" || err != nil {
+	if digest, err := s.environmentDigest(t.Context(), "run", "ghcr.io/3xdevops/cloudfield-standard:v1"); digest != "" || err != nil {
 		t.Errorf("a registry's image = %q, %v; want nothing", digest, err)
 	}
-	if _, err := s.environmentDigest("aether/member-one:1"); err == nil || !strings.Contains(err.Error(), "no copy of this session's saved environment yet") {
+	if _, err := s.environmentDigest(t.Context(), "run", "aether/member-one:1"); err == nil || !strings.Contains(err.Error(), "no copy of this session's saved environment yet") {
 		t.Errorf("one that is not packed = %v; want that it has no copy", err)
 	}
 }

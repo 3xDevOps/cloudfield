@@ -500,7 +500,7 @@ type workerSessions struct {
 	lifetime  time.Duration
 	joined    bool
 	// environment is Config.Workers.Environment.
-	environment func(image string) (string, error)
+	environment func(ctx context.Context, run, image string) (string, error)
 	// build is what Config.Workers.Build gave, with running the SHA-256
 	// of the binary this process was started from; nil where none was
 	// given.

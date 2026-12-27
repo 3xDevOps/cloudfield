@@ -85,12 +85,16 @@ func (s *Server) wantedEnvironments(ctx context.Context, inUse func(context.Cont
 }
 
 // environmentDigest is WorkerSessions.Environment.
-func (s *Server) environmentDigest(image string) (string, error) {
+func (s *Server) environmentDigest(ctx context.Context, run, image string) (string, error) {
 	if !scheduler.IsSavedEnvironment(image) {
 		return "", nil
 	}
 	if s.environments != nil {
-		if digest := s.environments.Digest(image); digest != "" {
+		machine, err := s.db.PlacedMachine(ctx, domain.RunID(run))
+		if err != nil {
+			return "", err
+		}
+		if digest := s.environments.HeldDigest(image, machine); digest != "" {
 			return digest, nil
 		}
 	}

@@ -42,7 +42,7 @@ type WorkerSessions struct {
 	Certificate tls.Certificate
 	// Environment is the SHA-256 the machines name the disk of the saved
 	// environment image by, and empty for any other image; nil has none.
-	Environment func(image string) (string, error)
+	Environment func(ctx context.Context, run, image string) (string, error)
 	// GetClientCertificate overrides Certificate for both services.
 	// Each connection must request a certificate. Calls may overlap.
 	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)

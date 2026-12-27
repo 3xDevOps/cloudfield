@@ -256,11 +256,11 @@ func (h workerHosts) StateTarget() string { return h.s.state.Target }
 func (h workerHosts) StateDirs() bool { return h.s.joined }
 
 // Environment names a saved environment to the machines that hold a copy.
-func (h workerHosts) Environment(image string) (string, error) {
+func (h workerHosts) Environment(ctx context.Context, run, image string) (string, error) {
 	if h.s.environment == nil {
 		return "", nil
 	}
-	return h.s.environment(image)
+	return h.s.environment(ctx, run, image)
 }
 
 // Serve serves the home and the sockets files and ports name to the

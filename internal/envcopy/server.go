@@ -321,6 +321,21 @@ func (s *Server) file(digest string) string { return filepath.Join(s.cfg.Dir, di
 func (s *Server) Digest(ref string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.digestLocked(ref)
+}
+
+// HeldDigest names ref only after machine reports that exact copy.
+func (s *Server) HeldDigest(ref, machine string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	digest := s.digestLocked(ref)
+	if !s.held[machine].digests[digest] {
+		return ""
+	}
+	return digest
+}
+
+func (s *Server) digestLocked(ref string) string {
 	for _, w := range s.wants {
 		if w.Ref == ref {
 			return s.entries[w.id].Digest
@@ -331,9 +346,9 @@ func (s *Server) Digest(ref string) string {
 
 // Holding is those of machines that hold the saved environment ref.
 func (s *Server) Holding(ref string, machines []string) []string {
-	digest := s.Digest(ref)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	digest := s.digestLocked(ref)
 	var holding []string
 	for _, m := range machines {
 		if digest != "" && s.held[m].digests[digest] {

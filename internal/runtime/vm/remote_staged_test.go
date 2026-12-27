@@ -749,7 +749,10 @@ type environmentHosts struct {
 	digests map[string]string
 }
 
-func (h environmentHosts) Environment(image string) (string, error) {
+func (h environmentHosts) Environment(_ context.Context, run, image string) (string, error) {
+	if run != "run-a" {
+		return "", errors.New("wrong session")
+	}
 	digest, saved := h.digests[image]
 	if saved && digest == "" {
 		return "", errors.New("no copy yet")
@@ -776,12 +779,15 @@ func TestAStagedSessionNamesItsSavedEnvironment(t *testing.T) {
 			if c.digests != nil {
 				spec.Image = "aether/member-a:1"
 			}
-			_, err := stagedRuntime(t, hosts).Create(t.Context(), spec)
+			rt := stagedRuntime(t, hosts)
+			_, err := rt.Create(t.Context(), spec)
 			if c.refused {
 				if err == nil || !strings.Contains(err.Error(), "no copy yet") || len(hosts.sent()) != 0 {
 					t.Fatalf("create = %v, sent %v; want it refused before any call", err, hosts.sent())
 				}
-				return
+				hosts.digests[spec.Image] = digest
+				c.want = digest
+				_, err = rt.Create(t.Context(), spec)
 			}
 			if err != nil {
 				t.Fatal(err)
