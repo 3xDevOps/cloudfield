@@ -18,28 +18,25 @@ You can only choose Enhanced for agents that support it.
 
 ## Sign in with Codex
 
-With **Enhanced** selected, click **Install Codex**. When the terminal
-opens, click **Copy login command**. Paste the command at the prompt
-and press Enter.
-
-```sh
-codex login --device-auth
-```
+With **Enhanced** selected, click **Install Codex**. Then click
+**ChatGPT device code** → **Start device sign-in**.
 
 Open the printed address in your browser. Check that you’re signed in
 to the right account and enter the code there. If the sign-in fails,
 check that device code login is allowed in ChatGPT.
 
-Click **Check again**. Look for **Installed**, **Enhanced installed**
-and **Login found**. Click **Done**.
+Click **Done**. Look for **Installed**, **Enhanced installed** and
+**Login found**. Click **Done** again.
 
 Cloudfield found a login file. To check that the account works,
 [start a session](sessions.md) and ask the agent to describe the project.
 
 ## Who pays for usage?
 
-Your agent provider handles billing. A subscription and an API key can
-have different limits. Check which account you’re using before starting
-a large task.
+Sign in with your own provider account. Your provider handles billing.
+A subscription and an API key can have different limits. Check which login
+you’re using before starting a large task. If you hit a limit, Cloudfield
+doesn’t automatically switch logins. A teammate who can steer your session
+can incur charges on your account.
 
 [Understand usage](../docs/insights.md#understand-usage)

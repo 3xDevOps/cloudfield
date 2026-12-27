@@ -53,8 +53,6 @@ type loginSignIn struct {
 	agent  string
 	id     domain.LoginID
 	name   string
-	// shared: the add chose the login on for shares.
-	shared bool
 	// replaces is the added login this sign-in signs in again, read only
 	// when it succeeds: everything the sign-in makes and removes is id's.
 	// domain.DefaultLogin makes it a sign-in of the default login
@@ -176,15 +174,14 @@ func (s *Scheduler) refuseAddedLogins(ctx context.Context, member domain.MemberI
 
 // BeginLoginSignIn reserves a new login of agent named name for member and
 // returns its id; the terminal opened with that id runs the sign-in. A
-// member runs one sign-in at a time. The login is added on for shares when
-// shared is true, unless it is billed per use. console runs the agent's
+// member runs one sign-in at a time. console runs the agent's
 // Anthropic Console sign-in. added, when set, is called with the login once
 // the sign-in adds it.
-func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
+func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, console bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
-	if agent == "codex" && (shared || console) {
+	if agent == "codex" && console {
 		return "", errors.New("named Codex logins are private and do not support Console")
 	}
 	if err := s.refuseConsole(ctx, member, agent, console); err != nil {
@@ -193,7 +190,7 @@ func (s *Scheduler) BeginLoginSignIn(ctx context.Context, member domain.MemberID
 	if err := s.checkNewLoginName(ctx, member, agent, name); err != nil {
 		return "", err
 	}
-	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, shared: shared, console: console, added: added})
+	return s.beginLoginSignIn(&loginSignIn{member: member, agent: agent, name: name, console: console, added: added})
 }
 
 func (s *Scheduler) checkNewLoginName(ctx context.Context, member domain.MemberID, agent, name string) error {
@@ -764,7 +761,7 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 	if err != nil {
 		return domain.AgentLogin{}, err
 	}
-	if !identity.PerUse() && s.cfg.Operator.Current().Settings.KeysOnly(sign.agent, true, false) {
+	if !identity.PerUse() && s.cfg.Operator.Current().Settings.KeysOnly(sign.agent, true) {
 		return domain.AgentLogin{}, errors.New("added logins set by your operator")
 	}
 	if sign.agent == "codex" {
@@ -782,9 +779,8 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 		return domain.AgentLogin{}, err
 	}
 	var replaced domain.AgentLogin
-	var recorded memberhome.LoginIdentity
 	if sign.replaces != "" {
-		if replaced, recorded, err = s.replaceable(sign, identity, logins); err != nil {
+		if replaced, err = s.replaceable(sign, identity, logins); err != nil {
 			return domain.AgentLogin{}, err
 		}
 	}
@@ -821,16 +817,13 @@ func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (d
 		}
 	}
 	if sign.replaces != "" {
-		return s.replaceLogin(ctx, sign, identity, recorded, replaced)
+		return s.replaceLogin(ctx, sign, identity, replaced)
 	}
 	if err = s.cfg.Logins.Settle(sign.member, sign.agent, sign.id, identity); err != nil {
 		return domain.AgentLogin{}, err
 	}
 	login, err := s.cfg.Store.AddAgentLogin(ctx, domain.AgentLogin{
 		MemberID: sign.member, Agent: sign.agent, ID: sign.id, Name: sign.name, CreatedAt: time.Now().UTC(),
-		// A teammate's session on a login billed per use spends its owner's
-		// money, so only the owner puts one in a share.
-		Shared: sign.shared && !identity.PerUse(),
 	}, s.addedLoginPlace(sign, identity, logins))
 	switch {
 	case errors.Is(err, store.ErrConflict):

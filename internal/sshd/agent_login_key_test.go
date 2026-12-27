@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -94,15 +95,16 @@ func TestCodexKeyInPersonOnly(t *testing.T) {
 		}
 	}
 	_, other := addMember(t, e.testEnv, "Other", domain.RoleCollaborator, false)
-	for _, account := range []domain.MemberID{member, other.ID} {
-		agents, err := e.srv.ListAgents(ctx, member, account)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, a := range agents {
-			if a.APIKeyLogin != (a.Name == "codex" && account == member) {
-				t.Fatalf("wrong api_key_login on %s", a.Name)
-			}
+	if listed, listErr := e.srv.ListAgents(ctx, member, other.ID); !errors.Is(listErr, permissions.ErrDenied) || len(listed) != 0 {
+		t.Fatalf("another member's login methods: got %d entries, %v; want denied", len(listed), listErr)
+	}
+	agents, err := e.srv.ListAgents(ctx, member, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		if a.APIKeyLogin != (a.Name == "codex") {
+			t.Fatalf("wrong api_key_login on %s", a.Name)
 		}
 	}
 }
@@ -261,7 +263,7 @@ func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
 	seam.stage = func() { seam.inUse = map[domain.RunID]domain.MemberID{"run-teammate": other.ID} }
 	call("in use")
 	checkFile(saved)
-	if _, perr := e.call(t, member, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "codex"}); perr == nil || perr.Code != protocol.CodeConflict || strings.Contains(perr.Message, "run-teammate") || strings.Contains(perr.Message, "account revoke") || seam.agents[len(seam.agents)-1] != "codex" {
+	if _, perr := e.call(t, member, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "codex"}); perr == nil || perr.Code != protocol.CodeConflict || strings.Contains(perr.Message, "run-teammate") || seam.agents[len(seam.agents)-1] != "codex" {
 		t.Fatal("check must protect Codex without naming a teammate's session")
 	}
 	seam.inUse = nil
@@ -270,18 +272,7 @@ func TestCodexKeySaveRechecksAccountAndLogin(t *testing.T) {
 	checkFile("different")
 	seam.stage = func() {}
 	call("")
-	seam.stage = func() {
-		if _, err := e.db.ShareAccount(t.Context(), member, other.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	call("shared")
-	seam.stage = func() { t.Fatal("vendor called for a shared account") }
-	call("shared")
 	checkFile(`{"OPENAI_API_KEY":"next"}`)
-	if shared, err := e.db.AccountSharedWith(t.Context(), member, other.ID); err != nil || !shared {
-		t.Fatal("share changed")
-	}
 }
 
 func TestCodexSavedLoginKind(t *testing.T) {
@@ -333,6 +324,8 @@ func TestCodexSavedLoginKind(t *testing.T) {
 		writeFixture(t, home, signinfile.CodexFile, tc.file)
 		check(ctx, member, tc.want)
 	}
-	check(ctx, other.ID, "")
+	if agents, listErr := e.srv.ListAgents(ctx, other.ID, member); !errors.Is(listErr, permissions.ErrDenied) || len(agents) != 0 {
+		t.Fatalf("another member's agents: got %d entries, %v; want denied", len(agents), listErr)
+	}
 	check(domain.WithVia(ctx, "Slack"), member, "")
 }

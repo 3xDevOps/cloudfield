@@ -19,7 +19,7 @@ import (
 func mentionWorld(t *testing.T) (*scopeWorld, *domain.Member) {
 	t.Helper()
 	w := newScopeWorld(t)
-	rooms, err := collab.New(collab.Config{Store: w.e.db, Runs: w.e.db, Workspaces: w.e.db, Bus: w.bus})
+	rooms, err := collab.New(collab.Config{Store: w.e.db, Runs: w.e.db, Workspaces: w.e.db, Bus: w.bus, Inject: w.e.runs.Inject})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestAPersonIsShownTheirMentionsUntilTheySeeThem(t *testing.T) {
 	other := w.mention(t, "S", w.runB, protocol.RoomMessageComment, "B: a note", protocol.RoomMention{MemberID: w.b.ID, Length: 1})
 
 	got := expect("A", all, question.ID, note.ID)[0]
-	if got.Kind != protocol.RoomMessageQuestion || got.RunID != string(run.ID) || got.WorkspaceID != string(w.wsA.ID) || got.Harness != "claude" ||
+	if got.FirstMessageID != "" || got.Kind != protocol.RoomMessageQuestion || got.RunID != string(run.ID) || got.WorkspaceID != string(w.wsA.ID) || got.Harness != "claude" ||
 		got.Title != "task in a" || got.From != string(w.u.ID) || got.Body != question.Body || got.Since != question.CreatedAt || !got.Ended ||
 		!slices.Equal(got.Mentions, []protocol.RoomMention{forA, forV}) {
 		t.Fatalf("A's mention = %+v", got)
@@ -221,6 +221,29 @@ func TestPostingNeedsEveryRepositoryOfTheSession(t *testing.T) {
 	}
 }
 
+// A mention a message sent again took over names the message it was made in.
+func TestAMentionTakenOverNamesItsFirstMessage(t *testing.T) {
+	t.Parallel()
+	w, _ := mentionWorld(t)
+	send := func(key string) string {
+		t.Helper()
+		m := &store.RoomMessage{WorkspaceID: w.wsA.ID, RunID: w.runUA.ID, ActorID: w.u.ID, Kind: store.RoomMessageSteerRequest, Body: "A look",
+			Mentions: []store.RoomMention{{MemberID: w.a.ID, Length: 1}}, IdempotencyKey: key}
+		if _, err := w.e.db.CreateClaimedRoomMessage(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.e.db.TransitionRoomMessage(t.Context(), m.ID, store.RoomMessageNotSent, nil, &store.RoomMessageFailure{Code: "wake_failed", Message: "no room"}); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	first, again := send("first"), send("again")
+	got := w.mentioned(t, "A", protocol.AttentionListParams{})
+	if len(got) != 1 || got[0].MessageID != again || got[0].FirstMessageID != first {
+		t.Fatalf("A is shown %+v, want %s made in %s", got, again, first)
+	}
+}
+
 func TestMentionableNamesWhoCanOpenTheSession(t *testing.T) {
 	t.Parallel()
 	w, viewer := mentionWorld(t)
@@ -279,8 +302,14 @@ func TestWhoMayMentionAndWhom(t *testing.T) {
 		"assistant": w.e.srv.AssistantLocal(w.u.ID),
 		"connector": w.e.srv.ConnectorLocal(ConnectorGrant{Member: w.u.ID}, "con-1", "ChatGPT", []string{ConnectorScopeRead, ConnectorScopeWrite}),
 	} {
-		if _, perr := l.Call(t.Context(), protocol.MethodRunRoomPost, post(w.a.ID, name)); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "only from a person's own client") {
-			t.Errorf("a mention from the %s = %v, want it denied", name, perr)
+		message, err := json.Marshal(protocol.RunInjectParams{RunID: string(w.runUA.ID), Message: "A, look", Mentions: []protocol.RoomMention{{MemberID: w.a.ID, Length: 1}}, IdempotencyKey: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for method, raw := range map[string]json.RawMessage{protocol.MethodRunRoomPost: post(w.a.ID, name), protocol.MethodRunInject: message} {
+			if _, perr := l.Call(t.Context(), method, raw); perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "only from a person's own client") {
+				t.Errorf("%s: a mention from the %s = %v, want it denied", method, name, perr)
+			}
 		}
 	}
 	for _, member := range []domain.MemberID{w.n.ID, "mem-none"} {
@@ -306,5 +335,87 @@ func TestWhoMayMentionAndWhom(t *testing.T) {
 	}
 	if len(byKey.Messages) != 1 || byKey.Messages[0].Body != "" || byKey.Messages[0].Mentions != nil {
 		t.Fatalf("the deleted note by its key = %+v", byKey.Messages)
+	}
+}
+
+// A chat message that mentions someone is stored, and they find it, while
+// its sleeping session still wakes; one that mentions nobody is stored once
+// the session woke, as is one to an awake session. A session whose agent is
+// not running is not woken, and a refused mention wakes nothing.
+func TestAMentionInChatDoesNotWaitForTheWake(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		nobody, awake, stopped bool
+		waits                  bool
+	}{
+		"a mention, asleep":        {},
+		"a mention, awake":         {awake: true, waits: true},
+		"nobody, asleep":           {nobody: true, waits: true},
+		"a mention, agent stopped": {stopped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, viewer := mentionWorld(t)
+			run := &domain.Run{WorkspaceID: w.wsA.ID, MemberID: w.u.ID, Task: "chat", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+			if err := w.e.db.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			waking := make(chan struct{})
+			w.e.runs.mu.Lock()
+			w.e.runs.building = waking
+			if !tc.awake {
+				w.e.runs.asleep = map[domain.RunID]time.Time{run.ID: time.Now()}
+			}
+			if tc.stopped {
+				w.e.runs.conversationErrs = map[domain.RunID]string{run.ID: "the agent exited with code 0"}
+			}
+			w.e.runs.mu.Unlock()
+			woken := func() bool {
+				w.e.runs.mu.Lock()
+				defer w.e.runs.mu.Unlock()
+				return slices.Contains(w.e.runs.woken, run.ID)
+			}
+			params := protocol.RunInjectParams{RunID: string(run.ID), Message: "V, look", IdempotencyKey: "k"}
+			if !tc.nobody {
+				refused := params
+				refused.Mentions = []protocol.RoomMention{{MemberID: w.n.ID, Length: 1}}
+				if !tc.awake {
+					if perr := call(t, w.e, w.u.ID, protocol.MethodRunInject, refused, nil); perr == nil || perr.Code != protocol.CodeInvalidParams || woken() {
+						t.Fatalf("a mention of a stranger = %v, woke the session: %t", perr, woken())
+					}
+				}
+				params.Mentions = []protocol.RoomMention{{MemberID: viewer.ID, Length: 1}}
+			}
+
+			var out protocol.RunRoomPostResult
+			posted := make(chan *protocol.Error, 1)
+			go func() { posted <- call(t, w.e, w.u.ID, protocol.MethodRunInject, params, &out) }()
+			if !tc.stopped {
+				eventually(t, "the wake", woken)
+				_, err := w.e.db.GetRoomMessageByIdempotency(t.Context(), w.u.ID, run.ID, "k")
+				if stored := err == nil; stored == tc.waits {
+					t.Errorf("stored while the session wakes: %t, want %t", stored, !tc.waits)
+				}
+				if found := len(w.mentioned(t, "V", protocol.AttentionListParams{})) == 1; found == tc.waits {
+					t.Errorf("V finds the mention while the session wakes: %t, want %t", found, !tc.waits)
+				}
+				if calls := w.e.runs.Calls(); len(calls) != 0 {
+					t.Errorf("scheduler calls before the wake ended = %v", calls)
+				}
+			}
+			close(waking)
+			if perr := <-posted; perr != nil || out.Receipt != string(collab.ReceiptSent) {
+				t.Fatalf("run.inject = %+v, %v; want it sent", out, perr)
+			}
+			if tc.stopped == woken() {
+				t.Errorf("woke the session: %t", woken())
+			}
+			if calls := w.e.runs.Calls(); len(calls) != 1 || !strings.HasPrefix(calls[0], "inject:") {
+				t.Errorf("scheduler calls = %v, want one delivery", calls)
+			}
+			if got := w.mentioned(t, "V", protocol.AttentionListParams{}); (len(got) == 1) == tc.nobody || !tc.nobody && got[0].Kind != protocol.RoomMessageSteerRequest {
+				t.Errorf("V's mentions = %+v", got)
+			}
+		})
 	}
 }

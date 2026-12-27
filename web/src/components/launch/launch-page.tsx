@@ -3,13 +3,12 @@ import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
 import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
 import { BranchPicker, useBranchNote } from '@/components/launch/branch-picker'
-import { refusalNotes, signedOutNote } from '@/components/launch/agent-picker'
-import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
+import { signedOutNote } from '@/components/launch/agent-picker'
 import { agentLabel, refusals } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
-import { LoginPicker, loginNotes, modelLimited, MoveChoice, useOwnLogins, usePayer } from '@/components/launch/login-picker'
-import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
+import { LoginPicker, loginNotes, modelLimited, useOwnLogins, usePayer } from '@/components/launch/login-picker'
+import { BranchField, ChildRunsOption, type ChildRunsChoice, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { note, NotesDrawer, quickAction, type Note } from '@/components/launch/launch-note'
 import { PermissionTrack, permissionFeature, permissionLabel, permissionTone } from '@/components/launch/permission-control'
@@ -25,7 +24,7 @@ import { LaunchStations } from '@/components/launch/launch-stations'
 import { PageTrack, type Press } from '@/components/launch/launch-track'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
-import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
+import { SavedIssues } from '@/components/launch/saved-defaults'
 import { HoldingSandboxes, holdingSandboxes, useReleases } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
 import { X } from '@/components/icons'
@@ -43,7 +42,7 @@ import { useClock } from '@/lib/clock'
 import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
-import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
+import type { AgentLogin, Permission, Run } from '@/lib/types'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { historyDepth, hrefFor } from '@/lib/url-state'
 import { randomID } from '@/lib/utils'
@@ -97,16 +96,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   // The page stays open while the sidebar switches workspace, so the new primary may be among the picked extras.
   const pickedExtras = extras.filter((id) => extraOptions.some((item) => item.id === id))
   const extraRepos = reposOffered && pickedExtras.length ? { extra_workspace_ids: pickedExtras } : {}
-  const [accounts, setAccounts] = useState<Member[]>(self ? [self] : [])
-  const [accountsRead, setAccountsRead] = useState(false)
-  const [accountsReadError, setAccountsReadError] = useState<string | null>(null)
-  const [accountAttempt, setAccountAttempt] = useState(0)
-  const [account, setAccount] = useState(restored?.account ?? self?.id ?? '')
-  const accountPicked = useRef(false)
-  const fallbackPicked = useRef(false)
-  const [fallback, setFallback] = useState(restored?.fallback ?? automaticFallback)
-  const [signInsClosed, setSignInsClosed] = useState(0)
-  const accountStatus = useAccountStatus(accounts, ownAccountID, api, signInsClosed)
   const [savedAttempt, setSavedAttempt] = useState(0)
   const savedRead = useLaunchDefaultsRead(api, savedAttempt)
   const saved = savedRead.result
@@ -131,7 +120,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   // A saved choice read after the member picked a tier must not replace it.
   const permissionPicked = useRef(false)
   const [prompts, setPrompts] = useState<PermissionPrompts['state'] | null>(null)
-  const choice = useAgentChoice({ account, ownAccountID, saved: savedRead, hold: preset === 'pending', pick, fallback: last?.harness, initial: restored ?? undefined, open })
+  const choice = useAgentChoice({ saved: savedRead, hold: preset === 'pending', pick, fallback: last?.harness, initial: restored ?? undefined, open })
   const { agents, agentError, harness, mode, model, effort, noAgents } = choice
   const [prefill] = useState(() => useStore.getState().paletteLaunchTask)
   const offeredTask = useStore((s) => s.paletteLaunchTask)
@@ -213,21 +202,16 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const errorCallout = useRef<HTMLDivElement>(null)
   const closeNotes = useRef<() => boolean>(null)
   const shown = useRef(true)
-  const sharedAccount = account !== '' && account !== ownAccountID
   const codex = useCodexPicker({
-    agent: agents ? choice.agent : undefined, owner: ownAccountID, account, permission, open: showing,
+    agent: agents ? choice.agent : undefined, owner: ownAccountID, permission, open: showing,
     initial: restored?.codexLogin, disabled: launching, onChange: () => setError(null),
   })
   const loginsServer = useLoginsServer()
-  const loginsOffered = showing && !sharedAccount && harness === loginAgent && loginsServer
+  const loginsOffered = showing && harness === loginAgent && loginsServer
   const [loginAttempt, setLoginAttempt] = useState(0)
   const ownRead = useOwnLogins(api, loginsOffered, loginAttempt)
   const ownLogins = ownRead?.logins ?? null
   const addedRefused = ownRead?.addedRefused ?? undefined
-  const severalLogins = !!ownLogins && ownLogins.length > 1
-  // A failed read matters only with a login picked or several known from the last read.
-  const [knewSeveral, setKnewSeveral] = useState(false)
-  if (ownLogins && knewSeveral !== severalLogins) setKnewSeveral(severalLogins)
   const [login, setLogin] = useState(restored?.login ?? null)
   const canSignIn = useCanSignIn()
   const pickAdded = (added: AgentLogin) => {
@@ -242,7 +226,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     if (!signingIn) {
       choice.reload()
       setLoginAttempt((n) => n + 1)
-      setSignInsClosed((n) => n + 1)
     }
   }
   const picked = login ? ownLogins?.find((item) => item.id === login.id) : undefined
@@ -250,14 +233,12 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const pickedAdded = pickedLogin && pickedLogin !== 'default' ? picked : undefined
   // A picked login is sent only once a fresh read of the list holds it; until then the launch waits.
   const loginWait = loginsOffered && login && !picked ? (ownRead === null ? 'reading' : ownRead.error !== null ? 'unread' : 'gone') : null
-  // For a member who saved "your logins only", read several logins before or picked one, the list decides what is sent:
-  // Launch waits while it is read, and a failed read keeps the several-logins form, so the saved choice is sent and saved unchanged.
-  const listMatters = loginsOffered && (savedOwnLogins(saved?.defaults, ownAccountID) || knewSeveral || !!login)
-  const ownForm = severalLogins || (listMatters && !ownLogins)
-  // A lone default login has no other login to start on instead, so its usage changes nothing here.
-  const ownUsage = useLoginUsage(api, severalLogins && accountsRead && !accountsReadError && accounts.length === 1 && cap.hasMethod('account.usage')
+  const [knewSeveral, setKnewSeveral] = useState(false)
+  const several = !!ownLogins && ownLogins.length > 1
+  if (ownLogins && knewSeveral !== several) setKnewSeveral(several)
+  const listMatters = loginsOffered && (knewSeveral || !!login)
+  const ownUsage = useLoginUsage(api, ownLogins && cap.hasMethod('account.usage')
     ? ownLogins.filter((item) => item.kind === 'subscription') : undefined)
-  const accountName = accounts.find((member) => member.id === account)?.display_name ?? account
   const taskMissing = needsTask(mode, task)
   const promptSetting = saved?.permission_prompts
   const promptDefaults = features?.includes(permissionPromptDefaultsFeature) ?? false
@@ -283,50 +264,17 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   }, [open])
 
   useEffect(() => {
-    if (!open) return
-    let live = true
-    setAccountsRead(false)
-    setAccountsReadError(null)
-    if (!cap.hasMethod('account.list')) {
-      setAccounts(self ? [self] : [])
-      setAccount(self?.id ?? ownAccountID)
-      setAccountsRead(true)
-      return () => { live = false }
-    }
-    api.accountList().then((access) => {
-      if (!live) return
-      setAccounts(access.accounts.some((member) => member.id === ownAccountID) || !self ? access.accounts : [self, ...access.accounts])
-      setAccount((current) => current || access.accounts[0]?.id || '')
-      setAccountsRead(true)
-    }).catch((err: unknown) => {
-      if (!live) return
-      setAccountsReadError(message(err))
-      setAccountsRead(true)
-    })
-    return () => { live = false }
-  }, [open, ownAccountID, self, accountAttempt, cap])
-
-  useEffect(() => {
-    if (!accountsRead || accountsReadError || accounts.some((member) => member.id === account)) return
-    setAccount(accounts.find((member) => member.id === ownAccountID)?.id ?? accounts[0]?.id ?? '')
-  }, [account, accounts, accountsRead, accountsReadError, ownAccountID])
-
-  useEffect(() => {
-    if (preset === 'done' || !savedRead.fresh || !accountsRead || accountsReadError) return
+    if (preset === 'done' || !savedRead.fresh) return
     if (preset === 'local' && (savedRead.error !== null || !saved)) return
     if (preset === 'local') setPick((n) => n + 1)
     setPreset(savedRead.error === null ? 'done' : 'local')
     if (!saved) return
-    const { account_member_id: savedAccount, fallback: savedFallback, permission: savedPermission } = saved.defaults
+    const savedPermission = saved.defaults.permission
     if (savedPermission && !permissionPicked.current) setPermission(savedPermission)
-    const refused = saved.invalid?.some((issue) => issue.field === 'account_member_id')
-    const usable = savedAccount && !refused && accounts.some((member) => member.id === savedAccount)
-    if (!accountPicked.current) setAccount((current) => usable ? savedAccount : ownAccountID || current)
-    if (!fallbackPicked.current) setFallback(fallbackFromSaved(savedFallback, accounts))
-  }, [preset, savedRead.fresh, savedRead.error, saved, accounts, accountsRead, accountsReadError, ownAccountID])
+  }, [preset, savedRead.fresh, savedRead.error, saved])
 
   const current = (): LaunchDraft => ({
-    version: 1, id: draftID, workspace: workspaceID, extras, account, fallback,
+    version: 1, id: draftID, workspace: workspaceID, extras,
     permission, childRuns, limits, harness, mode, model, effort, task,
     ...(link ? { linear: link } : {}),
     ...(branch ? { branch } : {}),
@@ -343,7 +291,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     const failure = state.setLaunchDraft(current(), !launchDraftError)
     if (failure && !storageFailed.current) toast.error(`Draft could not be saved in this browser: ${failure}`)
     storageFailed.current = failure !== null
-  }, [identityKey, draftID, open, workspaceID, extras, account, fallback, permission, childRuns, limits, harness, mode, model, effort, task, branch, selectedStart, link, login, codex.pick, followUp, reopened, launchDraftError])
+  }, [identityKey, draftID, open, workspaceID, extras, permission, childRuns, limits, harness, mode, model, effort, task, branch, selectedStart, link, login, codex.pick, followUp, reopened, launchDraftError])
 
   /** Keeps the form as the draft New session opens with. */
   const collapse = () => {
@@ -403,15 +351,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     const failure = useStore.getState().discardClosedLaunchDraft(id)
     if (failure) toast.error(`Draft could not be removed from this browser: ${failure}`)
   }
-
-  const saveAccountDefault = () => saveLaunchDefaults((current) => ({
-    ...current,
-    account_member_id: account === ownAccountID ? '' : account,
-    // Read as Off where it cannot show (another agent, or one login), "your logins only" stays saved.
-    fallback: !ownForm && !sharedAccount && savedOwnLogins(current, ownAccountID) && ownLoginsOnly(fallback, accounts, account)
-      ? current.fallback
-      : fallbackToSaved(fallback, accounts, account, ownForm),
-  }))
 
   const setUp = () => goTo('agents')
 
@@ -478,10 +417,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
         ...(start.continue && { continue_branch: true }),
       })),
       ...(!continuing && branch.trim() ? { branch: branch.trim() } : {}),
-      ...(sharedAccount ? { account_member_id: account } : {}),
-      ...(codex.pick
-        ? { login: codex.pick.id, no_fallback: true }
-        : { ...(pickedLogin && { login: pickedLogin }), ...fallbackParams(fallback, accounts, account, ownForm) }),
+      ...(codex.pick ? { login: codex.pick.id } : pickedLogin && { login: pickedLogin }),
       ...extraRepos,
       ...(childRunsOffered && childRuns && mode !== 'headless' ? { children: childRuns } : {}),
       ...(Object.keys(parsedLimits.limits).length ? { limits: parsedLimits.limits } : {}),
@@ -569,36 +505,14 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   // Ticks while open, so a usage window that resets drops out.
   useClock()
   const now = Date.now()
-  const accountReadiness = (member: Member) => codex.pick && member.id === ownAccountID
-    ? null : readiness(accountStatus[member.id], harness, member.id === ownAccountID ? undefined : member.display_name, now)
-  // With several accounts, only the default login's usage is read, with the accounts'.
-  const loginUsage = accounts.length > 1
-    ? { default: accountStatus[ownAccountID]?.usage?.find((provider) => provider.provider === loginAgent) }
-    : Object.fromEntries(Object.entries(ownUsage).map(([id, read]) => [id, read.provider]))
-  const moves = !fallbackParams(fallback, accounts, account, ownForm).no_fallback
+  const loginUsage = Object.fromEntries(Object.entries(ownUsage).map(([id, read]) => [id, read.provider]))
   const askedModel = choice.model.trim()
   // No added login runs where the server refuses them.
   const loginsPay = usePayer(api, loginsOffered && !addedRefused && !!ownLogins && modelLimited(ownLogins, loginUsage, now, askedModel), workspaceID) === ''
   const loginModel = loginsPay ? askedModel : ''
-  const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
-  const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const claudePill = loginsOffered && ownLogins && (
-    <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} model={loginModel} disabled={launching} />
+    <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} defaultBlocked={choice.agent?.login_blocks_launch} usage={loginUsage} now={now} model={loginModel} disabled={launching} />
   )
-  const fallbackOffered = accounts.length > 1 || severalLogins
-  const accountChoice = fallbackOffered && (
-    <div className="flex flex-col gap-4">
-      {moveChoice}
-      {accounts.length > 1 && <AccountPicker accounts={accounts} ownAccountID={ownAccountID} value={account} onChange={(next) => { accountPicked.current = true; setError(null); setAccount(next) }} agentName={harness ? agentLabel(choice.agent, harness) : ''} status={accountReadiness} disabled={launching} />}
-      {!codex.pick && (
-        <>
-          <FallbackOptions accounts={accounts} ownAccountID={ownAccountID} account={account} logins={ownForm} fallback={fallback} onFallback={(next) => { fallbackPicked.current = true; setFallback(next) }} status={accountReadiness} />
-          {savesDefaults && <SaveAccountDefault choice={JSON.stringify([account, fallback])} onSave={saveAccountDefault} saves={severalLogins || loginsOffered || codex.pill || codex.pick ? 'For every device. The login is not saved.' : 'For every device.'} />}
-        </>
-      )}
-    </div>
-  )
-
   const signedOutName = canSignIn && loginsOffered ? error?.match(signedOutLogin)?.[1] : undefined
   const signedOut = signedOutName ? ownLogins?.find((item) => item.name === signedOutName || item.id === signedOutName) : undefined
   const signInAgain = (target: AgentLogin) => openSignIn({ agent: loginAgent, mode: 'again', login: target.id, name: target.name })
@@ -640,8 +554,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const savedIssues = (saved?.invalid ?? []).filter((issue) => !issue.field.startsWith('agents.') || issue.field.split('.')[1] === harness)
   const branchNote = useBranchNote({ workspaceID, defaultBranch, start, branch: branch.trim() })
   const loginChoice = loginsOffered && ownLogins ? loginNotes({
-    logins: ownLogins, value: login?.id ?? '', usage: loginUsage, now, model: loginModel, moves,
-    otherAccounts: accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account), isolated: permission === 'isolated',
+    logins: ownLogins, value: login?.id ?? '', usage: loginUsage, now, model: loginModel, defaultBlocked: choice.agent?.login_blocks_launch, addedRefused,
   }) : []
   // The drawer keeps this order within a tone, and its closed line shows the first.
   const loginWarns = loginChoice.some((item) => item.tone === 'warning')
@@ -653,14 +566,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       action: <Button type="button" size="card" variant="secondary" onClick={clearLaunchDraftError}>{launchDraftError === launchDraftGatewayPending ? 'Continue in memory' : 'Start a new draft'}</Button>,
       children: `${launchDraftError}${launchDraftError === launchDraftGatewayPending ? ' A reload would lose this form until it answers.' : ''}`,
     }),
-    accountsReadError && note('accounts', {
-      tone: 'failed', title: 'Accounts could not be read.', children: accountsReadError,
-      action: <Button type="button" size="card" variant="secondary" onClick={() => setAccountAttempt((attempt) => attempt + 1)}>Retry account read</Button>,
-      quick: quickAction('Retry', 'Retry account read', () => setAccountAttempt((attempt) => attempt + 1)),
-    }),
     workspaceID && !workspace && note('workspace', { tone: 'failed', title: 'This workspace no longer exists.', children: 'Pick another workspace; your task is kept.' }),
     agentError && note('agents', { tone: 'failed', title: agentError }),
-    // Picked or listed before, the logins decide what Launch sends, so it waits for them.
     loginsOffered && ownRead?.error && (listMatters || (canSignIn && !ownLogins)) && note('logins', {
       tone: 'failed', title: 'Your logins could not be read.', children: `${ownRead.error}${login && listMatters ? ` Launch waits for them, since you picked ${login.name}.` : ''}`,
       action: <Button type="button" size="card" variant="secondary" onClick={retryLogins}>Retry login read</Button>,
@@ -679,7 +586,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     showAgents && childSettings.choices_error && note('subsession-agents', { tone: 'failed', title: childSettings.choices_error }),
     loginsOffered && ownLogins && loginWait === 'gone' && login && note('login-gone', { tone: 'failed', title: `You have no login ${login.name} any more. Pick another to launch.` }),
     ...(loginWarns ? loginChoice : []),
-    agents && agentError === null && !codex.selected && signedOutNote(choice.agent, sharedAccount ? accountName : undefined, !!pickedAdded && !pickedAdded.problem, canSignIn),
+    agents && agentError === null && !codex.selected && signedOutNote(choice.agent, !!pickedAdded && !pickedAdded.problem, canSignIn),
     pickedAdded?.problem && note('added-login', {
       tone: 'warning',
       title: `Your login ${pickedAdded.name} is signed out`,
@@ -692,16 +599,14 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       title: 'Your only login has Automatic off, so a launch that names no login is refused.',
       children: <>Turn Automatic on, on Agents or with <code className="font-code">{cli} agent logins auto {ownLogins[0]!.name} on</code>.</>,
     }),
-    ...(agents && agentError === null ? refusalNotes(agents, accountName, 'Account') : []),
     // Touch never opens a dimmed mode's tooltip; a refusal setup can fix has Set up beside the switch instead.
     ...(agents && agentError === null && harness ? Object.values(refusals(choice.agent, harness)).filter((refusal) => !refusal.setUp).map((refusal) => note(`mode:${refusal.reason}`, { tone: 'warning', title: refusal.reason })) : []),
     savedIssues.length > 0 && { key: 'saved-issues', tone: 'warning' as const, title: 'Saved defaults not used', full: <SavedIssues title="Saved defaults not used" issues={savedIssues} /> },
     noAgents && note('no-agents', {
       tone: 'neutral',
-      title: sharedAccount ? `Neither you nor ${accountName} has an agent installed.` : 'No agent is installed in your environment.',
+      title: 'No agent is installed in your environment.',
       action: <Button type="button" size="card" variant="secondary" onClick={setUp}>Set up an agent</Button>,
       quick: quickAction('Set up', 'Set up an agent', setUp),
-      children: sharedAccount && `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none.`,
     }),
     allWorkspaces.length === 0 && note('no-workspace', {
       tone: 'neutral', title: 'No workspace to launch in yet.', children: 'A session runs on a workspace\'s repository.',
@@ -714,11 +619,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     ...codex.notes,
     lastSessionNote && note('last-session', { tone: 'neutral', title: lastSessionNote }),
   ].filter((item): item is Note => !!item)
-  // agents is null while the chosen account's list is read, and harness may still be the last account's.
   const blocked = !workspace ? (allWorkspaces.length ? 'Pick a workspace to launch in.' : 'Add a workspace to launch in.')
-    : !accountsRead ? 'Reading accounts…'
-    : accountsReadError !== null ? 'Read the accounts again to launch.'
-    : !account ? 'Pick an account to launch on.'
     : !agents ? 'Loading agents…'
     : !harness ? 'Pick an agent to launch.'
     : taskMissing ? 'A Background session needs a task.'
@@ -849,9 +750,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                 }}
                 agent={{
                   choice, onSetUp: setUp, onChoice: edited, disabled: launching,
-                  owner: sharedAccount ? accountName : undefined,
                   picked: codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem },
-                  account: accountChoice ? { label: sharedAccount ? accountName : 'Your account', member: accounts.find((member) => member.id === account), content: accountChoice } : undefined,
                   login: codex.pill ?? claudePill,
                 }}
                 guardrails={{
@@ -859,7 +758,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                   subsessions: childRunsChoice, limits: limitsChoice,
                   agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
                 }}
-                choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
+                choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
                 onKeyDownCapture={optionKeyDown}
               >
                 <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />
@@ -886,7 +785,7 @@ function LaunchSummary({ id, choice, permission, prompts }: {
   permission?: Permission
   prompts?: string
 }) {
-  const { label } = useModelSelection(choice.harness, choice.model.trim(), choice.accountMemberID)
+  const { label } = useModelSelection(choice.harness, choice.model.trim())
   return (
     <div id={id} className="sr-only">
       <p>Model {label}</p>
@@ -945,7 +844,7 @@ export function LaunchHost() {
     // After the effect of the page left for, which would otherwise move focus to its heading.
     queueMicrotask(() => twin()?.focus())
   }, [open, opener])
-  // A different member's launch starts over from their own accounts and saved choices; a restored draft, or a launch that
+  // A different member's launch starts over from their own saved choices; a restored draft, or a launch that
   // has handed over, remounts the form.
   return open || kept || leave ? <HeldPage key={`${identity ?? ''}:${restores}:${generation}`} open={open} onLeave={left} /> : null
 }

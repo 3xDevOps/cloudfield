@@ -4,15 +4,14 @@ import type { LaunchDefaultsResult } from '@/lib/types'
 import { LaunchDefaultsSection } from '@/routes/settings/launch'
 import { useStore } from '@/store'
 import { useLaunchDefaults } from '@/store/launch-defaults'
-import { alice, bob, fakeApi, serverInfo } from '@/test/fixtures'
-import { pickOption } from '@/test/select'
+import { fakeApi, serverInfo } from '@/test/fixtures'
 
 const saved: LaunchDefaultsResult = {
   revision: 4,
   source: 'assistant',
   updated_at: '2026-10-20T09:00:00Z',
-  defaults: { agent: 'claude', agents: { claude: { mode: 'acp', model: 'opus' }, codex: { mode: 'tui' } }, account_member_id: bob.id, fallback: { policy: 'off' } },
-  invalid: [{ field: 'account_member_id', value: bob.id, reason: `permission denied: member ${bob.id} has not shared their account with you` }],
+  defaults: { agent: 'claude', agents: { claude: { mode: 'acp', model: 'opus' }, codex: { mode: 'tui' } } },
+  invalid: [{ field: 'agents.claude.model', value: 'opus', reason: 'model not available' }],
 }
 
 function show(methods = ['*'], result: LaunchDefaultsResult = saved, info = serverInfo) {
@@ -20,7 +19,6 @@ function show(methods = ['*'], result: LaunchDefaultsResult = saved, info = serv
   useLaunchDefaults.setState({ result: null, error: null })
   const client = fakeApi()
   vi.mocked(client.launchDefaultsGet).mockResolvedValue(result)
-  vi.mocked(client.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
   render(<LaunchDefaultsSection client={client} />)
   return client
 }
@@ -38,49 +36,23 @@ describe('saved launch defaults settings', () => {
     const list = screen.getByRole('list', { name: 'Saved agent choices' })
     expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['claude / Enhanced / opusForget', 'codex / Standard / Default modelForget'])
     expect(screen.getByText('Not usable now')).toBeDefined()
-    expect(screen.getByText(new RegExp(`has not shared their account with you`))).toBeDefined()
+    expect(screen.getByText(/model not available/)).toBeDefined()
   })
 
-  it('forgets one agent, changes the account, and clears everything after confirming', async () => {
+  it('forgets one agent and clears everything after confirming', async () => {
     const user = userEvent.setup()
     const client = show()
     await screen.findByRole('list', { name: 'Saved agent choices' })
 
     await user.click(screen.getByRole('button', { name: 'Forget claude' }))
     await waitFor(() => expect(client.launchDefaultsSet).toHaveBeenCalledWith({
-      defaults: { agent: '', agents: { codex: { mode: 'tui' } }, account_member_id: bob.id, fallback: { policy: 'off' } },
+      defaults: { agent: '', agents: { codex: { mode: 'tui' } } },
       revision: 4,
     }))
 
-    await pickOption(screen.getByRole('combobox', { name: 'Account' }), 'Your own account')
-    await waitFor(() => expect(vi.mocked(client.launchDefaultsSet).mock.calls[1][0].defaults?.account_member_id).toBe(''))
-
     await user.click(screen.getByRole('button', { name: 'Clear' }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Clear defaults' }))
-    await waitFor(() => expect(client.launchDefaultsSet).toHaveBeenLastCalledWith({ clear: true, revision: 6 }))
-  })
-
-  it('removes a revoked account from both the account and the fallback order in one save', async () => {
-    const user = userEvent.setup()
-    const reason = `permission denied: member ${bob.id} has not shared their account with you`
-    const client = show(['*'], {
-      revision: 5,
-      defaults: { agent: 'claude', account_member_id: bob.id, fallback: { policy: 'ordered', order: [bob.id] } },
-      invalid: [{ field: 'account_member_id', value: bob.id, reason }, { field: 'fallback.order', value: bob.id, reason }],
-    })
-    await user.click(await screen.findByRole('button', { name: 'Remove unusable accounts' }))
-    await waitFor(() => expect(client.launchDefaultsSet).toHaveBeenCalledWith({
-      defaults: { agent: 'claude', account_member_id: '', fallback: { policy: 'off' } },
-      revision: 5,
-    }))
-  })
-
-  it('names a saved fallback of your own account alone your logins only, not a move to your own account', async () => {
-    show(['*'], { revision: 2, defaults: { agent: 'claude', fallback: { policy: 'ordered', order: [alice.id] } } })
-    const fallback = await screen.findByRole('combobox', { name: 'Fallback' })
-    await waitFor(() => expect(fallback.textContent).toBe('Your logins only'))
-    expect(screen.getByText(/^A Claude Code launch moves only/).textContent).toBe("A Claude Code launch moves only between your own logins, never to another account; any other agent's launch does not move. Change it in New session, then Save as default.")
-    expect(screen.queryByText(/moves to Your own account/)).toBeNull()
+    await waitFor(() => expect(client.launchDefaultsSet).toHaveBeenLastCalledWith({ clear: true, revision: 5 }))
   })
 
   it('starts over when a different member signs in', async () => {
@@ -118,12 +90,12 @@ describe('saved launch defaults settings', () => {
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'))
   })
 
-  it('defaults to allow on shared accounts and offers to include existing sessions and custom commands', async () => {
+  it('defaults to allow and offers to include existing sessions and custom commands', async () => {
     const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }
     const client = show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 1 } }, info)
     const toggle = await screen.findByRole('switch', { name: 'Always allow tool requests' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText(/^On by default.*new Enhanced sessions on your own and shared accounts/)).toBeDefined()
+    expect(screen.getByText(/^On by default.*new Enhanced sessions/)).toBeDefined()
     expect(screen.getByText(/also covers custom commands and 1 running session.*clears your Ask choices/)).toBeDefined()
     const explicit = { state: 'allow' as const, set_at: '2026-11-28T10:00:00Z', sessions: 1 }
     vi.mocked(client.permissionPromptsSet).mockResolvedValue(explicit)

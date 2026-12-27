@@ -253,6 +253,19 @@ func TestNormalizeOrigin(t *testing.T) {
 	}
 }
 
+func TestNeedsAttentionOnPersistedTurnStops(t *testing.T) {
+	for reason, want := range map[string]bool{
+		InterruptedReason:                       false,
+		StoppedShortReasonPrefix + "refusal":    true,
+		BlockedReasonPrefix + InterruptedReason: true,
+	} {
+		r := Run{Status: RunNeedsAttention, Activity: ActivityNeedsYou, Reason: reason}
+		if got := r.NeedsAttention(false); got != want {
+			t.Errorf("needs attention for %q = %v, want %v", reason, got, want)
+		}
+	}
+}
+
 func TestASubsessionOutcomeIsForItsParentOnly(t *testing.T) {
 	t.Parallel()
 	success := &Run{ParentRunID: "run-parent", Status: RunNeedsAttention, Activity: ActivityFinished, Review: ReviewReady}
@@ -288,6 +301,19 @@ func TestLoginNamesCannotLookLikeLoginIDs(t *testing.T) {
 	for _, name := range []string{"work", "lgn", "my-lgn-2"} {
 		if err := ValidateLoginName(name); err != nil {
 			t.Errorf("ValidateLoginName(%q) = %v", name, err)
+		}
+	}
+}
+
+func TestMachineOriginAllowed(t *testing.T) {
+	for _, address := range []string{"", "https://example.org/team/repo.git", "git@example.org:team/repo.git", "ssh://git@example.org/team/repo.git", "/dev/null"} {
+		if !MachineOriginAllowed(address) {
+			t.Errorf("refused %q", address)
+		}
+	}
+	for _, address := range []string{"https://member@example.org/repo", "https://example.org/repo?branch=main", "git@example.org:team/repo#main", "ssh://person@example.org/team/repo", "-x"} {
+		if MachineOriginAllowed(address) {
+			t.Errorf("accepted %q", address)
 		}
 	}
 }

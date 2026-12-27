@@ -91,7 +91,7 @@ const names: ActionNames = {
   agent: () => undefined,
   workspace: (id) => (id === 'ws1' ? 'Shop' : undefined),
   run: (id) => (id === 'r1' ? 'Fix login' : undefined),
-  sharer: () => undefined,
+  accountOwner: () => undefined,
 }
 
 describe('daily tool rows', () => {

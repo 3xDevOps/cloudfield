@@ -174,6 +174,9 @@ type Config struct {
 	// Environments says which joined machines hold a member's saved
 	// environment; nil has none hold any.
 	Environments Environments
+	// ControllerOnly runs every sandbox on workers. Local CPU and memory
+	// capacity do not limit starts, and the memory guard stays off.
+	ControllerOnly bool
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
 	// CarryStarts asks the owner of a session held to a carried start that
@@ -633,12 +636,14 @@ type Scheduler struct {
 	// holders to the next under way, and transfersEnded counts those of
 	// every run that ended. transferMu guards them; it is taken under a
 	// holder's lock, and no lock is taken under it.
-	transferMu     sync.Mutex
+	transferMu sync.Mutex
+	// refused holds the refusals of each run mail starts no turn in.
+	refused        sync.Map
 	transfers      map[domain.RunID]*transfer
 	transfersEnded int
 	holdChanged    func(domain.RunID, []string) error
 	itemLogs       acphost.ReadOnlyLogCache
-	usageFallback  *UsageFallback
+	subscriptions  *SubscriptionServices
 	// sudoWait is sudoTimeout outside tests.
 	sudoWait time.Duration
 	// carry are the requests carried sessions raised to a person, by run,
@@ -691,6 +696,7 @@ func (r *credentialUserReservation) blocks(home, login domain.MemberID, user str
 
 // supervised is the in-memory state of one run with a live container.
 type supervised struct {
+	onMachine   bool
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
@@ -722,12 +728,6 @@ type supervised struct {
 	loginID domain.LoginID
 	// account is the run's account and login the container was planned on.
 	account domain.Account
-	// verifiedLogins are the account owners whose own login a container of
-	// this run was started with, as the runtime confirmed at start.
-	verifiedLogins []domain.Account
-	// restricted are the accounts this run left on a restriction message,
-	// whose logins it does not move to again.
-	restricted []domain.MemberID
 	// reporter is recovered from the sidecar, since only the launch or mode
 	// switch knew which command the container runs.
 	reporter harness.Reporter
@@ -910,6 +910,10 @@ type supervised struct {
 	// Enhanced host started and the agent's terminal never held: the item
 	// log shows every prompt it was sent.
 	ownConversation string
+	// refusedTurns counts the prompt turns in a row the model provider
+	// refused, and refusedSince is when they reached refusedTurnsStop.
+	refusedTurns int
+	refusedSince time.Time
 	// agentCost is the agent's running cost the session was last charged,
 	// which each Enhanced open reads from the session's row.
 	// agentCostUnknown says the row has none, from before the server
@@ -948,9 +952,14 @@ type supervised struct {
 	idleWake bool
 	// harness is the run's agent, which names how its idle wake arrives.
 	harness string
-	// switching is the mode a mode switch is moving the run to, empty when
-	// none is in flight. The switch holds lifecycleMu throughout.
+	// adapterHarness names the adapter started by a harness switch. The
+	// sandbox's original environment stays in place across switches.
+	adapterHarness string
+	harnessIntent  *harnessIntent
+	// switching is the destination mode, also ACP during an agent switch.
+	// The switch holds lifecycleMu throughout.
 	switching    domain.LaunchMode
+	switchTarget string
 	switchIntent *switchIntent
 	// coAuthorMu serializes the co-author list's read-modify-write so
 	// concurrent steers cannot leave the shorter list on disk.
@@ -1644,7 +1653,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.tickUpdates(ctx)
 			s.checkOOMKills(ctx)
 			s.retellLimits(ctx)
-			s.leaveRevokedAccounts(ctx, nil)
+			s.stopRevokedRuns(ctx)
 			if s.reclaimMu.TryLock() {
 				s.reclaimDiskLocked(ctx, "", false)
 				s.reclaimMu.Unlock()
@@ -1781,26 +1790,22 @@ func (s *Scheduler) adapterInstalled(member, account domain.MemberID, profile ha
 	return installed, err
 }
 
-// errMemberDefinitionOnly refuses member's own harness definition on
-// another member's account. A member definition declares no login the
-// owner agreed to share, so only server-wide definitions can.
-var errMemberDefinitionOnly = errors.New("is your own agent definition, which runs only on your own account; on a shared account, only a server-wide definition (cloudfield-server serve --agent-definitions) can declare the login it shares")
-
 // launchProfile resolves the profile and argv templates. Precedence: the
 // server-wide admin spec, then member's stored definition, then the shipped
-// registry. Only server-controlled CredentialPaths decide what a share
-// exposes, so member's own definition is refused on another member's account.
+// registry.
 func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.MemberID, harnessName string) (harness.Profile, map[domain.LaunchMode][]string, error) {
+	if member != account {
+		return harness.Profile{}, nil, errForeignAccount
+	}
 	profile, inRegistry := harness.Lookup(harnessName)
 	var tui, headless, acp []string
 	spec, ok := s.harnesses[harnessName]
-	memberDefined := false
 	if !ok {
 		memberSpec, found, err := s.memberHarnessSpec(ctx, member, harnessName)
 		if err != nil {
 			return harness.Profile{}, nil, err
 		}
-		spec, ok, memberDefined = memberSpec, found, found
+		spec, ok = memberSpec, found
 	}
 	switch {
 	case ok:
@@ -1834,9 +1839,6 @@ func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.Me
 		tui, headless, acp = profile.TUIArgs, profile.HeadlessArgs, profile.ACPArgs
 	default:
 		return harness.Profile{}, nil, fmt.Errorf("scheduler: unknown harness %q; register it with: cloudfield agent add %s", harnessName, harnessName)
-	}
-	if memberDefined && account != member {
-		return harness.Profile{}, nil, fmt.Errorf("scheduler: harness %q %w", harnessName, errMemberDefinitionOnly)
 	}
 	return profile, map[domain.LaunchMode][]string{domain.LaunchTUI: tui, domain.LaunchHeadless: headless, domain.LaunchACP: acp}, nil
 }

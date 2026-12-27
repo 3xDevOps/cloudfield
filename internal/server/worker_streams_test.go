@@ -52,8 +52,8 @@ func (c *streamTestConn) OpenGuest(_ context.Context, extra []byte) (ssh.Channel
 type streamTestHomes struct {
 	mu    sync.Mutex
 	calls []string
-	// fail is what Start answers.
-	fail error
+	// fail is what Start answers, and failStop what Stop does.
+	fail, failStop error
 }
 
 func (h *streamTestHomes) Start(_ context.Context, runID string, cfg home.Config) error {
@@ -67,7 +67,7 @@ func (h *streamTestHomes) Stop(_ context.Context, runID string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls = append(h.calls, "stop "+runID)
-	return nil
+	return h.failStop
 }
 
 func (h *streamTestHomes) took() []string {

@@ -130,7 +130,10 @@ func (f FirstCheckout) StageSaved(ctx context.Context, dirs []string, disks work
 	}
 	defer func() { _ = pack.Close() }()
 	if f.Blocks {
-		h.Blocks = artifact.BlockSize
+		if disks.CheckoutBlocks == (artifact.Digest{}) {
+			return errors.New("sshd: a checkout that goes out in blocks names their digest")
+		}
+		h.Blocks, h.Park.Digest = artifact.BlockSize, hex.EncodeToString(disks.CheckoutBlocks[:])
 	}
 	return w.exchange(ctx, h, stageBody{disks.State, disks.Point.Size, f.Blocks}, stageBody{disks.Checkout, disks.Park.Size, f.Blocks}, stageBody{data: pack, size: f.PackSize})
 }

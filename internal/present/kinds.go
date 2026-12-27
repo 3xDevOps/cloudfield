@@ -74,7 +74,7 @@ func body[T any](raw json.RawMessage) (T, *protocol.Error) {
 // asks are the questions attention.list lists for the member in one
 // workspace: the open ones and those that took their default.
 type asks struct {
-	open, defaulted []protocol.AttentionItem
+	open, optional, defaulted []protocol.AttentionItem
 }
 
 func listAsks(ctx context.Context, c tools.Caller, workspace string) (asks, *protocol.Error) {
@@ -87,7 +87,7 @@ func listAsks(ctx context.Context, c tools.Caller, workspace string) (asks, *pro
 	if err := json.Unmarshal(raw, &got); err != nil {
 		return asks{}, internal(err)
 	}
-	return asks{open: got.Items, defaulted: got.Defaulted}, nil
+	return asks{open: got.Items, optional: got.Optional, defaulted: got.Defaulted}, nil
 }
 
 func find(items []protocol.AttentionItem, id string) (protocol.AttentionItem, bool) {
@@ -100,11 +100,18 @@ func find(items []protocol.AttentionItem, id string) (protocol.AttentionItem, bo
 	return items[i], true
 }
 
+func (a asks) findOpen(id string) (protocol.AttentionItem, bool) {
+	if it, ok := find(a.open, id); ok {
+		return it, true
+	}
+	return find(a.optional, id)
+}
+
 // openAt is question id as listed for the member, only while it is open,
 // the member may answer it and it is at version. A question the member is
 // not asked reads as missing.
 func (a asks) openAt(id string, version int) (protocol.AttentionItem, *protocol.Error) {
-	it, ok := find(a.open, id)
+	it, ok := a.findOpen(id)
 	if !ok {
 		if _, late := find(a.defaulted, id); late {
 			return it, refuse(protocol.CodeConflict, "present: question %s is no longer open", id)
@@ -238,7 +245,7 @@ func checkOpen(ctx context.Context, c tools.Caller, p protocol.PresentParams) (c
 		if perr != nil {
 			return checked{}, perr
 		}
-		if _, open := find(a.open, t.Question); !open {
+		if _, open := a.findOpen(t.Question); !open {
 			if _, late := find(a.defaulted, t.Question); !late {
 				return checked{}, refuse(protocol.CodeNotFound, "present: question %s not found", t.Question)
 			}

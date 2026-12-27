@@ -149,6 +149,10 @@ func insertIdentity(ctx context.Context, q execer, identity *domain.Identity) er
 }
 
 func (d *DB) ClaimMember(ctx context.Context, m *domain.Member, identity *domain.Identity) error {
+	return d.claimMember(ctx, m, identity, nil)
+}
+
+func (d *DB) claimMember(ctx context.Context, m *domain.Member, identity *domain.Identity, claim *FirstOwnerClaim) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin claim: %w", err)
@@ -167,6 +171,11 @@ func (d *DB) ClaimMember(ctx context.Context, m *domain.Member, identity *domain
 	identity.Member = m.ID
 	if err := insertIdentity(ctx, tx, identity); err != nil {
 		return err
+	}
+	if claim != nil {
+		if err := claim.record(ctx, tx, identity); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: commit claim: %w", err)

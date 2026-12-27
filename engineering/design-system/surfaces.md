@@ -149,7 +149,7 @@ page until it gets it.
   on a touch screen and in the phone layout, where no key is at hand, and wherever Escape would not keep it: while the
   action runs, and on an alert that ignores Escape, such as a request for control that passes when its countdown ends
   (`AlertDialogFooter escapeHint={false}`). An alert with a second choice or long button labels takes 480px, so the
-  hint and the buttons share one row.
+  hint and the buttons share one row. With two actions beside Cancel, the hint is left out.
 - A delete started from a row or a menu asks in a 400px alert. A confirm popover is only for a second step inside a
   dialog or a form, where a second dialog may not open.
 - Body: padding 16px; form rows 16px apart and other blocks 14px ([forms.md](forms.md#form-layout)). Facts are rows or
@@ -234,8 +234,8 @@ problem is.
   narrow: one flow, never two columns; a detail that is its own paragraph, a list or a command starts under the
   sentence. At the trailing end one Small `secondary` button, and Dismiss where it can go away. The buttons drop under
   the text, at the trailing end, when the text would get narrower than 192px (320px when the detail is a list,
-  `blockDetail`, so a phone never squeezes the list beside them), and wrap onto a second line when they
-  are wider than the callout. A banner's one button is `secondary`
+  `blockDetail`, so a phone never squeezes the list beside them; at every width when the notice holds a
+  code well, `actionsBelow`), and wrap onto a second line when they are wider than the callout. A banner's one button is `secondary`
   even when it is Update now ([controls.md](controls.md#one-main-action-per-view)); a second choice such as Continue
   anyway is a `quiet` text button.
 - A notice that is one block of text, such as a raw error, has no sentence above it: the block is `text-ui` at 400.

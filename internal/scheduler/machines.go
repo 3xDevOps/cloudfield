@@ -69,6 +69,10 @@ type MachineLoad struct {
 	Full string
 }
 
+// StartsOnMachines reports whether a launch can use a joined machine
+// when the main server has no room.
+func (s *Scheduler) StartsOnMachines() bool { return s.cfg.Machines != nil }
+
 // ownSandboxes reports whether this server makes sandboxes itself: always,
 // unless workers that are not its joined machines make every one.
 func (s *Scheduler) ownSandboxes() bool {
@@ -221,6 +225,10 @@ func (s *Scheduler) chooseMachine(ctx context.Context, ws *domain.Workspace, mem
 // is stored (store.ErrCarriedOnMachine).
 func notOnMachines(ws *domain.Workspace, opts domain.LaunchOptions, limits domain.RunLimits) string {
 	switch {
+	case opts.Base != nil && opts.Base.WorkingBranch != "":
+		return "it continues an existing branch"
+	case !domain.MachineOriginAllowed(ws.Origin):
+		return "the workspace origin may contain credentials"
 	case len(opts.ExtraWorkspaces) > 0:
 		return "it has more than one repository"
 	case ws.Environment.Egress.On || opts.Permission == domain.PermissionIsolated:
@@ -247,6 +255,16 @@ func (s *Scheduler) Here(ctx context.Context) (MachineLoad, error) {
 		load.Full = err.Error()
 	} else {
 		release()
+		settings, readErr := s.AwakeSettings(ctx)
+		if readErr != nil {
+			return MachineLoad{}, readErr
+		}
+		if !s.cfg.ControllerOnly && settings.CPUFloor > 0 {
+			refusal := s.awakeRefusal(settings)
+			if refusal.lacksCores(s.AwakeSessions()) {
+				load.Full = refusal.Error()
+			}
+		}
 	}
 	s.capacityGate <- struct{}{}
 	for _, claim := range s.memoryClaims {
@@ -328,7 +346,10 @@ func (s *Scheduler) backFromMachine(ctx context.Context, entry *supervised, run 
 	for until := time.Now().Add(roomWait); ; {
 		room, err := s.reserveLaunch(ctx, run.ID, true, nil)
 		if err == nil {
-			return room, true
+			if err = s.takeLocalCores(ctx, entry, awakeHold{}); err == nil {
+				return room, true
+			}
+			room()
 		}
 		s.mu.Lock()
 		killed := entry.killStandsLocked()

@@ -26,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/sharedhost"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 )
 
 // Disks holds, on this machine, the disks of the session VMs that are made
@@ -119,6 +120,9 @@ func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	t.mu.Lock()
 	bound, streams, dirs, environments := t.disks != nil, t.streams != nil, t.stateDirs, t.environments
 	t.mu.Unlock()
+	if vmkind.IsSignIn(run) {
+		return takesSignIn(run, h, streams)
+	}
 	if !bound || !onDisks(h) {
 		return Takes(run, generation, h)
 	}
@@ -411,6 +415,9 @@ func withoutDisks(h *hostpb.HostSpec, streams, dirs, environments bool) *hostpb.
 // disks are bound, with the disks bound to exactly this create.
 func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.Spec, error) {
 	run, generation, h := req.GetRunId(), req.GetGeneration(), req.GetSpec()
+	if vmkind.IsSignIn(run) {
+		return s.askedSignIn(ctx, req)
+	}
 	if s.disks == nil || !onDisks(h) {
 		return asked(run, generation, h)
 	}

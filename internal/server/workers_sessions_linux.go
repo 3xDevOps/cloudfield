@@ -20,9 +20,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 )
@@ -53,6 +55,7 @@ var (
 	_ vm.SessionStager     = workerHosts{}
 	_ vm.BuildChecker      = workerHosts{}
 	_ vm.MovedHosts        = workerHosts{}
+	_ vm.SignInHosts       = workerHosts{}
 	_ vm.EnvironmentStager = workerHosts{}
 )
 
@@ -61,6 +64,24 @@ var (
 // learned.
 func (h workerHosts) OnMoved(moved func(run string, host domain.HostID, generation int64)) {
 	h.s.moved.Store(&moved)
+}
+
+// OnSignIns keeps what the VM runtime gave to be told of sign-ins.
+func (h workerHosts) OnSignIns(reach func(name string, host domain.HostID, generation int64) runtime.ID, forget func(name string)) {
+	h.s.signInRoutes.Store(&signInRoutes{reach: reach, forget: forget})
+}
+
+// DialGuest opens a stream to port of the sandbox at names, or of the VM
+// of a sign-in, which has no record but its one create: at must name that
+// create's generation and the worker it is made on.
+func (h workerHosts) DialGuest(ctx context.Context, at vm.HostRun, port uint32) (net.Conn, error) {
+	if !vmkind.IsSignIn(at.Run) {
+		return h.Hosts.DialGuest(ctx, at, port)
+	}
+	if at.Generation != signInGeneration {
+		return nil, fmt.Errorf("server: sign-in %s has no VM of generation %d", at.Run, at.Generation)
+	}
+	return h.s.dial(ctx, string(at.Host), domain.RunID(at.Run), signInGeneration, port)
 }
 
 // SameBuild is nil only while the recorded artifact, the binary this
@@ -198,8 +219,24 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	write := func(w io.Writer) error {
-		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
+	write := func(w io.Writer) (string, error) {
+		if packErr := h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w); packErr != nil || !h.s.joined {
+			return "", packErr
+		}
+		// The workspace can change after launch. A PR may also have a
+		// different destination from its workspace.
+		engine := h.s.git()
+		if engine == nil {
+			return "", errors.New("the git engine is not started")
+		}
+		checkout, ok, checkoutErr := engine.VMCheckout(r.ID, 0, 0)
+		if checkoutErr != nil {
+			return "", checkoutErr
+		}
+		if !ok || !domain.MachineOriginAllowed(checkout.Origin) {
+			return "", fmt.Errorf("server: session %s has no checkout that can run on a joined machine", r.ID)
+		}
+		return checkout.Origin, nil
 	}
 	if _, _, err = h.s.placer.Reservation(run, generation); errors.Is(err, workerplacement.ErrSuperseded) {
 		// A new pack would look like proof that no earlier create named it.
@@ -294,14 +331,15 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 // BackToServer is scheduler.MachineReturns: run, which a launch gave to a
 // joined machine that made nothing for it, is this server's own from here.
 func (s *workerSessions) BackToServer(ctx context.Context, run domain.RunID) error {
-	p, err := s.db.WorkerPlacement(ctx, run)
+	// Checkout can stage the next generation before the create reserves it.
+	_, generation, err := s.hosts().Machine(ctx, string(run))
 	if err != nil {
 		return err
 	}
 	if err = s.lifecycle.GiveBack(ctx, run); err != nil {
 		return err
 	}
-	return s.packs.forget(string(run), p.Generation)
+	return s.packs.forget(string(run), generation)
 }
 
 // Placed is the worker that holds run's sandbox now and that sandbox's

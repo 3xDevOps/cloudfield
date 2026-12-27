@@ -127,6 +127,7 @@ export async function launchSideSession(
   const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id, harness, mode, task: 'demo' })
   const params = { run_id: run.id }
   return {
+    id: run.id,
     url: `${alice.url}&run=${run.id}`,
     home: aether.server.memberHome(id),
     questions: async () => (await alice.api.rpc<{ side_questions: unknown[] }>('run.side.list', params)).side_questions,

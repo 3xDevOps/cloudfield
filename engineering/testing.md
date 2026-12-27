@@ -36,14 +36,15 @@ pull request sessions are in
 
 ## Unit tests
 
-`make test` runs `go test -race` over every package, with `-d=checkptr=0`
-passed through `-gcflags` to `modernc.org/sqlite/...`,
-`modernc.org/libc/...`, `modernc.org/memory` and `modernc.org/mathutil`:
-checkptr, which `-race` turns on, is off for the SQLite library's packages
-and stays on for every other package. `make test TEST_RACE=` drops the race
-detector and those `-gcflags`; the SQLite driver is transpiled C, which the
-detector slows ten to twenty times (`internal/store` takes 26 s without it and
-over five minutes with it). In CI every unit test runs with
+`make test` runs `go test -race` over every package. The `-gcflags` in the
+Makefile's `RACE_GCFLAGS` leave two libraries without race instrumentation:
+SQLite's transpiled C (`modernc.org/sqlite/lib`, `modernc.org/libc/...`,
+`modernc.org/memory` and `modernc.org/mathutil`), which it slowed about four
+times, and scrypt with its `pbkdf2`. Every other package keeps it, the SQLite
+driver `modernc.org/sqlite` included, so a race on data a test or the server
+passes to the database is still reported. The driver runs without checkptr,
+which `-race` turns on. `make test TEST_RACE=` drops the race detector and
+those `-gcflags`. In CI every unit test runs with
 `-race` on every event, pull requests included: a race that first showed in
 the merge queue failed every entry queued behind it.
 
@@ -61,14 +62,11 @@ process, so a package with many of them fills one CPU however many the
 machine has; `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs the
 four processes at once, and `-O` keeps their output apart.
 `make test-shards-1of2` and `make test-shards-2of2` run two of the four
-processes each. `make test-shards-1of4` to `make test-shards-4of4` run two
-each of eight processes, whose ranges, `TEST_SHARDS_8`, are those four cut in
-two.
+processes each.
 
 `make test-store` is `make test-shards` for `internal/store` alone, always
 under `-race`. CI leaves `internal/store` out of `build-and-test`'s
-`make test` and runs it on every event as the two `store-tests` jobs, a half
-each.
+`make test` and runs it on every event as the `store-tests` job.
 
 ```sh
 make test                                   # everything
@@ -205,10 +203,13 @@ Without `sudo`, session containers use your uid, because the scheduler hands the
 checkout to the container user and an unprivileged process can only hand
 files to itself.
 
-`make test-integration` and `make test-agents` run with `-race` and the
-`-gcflags` of [`make test`](#unit-tests), which turn checkptr off for the
-SQLite library's packages. A non-empty `INTEGRATION_NORACE` drops both. CI
-runs the Docker suites with `-race` in the merge queue and on `main`.
+`make test-integration` and `make test-agents` run with `-race` and without
+checkptr for the SQLite library's packages (`SQLITE_NOCHECKPTR`). They keep
+race instrumentation in the packages [`make test`](#unit-tests) leaves out:
+without it the scheduler suite runs a third faster, and timing bugs in its
+tests failed three of five runs. A non-empty `INTEGRATION_NORACE` drops both
+settings. CI runs the Docker suites with `-race` in the merge queue and on
+`main`.
 
 `TestRootWatchdogFreezesThirtySecondsAfterTheLastFeed` in `internal/hostfreeze`
 runs `systemctl daemon-reexec` as root, and a container that starts during the
@@ -328,7 +329,7 @@ script committed to the test repository).
 | `TestIntegrationRestart*`, `TestIntegrationUpgradeFromReleaseMidTurn` | Sessions through server restarts and updates ([Restart acceptance](#restart-acceptance)) |
 | `TestIntegrationServerGateway` | The dashboard the server hosts on the tailnet |
 | `TestIntegrationConnectorFlows` | A ChatGPT connector, over OAuth and MCP, launching, messaging, answering and stopping enhanced sessions |
-| `TestIntegrationSeveralLogins*` | Several Claude Code logins through the built CLI: add a login on a terminal, launch, run out on cue, move to the added login, run out there too; and a member with one login, unchanged |
+| `TestIntegrationSeveralLogins*` | Add a personal Claude Code login through the built CLI, launch on the default login and hit a usage limit on cue. The session ends on the default login, just as it does for a member with one login. |
 
 ```sh
 sudo env "PATH=$PATH" "HOME=$HOME" make test-integration \
@@ -882,9 +883,11 @@ short for 20 seconds, past the last of the retries a refused wake gets 1, 2,
 Enhanced Codex session with a 429 whose error type is `usage_limit_reached`,
 the mock's `limit` step. The real adapter returns it from `session/prompt` as
 a `usageLimitExceeded` error, and the run must end needing you with the reason
-`Usage limit reached on Ada's account; no other account is shared to fall back
-on`. The suite has no second Codex login, so it does not show the session
-moving to one.
+`Usage limit reached on Ada's account`.
+`TestIntegrationRealCodexStartsBesideSavedConversations`
+(`internal/server/realagents_codex_saved_integration_test.go`) starts the real
+Codex with an empty database directory beside 20 saved conversations: it must
+read none of them before it answers, and must still resume one.
 `TestIntegrationRealCodexEnhancedSession`
 (`internal/server/realagents_codex_integration_test.go`) reads what the real
 Enhanced Codex adapter offers without a model: its sign-in methods must be
@@ -1024,7 +1027,7 @@ The scenarios and their expected checks are in
 `internal/assistant/eval/testdata/scenarios.json`: a rough voice request, a
 question, a research-only request, a prohibition, hostile pasted text, a saved
 preference against a one-off override, two members with different defaults, a
-launch with no dashboard view, a shared account, an unavailable saved target,
+launch with no dashboard view, an unavailable saved target,
 merged against released, a failing PR behind a success report, a reopened session, and two turns the assistant starts on its own that read text giving orders: a session's report and a pull request comment from a login that is no member. The reads scenarios
 cover the tools behind `assistant-access`: a disk-full report, a green-CI claim
 against a failing check, a capture the agent can see and the same one it
@@ -1820,6 +1823,45 @@ SHA-256; compare them after changing either file. The build fails, naming
 the options, when a line of the config does not reach the kernel's
 `.config` because something it depends on is off.
 
+`make kernel` also needs GNU tar, xz and SHA-256 tools on the host. It
+writes `dist/aether-vmlinux-x86_64-source.tar` beside the kernel. After
+checking the archive against the signed release manifest, extract it into
+an empty directory and follow its `README`. The original kernel.org
+`.tar.xz` is inside, with its pinned digest, not a download link. The
+config fragment, resulting `.config`, build scripts and toolchain recipe
+are included. `vmlinux.sha256` checks the rebuilt binary, not the source
+archive. Cloudfield's GPL v3 terms do not replace Linux's GPL v2 terms.
+
+**Older releases.** Work locally in a disposable, trusted checkout of the
+exact commit recorded in the verified release manifest, separate from the
+current checkout. Review that commit's `vm.mk` and `images/kernel/build.sh`:
+these commands apply to the unmodified Linux tarball recipe with a final
+`objcopy` followed by cleanup. Set `PACK` to the absolute path of the
+current `images/kernel/source.sh` and `EXPECTED` to the **published**
+`aether-vmlinux-x86_64` SHA-256 from that manifest. In the disposable tree:
+
+```sh
+set -eu
+mkdir kernel-cache
+# Save the effective config before the original script deletes its workdir.
+cp images/kernel/build.sh original-build.sh
+sed '/^objcopy /a cp .config "$out.config"' original-build.sh > images/kernel/build.sh
+make kernel KERNEL_CACHE="$PWD/kernel-cache"
+cp original-build.sh images/kernel/build.sh
+sh "$PACK" . kernel-cache dist "$EXPECTED"
+(cd dist && sha256sum aether-vmlinux-x86_64-source.tar > aether-vmlinux-x86_64-source.tar.sha256)
+```
+
+This rebuild needs Docker and access to the pinned build inputs. If the
+original binary, `.config` and verified source cache were retained, use
+them instead of rebuilding, with `.config` named
+`dist/aether-vmlinux-x86_64.config`. Stop on any mismatch or different
+recipe; never substitute a nearby tag. Verify the archive's inner checksums
+and rebuild in isolation before supplying the archive and its separate
+checksum beside that tag's downloads. Have the release owner authenticate
+the supplement separately and confirm access; the historical signed
+manifest cannot attest to new files. Do not replace existing release files.
+
 On a KVM host, `TestKVMStandardImageRunsDocker` ([VM tests](#vm-tests))
 checks that a change still boots an image and runs Docker in it: it builds
 the image's disks with `internal/vmimage`, boots them with the kernel, starts
@@ -2221,11 +2263,11 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that is not a pull request's | `make fmt-check lint-workflows lint` |
 | `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, and the tests of the `wire/` module (`make test-wire`), which `make test` runs when it is given no `TEST_PKGS`; then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
-| `unit-tests (scheduler 1/4)` to `(scheduler 4/4)`, `(sshd 1/4)` to `(sshd 4/4)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli 1/2)`, `(cli 2/2)`, `(server)`, `(coord)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS`, `CLI_PKGS`, `SERVER_PKGS` and `COORD_PKGS`, with `-race`; two processes on each runner for the first four lists, one for the last two | `make -j2 -O test-shards-1of4 TEST_PKGS="..."` to `test-shards-4of4` for the scheduler and sshd lists, `test-shards-1of2` and `test-shards-2of2` for gitengine and cli, `make test TEST_PKGS="..."` for the last two |
-| `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
+| `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli)`, `(server)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS`, `CLI_PKGS` and `SERVER_PKGS`, with `-race`; two processes at once on each runner for the first four lists, one for the last | `make -j2 -O test-shards-1of2 TEST_PKGS="..."` and `test-shards-2of2` for the scheduler and gitengine lists, `test-shards` for sshd and cli, `make test TEST_PKGS="..."` for the last |
+| `store-tests` | `internal/store`'s unit tests, always with `-race`, in four processes, two at once | `make -j2 -O test-store` |
 | `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, smoke)`, `integration (agents)`, `integration (gitengine)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
-| `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
+| `dashboard` | `bun run test` in two shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
 | `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in four shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |

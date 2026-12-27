@@ -710,3 +710,22 @@ func TestAReleasedBranchLeavesNoNameBehind(t *testing.T) {
 		})
 	}
 }
+
+func TestAClaimRequiresAValidCheckoutOrigin(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+	t.Cleanup(func() { _ = p.Close() })
+	b := stagedBinding(t, dir, teamA, 1)
+	b.Checkout.Origin = "-x"
+	if err := p.Prepare(t.Context(), b); err == nil {
+		t.Error("prepared a checkout with an invalid origin")
+	}
+	root, err := p.root(b.Team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if present(t, claimPath(root, b.Run)) {
+		t.Error("kept a claim for the refused checkout")
+	}
+}

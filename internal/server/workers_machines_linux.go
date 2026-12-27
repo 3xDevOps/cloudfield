@@ -564,6 +564,9 @@ func (s *workerSessions) settleRemovals(ctx context.Context, linked string) {
 	}
 	for _, f := range files {
 		host := strings.TrimSuffix(f.Name(), ".json")
+		if linked != "" && host != linked {
+			continue
+		}
 		// One that is under way has the machine, and none begins meanwhile.
 		if host == f.Name() || !s.removing.begin(host) {
 			continue

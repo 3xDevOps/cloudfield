@@ -754,7 +754,7 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 	// a handoff, while one holds the session, or once knowledge is off, its
 	// file loses the pack before the guest runs again. After a handoff the
 	// reattach gives the new owner's pack.
-	for _, why := range []string{"handoff done", "handoff in progress", "knowledge off"} {
+	for _, why := range []string{"handoff done", "handoff with foreign login", "handoff in progress", "knowledge off"} {
 		t.Run("VM restored from its save, "+why, func(t *testing.T) {
 			var sr *saveRuntime
 			e, rc, run, name := launchCopilot(t, func(base func(*Config)) *testEnv {
@@ -769,7 +769,7 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 			e.sleepRun(t, run.ID)
 			var lin *domain.Member
 			switch why {
-			case "handoff done":
+			case "handoff done", "handoff with foreign login":
 				lin = &domain.Member{DisplayName: "Lin", PublicKey: testPublicKey(t), Color: "#4363d8", Role: domain.RoleCollaborator}
 				if err := e.db.CreateMember(t.Context(), lin); err != nil {
 					t.Fatal(err)
@@ -781,6 +781,21 @@ func TestKnowledgeSurvivingOpenRewritesTheInstructionsFile(t *testing.T) {
 					ActorID: e.member.ID, FromMemberID: e.member.ID, ToMemberID: lin.ID,
 					EvidenceState: store.HandoffEvidencePending, PublicationState: store.HandoffPublicationPending}); err != nil {
 					t.Fatal(err)
+				}
+				if why == "handoff with foreign login" {
+					// The recipient's login is still foreign to the mounted home.
+					row, err := e.db.GetRun(t.Context(), run.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					row.AccountMemberID = lin.ID
+					if err = e.db.UpdateRun(t.Context(), row); err != nil {
+						t.Fatal(err)
+					}
+					if err = e.sched.Wake(t.Context(), run.ID, "mail"); !errors.Is(err, errForeignAccount) || sr.restores != 0 {
+						t.Fatalf("wake on recipient's login: %v, %d restores; want refusal before restore", err, sr.restores)
+					}
+					return
 				}
 			case "knowledge off":
 				switchOff(t, e)

@@ -41,6 +41,15 @@ type fakeWaker struct {
 	// their last start left.
 	unbuilt  map[domain.RunID]bool
 	startErr string
+	// refused is what ProviderRefused answers; the session is unwakeable
+	// while it is set, as the scheduler's is.
+	refused int
+}
+
+func (w *fakeWaker) ProviderRefused(domain.RunID) (int, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.refused, time.Time{}
 }
 
 func (w *fakeWaker) Sandbox(run domain.RunID) protocol.RunSandbox {

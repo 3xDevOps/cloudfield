@@ -12,18 +12,12 @@ import (
 )
 
 // A development shell attach to a run in wsB answers A, U and N as for a
-// run that does not exist, even with the run's account shared with them;
-// the super admin attaches.
+// run that does not exist. Only its launcher can open its shell.
 func TestDevelopmentShellAttachOfAnUnreachableRunReadsAsMissing(t *testing.T) {
 	t.Parallel()
 	w := newScopeWorld(t)
 	installDevelopmentTestService(w.e)
 	ctx := t.Context()
-	for _, m := range []domain.MemberID{w.e.member.ID, w.a.ID, w.u.ID, w.n.ID} {
-		if _, err := w.e.db.ShareAccount(ctx, w.b.ID, m); err != nil {
-			t.Fatal(err)
-		}
-	}
 	attach := func(who domain.MemberID, run string, readOnly bool) (*LocalTerminal, protocol.AttachResponse) {
 		t.Helper()
 		term, ack, _ := w.e.srv.Local(who).Attach(ctx, protocol.AttachRequest{RunID: run, Shell: "shell", ReadOnly: readOnly,
@@ -40,9 +34,9 @@ func TestDevelopmentShellAttachOfAnUnreachableRunReadsAsMissing(t *testing.T) {
 			}
 		}
 	}
-	term, ack := attach(w.e.member.ID, string(w.runB.ID), true)
+	term, ack := attach(w.b.ID, string(w.runB.ID), true)
 	if !ack.OK || ack.TerminalID != "shell" {
-		t.Fatalf("S shell attach to wsB's run = %+v, want the shell", ack)
+		t.Fatalf("B shell attach to wsB's run = %+v, want the shell", ack)
 	}
 	_ = term.Close()
 }

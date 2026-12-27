@@ -234,9 +234,12 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 		// that waits for the rest answers once there is none.
 		_ = ch.CloseWrite()
 	}
+	noRoom := func() error {
+		return fmt.Errorf("machine %s has not enough free disk for the files of session %s", w.r.Order.Worker, h.Run)
+	}
 	switch answer, readErr := linkwire.ReadLine(ch); {
 	case readErr == nil && answer == linkwire.NoRoom:
-		return fmt.Errorf("machine %s has not enough free disk for the files of session %s", w.r.Order.Worker, h.Run)
+		return noRoom()
 	case err != nil:
 		return err
 	case readErr != nil:
@@ -253,6 +256,8 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 	switch answer, readErr := linkwire.ReadLine(ch); {
 	case readErr != nil:
 		return fmt.Errorf("%w: %w", ErrStageUnknown, readErr)
+	case h.Blocks != 0 && answer == linkwire.NoRoom:
+		return noRoom()
 	case answer != linkwire.Taken:
 		return fmt.Errorf("the worker did not keep %s of %s generation %d", h.Op, h.Run, h.Generation)
 	}

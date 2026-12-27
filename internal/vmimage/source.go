@@ -78,17 +78,14 @@ func (s *Store) build(ctx context.Context, img v1.Image, id, ref string) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
-	stage := filepath.Join(work, "root")
-	if err = os.Mkdir(stage, 0o755); err != nil {
-		return err
+	if s.configsOnly {
+		// An empty file in the disk's place, so commit and the sweep treat
+		// every base alike.
+		err = os.WriteFile(filepath.Join(work, "disk.raw"), nil, 0o600)
+	} else {
+		err = buildRoot(ctx, img, work)
 	}
-	if err = extractImage(ctx, img, stage); err != nil {
-		return err
-	}
-	if err = mkfs(ctx, filepath.Join(work, "disk.raw"), rootSize, "aether-root", stage); err != nil {
-		return err
-	}
-	if err = os.RemoveAll(stage); err != nil {
+	if err != nil {
 		return err
 	}
 	cfg := ImageConfig{
@@ -99,6 +96,21 @@ func (s *Store) build(ctx context.Context, img v1.Image, id, ref string) error {
 	}
 	_, err = s.commit(work, record{ID: id, Config: cfg}, ref)
 	return err
+}
+
+// buildRoot makes disk.raw in work, an ext4 disk of img's files.
+func buildRoot(ctx context.Context, img v1.Image, work string) error {
+	stage := filepath.Join(work, "root")
+	if err := os.Mkdir(stage, 0o755); err != nil {
+		return err
+	}
+	if err := extractImage(ctx, img, stage); err != nil {
+		return err
+	}
+	if err := mkfs(ctx, filepath.Join(work, "disk.raw"), rootSize, "aether-root", stage); err != nil {
+		return err
+	}
+	return os.RemoveAll(stage)
 }
 
 func (s *Store) tagIfExists(ref, id string) (bool, error) {

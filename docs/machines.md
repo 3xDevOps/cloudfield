@@ -1,9 +1,5 @@
 # Machines
 
-**Developer nightly only.** This guide is for developers iterating
-quickly on Cloudfield. Cloudfield v0.10.0 runs sessions on
-one server. It has no `host` command.
-
 A **host** is a machine you join to a Cloudfield server, the **primary**.
 Members still use the primary's dashboard. Joining registers the host
 and connects it to the primary. Check [what a host can run](#a-hosts-session-vms)
@@ -73,8 +69,9 @@ port (2222 unless you set `addr`).
 3. Keep the fingerprint it printed, `SHA256:...`. A new host is in mode
    `joined`: the primary sends it nothing until a super admin turns it on,
    after comparing this fingerprint with the one the primary lists for the
-   host. The list and turning a host on come in a later release; until
-   then a host stays `joined`.
+   host. **Settings › Machines** shows it and sets the mode, and `sudo
+   cfd-server host list` on the primary prints it. In this release a host
+   runs no session in any mode.
 
 ## The link
 

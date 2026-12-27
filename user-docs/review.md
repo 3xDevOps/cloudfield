@@ -1,7 +1,7 @@
 # Review and publish
 
 Open the session, the place where your agent worked on its own branch.
-If you see **Mark complete?**, choose **Review later** to keep it open.
+If you see **Finished**, choose **Review later** to keep it open.
 
 ## Check the change
 
@@ -38,5 +38,7 @@ request merges, open **More** → **Close session…**. Read any warnings
 and choose **Close as merged**.
 
 Decided against the edit? Choose **Close as abandoned** instead.
-Closing keeps the session branch. It doesn’t merge a GitHub pull request.
+Closing keeps the session branch. It removes the session’s virtual
+machine and any files Git ignores, such as `.env`. It doesn’t merge a
+GitHub pull request.
 [Check what closing saves](../docs/failure-handling.md#before-a-close).

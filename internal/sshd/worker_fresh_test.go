@@ -228,10 +228,14 @@ func TestSavedDisksAreStagedForAReturningSession(t *testing.T) {
 	joined := returning
 	joined.Blocks = true
 	disks, stateData, parkData = saved()
+	if err := joined.StageSaved(ctx, dirs, disks); err == nil {
+		t.Fatal("a checkout with no digest of its blocks went out in blocks")
+	}
+	disks.CheckoutBlocks = artifact.Digest{9}
 	if err := joined.StageSaved(ctx, dirs, disks); err != nil || stateData.Len() != 0 || parkData.Len() != 0 {
 		t.Fatalf("the stage in blocks = %v, with %d bytes of state and %d of the checkout unread", err, stateData.Len(), parkData.Len())
 	}
-	if s := b.steps(t, 2)[1]; !bytes.Equal(s.bytes, want) || !s.committed || s.header.Blocks != artifact.BlockSize {
+	if s := b.steps(t, 2)[1]; !bytes.Equal(s.bytes, want) || !s.committed || s.header.Blocks != artifact.BlockSize || s.header.Park.Digest != hex.EncodeToString(disks.CheckoutBlocks[:]) {
 		t.Fatalf("the saved disks brought %d bytes in blocks of %d, committed %v", len(s.bytes), s.header.Blocks, s.committed)
 	}
 
@@ -286,7 +290,7 @@ func TestAMachineOutOfDiskIsNamedToTheReturningSession(t *testing.T) {
 	send := func(data io.Reader) error {
 		point := artifact.Point{Size: int64(len(state)), Disk: sum}
 		return returning.StageSaved(ctx, nil, workerrecovery.Restore{
-			Point: point, State: data, Park: &artifact.Park{Point: point, Checkout: "run-1"}, Checkout: bytes.NewReader(state),
+			Point: point, State: data, Park: &artifact.Park{Point: point, Checkout: "run-1"}, Checkout: bytes.NewReader(state), CheckoutBlocks: sum,
 		})
 	}
 	if err := send(bytes.NewReader(state[:artifact.BlockSize])); err == nil || !errors.Is(err, io.EOF) {
@@ -298,6 +302,14 @@ func TestAMachineOutOfDiskIsNamedToTheReturningSession(t *testing.T) {
 	want := "machine " + b.row.Worker + " has not enough free disk for the files of session run-1"
 	if err := send(bytes.NewReader(state)); err == nil || err.Error() != want {
 		t.Fatalf("a machine out of disk = %v, want %q", err, want)
+	}
+	b.mu.Lock()
+	b.noRoom, b.noRoomAtCommit = false, true
+	b.mu.Unlock()
+	state = []byte("the saved state")
+	sum = sha256.Sum256(state)
+	if err := send(bytes.NewReader(state)); err == nil || err.Error() != want {
+		t.Fatalf("a machine out of disk at commit = %v, want %q", err, want)
 	}
 }
 

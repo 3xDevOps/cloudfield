@@ -60,7 +60,7 @@ it('lists connectors and drops a revoked one even when the list then fails', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }))
   await waitFor(() => expect(client.connectorRevoke).toHaveBeenCalledWith('con-7k2m9q4xbd'))
   expect((await screen.findByRole('alert')).textContent).toContain('store is closed')
-  expect(screen.getByText('No connectors yet')).toBeTruthy()
+  expect(screen.getByText('No MCP connectors yet')).toBeTruthy()
   expect(screen.queryByText('ChatGPT (chatgpt.com)')).toBeNull()
 })
 
@@ -71,6 +71,7 @@ it('shows the URL and code from connector.code with the code’s expiry, then th
   })
   expect(await screen.findByText('The URL appears with the code.')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'ChatGPT Plugins' }).getAttribute('href')).toBe('https://chatgpt.com/plugins')
+  expect(screen.getByRole('link', { name: 'Claude Code' }).getAttribute('href')).toContain('docs/connectors.md#claude-code')
   fireEvent.click(screen.getByRole('button', { name: 'Get a code' }))
   expect(await screen.findByText('ABCD-EFGH')).toBeTruthy()
   expect(screen.getByText('https://edge.example/mcp/srv')).toBeTruthy()
@@ -87,7 +88,7 @@ it('counts a connector added before the code as already there, and says when the
   show({
     connectorList: vi.fn().mockResolvedValueOnce({ connectors: [] }).mockResolvedValue({ connectors: [chatgpt] }),
   })
-  await screen.findByText('No connectors yet')
+  await screen.findByText('No MCP connectors yet')
   fireEvent.click(screen.getByRole('button', { name: 'Get a code' }))
   expect(await screen.findByText('ABCD-EFGH')).toBeTruthy()
   expect(screen.getByText('ChatGPT (chatgpt.com)')).toBeTruthy()
@@ -112,14 +113,14 @@ it('shows only the edge explanation on a server with no edge, and keeps its conn
   expect(screen.getByRole('button', { name: 'Revoke ChatGPT (chatgpt.com)' })).toBeTruthy()
 })
 
-it('drops No connectors yet on a server with no edge and no connectors', async () => {
+it('hides the empty list on a server with no edge and no connectors', async () => {
   const client = show({
     serverEdge: vi.fn(async (): Promise<ServerEdge> => ({ edge_url: '', server_id: 'srv', owner: null, connected: false, claimed: false })),
   })
   expect(await screen.findByText(/This server has no edge/)).toBeTruthy()
   await waitFor(() => expect(client.connectorList).toHaveBeenCalled())
   await act(async () => {})
-  expect(screen.queryByText('No connectors yet')).toBeNull()
+  expect(screen.queryByText('No MCP connectors yet')).toBeNull()
 })
 
 it('shows the server error and the edge fix when no code can be minted and the edge is unknown', async () => {
@@ -129,7 +130,7 @@ it('shows the server error and the edge fix when no code can be minted and the e
     connectorCode: vi.fn().mockRejectedValue(new ApiError(500, msg)),
   })
   expect(await screen.findByText(/Reading the server's edge failed/)).toBeTruthy()
-  expect(await screen.findByText('No connectors yet')).toBeTruthy()
+  expect(await screen.findByText('No MCP connectors yet')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Get a code' }))
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('this server has no edge (edge-url is empty)')
@@ -180,7 +181,7 @@ it('shows a failed check while waiting, and forgets the code when the member cha
   show({
     connectorList: vi.fn().mockResolvedValueOnce({ connectors: [] }).mockResolvedValueOnce({ connectors: [] }).mockRejectedValue(new ApiError(502, 'gateway: server unreachable')),
   })
-  await screen.findByText('No connectors yet')
+  await screen.findByText('No MCP connectors yet')
   fireEvent.click(screen.getByRole('button', { name: 'Get a code' }))
   expect(await screen.findByText('ABCD-EFGH')).toBeTruthy()
   await vi.advanceTimersByTimeAsync(3000)
@@ -223,7 +224,7 @@ it('watches for a sign-in that finished before Watch for the connection', async 
   show({
     connectorList: vi.fn().mockResolvedValueOnce({ connectors: [], ...signedIn }).mockResolvedValue({ connectors: [{ ...chatgpt, resource: universal }], ...signedIn }),
   })
-  await screen.findByText('No connectors yet')
+  await screen.findByText('No MCP connectors yet')
   fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
   expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
   await vi.advanceTimersByTimeAsync(3000)
@@ -284,7 +285,7 @@ it('finds a new connector that connected at the edge’s other address', async (
     connectorList: vi.fn().mockResolvedValueOnce({ connectors: [], ...twoAddresses }).mockResolvedValueOnce({ connectors: [], ...twoAddresses })
       .mockResolvedValue({ connectors: [{ ...chatgpt, resource: other }], ...twoAddresses }),
   })
-  await screen.findByText('No connectors yet')
+  await screen.findByText('No MCP connectors yet')
   fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
   expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
   await vi.advanceTimersByTimeAsync(3000)
@@ -496,7 +497,7 @@ it('watches only for the app it was started for', async () => {
     connectorList: vi.fn().mockResolvedValueOnce({ connectors: [], ...signedIn }).mockResolvedValueOnce({ connectors: [], ...signedIn })
       .mockResolvedValueOnce({ connectors: [other], ...signedIn }).mockResolvedValue({ connectors: [other, wanted], ...signedIn }),
   })
-  await screen.findByText('No connectors yet')
+  await screen.findByText('No MCP connectors yet')
   fireEvent.click(screen.getByRole('button', { name: 'Watch for the connection' }))
   expect(await screen.findByText('Waiting for ChatGPT to connect…')).toBeTruthy()
   await vi.advanceTimersByTimeAsync(3000)

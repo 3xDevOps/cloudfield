@@ -201,9 +201,10 @@ func (s *Service) visitor(r *http.Request) (visitor, bool, error) {
 	return visitor{Session: sess, csrf: csrfToken(c.Value)}, true, nil
 }
 
-// signedIn serves h to a signed-in browser and sends anyone else to sign
-// in. A POST must carry the session's CSRF token.
-func (s *Service) signedIn(h func(http.ResponseWriter, *http.Request, visitor) error) http.HandlerFunc {
+// withSession authenticates a browser without requiring agreement, so
+// anyone can still sign out or delete their account. A POST must carry
+// the session's CSRF token.
+func (s *Service) withSession(h func(http.ResponseWriter, *http.Request, visitor) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v, ok, err := s.visitor(r)
 		if err != nil {

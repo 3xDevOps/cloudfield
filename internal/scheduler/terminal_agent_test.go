@@ -442,6 +442,9 @@ func TestResumeIsRefusedWhileAProgramHoldsTheTerminal(t *testing.T) {
 	e.sup.mu.Lock()
 	e.sup.job = "vim\n"
 	e.sup.mu.Unlock()
+	if !e.sched.TerminalProgram(t.Context(), run) {
+		t.Fatal("the editor should have the terminal until it returns to the shell")
+	}
 	const want = "vim runs in the agent's terminal, and starting the agent would end it; quit it there first"
 	if err := e.sched.Resume(t.Context(), run, e.member.ID); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Resume beside a person's editor = %v, want it refused with the program's name", err)
@@ -451,6 +454,12 @@ func TestResumeIsRefusedWhileAProgramHoldsTheTerminal(t *testing.T) {
 	}
 	if ran := e.sup.ran(); len(ran) != 0 || e.sched.Sleep(run).ConversationError == "" {
 		t.Fatalf("a refused start ran %q or cleared the record", ran)
+	}
+	e.sup.mu.Lock()
+	e.sup.job = ""
+	e.sup.mu.Unlock()
+	if e.sched.TerminalProgram(t.Context(), run) || e.sched.Sleep(run).ConversationError == "" {
+		t.Fatal("leaving the editor should show the stopped agent again")
 	}
 }
 
@@ -738,8 +747,7 @@ func TestEveryStartClearsAgentNotRunning(t *testing.T) {
 // longer holds, and the agent it starts takes the messages held meanwhile.
 func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 	t.Parallel()
-	e, _, notes := newFallbackEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
-	e.share(t)
+	e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) { delete(cfg.Harnesses, "claude") })
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchTUI)
 	if err != nil {
 		t.Fatal(err)
@@ -764,11 +772,7 @@ func TestAnAccountMoveClearsAgentNotRunning(t *testing.T) {
 	if outcome, sendErr := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "held"}, false, d.of("held")); sendErr != nil || outcome != acphost.OutcomeQueued {
 		t.Fatalf("a message to a session whose agent is not running = %q, %v, want it queued", outcome, sendErr)
 	}
-	limit, _ := agentstatus.FromClaudeHook([]byte(`{"session_id":"sess-1","hook_event_name":"StopFailure","error":"rate_limit","last_assistant_message":"You've hit your session limit · resets 3pm (UTC)"}`))
-	if err = e.sched.ReportAgentState(t.Context(), run.ID, limit); err != nil {
-		t.Fatal(err)
-	}
-	e.assertMovedToOwner(t, run.ID, notes)
+	e.switchLogin(t, run.ID, second)
 	waitFor(t, "the moved session to say its agent runs", func() bool {
 		got, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && e.sched.Sleep(run.ID).ConversationError == "" && !strings.HasPrefix(got.Reason, agentNotRunningReason)

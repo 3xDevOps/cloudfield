@@ -17,7 +17,7 @@ import (
 func init() {
 	register(command{
 		name:  "mcp",
-		short: "add the linked server to ChatGPT or Claude as a custom connector, or revoke one",
+		short: "connect a supported MCP client to the linked server or revoke a connector",
 		usage: "cloudfield mcp\n" +
 			"cloudfield mcp code\n" +
 			"cloudfield mcp revoke <connector-id>",
@@ -90,11 +90,7 @@ func printConnectors(w io.Writer, list protocol.ConnectorListResult, code *proto
 	if code != nil {
 		connectorURL = code.URL
 	}
-	if connectorURL != "" && connectorURL == list.UniversalURL {
-		_, _ = fmt.Fprintf(w, "Install Cloudfield from the ChatGPT or Claude directory where it is listed, or add this URL as a custom connector:\n  URL   %s\n", connectorURL)
-	} else {
-		_, _ = fmt.Fprintf(w, "Add this server to ChatGPT or Claude as a custom connector:\n  URL   %s\n", connectorURL)
-	}
+	_, _ = fmt.Fprintf(w, "Add this URL as a remote connector in a supported MCP client:\n  URL   %s\n", connectorURL)
 	if code == nil {
 		_, _ = fmt.Fprintln(w, "  No code: on the page that opens, sign in to the edge with GitHub, pick this server and select Allow")
 	} else if err := printCode(w, *code, now); err != nil {

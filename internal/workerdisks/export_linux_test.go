@@ -116,6 +116,32 @@ func stagedCheckout(t *testing.T, dataDir string, team teamkey.Key, text string)
 	}
 }
 
+func TestTheGuestGetsTheOriginOfItsStagedCheckout(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := New(dir, &fileDisks{}, "var/lib/state", "/var/lib/state")
+	t.Cleanup(func() { _ = p.Close() })
+	b := stagedBinding(t, dir, teamA, 1)
+	b.Checkout.Origin = "https://example.org/team/repo.git"
+	if err := p.Prepare(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	held, err := p.Held(b.Team, b.Run, b.Generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Checkout.Origin != b.Checkout.GetOrigin() {
+		t.Error("the guest received a different origin")
+	}
+	if _, err = p.Bound(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	b.Checkout.Origin = "https://example.org/team/other.git"
+	if _, err = p.Bound(t.Context(), b); err == nil {
+		t.Error("a different origin matched the same binding")
+	}
+}
+
 // Two teams' sessions of one ID have two checkouts on the machine. Each is
 // flattened for exactly its own create, and only that one's VM is taken
 // as stopped, and only while its flatten runs.

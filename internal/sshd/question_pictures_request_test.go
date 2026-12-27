@@ -37,7 +37,7 @@ func listedQuestion(t *testing.T, e *testEnv, member domain.MemberID, id string)
 	if err := json.Unmarshal(raw, &result); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range result.Items {
+	for item := range result.All() {
 		if item.Question != nil && item.Question.ID == id {
 			return item.Question
 		}

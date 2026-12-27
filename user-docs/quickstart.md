@@ -1,84 +1,108 @@
 # Quickstart
 
-Run Cloudfield on Linux. Ask Codex to add a link to your README for a new teammate. Review the edit in your browser.
+Run Cloudfield on Linux, with each agent in its own virtual machine. Ask Codex for one README edit and review it.
 
 **Invited by a teammate?** Start with [Join your team](join.md).
 
 ## Before you start
 
-- A fresh Linux server (x64 or arm64) with sudo, systemd, Docker Engine running, Git and `ssh-keygen`. Allow at least 2.5 GiB of available memory and 6 GiB of free disk, plus room for Docker images.
-- A Mac or Linux computer with a browser. Both machines need `curl` and either `sha256sum` or `shasum`.
+- A **GitHub account**. You and every teammate sign in with one.
+- An x64 server with Ubuntu Server 24.04, sudo, Git, `ssh-keygen` and [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) running, not the snap. 8 GB of memory. A cloud server needs nested virtualization.
+- An **empty disk** in that server for XFS, 100 GB or more. [Only one disk?](../docs/install.md#make-the-data-disk)
+- A Mac or Linux computer with a browser. Both machines need `curl`.
 - A GitHub test project with a `README.md` and some code.
 - Codex access with device code login enabled in ChatGPT.
 
-These steps cover v0.10.0. The first download can take a few minutes. [Trouble connecting?](failure-handling.md)
+Check the server for virtualization.
+
+```sh
+ls /dev/kvm && uname -rm
+```
+
+Look for `/dev/kvm`, a kernel of 6.8 or newer and `x86_64`. Anything else? [Fix that first](failure-handling.md#virtual-machines-wont-start).
+
+These steps cover v0.11.0.
+
+## Prepare the data disk
+
+On the server, find the empty disk with `lsblk -f`: no partitions under it, nothing under `FSTYPE`. Put its name in place of `sdX`. **This erases the disk.**
+
+```sh
+DISK=/dev/sdX
+sudo apt-get install -y xfsprogs &&
+sudo mkfs.xfs "$DISK" &&
+sudo mkdir -p /var/lib/aether &&
+echo "UUID=$(sudo blkid -s UUID -o value "$DISK") /var/lib/aether xfs defaults 0 0" | sudo tee -a /etc/fstab &&
+sudo systemctl daemon-reload &&
+sudo mount /var/lib/aether &&
+sudo chmod 700 /var/lib/aether
+```
+
+Run `findmnt /var/lib/aether`. Go on when it says `xfs`.
 
 ## 1. Start Cloudfield on the server
 
-Run this on the server.
-
 ```sh
-curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server
+curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none
+sudo cloudfield-server install --session-runtime vm
 ```
 
-Accept the SSH address and data directory. Answer **no** to Tailscale if asked. Both machines connect out to Cloudfield’s relay.
-
-Choose **2** to require device approval. Claiming the server approves your computer. Press Enter at **Write it**. Answer **no** to Docker inside sessions.
-
-**Keep the claim link private.** Whoever uses it first owns the server.
-
-Start the service. Its name is still `aether-server`.
+Look for `Done: the server is set up`. If it stops with an error, [look it up](failure-handling.md#virtual-machines-wont-start). Start the service.
 
 ```sh
 sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
 sudo cloudfield-server edge status
 ```
 
-Look for `connected since` on the `connection` line. If it says `disconnected since`, check the reason there and retry the status command.
+Look for `connected since`. On `never connected`, run the last command again. Then print your claim link.
+
+```sh
+sudo cloudfield-server edge claim-code
+```
+
+**Keep the link private.** Whoever uses it first owns the server.
 
 ## 2. Connect from your computer
 
-Open a new terminal **on your computer**. The second command opens the dashboard in your browser. Leave the terminal running.
+Run this **on your computer**. It opens the dashboard. Leave the terminal running.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --client --role none --bin-dir "$HOME/.local/bin"
 "$HOME/.local/bin/cloudfield" gui
 ```
 
-1. Choose **Cloudfield relay** → **Sign in with GitHub**. Confirm the code in your browser.
-2. Paste the whole claim link into **Claim or invite link**. Click **Claim and link**.
-3. When you see **Connected**, click **Continue**.
+1. Click **Sign in with GitHub**. Confirm the code in your browser.
+2. Paste the whole claim link into **Have a link to a server?** and click **Use link**.
+3. Beside **Your new server**, click **Claim**.
 
-Link expired after 30 minutes? Run `sudo cloudfield-server edge claim-code` on the server.
+The link lasts 30 minutes. To get a new one, run the last server command again.
 
 ## 3. Pick a repository
 
-Click **Add GitHub repository** → **Connect GitHub** → **Copy code and open GitHub**. Enter the code and authorize GitHub CLI. Your first sign-in identified you. This one lets your agents access repositories through your GitHub account.
+Click **Add GitHub repository** → **Connect GitHub** → **Copy code and open GitHub**. Enter the code and authorize GitHub CLI. This lets your agents use your GitHub account.
 
-Choose your test project. Check the branch and **Publish changes to**. Importing doesn’t push changes.
+Choose your test project. Check the branch and **Publish changes to**.
 
 Click **Review repository**. If **Revision** matches the commit you want on GitHub, click **Use repository**.
 
-Your **workspace** groups this repository, its starting branch and your tasks.
-
 ## 4. Sign in to Codex
 
-Beside **Codex**, click **Set up**. Choose **Enhanced** so you can chat with Codex in the dashboard. Click **Install Codex**.
+Beside **Codex**, click **Set up**. Choose **Enhanced** to chat with Codex in the dashboard. Click **Install Codex**.
 
-Click **Copy login command**. Paste `codex login --device-auth` into the terminal **inside the dashboard** and press Enter. Open the address it prints and enter the code.
+Click **ChatGPT device code** → **Start device sign-in**. Open the address it prints and enter the code.
 
-Click **Check again**. Look for **Installed**, **Enhanced installed** and **Login found**. Click **Done**, then **Continue**.
+Click **Done**. Look for **Installed**, **Enhanced installed** and **Login found**. Click **Done** again, then **Continue**.
 
 ## 5. Ask for one edit
 
-A **session** gives Codex its own branch on the server. In **First session**, choose **Codex** and **Enhanced**. Paste this into **Task** and click **Launch**.
+A **session** gives Codex its own virtual machine and branch. In **First session**, choose **Codex** and **Enhanced**. Paste this into **Task** and click **Launch**.
 
 > Add one bullet at the end of README.md. Link to a source file a new teammate should read first. In one sentence, explain what they’ll learn there. Use a relative link. Change nothing else. Don’t commit or push.
 
 ## 6. Review the change
 
-If **Mark complete?** appears, choose **Review later**. Open **Changes**. Is `README.md` the only file that changed? In **Files**, open the file the link points to. Does the file do what Codex says?
+When you see **Finished**, choose **Review later**. Open **Changes**. Is `README.md` the only file that changed? In **Files**, open the file the link points to. Does the file do what Codex says?
 
-Want more detail? In **Changes**, hover over the added line and click **+**. Write “Name one function I should look at and say why.” Click **Comment**, then **Send to agent**. Check the revised line.
+In **Changes**, hover over the added line and click **+**. Write “Name one function to look at and why.” Click **Comment**, then **Send to agent**. Check the revised line.
 
 Keep the session open. To share your reviewed edit, follow [Review and publish](review.md).

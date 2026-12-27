@@ -325,6 +325,8 @@ message CheckoutStage {
   // The workspace branch the base came from: origin/<base_branch> in the
   // checkout points at the base, as after a clone. Empty: no such ref.
   string base_branch = 7;
+  // The origin the guest sets on first boot of a new checkout.
+  string origin = 8;
 }
 
 // A program disk the host holds.

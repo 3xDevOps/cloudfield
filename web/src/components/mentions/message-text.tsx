@@ -10,10 +10,11 @@ let pointer = ''
 
 /** Whether the middle of the text is on screen with nothing over it: not scrolled away, folded, behind a panel or a dialog. */
 function showing(text: HTMLElement): boolean {
-  // The parent is what a clamp cuts off; the text's own box includes the lines it hides.
-  const { left, top, width, height } = text.parentElement!.getBoundingClientRect()
+  // The block around the text is what a clamp cuts off; the text's own box includes the lines it hides.
+  const block = text.closest(':not(span)')!
+  const { left, top, width, height } = block.getBoundingClientRect()
   const hit = document.elementFromPoint(left + width / 2, top + height / 2)
-  return hit !== null && text.parentElement!.contains(hit)
+  return hit !== null && block.contains(hit)
 }
 
 /** The viewer did something: what is on screen by then has been in front of them. */

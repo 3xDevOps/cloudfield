@@ -162,6 +162,10 @@ const WaitNoticeLead = "Cloudfield: your wait "
 // took the reading it reports.
 const WaitNoticeRead = "Read at "
 
+// WaitNoticeHeld is the line of that mail after which it names the run's
+// other conditions, each of which has readers of its own.
+const WaitNoticeHeld = "Still held, and each wakes you by itself:"
+
 // NeedsInputReasonPrefix starts the reason of a run that asked its owner a
 // question.
 const NeedsInputReasonPrefix = "needs input: "
@@ -199,15 +203,22 @@ func (r *Run) ParkedOn(prefix string) bool {
 	return r.Status == RunNeedsAttention && !r.Activity.ShowsSummary() && strings.HasPrefix(r.Reason, prefix)
 }
 
+// InterruptedReason marks an Enhanced turn cut off by a lost connection.
+// The run waits, but the interruption itself asks nothing of a member.
+const InterruptedReason = "turn interrupted"
+
 // These start the reasons of a needs-you run an error stopped: an Enhanced
-// turn interrupted or ended early, a usage limit Aether does not resume
-// from, or a wait whose wake was never delivered.
+// turn ended early, a usage limit Cloudfield does not resume from, or a
+// wait whose wake was never delivered.
 const (
-	InterruptedReason        = "turn interrupted"
 	StoppedShortReasonPrefix = "turn ended: "
 	UsageLimitReasonPrefix   = "Usage limit reached on "
 	WaitBrokenReasonPrefix   = "wait broken: "
 )
+
+// TimerLoopReason is the reason of a needs-you run whose reports only set
+// one timer after another (store.MaxTimerResets).
+const TimerLoopReason = "This session has only re-set a timer 3 times"
 
 // DiskLimitReasonPrefix starts the reason of a session a person must act on
 // for its disk limit: its sandbox grew far past it and was paused, or an
@@ -251,6 +262,11 @@ const ResetFailed = "reset the git settings"
 // BaseFromRun is the base source of a session whose base is another
 // session's commit and branch: a subsession's, its parent's.
 const BaseFromRun = "run"
+
+// ProviderRefusedReasonPrefix starts the reason of a session whose last
+// turns the model provider refused, before their number: mail starts no turn
+// in it until a person starts a new conversation or changes its model.
+const ProviderRefusedReasonPrefix = "The model provider refused "
 
 // GuestStoppedReasonPrefix starts the reason of a session whose VM was
 // stopped, its disks kept, because it could no longer start a program.
@@ -330,7 +346,10 @@ func (r *Run) NeedsAttention(paused bool) bool {
 	switch {
 	case paused, !r.Status.Live():
 		return false
-	case r.Activity == ActivityNeedsYou, r.Activity == ActivityDisconnected:
+	case r.Activity == ActivityNeedsYou:
+		// Older servers marked a routine interruption as a human request.
+		return r.Reason != InterruptedReason
+	case r.Activity == ActivityDisconnected:
 		return true
 	}
 	return !r.OutcomeHeld() && r.Activity == ActivityFailed && r.OutcomeUnseen
@@ -531,8 +550,7 @@ type LaunchOptions struct {
 	Effort     string
 	Permission Permission
 	CachedBase string
-	// RequestedAccount is the account the launcher asked for, recorded on the
-	// run when a fallback launched it on another one.
+	// RequestedAccount is the account named in the launch request.
 	RequestedAccount MemberID
 	// AccountLogin is the added login of the account the run spends; empty
 	// for its default login.
@@ -605,14 +623,11 @@ type RunLimits struct {
 	Pids        int64
 }
 
-// AccountFallback is where a launch may move when the requested account's
-// vendor usage is exhausted.
+// AccountFallback accepts legacy launch options so callers can reject a
+// nonempty order. Disabled has no effect: a launch stays on one login.
 type AccountFallback struct {
-	// Disabled keeps every launch on the requested account.
 	Disabled bool
-	// Order is the accounts to try, first to last. Empty means every account
-	// the launcher may launch on, most remaining usage first.
-	Order []MemberID
+	Order    []MemberID
 }
 
 // Role is a member's role on the server. A super admin reaches every
@@ -895,6 +910,16 @@ func ValidOrigin(url string) bool {
 	return scpLikeOrigin.MatchString(url)
 }
 
+// MachineOriginAllowed excludes addresses that may carry credentials from
+// a joined machine's checkout record. The conventional git SSH user is OK.
+func MachineOriginAllowed(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	address := strings.TrimPrefix(strings.TrimPrefix(origin, "ssh://"), "git@")
+	return ValidOrigin(origin) && OriginForNote(address) != ""
+}
+
 // NormalizeOrigin rewrites a github.com SSH origin to its https form, since a
 // run authenticates to github.com over https only. Other hosts are left
 // unchanged: only github.com's https form is known to be the same repository.
@@ -1116,14 +1141,10 @@ type Run struct {
 	WorkspaceID WorkspaceID
 	// MemberID is the owning member (transferable via handoff).
 	MemberID MemberID
-	// AccountMemberID owns the vendor login and quota used by this run. A
-	// value other than MemberID is an account-share launch, which mounts only
-	// the harness's login paths from this member's home and changes neither
-	// ownership nor attribution.
+	// AccountMemberID owns the vendor login used by this run. Preserve it
+	// independently of MemberID across handoffs and on historical runs.
 	AccountMemberID MemberID
-	// RequestedAccountMemberID is the account the launcher asked for when it
-	// differs from AccountMemberID because that account's usage was
-	// exhausted; empty otherwise.
+	// RequestedAccountMemberID records a historical request for a different account.
 	RequestedAccountMemberID MemberID
 	// AccountLogin is the added login of AccountMemberID the run spends;
 	// empty for their default login. AccountLoginPerUse: that login is

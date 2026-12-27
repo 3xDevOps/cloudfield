@@ -11,15 +11,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// LaunchDefaults are the launch choices a member saved. Account empty is
-// the member's own; FallbackPolicy empty was never chosen. Revision changes
+// LaunchDefaults are the launch choices a member saved. Revision changes
 // on every save.
 type LaunchDefaults struct {
-	Agent          string
-	Agents         map[string]AgentLaunchDefault
-	Account        domain.MemberID
-	FallbackPolicy string
-	FallbackOrder  []domain.MemberID
+	Agent  string
+	Agents map[string]AgentLaunchDefault
 	// Permission empty was never chosen.
 	Permission domain.Permission
 	Source     string
@@ -48,14 +44,14 @@ type LaunchDefaultsStore interface {
 
 func (d *DB) LaunchDefaults(ctx context.Context, member domain.MemberID) (*LaunchDefaults, error) {
 	var (
-		out           LaunchDefaults
-		agents, order string
-		updated       int64
+		out     LaunchDefaults
+		agents  string
+		updated int64
 	)
 	err := d.db.QueryRowContext(ctx,
-		`SELECT agent, agents, account_member_id, fallback_policy, fallback_order, permission, source, revision, updated_at
+		`SELECT agent, agents, permission, source, revision, updated_at
 		 FROM launch_defaults WHERE member_id = ?`, member).
-		Scan(&out.Agent, &agents, &out.Account, &out.FallbackPolicy, &order, &out.Permission, &out.Source, &out.Revision, &updated)
+		Scan(&out.Agent, &agents, &out.Permission, &out.Source, &out.Revision, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -64,9 +60,6 @@ func (d *DB) LaunchDefaults(ctx context.Context, member domain.MemberID) (*Launc
 	}
 	if err := json.Unmarshal([]byte(agents), &out.Agents); err != nil {
 		return nil, fmt.Errorf("store: decode launch defaults agents: %w", err)
-	}
-	if err := json.Unmarshal([]byte(order), &out.FallbackOrder); err != nil {
-		return nil, fmt.Errorf("store: decode launch defaults fallback order: %w", err)
 	}
 	out.UpdatedAt = time.Unix(updated, 0).UTC()
 	return &out, nil
@@ -79,16 +72,9 @@ func (d *DB) PutLaunchDefaults(ctx context.Context, member domain.MemberID, l La
 	if l.Agents == nil {
 		l.Agents = map[string]AgentLaunchDefault{}
 	}
-	if l.FallbackOrder == nil {
-		l.FallbackOrder = []domain.MemberID{}
-	}
 	agents, err := json.Marshal(l.Agents)
 	if err != nil {
 		return fmt.Errorf("store: encode launch defaults agents: %w", err)
-	}
-	order, err := json.Marshal(l.FallbackOrder)
-	if err != nil {
-		return fmt.Errorf("store: encode launch defaults fallback order: %w", err)
 	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -105,9 +91,9 @@ func (d *DB) PutLaunchDefaults(ctx context.Context, member domain.MemberID, l La
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO launch_defaults (member_id, agent, agents, account_member_id, fallback_policy, fallback_order, permission, source, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch())`,
-		member, l.Agent, string(agents), l.Account, l.FallbackPolicy, string(order), l.Permission, l.Source); err != nil {
+		`INSERT INTO launch_defaults (member_id, agent, agents, permission, source, updated_at)
+		 VALUES (?, ?, ?, ?, ?, unixepoch())`,
+		member, l.Agent, string(agents), l.Permission, l.Source); err != nil {
 		return fmt.Errorf("store: put launch defaults: %w", mapConstraint(err, ErrNotFound))
 	}
 	if err := tx.Commit(); err != nil {

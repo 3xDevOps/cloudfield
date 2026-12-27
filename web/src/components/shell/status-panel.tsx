@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { AtSign, CircleCheck, Users } from '@/components/icons'
-import { statusCounts, waitingRows } from '@/components/shell/status-counts'
+import { statusCounts, waitingRows, workingTree } from '@/components/shell/status-counts'
 import { decisionGroupOf, decisionGroups } from '@/components/focus/decisions'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -16,7 +16,7 @@ import { shortcutLabel } from '@/lib/keybindings'
 import { markOf, runLabel, stateDetail, stateTone } from '@/lib/status'
 import { MergeProposalCard } from '@/routes/board/merge-card'
 import { AnswerRefusals, useAnswerRefusals } from '@/routes/needs-you/ask-card'
-import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionFeed, useAttentionSupported, useMentions, useWaitingCards } from '@/routes/needs-you/attention'
+import { asking, refreshAttention, useAccountNeeds, useAttention, useAttentionSupported, useMentions, useWaitingCards } from '@/routes/needs-you/attention'
 import { HeadedList } from '@/routes/needs-you/headed-list'
 import { MentionCard } from '@/routes/needs-you/mention-card'
 import { keyOf, WaitingCard } from '@/routes/needs-you/waiting-card'
@@ -85,13 +85,6 @@ function SinceRow({ row }: { row: RunRow }) {
   )
 }
 
-/** Keeps the waiting list in step while the panel is open, as the Needs you page does. */
-function Feed() {
-  useAttentionFeed()
-  useEffect(() => void refreshAttention(), [])
-  return null
-}
-
 /** What needs the viewer, answered in place with the cards Needs you shows. */
 function Waiting({ fallback }: { fallback: RunRow[] }) {
   const supported = useAttentionSupported()
@@ -107,13 +100,14 @@ function Waiting({ fallback }: { fallback: RunRow[] }) {
     return group && group.item !== item ? [] : [{ key: group?.key ?? keyOf(item), item, group }]
   })
   const rows = supported ? [] : fallback
-  const count = shown.length + mentions.length + merges.length + rows.length
-  const feed = supported && <Feed />
+  const count = asks.length + mentions.length + merges.length + rows.length
+  useEffect(() => {
+    if (supported) void refreshAttention()
+  }, [supported])
   const refusals = <AnswerRefusals listed={shown.flatMap(({ item }) => (item.question ? [item.question.id] : []))} />
-  if (count === 0 && !loading && !error) return <>{feed}{refusals}</>
+  if (count === 0 && !loading && !error) return refusals
   return (
     <Section title="Needs you" count={count}>
-      {feed}
       {error && (
         <Callout tone="failed" role="alert" title="Could not read what needs you" actions={<Button size="sm" variant="secondary" onClick={() => void refreshAttention()}>Retry</Button>}>
           {error}
@@ -160,13 +154,14 @@ export function StatusPanel() {
   const attention = useAttentionSupported()
   const navigate = useStore((s) => s.navigate)
   const waiting = waitingRows(groups)
-  const working = groups.find((group) => group.key === 'working')?.runs ?? []
+  const working = groups.find((group) => group.key === 'working')?.runs.filter(workingTree) ?? []
+  const ignored = useAttention((s) => s.ignored?.length ?? 0)
   const since = groups.flatMap((group) => (group.key === 'review' || group.key === 'finished' ? group.runs : [])).filter((tree) => tree.run.finish_unopened === true).sort(byChange)
   const counts = statusCounts(groups, useWaitingCards())
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const refusing = useAnswerRefusals((s) => Object.keys(s).length > 0)
-  const empty = !refusing && counts.needs + counts.working + since.length === 0
+  const empty = !refusing && counts.needs + counts.working + since.length + ignored === 0
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-4 p-3">
@@ -181,6 +176,9 @@ export function StatusPanel() {
         ) : (
           <>
             <Waiting fallback={waiting} />
+            {ignored > 0 && (
+              <Button size="sm" variant="quiet" onClick={() => navigate('needs-you', { tab: 'ignored' })}>View ignored ({ignored})</Button>
+            )}
             {working.length > 0 && (
               <Section title="Working" count={working.length}>
                 <ul>{working.map((row) => <WorkingRow key={row.run.id} row={row} />)}</ul>

@@ -152,7 +152,7 @@ describe('the agent the step set up', () => {
     const client = fakeApi({
       agentList: vi.fn(async () => [codex]),
       localLinkStatus: vi.fn(async () => link),
-      agentLoginCheck: vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new ApiError(409, 'agent.login.check: your Codex login path is in use by your sessions run-test000001 (they hold it until they end and their sandboxes are removed). This includes sessions using your home on another account.', -32003)),
+      agentLoginCheck: vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new ApiError(409, 'agent.login.check: your Codex login path is in use by your sessions run-test000001 (they hold it until they end and their sandboxes are removed).', -32003)),
     })
     renderStep(client)
     fireEvent.click(await screen.findByRole('button', { name: 'Log in Codex' }))
@@ -171,7 +171,6 @@ describe('the agent the step set up', () => {
     fireEvent.click(start)
     const warning = (await dialog.findByRole('alert')).textContent
     expect(warning).toMatch(/end sessions using your codex login files/i)
-    expect(warning).toMatch(/your home.*another account/i)
     expect(warning).not.toContain('run-test000001')
     expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
     expect(logins()).toHaveLength(1)

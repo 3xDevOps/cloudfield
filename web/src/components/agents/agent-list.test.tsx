@@ -64,7 +64,7 @@ describe('AgentList', () => {
 
   it('requires a known kind and no problem before an added login makes Run available', () => {
     const agent = agentInfo({ display_name: 'Claude Code', login_found: false, login_command: 'fixture' })
-    const login = { id: 'work', name: 'work', automatic: true, shared: true, position: 1 }
+    const login = { id: 'work', name: 'work', automatic: true, position: 1 }
     const props = { agents: [agent], onSignIn: vi.fn(), onRun: vi.fn(), settings: () => null }
     const { rerender } = render(
       <AgentList {...props} logins={() => [login, { ...login, id: 'other', kind: 'subscription', problem }]} />,

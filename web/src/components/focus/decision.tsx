@@ -178,8 +178,12 @@ const shownOf = (q: AttentionQuestion | undefined, option: string) => q && JSON.
   q.pictures_requested?.by_name, q.pictures_requested?.at,
 ])
 
-const listed = (list: { items?: AttentionItem[] | null; defaulted?: AttentionItem[] }, questionID: string) =>
-  [...(list.items ?? []), ...(list.defaulted ?? [])].find((i) => i.question?.id === questionID)?.question
+const listed = (list: { items?: AttentionItem[] | null; optional?: AttentionItem[]; ignored?: AttentionItem[]; defaulted?: AttentionItem[] }, questionID: string) => {
+  for (const items of [list.items, list.optional, list.ignored, list.defaulted]) {
+    const found = items?.find((i) => i.question?.id === questionID)
+    if (found) return found.question
+  }
+}
 
 /**
  * Reads the list once for Confirm, waiting at most `confirmReadMs`, so the server records the checkout a fresh read
@@ -265,7 +269,7 @@ function OptionTile({ runID, choice, picked, recommended }: { runID: string; cho
         target?.focus()
         target?.click()
       }}
-      className="group h-auto min-h-11 w-full justify-start gap-3 rounded-card bg-canvas px-2.5 py-2 text-left text-ui whitespace-normal shadow-card hover:bg-hover data-[state=checked]:bg-canvas data-[state=checked]:shadow-card-chosen data-[state=checked]:hover:bg-hover coarse:h-auto"
+      className="group h-auto min-h-11 w-full justify-start gap-3 rounded-card bg-canvas px-2.5 py-2 text-left text-ui whitespace-normal [&_img]:size-full shadow-card hover:bg-hover data-[state=checked]:bg-canvas data-[state=checked]:shadow-card-chosen data-[state=checked]:hover:bg-hover coarse:h-auto"
     >
       {choice.pictures.desktop.length + choice.pictures.phone.length > 0 && (
         <span className="hidden h-16 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-soft @3xl:block">

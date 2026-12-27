@@ -737,7 +737,7 @@ func TestEnhancedClaudeRunRestoredWithATaskPendingIsInterrupted(t *testing.T) {
 	startScheduler(t, s2)
 	waitFor(t, "the restored session to report the interrupted turn", func() bool {
 		r, err := e.db.GetRun(t.Context(), run.ID)
-		return err == nil && r.Status == domain.RunNeedsAttention && r.Reason == acpInterruptedReason
+		return err == nil && r.Status == domain.RunNeedsAttention && r.Reason == acpInterruptedReason && r.Activity == domain.ActivityWaiting
 	})
 }
 

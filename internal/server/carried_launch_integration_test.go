@@ -140,7 +140,7 @@ func TestACarriedSessionOnARealServer(t *testing.T) {
 	if err = db.SetWorkspaceQuestions(ctx, e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	// An fyi question's push waits in the owner's digest, where it is read.
+	// Only the FYI without a default needs an answer and goes to the owner's digest.
 	if err = db.PutNotifyPrefs(ctx, e.ada.id, store.NotifyPrefs{Push: true, Level: protocol.NotifyBlockers,
 		DigestAt: time.Now().UTC().Add(-time.Minute).Format("15:04"), DigestTZ: "UTC"}); err != nil {
 		t.Fatal(err)
@@ -149,7 +149,10 @@ func TestACarriedSessionOnARealServer(t *testing.T) {
 		protocol.CoordReportParams{Outcome: protocol.CoordOutcomeWaiting, Summary: "waiting on its owner", IdempotencyKey: "ask-1", Questions: []protocol.CoordQuestion{
 			{Text: "which release should it ship in?", CoordQuestionChoice: protocol.CoordQuestionChoice{
 				Options: []protocol.CoordQuestionOption{{ID: "next", Label: "the next one"}, {ID: "later", Label: "a later one"}},
-				Default: "later", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI}},
+				Urgency: protocol.QuestionUrgencyFYI}},
+			{Text: "include a preview?", CoordQuestionChoice: protocol.CoordQuestionChoice{
+				Options: []protocol.CoordQuestionOption{{ID: "yes", Label: "include it"}, {ID: "no", Label: "skip it"}},
+				Default: "no", DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI}},
 		}}, nil); err != nil {
 		t.Fatalf("coord.report with questions: %v", err)
 	}
@@ -157,13 +160,29 @@ func TestACarriedSessionOnARealServer(t *testing.T) {
 	if err = ada.Call(protocol.MethodAttentionList, protocol.AttentionListParams{WorkspaceID: string(e.ws.ID)}, &attention); err != nil {
 		t.Fatalf("attention.list: %v", err)
 	}
-	if !slices.ContainsFunc(attention.Items, func(it protocol.AttentionItem) bool { return it.RunID == viaConnector.Run.ID }) {
-		t.Fatalf("Needs you of the owner = %+v; want the connector's session's question", attention.Items)
+	checkQuestion := func(items []protocol.AttentionItem, want string) {
+		t.Helper()
+		var found []string
+		for _, it := range items {
+			if it.RunID == viaConnector.Run.ID && it.Question != nil && it.Question.Answers {
+				found = append(found, it.Question.Text)
+			}
+		}
+		if !slices.Equal(found, []string{want}) {
+			t.Fatalf("owner's questions from the connector session = %q, want only %q", found, want)
+		}
 	}
+	checkQuestion(attention.Items, "which release should it ship in?")
+	checkQuestion(attention.Optional, "include a preview?")
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
 		pushed, lerr := db.ListDigestItems(ctx, e.ada.id)
 		if lerr != nil {
 			t.Fatal(lerr)
+		}
+		if slices.ContainsFunc(pushed, func(it *store.DigestItem) bool {
+			return it.RunID == domain.RunID(viaConnector.Run.ID) && strings.Contains(it.Title+"\n"+it.Body, "include a preview?")
+		}) {
+			t.Fatalf("optional question reached the owner's digest: %+v", pushed)
 		}
 		if slices.ContainsFunc(pushed, func(it *store.DigestItem) bool {
 			return it.RunID == domain.RunID(viaConnector.Run.ID) && strings.Contains(it.Title+"\n"+it.Body, "which release should it ship in?")

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 	"unicode/utf16"
@@ -60,6 +61,59 @@ func (s *Service) checkMentions(ctx context.Context, in *MessageInput, run *doma
 		}
 	}
 	return nil
+}
+
+// UnseenMention is a message that mentions a member who has not seen it, and
+// its session. FirstID is the message the mention was made in, which Message
+// took it over from when it repeats one that was not sent.
+type UnseenMention struct {
+	Message *store.RoomMessage
+	FirstID string
+	Run     *domain.Run
+}
+
+// UnseenMentions are member's newest limit unseen mentions in the sessions
+// they can open now and that are not archived, in workspace alone when it is
+// set, oldest first. origins maps every message with such a mention, those
+// past limit too, to the message the mention was made in.
+func UnseenMentions(ctx context.Context, st interface {
+	GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error)
+	ListRunsByID(ctx context.Context, ids []domain.RunID) ([]*domain.Run, error)
+	UnseenMentionRuns(ctx context.Context, member domain.MemberID) ([]domain.RunID, error)
+	ListUnseenMentions(ctx context.Context, member domain.MemberID, runs []domain.RunID, limit int) ([]*store.RoomMessage, error)
+	MentionOrigins(ctx context.Context, member domain.MemberID, runs []domain.RunID) (map[string]string, error)
+}, member domain.MemberID, workspace domain.WorkspaceID, limit int) (newest []UnseenMention, origins map[string]string, err error) {
+	ids, err := st.UnseenMentionRuns(ctx, member)
+	if err != nil || len(ids) == 0 {
+		return nil, nil, err
+	}
+	reader, err := st.GetMember(ctx, member)
+	if err != nil {
+		return nil, nil, err
+	}
+	listed, err := st.ListRunsByID(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	runs := map[domain.RunID]*domain.Run{}
+	for _, run := range listed {
+		if run.ArchivedAt == nil && CanOpen(reader, run) && (workspace == "" || run.WorkspaceID == workspace) {
+			runs[run.ID] = run
+		}
+	}
+	open := slices.Collect(maps.Keys(runs))
+	messages, err := st.ListUnseenMentions(ctx, member, open, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	if origins, err = st.MentionOrigins(ctx, member, open); err != nil {
+		return nil, nil, err
+	}
+	newest = make([]UnseenMention, len(messages))
+	for i, m := range messages {
+		newest[i] = UnseenMention{Message: m, FirstID: cmp.Or(origins[m.ID], m.ID), Run: runs[m.RunID]}
+	}
+	return newest, origins, nil
 }
 
 // SeeMentions marks member's own mentions in messages seen. An id that

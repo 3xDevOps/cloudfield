@@ -60,6 +60,10 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if old, err = s.cfg.Store.GetRun(ctx, run); err != nil {
 		return nil, err
 	}
+	if !personalAccount(old) && (!old.Status.Terminal() || opts.Account == nil || old.HomeMemberID == "") ||
+		opts.Account != nil && (opts.Account.Member != actor || actor != runLauncher(old)) {
+		return nil, errForeignAccount
+	}
 	if old.Harness == "codex" && opts.Account != nil && (old.AccountLogin.Added() || opts.Account.Login.Added()) {
 		return nil, errors.New("select a named Codex login only on a new session")
 	}
@@ -89,13 +93,6 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 			return nil, err
 		}
 	}
-	mounted := old.AccountMember()
-	if opts.Account != nil {
-		mounted = opts.Account.Member
-	}
-	if err = legacyHome(old, mounted); err != nil {
-		return nil, fmt.Errorf("%w; it stays closed, so launch a new session", err)
-	}
 	var login *resumeLogin
 	if opts.Account != nil && *opts.Account != old.Account() {
 		login = &resumeLogin{account: *opts.Account}
@@ -112,17 +109,6 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 		}
 	}
 	return s.resumeFresh(ctx, run, actor, login, opts.Detach)
-}
-
-// legacyHome refuses a sandbox for session run on account when run is a row
-// from before account shares were narrowed and account is not its owner's:
-// such a row records no home member, so the sandbox would mount the
-// account's whole home.
-func legacyHome(run *domain.Run, account domain.MemberID) error {
-	if run.HomeMemberID != "" || run.MemberID == account {
-		return nil
-	}
-	return fmt.Errorf("%w: session %s predates the narrowed account share, and its sandbox would mount the account owner's whole home", ErrInvalidTransition, run.ID)
 }
 
 // resumeLogin is a login a resume moves a session to, and whether it is billed
@@ -160,13 +146,7 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if err != nil {
 		return nil, err
 	}
-	admitted, err := s.admitStart(ctx)
-	if err != nil {
-		awake.release()
-		return nil, err
-	}
-	reserved, err := s.reserveLaunch(ctx, run, false, nil)
-	admitted()
+	reserved, err := s.reserveRestart(ctx, run)
 	if err != nil {
 		awake.release()
 		return nil, err
@@ -213,7 +193,10 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	// saving is the end of the kept sandbox, held from the drain for the
 	// build; undo gives it back after a refusal.
 	var saving chan struct{}
-	undo := func() error { return os.Remove(s.sidecarPath(run)) }
+	undo := func() error {
+		s.refused.Delete(run)
+		return os.Remove(s.sidecarPath(run))
+	}
 	if entry != nil {
 		saving = s.claimEndLocked(entry)
 		startedAt, relaunchedAt, end := entry.startedAt, entry.relaunchedAt, entry.end
@@ -239,7 +222,12 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 		case readErr != nil && !os.IsNotExist(readErr):
 			return refuse(fmt.Errorf("scheduler: resume: read the session's record: %w", readErr))
 		}
+		turns, since, readErr := s.cfg.Store.RunRefusals(ctx, run, latest.HarnessSessionID)
+		if readErr != nil {
+			return refuse(fmt.Errorf("scheduler: resume: %w", readErr))
+		}
 		entry = s.entryFromSidecar(latest, sidecar{
+			RefusedTurns: turns, RefusedSince: since,
 			RunID: string(run), WorkspaceID: string(latest.WorkspaceID), Mode: open.Mode, AgentSessionID: latest.HarnessSessionID,
 			RelaunchedAt: &now, EvidenceIdentity: fmt.Sprintf("launch:%d", now.UnixNano()),
 			Starting: &startIntent{Step: protocol.SandboxStepStart}, EndedBefore: endedAs(latest),
@@ -269,6 +257,9 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 				entry.starting = nil
 			}
 		}
+	}
+	if entry.refusedTurns != 0 && (open.Mode != latest.Mode || login != nil && accountErr == nil && login.account != latest.Account()) {
+		s.clearRefusalsLocked(entry)
 	}
 	entry.status, entry.reason, entry.activity = domain.RunNeedsAttention, "", open.Activity
 	s.runs[run] = entry
@@ -459,6 +450,7 @@ func (s *Scheduler) closeAsBefore(ctx context.Context, entry *supervised, spec c
 	}
 	entry.endedBefore = nil
 	delete(s.runs, run)
+	s.refused.Delete(run)
 	s.mu.Unlock()
 	s.acp.ended(run)
 	s.removeSidecar(run)
