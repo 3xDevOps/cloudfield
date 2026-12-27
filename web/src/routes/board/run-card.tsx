@@ -142,7 +142,9 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
             className="mt-0.5 pl-5.25"
             facts={(
               <>
-                {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={placed ? 'max-w-full shrink-0' : givesWay}>{facts.label}</StateBadge>}
+                {addsToGroup(card, facts.label, repeats)
+                  ? <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={placed ? 'max-w-full shrink-0' : givesWay}>{facts.label}</StateBadge>
+                  : card.state === 'ended' && <StatusMark tone={facts.tone} mark={facts.mark} label={facts.label} />}
                 <RelativeTime compact at={facts.since} />
                 {card.workspaceName && <span className="max-w-full min-w-0 truncate">{card.workspaceName}</span>}
                 <MachineLabel run={run} className="max-w-max shrink grow basis-28" />

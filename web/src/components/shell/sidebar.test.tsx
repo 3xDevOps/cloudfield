@@ -420,6 +420,24 @@ describe('run rows', () => {
     expect(runList().getByText('running check')).toBeDefined()
   })
 
+  it('keeps the family folded and remembers the finished children across a turn boundary', () => {
+    const lead = run({ id: 'lead', task: 'coordinate' })
+    const child = toRecord(run({ id: 'child', parent_run_id: lead.id, task: 'explain the results', status: 'needs-attention', state: 'answered' }))
+    const done = toRecord(run({ id: 'done', parent_run_id: lead.id, task: 'run the tests', status: 'completed' }))
+    useStore.setState({ runs: { lead: toRecord(lead), child, done } })
+    render(<AppShell />)
+    fireEvent.click(runList().getByRole('button', { name: '1 finished' }))
+    expect(runList().getByText(done.task)).toBeDefined()
+    act(() => useStore.setState({ runs: { lead: toRecord({ ...lead, status: 'needs-attention', state: 'waiting' }), child, done } }))
+    expect(runList().getByRole('heading', { name: 'Turn ended' })).toBeDefined()
+    expect(runList().getByText(done.task)).toBeDefined()
+    fireEvent.click(runList().getByRole('button', { name: 'Collapse 1 subsession' }))
+    act(() => useStore.setState({ runs: { lead: toRecord(lead), child, done } }))
+    expect(runList().queryByText(child.task)).toBeNull()
+    fireEvent.click(runList().getByRole('button', { name: 'Expand 1 subsession' }))
+    expect(runList().getByText(done.task)).toBeDefined()
+  })
+
   it('re-renders only the row whose agent used a tool, not a session with subsessions', () => {
     useStore.setState((s) => ({
       runs: {

@@ -233,6 +233,15 @@ describe('ignoring a notification', () => {
     expect(needsYou({ ...run, reason: 'The model provider refused 3 turns in a row' }, ctx)?.id).toBe('needs-input')
   })
 
+  it.each(['waiting', 'answered'] as const)('does not file an ignored teammate question under Turn ended when the agent is %s', (state) => {
+    const session = record({ status: 'needs-attention', state, unanswered_questions: 1 })
+    const ctx = ignored({ ...item, kind: 'room-question' })
+    const row = presentRun(session, ctx)
+    expect(row).toMatchObject({ state: 'waiting', reason: 'Waiting: ignored on this device' })
+    expect(groupOf(row)).toBe('working')
+    expect(presentRun(session, ctx, 'header').needsYou?.id).toBe('room-question')
+  })
+
   it('ignores only the current refusal and keeps it visible on the session', () => {
     const reason = 'The model provider refused 3 turns in a row'
     const run = record({ mode: 'acp', acp: true, state: 'needs-you', status: 'needs-attention', reason })

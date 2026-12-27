@@ -104,7 +104,8 @@ From top to bottom, inside 10px of side padding:
 
 Groups in order: **Needs you**, **Finished: review**, **Working**, **Finished**. Each state's group, and the rule
 that moves a session into Needs you, are in [status-identity.md](status-identity.md#session-states). Finished lists
-failed and interrupted sessions first, then the rest.
+failed and interrupted sessions first. When a turn ends with nothing pending, Finished separates **Failed**,
+**Turn ended** and **Done** with small labels, omitting empty groups.
 
 - A group header is a 28px disclosure button in `text-ui-sm` `--icon-faint`, `--text-muted` under the pointer, with its
   count at the right in tabular figures. The Needs you group's count is the [Needs you

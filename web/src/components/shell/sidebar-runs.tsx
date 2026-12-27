@@ -123,6 +123,12 @@ function RowMenuHost({ menu, onClose }: { menu: RowMenu; onClose: () => void }) 
   )
 }
 
+// A family moves between groups on each turn, remounting its rows.
+interface Folds {
+  open: Record<string, boolean>
+  toggle: (key: string, defaultOpen?: boolean) => void
+}
+
 export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) => SidebarGroup[] } = {}) {
   const listed = useSidebarGroups()
   const owner = useOwnerFilter()
@@ -135,7 +141,11 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
   const hydrated = useStore((s) => s.hydrated)
   const error = useStore((s) => (s.hydrated ? null : s.hydrationError))
   const dead = useStore((s) => s.streamDead)
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const toggle = useCallback((key: string, defaultOpen = true) => {
+    setOpen((current) => ({ ...current, [key]: !(current[key] ?? defaultOpen) }))
+  }, [])
+  const folds = { open, toggle }
   // Needs you ignores the owner filter, so it can be the only group left while the filter hides every other session.
   const filteredOut = hydrated && hiddenByOwner({ workspace, owner, ctx }) && groups.every((group) =>
     group.key === 'needs-you' && group.runs.every((tree) => [tree, ...tree.children].every((row) => (workspace !== '' && row.run.workspace_id !== workspace) || !ownedBy(ctx, row.run, owner))))
@@ -190,19 +200,7 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
             <p className="px-1.5 py-1 text-ui-sm text-muted">No sessions yet.</p>
           )
         )}
-        {groups.map((group, index) => {
-          const open = expanded[group.key] ?? true
-          return (
-            <Group
-              key={group.key}
-              first={index === 0}
-              group={group}
-              expanded={open}
-              toggled={group.key in expanded}
-              onToggle={() => setExpanded((current) => ({ ...current, [group.key]: !open }))}
-            />
-          )
-        })}
+        {groups.map((group, index) => <Group key={group.key} first={index === 0} group={group} folds={folds} />)}
         {filteredOut && <OwnerHiddenLine className="px-1.5 pt-2.5 pb-1" />}
       </RunDetailsGroup>
       </RowMenuContext>
@@ -243,9 +241,10 @@ const reviewRows = 3
 
 const quietRow = 'h-6.5 w-full justify-start rounded-control-sm pr-1.5 pl-6.5 text-ui-sm text-icon-faint hover:not-aria-disabled:text-text hover:not-aria-disabled:no-underline'
 
-/** `toggled` is true once the viewer has turned this group, so only their own change fades the list in. */
-function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGroup; first: boolean; expanded: boolean; toggled: boolean; onToggle: () => void }) {
+function Group({ group, first, folds }: { group: SidebarGroup; first: boolean; folds: Folds }) {
   const listID = `sidebar-group-${group.key}`
+  const expanded = folds.open[group.key] ?? true
+  const toggled = group.key in folds.open
   const [all, setAll] = useState(false)
   // Finished counts the rows the server has not been asked for too.
   const older = useOlderRuns(useStore((s) => s.activeWorkspace), false)
@@ -253,7 +252,7 @@ function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGr
   const extra = group.key === 'review' ? group.runs.length - reviewRows : 0
   const runs = extra > 0 && !all ? group.runs.slice(0, reviewRows) : group.runs
   const sections = expanded && group.key === 'finished' && finishedGroups(runs, true)
-  const row = (tree: RunTree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} /></li>
+  const row = (tree: RunTree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} folds={folds} /></li>
   return (
     <div className={cn(!first && 'mt-1.5')}>
       <h2>
@@ -262,7 +261,7 @@ function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGr
           size="sm"
           aria-expanded={expanded}
           aria-controls={listID}
-          onClick={onToggle}
+          onClick={() => folds.toggle(group.key)}
           className={cn(focusRingInset, 'group/head w-full justify-start gap-1 rounded-control-sm px-1.5 text-ui-sm font-normal text-icon-faint hover:not-aria-disabled:bg-transparent hover:not-aria-disabled:text-muted')}
         >
           <span className="truncate">{group.label}</span>
@@ -276,7 +275,7 @@ function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGr
       <ul id={listID} hidden={!expanded} className={cn('flex flex-col gap-px', toggled && 'animate-fade-in motion-reduce:animate-none')}>
         {expanded && group.key === 'needs-you' && <MergesRow />}
         {expanded && (sections ? sections.flatMap((section) => [
-          <li key={section.label}><h3 className="py-0.5 pl-6.5 text-ui-xs text-icon-faint">{section.label}</h3></li>,
+          <li key={section.label}><h3 className="py-0.5 pl-6.5 text-ui-xs text-muted">{section.label}</h3></li>,
           ...section.runs.map(row),
         ]) : runs.map(row))}
         {expanded && group.key === 'needs-you' && <Mentions />}
@@ -299,26 +298,16 @@ function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGr
   )
 }
 
-function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) {
+function RunFamily({ tree, group, folds }: { tree: RunTree; group: RunTree['group']; folds: Folds }) {
   const settled = tree.settled ?? []
   const unread = tree.childRuns?.unread ?? 0
-  const below = tree.children.length + settled.length + unread
   const foldable = tree.children.filter((child) => group !== 'needs-you' || !child.needsYou).length
-  const [expanded, setExpanded] = useState(below > 0)
-  const [settledShown, setSettledShown] = useState(false)
-  const touched = useRef(false)
-  const hadChildren = useRef(below > 0)
-
-  useEffect(() => {
-    const hasChildren = below > 0
-    if (!hadChildren.current && hasChildren && !touched.current) setExpanded(true)
-    hadChildren.current = hasChildren
-  }, [below])
-
-  const toggle = useCallback(() => {
-    touched.current = true
-    setExpanded((open) => !open)
-  }, [])
+  const { open, toggle } = folds
+  const familyKey = `family:${tree.run.id}`
+  const settledKey = `settled:${tree.run.id}`
+  const expanded = open[familyKey] ?? true
+  const settledShown = open[settledKey] ?? false
+  const toggleFamily = useCallback(() => toggle(familyKey), [toggle, familyKey])
   const shown = expanded ? tree.children : tree.children.filter((child) => child.needsYou)
   const listed = expanded || foldable === 0
   const finished = listed ? settled : []
@@ -329,7 +318,7 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
   const openID = useStore((s) => settled.find((row) => onScreen(s, row.run.id))?.run.id)
   return (
     <>
-      <RunRowItem tree={tree} subsessions={foldable} expanded={expanded} onToggle={toggle} />
+      <RunRowItem tree={tree} subsessions={foldable} expanded={expanded} onToggle={toggleFamily} />
       {shown.length + finished.length + older > 0 && (
         <ul aria-label={`Sessions in ${runLabel(tree.run)}`} className="flex flex-col gap-px">
           {shown.map((child) => (
@@ -339,7 +328,7 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
           ))}
           {finished.length + older > 0 && (
             <li className={cn(connectors, 'flex h-6.5 items-center coarse:h-11')}>
-              <Button variant="quiet" size="sm" className="ml-1 gap-1 text-ui-sm text-icon-faint hover:not-aria-disabled:no-underline" aria-expanded={settledShown} onClick={() => setSettledShown(!settledShown)}>
+              <Button variant="quiet" size="sm" className="ml-1 gap-1 text-ui-sm text-icon-faint hover:not-aria-disabled:no-underline" aria-expanded={settledShown} onClick={() => toggle(settledKey, false)}>
                 <ChevronRight className={cn('size-3', chevronTurn, settledShown && 'rotate-90')} />
                 {settledShown ? 'Hide finished' : `${finished.length + older} finished`}
               </Button>

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { CountBadge } from '@/components/ui/count-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusMark, type Mark, type Tone } from '@/components/ui/status-dot'
+import { endedTurns, turnEnded } from '@/lib/status'
 import type { MergeProposal } from '@/lib/types'
 import { cn, focusRingInset } from '@/lib/utils'
 import { CardList, type CardEntry } from '@/routes/board/card-list'
@@ -69,13 +70,15 @@ export function Column({
   const card = (entry: BoardCard, repeats?: string) => list
     ? <RunRow card={entry} agentName={agentNames[entry.run.harness]} repeats={repeats} />
     : <RunCard card={entry} agentName={agentNames[entry.run.harness]} repeats={repeats} />
-  const groups = !folded && column.key === 'finished' && !archived && finishedGroups(column.cards, list)
+  const finished = column.key === 'finished' && !archived
+  const groups = finished && !folded && finishedGroups(column.cards, list)
+  const ended = finished && folded && list ? column.cards.reduce((n, card) => n + Number(turnEnded(card)), 0) : 0
   const runs: CardEntry[] = folded ? [] : groups
-    ? groups.flatMap((group) => [
+    ? groups.flatMap((group, index) => [
       {
         key: `label:${group.label}`,
         node: (
-          <div className="flex min-h-5 items-center gap-1.5 px-2 text-ui-xs text-icon-faint">
+          <div className={cn('flex min-h-5 items-center gap-1.5 px-2 text-ui-xs text-muted', list && index > 0 && 'mt-2')}>
             <h3>{group.label}</h3>
             <span className="tabular-nums">{group.runs.length}</span>
             {group.review && reviewAction && <div className="ml-auto flex">{reviewAction}</div>}
@@ -124,6 +127,7 @@ export function Column({
         <StatusMark tone={head.tone} mark={head.mark} still />
         <span className={cn('truncate text-eyebrow text-muted', !list && folded && '[writing-mode:vertical-rl]')}>{label}</span>{' '}
         {column.key === 'needs-you' ? count > 0 && <CountBadge tone="needs-you">{count}</CountBadge> : <CountBadge>{count}</CountBadge>}
+        {ended > 0 && <>{' '}<span className="truncate text-ui-xs text-muted">· {endedTurns(ended)}</span></>}
       </Button>
     </h2>
   )

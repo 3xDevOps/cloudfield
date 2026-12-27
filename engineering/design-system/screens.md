@@ -43,9 +43,10 @@ Every session in the chosen workspace by state, so a person sees what needs them
   (the card's 14px plus its 4px inset), padding 3px 4px 4px, a 1px inner ring of `--text` at 3%; its cards sit 6px
   apart. A 34px head holds a 28px fold button with the column's status mark (still), its name as a `text-eyebrow` in
   `text-muted` and its count (the Needs you count in peach, absent at zero), then a `⋯` menu on Finished (Archive
-  finished sessions…). Finished holds sub-groups under `text-ui-xs` `--icon-faint` labels with counts: Failed (failed and
+  finished sessions…). Finished holds sub-groups under `text-ui-xs` `--text-muted` labels with counts: Failed (failed and
   interrupted), To review (Finished: review) with Mark all complete… at its trailing end while one of them is yours,
-  Done (the rest); a card's badge never repeats its sub-group. Its foot holds
+  Turn ended (open sessions with nothing pending), Done (the rest). A card's badge never repeats its sub-group;
+  Turn ended keeps its reply arrow. The foot holds
   26px quiet buttons: "Show older (12)" and "Show archived (4)", which turns Finished into Archived until "Back to
   Finished". A folded column is 42px wide, its name running down it. An empty column says what lands there ("Nothing
   needs you", "Finished sessions show here"), with no button.
@@ -60,8 +61,8 @@ Every session in the chosen workspace by state, so a person sees what needs them
   narrows: Agent under 1024px, Owner under 768px, Changes and Age under 512px; what a dropped column held (the agent
   logo, the owner's avatar, `+a -d`, the age) joins the line under the title. There what the session does truncates
   first, and a fact that still does not fit wraps to a third line, never under the action. Groups (Needs you, Finished:
-  review, Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under
-  648px of page, Board draws this list.
+  review, Working, Finished) fold with a chevron, their menu still on the folded head. Finished starts folded and
+  names how many turns ended, if any. Under 648px of page, Board draws this list.
 - **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
   its badge always shown and its words giving way to the facts, the model and workspace after the age (truncated
   first), an overlap count as its icon and number; a parent's subsessions' fold sits in the card's head beside the

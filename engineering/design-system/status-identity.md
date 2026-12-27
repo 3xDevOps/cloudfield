@@ -24,8 +24,8 @@ drawn in [status-marks.md](status-marks.md#the-twelve-marks).
 | Waiting for *name* | `--text-muted` | Hourglass | Working | A request in the session waits on another member; Waiting when no name is known. |
 | Possibly stalled | `--text-muted` | Fading pulse | Working | `stalled`: the stall check found no progress, though the turn may still be running. |
 | Stale wait | `--text-muted` | Fading pulse | Working | `waiting` with `cause` `wait-expired`: a reported wait went stale. |
-| Turn ended | `--text-muted` | Reply arrow | Working | `waiting`: the turn ended with no verified reason. Asks nothing. |
-| Answered | `--text-muted` | Reply arrow | Working | `answered`: the agent replied with nothing pending, or a member answered **Not yet**. |
+| Turn ended | `--text-muted` | Reply arrow | Finished → Turn ended | `waiting`: the turn ended with nothing pending. Asks nothing. |
+| Answered | `--text-muted` | Reply arrow | Finished → Turn ended | `answered`: the agent replied with nothing pending, or a member answered **Not yet**. |
 | Disconnected | `--text-muted` | Zz | Working | `disconnected`: the agent's process ended while the session is open. |
 | Agent not running | `--text-muted` | Zz | Working | A Standard session whose terminal runs a login shell instead of the agent, or whose sandbox did not start. |
 | Paused | `--state-paused` | Pause bars | Working | A member paused the live session. |
@@ -129,7 +129,7 @@ A new state goes through every step here in one pull request; a missing step lea
 3. **The colour**, from [Whose move](#whose-move), in `stateTone`.
 4. **The mark.** A state that shares a meaning shares its mark (every wait takes the Hourglass). A new meaning needs a
    new mark: [status-marks.md](status-marks.md#adding-a-mark).
-5. **The group**: Working while live, Finished once ended (`groupOf`); Needs you only through the
+5. **The group**: Working while work is pending, Finished when the session or its turn ends (`groupOf`); Needs you only through the
    [Needs you rule](#needs-you-rule).
 6. **Live or still.** Only a state in which the agent works now moves ([Live states](#live-states)).
 7. **Unread or receding** ([Unread](#unread)), and its **action** ([Actions by state](#actions-by-state)).

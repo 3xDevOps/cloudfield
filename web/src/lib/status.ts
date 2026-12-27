@@ -140,10 +140,11 @@ function liveState(run: RunRecord, ctx: StateContext, surface?: StateSurface): O
   const state = liveStateOf(run.status as 'running' | 'needs-attention', run.state, run.reason)
   if (state === 'not-running') return { state, reason: plainReason(run.reason!), next: stateNext[state] }
   const waiter = waitingOn(run, ctx)
+  const waiting = state === 'needs-you' || state === 'ended' || state === 'answered'
   if (waiter !== undefined) {
-    return { state: state === 'needs-you' || state === 'ended' || state === 'answered' ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
+    return { state: waiting ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
   }
-  if (state === 'needs-you' && ctx.ignoredItems?.[run.id]?.length) return { state: 'waiting', reason: 'Waiting: ignored on this device' }
+  if (waiting && ctx.ignoredItems?.[run.id]?.length) return { state: 'waiting', reason: 'Waiting: ignored on this device' }
   if (state === 'working' && run.toolActivity && surface !== 'status') {
     return { state, reason: `${run.toolActivity.verb} ${run.toolActivity.target}`.trimEnd() }
   }
