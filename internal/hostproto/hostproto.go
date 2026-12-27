@@ -43,13 +43,23 @@ const (
 // nothing is sent on ChannelBulk yet. On the control connection the host
 // opens one ChannelDown, where it serves hostpb.Host, and one ChannelStream
 // per connection a VM makes to the primary; the primary opens one
-// ChannelGuest per connection it makes to a VM.
+// ChannelGuest per connection it makes to a VM. A host opens one
+// ChannelFleet, also there, per connection to the primary's fleet service.
 const (
 	ChannelControl = "cloudfield-host-up@1"
 	ChannelBulk    = "cloudfield-host-bulk@1"
 	ChannelDown    = "cloudfield-host-down@1"
 	ChannelGuest   = "cloudfield-host-guest@1"
 	ChannelStream  = "cloudfield-host-stream@1"
+	ChannelFleet   = "cloudfield-fleet@1"
+)
+
+// StateDir is the one directory a session's state disk holds on a joined
+// machine, and StateTarget where the session's VM sees it. Both sides name
+// them alike, or no session is made there.
+const (
+	StateDir    = "var/lib/state"
+	StateTarget = "/var/lib/state"
 )
 
 // UserLink is the SSH user name of a host's link connections, and

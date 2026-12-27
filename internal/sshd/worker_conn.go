@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 )
 
@@ -55,11 +57,21 @@ func (w *workerLink) set(calls hostpb.HostClient) {
 }
 
 // authenticateWorker is the public key callback for a certified worker.
-// It says nothing of who the key is: the connection carries nothing until
+// It says nothing of who the key is, but that it is a joined host's under
+// Config.WorkersAreHosts: the connection carries nothing until
 // Config.WorkerAdmit took what it claims.
-func (s *Server) authenticateWorker(key ssh.PublicKey) (*ssh.Permissions, error) {
+func (s *Server) authenticateWorker(ctx context.Context, key ssh.PublicKey) (*ssh.Permissions, error) {
 	if key.Type() != ssh.KeyAlgoED25519 {
 		return nil, hostRefusal(errors.New("sshd: a certified worker's key is no Ed25519 key"), BannerNotAHost)
+	}
+	if s.cfg.WorkersAreHosts {
+		h, err := s.cfg.Store.GetHostByPublicKey(ctx, string(ssh.MarshalAuthorizedKey(key)))
+		if errors.Is(err, store.ErrNotFound) || err == nil && (h.RemovedAt != nil || h.LostAt != nil) {
+			return nil, hostRefusal(errors.New("sshd: a worker's key is of no joined host"), BannerNotAHost)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("sshd: resolve worker key: %w", err)
+		}
 	}
 	return &ssh.Permissions{Extensions: map[string]string{workerExtension: "1"}}, nil
 }

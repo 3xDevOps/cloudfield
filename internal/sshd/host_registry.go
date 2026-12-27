@@ -3,6 +3,7 @@ package sshd
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -43,6 +44,8 @@ type hostConn struct {
 	greeted bool
 	down    bool
 	calls   hostpb.HostClient
+	// fleet counts the fleet channels open on the connection.
+	fleet atomic.Int32
 }
 
 type hostLink struct {

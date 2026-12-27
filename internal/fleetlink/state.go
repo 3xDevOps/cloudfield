@@ -45,6 +45,9 @@ type Joined struct {
 	// written true before each report is sent, so a report whose outcome
 	// did not reach the disk counts as one of those.
 	Unsettled bool `json:"unsettled,omitempty"`
+	// OfServer is true for a machine whose fleet service is the Cloudfield
+	// server it is a host of (Enrol).
+	OfServer bool `json:"of_server,omitempty"`
 }
 
 // ErrNotJoined is ReadJoined's error on a machine that joined no fleet.

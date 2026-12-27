@@ -142,8 +142,11 @@ func TestTheRoundTripLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeFleet(t)
 			f.settings.MaxRTTMicros = tc.setting.Microseconds()
+			host := sharedHost(t, f)
 			dir := joinTest(t, f)
-			serveTest(t, dir, testMachine(t, dir, tc.rtt), 0)
+			m := testMachine(t, dir, tc.rtt)
+			m.Host = host
+			serveTest(t, dir, m, 0)
 			got := waitReport(t, f, "a verdict", func(r fleet.Report) bool { return r.State != fleet.StateTesting })
 			if got.State != tc.state || got.Reason != tc.reason || got.MaxRTTMicros != tc.rtt.Microseconds() {
 				t.Fatalf("report = state %q, reason %q, max_rtt_us %d; want %q, %q, %d", got.State, got.Reason, got.MaxRTTMicros, tc.state, tc.reason, tc.rtt.Microseconds())
@@ -188,6 +191,7 @@ func TestAMissingSampleIsNotZero(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeFleet(t)
 			m := testMachine(t, "", time.Millisecond)
+			m.Host = sharedHost(t, f)
 			edit(f, &m)
 			dir := joinTest(t, f)
 			m.DataDir = dir

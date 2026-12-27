@@ -29,7 +29,7 @@ import (
 const (
 	minBackoff   = time.Second
 	maxBackoff   = 30 * time.Second
-	refusedRetry = 5 * time.Minute
+	refusedRetry = 15 * time.Second
 )
 
 // Guard keeps a host's VMs from running while the link is down. Up runs
@@ -95,6 +95,9 @@ type ServeOptions struct {
 	Tunnel Tunnel
 	// Guard, when not nil, is told of each link and each answer.
 	Guard Guard
+	// Fleet, when not nil, reaches the primary's fleet service on each link
+	// that is up.
+	Fleet *Fleet
 	// SaveMemory is the RAM the data filesystem keeps room to save, as
 	// server.SaveMemory: the host's when it runs session VMs.
 	SaveMemory uint64
@@ -210,7 +213,7 @@ func (l *linker) wait(ctx context.Context, d time.Duration) bool {
 func (l *linker) session(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	control, err := dial(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
+	control, key, err := dialKey(ctx, l.link.Primary, l.link.ServerID, hostproto.UserLink, l.signer)
 	if err != nil {
 		return err
 	}
@@ -237,7 +240,7 @@ func (l *linker) session(ctx context.Context) error {
 			}
 		}()
 	}
-	reply, err := hello(ctx, pc, version.String(), machineName(), bootID())
+	reply, err := hello(ctx, pc, version.String(), MachineName(), bootID())
 	if err != nil {
 		return err
 	}
@@ -277,6 +280,10 @@ func (l *linker) session(ctx context.Context) error {
 	l.status.Mode, l.status.PrimaryRelease, l.status.HostID = reply.GetMode(), reply.GetRelease(), reply.GetHostId()
 	l.mu.Unlock()
 	l.setState(StateConnected, "")
+	if l.opts.Fleet != nil {
+		l.opts.Fleet.linked(control, key)
+		defer l.opts.Fleet.linked(nil, nil)
+	}
 	slog.Info("hostlink: linked to the primary", "primary", l.link.Primary, "host", reply.GetHostId(), "mode", reply.GetMode(), "release", reply.GetRelease())
 
 	lost := make(chan error, 4)

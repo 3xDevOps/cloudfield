@@ -61,7 +61,7 @@ func (s *Server) hostList(ctx context.Context, member domain.MemberID, _ json.Ra
 		return nil, perr
 	}
 	for _, h := range hosts {
-		result.Hosts = append(result.Hosts, view.wire(h, s.links().State(h.ID)))
+		result.Hosts = append(result.Hosts, s.hostWire(ctx, view, h))
 	}
 	return result, nil
 }
@@ -89,6 +89,15 @@ func (s *Server) hostView(ctx context.Context, member domain.MemberID) (hostView
 		}
 	}
 	return v, nil
+}
+
+// hostWire is h as v's caller sees it now.
+func (s *Server) hostWire(ctx context.Context, v hostView, h *domain.Host) protocol.Host {
+	out := v.wire(h, s.links().State(h.ID))
+	if s.cfg.MachineTakesNone != nil {
+		out.TakesNone = s.cfg.MachineTakesNone(ctx, h.ID)
+	}
+	return out
 }
 
 func (v hostView) wire(h *domain.Host, link HostLinkState) protocol.Host {
@@ -134,7 +143,7 @@ func (s *Server) hostAsIs(ctx context.Context, member domain.MemberID, id domain
 	if perr != nil {
 		return nil, perr
 	}
-	return view.wire(h, s.links().State(id)), nil
+	return s.hostWire(ctx, view, h), nil
 }
 
 // hostChange refuses method to the assistant and to a connector authorized

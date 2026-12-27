@@ -41,7 +41,7 @@ type linked struct {
 func joinAndServe(t *testing.T) *linked {
 	t.Helper()
 	l := &linked{primary: testprimary.Start(t, "127.0.0.1:0"), dir: t.TempDir(), engine: baretest.NewEngine()}
-	joined, err := hostlink.Join(t.Context(), l.dir, l.primary.Addr(), l.primary.Code, true)
+	joined, err := hostlink.Join(t.Context(), l.dir, l.primary.Addr(), l.primary.Code, "", true)
 	if err != nil || joined.HelloErr != nil {
 		t.Fatalf("join = %v, hello %v", err, joined.HelloErr)
 	}
@@ -147,7 +147,7 @@ func TestAPinnedHostKeepsTheHighestEpochFromItsJoin(t *testing.T) {
 	t.Run("a host with bare VMs off", func(t *testing.T) {
 		primary, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
 		primary.Show(3)
-		joined, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, false)
+		joined, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, "", false)
 		if err != nil || joined.HelloErr != nil || !joined.Pinned() || joined.BareVMs {
 			t.Fatalf("join = %+v, %v", joined, err)
 		}
@@ -166,7 +166,7 @@ func TestAPinnedHostKeepsTheHighestEpochFromItsJoin(t *testing.T) {
 	t.Run("a join again", func(t *testing.T) {
 		first, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
 		first.Show(3)
-		if _, err := hostlink.Join(t.Context(), dir, first.Addr(), first.Code, true); err != nil {
+		if _, err := hostlink.Join(t.Context(), dir, first.Addr(), first.Code, "", true); err != nil {
 			t.Fatal(err)
 		}
 		record, err := os.ReadFile(hostlink.LinkPath(dir))
@@ -177,7 +177,7 @@ func TestAPinnedHostKeepsTheHighestEpochFromItsJoin(t *testing.T) {
 			same := first.Rekeyed(t)
 			same.Key = first.Key
 			same.Show(epoch)
-			_, joinErr := hostlink.Join(t.Context(), dir, same.Addr(), same.Code, true)
+			_, joinErr := hostlink.Join(t.Context(), dir, same.Addr(), same.Code, "", true)
 			return joinErr
 		}
 		if err = again(2); err == nil || !strings.Contains(err.Error(), lower) {
@@ -199,7 +199,7 @@ func TestAPinnedHostKeepsTheHighestEpochFromItsJoin(t *testing.T) {
 	t.Run("a first join at no epoch", func(t *testing.T) {
 		primary, dir := testprimary.Start(t, "127.0.0.1:0"), t.TempDir()
 		primary.Show(0)
-		_, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, true)
+		_, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, "", true)
 		if err == nil || !strings.Contains(err.Error(), "showed no epoch") {
 			t.Fatalf("join = %v", err)
 		}
@@ -209,7 +209,7 @@ func TestAPinnedHostKeepsTheHighestEpochFromItsJoin(t *testing.T) {
 	})
 	t.Run("a host that pinned nothing", func(t *testing.T) {
 		primary, dir := testprimary.Start(t, "127.0.0.1:0").Unkeyed(t), t.TempDir()
-		if _, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, false); err != nil {
+		if _, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, "", false); err != nil {
 			t.Fatal(err)
 		}
 		guard := &links{}
@@ -239,7 +239,7 @@ func TestAJoinAtAHigherEpochEndsALinkOfALowerOne(t *testing.T) {
 		next := l.primary.Rekeyed(t)
 		next.Key = l.primary.Key
 		next.Show(3)
-		if joined, err := hostlink.Join(t.Context(), l.dir, next.Addr(), next.Code, true); err != nil || joined.HelloErr != nil {
+		if joined, err := hostlink.Join(t.Context(), l.dir, next.Addr(), next.Code, "", true); err != nil || joined.HelloErr != nil {
 			t.Fatalf("the join at epoch 3 = %v, hello %v", err, joined.HelloErr)
 		}
 	}
@@ -354,7 +354,7 @@ func TestConformanceOverTheLink(t *testing.T) {
 func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 	first := testprimary.Start(t, "127.0.0.1:0")
 	dir := t.TempDir()
-	if _, err := hostlink.Join(t.Context(), dir, first.Addr(), first.Code, true); err != nil {
+	if _, err := hostlink.Join(t.Context(), dir, first.Addr(), first.Code, "", true); err != nil {
 		t.Fatal(err)
 	}
 	record, err := os.ReadFile(hostlink.LinkPath(dir))
@@ -367,7 +367,7 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 	}
 
 	other := testprimary.Start(t, "127.0.0.1:0")
-	_, err = hostlink.Join(t.Context(), dir, other.Addr(), other.Code, true)
+	_, err = hostlink.Join(t.Context(), dir, other.Addr(), other.Code, "", true)
 	if err == nil || !strings.Contains(err.Error(), "is pinned to the Cloudfield server "+first.ServerID) {
 		t.Fatalf("join to another primary = %v", err)
 	}
@@ -376,12 +376,12 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 	}
 
 	rekeyed := first.Rekeyed(t)
-	_, err = hostlink.Join(t.Context(), dir, rekeyed.Addr(), rekeyed.Code, true)
+	_, err = hostlink.Join(t.Context(), dir, rekeyed.Addr(), rekeyed.Code, "", true)
 	if err == nil || !strings.Contains(err.Error(), "a placement key other than the ones this machine pinned") {
 		t.Fatalf("join to the primary with another placement key = %v", err)
 	}
 	unkeyed := first.Unkeyed(t)
-	_, err = hostlink.Join(t.Context(), dir, unkeyed.Addr(), unkeyed.Code, true)
+	_, err = hostlink.Join(t.Context(), dir, unkeyed.Addr(), unkeyed.Code, "", true)
 	if err == nil || !strings.Contains(err.Error(), "the primary showed no team and placement key") {
 		t.Fatalf("join to the primary showing no placement key = %v", err)
 	}
@@ -392,7 +392,7 @@ func TestAJoinKeepsWhatAnEarlierOnePinned(t *testing.T) {
 
 	plain := testprimary.Start(t, "127.0.0.1:0").Unkeyed(t)
 	fresh := t.TempDir()
-	if _, err = hostlink.Join(t.Context(), fresh, plain.Addr(), plain.Code, true); err != nil {
+	if _, err = hostlink.Join(t.Context(), fresh, plain.Addr(), plain.Code, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if link, err = hostlink.ReadLink(fresh); err != nil || link.Pinned() || link.HostID != testprimary.HostID {
@@ -424,7 +424,7 @@ func TestAJoinKeepsARecordItCannotRead(t *testing.T) {
 			if err := os.WriteFile(hostlink.LinkPath(dir), []byte(record), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if joined, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, true); err == nil {
+			if joined, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, "", true); err == nil {
 				t.Fatalf("the join made %+v", joined)
 			}
 			if primary.Joined() {
@@ -445,7 +445,7 @@ func TestAJoinKeepsARecordItCannotRead(t *testing.T) {
 	if err := os.WriteFile(hostlink.LinkPath(dir), []byte(`{"primary": "192.0.2.1:22", "server_id": "srv0", "host_id": "host9"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, true); err != nil {
+	if _, err := hostlink.Join(t.Context(), dir, primary.Addr(), primary.Code, "", true); err != nil {
 		t.Fatalf("a join over a record that pinned nothing: %v", err)
 	}
 	if link, err := hostlink.ReadLink(dir); err != nil || !link.Pinned() || link.ServerID != primary.ServerID {

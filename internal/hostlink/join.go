@@ -2,6 +2,7 @@ package hostlink
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,8 +37,9 @@ type Joined struct {
 // keeps. The primary joins the key when the SSH connection authenticates,
 // so from then on the link is written even if Hello fails: the code is
 // spent and the key is held, and only `host serve` can finish. bareVMs is
-// whether this machine runs bare VMs for the primary from now on.
-func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joined, error) {
+// whether this machine runs bare VMs for the primary from now on. name is
+// what the primary lists this machine as, and empty for its hostname.
+func Join(ctx context.Context, dataDir, addr, code, name string, bareVMs bool) (*Joined, error) {
 	if err := RefuseServerDataDir(dataDir); err != nil {
 		return nil, err
 	}
@@ -69,7 +71,6 @@ func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joine
 	if err != nil {
 		return nil, err
 	}
-	hostname := machineName()
 	client, err := dial(ctx, addr, serverID, user, signer)
 	if err != nil {
 		// A key made for a join the primary refused is no host's: leave the
@@ -101,7 +102,7 @@ func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joine
 		return j, nil
 	}
 	defer closePC()
-	reply, err := hello(ctx, pc, version.String(), hostname, bootID())
+	reply, err := hello(ctx, pc, version.String(), cmp.Or(name, MachineName()), bootID())
 	if err != nil {
 		j.HelloErr = err
 		return j, nil
@@ -119,6 +120,31 @@ func Join(ctx context.Context, dataDir, addr, code string, bareVMs bool) (*Joine
 		return nil, fmt.Errorf("the primary lists this machine as %s, but %w", j.HostID, err)
 	}
 	return j, nil
+}
+
+// Removed says whether the primary this machine joined has removed it: the
+// primary itself, known by its key, refuses this machine's key. A primary
+// that cannot be asked is an error.
+func Removed(ctx context.Context, dataDir string) (bool, error) {
+	link, err := ReadLink(dataDir)
+	if err != nil {
+		return false, err
+	}
+	signer, err := sshd.LoadOrCreateHostKey(KeyPath(dataDir))
+	if err != nil {
+		return false, err
+	}
+	client, err := dial(ctx, link.Primary, link.ServerID, hostproto.UserLink, signer)
+	var r *Refused
+	switch {
+	case err == nil:
+		return false, client.Close()
+	case errors.As(err, &r) && r.Reason == sshd.BannerNotAHost:
+		return true, nil
+	case errors.As(err, &r) && r.Reason == sshd.BannerSecondHostCopy:
+		return false, nil
+	}
+	return false, err
 }
 
 // pin takes the team and placement key the primary showed in the join's
@@ -144,7 +170,8 @@ func (j *Joined) pin(team string, key []byte) error {
 	return nil
 }
 
-func machineName() string {
+// MachineName is this machine's hostname, or "" where it has none.
+func MachineName() string {
 	name, err := os.Hostname()
 	if err != nil {
 		return ""

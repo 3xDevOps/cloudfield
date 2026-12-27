@@ -68,7 +68,7 @@ func newStageTrial(t *testing.T) *stageTrial {
 	t.Helper()
 	env := sshd.NewAdmissionEnv(t)
 	dir := t.TempDir()
-	joined, err := hostlink.Join(t.Context(), dir, env.Addr(), env.JoinCode(t), false)
+	joined, err := hostlink.Join(t.Context(), dir, env.Addr(), env.JoinCode(t), "", false)
 	if err != nil || joined.HelloErr != nil {
 		t.Fatalf("join = %v, hello %v", err, joined.HelloErr)
 	}

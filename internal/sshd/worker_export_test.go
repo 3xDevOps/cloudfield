@@ -530,7 +530,7 @@ func newExportBed(t *testing.T, budgets exportBudgets) *exportBed {
 	t.Helper()
 	b := &exportBed{t: t, env: sshd.NewAdmissionEnv(t), now: time.Unix(600, 0).UTC()}
 	dir := t.TempDir()
-	joined, err := hostlink.Join(t.Context(), dir, b.env.Addr(), b.env.JoinCode(t), false)
+	joined, err := hostlink.Join(t.Context(), dir, b.env.Addr(), b.env.JoinCode(t), "", false)
 	if err != nil || joined.HelloErr != nil {
 		t.Fatalf("join = %v, hello %v", err, joined.HelloErr)
 	}

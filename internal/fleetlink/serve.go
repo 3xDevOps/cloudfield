@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/hostprobe"
+
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -38,6 +40,9 @@ type Check func(ctx context.Context, operator, cellID, kind, envelope string, ke
 // Options is what Serve reads of the machine it runs on.
 type Options struct {
 	Machine Machine
+	// Dialer, when set, is Endpoint.Dialer of the service this machine
+	// joined.
+	Dialer Dialer
 	// VMs counts the session VMs on this machine.
 	VMs func(ctx context.Context) (int, error)
 	// Released is nil when this machine can show that every VM it was
@@ -177,6 +182,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	if err != nil {
 		return err
 	}
+	joined.Dialer = opts.Dialer
 	client, err := joined.Client()
 	if err != nil {
 		return err
@@ -226,7 +232,9 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 		// state included.
 		if w.denied || (!drainStarted && next.State == state.State && next.Reason == state.Reason && next.OrderID == state.OrderID) {
 			wait := reportInterval
-			if w.denied {
+			// Over a host's link there is one server and one machine: no
+			// denied fleet to hold back.
+			if w.denied && w.opts.Dialer == nil {
 				wait = deniedInterval
 			}
 			select {
@@ -459,6 +467,9 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			first = err
 		}
 	}
+	if reply.Settings != nil {
+		keep(j.takeSettings(*reply.Settings))
+	}
 	for _, d := range reply.Documents {
 		switch d.Kind {
 		case signed.KeyCertificate:
@@ -624,6 +635,19 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 	w.unfinished = owed
 	return drainStarted, first
 }
+
+// takeSettings replaces the settings the join gave this machine. They are
+// not signed, so they move no machine into or out of the own profile, and
+// one under any other profile takes none.
+func (j *Joined) takeSettings(s fleet.Settings) error {
+	if !j.own() || s.Profile != string(hostprobe.ProfileOwn) {
+		return fmt.Errorf("the reply holds settings of profile %q, and this machine joined under profile %q, which takes none after the join", s.Profile, j.Settings.Profile)
+	}
+	j.Settings = s
+	return nil
+}
+
+func (j *Joined) own() bool { return j.Settings.Profile == string(hostprobe.ProfileOwn) }
 
 // applyDenyList hands the deny list this worker holds to
 // Options.ApplyDenyList until that takes it: once after a start, and once

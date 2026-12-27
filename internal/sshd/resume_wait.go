@@ -351,7 +351,7 @@ func (s *Server) tryResume(ctx context.Context, run domain.RunID, w *resumeWait,
 	case perr == nil:
 		return false, false, ""
 	case try.refused != nil:
-		return true, !s.localCapacityOnly(try.refused), ""
+		return true, !s.localCapacityOnly(ctx, try.refused), ""
 	case try.stale:
 		return false, false, ""
 	case try.unadmitted != nil:

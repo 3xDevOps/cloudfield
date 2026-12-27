@@ -353,6 +353,24 @@ func (d *DB) UpdateHost(ctx context.Context, id domain.HostID, change domain.Hos
 }
 
 func (d *DB) RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error {
+	return d.removeHost(ctx, id, by, now, false)
+}
+
+// HostBusyError counts sessions whose placement has begun and has not ended.
+type HostBusyError struct{ Sessions int }
+
+func (e *HostBusyError) Error() string {
+	return fmt.Sprintf("store: host still has %d sessions", e.Sessions)
+}
+func (e *HostBusyError) Unwrap() error { return ErrConflict }
+
+// RemoveIdleHost is for the console, which cannot save or move a session.
+// The count and the removal share the write lock with ReserveWorkerGeneration.
+func (d *DB) RemoveIdleHost(ctx context.Context, id domain.HostID, now time.Time) error {
+	return d.removeHost(ctx, id, "", now, true)
+}
+
+func (d *DB) removeHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time, idleOnly bool) error {
 	nowNS, err := encodeTime(now)
 	if err != nil {
 		return fmt.Errorf("store: remove host: %w", err)
@@ -364,6 +382,16 @@ func (d *DB) RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberI
 	defer func() { _ = tx.Rollback() }()
 	if err = requireSuperAdmin(ctx, tx, by); err != nil {
 		return err
+	}
+	if idleOnly {
+		var n int
+		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_machines m JOIN worker_placements p ON p.run_id = m.run_id
+			 WHERE m.machine = ? AND p.state != 'unplaced'`, id).Scan(&n); err != nil {
+			return fmt.Errorf("store: count sessions before removing host: %w", err)
+		}
+		if n > 0 {
+			return &HostBusyError{Sessions: n}
+		}
 	}
 	err = notFoundOnZeroRows(tx.ExecContext(ctx,
 		`UPDATE hosts SET removed_at = ? WHERE id = ? AND removed_at IS NULL`, nowNS, id))
