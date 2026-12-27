@@ -585,6 +585,8 @@ recovery after a restart, or when a kill stops its launch, has 1 minute,
 and the publish after it has 1 minute of its own; neither ends when the
 request that started them does, and their outcome is kept even when
 that request has gone. A kill or close answers once both have ended.
+If a joined machine stops answering during the final save, the main
+server retries the commit and publish before removing the sandbox.
 When the commit, or the
 publish for a reason other than the bound, fails, the server keeps git's
 error, cut to 2 KiB, with the session, for each repository of the session

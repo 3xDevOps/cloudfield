@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -353,6 +356,110 @@ func TestASandboxWhoseCreateWasNotAnsweredIsRemoved(t *testing.T) {
 			e.rt.mu.Lock()
 			defer e.rt.mu.Unlock()
 			return len(e.rt.containers) == 0
+		})
+	}
+}
+
+func TestClosingAJoinedSessionRetriesItsSaveBeforeRemoval(t *testing.T) {
+	for _, failure := range []string{"commit", "publish", "both", "asleep", "capture", "refusal", "local", "hosted"} {
+		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
+			clock, advance := movableClock()
+			machines := &fakeMachines{}
+			e, vr, _, _ := newVMEnv(t, func(c *Config) {
+				c.Now = clock
+				if failure != "hosted" {
+					c.Machines = machines
+				}
+				if failure != "local" {
+					c.WorkerSessions = &fakeWorkerSessions{machine: "workers:none"}
+				}
+			})
+			if failure != "local" && failure != "hosted" {
+				machines.answer = string(joinMachine(t, e, domain.HostOn).ID)
+			}
+			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{Limits: domain.RunLimits{CPUs: 1.5, MemoryBytes: 2 << 30}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(run.ChosenMachine) != machines.answer {
+				t.Fatal("the session was not given to the machine")
+			}
+			e.opened(t, run.ID)
+			waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+			down := &runtime.MachineListError{Host: machines.answer, Err: errors.New("machine link lost")}
+			if failure == "asleep" {
+				e.sleepRun(t, run.ID)
+			}
+			if failure == "capture" {
+				vr.setDown(e.container(t, run.ID).id, true)
+			}
+			if failure == "asleep" || failure == "capture" {
+				vr.mu.Lock()
+				vr.bootErr = down
+				vr.mu.Unlock()
+			}
+			e.git.mu.Lock()
+			switch failure {
+			case "commit", "local", "hosted":
+				e.git.commitFail = status.Error(codes.Unavailable, "machine link lost")
+			case "publish":
+				e.git.publishErr = context.DeadlineExceeded
+			case "both":
+				e.git.commitFail, e.git.publishErr = down, down
+			case "refusal":
+				e.git.publishErr = refusalOf(run)
+			}
+			e.git.mu.Unlock()
+			if failure == "refusal" || failure == "local" || failure == "hosted" {
+				if err := e.end(t, run.ID, "close"); err != nil {
+					t.Fatal(err)
+				}
+				e.waitEnded(t, run.ID)
+				return
+			}
+			e.rt.mu.Lock()
+			e.rt.destroyErr = down
+			e.rt.destroyHook = func(runtime.ID) { t.Error("attempted removal while the save was unanswered") }
+			e.rt.mu.Unlock()
+			_ = e.end(t, run.ID, "close")
+			waitFor(t, "the end to wait for the machine", func() bool {
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				entry := e.sched.runs[run.ID]
+				return entry != nil && entry.end != nil && entry.endDone == nil && !entry.end.RetryAt.IsZero()
+			})
+			sc, readErr := e.sched.readSidecar(run.ID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if sc.Ending == nil || sc.Ending.Step != protocol.SandboxStepSave || sc.Ending.Published != "" {
+				t.Errorf("recorded end after losing the link: %+v", sc.Ending)
+			}
+			e.git.mu.Lock()
+			e.git.commitFail, e.git.publishErr = nil, nil
+			e.git.mu.Unlock()
+			vr.mu.Lock()
+			vr.bootErr = nil
+			vr.mu.Unlock()
+			if failure == "capture" {
+				vr.setDown(e.container(t, run.ID).id, false)
+			}
+			commits, publishes := e.git.commitCount(run.ID), e.git.publishedCount(run.ID)
+			e.rt.mu.Lock()
+			e.rt.destroyErr = nil
+			e.rt.destroyHook = func(runtime.ID) {
+				if e.git.commitCount(run.ID) <= commits || e.git.publishedCount(run.ID) <= publishes {
+					t.Error("removed before the session's work was committed and published")
+				}
+			}
+			e.rt.mu.Unlock()
+			advance(cleanupRetryBase)
+			e.sched.drainOne(t.Context())
+			e.waitEnded(t, run.ID)
+			if rows := e.refusals(t, run.ID); len(rows) != 0 {
+				t.Fatalf("after retry: %+v", rows)
+			}
 		})
 	}
 }

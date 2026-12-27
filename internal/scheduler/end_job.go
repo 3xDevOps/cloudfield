@@ -662,9 +662,9 @@ func (s *Scheduler) stopForEnd(ctx context.Context, entry *supervised, cid runti
 // did not run when the end began, whose helpers are ended here. freeVM lets go of
 // that boot once the VM is removed. saved is false when the VM did not
 // boot: the no-boot exit, which keeps the checkout. stopped is set when the
-// boot waits for host memory or the server stopped. unanswered is the
-// failure of a released VM to boot or answer, which the caller notes once no
-// rescue VM saved the work (rescueRelease).
+// boot waits for host memory, the machine is unreachable or the server
+// stopped. unanswered is the failure of a released VM to boot or answer,
+// which the caller notes once no rescue VM saved the work (rescueRelease).
 func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *endIntent, cid runtime.ID, asleep, spare, down bool) (freeVM func(), saved, stopped bool, unanswered error) {
 	freeVM, saved = func() {}, true
 	if spare {
@@ -696,6 +696,8 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			s.liftDiskBudget(ctx, entry, cid)
 		case errors.Is(err, errEndWaits) || s.superCtx.Err() != nil:
 			stopped = true
+		case intent.Timed == nil && s.retryMachineSave(ctx, entry, err):
+			saved, stopped = false, true
 		case intent.Kind == endKindReleasing && errors.As(err, new(*captureBootFailure)):
 			saved, unanswered = false, err
 		default:
@@ -736,6 +738,11 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		}
 		if intent.Timed != nil && (res.commitErr != nil || res.publishErr != nil) {
 			return freeVM, false, stopped, unanswered
+		}
+		// Even a successful publish can be the previous tip if the commit
+		// never reached the guest. Retry both before recording that tip.
+		if stopped && !saved || s.retryMachineSave(ctx, entry, res.commitErr) || s.retryMachineSave(ctx, entry, res.publishErr) {
+			return freeVM, false, true, nil
 		}
 		intent.Published = res.published
 		s.mu.Lock()
@@ -780,6 +787,17 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 		}
 	}
 	return freeVM, saved, stopped, unanswered
+}
+
+func (s *Scheduler) retryMachineSave(ctx context.Context, entry *supervised, err error) bool {
+	if s.cfg.Machines == nil || err == nil || !cutShort(err) && !errors.As(err, new(*runtime.MachineListError)) {
+		return false
+	}
+	if machine, readErr := s.placedMachine(ctx, entry.runID); readErr == nil && machine == "" {
+		return false
+	}
+	s.retryEnd(entry, errors.New("the machine did not answer while saving the session"))
+	return true
 }
 
 var errBootHeld = errors.New("scheduler: capture boot on hold")

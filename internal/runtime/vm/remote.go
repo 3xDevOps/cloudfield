@@ -593,7 +593,7 @@ func (m *remote) listed(ctx context.Context, v *remoteVM) (*hostpb.VMState, erro
 	m.mu.Unlock()
 	list, err := m.hosts.List(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list the VMs of machine %s: %w", host, err)
+		return nil, &runtime.MachineListError{Host: string(host), Err: err}
 	}
 	var found *hostpb.VMState
 	for _, st := range list.GetVms() {
