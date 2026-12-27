@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -28,12 +29,15 @@ var ErrExportUnconfirmed = errors.New("the export is kept, and the worker was no
 // for the team: every export, release and call asks the
 // admission gate for the link the worker's residents are reached on, and
 // rides one stream of the connection that link was admitted on. Every
-// field is set.
+// field but Blocks is set.
 type Resident struct {
 	Links   *workeradmission.Links[*sshd.HostConn]
 	Scope   workeradmission.Scope
 	Worker  string
 	Budgets linkwire.ExportBudgets
+	// Blocks takes an export in blocks where the worker offers it. It is set
+	// for a machine joined to this server.
+	Blocks bool
 }
 
 // exportBody is the bytes of one export on its stream, asked for at the
@@ -44,6 +48,32 @@ type exportBody struct {
 	asked bool
 	left  [2]int64
 	err   error
+	// blocks is set where the worker sends the disks in blocks, and known
+	// and read are then what this controller has of the state disk's.
+	blocks bool
+	known  []artifact.Digest
+	read   func(artifact.Digest) ([]byte, error)
+	// disks is what the bytes of the state disk and of the checkout are
+	// read from.
+	disks [2]io.Reader
+}
+
+// ask asks for the bytes, once.
+func (b *exportBody) ask() error {
+	b.disks = [2]io.Reader{b.ch, b.ch}
+	if !b.blocks {
+		return linkwire.WriteExportLine(b.ch, linkwire.ExportLine{Body: true})
+	}
+	if err := linkwire.WriteExportLine(b.ch, linkwire.ExportLine{Blocks: true, Have: len(b.known)}); err != nil {
+		return err
+	}
+	raw := make([]byte, 0, len(b.known)*len(artifact.Digest{}))
+	for _, id := range b.known {
+		raw = append(raw, id[:]...)
+	}
+	b.disks = [2]io.Reader{linkwire.NewBlocks(b.ch, b.left[0], b.known, b.read), linkwire.NewBlocks(b.ch, b.left[1], nil, nil)}
+	_, err := b.ch.Write(raw)
+	return err
 }
 
 type exportPart struct {
@@ -58,7 +88,7 @@ func (p exportPart) Read(buf []byte) (int, error) {
 	}
 	if !b.asked {
 		b.asked = true
-		if b.err = linkwire.WriteExportLine(b.ch, linkwire.ExportLine{Body: true}); b.err != nil {
+		if b.err = b.ask(); b.err != nil {
 			return 0, b.err
 		}
 	}
@@ -72,7 +102,7 @@ func (p exportPart) Read(buf []byte) (int, error) {
 	if int64(len(buf)) > b.left[p.part] {
 		buf = buf[:b.left[p.part]]
 	}
-	n, err := b.ch.Read(buf)
+	n, err := b.disks[p.part].Read(buf)
 	b.left[p.part] -= int64(n)
 	if err != nil {
 		if err == io.EOF {
@@ -143,10 +173,15 @@ func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, ta
 		_ = linkwire.WriteExportLine(ch, linkwire.ExportLine{Error: "the header is refused"})
 		return err
 	}
-	body := &exportBody{ch: ch, left: [2]int64{h.Size, h.CheckoutSize}}
+	body := &exportBody{ch: ch, left: [2]int64{h.Size, h.CheckoutSize}, blocks: x.Blocks && h.Blocks == artifact.BlockSize}
 	e := fleetsession.Export{
 		Kind: fleetsession.ExportKind(h.Kind), Inventory: h.Inventory, Instance: h.Instance, Clean: h.Clean,
 		StateName: h.StateName, StateTarget: h.StateTarget, Size: h.Size, State: exportPart{body, 0},
+	}
+	if body.blocks {
+		e.Known = func(blocks []artifact.Digest, read func(artifact.Digest) ([]byte, error)) {
+			body.known, body.read = blocks[:min(len(blocks), linkwire.ExportMaxBlocks)], read
+		}
 	}
 	if parked {
 		e.Checkout, e.CheckoutSize, e.CheckoutDigest = exportPart{body, 1}, h.CheckoutSize, h.CheckoutDigest

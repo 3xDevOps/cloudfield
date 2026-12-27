@@ -9,17 +9,31 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 )
 
-// Restore calls install once, after verifying all the disks. On failure
-// the caller must discard any partial installation before retrying.
-func (c *Controller) Restore(ctx context.Context, dst Target, install Install) (point artifact.Point, err error) {
+// Saves tells the point of the state disk that goes with the checkout
+// RestoreGit restores, and the zero digest where that is of no save.
+type Saves interface {
+	SavedState(run *domain.Run) (artifact.Digest, error)
+}
+
+var _ Saves = (*gitengine.Engine)(nil)
+
+// Restore calls install once, after verifying all the disks. The state disk
+// is the one saves names, no other where that is lost, and else the newest
+// that reads back. On failure the caller must discard any partial
+// installation before retrying.
+func (c *Controller) Restore(ctx context.Context, dst Target, saves Saves, install Install) (point artifact.Point, err error) {
 	if install == nil {
 		return point, errors.New("workerrecovery: missing installer")
 	}
-	if _, err = c.target(ctx, dst); err != nil {
+	run, err := c.target(ctx, dst)
+	if err != nil {
 		return point, err
 	}
 	dir, err := os.MkdirTemp(c.scratch, "recovery-")
@@ -50,6 +64,17 @@ func (c *Controller) Restore(ctx context.Context, dst Target, install Install) (
 			return point, errors.New("workerrecovery: need a readable primary checkout from the stopped capture")
 		}
 		disks.Park = &park
+	} else {
+		saved, savedErr := saves.SavedState(run)
+		if savedErr != nil {
+			return point, savedErr
+		}
+		if saved != (artifact.Digest{}) {
+			points = slices.DeleteFunc(points, func(p artifact.Point) bool { return p.Manifest != saved })
+			if len(points) == 0 {
+				return point, errors.New("workerrecovery: the state disk that goes with the saved checkout is not kept")
+			}
+		}
 	}
 	stateDir := filepath.Join(dir, "state")
 	disks.Point, err = c.restoreState(ctx, dst.Source, points, stateDir)

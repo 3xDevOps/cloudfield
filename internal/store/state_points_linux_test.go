@@ -3,8 +3,10 @@ package store
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +115,48 @@ func TestStatePointRetention(t *testing.T) {
 	if pts, err := db.StatePoints(ctx, run.ID); err != nil || len(pts) != 0 {
 		t.Fatalf("points after deletion: %v, %v", pts, err)
 	}
+}
+
+// A point a save goes with stays, however many are taken after it, until
+// another is kept in its place.
+func TestAPointThatIsKeptOutlivesLaterOnes(t *testing.T) {
+	ctx := t.Context()
+	db, err := OpenDurable(filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	run := mustCreateRun(t, db, mustCreateWorkspace(t, db).ID, mustCreateMember(t, db).ID, domain.RunRunning)
+	objects, err := artifact.Open(t.TempDir(), "team", [32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	take := func(at int64) artifact.Point {
+		t.Helper()
+		p, takeErr := db.CaptureState(ctx, objects, artifact.Capture{Run: run.ID, At: time.Unix(at, 0)}, []string{"state"}, strings.NewReader(fmt.Sprint("disk ", at)))
+		if takeErr != nil {
+			t.Fatal(takeErr)
+		}
+		return p
+	}
+	has := func(want ...artifact.Point) {
+		t.Helper()
+		if points, readErr := db.StatePoints(ctx, run.ID); readErr != nil || !slices.EqualFunc(points, want, func(a, b artifact.Point) bool { return a.Manifest == b.Manifest }) {
+			t.Fatalf("the points are %+v, %v; want %+v", points, readErr, want)
+		}
+	}
+	first := take(1)
+	if err = db.KeepStatePoints(ctx, run.ID, first.Manifest); err != nil {
+		t.Fatal(err)
+	}
+	take(2)
+	third, fourth := take(3), take(4)
+	has(fourth, third, first)
+	if err = db.KeepStatePoints(ctx, run.ID, third.Manifest); err != nil {
+		t.Fatal(err)
+	}
+	fifth, sixth := take(5), take(6)
+	has(sixth, fifth, third)
 }
 
 func TestStatePointSweep(t *testing.T) {

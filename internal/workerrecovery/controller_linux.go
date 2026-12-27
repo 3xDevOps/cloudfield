@@ -105,6 +105,14 @@ func (c *Controller) CheckState(ctx context.Context, p artifact.Point) error {
 	return c.objects.CheckState(ctx, p)
 }
 
+// Known is the blocks kept of the point p, the zero digest for one that
+// does not read back, and what reads one.
+func (c *Controller) Known(ctx context.Context, p artifact.Point) ([]artifact.Digest, func(artifact.Digest) ([]byte, error), error) {
+	defer c.objects.Hold()()
+	blocks, err := c.objects.KeptBlocks(ctx, p)
+	return blocks, func(id artifact.Digest) ([]byte, error) { return c.objects.Get(ctx, id) }, err
+}
+
 // SaveState accepts a running clone or a mandatory quiescent image. For a
 // stopped release with a parked checkout, workercapture.Capture saves both.
 func (c *Controller) SaveState(ctx context.Context, src Session, state State) (artifact.Point, error) {

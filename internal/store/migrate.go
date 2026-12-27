@@ -5174,6 +5174,11 @@ WHERE a.method = 'host.workspace.set' AND a.security = 1 AND a.workspace_id != '
 ORDER BY a.seq DESC
 ON CONFLICT (host_id, workspace_id) DO NOTHING;
 `,
+	// v223: the recovery points a kept save of a checkout goes with, which
+	// no later point replaces (KeepStatePoints).
+	`
+ALTER TABLE state_points ADD COLUMN kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1));
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

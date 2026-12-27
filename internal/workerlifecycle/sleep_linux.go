@@ -35,20 +35,7 @@ func (h Hosts) holdSession(ctx context.Context, at vm.HostRun) (context.Context,
 // observedPause distinguishes a failed freeze that rolled back from one
 // that left the guest paused. Only the current placement can answer.
 func (h Hosts) observedPause(ctx context.Context, at vm.HostRun) (bool, error) {
-	list, err := h.List(ctx, at.Host)
-	if err != nil {
-		return false, err
-	}
-	for _, st := range list.GetVms() {
-		if st.GetRunId() != at.Run || st.GetGeneration() != at.Generation {
-			continue
-		}
-		if list.GetGroupFrozen() || st.GetFrozen() || len(st.GetHolds()) != 0 || st.GetPartial() || !st.GetBooted() || !st.GetUnitActive() || st.GetExited() || st.GetSaved() {
-			break
-		}
-		return st.GetPaused(), nil
-	}
-	return false, fmt.Errorf("%w: cannot confirm the running guest of session %s generation %d", ErrState, at.Run, at.Generation)
+	return h.Life.observedPause(ctx, domain.RunID(at.Run), store.WorkerPlacement{Worker: string(at.Host), Generation: at.Generation})
 }
 
 // SleepSession keeps the guest and its streams in place. Once the pause

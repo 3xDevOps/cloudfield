@@ -578,7 +578,7 @@ func TestReleasedReturnReadsItsRecordsAgainAfterTheInstall(t *testing.T) {
 func TestALostWorkersRestoreRefusesAReleasedSession(t *testing.T) {
 	f := newReturning(t, releaseCase{})
 	for _, worker := range []string{"worker-2", "worker-1"} {
-		p, err := f.controller(t).Restore(t.Context(), Target{Source: f.src, Worker: worker, Generation: 2}, func(context.Context, Target, Restore) error {
+		p, err := f.controller(t).Restore(t.Context(), Target{Source: f.src, Worker: worker, Generation: 2}, saveOf{}, func(context.Context, Target, Restore) error {
 			t.Error("unexpected install")
 			return nil
 		})

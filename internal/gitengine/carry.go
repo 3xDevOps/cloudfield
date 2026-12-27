@@ -508,15 +508,17 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	if _, err = e.verifiedCarry(ctx, key, archive, digest); err != nil {
 		return carryManifest{}, nil, err
 	}
-	// The pack can take long enough for the session's processes to move a
-	// ref or leave more work. Never retire the checkout on the earlier
-	// listing.
-	again, err := list()
-	if err != nil {
-		return carryManifest{}, nil, err
-	}
-	if after, marshalErr := json.Marshal(again); marshalErr != nil || string(after) != string(data) {
-		return carryManifest{}, nil, errors.New("gitengine: the checkout changed while its git work was carried")
+	if capture == nil || !capture.Live {
+		// The pack can take long enough for the session's processes to move
+		// a ref or leave more work. Never retire the checkout on the earlier
+		// listing.
+		again, listErr := list()
+		if listErr != nil {
+			return carryManifest{}, nil, listErr
+		}
+		if after, marshalErr := json.Marshal(again); marshalErr != nil || string(after) != string(data) {
+			return carryManifest{}, nil, errors.New("gitengine: the checkout changed while its git work was carried")
+		}
 	}
 	settled := []string{dir}
 	if len(ids) > 0 {
@@ -557,15 +559,15 @@ func (e *Engine) carryBound(ctx context.Context, repo string, meta runMeta) (int
 // pruneCarries drops every carry and capture of key from archive.
 func (e *Engine) pruneCarries(ctx context.Context, archive string, key domain.RunID) error {
 	return errors.Join(
-		e.pruneArchive(ctx, archive, carryPrefix(key), carryDir(archive, key), ""),
-		e.pruneArchive(ctx, archive, capturePrefix(key), captureDir(archive, key), ""),
+		e.pruneArchive(ctx, archive, carryPrefix(key), carryDir(archive, key)),
+		e.pruneArchive(ctx, archive, capturePrefix(key), captureDir(archive, key)),
 	)
 }
 
 // pruneArchive drops, from the manifests in dir and the pins under prefix
-// in archive, all but those of the digest keep, including pins left by
+// in archive, all but those of the digests keep, including pins left by
 // interrupted writes. A session's saved branches have their own namespace.
-func (e *Engine) pruneArchive(ctx context.Context, archive, prefix, dir, keep string) error {
+func (e *Engine) pruneArchive(ctx context.Context, archive, prefix, dir string, keep ...string) error {
 	if _, err := os.Stat(archive); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -577,11 +579,11 @@ func (e *Engine) pruneArchive(ctx context.Context, archive, prefix, dir, keep st
 	}
 	var deletes []string
 	for ref := range strings.SplitSeq(refs, "\n") {
-		if strings.HasPrefix(ref, prefix) && !strings.HasPrefix(ref, prefix+keep+"/") {
+		if digest, _, _ := strings.Cut(strings.TrimPrefix(ref, prefix), "/"); strings.HasPrefix(ref, prefix) && !slices.Contains(keep, digest) {
 			deletes = append(deletes, "delete "+ref)
 		}
 	}
-	if keep == "" {
+	if len(keep) == 0 {
 		if err = os.RemoveAll(dir); err != nil {
 			return err
 		}
@@ -591,7 +593,7 @@ func (e *Engine) pruneArchive(ctx context.Context, archive, prefix, dir, keep st
 			return readErr
 		}
 		for _, file := range files {
-			if file.Name() != carryLatest && file.Name() != keep+".json" {
+			if file.Name() != carryLatest && file.Name() != capturePartial && !slices.Contains(keep, strings.TrimSuffix(file.Name(), ".json")) {
 				if err = os.Remove(filepath.Join(dir, file.Name())); err != nil {
 					return err
 				}
@@ -655,13 +657,16 @@ func pinsPath(archive, prefix string) string {
 }
 
 // pruneUnissued drops from archive the manifests in dir and pins under
-// prefix that no finished carry or capture made current.
-func (e *Engine) pruneUnissued(ctx context.Context, archive, prefix, dir string) error {
+// prefix that no finished carry or capture made current, but for also.
+func (e *Engine) pruneUnissued(ctx context.Context, archive, prefix, dir string, also ...string) error {
 	latest, err := os.ReadFile(filepath.Join(dir, carryLatest))
+	if errors.Is(err, fs.ErrNotExist) && len(also) == 0 {
+		return e.pruneArchive(ctx, archive, prefix, dir)
+	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return e.pruneArchive(ctx, archive, prefix, dir, string(latest))
+	return e.pruneArchive(ctx, archive, prefix, dir, append(also, string(latest))...)
 }
 
 // writeDurable replaces path with data and returns once both the file and

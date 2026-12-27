@@ -13,16 +13,20 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 )
 
 // Export is this machine's end of the export streams of its teams'
-// controllers. Every field is set.
+// controllers. Every field but Blocks is set.
 type Export struct {
 	Source  *fleetsession.Exports
 	Budgets linkwire.ExportBudgets
+	// Blocks offers every export in blocks. It is set on a machine that runs
+	// its own team's sessions alone.
+	Blocks bool
 }
 
 // exportAsk is the export a guest stream's payload asks for, if it asks
@@ -61,9 +65,13 @@ func (x *Export) serve(ctx context.Context, ask linkwire.ExportAsk, nc ssh.NewCh
 // once the controller said it kept the export. Once the last byte is
 // sent the controller has Budgets.Answer to say so.
 func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
+	var blocks int64
+	if x.Blocks {
+		blocks = artifact.BlockSize
+	}
 	head, err := json.Marshal(linkwire.ExportHeader{
 		Kind: int(e.Kind), Inventory: e.Inventory, Instance: e.Instance, Clean: e.Clean, StateName: e.StateName, StateTarget: e.StateTarget,
-		Size: e.Size, CheckoutSize: e.CheckoutSize, CheckoutDigest: e.CheckoutDigest,
+		Size: e.Size, CheckoutSize: e.CheckoutSize, CheckoutDigest: e.CheckoutDigest, Blocks: blocks,
 	})
 	if err != nil {
 		return err
@@ -77,9 +85,29 @@ func (x *Export) send(ch *linkwire.Idle, e fleetsession.Export) error {
 	if err != nil {
 		return fmt.Errorf("send the export's header: %w", err)
 	}
-	lines := bufio.NewReader(io.LimitReader(ch, 2*linkwire.ExportMaxLine))
+	lines := bufio.NewReader(io.LimitReader(ch, 2*linkwire.ExportMaxLine+linkwire.ExportMaxBlocks*int64(len(artifact.Digest{}))))
 	line, err := linkwire.ReadExportLine(lines)
-	if err == nil && line.Body {
+	if err == nil && line.Blocks {
+		if blocks == 0 || line.Have < 0 || line.Have > linkwire.ExportMaxBlocks {
+			return fmt.Errorf("the controller asks for blocks of this export with %d of its own", line.Have)
+		}
+		have := make([]artifact.Digest, line.Have)
+		for i := range have {
+			if _, err = io.ReadFull(lines, have[i][:]); err != nil {
+				return fmt.Errorf("read the blocks the controller has: %w", err)
+			}
+		}
+		if err = linkwire.SendBlocks(ch, e.State, e.Size, have); err != nil {
+			return fmt.Errorf("send the export's blocks: %w", err)
+		}
+		if e.CheckoutSize > 0 {
+			if err = linkwire.SendBlocks(ch, e.Checkout, e.CheckoutSize, nil); err != nil {
+				return fmt.Errorf("send the checkout's blocks: %w", err)
+			}
+		}
+		ch.Bound(x.Budgets.Answer)
+		line, err = linkwire.ReadExportLine(lines)
+	} else if err == nil && line.Body {
 		for _, part := range []struct {
 			r    io.Reader
 			size int64

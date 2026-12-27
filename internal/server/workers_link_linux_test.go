@@ -106,6 +106,11 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 	if call == "pause" && l.failPause {
 		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusFailed, Error: "freeze failed"}, nil
 	}
+	for _, vm := range l.listed {
+		if vm.GetRunId() == req.GetRunId() && (call == "pause" || call == "resume") {
+			vm.Paused = call == "pause"
+		}
+	}
 	if call == "create" {
 		l.made[linkMade(req.GetRunId(), req.GetGeneration())] = true
 	}

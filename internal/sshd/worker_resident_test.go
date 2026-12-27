@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
@@ -120,7 +121,7 @@ func (b *residentBed) guest(nc ssh.NewChannel) {
 	b.asks = append(b.asks, ask)
 	size := b.size
 	b.mu.Unlock()
-	head, err := json.Marshal(linkwire.ExportHeader{Kind: ask.Kind, Instance: "instance-1", Size: size, StateName: "var/lib/state", StateTarget: "/var/lib/state"})
+	head, err := json.Marshal(linkwire.ExportHeader{Kind: ask.Kind, Instance: "instance-1", Size: size, Blocks: artifact.BlockSize, StateName: "var/lib/state", StateTarget: "/var/lib/state"})
 	if err != nil || binary.Write(ch, binary.BigEndian, uint32(len(head))) != nil {
 		return
 	}

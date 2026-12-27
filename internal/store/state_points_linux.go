@@ -38,7 +38,7 @@ func (d *DB) retainStatePoint(ctx context.Context, objects *artifact.Folder, poi
 		// Read the disk outside the write transaction. A transient I/O error
 		// must not retire a good point.
 		var invalid []byte
-		if len(previous) == 2 && previous[0].Manifest != point.Manifest {
+		if len(previous) >= 2 && previous[0].Manifest != point.Manifest {
 			check := objects.CheckState(ctx, previous[0])
 			switch {
 			case errors.Is(check, fs.ErrNotExist), errors.Is(check, artifact.ErrCorrupt):
@@ -96,10 +96,29 @@ func (d *DB) commitStatePoint(ctx context.Context, point artifact.Point, previou
 		if n != 1 {
 			return ErrConflict
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM state_points WHERE run_id = ? AND rowid NOT IN (
+		_, err = tx.ExecContext(ctx, `DELETE FROM state_points WHERE run_id = ? AND kept = 0 AND rowid NOT IN (
 			SELECT rowid FROM state_points WHERE run_id = ? AND manifest IS NOT ? ORDER BY generation DESC, captured_at DESC LIMIT 2
 		)`, point.Run, point.Run, invalid)
 		return err
+	})
+}
+
+// KeepStatePoints keeps run's points of the manifests keep, however many are
+// taken after them, and no longer any other it was told to keep.
+func (d *DB) KeepStatePoints(ctx context.Context, run domain.RunID, keep ...artifact.Digest) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := requireDurableWriter(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE state_points SET kept = 0 WHERE run_id = ?`, run); err != nil {
+			return fmt.Errorf("store: keep state points: %w", err)
+		}
+		for _, manifest := range keep {
+			if _, err := tx.ExecContext(ctx, `UPDATE state_points SET kept = 1 WHERE run_id = ? AND manifest = ?`, run, manifest[:]); err != nil {
+				return fmt.Errorf("store: keep state points: %w", err)
+			}
+		}
+		return nil
 	})
 }
 

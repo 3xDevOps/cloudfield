@@ -178,7 +178,7 @@ func TestPlacement(t *testing.T) {
 
 func (f *trial) reject(t *testing.T, dst Target) {
 	t.Helper()
-	if p, err := f.controller(t).Restore(t.Context(), dst, func(context.Context, Target, Restore) error {
+	if p, err := f.controller(t).Restore(t.Context(), dst, saveOf{}, func(context.Context, Target, Restore) error {
 		t.Error("unexpected install")
 		return nil
 	}); err == nil || p != (artifact.Point{}) {
@@ -200,7 +200,7 @@ func (f *trial) damage(t *testing.T, id artifact.Digest) {
 func (f *trial) install(t *testing.T, want artifact.Point, data, checkout string) {
 	t.Helper()
 	calls := 0
-	p, err := f.controller(t).Restore(t.Context(), f.dst, func(_ context.Context, d Target, r Restore) error {
+	p, err := f.controller(t).Restore(t.Context(), f.dst, saveOf{}, func(_ context.Context, d Target, r Restore) error {
 		calls++
 		if d != f.dst || r.Point != want || !slices.Equal(r.Dirs, []string{"state/z", "state/a"}) {
 			t.Fatalf("install %+v, %+v", d, r)
@@ -310,6 +310,34 @@ func TestStoppedCheckout(t *testing.T) {
 	}
 }
 
+// saveOf is the state disk a saved checkout goes with.
+type saveOf artifact.Digest
+
+func (d saveOf) SavedState(*domain.Run) (artifact.Digest, error) { return artifact.Digest(d), nil }
+
+// A saved checkout is restored with the state disk it was saved with, not
+// with a newer one, and with no other where that one is lost.
+func TestASavedCheckoutGoesWithItsOwnStateDisk(t *testing.T) {
+	f := newTrial(t)
+	own := f.save(t, f.state(1, "own"))
+	f.save(t, f.state(11, "newer"))
+	restore := func() (installed string, err error) {
+		_, err = f.controller(t).Restore(t.Context(), f.dst, saveOf(own.Manifest), func(_ context.Context, _ Target, r Restore) error {
+			data, readErr := io.ReadAll(r.State)
+			installed = string(data)
+			return readErr
+		})
+		return installed, err
+	}
+	if got, err := restore(); err != nil || got != "own" {
+		t.Fatalf("restored %q, %v; want its own", got, err)
+	}
+	f.damage(t, own.Manifest)
+	if got, err := restore(); err == nil || got != "" {
+		t.Fatalf("with its own damaged: restored %q, %v; want nothing", got, err)
+	}
+}
+
 func TestInterruptedInstall(t *testing.T) {
 	f := newTrial(t)
 	older := f.save(t, f.state(1, "fallback"))
@@ -323,7 +351,7 @@ func TestInterruptedInstall(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			calls := 0
-			p, err := f.controller(t).Restore(ctx, f.dst, func(_ context.Context, _ Target, r Restore) error {
+			p, err := f.controller(t).Restore(ctx, f.dst, saveOf{}, func(_ context.Context, _ Target, r Restore) error {
 				calls++
 				if r.Point != current {
 					t.Fatal("fell back after starting install")
