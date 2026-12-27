@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +16,9 @@ import (
 	"golang.org/x/term"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/shellquote"
 )
 
 func init() {
@@ -29,7 +30,7 @@ func init() {
 			"cloudfield machine drain <machine>\n" +
 			"cloudfield machine resume <machine> [--fingerprint <SHA256:...>]\n" +
 			"cloudfield machine rename <machine> <name>\n" +
-			"cloudfield machine remove <machine> [--yes] [--force]",
+			machineRemoveUsage,
 		example: "cloudfield machine list\n" +
 			"cloudfield machine add --address server.example:2222\n" +
 			"cloudfield machine drain big-1\n" +
@@ -43,6 +44,9 @@ func init() {
 const (
 	hostModeOn  = "on"
 	hostModeOff = "off"
+
+	poweredOffFlag     = "powered-off"
+	machineRemoveUsage = "cloudfield machine remove <machine> [--yes] [--force] [--" + poweredOffFlag + "]"
 
 	loginsReadable = "The administrator of a machine can read the logins of the sessions it runs."
 )
@@ -101,13 +105,15 @@ func runMachine(args []string) error {
 	case "remove":
 		fs := newFlagSet("machine remove")
 		yes := fs.Bool("yes", false, "remove without asking")
-		force := fs.Bool("force", false, "also remove when the newest work of its sessions cannot be saved; that work is lost")
+		var params protocol.HostRemoveParams
+		fs.BoolVar(&params.Force, "force", false, "also remove when the newest work of its sessions cannot be saved; that work is lost")
+		fs.BoolVar(&params.PoweredOff, poweredOffFlag, false, "confirm you have powered off the machine so its sessions cannot keep running")
 		name, err := parseLeadingArg(fs, args)
 		if err != nil {
-			return flagError(err, "usage: cloudfield machine remove <machine> [--yes] [--force]")
+			return flagError(err, "usage: "+machineRemoveUsage)
 		}
 		return withControl(func(c *protocol.Client) error {
-			return machineRemove(c, os.Stdout, stdin, name, *yes, *force, interactive)
+			return machineRemove(c, os.Stdout, stdin, name, params, *yes, interactive)
 		})
 	}
 	return fmt.Errorf("unknown machine command %q; %w", sub, usage)
@@ -144,12 +150,27 @@ func findMachine(c *protocol.Client, name string) (protocol.Host, error) {
 	if err != nil {
 		return protocol.Host{}, err
 	}
-	machines := list.Hosts
-	i := slices.IndexFunc(machines, func(h protocol.Host) bool { return h.Name == name || h.ID == name })
-	if i < 0 {
+	var match protocol.Host
+	var ids []string
+	for _, h := range list.Hosts {
+		if h.ID == name {
+			return h, nil
+		}
+		if h.Name == name {
+			match = h
+			ids = append(ids, h.ID)
+		}
+	}
+	if len(ids) == 0 {
 		return protocol.Host{}, fmt.Errorf(named("no machine is called %q; cloudfield machine list lists them"), name)
 	}
-	return machines[i], nil
+	if len(ids) > 1 {
+		return protocol.Host{}, fmt.Errorf("several machines are called %q (%s). Choose one by ID", name, strings.Join(ids, ", "))
+	}
+	if domain.ReservedMachineName(name) {
+		return protocol.Host{}, fmt.Errorf("%q is reserved. Use the machine's ID %s instead", name, match.ID)
+	}
+	return match, nil
 }
 
 func sessionCount(n int) string { return counted(n, "session") }
@@ -234,7 +255,7 @@ func joinCommand(address, serverVersion string) string {
 		pin = " --version v" + m[1]
 	}
 	return "curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --server --role none" +
-		pin + " && sudo cloudfield-server host join " + address
+		pin + " && sudo cloudfield-server host join " + shellquote.Quote(address)
 }
 
 func machineAdd(c *protocol.Client, w io.Writer, address string, now time.Time) error {
@@ -266,6 +287,10 @@ func setMachine(c *protocol.Client, params protocol.HostSetParams) (protocol.Hos
 func machineDrain(c *protocol.Client, w io.Writer, name string) error {
 	h, err := findMachine(c, name)
 	if err != nil {
+		return err
+	}
+	if h.Mode == "joined" {
+		_, err = fmt.Fprintf(w, "%s has never been turned on and already takes no new sessions\n", printable(h.Name))
 		return err
 	}
 	mode := hostModeOff
@@ -318,7 +343,7 @@ func machineRename(c *protocol.Client, w io.Writer, name, to string) error {
 	return err
 }
 
-func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, yes, force, interactive bool) error {
+func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, params protocol.HostRemoveParams, yes, interactive bool) error {
 	h, err := findMachine(c, name)
 	if err != nil {
 		return err
@@ -340,16 +365,30 @@ func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, y
 			return fmt.Errorf("%s was not removed", h.Name)
 		}
 	}
-	err = c.Call(protocol.MethodHostRemove, protocol.HostRemoveParams{HostID: h.ID, Force: force}, nil)
-	if !force && unsavedSessions(err) {
+	params.HostID = h.ID
+	err = c.Call(protocol.MethodHostRemove, params, nil)
+	var refused *protocol.Error
+	if !params.Force && errors.As(err, &refused) && refused.Reason() == protocol.ErrorReasonUnsavedSessions {
 		if !interactive || yes {
-			return fmt.Errorf(named("%w\nto remove it anyway and lose that work: cloudfield machine remove %s --yes --force"), err, h.ID)
+			extra := ""
+			if params.PoweredOff {
+				extra = " --" + poweredOffFlag
+			}
+			return fmt.Errorf(named("%w\nto remove it anyway and lose that work: cloudfield machine remove %s --yes --force%s"), err, h.ID, extra)
 		}
 		_, _ = fmt.Fprintf(w, "%s\nRemove %s anyway? What could not be saved is lost for good. [y/N]: ", printableLines(err.Error()), printable(h.Name))
 		if !yesAnswer(answers) {
 			return fmt.Errorf("%s was not removed", h.Name)
 		}
-		err = c.Call(protocol.MethodHostRemove, protocol.HostRemoveParams{HostID: h.ID, Force: true}, nil)
+		params.Force = true
+		err = c.Call(protocol.MethodHostRemove, params, nil)
+	}
+	if errors.As(err, &refused) && refused.Reason() == protocol.ErrorReasonMachineRunning {
+		flags := "--yes"
+		if params.Force {
+			flags += " --force"
+		}
+		return fmt.Errorf(named("%w\nPower off %s (%s) before confirming with cloudfield machine remove %s %s --%s"), err, printable(h.Name), h.ID, h.ID, flags, poweredOffFlag)
 	}
 	if err != nil {
 		return err
@@ -359,17 +398,6 @@ func machineRemove(c *protocol.Client, w io.Writer, in io.Reader, name string, y
 		_, err = fmt.Fprintln(w, "each of its sessions is in its owner's Needs you in the dashboard: Start again there goes on from its last save, on the main server")
 	}
 	return err
-}
-
-func unsavedSessions(err error) bool {
-	var refused *protocol.Error
-	if !errors.As(err, &refused) {
-		return false
-	}
-	var data struct {
-		Reason string `json:"reason"`
-	}
-	return json.Unmarshal(refused.Data, &data) == nil && data.Reason == protocol.ErrorReasonUnsavedSessions
 }
 
 // launchMachine is the machine_id for --machine: a machine's name or id, or

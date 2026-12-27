@@ -24,8 +24,9 @@ import { MachinesOff } from '@/routes/settings/add-machine'
 import { SettingRow, settingsCard, TryAgain } from '@/routes/settings/layout'
 import { gib, Room } from '@/routes/settings/room'
 import { useStore } from '@/store'
-import { useIsSuperAdmin } from '@/store/hooks'
+import { useIsSuperAdmin, useMachineManagement } from '@/store/hooks'
 import { takesNoneShort } from '@/store/machines'
+import { isTerminal, type RunRecord } from '@/store/runs'
 
 export type HostsClient = Pick<Api, 'hostList' | 'hostSet' | 'hostRemove' | 'hostWorkspaceSet' | 'hostMemberSet'>
 
@@ -52,23 +53,21 @@ const failure = cn(verbatim, 'max-h-48')
 function useChange() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  // The server named sessions it could not save, and removed nothing.
-  const [unsaved, setUnsaved] = useState(false)
+  const [reason, setReason] = useState<unknown>()
   const run = async (call: () => Promise<unknown>, done: () => void) => {
     setBusy(true)
     setError('')
-    setUnsaved(false)
     try {
       await call()
       done()
     } catch (err) {
       setError(message(err))
-      setUnsaved(err instanceof ApiError && err.data?.reason === 'unsaved_sessions')
+      setReason(err instanceof ApiError ? err.data?.reason : undefined)
     } finally {
       setBusy(false)
     }
   }
-  return { busy, error, unsaved, run }
+  return { busy, error, reason, run }
 }
 
 export function Hosts({ hosts, error, client, refresh, readAt, live, patch }: {
@@ -117,7 +116,12 @@ function heading(h: Host): string {
 }
 
 function HostSection({ host: h, client, refresh, patch }: { host: Host; client: HostsClient; refresh: () => void; patch: (change: Partial<Host> | null) => void }) {
-  const superAdmin = useIsSuperAdmin()
+  const management = useMachineManagement()
+  const superAdmin = useIsSuperAdmin() && management
+  const runs = useStore((s) => s.runs)
+  const residents = useMemo(() => Object.values(runs).filter((run) =>
+    run.machine?.id === h.id && !isTerminal(run.status) && run.sandbox && run.sandbox.state !== 'none',
+  ).slice(0, h.sessions ?? 0), [runs, h.id, h.sessions])
   const id = useId()
   const joined = h.mode === 'joined'
   const { tone, word, problem } = stateOf(h)
@@ -150,15 +154,31 @@ function HostSection({ host: h, client, refresh, patch }: { host: Host; client: 
           {joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
           {h.takes_none && <SettingRow label="Right now" help={h.takes_none} />}
           {superAdmin && <ModeRow host={h} client={client} saved={saved} onRemove={() => setRemoving(true)} />}
-          <SessionsRow host={h} />
+          <SessionsRow host={h} shown={residents} />
           <ReportRows host={h} />
           {superAdmin && <NameRow host={h} client={client} saved={saved} />}
           <CapRow host={h} client={client} saved={saved} superAdmin={superAdmin} />
-          <HomeRow host={h} client={client} saved={saved} />
+          {management && <HomeRow host={h} client={client} saved={saved} />}
           {superAdmin && <WorkspacesRow host={h} client={client} saved={saved} />}
           <ReleaseRow host={h} />
           {!joined && <FingerprintRow host={h} superAdmin={superAdmin} />}
-          {superAdmin && <RemoveRow host={h} client={client} saved={saved} joined={joined} asking={removing} setAsking={setRemoving} />}
+          {superAdmin && (
+            <SettingRow
+              label="Remove this machine"
+              help={joined ? 'If the fingerprint does not match, remove it.' : 'For a machine that is gone or that you no longer want. To empty it first, turn it off.'}
+              control={<Button size="sm" variant="secondary" onClick={() => setRemoving(true)}><Trash2 />Remove…</Button>}
+            >
+              {removing && (
+                <RemoveDialog
+                  key={JSON.stringify([h.name, h.fingerprint, h.mode, h.link, h.link_since, h.session_link_down, h.sessions, residents.map((r) => r.id)])}
+                  host={h}
+                  client={client}
+                  saved={() => saved(null)}
+                  close={() => setRemoving(false)}
+                />
+              )}
+            </SettingRow>
+          )}
         </CollapsibleContent>
       </section>
     </Collapsible>
@@ -426,10 +446,8 @@ function ReleaseRow({ host: h }: { host: Host }) {
   )
 }
 
-function SessionsRow({ host: h }: { host: Host }) {
-  const runs = useStore((s) => s.runs)
+function SessionsRow({ host: h, shown }: { host: Host; shown: RunRecord[] }) {
   const navigate = useStore((s) => s.navigate)
-  const shown = useMemo(() => Object.values(runs).filter((run) => run.machine?.id === h.id), [runs, h.id])
   const unseen = Math.max(0, (h.sessions ?? 0) - shown.length)
   return (
     <SettingRow label="Sessions" help={shown.length + unseen === 0 ? 'None on this machine.' : `${sessionCount(shown.length + unseen)} on this machine.`}>
@@ -481,43 +499,48 @@ function NameRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
   )
 }
 
-function RemoveRow({ host: h, client, saved, joined, asking, setAsking }: { host: Host; client: HostsClient; saved: (change: null) => void; joined: boolean; asking: boolean; setAsking: (asking: boolean) => void }) {
+function RemoveDialog({ host: h, client, saved, close }: { host: Host; client: HostsClient; saved: () => void; close: () => void }) {
   const change = useChange()
   const sessions = h.sessions ?? 0
-  const remove = (force: boolean) => void change.run(() => client.hostRemove(h.id, force), () => saved(null))
+  const [poweredOff, setPoweredOff] = useState(false)
+  const confirmPower = change.reason === 'machine_running'
+  const force = confirmPower || change.reason === 'unsaved_sessions'
+  const remove = () => {
+    if (confirmPower && !poweredOff) return
+    setPoweredOff(false)
+    void change.run(() => confirmPower ? client.hostRemove(h.id, true, true) : client.hostRemove(h.id, force), saved)
+  }
   return (
-    <SettingRow
-      label="Remove this machine"
-      help={joined ? 'If the fingerprint does not match, remove it.' : 'For a machine that is gone or that you no longer want. To empty it first, turn it off.'}
-      control={<Button size="sm" variant="secondary" onClick={() => setAsking(true)}><Trash2 />Remove…</Button>}
-    >
-      <Dialog open={asking} onOpenChange={(open) => !change.busy && setAsking(open)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Remove {h.name}?</DialogTitle>
-            <DialogDescription>
-              {sessions === 0
-                ? 'No session is on it. The main server refuses its key from now on.'
-                : h.link === 'connected'
-                  ? `The ${sessionCount(sessions)} on it stop. The main server saves each one first. Lost: ${lostWithMachine}.`
-                  : `It is not connected, so the ${sessionCount(sessions)} on it cannot be saved now. Lost: work after each one's last save, ${lostWithMachine}.`}
-            </DialogDescription>
-          </DialogHeader>
-          <ul className="list-disc space-y-1.5 pl-5 text-ui text-muted">
-            {sessions > 0 && <li>Each session goes to its owner's Needs you. <b className="font-medium text-text">Start again</b> there goes on from its last save, on the main server.</li>}
-            {sessions > 0 && h.link === 'connected' && <li>To lose nothing, turn the machine off instead and remove it once its sessions have ended.</li>}
-            <li>Nothing on that machine is erased. To use it again, join it with a new code.</li>
-          </ul>
-          {change.error && <p role="alert" className={failure}>{change.error}</p>}
-          {change.unsaved && <p className="text-ui text-text">Remove anyway gives up what could not be saved. That cannot be undone.</p>}
-          <DialogFooter>
-            <Button variant="secondary" disabled={change.busy} onClick={() => setAsking(false)}>Cancel</Button>
-            {change.unsaved
-              ? <Button variant="danger" busy={change.busy} onClick={() => remove(true)}>Remove anyway</Button>
-              : <Button variant="danger" busy={change.busy} onClick={() => remove(false)}>Remove machine</Button>}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </SettingRow>
+    <Dialog open onOpenChange={(open) => !open && !change.busy && close()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Remove {h.name}?</DialogTitle>
+          <DialogDescription>
+            {sessions === 0
+              ? 'No session is on it. The main server refuses its key from now on.'
+              : h.link === 'connected'
+                ? `The ${sessionCount(sessions)} on it stop. The main server saves each one first. Lost: ${lostWithMachine}.`
+                : `It is not connected, so the ${sessionCount(sessions)} on it cannot be saved now. Lost: work after each one's last save, ${lostWithMachine}.`}
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="list-disc space-y-1.5 pl-5 text-ui text-muted">
+          {sessions > 0 && <li>Each session goes to its owner's Needs you. <b className="font-medium text-text">Start again</b> there goes on from its last save, on the main server.</li>}
+          {sessions > 0 && h.link === 'connected' && <li>To lose nothing, turn the machine off instead and remove it once its sessions have ended.</li>}
+          <li>Nothing on that machine is erased. To use it again, join it with a new code.</li>
+        </ul>
+        {change.error && <p role="alert" className={failure}>{change.error}</p>}
+        {force && <p className="text-ui text-text">Remove anyway gives up what could not be saved. That cannot be undone.</p>}
+        {confirmPower && (
+          <label className="flex items-start gap-2.5 text-ui">
+            <Checkbox className="mt-0.5 shrink-0" checked={poweredOff} disabled={change.busy} onCheckedChange={(checked) => setPoweredOff(checked === true)} />
+            I’ve powered off this machine and won’t resume its old VMs.
+          </label>
+        )}
+        <DialogFooter>
+          <Button variant="secondary" disabled={change.busy} onClick={close}>Cancel</Button>
+          <Button variant="danger" busy={change.busy} disabled={confirmPower && !poweredOff} onClick={remove}>{force ? 'Remove anyway' : 'Remove machine'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

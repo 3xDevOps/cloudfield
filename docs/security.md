@@ -1730,8 +1730,9 @@ The main server checks this on every call:
 - A machine that is on takes sessions of every workspace and member that did
   not refuse it. Only you can refuse or allow it for your own sessions:
   `host.member.set` names no member.
-- The built-in assistant and every connector are refused all six methods,
-  `host.list` included.
+- The built-in assistant can read a filtered machine list through
+  `server_state` but cannot make any of the five changes above.
+  Connectors cannot call these methods or `host.list`.
 - Each change through these methods is kept in the
   [audit history](connectors.md#audit-history) with the machine's id, whoever
   made it. `cfd-server host remove` on the main server writes the

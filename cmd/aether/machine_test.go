@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,14 @@ func fakeMachines(hosts ...protocol.Host) map[string]*fakeReply {
 			}
 			return h
 		}},
+	}
+}
+
+func TestMachineJoinQuotesAddress(t *testing.T) {
+	for _, addr := range []string{"[2001:db8::1]:2222", "box$(hostname):2222"} {
+		if got := joinCommand(addr, "dev"); !strings.HasSuffix(got, "host join '"+addr+"'") {
+			t.Errorf("join command leaves %q open to shell expansion: %s", addr, got)
+		}
 	}
 }
 
@@ -69,6 +78,40 @@ func TestMachineListAndAdd(t *testing.T) {
 	}
 }
 
+func TestMachineDrainLeavesJoinedMachineUnverified(t *testing.T) {
+	replies := fakeMachines(protocol.Host{ID: "host-1", Name: "big-1", Mode: "joined", Fingerprint: "SHA256:abc"})
+	var out strings.Builder
+	err := machineDrain(fakeControlMethods(t, replies), &out, "big-1")
+	if p := replies[protocol.MethodHostSet].params(); p != nil || err == nil && out.Len() == 0 {
+		t.Fatalf("drain before verification: set %s, output %q, error %v", p, out.String(), err)
+	}
+}
+
+func TestMachineAmbiguousName(t *testing.T) {
+	a, b := protocol.Host{ID: "host-1", Name: "rack"}, protocol.Host{ID: "host-2", Name: "rack"}
+	replies := fakeMachines(a, b)
+	c := fakeControlMethods(t, replies)
+	info := protocol.ServerInfoResult{Features: []string{protocol.FeatureMachines}}
+	id, err := launchMachine(c, info, "rack")
+	if id != "" || err == nil || !strings.Contains(err.Error(), a.ID) || !strings.Contains(err.Error(), b.ID) {
+		t.Errorf("--machine rack: got %q, %v, want a refusal naming both IDs", id, err)
+	}
+	if err := machineDrain(c, io.Discard, "rack"); err == nil || replies[protocol.MethodHostSet].params() != nil {
+		t.Errorf("drain rack: got %v, set %s", err, replies[protocol.MethodHostSet].params())
+	}
+}
+
+func TestMachineReservedNameRequiresID(t *testing.T) {
+	for _, name := range []string{"server", "Main server", "Automatic", "host-2f8c1d7a90"} {
+		h := protocol.Host{ID: "host-1", Name: name}
+		replies := fakeMachines(h)
+		err := machineDrain(fakeControlMethods(t, replies), io.Discard, name)
+		if err == nil || !strings.Contains(err.Error(), h.ID) || replies[protocol.MethodHostSet].params() != nil {
+			t.Errorf("drain %q: got %v, set %s", name, err, replies[protocol.MethodHostSet].params())
+		}
+	}
+}
+
 // A machine is turned on for the first time only after its fingerprint was
 // compared, by a person or in the command.
 func TestMachineResumeComparesTheFingerprint(t *testing.T) {
@@ -101,16 +144,18 @@ func TestMachineResumeComparesTheFingerprint(t *testing.T) {
 // What could not be saved is given up only by a second answer or --force.
 func TestMachineRemove(t *testing.T) {
 	for _, tc := range []struct {
-		name, answers           string
-		yes, force, interactive bool
-		calls                   int
-		wantErr                 string
+		name, answers                       string
+		yes, force, poweredOff, interactive bool
+		calls                               int
+		wantErr                             string
 	}{
 		{name: "both answers", answers: "y\ny\n", interactive: true, calls: 2},
+		{name: "both answers after power off", answers: "y\ny\n", poweredOff: true, interactive: true, calls: 2},
 		{name: "second refused", answers: "y\nn\n", interactive: true, calls: 1, wantErr: "was not removed"},
 		{name: "first refused", answers: "n\n", interactive: true, wantErr: "was not removed"},
 		{name: "script", wantErr: "--yes is required"},
 		{name: "script with yes", yes: true, calls: 1, wantErr: "--yes --force"},
+		{name: "script after power off", yes: true, poweredOff: true, calls: 1, wantErr: "--yes --force --powered-off"},
 		{name: "force", yes: true, force: true, calls: 1},
 	} {
 		replies := fakeMachines(protocol.Host{ID: "host-1", Name: "big-1", Mode: "on", Link: "unreachable", Sessions: 2})
@@ -119,28 +164,77 @@ func TestMachineRemove(t *testing.T) {
 			calls++
 			var p protocol.HostRemoveParams
 			_ = json.Unmarshal(raw, &p)
+			if p.PoweredOff != tc.poweredOff {
+				t.Errorf("%s: call %d changed power-off confirmation: %s", tc.name, calls, raw)
+			}
 			if !p.Force {
 				return &protocol.Error{Code: protocol.CodeInvalidState, Message: "2 sessions could not be saved", Data: json.RawMessage(fmt.Sprintf(`{"reason":%q}`, protocol.ErrorReasonUnsavedSessions))}
 			}
 			return struct{}{}
 		}}
 		var out strings.Builder
-		err := machineRemove(fakeControlMethods(t, replies), &out, strings.NewReader(tc.answers), "big-1", tc.yes, tc.force, tc.interactive)
+		params := protocol.HostRemoveParams{Force: tc.force, PoweredOff: tc.poweredOff}
+		err := machineRemove(fakeControlMethods(t, replies), &out, strings.NewReader(tc.answers), "big-1", params, tc.yes, tc.interactive)
 		if calls != tc.calls || (tc.wantErr == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("%s: %d calls, %v\n%s", tc.name, calls, err, out.String())
 		}
 	}
 }
 
+func TestMachineRemoveFlags(t *testing.T) {
+	const id = "host-2f8c1d7a90"
+	for _, tc := range []struct {
+		flags             string
+		force, poweredOff bool
+	}{
+		{flags: "--yes"},
+		{flags: "--yes --force", force: true},
+		{flags: "--yes --powered-off", poweredOff: true},
+		{flags: "--yes --force --powered-off", force: true, poweredOff: true},
+	} {
+		t.Run(tc.flags, func(t *testing.T) {
+			replies := fakeMachines(protocol.Host{ID: "host-1", Name: id}, protocol.Host{ID: id, Name: "rack"})
+			remove := &fakeReply{result: struct{}{}}
+			if !tc.poweredOff {
+				remove.err = &protocol.Error{Code: protocol.CodeInvalidState, Message: "machine still running", Data: json.RawMessage(`{"reason":"machine_running"}`)}
+			}
+			replies[protocol.MethodHostRemove] = remove
+			fakeLinkedServer(t, replies)
+			err := runMachine(append([]string{"remove", id}, strings.Fields(tc.flags)...))
+			var sent map[string]any
+			if json.Unmarshal(remove.params(), &sent) != nil || sent["host_id"] != id {
+				t.Errorf("remove sent %s, error %v", remove.params(), err)
+			}
+			for field, want := range map[string]bool{"force": tc.force, "powered_off": tc.poweredOff} {
+				if value, present := sent[field]; present != want || present && value != true {
+					t.Errorf("%s should be present and true only with its flag, sent %s", field, remove.params())
+				}
+			}
+			if tc.poweredOff {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "machine still running") ||
+				strings.Contains(err.Error(), "--force") != tc.force || !strings.Contains(err.Error(), "--powered-off") || !strings.Contains(strings.ToLower(err.Error()), "power off") {
+				t.Errorf("missing refusal or power-off instructions: %v", err)
+			}
+		})
+	}
+}
+
 // An older server would drop the field and run the session itself.
 func TestLaunchMachine(t *testing.T) {
-	c := fakeControlMethods(t, fakeMachines(protocol.Host{ID: "host-1", Name: "big-1"}))
+	c := fakeControlMethods(t, fakeMachines(
+		protocol.Host{ID: "host-1", Name: "big-1"},
+		protocol.Host{ID: "host-2", Name: "host-3"},
+		protocol.Host{ID: "host-3", Name: "server"},
+	))
 	info := protocol.ServerInfoResult{ServerVersion: "v0.10.0"}
 	if _, err := launchMachine(c, info, "big-1"); err == nil || !strings.Contains(err.Error(), "update the server") {
 		t.Fatalf("older server: %v", err)
 	}
 	info.Features = []string{protocol.FeatureMachines}
-	for name, want := range map[string]string{"big-1": "host-1", "host-1": "host-1", "server": "server", "nope": ""} {
+	for name, want := range map[string]string{"big-1": "host-1", "host-1": "host-1", "host-3": "host-3", "server": "server", "nope": ""} {
 		if got, err := launchMachine(c, info, name); got != want || (want == "") != (err != nil) {
 			t.Errorf("launchMachine(%q) = %q, %v", name, got, err)
 		}

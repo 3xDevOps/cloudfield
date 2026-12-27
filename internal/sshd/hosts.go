@@ -100,6 +100,9 @@ func (s *Server) hostView(ctx context.Context, member domain.MemberID) (hostView
 // hostWire is h as v's caller sees it now.
 func (s *Server) hostWire(ctx context.Context, v hostView, h *domain.Host) protocol.Host {
 	out := v.wire(h, s.links().State(h.ID))
+	if out.Link == protocol.HostLinkConnected && s.cfg.MachineReached != nil {
+		out.SessionLinkDown = !s.cfg.MachineReached(ctx, h.ID)
+	}
 	if s.cfg.MachineTakesNone != nil {
 		out.TakesNone = s.cfg.MachineTakesNone(ctx, h.ID)
 	}
@@ -189,11 +192,16 @@ func (s *Server) hostJoinCode(ctx context.Context, member domain.MemberID, raw j
 	}
 	address := p.Address
 	if address == "" {
+		listen := s.cfg.Addr
+		if addr := s.Addr(); addr != nil {
+			listen = addr.String()
+		}
 		var err error
-		if address, err = hostproto.DefaultJoinAddress(s.cfg.Addr); err != nil {
+		if address, err = hostproto.DefaultJoinAddress(listen); err != nil {
 			return nil, rpcError(err)
 		}
-	} else if err := hostproto.CheckJoinAddress(address); err != nil {
+	}
+	if err := hostproto.CheckJoinAddress(address); err != nil {
 		return nil, invalidParams("host.join_code: " + err.Error())
 	}
 	code, err := hostproto.NewJoinCode(edgeproto.ServerID(s.hostKey.PublicKey()))
@@ -205,7 +213,7 @@ func (s *Server) hostJoinCode(ctx context.Context, member domain.MemberID, raw j
 		return nil, rpcError(err)
 	}
 	expires := time.Now().Add(hostproto.JoinCodeTTL)
-	if err := s.cfg.Store.SetHostJoinCode(ctx, hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts); err != nil {
+	if err := s.cfg.Store.SetHostJoinCode(ctx, hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts, member); err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
@@ -235,7 +243,7 @@ func (s *Server) hostSet(ctx context.Context, member domain.MemberID, raw json.R
 		change.Mode = &mode
 	}
 	if _, err := s.cfg.Store.UpdateHost(ctx, domain.HostID(p.HostID), change, member, time.Now()); err != nil {
-		if errors.Is(err, store.ErrHostName) || errors.Is(err, store.ErrHostNameTaken) {
+		if errors.Is(err, store.ErrHostName) || errors.Is(err, store.ErrHostNameTaken) || errors.Is(err, store.ErrHostNameReserved) {
 			return nil, invalidParams("host.set: " + err.Error())
 		}
 		return nil, rpcError(err)

@@ -48,18 +48,19 @@ export function MachineCallout({ run, opensUp = false, noComposer = false }: { r
       mark={<CloudOff />}
       tone="failed"
       title={`${placement.name} is gone`}
-      inline={saved ? <>Last saved at {at(saved)}</> : 'Nothing was saved'}
+      inline={saved ? <>Last saved at {at(saved)}</> : 'No files saved'}
       opensUp={opensUp}
       actions={noComposer && action && <Button size="sm" busy={action.disabled} onClick={action.act}>{action.label}</Button>}
     >
       {saved ? (
         <>
-          <p>Starts again on the main server with its files as last saved at {at(saved)}, changes included as a commit on its branch, and its conversation, which may be newer.</p>
+          <p>The main server saved the files at {at(saved)}. If the branch moved, the saved commit may be on a separate Git ref.</p>
           <p className="mt-1">Lost: later file changes, {lostWithMachine}.</p>
         </>
       ) : (
-        <p>Starts again on the main server from the last commit there{run.last_commit && <> (<span className="font-code">{run.last_commit.slice(0, 9)}</span>)</>}, with a new conversation. Nothing was saved from {placement.name}.</p>
+        <p>Starts again on the main server from the last commit there{run.last_commit && <> (<span className="font-code">{run.last_commit.slice(0, 9)}</span>)</>}. No files were saved from {placement.name}.</p>
       )}
+      <p className="mt-1">The agent may start a new conversation. After restarting, check the timeline for any separate Git ref, omitted work or new conversation.</p>
       {saveError}
     </CalloutRow>
   )

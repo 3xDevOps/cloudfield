@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import { MachinePicker } from '@/components/launch/machine-picker'
 import { MachineLabel } from '@/components/machine-label'
 import { ApiError, api } from '@/lib/api'
 import type { Host, Run } from '@/lib/types'
@@ -22,6 +23,17 @@ const on = (machine?: Partial<NonNullable<Run['machine']>>, fields: Parameters<t
 const joined = () => useStore.setState({ machines: [{ id: 'host-1', name: 'big-1' } as Host], mainServerName: 'Main server' })
 
 describe('MachineLabel', () => {
+  it.each(['Main server', 'Automatic', 'server'])('labels a joined machine named %s with its ID in the picker and badge', (name) => {
+    const machine = { id: 'host-1', name, mode: 'on', link: 'connected', home_allowed: true } as Host
+    useStore.setState({ machines: [machine], mainServerName: 'Main server' })
+    render(<>
+      <MachinePicker machines={[machine]} mainName="Main server" value={machine.id} onChange={vi.fn()} />
+      <MachineLabel run={on({ name })} />
+    </>)
+    expect(screen.getByRole('combobox', { name: 'Machine' }).textContent).toContain(machine.id)
+    expect(screen.getByTitle(/Machine: .*host-1/)).toBeDefined()
+  })
+
   it('names every session\u2019s place once a machine has joined, and nothing before', () => {
     const { container, rerender } = render(<MachineLabel run={on()} />)
     expect(container.textContent).toBe('')
@@ -57,7 +69,7 @@ describe('MachineCallout', () => {
     useStore.setState({ runs: { run_1: lost } })
     const start = vi.spyOn(api, 'runStartElsewhere').mockRejectedValueOnce(new ApiError(503, 'the main server has no room'))
     render(<MachineCallout run={lost} noComposer />)
-    expect(screen.getByText(/Nothing was saved from old-name\./).textContent).toMatch(/^Starts again on the main server from the last commit there \(012345678\)/)
+    expect(screen.getByText(/No files were saved from old-name\./).textContent).toMatch(/^Starts again on the main server from the last commit there \(012345678\)/)
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start again' })))
     expect(start).toHaveBeenCalledWith('run_1')
     expect(composerDraft('run_1').error).toContain('the main server has no room')
@@ -72,6 +84,8 @@ describe('MachineCallout', () => {
     render(<MachineCallout run={on({ state: 'lost', saved_at: '2026-11-11T09:00:00Z' })} noComposer />)
     expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull()
     expect(screen.getByText(/^Lost: later file changes, files Git ignores such as \.env/)).toBeDefined()
+    expect(document.body.textContent).toMatch(/timeline/i)
+    expect(document.body.textContent).toMatch(/new conversation/i)
   })
 
   it('leaves Start again to the message box where one is on screen', () => {
@@ -93,21 +107,5 @@ describe('a session on a joined machine', () => {
     expect(lost?.reason(on({ state: 'lost' }, mine), ctx)).toBe('old-name is gone. Start again to go on from the last save.')
     expect(needsYou(on({ state: 'lost' }, mine), { ...ctx, viewerID: 'mem_2' })).toBeUndefined()
     expect(needsYou(on({ state: 'unreachable' }, mine), { ...ctx, pausedRuns: {} })).toBeUndefined()
-  })
-
-  it('follows each read of the machines, since the server sends no event for one', () => {
-    useStore.setState({ runs: { run_1: on({}) } })
-    const read = (hosts: Partial<Host>[]) => act(() => useStore.getState().setMachines({ hosts: hosts as Host[] }))
-    const state = () => useStore.getState().runs.run_1?.machine?.state
-    read([{ id: 'host-1', name: 'big-1', link: 'unreachable', link_since: '2026-11-11T09:00:00Z' }])
-    expect(state()).toBe('unreachable')
-    read([{ id: 'host-1', name: 'big-1', link: 'connected' }])
-    expect(state()).toBe('connected')
-    const moves = useStore.getState().machineMoves
-    read([{ id: 'host-1', name: 'big-1', link: 'connected' }])
-    expect(useStore.getState().machineMoves).toBe(moves)
-    read([])
-    expect(state()).toBe('lost')
-    expect(useStore.getState().machineMoves).toBe(moves + 1)
   })
 })

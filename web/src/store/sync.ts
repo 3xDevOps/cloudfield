@@ -304,7 +304,7 @@ export async function hydrate(
       store.getState().resetNotes()
       store.getState().resetAssistant()
       store.getState().setLinear(null)
-      store.setState({ machines: [], mainServerName: '', machinesOff: '' })
+      store.setState({ machines: [], mainServerName: '', machinesOff: '', retryMachines: false })
       store.setState({ invitations: null, revokingInvitations: [], agentModels: {}, mergedInto: {}, deletingRuns: {}, laneHistory: {}, laneBudget: historyBudget, watches: {}, watchNotices: {}, watchesFor: null, closeConfirmation: null, waitingLaunches: {}, ownLaunches: [] })
     }
     s.setCapabilities(capabilities)

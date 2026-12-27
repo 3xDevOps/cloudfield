@@ -21,7 +21,7 @@ import (
 func joinTestHost(t *testing.T, e *testEnv, name string) *domain.Host {
 	t.Helper()
 	ctx := context.Background()
-	if err := e.db.SetHostJoinCode(ctx, "hash-"+name, time.Now().Add(time.Hour), 5); err != nil {
+	if err := e.db.SetHostJoinCode(ctx, "hash-"+name, time.Now().Add(time.Hour), 5, ""); err != nil {
 		t.Fatal(err)
 	}
 	h := &domain.Host{Name: name, PublicKey: string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey()))}
@@ -339,6 +339,10 @@ func TestHostJoinCode(t *testing.T) {
 	asSuperAdmin(t, e)
 	ctx := context.Background()
 	super := e.srv.Local(e.member.ID)
+	var info protocol.ServerInfoResult
+	if err := controlClient(t, e).Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil || !slices.Contains(info.Features, protocol.FeatureMachineManagement) {
+		t.Fatalf("machine management: %v, %v", info.Features, err)
+	}
 	newCode := func(address string) (protocol.HostJoinCodeResult, *protocol.Error) {
 		t.Helper()
 		raw, perr := hostCall(t, super, protocol.MethodHostJoinCode, protocol.HostJoinCodeParams{Address: address})
@@ -355,13 +359,17 @@ func TestHostJoinCode(t *testing.T) {
 			t.Errorf("host.join_code %q = %v", bad, perr)
 		}
 	}
+	want, err := hostproto.DefaultJoinAddress(e.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
 	first, perr := newCode("")
-	if perr != nil || first.Address == "" {
-		t.Fatalf("host.join_code = %+v, %v; want the server's own address", first, perr)
+	if perr != nil || first.Address != want {
+		t.Fatalf("join address = %q, %v; want %q", first.Address, perr, want)
 	}
 	second, perr := newCode("server.example:2222")
 	if perr != nil || second.Address != "server.example:2222" || time.Until(second.ExpiresAt) <= 0 {
-		t.Fatalf("host.join_code = %+v, %v", second, perr)
+		t.Fatalf("join address %q expires at %v, %v", second.Address, second.ExpiresAt, perr)
 	}
 	if _, id, err := hostproto.ParseJoinCode(second.Code); err != nil || id != edgeproto.ServerID(e.srv.HostKey().PublicKey()) {
 		t.Fatalf("code names server %q, %v", id, err)
@@ -419,5 +427,69 @@ func TestAttentionListsASessionWhoseMachineWasRemoved(t *testing.T) {
 	}
 	if it, ok := listed(bob.ID); ok {
 		t.Fatalf("another member's item = %+v", it)
+	}
+}
+
+type demoteAfterHostCheck struct {
+	store.Store
+	demote func()
+}
+
+func (s demoteAfterHostCheck) GetMember(ctx context.Context, id domain.MemberID) (*domain.Member, error) {
+	m, err := s.Store.GetMember(ctx, id)
+	s.demote()
+	return m, err
+}
+
+func TestHostJoinCodeRequiresTheRoleAtWrite(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	_, other := addMember(t, e, "Lee", domain.RoleSuperAdmin, false)
+	ctx := t.Context()
+	if err := e.db.SetHostJoinCode(ctx, "original", time.Now().Add(time.Minute), 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{cfg: e.srv.cfg, hostKey: e.srv.hostKey}
+	s.cfg.Store = demoteAfterHostCheck{s.cfg.Store, func() {
+		if _, err := e.db.SetMemberRole(ctx, e.member.ID, domain.RoleAdmin, other.ID); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if _, perr := s.hostJoinCode(ctx, e.member.ID, json.RawMessage(`{"address":"server.example:2222"}`)); perr == nil {
+		t.Error("join code replaced after the role changed")
+	}
+	if err := e.db.JoinHost(ctx, "original", &domain.Host{Name: "studio", PublicKey: string(ssh.MarshalAuthorizedKey(newSigner(t).PublicKey()))}, time.Now()); err != nil {
+		t.Fatalf("original code: %v", err)
+	}
+}
+
+func TestHostJoinCodeChecksTheDefaultAddress(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	asSuperAdmin(t, e)
+	s := &Server{cfg: e.srv.cfg, hostKey: e.srv.hostKey}
+	s.cfg.Addr = ":0"
+	if _, perr := s.hostJoinCode(t.Context(), e.member.ID, json.RawMessage(`{}`)); perr == nil || !strings.Contains(perr.Message, "want the host:port") {
+		t.Fatalf("default address: %v", perr)
+	}
+}
+
+func TestHostListTracksTheSessionLinkBetweenHeartbeats(t *testing.T) {
+	t.Parallel()
+	s := &Server{hosts: newHostRegistry()}
+	h := &domain.Host{ID: "host-a", Mode: domain.HostOn}
+	at := time.Now()
+	s.hosts.hosts[h.ID] = &hostLink{control: &hostConn{}, heard: at, up: at}
+	for _, reached := range []bool{true, false, true} {
+		s.cfg.MachineReached = func(context.Context, domain.HostID) bool { return reached }
+		got := s.hostWire(t.Context(), hostView{}, h)
+		raw, err := json.Marshal(got)
+		var state struct {
+			Down bool `json:"session_link_down"`
+		}
+		if err != nil || json.Unmarshal(raw, &state) != nil || got.Link != protocol.HostLinkConnected || state.Down == reached {
+			t.Fatalf("session link reachable %v, host link %s, session link down %v, %v", reached, got.Link, state.Down, err)
+		}
 	}
 }

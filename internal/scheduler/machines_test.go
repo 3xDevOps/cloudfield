@@ -42,7 +42,7 @@ func newMachineEnv(t *testing.T, mode domain.HostMode) (*testEnv, *fakeMachines,
 
 func joinMachine(t *testing.T, e *testEnv, mode domain.HostMode) *domain.Host {
 	t.Helper()
-	if err := e.db.SetHostJoinCode(t.Context(), "hash", time.Now().Add(time.Hour), 1); err != nil {
+	if err := e.db.SetHostJoinCode(t.Context(), "hash", time.Now().Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	h := &domain.Host{Name: "rack", PublicKey: testPublicKey(t)}

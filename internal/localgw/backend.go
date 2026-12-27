@@ -273,6 +273,8 @@ const transferTimeout = 15 * time.Minute
 
 func callBound(method string) time.Duration {
 	switch method {
+	case protocol.MethodHostRemove:
+		return protocol.HostRemoveSaveTimeout + callTimeout
 	case protocol.MethodRunSubscriptionSwitch, protocol.MethodRunHarnessSwitch:
 		return protocol.RunSubscriptionSwitchTimeout + callTimeout
 	case protocol.MethodAgentInstall:

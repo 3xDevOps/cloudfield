@@ -373,7 +373,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   }
 
   if (!finished && maySteer) {
-    if (!run.resume_waiting && (paused === true || canResumeOpen(run))) {
+    if (run.machine?.state !== 'lost' && !run.resume_waiting && (paused === true || canResumeOpen(run))) {
       list.push({
         id: 'resume',
         label: 'Resume session',

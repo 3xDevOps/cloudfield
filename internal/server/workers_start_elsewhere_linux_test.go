@@ -61,7 +61,7 @@ func TestASessionOfARemovedMachineStartsHereByItsCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := &domain.Host{Name: "studio", PublicKey: string(ssh.MarshalAuthorizedKey(key))}
-	if err = errors.Join(s.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1), s.db.JoinHost(ctx, "hash", host, time.Now())); err != nil {
+	if err = errors.Join(s.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1, ""), s.db.JoinHost(ctx, "hash", host, time.Now())); err != nil {
 		t.Fatal(err)
 	}
 	session := func(machine domain.HostID, status domain.RunStatus) domain.RunID {

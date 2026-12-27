@@ -18,13 +18,14 @@ import { Hosts, type HostsClient } from '@/routes/settings/hosts'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { gib, Room } from '@/routes/settings/room'
 import { useStore } from '@/store'
-import { useCapability, useIsSuperAdmin } from '@/store/hooks'
+import { useCapability, useIsSuperAdmin, useMachineManagement } from '@/store/hooks'
 import { useKept } from '@/store/kept'
+import { loadMachines } from '@/store/machines'
 
 /** The same pace as Insights › System, which polls system.stats every 5 seconds. */
 const readEveryMs = 5000
 
-type CapacityClient = Pick<Api, 'serverCapacity'> & Partial<HostsClient & Pick<Api, 'hostJoinCode'>>
+type CapacityClient = Pick<Api, 'serverCapacity'> & Partial<HostsClient & Pick<Api, 'hostJoinCode' | 'runGet'>>
 
 /** Reads with `read` while the page is visible and connected, less often after a failure; null reads nothing. */
 function usePolled<T>(key: string, read: ((signal: AbortSignal) => Promise<T>) | null) {
@@ -100,12 +101,14 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   const hosting = offered ? hostsClient(client) : null
   const superAdmin = useIsSuperAdmin()
   const mainName = useStore((s) => s.mainServerName)
-  const mayAdd = useCapability().hasMethod('host.join_code') && superAdmin
+  const viewer = useStore((s) => s.identityKey)
+  const management = useMachineManagement()
+  const mayAdd = useCapability().hasMethod('host.join_code') && superAdmin && management
   const listHosts = hosting?.hostList
-  const readHosts = useMemo(() => (listHosts ? (signal: AbortSignal) => listHosts(signal).then((list) => {
-    useStore.getState().setMachines(list)
-    return list.hosts
-  }) : null), [listHosts])
+  const runGet = client.runGet
+  const readHosts = useMemo(() => listHosts
+    ? (signal: AbortSignal) => loadMachines(useStore, { hostList: listHosts, runGet }, signal)
+    : null, [listHosts, runGet])
   const hosts = usePolled<Host[]>('machines:hosts', readHosts)
   // With no host, nor a failed read of them, the page is the one machine it always was. A server without hosts
   // answers method not found, also when the gateway lists every method.
@@ -116,7 +119,7 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   const joinCode = client.hostJoinCode
   const hostList = listed && hosting && (
     <Hosts
-      key="hosts"
+      key={`hosts:${viewer}`}
       hosts={hosts.result}
       error={hosts.error}
       client={hosting}
@@ -138,7 +141,7 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
           <SettingRow label="Machine capacity" help={error ? null : live ? 'Reading the machine…' : 'Not connected to the server, so the machine is not read.'}>{failed}</SettingRow>
         </SettingsSection>
       )
-  const add = mayAdd && !unknown && joinCode && <AddMachine key="add" client={{ hostJoinCode: joinCode }} />
+  const add = mayAdd && !unknown && joinCode && <AddMachine key={`add:${viewer}`} client={{ hostJoinCode: joinCode }} />
   // Keyed, so an open dialog or a draft stays when the first machine joins and the order changes.
   return <>{listed ? [hostList, add, machine] : [machine, add]}{result && <History r={result} />}</>
 }

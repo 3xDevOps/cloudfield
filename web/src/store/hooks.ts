@@ -239,6 +239,10 @@ export function useAwakeSettings(): boolean {
   return useStore((s) => !!s.info?.features?.includes('awake-settings'))
 }
 
+export function useMachineManagement(): boolean {
+  return useStore((s) => !!s.info?.features?.includes('machine-management'))
+}
+
 /** Whether the server's assistant-actions option is on: the Assistant's daily actions and the person's own parts of them, such as Annotate. */
 export function useAssistantActions(): boolean {
   return useStore((s) => !!s.info?.features?.includes('assistant-actions'))

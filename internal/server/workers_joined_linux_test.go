@@ -123,7 +123,7 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1); err != nil {
+	if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	host := &domain.Host{Name: "studio", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}

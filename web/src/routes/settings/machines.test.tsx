@@ -325,10 +325,12 @@ describe('Machines with hosts', () => {
   /** The page without what differs between two renders of it: generated ids and the time of the read. */
   const page = () => document.body.innerHTML.replace(/_r_\w+_/g, 'id').replace(/(datetime|title)="[^"]*"/g, '$1=""')
 
-  async function showHosts(client: ReturnType<typeof hostsClient>, member = alice, methods = ['server.capacity', 'host.list']) {
+  const features = ['machines', 'machine-management']
+  async function showHosts(client: ReturnType<typeof hostsClient>, member = alice, methods = ['server.capacity', 'host.list'], offered = features) {
     seed()
     useStore.setState({
-      info: { ...serverInfo, member },
+      identityKey: member.id,
+      info: { ...serverInfo, member, features: offered },
       capabilities: { gateway: 'remote', methods, ws: [] },
       workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace },
     })
@@ -362,6 +364,14 @@ describe('Machines with hosts', () => {
     await act(async () => {})
     expect(client.hostList).toHaveBeenCalled()
     expect(page()).toBe(today)
+  })
+
+  test('a wildcard gateway can list machines without offering the super admin unsupported changes', async () => {
+    await showHosts(hostsClient([host()]), alice, ['*'], ['machines'])
+    expect(screen.getByRole('region', { name: 'build-box' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Add machine…' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Remove…' })).toBeNull()
   })
 
   test('a super admin compares the fingerprint, turns a joined host on, sets its cap and workspaces, and removes it', async () => {
@@ -505,9 +515,16 @@ describe('Machines with hosts', () => {
     const client = hostsClient([host({ mode: 'off', sessions: 3, takes_none: 'Takes no new session: it has no free disk.', link: 'unreachable', link_since: '2026-11-27T09:30:00Z' })])
     client.hostRemove.mockRejectedValueOnce(new ApiError(409, '3 sessions could not be saved', -32002, { reason: 'unsaved_sessions' }))
     await showHosts(client)
-    const here = run({ id: 'run_1', title: 'Fix the login page', machine: { id: 'host-0123456789', name: 'build-box', state: 'unreachable' } })
-    act(() => useStore.setState({ runs: { run_1: toRecord(here) } }))
+    const machine = { id: 'host-0123456789', name: 'build-box', state: 'unreachable' } as const
+    act(() => useStore.setState({ runs: {
+      run_1: toRecord(run({ id: 'run_1', title: 'Fix the login page', machine, sandbox: { state: 'awake' } })),
+      run_2: toRecord(run({ id: 'run_2', title: 'Released session', machine, sandbox: { state: 'none' } })),
+      run_3: toRecord(run({ id: 'run_3', title: 'Ended session', machine, status: 'completed', sandbox: { state: 'none' } })),
+    } }))
     const card = within(screen.getByRole('region', { name: 'build-box' }))
+    expect(card.getByText('Fix the login page')).toBeDefined()
+    expect(card.queryByText('Released session')).toBeNull()
+    expect(card.queryByText('Ended session')).toBeNull()
     expect(card.getByText('Off, 3 sessions left')).toBeDefined()
     expect(card.getByText('Takes no new session: it has no free disk.')).toBeDefined()
     expect(card.getByText('And 2 in workspaces you do not reach.')).toBeDefined()
@@ -520,6 +537,72 @@ describe('Machines with hosts', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Remove anyway' }))
     await act(async () => {})
     expect(client.hostRemove).toHaveBeenLastCalledWith('host-0123456789', true)
+  })
+
+  test.each(['Cancel', 'Escape', 'another session arrives'])('a refusal no longer authorizes discarding work after %s', async (exit) => {
+    const machine = host({ mode: 'off', link: 'unreachable', sessions: 1 })
+    const client = hostsClient([machine])
+    client.hostRemove.mockRejectedValueOnce(new ApiError(409, 'Could not save the session', -32002, { reason: 'unsaved_sessions' }))
+    await showHosts(client)
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    click('Remove…')
+    await act(async () => click('Remove machine'))
+    expect(screen.getByRole('button', { name: 'Remove anyway' })).toBeDefined()
+    if (exit === 'another session arrives') {
+      client.hostList.mockResolvedValueOnce({ hosts: [{ ...machine, sessions: 2 }] })
+      await act(async () => useStore.setState({ connection: 'offline' }))
+      await act(async () => useStore.setState({ connection: 'live' }))
+    } else {
+      if (exit === 'Escape') fireEvent.keyDown(document, { key: 'Escape' })
+      else click('Cancel')
+      expect(screen.queryByRole('dialog')).toBeNull()
+    }
+    if (!screen.queryByRole('dialog')) click('Remove…')
+    expect(screen.queryByRole('button', { name: 'Remove anyway' })).toBeNull()
+    await act(async () => click('Remove machine'))
+    expect(client.hostRemove).toHaveBeenLastCalledWith(machine.id, false)
+  })
+
+  test('giving up unsaved work and confirming the machine is powered off need separate answers each time', async () => {
+    const machine = host({ mode: 'off', link: 'unreachable', sessions: 1 })
+    const client = hostsClient([machine])
+    await showHosts(client)
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    const name = 'I’ve powered off this machine and won’t resume its old VMs.'
+    for (const cancel of [true, false]) {
+      client.hostRemove
+        .mockRejectedValueOnce(new ApiError(409, 'Could not save the session', -32002, { reason: 'unsaved_sessions' }))
+        .mockRejectedValueOnce(new ApiError(409, 'The machine may still be running', -32002, { reason: 'machine_running' }))
+      click('Remove…')
+      expect(screen.queryByRole('checkbox', { name })).toBeNull()
+      await act(async () => click('Remove machine'))
+      expect(client.hostRemove).toHaveBeenLastCalledWith(machine.id, false)
+      await act(async () => click('Remove anyway'))
+      expect(client.hostRemove).toHaveBeenLastCalledWith(machine.id, true)
+      expect(screen.getByRole('alert').textContent).toBe('The machine may still be running')
+      const check = screen.getByRole('checkbox', { name, checked: false })
+      expect(screen.getByRole('button', { name: 'Remove anyway' }).hasAttribute('disabled')).toBe(true)
+      fireEvent.click(check)
+      await act(async () => click(cancel ? 'Cancel' : 'Remove anyway'))
+    }
+    expect(client.hostRemove).toHaveBeenCalledTimes(5)
+    expect(client.hostRemove).toHaveBeenLastCalledWith(machine.id, true, true)
+  })
+
+  test.each(['visible', 'pending'])('a new super admin cannot see the previous admin’s %s join code', async (state) => {
+    const client = hostsClient([])
+    const pending = Promise.withResolvers<Awaited<ReturnType<Api['hostJoinCode']>>>()
+    if (state === 'pending') client.hostJoinCode.mockReturnValueOnce(pending.promise)
+    await showHosts(client, alice, ['server.capacity', 'host.list', 'host.join_code'])
+    fireEvent.click(screen.getByRole('button', { name: 'Add machine…' }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Make a join code' })))
+    expect(client.hostJoinCode).toHaveBeenCalledOnce()
+    if (state === 'visible') expect(screen.getByText('srv-secret')).toBeDefined()
+    await act(async () => useStore.setState({ identityKey: bob.id, info: { ...serverInfo, features, member: { ...bob, role: 'super_admin' } } }))
+    await act(async () => pending.resolve({ code: 'srv-secret', address: 'main:2222', expires_at: '2026-11-27T10:30:00Z' }))
+    expect(screen.queryByText('srv-secret')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add machine…' })).toBeDefined()
   })
 
   test('a super admin adds a machine on a server with none, and a member cannot', async () => {
@@ -544,6 +627,7 @@ describe('Machines with hosts', () => {
   })
 
   test('the join command pins a release and nothing else', () => {
+    expect(joinCommand('[2001:db8::1]:2222', 'dev')).toContain("host join '[2001:db8::1]:2222'")
     expect(joinCommand('a:2222', 'v0.11.0-nightly.233 (60eac5d)')).toContain('--role none --version v0.11.0-nightly.233 && sudo')
     expect(joinCommand('a:2222', 'dev')).toContain('--role none && sudo')
   })

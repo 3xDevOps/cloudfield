@@ -7,8 +7,9 @@ and your team stay on the main server.
 
 **Developer nightly only.** This requires a newer build than v0.12.0.
 
-A joined machine must run Linux with KVM; laptops, macOS and Windows come
-later. It connects out to the main server over SSH, so it needs no open port.
+Only Linux machines with KVM can join and run sessions. On macOS or Windows
+you can use the dashboard and CLI to start sessions on the Linux machines.
+A joined machine connects to the main server over SSH and needs no open port.
 
 > The root user of a joined machine can read the logins of the sessions it
 > runs. Join only machines you control.
@@ -55,7 +56,8 @@ Over a tailnet it must be a [tagged node](networking.md#joined-machines-on-a-tai
 
 2. Run the command it shows on the new machine, and paste the code when it
    asks. It also asks for the machine's name, with its hostname as the
-   default. The command installs `cloudfield-server` and the packages it
+   default. Choose a unique name. `server`, `Main server`, `Automatic` and
+   names that look like machine IDs are reserved. The command installs `cloudfield-server` and the packages it
    needs, joins the machine and starts `aether-host.service`. It ends with
    the machine's fingerprint, `SHA256:...`.
 
@@ -86,7 +88,10 @@ NAME   NEW SESSIONS  CONNECTION  SESSIONS  CPUS  MEMORY FREE         DISK FREE  
 big-1  on            connected   0         192   701.3 of 755.0 GiB  2901.4 of 3000.0 GiB  host-2f8c1d7a90
 ```
 
-Then start a session on it:
+Use the ID from this list if a machine has an old reserved name or shares
+a name with another machine.
+
+To start a session on a specific machine, run
 
 ```sh
 cfd session "print the hostname" --agent claude --machine big-1
@@ -143,9 +148,11 @@ each goes to its owner's Needs you, to
 a session cannot be saved, the removal stops and names it. You can then remove
 the machine anyway, which gives that work up.
 
-If a joined machine is a virtual machine that its host has paused and you
-remove it meanwhile, its sessions can run there for up to about a minute after
-the host resumes it. A machine that suspends itself is not affected.
+If the machine cannot confirm its sessions have stopped, power it off and
+make sure its old VMs will never resume. Pausing the machine is insufficient.
+Confirm the power-off in the dashboard or add `--powered-off` to the removal
+command. Separately, `--force` accepts the loss of work the server could
+not save. If you cannot power the machine off, wait for it to reconnect.
 
 Nothing on the machine is erased. Its old sessions stay stopped there. To use
 the machine again, run `sudo cfd-server host status` on it: it prints the
@@ -170,13 +177,19 @@ from its last save. For now it cannot go to another joined machine.
 
 | Comes back | Is lost |
 | --- | --- |
-| Its files as last saved: commits, stashes, and changed and untracked files, which come back as a commit on the session's branch | File changes after that save |
-| The agent's conversation, which can be newer than the files | Files Git ignores, such as `.env`, `node_modules` and build output |
+| Commits, stashes and the changed and untracked files included in the last save | File changes after that save |
+| The agent’s conversation if saved with its state | Files Git ignores, such as `.env`, `node_modules` and build output |
 | | Installed packages, `/tmp` and anything else outside the checkout |
 | | Running processes |
 
-If nothing was saved, the session starts from the last commit the main server
-has, with a new conversation.
+Check the session timeline for any files the save left out. The main server
+puts the saved files in a commit on the session’s branch. If the branch
+advanced, the checkout keeps its newer tip and the timeline names the
+separate Git ref for the saved commit. Keep that commit before deleting
+the session.
+
+Without a file save, the checkout starts from the last commit the main
+server has. The agent may start a new conversation even when files return.
 
 ### After you restore the main server from a backup
 

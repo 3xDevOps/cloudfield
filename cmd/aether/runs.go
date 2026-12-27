@@ -235,7 +235,7 @@ func indexAttention(items []protocol.AttentionItem) runAttention {
 }
 
 func (a runAttention) needs(r protocol.Run) bool {
-	return !r.Paused && (len(a[r.ID]) != 0 || needsYou(r))
+	return !r.Paused && len(a[r.ID]) != 0 || sessionNeedsYou(r)
 }
 
 func workspaceNames(c *protocol.Client) (map[string]string, error) {
@@ -683,7 +683,22 @@ func normalizeActivity(r *protocol.Run, listed protocol.AttentionListResult) {
 
 // attention.list leaves out a run only another member can answer.
 func waitsOnAnother(r protocol.Run, items []protocol.AttentionItem) bool {
-	return needsYou(r) && !slices.ContainsFunc(items, func(it protocol.AttentionItem) bool { return it.RunID == r.ID })
+	return sessionNeedsYou(r) && !slices.ContainsFunc(items, func(it protocol.AttentionItem) bool { return it.RunID == r.ID })
+}
+
+func sessionNeedsYou(r protocol.Run) bool {
+	if r.Machine != nil && domain.RunStatus(r.Status).Live() {
+		switch r.Machine.State {
+		case protocol.RunMachineLost:
+			return true
+		case protocol.RunMachineUnreachable:
+			// The server reports working agents as disconnected during an outage.
+			if r.Activity == string(domain.ActivityDisconnected) {
+				r.Activity = ""
+			}
+		}
+	}
+	return needsYou(r)
 }
 
 // needsYou selects the runs that need a member, by the rule push

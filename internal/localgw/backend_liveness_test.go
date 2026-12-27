@@ -658,3 +658,9 @@ func relay(dst io.Writer, src io.Reader, silent <-chan struct{}, pace time.Durat
 		}
 	}
 }
+
+func TestRemovingAMachineAllowsTimeForTheLastSave(t *testing.T) {
+	if bound := callBound(protocol.MethodHostRemove); bound <= 2*time.Minute {
+		t.Fatalf("host.remove has %v for a two-minute final save", bound)
+	}
+}

@@ -39,7 +39,7 @@ const (
 	// saveLimit ends one save, and lastSaveLimit all that is done to save a
 	// machine's sessions before it is removed.
 	saveLimit     = 10 * time.Minute
-	lastSaveLimit = 2 * time.Minute
+	lastSaveLimit = protocol.HostRemoveSaveTimeout
 	// listLimit bounds one machine's list of its sandboxes, and settleEvery
 	// is how soon a session another operation holds is asked for again.
 	listLimit   = 30 * time.Second

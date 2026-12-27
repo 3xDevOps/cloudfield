@@ -3090,6 +3090,7 @@ export interface Host {
   release?: string
   protocol?: number
   link: 'connected' | 'unreachable' | 'never'
+  session_link_down?: boolean
   link_since?: string
   round_trip_ms?: number
   needs_update?: boolean

@@ -52,6 +52,7 @@ import { Tip } from '@/routes/run/composer-box'
 import { type RootState, sameIdentity, useStore } from '@/store'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
+import { loadMachines } from '@/store/machines'
 import { useLoginUsage } from '@/components/agents/agent-usage'
 import { useCapability, useCommandName, useIsWorkspaceAdmin, useLoginsServer, useSelf } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
@@ -120,7 +121,11 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const [machine, setMachine] = useState(restored?.machine ?? '')
   const machinesOff = useStore((s) => s.machinesOff)
   const pickable = machinesOff ? [] : launchMachines(joined)
-  const machineOffered = (features?.includes(machinesFeature) ?? false) && (pickable.length > 0 || machine !== '')
+  const canChooseMachine = features?.includes(machinesFeature) ?? false
+  useEffect(() => {
+    if (open && canChooseMachine) void loadMachines(useStore, api).catch(() => {})
+  }, [open, canChooseMachine])
+  const machineOffered = canChooseMachine && (pickable.length > 0 || machine !== '')
   const permissionOffered = features?.includes(permissionFeature) ?? false
   const launchWaits = features?.includes(launchWaitFeature) ?? false
   const [permission, setPermission] = useState<Permission>(restored?.permission ?? 'default')

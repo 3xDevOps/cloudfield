@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { verbatim } from '@/components/update-banner-shared'
 import type { Api } from '@/lib/api'
 import { bareVersion, clockTime, message } from '@/lib/format'
+import { shellQuote } from '@/lib/shell'
 import type { HostJoinCode } from '@/lib/types'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
@@ -18,7 +19,7 @@ const installer = 'https://raw.githubusercontent.com/3xDevOps/cloudfield/main/sc
 /** What the new machine runs: the installer, pinned to the server's release where it runs one, then the join. */
 export function joinCommand(address: string, serverVersion: string): string {
   const release = /^\d+\.\d+\.\d+(?:-(?:beta|nightly)\.\d+)?(?= |$)/.exec(bareVersion(serverVersion))?.[0]
-  return `curl -fsSL ${installer} | sh -s -- --server --role none${release ? ` --version v${release}` : ''} && sudo cloudfield-server host join ${address}`
+  return `curl -fsSL ${installer} | sh -s -- --server --role none${release ? ` --version v${release}` : ''} && sudo cloudfield-server host join ${shellQuote(address)}`
 }
 
 /** The server's sentence on why no session runs on a joined machine, and every command it names as one to copy, the restart last. */

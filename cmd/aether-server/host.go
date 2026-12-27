@@ -265,7 +265,7 @@ func hostJoinCode(ctx context.Context, w io.Writer, dataDir, address string, now
 	}
 	defer db.Close() //nolint:errcheck // the code is committed before Close
 	expires := now.Add(hostproto.JoinCodeTTL)
-	if err := db.SetHostJoinCode(ctx, hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts); err != nil {
+	if err := db.SetHostJoinCode(ctx, hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts, ""); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(w, "join code: %s\n(%s, %d attempts; it replaces any earlier code)\n", normalized, validFor(expires, now), hostproto.JoinCodeAttempts)

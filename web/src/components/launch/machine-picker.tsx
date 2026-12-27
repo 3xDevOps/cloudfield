@@ -7,7 +7,7 @@ import { api } from '@/lib/api'
 import { mainServer, type Host, type ServerCapacity } from '@/lib/types'
 import { gib } from '@/routes/settings/room'
 import { useStore } from '@/store'
-import { loadMachines, takesNoneShort } from '@/store/machines'
+import { loadMachines, machineName, takesNoneShort } from '@/store/machines'
 
 const automatic = 'automatic'
 
@@ -39,7 +39,8 @@ export function MachinePicker({ machines, mainName, value, onChange, disabled }:
     void loadMachines(useStore, api).catch(() => {})
     void api.serverCapacity().then(setMain, () => {})
   }
-  const chosen = value === '' ? 'Automatic' : value === mainServer ? mainName : machines.find((machine) => machine.id === value)?.name ?? value
+  const selected = machines.find((machine) => machine.id === value)
+  const chosen = value === '' ? 'Automatic' : value === mainServer ? mainName : selected ? machineName(selected, mainName) : value
   return (
     <Select value={value || automatic} onValueChange={(id) => onChange(id === automatic ? '' : id)} onOpenChange={(open) => open && read()} disabled={disabled}>
       {/* On a wrapper, since a trigger takes the tooltip's open state as its own. */}
@@ -56,7 +57,8 @@ export function MachinePicker({ machines, mainName, value, onChange, disabled }:
         <SelectItem value={mainServer} textValue={mainName} detail={main?.cpu_count && !main.memory_error ? room(main.cpu_count, main.memory_available_bytes) : undefined}>{mainName}</SelectItem>
         {machines.map((machine) => {
           const { free, refused } = machineState(machine)
-          return <SelectItem key={machine.id} value={machine.id} textValue={machine.name} disabled={refused !== undefined} detail={refused ?? free}>{machine.name}</SelectItem>
+          const name = machineName(machine, mainName)
+          return <SelectItem key={machine.id} value={machine.id} textValue={name} disabled={refused !== undefined} detail={refused ?? free}>{name}</SelectItem>
         })}
       </SelectContent>
     </Select>

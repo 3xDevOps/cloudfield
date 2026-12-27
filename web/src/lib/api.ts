@@ -1110,7 +1110,8 @@ export const api = {
   /** Super admin: a code a new machine joins with, replacing any earlier one. */
   hostJoinCode: (address?: string) => call<HostJoinCode>('host.join_code', address ? { address } : {}),
   /** Super admin: saves the host's sessions, revokes its key and closes its connections. `force` also drops what could not be saved. */
-  hostRemove: (hostID: string, force = false) => call<unknown>('host.remove', { host_id: hostID, ...(force ? { force } : {}) }),
+  hostRemove: (hostID: string, force = false, poweredOff = false) =>
+    call<unknown>('host.remove', { host_id: hostID, ...(force && { force }), ...(poweredOff && { powered_off: true }) }),
   /** Starts a session whose machine was removed again on the main server, from its last save. */
   runStartElsewhere: (runID: string) => call<{ run: Run }>('run.start_elsewhere', { run_id: runID }).then((r) => r.run),
   /** Super admin: lets a host run one workspace's sessions, or stops that. */

@@ -98,7 +98,7 @@ func TestAnEarlierSessionNeverMovesToAJoinedMachine(t *testing.T) {
 	rows.s.joined = true
 	ctx := t.Context()
 	earlier := rows.run(nil)
-	if err := rows.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1); err != nil {
+	if err := rows.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	public, _, err := ed25519.GenerateKey(rand.Reader)

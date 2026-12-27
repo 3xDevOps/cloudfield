@@ -291,6 +291,15 @@ describe('settings view', () => {
     expect(screen.queryByText(/Up to date/)).toBeNull()
   })
 
+  it('offers Add a machine in search only when the server allows machine management', () => {
+    seed()
+    render(<SettingsRoute params={{}} client={fakeApi()} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Add a machine' } })
+    expect(screen.queryByRole('button', { name: /^Add a machine/ })).toBeNull()
+    act(() => useStore.setState({ info: { ...serverInfo, features: ['machines', 'machine-management'] } }))
+    expect(screen.getByRole('button', { name: /^Add a machine/ })).toBeDefined()
+  })
+
   it('offers Automatic updates in search only where the row shows', () => {
     const gates = (autoUpdate: boolean) => ({ cap: { hasMethod: () => true, hasLocal: () => false, hasWS: () => false }, admin: true, superAdmin: true, assistant: false, onboarding: false, member: true, workspace: true, autoUpdate, branchPrefix: true, memory: false, rules: false })
     expect(visibleEntries(gates(false)).some((entry) => entry.id === 'auto-update')).toBe(false)

@@ -30,6 +30,12 @@ const (
 // server without it drops the field and runs the session itself.
 const FeatureMachines = "machines"
 
+// FeatureMachineManagement marks servers that allow changes to joined machines.
+const FeatureMachineManagement = "machine-management"
+
+// HostRemoveSaveTimeout bounds the final saves before removing a machine.
+const HostRemoveSaveTimeout = 2 * time.Minute
+
 // RunMachineServer is RunLaunchParams.MachineID for this server itself.
 const RunMachineServer = "server"
 
@@ -105,7 +111,9 @@ type Host struct {
 	// Link is connected while a heartbeat was answered within the grace
 	// period, unreachable since LinkSince otherwise, and never for a host
 	// that has not connected since the server started.
-	Link            string     `json:"link"`
+	Link string `json:"link"`
+	// SessionLinkDown is true when heartbeats arrive but the link serving sessions is down.
+	SessionLinkDown bool       `json:"session_link_down,omitempty"`
 	LinkSince       *time.Time `json:"link_since,omitempty"`
 	RoundTripMillis float64    `json:"round_trip_ms,omitempty"`
 	// NeedsUpdate says the host's protocol is accepted and its release is
