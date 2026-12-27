@@ -119,6 +119,25 @@ func TestResumeOfAnEndedSessionNeedsTheLaunchCapability(t *testing.T) {
 	}
 }
 
+func TestResumeFinishesLeavingARemovedMachine(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) {
+		c.RunLeaving = func(context.Context, domain.RunID) (bool, error) { return true, nil }
+	})
+	params := protocol.RunResumeParams{RunID: string(e.run.ID)}
+	if perr := call(t, e, e.member.ID, protocol.MethodRunResume, params, nil); perr != nil {
+		t.Fatal(perr)
+	}
+	if calls := e.runs.Calls(); !slices.Equal(calls, []string{fmt.Sprintf("relaunch:%s:%s", e.run.ID, e.member.ID)}) {
+		t.Fatalf("scheduler calls = %v; want the interrupted move resumed", calls)
+	}
+	e.runs.mu.Lock()
+	defer e.runs.mu.Unlock()
+	if !e.runs.resumed.Elsewhere || e.runs.resumed.Allowed == nil {
+		t.Fatal("the move must pass the checks for reopening a session")
+	}
+}
+
 // reopenedOnRead reopens the session once a call armed it has read the
 // row ended, as a resume that took the lock first does.
 type reopenedOnRead struct {

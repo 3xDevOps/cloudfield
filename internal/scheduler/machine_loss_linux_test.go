@@ -125,6 +125,15 @@ func (s lastSave) PublishSaved(_ context.Context, _ *domain.Run, digest, _ strin
 	return gitengine.PublishedSave{Commit: "0123456789abcdef0123456789abcdef01234567"}, nil
 }
 
+func moveObjects(t *testing.T) *artifact.Folder {
+	t.Helper()
+	objects, err := artifact.OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return objects
+}
+
 // A session leaves its machine only once a person removed that machine and
 // its sandbox there cannot run, and only with room for it here. Until then
 // nothing of it changes, however long the machine is out of reach. Its move
@@ -144,6 +153,7 @@ func TestASessionLeavesOnlyAMachineThatWasRemoved(t *testing.T) {
 		cfg.Store, cfg.WorkerSessions = st, workers
 	})
 	<-s.RecoveryReady()
+	s.cfg.StateObjects = moveObjects(t)
 	s.saves, s.moves = lastSave{at: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), did: &did}, st
 	owner := &supervised{runID: run, status: domain.RunRunning, done: make(chan struct{})}
 	s.mu.Lock()
@@ -236,6 +246,7 @@ func lostSession(t *testing.T) (s *Scheduler, st machineStore, run domain.RunID,
 		cfg.Store, cfg.WorkerSessions = st, workers
 	})
 	<-s.RecoveryReady()
+	s.cfg.StateObjects = moveObjects(t)
 	s.saves, s.moves = lastSave{at: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC), did: did, fails: fails}, st
 	return s, st, run, did, fails
 }
@@ -347,6 +358,8 @@ func TestOnlyASessionOfARemovedMachineStartsElsewhere(t *testing.T) {
 	if err := e.db.CreateRun(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
+	e.sched.cfg.WorkerSessions = &leavingWorkers{}
+	e.sched.cfg.StateObjects, e.sched.saves = moveObjects(t), lastSave{}
 	for want, moves := range map[string]transferStore{
 		"this server has no joined machines": nil,
 		"is on the main server already":      e.sched.cfg.Store.(transferStore),
@@ -356,6 +369,28 @@ func TestOnlyASessionOfARemovedMachineStartsElsewhere(t *testing.T) {
 			t.Errorf("a start elsewhere = %v; want %q", err, want)
 		}
 	}
+}
+
+func TestAnUnfinishedMoveStillBlocksAStartWithRecoveryOff(t *testing.T) {
+	e, run := endedWithNoSandbox(t)
+	st := machineStore{Unscoped: storetest.Unscoped{DB: e.db}, run: run.ID, mu: &sync.Mutex{},
+		move: &store.RunTransfer{Run: run.ID, Stage: store.TransferRestoring, Work: json.RawMessage("{}")}}
+	e.cfg.Store = st
+	s := e.newScheduler(t, e.rt, newFakePTY())
+	if err := s.restoreMoved(t.Context(), run, func() error { return nil }); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "carry-git-work") || st.stage() != store.TransferRestoring {
+		t.Fatalf("restore with recovery off = %v at stage %q", err, st.stage())
+	}
+}
+
+func TestStartElsewhereRetriesAFailedBuild(t *testing.T) {
+	e, run := endedWithNoSandbox(t)
+	failedStart(t, e, run.ID)
+	e.sched.moves = machineStore{Unscoped: storetest.Unscoped{DB: e.db}, run: run.ID, mu: &sync.Mutex{},
+		move: &store.RunTransfer{Run: run.ID, Stage: store.TransferDone}}
+	if _, err := e.sched.ResumeSession(t.Context(), run.ID, e.member.ID, ResumeOptions{Elsewhere: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitAwake(t, e.sched, run.ID)
 }
 
 // parkedAt has one parked checkout, of a generation.
@@ -382,7 +417,7 @@ func TestASessionGoesOnFromOneCheckoutAndItsOwnStateDisk(t *testing.T) {
 	ctx := t.Context()
 	for parked, want := range map[int64]movedWork{
 		1: {Save: "save-1", State: artifact.Digest{2}, Conversation: "conversation-a"},
-		3: {Park: true, State: artifact.Digest{3}, Conversation: "conversation-b"},
+		3: {Park: true, State: artifact.Digest{3}},
 	} {
 		e := newTestEnv(t, nil)
 		s := e.sched
@@ -396,6 +431,7 @@ func TestASessionGoesOnFromOneCheckoutAndItsOwnStateDisk(t *testing.T) {
 		st := machineStore{Unscoped: storetest.Unscoped{DB: e.db}, run: row.ID, removed: &removed, mu: &sync.Mutex{}, move: &store.RunTransfer{}}
 		var did []string
 		s.cfg.Store, s.moves, s.saves, s.parkIndex = st, st, savedAt{lastSave{did: &did}}, parkedAt{row.ID, parked}
+		s.cfg.StateObjects = moveObjects(t)
 		s.cfg.WorkerSessions = &leavingWorkers{did: &did}
 		s.cfg.StatePoints = testPoints{points: []artifact.Point{
 			{Capture: artifact.Capture{Generation: 3, Wake: 9}, Manifest: artifact.Digest{4}},
@@ -420,17 +456,25 @@ func TestASessionGoesOnFromOneCheckoutAndItsOwnStateDisk(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "disk.img"), []byte("disk"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			objects, err := artifact.OpenLocal(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.cfg.StateObjects, s.moves = objects, &keptPoints{transferStore: st}
+			s.moves = &keptPoints{transferStore: st}
 			run, err := st.GetRun(ctx, row.ID)
-			if err == nil {
-				err = s.restoreMoved(ctx, run, func() error { return nil })
-			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			interrupted := errors.New("sidecar write interrupted")
+			if err = s.restoreMoved(ctx, run, func() error { return interrupted }); !errors.Is(err, interrupted) || st.stage() != store.TransferRestoring {
+				t.Fatalf("failed sidecar write: %v at stage %q", err, st.stage())
+			}
+			run, err = st.GetRun(ctx, row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settled string
+			if err = s.restoreMoved(ctx, run, func() error {
+				settled = run.HarnessSessionID
+				return nil
+			}); err != nil || settled != "conversation-a" || st.stage() != store.TransferDone {
+				t.Fatalf("retry settled %q at stage %q: %v", settled, st.stage(), err)
 			}
 			if after, readErr := st.GetRun(ctx, row.ID); readErr != nil || after.HarnessSessionID != "conversation-a" || run.HarnessSessionID != "conversation-a" {
 				t.Fatalf("it takes up %q, %v; want the conversation on its disk", after.HarnessSessionID, readErr)

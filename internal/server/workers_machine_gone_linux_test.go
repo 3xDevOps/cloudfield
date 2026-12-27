@@ -108,7 +108,9 @@ func TestASessionThatMayRunOnARemovedMachineWaits(t *testing.T) {
 	if err := stopped(); !errors.Is(err, scheduler.ErrInvalidTransition) || !strings.Contains(err.Error(), "may run there until") {
 		t.Fatalf("right after the removal: %v; want a time to wait for", err)
 	}
-	r.fleet.at["w0"] = time.Now().Add(-fencedAfter)
+	r.s.heard.mu.Lock()
+	r.s.heard.last["w0"] = time.Now().Add(-fencedAfter)
+	r.s.heard.mu.Unlock()
 	if err := stopped(); err != nil {
 		t.Fatalf("once the machine froze it: %v", err)
 	}
