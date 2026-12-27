@@ -228,7 +228,7 @@ func TestHostListShapesForTheCaller(t *testing.T) {
 			t.Fatalf("%s: %v", c[0], perr)
 		}
 	}
-	if mine, theirs = listHostsAs(t, member), listHostsAs(t, super); mine[0].HomeAllowed || theirs[0].HomeAllowed || len(theirs[0].Workspaces) != 0 {
+	if mine, theirs = listHostsAs(t, member), listHostsAs(t, super); mine[0].HomeAllowed || !theirs[0].HomeAllowed || len(theirs[0].Workspaces) != 0 {
 		t.Fatalf("after both refusals: member %+v, super admin %+v", mine, theirs)
 	}
 	mode := "joined"
