@@ -480,6 +480,23 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 	if l := s.room(); l.UsedCPUMillis != 8000 {
 		t.Fatalf("a held create has %+v", l)
 	}
+	s.set(func() { s.machines[0].SessionCap = 1 })
+	next := Need{Session: "run-3", Pin: testMachine, CPUMillis: 1000, MemoryBytes: gib}
+	s.issuer.mu.Lock()
+	path := s.issuer.path
+	s.issuer.path = filepath.Dir(path)
+	s.issuer.mu.Unlock()
+	_, err = s.placer.Abandon(t.Context(), "run-2", 1)
+	s.issuer.mu.Lock()
+	s.issuer.path = path
+	s.issuer.mu.Unlock()
+	if err == nil {
+		t.Fatal("the issuer released a hold without saving it")
+	}
+	m.publish(worker)
+	if _, err = s.issuer.Pick(t.Context(), next); !errors.Is(err, ErrPinned) {
+		t.Fatalf("pin before the release was retried: %v", err)
+	}
 	for range 2 {
 		if _, err = s.placer.Abandon(t.Context(), "run-2", 1); err != nil {
 			t.Fatal(err)
@@ -488,6 +505,11 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 	if l := s.room(); l.UsedCPUMillis != 0 {
 		t.Fatalf("an abandoned create still holds %+v", l)
 	}
+	m.publish(worker)
+	if at, err = s.issuer.Pick(t.Context(), next); err != nil || at != testMachine {
+		t.Fatalf("pin after the release was retried: %q, %v", at, err)
+	}
+	s.issuer.Unpick(next.Session)
 	if _, err = s.placer.Create(t.Context(), want, spec); err == nil {
 		t.Fatal("an abandoned create left for its machine")
 	}

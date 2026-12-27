@@ -158,3 +158,46 @@ func TestAnEndFirstSettlesACallWithNoAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestAnInterruptedEndGivesBackTheHoldBeforeUnplacing(t *testing.T) {
+	for name, worker := range map[string]string{"selected": "worker-a", "no selection stored": ""} {
+		for _, retry := range []string{"end", "reconcile", "create"} {
+			t.Run(retry+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t)
+				placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+				f.records.placements[testRun] = placing
+				f.placer.reservation = workerplacement.Reservation{
+					Held: true, Worker: worker,
+					Request: workerplacement.Request{Session: string(testRun), Generation: 1, CreateID: "create-1"},
+				}
+				f.placer.reserved = true
+				f.placer.abandonErr = errors.New("cannot persist the release")
+				if err := f.life.End(t.Context(), testRun); !errors.Is(err, f.placer.abandonErr) || !f.placer.reservation.Closed || len(f.unstaged) != 0 {
+					t.Fatalf("first End: %v, closed %v, discards %d", err, f.placer.reservation.Closed, len(f.unstaged))
+				}
+				f.want(t, placing)
+				f.placer.abandonErr = nil
+				switch retry {
+				case "end":
+					if err := f.life.End(t.Context(), testRun); err != nil {
+						t.Fatal(err)
+					}
+				case "reconcile":
+					if _, err := f.life.Reconcile(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				case "create":
+					f.placer.err = workerplacement.ErrExpired
+					if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", testNow.Add(time.Hour)); !errors.Is(err, workerplacement.ErrExpired) {
+						t.Fatal(err)
+					}
+				}
+				f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+				if f.placer.abandoned != 2 || (len(f.unstaged) > 0) != (worker != "") || len(f.placer.created) != 0 {
+					t.Fatalf("release attempts %d, discards %d, creates %d", f.placer.abandoned, len(f.unstaged), len(f.placer.created))
+				}
+			})
+		}
+	}
+}
