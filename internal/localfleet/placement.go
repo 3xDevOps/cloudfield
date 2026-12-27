@@ -50,7 +50,7 @@ func (i *Issuer) used(id, but string, cpus int64, now time.Time) (cpu, memory in
 	}
 	i.claims = slices.DeleteFunc(i.claims, func(c claim) bool { return !now.Before(c.until) })
 	for _, c := range i.claims {
-		if c.machine == id && c.session != but {
+		if c.machine == id && (but == "" || c.session != but) {
 			cpu, memory, sessions = cpu+min(c.cpu, cpus), memory+c.memory, sessions+1
 		}
 	}
