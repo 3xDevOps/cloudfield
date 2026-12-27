@@ -18,6 +18,10 @@ func TestAMachineWithoutItsKeyIsNotCalledRemoved(t *testing.T) {
 	if removed, err := Removed(t.Context(), dir); removed || !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Removed = %v, %v; want an error that names the key", removed, err)
 	}
+	copies := &Copies{DataDir: dir}
+	if _, err := copies.DialContext(t.Context(), "tcp", ""); IsRemoved(err) || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("copy dial = %v, want the missing key", err)
+	}
 	if _, err := os.Stat(KeyPath(dir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a key was made: %v", err)
 	}

@@ -31,11 +31,23 @@ type RunMachineStore interface {
 	// machine, or one whose machine is neither: a machine that does not
 	// answer is not lost.
 	MoveRunMachine(ctx context.Context, run domain.RunID, from, to domain.HostID, now time.Time) error
+	// SavedEnvironments is every member's saved environment and whose it
+	// is, that of the member who launched a session last first.
+	SavedEnvironments(ctx context.Context) ([]*SavedEnvironment, error)
+	// MembersOnMachine lists whose homes the sessions on machine use,
+	// including sessions whose VMs may be made there again.
+	MembersOnMachine(ctx context.Context, machine domain.HostID) ([]domain.MemberID, error)
 	// MachineReleased reports whether a session on workers is unplaced.
 	MachineReleased(ctx context.Context, run domain.RunID) (bool, error)
 	// HostSessions counts the sessions each joined machine has, or may
 	// have, a VM of: one released from it is not counted.
 	HostSessions(ctx context.Context) (map[domain.HostID]int, error)
+}
+
+// SavedEnvironment is the image a member's sessions start from.
+type SavedEnvironment struct {
+	Member domain.MemberID
+	Image  string
 }
 
 var _ RunMachineStore = (*DB)(nil)
@@ -71,6 +83,40 @@ func (d *DB) MachineTakes(ctx context.Context, machine domain.HostID, workspace 
 		return false, fmt.Errorf("store: read whose sessions machine %s takes: %w", machine, err)
 	}
 	return !refused, nil
+}
+
+func (d *DB) SavedEnvironments(ctx context.Context) ([]*SavedEnvironment, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT id, image FROM members WHERE image <> '' AND merged_into = ''
+		 ORDER BY (SELECT MAX(created_at) FROM visible_runs WHERE member_id = members.id) DESC, id`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list saved environments: %w", err)
+	}
+	return collect(rows, func(row interface{ Scan(...any) error }) (*SavedEnvironment, error) {
+		e := &SavedEnvironment{}
+		return e, row.Scan(&e.Member, &e.Image)
+	})
+}
+
+func (d *DB) MembersOnMachine(ctx context.Context, machine domain.HostID) ([]domain.MemberID, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT DISTINCT COALESCE(NULLIF(r.home_member_id, ''), NULLIF(r.account_member_id, ''), r.member_id)
+		 FROM run_machines m JOIN visible_runs r ON r.id = m.run_id WHERE m.machine = ? ORDER BY 1`, machine)
+	if err != nil {
+		return nil, fmt.Errorf("store: list the members with a session on machine %s: %w", machine, err)
+	}
+	ids, err := collect(rows, func(row interface{ Scan(...any) error }) (*domain.MemberID, error) {
+		id := new(domain.MemberID)
+		return id, row.Scan(id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	members := make([]domain.MemberID, len(ids))
+	for i, id := range ids {
+		members[i] = *id
+	}
+	return members, nil
 }
 
 func (d *DB) PlacedMachine(ctx context.Context, run domain.RunID) (string, error) {

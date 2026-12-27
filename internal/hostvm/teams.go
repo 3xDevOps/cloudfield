@@ -63,7 +63,9 @@ type Teams struct {
 	streams Streams
 	// stateDirs is set by BindStateDirs.
 	stateDirs bool
-	of        map[teamkey.Key]*Service
+	// environments is set by BindEnvironments.
+	environments bool
+	of           map[teamkey.Key]*Service
 }
 
 // NewTeams returns the service over engine, with dataDir the machine's
@@ -137,6 +139,7 @@ func (t *Teams) service(key teamkey.Key) (*Service, error) {
 	}
 	s.unlisten, s.home = t.unbind(key), t.home(key)
 	s.stateDirs = t.stateDirs
+	s.environments = t.environments
 	t.of[key] = s
 	return s, nil
 }

@@ -140,6 +140,14 @@ pushed to a registry.
   ones, and any saved image left in Docker without a tag. One a container
   still uses is removed by the hourly cleanup after that container is gone.
   To fix a bad save, repair it and save again, or reset.
+- The server copies your saved image in the background to each
+  [joined machine](security.md#joined-machines) that is
+  turned on and takes your sessions. Until a machine has the copy, sessions
+  that start from the image run on the main machine, and one launched on that
+  machine by name is refused with `has no copy of your saved environment yet`.
+  A machine you keep your sessions off gets no copy, and one that has it
+  deletes it once no session VM uses it. A machine with too little free disk
+  takes no further copies.
 - The new image also records the standard image your environment started
   from, and the id the runtime reports for it, as the labels
   `aether.standard-image` and `aether.standard-image-id`; later saves keep

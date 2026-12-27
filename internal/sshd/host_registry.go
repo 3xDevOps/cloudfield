@@ -16,9 +16,10 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
-// maxHostConns is how many connections one host key may hold: its control
-// and bulk connections, and one more that may replace a dead one of them.
-const maxHostConns = 3
+// maxHostConns is how many connections one host key may hold: its control,
+// bulk and copy connections, and one more that may replace a dead one of
+// them.
+const maxHostConns = 4
 
 // hostRegistry is what this server knows of its hosts' links. It lives in
 // memory only: a restart starts every host at never connected.
@@ -44,14 +45,15 @@ type hostConn struct {
 	greeted bool
 	down    bool
 	calls   hostpb.HostClient
-	// fleet counts the fleet channels open on the connection.
-	fleet atomic.Int32
+	// http counts the fleet or copy channels open on the connection.
+	http atomic.Int32
 }
 
 type hostLink struct {
 	conns   map[*hostConn]struct{}
 	control *hostConn
 	bulk    *hostConn
+	copying *hostConn
 	// claimed is when control took its role; heard is the last Hello or
 	// heartbeat answered on it, and up when its Hello was. All on this
 	// server's clock.
@@ -126,13 +128,13 @@ func (r *hostRegistry) add(id domain.HostID, c *hostConn, now time.Time) (ok boo
 	defer r.mu.Unlock()
 	l := r.link(id)
 	if len(l.conns) >= maxHostConns && !l.live(now) {
-		for _, old := range []*hostConn{l.control, l.bulk} {
+		for _, old := range []*hostConn{l.control, l.bulk, l.copying} {
 			if old != nil {
 				delete(l.conns, old)
 				evict = append(evict, old)
 			}
 		}
-		l.control, l.bulk = nil, nil
+		l.control, l.bulk, l.copying = nil, nil, nil
 	}
 	if len(l.conns) >= maxHostConns {
 		return false, evict
@@ -150,6 +152,9 @@ func (r *hostRegistry) drop(id domain.HostID, c *hostConn) (heard time.Time, was
 	delete(l.conns, c)
 	if l.bulk == c {
 		l.bulk = nil
+	}
+	if l.copying == c {
+		l.copying = nil
 	}
 	if l.control != c {
 		return time.Time{}, false
@@ -182,6 +187,24 @@ func (r *hostRegistry) claimBulk(id domain.HostID, c, replace *hostConn) (holder
 	}
 	l.bulk, c.role = c, hostproto.ChannelBulk
 	return nil
+}
+
+// claimCopy makes c the host's copy connection, or returns why not. A newer
+// one takes over from the older, which is returned to be closed.
+func (r *hostRegistry) claimCopy(id domain.HostID, c *hostConn) (old *hostConn, why string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.link(id)
+	switch {
+	case c.role == hostproto.ChannelCopy:
+		return nil, ""
+	case c.role != "":
+		return nil, "a host connection carries one channel"
+	case !l.helloed(l.control):
+		return nil, errHostCopyEarly
+	}
+	old, l.copying, c.role = l.copying, c, hostproto.ChannelCopy
+	return old, ""
 }
 
 // hello records an accepted Hello on c, which must still be the control

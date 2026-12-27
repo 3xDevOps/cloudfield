@@ -171,6 +171,9 @@ type Config struct {
 	// Machines picks the joined machine a new session goes to; nil keeps
 	// every session where WorkerSessions says.
 	Machines Machines
+	// Environments says which joined machines hold a member's saved
+	// environment; nil has none hold any.
+	Environments Environments
 	// ControllerOnly runs every sandbox on workers. Local CPU and memory
 	// capacity do not limit starts, and the memory guard stays off.
 	ControllerOnly bool

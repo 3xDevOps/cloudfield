@@ -80,6 +80,14 @@ type StateDirStager interface {
 	StateDirs() bool
 }
 
+// EnvironmentStager is a SessionStager whose machines hold copies of saved
+// environments, which no registry has.
+type EnvironmentStager interface {
+	// Environment names image by the digest run's machine holds, or refuses
+	// a saved image that has not reached that machine.
+	Environment(ctx context.Context, run, image string) (string, error)
+}
+
 // SessionSleeper pauses a worker session and keeps its state disk before
 // acknowledging the pause. The sequence identifies that exact saved pause.
 // After a restart, or if sleep failed, WakeSession gets zero and checks
@@ -754,6 +762,11 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	var uid, gid uint32
 	if _, err = fmt.Sscanf(spec.User, "%d:%d", &uid, &gid); err != nil || spec.User != fmt.Sprintf("%d:%d", uid, gid) {
 		return refuse("a user that is not a numeric uid:gid")
+	}
+	if e, ok := stager.(EnvironmentStager); ok {
+		if hs.ImageDigest, err = e.Environment(ctx, run, spec.Image); err != nil {
+			return nil, nil, nil, fmt.Errorf("vm runtime: %w", err)
+		}
 	}
 	lister, listed := stager.(StateDirStager)
 	listed = listed && lister.StateDirs()

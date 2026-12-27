@@ -1457,7 +1457,8 @@ func (x *GroupReply) GetError() string {
 type HostSpec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Image string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
-	// The image's config digest, for an image only the primary had and sent.
+	// The SHA-256 of the disk, in lower-case hex, for a saved environment the
+	// host holds a copy of.
 	ImageDigest string `protobuf:"bytes,2,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
 	// Numeric uid:gid.
 	User string `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`

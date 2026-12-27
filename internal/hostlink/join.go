@@ -132,7 +132,7 @@ func Resume(ctx context.Context, dataDir, name string) (*Joined, error) {
 		return j, nil
 	}
 	j.Name = cmp.Or(name, j.Name)
-	client, err := dial(ctx, link.Primary, link.ServerID, hostproto.UserLink, signer)
+	client, err := dial(ctx, link.Primary, link.ServerID, signer)
 	if err != nil {
 		j.HelloErr = err
 		return j, nil
@@ -186,7 +186,7 @@ func Removed(ctx context.Context, dataDir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	client, err := dial(ctx, link.Primary, link.ServerID, hostproto.UserLink, signer)
+	client, err := dial(ctx, link.Primary, link.ServerID, signer)
 	var r *Refused
 	switch {
 	case err == nil:

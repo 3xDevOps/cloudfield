@@ -221,11 +221,13 @@ The dashboard, repositories, members' homes, Environments and the Assistant
 stay on the main machine. If the main machine goes down, the dashboard stops
 working. Joined machines pause their sessions until they reconnect.
 
-Sessions that start from a saved environment (`cfd env save`) run only on
-the main machine. If you pin one to a joined machine, the launch is refused.
+The main machine copies your [saved environment](environments.md) to joined
+machines that take your sessions. Until the copy arrives, automatic placement
+skips that machine. If you pin a new session to it or resume a session there
+that needs the new image, wait a few minutes and try again.
 
-For now these sessions also run there, and a launch that picks another machine
-for one is refused with the reason:
+These sessions still require the main machine. If you choose another machine,
+the launch tells you why it cannot run there.
 
 - a session with more than one repository;
 - a session with limited network access: workspace egress control or the
