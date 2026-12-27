@@ -784,3 +784,58 @@ func TestASessionsArchiveHoldsItsNewestSave(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCompactedSaveOutlivesEvidence(t *testing.T) {
+	ctx := t.Context()
+	s := newCarriedSession(t)
+	run := capturedRun(s)
+	archive := savedRepo(s.repo, run.ID)
+	c := artifact.Capture{Run: run.ID, Generation: run.VMGeneration, Wake: 1, At: time.Unix(1_700_000_000, 0), Live: true}
+	save := func() {
+		t.Helper()
+		c.At = c.At.Add(time.Minute)
+		if left, err := s.e.SaveRunning(ctx, run, c, noState); err != nil || len(left) != 0 {
+			t.Fatalf("save left out %v: %v", left, err)
+		}
+	}
+	for n := range compactPacks {
+		if err := os.WriteFile(filepath.Join(s.checkout, "pending"), []byte(strconv.Itoa(n)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		save()
+		packs, _, err := archiveSize(archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if packs >= compactPacks {
+			break
+		}
+		if n+1 == compactPacks {
+			t.Fatalf("only %d packs before compaction", packs)
+		}
+	}
+	if _, err := s.e.CaptureEvidence(ctx, run.ID, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	save()
+	if err := s.e.RemoveEvidence(ctx, run.WorkspaceID, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.e.pruneEvidence(ctx, run.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := os.ReadFile(filepath.Join(captureDir(archive, run.ID), carryLatest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[string]bool{}
+	if err := ownObjects(ctx, "git", filepath.Join(archive, "objects"), []string{s.base}, held); err != nil {
+		t.Fatal(err)
+	}
+	if held[s.base] {
+		t.Fatal("the archive copied the workspace's history")
+	}
+	if _, err := s.e.verifiedCapture(ctx, run.ID, archive, string(latest)); err != nil {
+		t.Fatal(err)
+	}
+}

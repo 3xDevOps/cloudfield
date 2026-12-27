@@ -251,10 +251,7 @@ func (e *Engine) compactArchive(ctx context.Context, run *domain.Run) error {
 	}
 	lock := e.repoLock(run.WorkspaceID)
 	lock.Lock()
-	_, err = e.git(ctx, archive, "repack", "-a", "-d", "-l", "--quiet")
-	if err == nil {
-		err = e.syncUnder(archive, filepath.Join(archive, "objects", "pack"))
-	}
+	err = e.repackArchive(ctx, archive, meta.Base)
 	lock.Unlock()
 	if err != nil {
 		return fmt.Errorf("compact its archive: %w", err)
@@ -262,6 +259,39 @@ func (e *Engine) compactArchive(ctx context.Context, run *domain.Run) error {
 	if _, size, err = archiveSize(archive); err == nil && size/2 > bound {
 		err = fmt.Errorf("%w: what it saved holds %d bytes, over twice the limit of %s", ErrSnapshotStorageLimit, size, describeBound(bound))
 	}
+	return err
+}
+
+// Only the fork is pinned in the workspace. Everything else the archive
+// reaches needs its own copy, even while the workspace has it too.
+func (e *Engine) repackArchive(ctx context.Context, archive, fork string) error {
+	dir := filepath.Join(archive, "objects", "pack")
+	old, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	out, err := e.gitInput(ctx, archive, e.gitEnv(), []byte("^"+fork+"\n"),
+		"pack-objects", "--quiet", "--revs", "--all", filepath.Join(dir, "pack"))
+	if err != nil {
+		return err
+	}
+	if err = e.syncUnder(archive, dir); err != nil {
+		return err
+	}
+	// A pack identical to an old one has the same name.
+	keep := strings.Fields(out)
+	for _, entry := range old {
+		name, ok := strings.CutSuffix(entry.Name(), ".pack")
+		if !ok || slices.Contains(keep, strings.TrimPrefix(name, "pack-")) {
+			continue
+		}
+		for _, ext := range packExtensions {
+			if err = removeFile(filepath.Join(dir, name+ext)); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = e.git(ctx, archive, "prune-packed")
 	return err
 }
 
