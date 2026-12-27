@@ -34,8 +34,8 @@ func (s *Scheduler) ReleaseSandbox(ctx context.Context, run domain.RunID, actor 
 	return s.release(ctx, run, actor, &sandbox)
 }
 
-// A relaunch can replace the entry, and a new sandbox on the same entry
-// can reuse its runtime ID. Removing the old sandbox advances sleepGen.
+// A relaunch replaces the entry. A new sandbox on the same entry
+// advances sandboxGen, while a sleep or wake keeps it.
 type releaseTarget struct {
 	entry *supervised
 	id    runtime.ID
@@ -46,7 +46,7 @@ func targetOf(entry *supervised) releaseTarget {
 	if entry == nil {
 		return releaseTarget{}
 	}
-	return releaseTarget{entry, entry.containerID, entry.sleepGen}
+	return releaseTarget{entry, entry.containerID, entry.sandboxGen}
 }
 
 // release is Release, of only sandbox when it is set.
