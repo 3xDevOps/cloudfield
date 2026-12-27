@@ -259,36 +259,89 @@ func lostSession(t *testing.T) (s *Scheduler, st machineStore, run domain.RunID,
 	return s, st, run, did, fails
 }
 
+func recordedMachineEnd(t *testing.T, s *Scheduler, run domain.RunID) *supervised {
+	t.Helper()
+	r, err := s.cfg.Store.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := s.readSidecar(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.Ending = &endIntent{Kind: endKindEnding, Outcome: domain.RunAbandoned, Reason: "killed", Step: "save"}
+	entry := s.entryFromSidecar(r, sc)
+	if err = s.writeSidecar(entry.sidecar()); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.runs[run] = entry
+	s.mu.Unlock()
+	return entry
+}
+
+func TestAParentStopsASubsessionOnARemovedMachine(t *testing.T) {
+	t.Parallel()
+	s, st, run, did, _ := lostSession(t)
+	ctx := t.Context()
+	detached := errors.New("no longer attached")
+	if err := s.StopForParent(ctx, run, "run-parent", func() error { return detached }); !errors.Is(err, detached) || len(*did) != 0 {
+		t.Fatalf("detached: %v, steps %v", err, *did)
+	}
+	if err := s.StopForParent(ctx, run, "run-parent", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.GetRun(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != domain.RunCompleted || row.Reason != "stopped by parent session run-parent" || !slices.Equal(*did, []string{"leave", "publish save-1"}) {
+		t.Fatalf("parent stop: %s, %q, steps %v", row.Status, row.Reason, *did)
+	}
+}
+
+func TestARecordedEndRetriesLeavingARemovedMachine(t *testing.T) {
+	t.Parallel()
+	s, st, run, did, _ := lostSession(t)
+	ctx := t.Context()
+	workers := s.cfg.WorkerSessions.(*leavingWorkers)
+	workers.down = errors.New("session home is still stopping")
+	entry := recordedMachineEnd(t, s, run)
+	s.runEnd(entry)
+	s.mu.Lock()
+	waiting := s.runs[run] == entry && entry.endDone == nil && entry.end != nil && entry.end.Failures == 1 && !entry.end.RetryAt.IsZero()
+	s.mu.Unlock()
+	if !waiting || st.stage() != store.TransferLeaving {
+		t.Fatalf("retry queued: %v, stage %q", waiting, st.stage())
+	}
+	workers.down = nil
+	s.updateEnd(entry, func(i *endIntent) { i.RetryAt = time.Time{} })
+	s.drainOne(ctx)
+	waitFor(t, "the recorded end to publish the save", func() bool { return st.stage() == store.TransferRestoring })
+	row, err := st.GetRun(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != domain.RunAbandoned || row.Reason != "killed" || !slices.Equal(*did, []string{"leave", "leave", "publish save-1"}) {
+		t.Fatalf("retried end: %s, %q, steps %v", row.Status, row.Reason, *did)
+	}
+}
+
 // Whatever a person does with a session of a removed machine, its last save
 // is on its branch once they are answered, and it ends as they said.
 func TestALostSessionsSaveIsOnItsBranchHoweverItEnds(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		end  func(ctx context.Context, s *Scheduler, run domain.RunID) error
+		end  func(t *testing.T, s *Scheduler, run domain.RunID) error
 		want domain.RunStatus
 	}{
-		"stopped": {func(ctx context.Context, s *Scheduler, run domain.RunID) error { return s.Kill(ctx, run, "") }, domain.RunAbandoned},
-		"closed as complete": {func(ctx context.Context, s *Scheduler, run domain.RunID) error {
-			return s.closeRun(ctx, run, humanClose(domain.RunCompleted, ""))
+		"stopped": {func(t *testing.T, s *Scheduler, run domain.RunID) error { return s.Kill(t.Context(), run, "") }, domain.RunAbandoned},
+		"closed as complete": {func(t *testing.T, s *Scheduler, run domain.RunID) error {
+			return s.closeRun(t.Context(), run, humanClose(domain.RunCompleted, ""))
 		}, domain.RunCompleted},
 		// It was ending as its machine was removed, and its end asks again.
-		"an end tried again": {func(_ context.Context, s *Scheduler, run domain.RunID) error {
-			r, err := s.cfg.Store.GetRun(context.Background(), run)
-			if err != nil {
-				return err
-			}
-			sc, err := s.readSidecar(run)
-			if err != nil {
-				return err
-			}
-			sc.Ending = &endIntent{Kind: endKindEnding, Outcome: domain.RunAbandoned, Reason: "killed", Step: "save"}
-			entry := s.entryFromSidecar(r, sc)
-			if err = s.writeSidecar(entry.sidecar()); err != nil {
-				return err
-			}
-			s.mu.Lock()
-			s.runs[run] = entry
-			s.mu.Unlock()
+		"an end tried again": {func(t *testing.T, s *Scheduler, run domain.RunID) error {
+			entry := recordedMachineEnd(t, s, run)
 			s.runEnd(entry)
 			return nil
 		}, domain.RunAbandoned},
@@ -296,7 +349,7 @@ func TestALostSessionsSaveIsOnItsBranchHoweverItEnds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, st, run, did, _ := lostSession(t)
-			if err := c.end(t.Context(), s, run); err != nil {
+			if err := c.end(t, s, run); err != nil {
 				t.Fatal(err)
 			}
 			row, err := st.GetRun(t.Context(), run)

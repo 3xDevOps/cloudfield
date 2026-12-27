@@ -113,7 +113,7 @@ func (s *Scheduler) comesHere(ctx context.Context, r *domain.Run, asked bool) (b
 // session of this server, and ends a move that was cut short. It changes
 // nothing for one that has left its machine. as is how a person who ends it
 // has it end, and nil where nobody does: it then ended with its machine.
-func (s *Scheduler) moveHere(ctx context.Context, id domain.RunID, actor domain.MemberID, as *endIntent) error {
+func (s *Scheduler) moveHere(ctx context.Context, id domain.RunID, actor domain.MemberID, as *endIntent) (err error) {
 	if !s.canMove() {
 		return moveOff(id)
 	}
@@ -121,7 +121,7 @@ func (s *Scheduler) moveHere(ctx context.Context, id domain.RunID, actor domain.
 	if err != nil || release == nil {
 		return err
 	}
-	defer release()
+	defer func() { release(err == nil) }()
 	ctx, letGo, err := s.holdRun(ctx, id)
 	if err != nil {
 		return err
@@ -351,7 +351,7 @@ func movedHere(work movedWork, published gitengine.PublishedSave) string {
 // and end of it out until release. release is nil for a session that has
 // left: whatever owns that is not touched. Neither is the owner of one that
 // may not leave.
-func (s *Scheduler) takeFromMachine(ctx context.Context, id domain.RunID) (release func(), err error) {
+func (s *Scheduler) takeFromMachine(ctx context.Context, id domain.RunID) (release func(left bool), err error) {
 	for {
 		r, readErr := s.cfg.Store.GetRun(ctx, id)
 		if readErr != nil {
@@ -403,17 +403,28 @@ func (s *Scheduler) takeFromMachine(ctx context.Context, id domain.RunID) (relea
 			unlock()
 			continue
 		}
-		if entry != nil {
+		// A recorded end owns its retries. Keep it until the move succeeds
+		// so a failed step can still set its retry time and be drained.
+		ending := entry != nil && entry.end != nil
+		if !ending {
 			s.closeDone(entry)
 		}
 		s.runs[id] = mine
 		s.syncRunUserReservationsLocked()
 		s.mu.Unlock()
 		unlock()
-		return func() {
+		return func(left bool) {
 			s.mu.Lock()
 			if s.runs[id] == mine {
-				delete(s.runs, id)
+				if ending && !left {
+					s.runs[id] = entry
+					s.syncRunUserReservationsLocked()
+				} else {
+					delete(s.runs, id)
+					if ending {
+						s.closeDone(entry)
+					}
+				}
 			}
 			s.mu.Unlock()
 			s.closeDone(mine)
@@ -502,7 +513,7 @@ func (s *Scheduler) endOnRemovedMachine(ctx context.Context, id domain.RunID, ac
 			return false, err
 		}
 	}
-	_, err = s.saveFromRemovedMachine(ctx, id, actor, &endIntent{Kind: endKindEnding, Outcome: domain.RunAbandoned, Reason: killedReason(by), Actor: actor, Cause: memberCause(actor)})
+	_, err = s.saveFromRemovedMachine(ctx, id, actor, &endIntent{Kind: endKindEnding, Outcome: killedOutcome(by), Reason: killedReason(by), Actor: actor, Cause: memberCause(actor)})
 	return removed && !r.Status.Terminal(), err
 }
 
