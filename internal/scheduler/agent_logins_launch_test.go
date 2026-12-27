@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,25 +21,25 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 )
 
-type loginShareEnv struct {
-	*shareEnv
+type personalLoginEnv struct {
+	*accountEnv
 	logins *memberhome.Logins
 }
 
-func newLoginShareEnv(t *testing.T) *loginShareEnv {
+func newPersonalLoginEnv(t *testing.T) *personalLoginEnv {
 	t.Helper()
 	logins, err := memberhome.NewLogins(filepath.Join(t.TempDir(), "logins"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newShareEnv(t, func(c *Config) { c.Logins = logins })
+	e := newAccountEnv(t, func(c *Config) { c.Logins = logins })
 	writeHomeFile(t, e.adaHome, ".claude.json", `{"primaryApiKey":"test-not-a-key-of-ada","numStartups":2}`)
-	return &loginShareEnv{shareEnv: e, logins: logins}
+	return &personalLoginEnv{accountEnv: e, logins: logins}
 }
 
 // addLogin settles an added login of owner as a finished sign-in would;
 // file is its credentials, or "" for a keyless Console login.
-func (e *loginShareEnv) addLogin(t *testing.T, owner domain.MemberID, id domain.LoginID, name, file string) domain.Account {
+func (e *personalLoginEnv) addLogin(t *testing.T, owner domain.MemberID, id domain.LoginID, name, file string) domain.Account {
 	t.Helper()
 	dir, err := e.logins.Add(owner, "claude", id)
 	if err != nil {
@@ -57,13 +56,13 @@ func (e *loginShareEnv) addLogin(t *testing.T, owner domain.MemberID, id domain.
 	if err := e.logins.Settle(owner, "claude", id, identity); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: owner, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: owner, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	return domain.Account{Member: owner, Login: id}
 }
 
-func (e *loginShareEnv) launchOn(t *testing.T, account domain.Account, permission domain.Permission) (*domain.Run, error) {
+func (e *personalLoginEnv) launchOn(t *testing.T, account domain.Account, permission domain.Permission) (*domain.Run, error) {
 	t.Helper()
 	return e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, account.Member, "use "+string(account.Login), "claude", domain.LaunchTUI,
 		domain.LaunchOptions{AccountLogin: account.Login, Permission: permission})
@@ -71,89 +70,18 @@ func (e *loginShareEnv) launchOn(t *testing.T, account domain.Account, permissio
 
 const workLogin = `{"claudeAiOauth":{"accessToken":"test-access-work","refreshToken":"test-refresh-work","expiresAt":4102444800000}}`
 
-// A teammate's session on an added login the owner shared mounts that
-// login from the owner's login directory, as checked subpaths, and nothing
-// of the owner's default login; the launcher's configuration copy carries
-// no key, and the legacy configuration is masked though the launcher has
-// none.
-func TestATeammatesSessionMountsTheSharedAddedLogin(t *testing.T) {
-	e := newLoginShareEnv(t)
-	writeHomeFiles(t, e.ownerHome, ".claude/.credentials.json")
-	work := e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
-	if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	run, err := e.launchOn(t, work, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the session's container", func() bool { return e.rt.byName(string(run.ID)) != nil })
-	spec := e.rt.byName(string(run.ID)).spec
-	dir, _ := e.logins.Path(e.owner.ID, "claude", work.Login)
-	home := spec.Env["HOME"]
-	want := map[string]string{path.Join(home, ".claude/.credentials.json"): memberhome.LoginCredentials, path.Join(home, ".config/anthropic"): memberhome.LoginAnthropic}
-	for _, m := range spec.Mounts {
-		if sub, ok := want[m.ContainerPath]; ok {
-			if m.HostPath != dir || m.Subpath != sub {
-				t.Errorf("%s is mounted from %s/%s; want %s/%s", m.ContainerPath, m.HostPath, m.Subpath, dir, sub)
-			}
-			delete(want, m.ContainerPath)
-		}
-		if m.HostPath == e.ownerHome {
-			t.Errorf("the session mounts %s from Grace's home", m.Subpath)
-		}
-	}
-	if len(want) > 0 {
-		t.Fatalf("not mounted: %v; mounts %+v", want, spec.Mounts)
-	}
-	// Ada has no legacy configuration; one written later must not win.
-	if !slices.ContainsFunc(spec.Mounts, func(m runtime.Mount) bool {
-		return m.ContainerPath == path.Join(home, ".claude/.config.json") && m.ReadOnly
-	}) {
-		t.Errorf("no read-only mask over ~/.claude/.config.json; mounts %+v", spec.Mounts)
-	}
-	if spec.Env["ANTHROPIC_CONFIG_DIR"] != path.Join(home, ".config/anthropic") {
-		t.Errorf("ANTHROPIC_CONFIG_DIR = %q", spec.Env["ANTHROPIC_CONFIG_DIR"])
-	}
-	copy, err := os.ReadFile(filepath.Join(e.sched.accountConfigRoot(), string(run.ID), ".claude.json"))
-	if err != nil || strings.Contains(string(copy), "test-not-a-key-of-ada") {
-		t.Fatalf("the session's configuration copy = %s, %v; want Ada's without her key", copy, err)
-	}
-	sc, err := e.sched.readSidecar(run.ID)
-	if err != nil || sc.LoginMember != string(e.owner.ID) || sc.LoginID != work.Login {
-		t.Fatalf("sidecar login %q %q, %v; want Grace's work", sc.LoginMember, sc.LoginID, err)
-	}
-	startScheduler(t, e.sched)
-	waitFor(t, "recovery", func() bool {
-		select {
-		case <-e.sched.recoveryReady:
-			return true
-		default:
-			return false
-		}
-	})
-	if inUse, err := e.sched.LoginInUse(t.Context(), work, "claude"); err != nil || inUse[run.ID] != e.member.ID {
-		t.Fatalf("LoginInUse = %v, %v; want the session", inUse, err)
-	}
-}
-
-// A launch on an added login is refused when its owner turned it off for
-// shares, when it cannot sign in, when an Isolated session would get a
-// Console login's directory, and when a workspace variable would pay
-// instead.
 func TestLaunchOnAnAddedLoginRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		file       string
 		own        bool
-		unshared   bool
 		permission domain.Permission
 		variables  map[string]string
 		want       error
 		wantText   string
 	}{
-		{name: "off for shares", file: workLogin, unshared: true, want: permissions.ErrDenied},
-		{name: "signed out", file: `{"claudeAiOauth":{"accessToken":"test-access-old","expiresAt":1}}`, want: ErrSignedOut, wantText: "cloudfield agent login claude --as work"},
+		{name: "foreign login", file: workLogin, want: permissions.ErrDenied},
+		{name: "signed out", own: true, file: `{"claudeAiOauth":{"accessToken":"test-access-old","expiresAt":1}}`, want: ErrSignedOut, wantText: "cloudfield agent login claude --as work"},
 		{name: "isolated Console", own: true, permission: domain.PermissionIsolated, wantText: "Isolated session cannot use a Console login"},
 		{name: "a workspace key pays", own: true, file: workLogin, variables: map[string]string{"ANTHROPIC_API_KEY": "test-not-a-key"}, wantText: "would not pay"},
 		{name: "Microsoft Foundry pays", own: true, file: workLogin, variables: map[string]string{"CLAUDE_CODE_USE_FOUNDRY": "True"}, wantText: "would not pay"},
@@ -164,20 +92,12 @@ func TestLaunchOnAnAddedLoginRefusals(t *testing.T) {
 		{name: "workload identity federation pays", own: true, file: workLogin, variables: map[string]string{"ANTHROPIC_FEDERATION_RULE_ID": "fdrl_test", "ANTHROPIC_ORGANIZATION_ID": "org-test"}, wantText: "would not pay"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newLoginShareEnv(t)
+			e := newPersonalLoginEnv(t)
 			owner := e.owner.ID
 			if tc.own {
 				owner = e.member.ID
 			}
 			login := e.addLogin(t, owner, "lgn-work000000", "work", tc.file)
-			if _, err := e.db.ShareAccount(t.Context(), e.owner.ID, e.member.ID); err != nil {
-				t.Fatal(err)
-			}
-			if tc.unshared {
-				if err := e.db.SetAgentLoginShared(t.Context(), owner, "claude", login.Login, false); err != nil {
-					t.Fatal(err)
-				}
-			}
 			if tc.variables != nil {
 				if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{Variables: tc.variables}); err != nil {
 					t.Fatal(err)
@@ -211,50 +131,23 @@ func TestLaunchOnAnAddedLoginRefusals(t *testing.T) {
 // The login a launch that names none starts from is the account's first
 // one the launcher may use; a teammate with none is not shared the account.
 func TestStartLoginAndChildLogin(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	writeHomeFile(t, e.ownerHome, ".claude/.credentials.json", workLogin)
 	work := e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
 	console := e.addLogin(t, e.owner.ID, "lgn-console000", "console", "")
-	if _, err := e.db.ShareAccount(ctx, e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.db.SetAgentLoginShared(ctx, e.owner.ID, "claude", domain.DefaultLogin, false); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := e.sched.StartLogin(ctx, e.ws.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
-		t.Fatalf("Ada's start on Grace's account = %q, %v; want work, the first shared", got, err)
-	}
 	if got, err := e.sched.StartLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
 		t.Fatalf("Grace's own start = %q, %v; want her default", got, err)
 	}
 	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, work.Login, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
-		t.Fatalf("a subsession with fallback disabled = %q, %v; want work", got, err)
+		t.Fatalf("a subsession inheriting work = %q, %v; want work", got, err)
 	}
-	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, console.Login, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
-		t.Fatalf("a subsession of a session on a Console login = %q, %v; want the first eligible, not the per-use login", got, err)
-	}
-	// A teammate's subsession that names the account is served in the
-	// owner's order, never by a login the owner did not leave automatic.
-	if err := e.db.SetAgentLoginShared(ctx, e.owner.ID, "claude", domain.DefaultLogin, true); err != nil {
-		t.Fatal(err)
+	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, console.Login, "claude", domain.LaunchTUI, ""); err != nil || got != console.Login {
+		t.Fatalf("inherited Console login = %q, %v", got, err)
 	}
 	if err := e.db.SetAgentLoginAutomatic(ctx, e.owner.ID, "claude", domain.DefaultLogin, false); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
-		t.Fatalf("Ada's subsession naming Grace's account = %q, %v; want work", got, err)
-	}
-	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.owner.ID, domain.DefaultLogin, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
-		t.Fatalf("Ada's subsession inheriting Grace's default, automatic off = %q, %v; want work", got, err)
-	}
-	for _, id := range []domain.LoginID{work.Login, console.Login} {
-		if err := e.db.SetAgentLoginShared(ctx, e.owner.ID, "claude", id, false); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// On her own account Grace with no automatic login is refused, never
-	// launched on one she did not pick.
 	if err := e.db.SetAgentLoginAutomatic(ctx, e.owner.ID, "claude", work.Login, false); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +168,7 @@ func TestStartLoginAndChildLogin(t *testing.T) {
 	if err := e.db.SetWorkspaceEnvironment(ctx, e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"ANTHROPIC_API_KEY": "test-not-a-key"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.sched.StartLogin(ctx, e.ws.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
+	if got, err := e.sched.StartLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
 		t.Fatalf("a start where a variable pays = %q, %v; want the default login", got, err)
 	}
 }
@@ -286,7 +179,7 @@ func TestStartLoginAndChildLogin(t *testing.T) {
 // has no row, so nothing of theirs is off and the launch starts on the
 // default login as before logins existed.
 func TestALaunchNamingNoLoginNeverFallsBackToALoginThatIsOff(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	expired := `{"claudeAiOauth":{"accessToken":"test-access-old","expiresAt":1}}`
 	writeHomeFile(t, e.ownerHome, ".claude/.credentials.json", expired)
@@ -320,53 +213,8 @@ func TestALaunchNamingNoLoginNeverFallsBackToALoginThatIsOff(t *testing.T) {
 		t.Fatalf("Ada's start with her default automatic again = %q, %v; want the default login", got, err)
 	}
 }
-
-// A teammate who picks an account whose owner added logins may still run
-// the owner's Claude Code installation, as before logins existed, on any of
-// that account's logins; only a fallback on an account the launcher did not
-// pick refuses to borrow it.
-func TestATeammatesStartOnASharedAccountMayBorrowTheOwnersInstallation(t *testing.T) {
-	e := newLoginShareEnv(t)
-	ctx := t.Context()
-	writeHomeFile(t, e.ownerHome, ".claude/.credentials.json", workLogin)
-	installClaude(t, e.ownerHome)
-	if _, err := e.db.ShareAccount(ctx, e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := e.sched.StartLogin(ctx, e.ws.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
-		t.Fatalf("Ada's start before Grace adds a login = %q, %v; want the default login", got, err)
-	}
-	work := e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
-	if got, err := e.sched.StartLogin(ctx, e.ws.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
-		t.Fatalf("Ada's start after Grace adds a login = %q, %v; want the default login, first in Grace's order", got, err)
-	}
-	if err := e.db.SetAgentLoginShared(ctx, e.owner.ID, "claude", domain.DefaultLogin, false); err != nil {
-		t.Fatal(err)
-	}
-	got, err := e.sched.StartLogin(ctx, e.ws.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI, "")
-	if err != nil || got != work.Login {
-		t.Fatalf("Ada's start with Grace's default off for shares = %q, %v; want work", got, err)
-	}
-	run, err := e.launchOn(t, work, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the session's container", func() bool { return e.rt.byName(string(run.ID)) != nil })
-	if spec := e.rt.byName(string(run.ID)).spec; !strings.HasSuffix(spec.Env["PATH"], ":/root/"+accountBin) {
-		t.Fatalf("PATH = %q; want Grace's installation borrowed", spec.Env["PATH"])
-	}
-	if ok, err := e.sched.FallbackLaunchable(ctx, e.member.ID, e.member.ID, work, "claude", domain.LaunchTUI, ""); err != nil || ok {
-		t.Fatalf("work as a fallback Ada did not pick = %v, %v; want refused, as it borrows Grace's installation", ok, err)
-	}
-	if ok, err := e.sched.FallbackLaunchable(ctx, e.member.ID, e.owner.ID, work, "claude", domain.LaunchTUI, ""); err != nil || !ok {
-		t.Fatalf("work as a fallback on Grace's account, which Ada picked = %v, %v; want it, on the installation Ada chose to run", ok, err)
-	}
-}
-
-// A login's other store is read-only to sessions on it, and a login whose
-// files no longer hold what it signed in as is not mounted.
 func TestAnAddedLoginIsMountedByItsShape(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	run, err := e.launchOn(t, work, "")
 	if err != nil {
@@ -414,47 +262,21 @@ func TestAnAddedLoginIsMountedByItsShape(t *testing.T) {
 	}
 }
 
-func TestClaudeShareSkipsMCPOnlyDefaultForAddedLogin(t *testing.T) {
-	t.Parallel()
-	e := newLoginShareEnv(t)
-	e.share(t)
+func TestClaudeConsoleDefaultWithMCPOnlyLogin(t *testing.T) {
+	e := newPersonalLoginEnv(t)
 	writeHomeFile(t, e.ownerHome, claudeLogin, mcpOnly)
 	writeHomeFile(t, e.ownerHome, ".claude.json", `{"primaryApiKey":"fixture-key"}`)
-	work := e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
-	if got, err := e.sched.StartLogin(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
-		t.Fatalf("teammate starts on %q, %v; want the shared login %q", got, err, work.Login)
-	}
+	e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
 	if got, err := e.sched.StartLogin(t.Context(), e.ws.ID, e.owner.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
 		t.Fatalf("owner starts on %q, %v; want the private Console login", got, err)
 	}
 }
-
-// A teammate whose shared logins are all signed out is told so, login by
-// login, rather than that the account is not shared.
-func TestATeammateIsToldWhyNoSharedLoginServes(t *testing.T) {
-	e := newLoginShareEnv(t)
-	ctx := t.Context()
-	expired := `{"claudeAiOauth":{"accessToken":"test-access-old","expiresAt":1}}`
-	writeHomeFile(t, e.ownerHome, ".claude/.credentials.json", expired)
-	e.addLogin(t, e.owner.ID, "lgn-work000000", "work", expired)
-	if _, err := e.db.ShareAccount(ctx, e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	_, err := e.sched.StartLogin(ctx, e.ws.ID, e.member.ID, e.owner.ID, "claude", domain.LaunchTUI, "")
-	if !errors.Is(err, permissions.ErrDenied) || !strings.Contains(err.Error(), "work: ") || !strings.Contains(err.Error(), "expired") || strings.Contains(err.Error(), "not shared with you") {
-		t.Fatalf("Ada's start on Grace's signed-out logins: %v; want denied, naming work and why", err)
-	}
-}
-
-// A server that runs Claude Code from an agent definition naming its own
-// executable has no account configuration to copy, so an added login is
-// refused with that reason at sign-in, at launch and in the session's plan.
 func TestAnAgentDefinitionWithItsOwnExecutableCarriesNoAddedLogin(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	e.sched.harnesses["claude"] = HarnessSpec{Executable: "claude", TUIArgs: []string{"claude", "{task}"}, CredentialPaths: []string{".claude/.credentials.json"}}
 	const reason = "from its --agent-definitions entry, whose executable leaves no place for an added login; use the default login, or the server's operator removes executable from that entry"
-	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", true, false, nil); err == nil || !strings.Contains(err.Error(), reason) {
+	if _, err := e.sched.BeginLoginSignIn(t.Context(), e.member.ID, "claude", "spare", false, nil); err == nil || !strings.Contains(err.Error(), reason) {
 		t.Fatalf("a sign-in under the definition: %v; want refused", err)
 	}
 	if _, err := e.launchOn(t, work, ""); err == nil || !strings.Contains(err.Error(), reason) {
@@ -484,39 +306,10 @@ func TestAnAgentDefinitionWithItsOwnExecutableCarriesNoAddedLogin(t *testing.T) 
 	}
 }
 
-// The last check before a teammate's container starts asks for the
-// login's switches as well as the share: a login its owner turned
-// automatic off after the launch was admitted does not start.
-func TestALoginTurnedOffAfterAdmissionDoesNotStart(t *testing.T) {
-	e := newLoginShareEnv(t)
-	ctx := t.Context()
-	writeHomeFile(t, e.ownerHome, ".claude/.credentials.json", workLogin)
-	e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
-	if _, err := e.db.ShareAccount(ctx, e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	_, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.owner.ID, "t", "claude", domain.LaunchTUI, domain.LaunchOptions{
-		Created: func(domain.RunID) {
-			if err := e.db.SetAgentLoginAutomatic(ctx, e.owner.ID, "claude", domain.DefaultLogin, false); err != nil {
-				t.Error(err)
-			}
-		},
-	})
-	if err == nil || !strings.Contains(err.Error(), "not available to you") {
-		t.Fatalf("Ada's launch on Grace's default, turned automatic off once admitted: %v; want refused", err)
-	}
-	if n := e.containerCount(); n != 0 {
-		t.Fatalf("%d containers after the refused launch; want none", n)
-	}
-}
-
-// A session on an added login sets the variables that would sign Claude
-// Code in empty, so an image's ENV cannot fill them, and its plan refuses
-// the login when a workspace variable added after admission would pay.
 func TestAnAddedLoginSessionLeavesNoVariableToPay(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("ANTHROPIC_BASE_URL", "")
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	e.sched.cfg.Secrets = secretstore.New(t.TempDir())
 	ctx := t.Context()
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
@@ -559,7 +352,7 @@ func TestHomeSettingsThatSignInRefuseAnAddedLogin(t *testing.T) {
 		{`{"env":{"ANTHROPIC_API_KEY":"test-settings-key"`, ".claude/settings.json is not valid JSON"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			e := newLoginShareEnv(t)
+			e := newPersonalLoginEnv(t)
 			ctx := t.Context()
 			if err := os.Remove(filepath.Join(e.adaHome, ".claude.json")); err != nil {
 				t.Fatal(err)
@@ -591,7 +384,7 @@ func TestHomeSettingsThatSignInRefuseAnAddedLogin(t *testing.T) {
 // A workspace switch Claude Code reads as off pays nothing, so it leaves a
 // launch on an added login alone.
 func TestAWorkspaceSwitchSetOffLeavesAnAddedLoginToPay(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{
 		"CLAUDE_CODE_USE_BEDROCK": "0", "CLAUDE_CODE_USE_VERTEX": "false", "CLAUDE_CODE_USE_FOUNDRY": "off", "CLAUDE_CODE_USE_MANTLE": "0",
@@ -613,7 +406,7 @@ func TestAWorkspaceSwitchSetOffLeavesAnAddedLoginToPay(t *testing.T) {
 // organisation under env in ~/.claude/settings.json sign Claude Code in
 // together, so a launch on an added login is refused.
 func TestAFederationSplitBetweenWorkspaceAndSettingsRefusesAnAddedLogin(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	if err := e.db.SetWorkspaceEnvironment(t.Context(), e.ws.ID, domain.WorkspaceEnvironment{Variables: map[string]string{"ANTHROPIC_FEDERATION_RULE_ID": "fdrl_test"}}); err != nil {
 		t.Fatal(err)
@@ -632,7 +425,7 @@ func TestAFederationSplitBetweenWorkspaceAndSettingsRefusesAnAddedLogin(t *testi
 // longer hold the sign-in it was added with, rather than choosing either
 // and failing the launch.
 func TestChoosingALoginSkipsOneTheSessionCannotMount(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	console := e.addLogin(t, e.member.ID, "lgn-console000", "console", "")
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
@@ -644,9 +437,6 @@ func TestChoosingALoginSkipsOneTheSessionCannotMount(t *testing.T) {
 	}
 	if got, err := e.sched.StartLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, "claude", domain.LaunchTUI, domain.PermissionIsolated); err != nil || got != work.Login {
 		t.Fatalf("Ada's Isolated start = %q, %v; want work, past the Console login", got, err)
-	}
-	if ok, err := e.sched.FallbackLaunchable(ctx, e.member.ID, e.member.ID, console, "claude", domain.LaunchTUI, domain.PermissionIsolated); err != nil || ok {
-		t.Fatalf("console as an Isolated fallback = %v, %v; want refused", ok, err)
 	}
 	dir, _ := e.logins.Path(e.member.ID, "claude", work.Login)
 	writeHomeFile(t, dir, memberhome.LoginCredentials, "")
@@ -660,7 +450,7 @@ func TestChoosingALoginSkipsOneTheSessionCannotMount(t *testing.T) {
 // Beside added logins, a default login that holds no sign-in at all does
 // not start a launch that names none: the next login does.
 func TestADefaultLoginWithNoSignInIsPassedOver(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	if err := os.Remove(filepath.Join(e.adaHome, ".claude.json")); err != nil {
 		t.Fatal(err)
@@ -687,53 +477,21 @@ func TestADefaultLoginWithNoSignInIsPassedOver(t *testing.T) {
 	}
 }
 
-// A default login that holds no sign-in is no fallback once anyone the
-// launch involves keeps an added login, though its owner keeps none: its
-// usage reads as unknown, which is no sign of a login. Where nobody keeps
-// one it is judged as before logins existed.
-func TestADefaultLoginWithNoSignInIsNoFallback(t *testing.T) {
-	e := newLoginShareEnv(t)
-	ctx := t.Context()
-	if err := os.Remove(filepath.Join(e.adaHome, ".claude.json")); err != nil {
-		t.Fatal(err)
-	}
-	installClaude(t, e.adaHome)
-	writeHomeFile(t, e.ownerHome, ".claude/.credentials.json", workLogin)
-	if _, err := e.db.ShareAccount(ctx, e.owner.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	ada := domain.AccountOf(e.member.ID)
-	if ok, err := e.sched.FallbackLaunchable(ctx, e.member.ID, e.owner.ID, ada, "claude", domain.LaunchTUI, ""); err != nil || !ok {
-		t.Fatalf("Ada's signed-out default as a fallback where nobody added a login = %v, %v; want it, as before", ok, err)
-	}
-	e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
-	if ok, err := e.sched.FallbackLaunchable(ctx, e.member.ID, e.owner.ID, ada, "claude", domain.LaunchTUI, ""); err != nil || ok {
-		t.Fatalf("Ada's signed-out default as a fallback from Grace's account, which keeps an added login = %v, %v; want refused", ok, err)
-	}
-	writeHomeFile(t, e.adaHome, ".claude/.credentials.json", workLogin)
-	if ok, err := e.sched.FallbackLaunchable(ctx, e.member.ID, e.owner.ID, ada, "claude", domain.LaunchTUI, ""); err != nil || !ok {
-		t.Fatalf("Ada's signed-in default as a fallback = %v, %v; want it", ok, err)
-	}
-}
-
-// A subsession does not inherit its parent's login when that login is
-// billed per use, the default login included, or is automatic off and so
-// was named for the parent alone: it is chosen for anew.
-func TestASubsessionIsChosenForAnewOffAPerUseOrNamedLogin(t *testing.T) {
-	e := newLoginShareEnv(t)
+func TestSubsessionInheritsPersonalLogin(t *testing.T) {
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	if err := e.db.OrderAgentLogins(ctx, e.member.ID, "claude", []domain.LoginID{work.Login, domain.DefaultLogin}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, domain.DefaultLogin, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
-		t.Fatalf("a subsession of Ada's session on her API-key default = %q, %v; want work, chosen anew", got, err)
+	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, domain.DefaultLogin, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
+		t.Fatalf("inherited default login = %q, %v", got, err)
 	}
 	if err := e.db.SetAgentLoginAutomatic(ctx, e.member.ID, "claude", work.Login, false); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, work.Login, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
-		t.Fatalf("a subsession of Ada's session on work, named and automatic off = %q, %v; want her default, chosen anew", got, err)
+	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.member.ID, e.member.ID, work.Login, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
+		t.Fatalf("inherited named login = %q, %v", got, err)
 	}
 }
 
@@ -743,7 +501,7 @@ func TestASubsessionIsChosenForAnewOffAPerUseOrNamedLogin(t *testing.T) {
 // session cannot be read holds the login: neither is passed over as not on
 // it.
 func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	kept := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
@@ -800,12 +558,9 @@ func TestLoginInUseFailsClosedOnAnUnreadSession(t *testing.T) {
 	}
 }
 
-// A spare on the default login is not in use for a sign-in again of Claude
-// Code: nobody can see or end it. Nor is another agent's session on it,
-// Ada's own or a teammate's borrowing it, which reads other files. A
-// running Claude Code session beside them is.
+// Sign-in waits for active sessions on this agent, not spares or other agents.
 func TestLoginInUseOfTheDefaultLoginPassesOverSparesAndOtherAgents(t *testing.T) {
-	e := newShareEnv(t, func(c *Config) { c.Store = storetest.Unscoped{DB: c.Store.(storetest.Unscoped).WithSpares()} })
+	e := newAccountEnv(t, func(c *Config) { c.Store = storetest.Unscoped{DB: c.Store.(storetest.Unscoped).WithSpares()} })
 	ctx := t.Context()
 	startScheduler(t, e.sched)
 	waitFor(t, "recovery", func() bool {
@@ -822,7 +577,7 @@ func TestLoginInUseOfTheDefaultLoginPassesOverSparesAndOtherAgents(t *testing.T)
 		{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning, Spare: true},
 		{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning},
 		{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning},
-		{WorkspaceID: e.ws.ID, MemberID: e.owner.ID, AccountMemberID: e.member.ID, Task: "t", Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning},
+		{WorkspaceID: e.ws.ID, MemberID: e.owner.ID, AccountMemberID: e.owner.ID, Task: "t", Harness: "omp", Mode: domain.LaunchTUI, Status: domain.RunRunning},
 	} {
 		if err := e.db.CreateRun(ctx, r); err != nil {
 			t.Fatal(err)
@@ -848,7 +603,7 @@ func TestLoginInUseOfTheDefaultLoginPassesOverSparesAndOtherAgents(t *testing.T)
 // The CLI step that adds a signed-out login again carries --console for a
 // Console login, so it adds the login back as the kind it was.
 func TestReaddStepsAddAConsoleLoginBackAsConsole(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	api := e.addLogin(t, e.member.ID, "lgn-api0000000", "api", "")
 	if got := e.sched.readdSteps(work, "claude", "work"); !strings.HasSuffix(got, "then cloudfield agent login claude --as work") {
@@ -863,7 +618,7 @@ func TestReaddStepsAddAConsoleLoginBackAsConsole(t *testing.T) {
 // is remembered for that login, not the default one, and a turn that works
 // there forgets it. Its advice names the login and how to sign it in again.
 func TestARefusalOnAnAddedLoginIsKeyedByThatLogin(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, AccountLogin: work.Login, Task: "t", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
@@ -902,7 +657,7 @@ func TestARefusalOnAnAddedLoginIsKeyedByThatLogin(t *testing.T) {
 // a volume of its own, which removing the container leaves: it goes with
 // the copy once the session's container does.
 func TestAnAddedLoginSessionsConfigVolumeGoesWithItsContainer(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	run, err := e.launchOn(t, work, "")
 	if err != nil {
@@ -922,40 +677,11 @@ func TestAnAddedLoginSessionsConfigVolumeGoesWithItsContainer(t *testing.T) {
 	})
 }
 
-// A session on a teammate's default login, where nobody added a login,
-// mounted its configuration copy without a volume: it ends as before,
-// asking the runtime to remove none.
-func TestASharedDefaultSessionsConfigCopyGoesWithoutAVolume(t *testing.T) {
-	e := newShareEnv(t, nil)
-	writeHomeFiles(t, e.ownerHome, ".claude/.credentials.json")
-	run, err := e.launch(t, "claude")
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the session's container", func() bool { return e.rt.byName(string(run.ID)) != nil })
-	dir := filepath.Join(e.sched.accountConfigRoot(), string(run.ID))
-	if _, err := os.Lstat(dir); err != nil {
-		t.Fatalf("the session's configuration copy: %v", err)
-	}
-	if err := e.sched.Kill(t.Context(), run.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the configuration copy removed", func() bool {
-		_, statErr := os.Lstat(dir)
-		return errors.Is(statErr, fs.ErrNotExist)
-	})
-	e.rt.mu.Lock()
-	defer e.rt.mu.Unlock()
-	if len(e.rt.removedVolumes) != 0 {
-		t.Fatalf("volumes removed = %v; want none", e.rt.removedVolumes)
-	}
-}
-
 // A login a merge gave another member moves to them only once the volume
 // of its old path is gone: moved, its directory no longer names that
 // volume, so a later reconcile could not remove it.
 func TestAMergedLoginMovesOnlyOnceItsVolumeIsGone(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	old, _ := e.logins.Path(e.member.ID, "claude", work.Login)
@@ -963,7 +689,7 @@ func TestAMergedLoginMovesOnlyOnceItsVolumeIsGone(t *testing.T) {
 	if err := e.db.DeleteAgentLogin(ctx, e.member.ID, "claude", work.Login); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: work.Login, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: e.owner.ID, Agent: "claude", ID: work.Login, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.rt.mu.Lock()
@@ -1008,7 +734,7 @@ func TestAMergedLoginMovesOnlyOnceItsVolumeIsGone(t *testing.T) {
 // A login directory whose row is gone goes with the volume its sessions'
 // mounts came from, which removing their containers leaves.
 func TestALoginWithNoRowGoesWithItsVolume(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	work := e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	dir, err := e.logins.Path(e.member.ID, "claude", work.Login)
 	if err != nil {
@@ -1033,7 +759,7 @@ func TestALoginWithNoRowGoesWithItsVolume(t *testing.T) {
 // owner keeps login rows. Before then the default login is not marked, as
 // before logins existed.
 func TestASessionRecordsWhetherItsLoginIsBilledPerUse(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	perUse := func(login domain.LoginID) bool {
 		t.Helper()
 		run, err := e.launchOn(t, domain.Account{Member: e.member.ID, Login: login}, "")
@@ -1050,7 +776,7 @@ func TestASessionRecordsWhetherItsLoginIsBilledPerUse(t *testing.T) {
 		return stored.AccountLoginPerUse
 	}
 	if last, err := e.sched.LoginUsageUnknown(t.Context(), e.member.ID, domain.AccountOf(e.member.ID), "claude"); err != nil || !last {
-		t.Fatalf("a lone API-key default must yield to a shared subscription: %v, %v", last, err)
+		t.Fatalf("usage of a lone API-key default is unknown: %v, %v", last, err)
 	}
 	if perUse("") {
 		t.Fatal("Ada's API-key default with no login rows is marked billed per use")
@@ -1070,7 +796,7 @@ func TestASessionRecordsWhetherItsLoginIsBilledPerUse(t *testing.T) {
 // it ahead of a later login billed per use, counting its usage unknown, so
 // it yields only to a login with usage known to be left.
 func TestAnUnreadableDefaultLoginFailsNoLaunch(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	e.addLogin(t, e.member.ID, "lgn-console000", "console", "")
 	writeHomeFile(t, e.adaHome, ".claude.json", `{"primaryApiKey":"test-not-a-key-of-ada"`)
@@ -1093,7 +819,7 @@ func TestAnUnreadableDefaultLoginFailsNoLaunch(t *testing.T) {
 // subscription whatever ~/.claude.json holds: a hard-linked or half-written
 // one neither passes it over nor makes its usage unknown.
 func TestASubscriptionDefaultIsJudgedByItsSignInFile(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
 	writeHomeFile(t, e.adaHome, ".claude/.credentials.json", workLogin)
@@ -1114,7 +840,7 @@ func TestASubscriptionDefaultIsJudgedByItsSignInFile(t *testing.T) {
 // prefers either to the login file.
 func TestADefaultLoginSignedInBySettingsIsBilledPerUse(t *testing.T) {
 	for _, settings := range []string{`{"apiKeyHelper":"echo test-helper-key"}`, `{"env":{"ANTHROPIC_API_KEY":"test-settings-key"}}`} {
-		e := newLoginShareEnv(t)
+		e := newPersonalLoginEnv(t)
 		writeHomeFile(t, e.adaHome, ".claude.json", `{"numStartups":2}`)
 		writeHomeFile(t, e.adaHome, ".claude/.credentials.json", workLogin)
 		e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
@@ -1132,7 +858,7 @@ func TestADefaultLoginSignedInBySettingsIsBilledPerUse(t *testing.T) {
 // A subscription token set as CLAUDE_CODE_OAUTH_TOKEN under env in
 // ~/.claude/settings.json is no sign of a login billed per use.
 func TestADefaultLoginWithASubscriptionTokenInSettingsIsNotBilledPerUse(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	writeHomeFile(t, e.adaHome, ".claude.json", `{"numStartups":2}`)
 	writeHomeFile(t, e.adaHome, ".claude/.credentials.json", workLogin)
 	e.addLogin(t, e.member.ID, "lgn-work000000", "work", workLogin)
@@ -1150,7 +876,7 @@ func TestADefaultLoginWithASubscriptionTokenInSettingsIsNotBilledPerUse(t *testi
 // token ahead of a Console sign-in beside it, and fails. Beside added
 // logins such a default login is passed over by a launch that names none.
 func TestADefaultLoginWithADeadSubscriptionIsPassedOver(t *testing.T) {
-	e := newLoginShareEnv(t)
+	e := newPersonalLoginEnv(t)
 	ctx := t.Context()
 	writeHomeFile(t, e.adaHome, ".claude.json", `{"numStartups":2}`)
 	writeHomeFile(t, e.adaHome, ".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"test-access-old","expiresAt":1}}`)

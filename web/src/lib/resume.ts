@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { capability, type Capability } from '@/lib/capability'
 import { canResumeEnded, runCommands, useCommandRunner, type Command } from '@/lib/commands'
-import { agentNotRunning } from '@/lib/needs-you'
+import { agentNotRunning, refusedTurns } from '@/lib/needs-you'
 import { ApiError } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { allowed } from '@/lib/permissions'
@@ -47,6 +47,11 @@ export function useCanResume(run: RunRecord): boolean {
   const cap = useCapability()
   const sandbox = useSandboxServer()
   return canResume(run, { maySteer: allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }), sandbox }, cap)
+}
+
+/** Whether a session's row or card shows Resume: one whose model provider keeps refusing offers Open, since its ways out are on its page. */
+export function useRowResumes(run: RunRecord): boolean {
+  return useCanResume(run) && refusedTurns(run) === undefined
 }
 
 /** What Resume is named on a session: Retry after a failed start. */

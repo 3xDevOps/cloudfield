@@ -25,11 +25,16 @@ import (
 func developmentFixture(t *testing.T) (*testEnv, *domain.Run) {
 	t.Helper()
 	e := newTestEnv(t, func(c *Config) { c.Control = control.New(control.Config{}) })
+	return e, e.launchDevelopment(t)
+}
+
+func (e *testEnv) launchDevelopment(t *testing.T) *domain.Run {
+	t.Helper()
 	run, _ := e.launchFake(t, "development boundary")
 	e.sched.mu.Lock()
 	e.sched.runs[run.ID].coordDir = filepath.Join(t.TempDir(), "coord")
 	e.sched.mu.Unlock()
-	return e, run
+	return run
 }
 func captureFixture(t *testing.T, s *Scheduler, id domain.RunID) protocol.DevArtifact {
 	t.Helper()

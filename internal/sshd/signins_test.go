@@ -83,7 +83,7 @@ func writeFixture(t *testing.T, dir, rel, content string) {
 // A member's sign-ins file holds the named fields of the logins at their
 // own login places and nothing else of those files, encrypted to their
 // passphrase at work factor 18. A Console sign-in, another agent's login,
-// a Console added login and the placeholder of a teammate's shared account
+// a Console added login and an empty credential file
 // are left out or skipped. Only the member in person, with the right to
 // launch sessions, gets one; each file is audited by its SHA-256 as a
 // security entry and announced to the member before it is returned, and
@@ -300,7 +300,7 @@ func TestMemberSignInsExportCarriesNamedFieldsOnly(t *testing.T) {
 	var none protocol.MemberSignInsExportResult
 	if err = controlAs(t, e, bobKey).Call(protocol.MethodMemberSignInsExport, protocol.MemberSignInsExportParams{DryRun: true}, &none); err != nil || len(none.SignIns) != 0 || len(none.LeftOut) != 3 ||
 		none.LeftOut[0] != (portable.LeftOut{Item: "~/.codex/auth.json", Reason: "Codex signs in here with an unrecognized auth_mode, which a sign-ins file does not carry; sign in again on the other server"}) {
-		t.Fatalf("a placeholder for a shared account and an unsupported Codex mode = %+v, %v; want no sign-in, Codex and the fixed two left out", none, err)
+		t.Fatalf("an empty credential file and an unsupported Codex mode = %+v, %v; want no sign-in, Codex and the fixed two left out", none, err)
 	}
 	if raw, merr := json.Marshal(none); merr != nil || strings.Contains(string(raw), "made-up-mode-text") {
 		t.Fatalf("the response quotes Codex's auth_mode: %s, %v", raw, merr)

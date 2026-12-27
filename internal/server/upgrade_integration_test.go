@@ -164,8 +164,8 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // An installation from main has no edge-url in its
 // configuration and a database at main's schema version. This build
 // starts on both as that installation did: it opens no connection to any
-// edge and writes no edge state, keeps every row through the edge
-// identities migration, and its tailnet member signs in as before. Its
+// edge and writes no edge state, drops obsolete login grants but preserves
+// other data, and its tailnet member signs in as before. Its
 // SSH key member, its earliest admin and now super admin, is refused by
 // key with the way in, and signs in as itself once linked a GitHub account
 // with that key as its device.
@@ -237,12 +237,16 @@ func TestIntegrationUpgradeFromMainWithoutTheEdge(t *testing.T) {
 	}
 
 	after := tableRows(t, StorePath(dataDir))
+	if _, present := after["account_shares"]; present || before["account_shares"] != 1 {
+		t.Fatal("expected the upgrade to remove the legacy login grant and its table")
+	}
+	delete(before, "account_shares")
 	for table, n := range before {
 		if table != "schema_migrations" && after[table] < n {
 			t.Errorf("table %s has %d rows after the upgrade, %d before", table, after[table], n)
 		}
 	}
-	for _, table := range []string{"members", "account_shares", "harness_definitions"} {
+	for _, table := range []string{"members", "harness_definitions"} {
 		if after[table] != before[table] {
 			t.Errorf("table %s has %d rows after the upgrade, %d before", table, after[table], before[table])
 		}

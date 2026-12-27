@@ -187,6 +187,19 @@ func TestDailyAnswerCardRefusedAtRunWhenReplaced(t *testing.T) {
 	}
 }
 
+func TestSessionDetailMarksOnlyItsOpenQuestionVersions(t *testing.T) {
+	shown := seenVersions{}
+	s := Server{Shown: shown}
+	s.sawVersions(json.RawMessage(`{"shown_run_id":"run-a"}`), json.RawMessage(`{
+		"items":[{"run_id":"run-a","kind":"ask","question":{"id":"required","version":2}}],
+		"optional":[{"run_id":"run-a","kind":"ask","question":{"id":"optional","version":3}},
+		            {"run_id":"run-b","kind":"ask","question":{"id":"other","version":3}}],
+		"defaulted":[{"run_id":"run-a","kind":"ask","question":{"id":"past","version":2}}]}`))
+	if !shown.Seen("required", 2) || !shown.Seen("optional", 3) || shown.Seen("other", 3) || shown.Seen("past", 2) {
+		t.Fatalf("question versions available for an answer card after reading run-a: %v", shown)
+	}
+}
+
 // TestDailyAnswerCardOnlyForAVersionTheAssistantRead: an answer to a
 // replaced question gets a card only for a version a read of Needs you
 // returned in the conversation, not one a refusal named, and the card
@@ -206,7 +219,7 @@ func TestDailyAnswerCardOnlyForAVersionTheAssistantRead(t *testing.T) {
 		_, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodQuestionAnswer, Params: json.RawMessage(`{"question_id":"q-1","option_id":"merge","version":3}`)})
 		return perr
 	}
-	want := "question.answer: you have not read version 3 of question q-1; read it with aether_needs_attention, then answer the version it shows"
+	want := "question.answer: you have not read version 3 of question q-1; read it with aether_get_session, then answer the version it shows"
 	if perr := answer(); perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want || card != nil || answered(caller) {
 		t.Fatalf("answer to a version no read returned = %v, card %+v; want %q", perr, card, want)
 	}

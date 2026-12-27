@@ -62,7 +62,7 @@ func TestEdgeStatusNamesADSAHostKey(t *testing.T) {
 		"and Cloudfield does not change " + server.HostKeyPath(dsaDir) + "\n"
 	for _, dir := range []string{dsaDir, edDir} {
 		var out bytes.Buffer
-		if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, false, time.Now()); err != errNotConnected {
+		if err := edgeStatus(&out, dir, edgeagent.DefaultURL, serversetup.DefaultConfigPath, false, false, time.Now()); err != errNotConnected {
 			t.Fatalf("status = %v, want %v", err, errNotConnected)
 		}
 		if got := strings.Contains(out.String(), "signing  "); got != (dir == dsaDir) {

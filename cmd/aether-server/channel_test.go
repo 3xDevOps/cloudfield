@@ -10,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate/releasetest"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
 
@@ -38,7 +39,7 @@ func TestUpdateChannelOnTheHost(t *testing.T) {
 		rel.SetPointer(p.Channel, data, sig)
 	}
 	stateDir, database := t.TempDir(), filepath.Join(t.TempDir(), "aether.db")
-	db, openErr := store.Open(database)
+	db, openErr := storetest.Open(database)
 	if openErr != nil {
 		t.Fatal(openErr)
 	}
@@ -83,7 +84,7 @@ func TestUpdateChannelOnTheHost(t *testing.T) {
 	// A plain update only reads: a server that has not chosen its channel
 	// is followed as beta, and the choice is left to the server.
 	unchosen := filepath.Join(t.TempDir(), "aether.db")
-	fresh, openErr := store.Open(unchosen)
+	fresh, openErr := storetest.Open(unchosen)
 	if openErr != nil {
 		t.Fatal(openErr)
 	}

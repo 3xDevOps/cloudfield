@@ -57,7 +57,7 @@ func loginCodexKey(c *protocol.Client, in fdReader, out io.Writer, replace bool,
 		if name != "" {
 			fmt.Fprintln(os.Stderr, "This named Codex login is billed per use.")
 		} else {
-			fmt.Fprintln(os.Stderr, "API usage is billed separately. Sharing your account later can expose this key to teammates.", codexExecBilling)
+			fmt.Fprintln(os.Stderr, "API usage is billed separately.", codexExecBilling)
 		}
 		if _, err = fmt.Fprint(os.Stderr, "OpenAI API key (input hidden) > "); err != nil {
 			return err

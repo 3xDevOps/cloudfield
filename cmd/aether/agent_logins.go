@@ -348,15 +348,7 @@ func signInEnded(out io.Writer, agent, id string, login *protocol.AgentLogin, er
 	}
 	name := shellquote.Quote(login.Name)
 	if login.Automatic {
-		lines = append(lines, "Automatic is on: Cloudfield may start or move your sessions onto it"+charged+"; turn it off with: "+cli.SelfCommand()+" agent logins auto "+name+" off")
-	}
-	switch {
-	case login.Shared:
-		lines = append(lines, "Use for shares is on: teammates you share your account with can be served by it"+charged+"; turn it off with: "+cli.SelfCommand()+" agent logins share "+name+" off")
-	case login.PerUse:
-		lines = append(lines, "Use for shares is off, because a teammate's session on it would be charged per use to it; turn it on with: "+cli.SelfCommand()+" agent logins share "+name+" on")
-	default:
-		lines = append(lines, "Use for shares is off, as you last chose for a new login; turn it on with: "+cli.SelfCommand()+" agent logins share "+name+" on")
+		lines = append(lines, "Automatic is on: Cloudfield may start your sessions on it"+charged+"; turn it off with: "+cli.SelfCommand()+" agent logins auto "+name+" off")
 	}
 	_, err = fmt.Fprintln(out, strings.Join(lines, "\n"))
 	return err
@@ -418,12 +410,6 @@ func agentLogins(args []string) error {
 			return orderLogins(args[1:])
 		case "auto":
 			return automaticLogin(args[1:])
-		case "share":
-			return shareLogin(args[1:])
-		case "credits":
-			return creditsLogin(args[1:])
-		case "limit":
-			return limitLogin(args[1:])
 		}
 	}
 	const usage = "usage: cloudfield agent logins [<agent>] [--json]"
@@ -505,7 +491,7 @@ func readLogins(c *protocol.Client, agent string, errOut io.Writer) ([]loginUsag
 
 func printLogins(w io.Writer, logins []loginUsage) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "#\tLOGIN\tKIND\tPLAN\tEMAIL\tORGANISATION\tUSAGE\tAUTOMATIC\tSHARES\tCREDITS\tLIMIT\tBILLED\tYOUR SESSIONS")
+	_, _ = fmt.Fprintln(tw, "#\tLOGIN\tKIND\tPLAN\tEMAIL\tORGANISATION\tUSAGE\tAUTOMATIC\tBILLED\tYOUR SESSIONS")
 	var problems []string
 	for i, l := range logins {
 		usage := "-"
@@ -533,12 +519,8 @@ func printLogins(w io.Writer, logins []loginUsage) error {
 		if l.Sessions != nil {
 			sessions = strconv.Itoa(len(l.Sessions))
 		}
-		limit := "-"
-		if l.UsageLimit != 0 {
-			limit = fmt.Sprintf("%d%%", l.UsageLimit)
-		}
-		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, l.Name, cmp.Or(l.Kind, "-"), cmp.Or(l.Plan, "-"), cmp.Or(l.Email, "-"),
-			cmp.Or(l.OrganizationName, l.OrganizationID, "-"), usage, onOff(l.Automatic), onOff(l.Shared), onOff(l.UsageCredits), limit, billed, sessions)
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, l.Name, cmp.Or(l.Kind, "-"), cmp.Or(l.Plan, "-"), cmp.Or(l.Email, "-"),
+			cmp.Or(l.OrganizationName, l.OrganizationID, "-"), usage, onOff(l.Automatic), billed, sessions)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -622,11 +604,9 @@ var loginIDForm = regexp.MustCompile(`^` + loginIDText.String() + `$`)
 
 // launchLogin is the login run.launch names for the --login value. An id
 // goes as given, so the retry a launch printed still names its login after
-// a rename or a removal; so does a value on a teammate's account, which
-// only its owner names and the server refuses. A name of one of the
-// caller's own logins resolves here.
-func launchLogin(c *protocol.Client, me, agent, account, value string) (string, error) {
-	if value == string(domain.DefaultLogin) || loginIDForm.MatchString(value) || (account != "" && account != me) {
+// a rename or removal.
+func launchLogin(c *protocol.Client, agent, value string) (string, error) {
+	if value == string(domain.DefaultLogin) || loginIDForm.MatchString(value) {
 		return value, nil
 	}
 	logins, err := listLogins(c, agent)
@@ -644,60 +624,6 @@ func launchLogin(c *protocol.Client, me, agent, account, value string) (string, 
 		return "", errors.New("the server did not return a named Codex login ID")
 	}
 	return id, nil
-}
-
-// landedLines say where a launch that named a login started when that is
-// not the login named, which fallback accounts it left out, and for any
-// launch that its login is billed per use.
-func landedLines(res protocol.RunLaunchResult, named string, nameOf func(memberID string) string) []string {
-	run := res.Run
-	landed := cmp.Or(run.AccountLogin, string(domain.DefaultLogin))
-	moved := named != "" && (run.RequestedAccountMemberID != "" || (named != landed && named != run.AccountLoginName))
-	var lines []string
-	if moved || run.AccountLoginPerUse {
-		where := "your login "
-		if run.AccountMemberID != run.MemberID {
-			where = nameOf(run.AccountMemberID) + "'s account, login "
-		}
-		line := "started on " + where + cmp.Or(run.AccountLoginName, landed)
-		if moved {
-			line += ", not " + named
-		}
-		if run.AccountLoginPerUse {
-			line += "; billed per use"
-		}
-		lines = append(lines, line)
-	}
-	if named == "" {
-		return lines
-	}
-	for _, s := range res.SkippedFallbackAccounts {
-		if s.AccountMemberID == "" {
-			lines = append(lines, s.Error)
-			continue
-		}
-		lines = append(lines, "left out "+nameOf(s.AccountMemberID)+"'s account: "+s.Error)
-	}
-	return lines
-}
-
-// printLanded prints landedLines, reading member names only if a line
-// needs one; a failed read leaves the member's id and its error on stderr.
-func printLanded(c *protocol.Client, res protocol.RunLaunchResult, named string) {
-	var names map[string]string
-	nameOf := func(id string) string {
-		if names == nil {
-			var err error
-			if names, err = memberNames(c); err != nil {
-				_, _ = fmt.Fprintln(os.Stderr, err)
-				names = map[string]string{}
-			}
-		}
-		return nameOrID(names, id)
-	}
-	for _, line := range landedLines(res, named, nameOf) {
-		fmt.Println(line)
-	}
 }
 
 // withLogins runs fn with the caller's logins of Claude Code.
@@ -815,100 +741,9 @@ func automaticLogin(args []string) error {
 			return err
 		}
 		if on {
-			fmt.Printf("login %s: Cloudfield may choose it and move sessions onto it\n", args[0])
+			fmt.Printf("login %s: Cloudfield may start your sessions on it\n", args[0])
 		} else {
 			fmt.Printf(named("login %s: used only when you name it with cloudfield session --agent %s --login %s\n"), args[0], addedLoginsAgent, shellquote.Quote(args[0]))
-		}
-		return nil
-	})
-}
-
-func shareLogin(args []string) error {
-	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-		return errors.New(named("usage: cloudfield agent logins share <login> on|off"))
-	}
-	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, addedLoginsAgent, args[0])
-		if err != nil {
-			return err
-		}
-		on := args[1] == "on"
-		if err := c.Call(protocol.MethodAgentLoginShare, protocol.AgentLoginShareParams{Agent: addedLoginsAgent, LoginID: id, Shared: &on}, nil); err != nil {
-			return err
-		}
-		if on {
-			fmt.Printf(named("login %s: members you share your account with may run on it (cloudfield account list names them)\n"), args[0])
-		} else {
-			fmt.Printf("login %s: only your own sessions run on it; Cloudfield moves teammates' sessions off it, and stops those no other login can run\n", args[0])
-		}
-		return nil
-	})
-}
-
-func creditsLogin(args []string) error {
-	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-		return errors.New(named("usage: cloudfield agent logins credits <login> on|off"))
-	}
-	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, addedLoginsAgent, args[0])
-		if err != nil {
-			return err
-		}
-		on := args[1] == "on"
-		if err := c.Call(protocol.MethodAgentLoginUsageCredits, protocol.AgentLoginUsageCreditsParams{Agent: addedLoginsAgent, LoginID: id, UsageCredits: &on}, nil); err != nil {
-			return olderServer(err)
-		}
-		limited := slices.ContainsFunc(logins, func(l protocol.AgentLogin) bool {
-			return l.ID == id && l.UsageLimit != 0 && l.UsageLimit < domain.NoUsageLimit
-		})
-		if on && limited {
-			fmt.Printf(named("login %s: usage credits are on, but have no effect until they are on for the account at claude.ai, Settings > Usage, and its usage limit is back at 100%%: cloudfield agent logins limit %s 100\n"), args[0], args[0])
-		} else if on {
-			fmt.Printf("login %s: at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n", args[0])
-		} else {
-			fmt.Printf("login %s: at its plan limit Cloudfield passes it over when another login has usage left\n", args[0])
-		}
-		return nil
-	})
-}
-
-func limitLogin(args []string) error {
-	usage := errors.New(named("usage: cloudfield agent logins limit <login> <percent>, from 5 to 100 in steps of 5"))
-	if len(args) != 2 {
-		return usage
-	}
-	percent, err := strconv.Atoi(args[1])
-	if err != nil {
-		return usage
-	}
-	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
-		id, err := loginID(logins, addedLoginsAgent, args[0])
-		if err != nil {
-			return err
-		}
-		if err := c.Call(protocol.MethodAgentLoginUsageLimit, protocol.AgentLoginUsageLimitParams{Agent: addedLoginsAgent, LoginID: id, UsageLimit: &percent}, nil); err != nil {
-			return olderServer(err)
-		}
-		login := logins[slices.IndexFunc(logins, func(l protocol.AgentLogin) bool { return l.ID == id })]
-		switch {
-		case percent < domain.NoUsageLimit:
-			passed := fmt.Sprintf("login %s: once its 5 hour or 7 day usage reads %d%% or more, Cloudfield passes it over when another login has usage left", args[0], percent)
-			if login.UsageCredits {
-				passed += ", and does not keep choosing it to spend usage credits"
-			}
-			fmt.Println(passed + "; a session already running there keeps going")
-		case login.Kind != "subscription" && login.UsageCredits:
-			why := "without a Claude subscription sign-in"
-			if login.PerUse {
-				why = "on a login billed per use"
-			}
-			fmt.Printf(named("login %s: its usage limit is cleared; its usage credits switch is still on and does nothing %s: cloudfield agent logins credits %s off\n"), args[0], why, args[0])
-		case login.Kind != "subscription":
-			fmt.Printf("login %s: its usage limit is cleared\n", args[0])
-		case login.UsageCredits:
-			fmt.Printf("login %s: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n", args[0])
-		default:
-			fmt.Printf("login %s: no usage limit; sessions start on it until its plan limit\n", args[0])
 		}
 		return nil
 	})

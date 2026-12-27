@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 func init() {
@@ -19,7 +20,7 @@ func init() {
 func oneBehind(t *testing.T) (string, func()) {
 	t.Helper()
 	path := t.TempDir() + "/aether.db"
-	db, err := store.Open(path)
+	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -290,20 +290,22 @@ type Service struct {
 	stop     context.CancelFunc
 	sub      events.Subscription
 
-	mu                sync.Mutex
-	listeners         map[socketKey]*net.UnixListener
-	buckets           map[domain.RunID]*bucket
-	inboxBuckets      map[domain.RunID]*bucket
-	requestBuckets    map[domain.RunID]*bucket
-	hookBuckets       map[domain.RunID]*bucket
-	lifecycleBuckets  map[domain.RunID]*bucket
-	turnBuckets       map[domain.RunID]*bucket
-	inboxWaiters      map[domain.RunID]*inboxWaiter
-	hookWaiters       map[domain.RunID]map[*hookWaiter]struct{}
-	inboxConsumers    map[domain.RunID]int
-	reportLocks       map[domain.RunID]*sync.Mutex
-	enhancedWoken     map[domain.RunID]map[string]struct{}
-	enhancedOpens     map[domain.RunID]uint64
+	mu               sync.Mutex
+	listeners        map[socketKey]*net.UnixListener
+	buckets          map[domain.RunID]*bucket
+	inboxBuckets     map[domain.RunID]*bucket
+	requestBuckets   map[domain.RunID]*bucket
+	hookBuckets      map[domain.RunID]*bucket
+	lifecycleBuckets map[domain.RunID]*bucket
+	turnBuckets      map[domain.RunID]*bucket
+	inboxWaiters     map[domain.RunID]*inboxWaiter
+	hookWaiters      map[domain.RunID]map[*hookWaiter]struct{}
+	inboxConsumers   map[domain.RunID]int
+	reportLocks      map[domain.RunID]*sync.Mutex
+	enhancedWoken    map[domain.RunID]map[string]struct{}
+	enhancedOpens    map[domain.RunID]uint64
+	// enhancedClears counts MailOwedAgain, for a wake still marking its mail.
+	enhancedClears    map[domain.RunID]uint64
 	enhancedRefusals  map[domain.RunID]wakeRefusal
 	enhancedReads     map[domain.RunID]*turnRead
 	enhancedOverlaps  map[domain.RunID]string
@@ -387,6 +389,7 @@ func New(cfg Config) (*Service, error) {
 		mailRefusals:      make(map[domain.RunID]bool),
 		enhancedWoken:     make(map[domain.RunID]map[string]struct{}),
 		enhancedOpens:     make(map[domain.RunID]uint64),
+		enhancedClears:    make(map[domain.RunID]uint64),
 		enhancedRefusals:  make(map[domain.RunID]wakeRefusal),
 		enhancedReads:     make(map[domain.RunID]*turnRead),
 		enhancedOverlaps:  make(map[domain.RunID]string),
@@ -410,10 +413,10 @@ func (s *Service) Start(ctx context.Context) error {
 		return nil
 	}
 	sub, err := s.cfg.Bus.Subscribe(ctx, events.SubscribeOptions{
-		Filter: events.Filter{Types: []events.Type{events.TypeRunOverlap, events.TypeRunProtected, events.TypeRunController}},
+		Filter: events.Filter{Types: []events.Type{events.TypeRunOverlap, events.TypeRunProtected, events.TypeRunController, events.TypeTimeline}},
 	})
 	if err != nil {
-		return fmt.Errorf("coord: subscribe to overlap, protection and control changes: %w", err)
+		return fmt.Errorf("coord: subscribe to overlap, protection and control changes and handoffs: %w", err)
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -488,9 +491,15 @@ func (s *Service) Close() error {
 // window beyond the last observed overlap.
 func (s *Service) consume(ctx context.Context, sub events.Subscription) {
 	for e := range sub.Events() {
-		switch e.Payload.(type) {
+		switch payload := e.Payload.(type) {
 		case events.RunProtectedPayload, events.RunControllerPayload:
 			s.WakeIdle(e.RunID)
+			continue
+		case events.TimelinePayload:
+			// The handoff itself may have written the session mail.
+			if payload.Kind == events.TimelineHandoff {
+				s.wakeInbox(e.RunID)
+			}
 			continue
 		}
 		p, ok := e.Payload.(events.OverlapPayload)

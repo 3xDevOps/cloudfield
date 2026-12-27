@@ -147,3 +147,47 @@ func TestHandoffOutboxPageDrainsBeyondOneHundredRows(t *testing.T) {
 		t.Fatalf("second handoff page = %d rows cursor=%q err=%v", len(second), next, err)
 	}
 }
+
+// A message that commits while a handoff waits for the write lock was
+// written before it, and the handoff is dated after it.
+func TestAHandoffIsDatedAfterWhatCommittedBeforeIt(t *testing.T) {
+	db := openTestDB(t)
+	ctx := t.Context()
+	workspace := mustCreateWorkspace(t, db)
+	from, to := mustCreateMember(t, db), mustCreateMember(t, db)
+	run := mustCreateRun(t, db, workspace.ID, from.ID, domain.RunRunning)
+	lock, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback() //nolint:errcheck // no-op after Commit
+	handed := make(chan error, 1)
+	go func() {
+		handed <- db.TransferRunWithHandoff(ctx, &HandoffOutbox{ID: "handoff-late", WorkspaceID: workspace.ID, RunID: run.ID,
+			ActorID: from.ID, FromMemberID: from.ID, ToMemberID: to.ID})
+	}()
+	// The handoff has begun and waits for the lock.
+	select {
+	case err = <-handed:
+		t.Fatalf("the handoff ended behind another writer: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	written := time.Now().UTC()
+	if _, err = lock.ExecContext(ctx, `INSERT INTO run_messages (id, workspace_id, from_run, to_run, body, kind, created_at)
+		VALUES ('msg-first', ?1, ?2, ?2, 'wake', 'message', ?3)`, workspace.ID, run.ID, written.UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-handed; err != nil {
+		t.Fatal(err)
+	}
+	m, err := db.GetRunMessage(ctx, "msg-first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if since, err := db.RunHandedOffSince(ctx, run.ID, m.CreatedAt); err != nil || !since {
+		t.Fatalf("handed off since the message = %v, %v; want true", since, err)
+	}
+}

@@ -92,7 +92,9 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 		task := fmt.Sprintf("approved by hand %d", i)
 		env.rt.script(task, func(c *e2eContainer) { c.exitNow(0) })
 		params := launch(task)
-		params.NoFallback = i == 1
+		if i == 1 {
+			params.Mode = string(domain.LaunchTUI)
+		}
 		if _, resp := answer(protocol.MethodRunLaunch, params, task, true); resp.Error != nil {
 			t.Fatalf("approved run.launch = %+v", resp.Error)
 		}
@@ -154,10 +156,7 @@ func TestIntegrationAssistantAutoApprove(t *testing.T) {
 	}
 	waitRunStatus(t, sub, &seen, string(runID), domain.RunRunning)
 	close(release)
-	waitEvent(t, sub, &seen, "the finished notice", func(e events.Event) bool {
-		p, ok := e.Payload.(events.AssistantNoticePayload)
-		return ok && e.RunID == runID && p.Kind == events.AssistantNoticeFinished
-	})
+	waitAssistantDelivery(t, env, sub, &seen, watches.Watches[0].ID, protocol.WatchFinished)
 
 	_, graceSigner := writeClientKey(t)
 	grace := &domain.Member{DisplayName: "Grace", Color: "#911eb4", Role: domain.RoleSuperAdmin}

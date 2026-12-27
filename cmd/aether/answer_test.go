@@ -119,8 +119,9 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 	waiting := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r4", Reason: "which database?"}
 	stalled := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r5", Stalled: "owed-wake", Since: "2026-11-26T10:00:00Z",
 		Reason: "Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue"}
+	refused := protocol.AttentionItem{Kind: protocol.AttentionKindNeedsInput, RunID: "r6", Reason: "The model provider refused 3 turns in a row"}
 	var lines []string
-	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting, stalled} {
+	for _, it := range []protocol.AttentionItem{permissionItem(), standard, waiting, stalled, refused} {
 		lines = append(lines, needLines(it, dated)...)
 	}
 	want := "r1 permission req-1: Run rm -rf build\n" +
@@ -132,9 +133,24 @@ func TestNeedLinesNameTheAnswer(t *testing.T) {
 		named("  cloudfield message r4 \"<reply>\"\n") +
 		"r5 needs-input: Stalled: mail from another session arrived at 09:50 and started no turn · reply to continue\n" +
 		"  since 2026-11-26T10:00:00Z\n" +
-		named("  cloudfield message r5 \"<reply>\"")
+		named("  cloudfield message r5 \"<reply>\"\n") +
+		"r6 needs-input: The model provider refused 3 turns in a row\n" +
+		named("  cloudfield session conversation r6 new    # starts another in its place\n") +
+		named("  cloudfield session set r6 --model <model>")
 	if got := strings.Join(lines, "\n"); got != want {
 		t.Fatalf("need lines = %q\nwant %q", got, want)
+	}
+
+	released := dated
+	released.Sandbox = &protocol.RunSandbox{State: protocol.SandboxNone}
+	wantResume := []string{"r6 needs-input: The model provider refused 3 turns in a row", named("  cloudfield resume r6    # starts a new sandbox")}
+	if got := needLines(refused, released); !slices.Equal(got, wantResume) {
+		t.Fatalf("need lines with no sandbox = %q, want %q", got, wantResume)
+	}
+	awake := dated
+	awake.Sandbox = &protocol.RunSandbox{State: protocol.SandboxAwake}
+	if got, want := needLines(refused, awake), needLines(refused, dated); !slices.Equal(got, want) {
+		t.Fatalf("need lines with a sandbox = %q, want %q", got, want)
 	}
 
 	asked := permissionItem()
@@ -264,7 +280,7 @@ func TestSessionSetPermissionPrompts(t *testing.T) {
 		t.Fatalf("on a server without the feature = %v", err)
 	}
 	implicit := protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, Source: domain.AutoAllowSourceDefault, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}
-	if line := promptsLine(implicit); !strings.Contains(line, "always allow by default") || !strings.Contains(line, "shared accounts") || strings.Contains(line, "mem-ada") || !strings.Contains(line, named("cloudfield session set r1 --permission-prompts ask")) {
+	if line := promptsLine(implicit); !strings.Contains(line, "always allow by default") || strings.Contains(line, "mem-ada") || !strings.Contains(line, named("cloudfield session set r1 --permission-prompts ask")) {
 		t.Fatalf("implicit allow = %q", line)
 	}
 	if line := promptsLine(protocol.Run{ID: "r1", AutoAllow: &protocol.AutoAllow{From: domain.AutoAllowMember, Source: domain.AutoAllowSourceSettings, SetBy: "mem-ada", SetAt: "2026-11-29T10:00:00Z"}}); !strings.Contains(line, "in the dashboard under Settings > Launch") {
@@ -392,7 +408,7 @@ func askControl(t *testing.T, respond *fakeReply) *protocol.Client {
 	t.Helper()
 	return fakeControlMethods(t, map[string]*fakeReply{
 		protocol.MethodRunGet:         {result: protocol.RunResult{Run: askRun}},
-		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{askItem()}}},
+		protocol.MethodAttentionList:  {result: protocol.AttentionListResult{Optional: []protocol.AttentionItem{askItem()}}},
 		protocol.MethodQuestionAnswer: respond,
 	})
 }

@@ -76,7 +76,7 @@ func TestModelChangeThatNeverAnswersIsBounded(t *testing.T) {
 	w.start()
 	w.until(w.prompt("run echo one", "k1").ID, protocol.AssistantQueueDone)
 	notes := w.modelNotices()
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], `Setting "sonnet" failed, so the assistant answers on `) || !strings.Contains(notes[0], "deadline exceeded") {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], `Setting "sonnet" failed, so the assistant answers on `) || !strings.Contains(notes[0], "the agent did not answer session/") {
 		t.Fatalf("notices = %q, want one with the timeout", notes)
 	}
 }

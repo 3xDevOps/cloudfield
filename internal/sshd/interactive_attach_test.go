@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -769,6 +771,76 @@ func TestInteractiveControlQueueDoesNotBlockFence(t *testing.T) {
 	if reader.Control == nil || reader.Control.RequestID != 2 {
 		t.Fatalf("second control = %+v, want request 2", reader.Control)
 	}
+}
+
+func (f *fakeRuns) TerminalProgram(_ context.Context, id domain.RunID) bool {
+	return f.foregroundRun == id
+}
+
+func TestInteractiveAttachManualProgramThroughBudgetGate(t *testing.T) {
+	e := controlAttachEnv(t)
+	guardWithCosts(t, &e.srv.cfg)
+	e.pty.replay = []byte("shell output")
+	e.srv.cfg.PTY = &interactiveTestPTY{fakePTY: e.pty}
+	e.runs.foregroundRun = e.run.ID
+	wire, ack := openInteractiveSSHAttach(t, e, e.signer, protocol.AttachRequest{ControlSessionID: "manual", WatchForeground: true})
+	if !ack.OK {
+		t.Fatal(ack.Error)
+	}
+	if data, _ := wire.next(t); string(data) != "shell output" {
+		t.Fatalf("replay: %q", data)
+	}
+	if _, ctl := wire.next(t); ctl == nil || ctl.Type != protocol.DashAttachForeground || !ctl.Busy {
+		t.Fatalf("viewer was not told about the program already running: %+v", ctl)
+	}
+}
+
+func TestForegroundOnAttachAndBackAtTheShell(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		ch := newBlockedControlConn()
+		close(ch.release)
+		conn := newAttachConn(ch, nil, &protocol.AttachResponse{OK: true}, true, nil)
+		conn.interactive = true
+		conn.startControlWriter(ctx, cancel)
+		conn.SetTerminalPosition(ptyhost.TerminalPosition{Epoch: "epoch", Sequence: 7}, true)
+		var calls atomic.Int32
+		go conn.watchForeground(func() bool { return calls.Add(1) == 1 })
+		if err := conn.WriteReplay(bytes.NewReader(nil), 0); err != nil {
+			t.Fatal(err)
+		}
+		wantBusy := func(busy bool) {
+			t.Helper()
+			select {
+			case frame := <-conn.controlQueue:
+				if frame.Type != protocol.DashAttachForeground || frame.Busy != busy {
+					t.Fatalf("viewer got %+v, want foreground busy=%v", frame, busy)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("no foreground busy=%v update", busy)
+			}
+		}
+		wantBusy(true)
+		// Redrawing the screen or leaving it idle shouldn't keep starting
+		// processes in the sandbox or toggling the warning.
+		for range 30 {
+			if _, err := conn.Write([]byte("redraw")); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		synctest.Wait()
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("rechecked the foreground during continuous output: %d probes", n)
+		}
+		wantBusy(false)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := calls.Load(); n != 2 {
+			t.Fatalf("probed an idle shell: %d probes", n)
+		}
+	})
 }
 
 func TestInteractiveGeometryCarriesOrderedHighWater(t *testing.T) {

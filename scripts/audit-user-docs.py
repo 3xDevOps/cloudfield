@@ -34,7 +34,7 @@ def check_link(page, href):
 
 
 if not re.fullmatch(r"v\d+\.\d+\.\d+", catalog["release"]):
-    errors.append("catalog.json: expected a tested release such as v0.10.0")
+    errors.append("catalog.json: expected a tested release such as v0.11.0")
 
 for guide in catalog["guides"]:
     page = root / guide["file"]

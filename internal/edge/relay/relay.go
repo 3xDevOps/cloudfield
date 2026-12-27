@@ -93,8 +93,8 @@ type Directory interface {
 	// DropOwner records that the claimed server serverID reported it has
 	// no owner.
 	DropOwner(ctx context.Context, serverID string) error
-	// PendingDeletions returns the account deletions owed to serverID,
-	// and DeletionApplied forgets one once serverID applied it.
+	// PendingDeletions returns the oldest batch owed to serverID, empty
+	// when caught up. DeletionApplied forgets one once serverID applied it.
 	PendingDeletions(ctx context.Context, serverID string) ([]edgeproto.AccountDeleted, error)
 	DeletionApplied(ctx context.Context, serverID string, d edgeproto.AccountDeleted) error
 	// ReplaceRetriedDirectory is ReplaceDirectory for a directory
@@ -633,16 +633,12 @@ func (r *Relay) AccountDeleted(a edgeproto.Account, servers []string) {
 		}
 	}, edgeproto.RefusalTokenRevoked)
 	r.mu.Lock()
-	var regs []*registration
 	for _, id := range servers {
 		if reg := r.servers[id]; reg != nil {
-			regs = append(regs, reg)
+			r.queueDeletionsLocked(reg)
 		}
 	}
 	r.mu.Unlock()
-	for _, reg := range regs {
-		go r.deliverDeletions(reg)
-	}
 }
 
 func sameAccount(a, b edgeproto.Account) bool {

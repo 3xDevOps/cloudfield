@@ -17,12 +17,9 @@ func TestLaunchDefaultsRoundTripRevisionsAndCascade(t *testing.T) {
 		t.Fatalf("LaunchDefaults before any save = %v, want ErrNotFound", err)
 	}
 	saved := LaunchDefaults{
-		Agent:          "claude",
-		Agents:         map[string]AgentLaunchDefault{"claude": {Mode: domain.LaunchACP, Model: "opus"}, "codex": {Mode: domain.LaunchTUI}},
-		Account:        bo.ID,
-		FallbackPolicy: "ordered",
-		FallbackOrder:  []domain.MemberID{bo.ID, ana.ID},
-		Source:         "member",
+		Agent:  "claude",
+		Agents: map[string]AgentLaunchDefault{"claude": {Mode: domain.LaunchACP, Model: "opus"}, "codex": {Mode: domain.LaunchTUI}},
+		Source: "member",
 	}
 	if err := db.PutLaunchDefaults(ctx, ana.ID, saved, 0); err != nil {
 		t.Fatal(err)
@@ -45,7 +42,7 @@ func TestLaunchDefaultsRoundTripRevisionsAndCascade(t *testing.T) {
 	if err = db.PutLaunchDefaults(ctx, ana.ID, LaunchDefaults{Source: "assistant"}, first); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = db.LaunchDefaults(ctx, ana.ID); err != nil || got.Agent != "" || len(got.Agents) != 0 || got.Account != "" ||
+	if got, err = db.LaunchDefaults(ctx, ana.ID); err != nil || got.Agent != "" || len(got.Agents) != 0 ||
 		got.Source != "assistant" || got.Revision == first {
 		t.Fatalf("replaced LaunchDefaults = %+v, %v; want every field replaced and a new revision", got, err)
 	}

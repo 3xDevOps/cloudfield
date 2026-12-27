@@ -51,8 +51,7 @@ func (a *Account) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// AgentLogin is one of a member's logins of an agent, in the order Cloudfield
-// tries them.
+// AgentLogin is one of a member's logins of an agent, in the member's chosen order.
 type AgentLogin struct {
 	MemberID  MemberID
 	Agent     string
@@ -60,31 +59,7 @@ type AgentLogin struct {
 	Name      string
 	Position  int
 	Automatic bool
-	// Shared is whether the member's account shares reach the login.
-	Shared bool
-	// UsageCredits is whether sessions keep choosing the login at its plan
-	// limit, where Claude Code spends the account's paid usage credits.
-	UsageCredits bool
-	// UsageLimit is the used percent of its five-hour or seven-day window, or
-	// of the own limit of the model a session asks for, at which sessions stop
-	// choosing a Claude subscription login; NoUsageLimit leaves that to its
-	// plan limit.
-	UsageLimit int
-	CreatedAt  time.Time
-}
-
-// NoUsageLimit is the UsageLimit of a login its owner set none on, and
-// MinUsageLimit the lowest one; a limit is a multiple of UsageLimitStep.
-const (
-	NoUsageLimit   = 100
-	MinUsageLimit  = 5
-	UsageLimitStep = 5
-)
-
-// SpendsCredits is whether sessions keep choosing the login at its plan
-// limit: a lower usage limit keeps them from getting there.
-func (l AgentLogin) SpendsCredits() bool {
-	return l.UsageCredits && l.UsageLimit == NoUsageLimit
+	CreatedAt time.Time
 }
 
 // MaxLoginNameLen bounds a login's name.

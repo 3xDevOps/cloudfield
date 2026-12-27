@@ -50,6 +50,8 @@ type Store struct {
 	dir    string
 	kernel string
 	docker DockerImages
+	// configsOnly is a store of OpenConfigs.
+	configsOnly bool
 	// ledger books what the store's builds and copies write to its
 	// filesystem, the data directory's.
 	ledger *disk.Ledger
@@ -129,6 +131,20 @@ func Open(dir, kernel string, docker DockerImages, ledger *disk.Ledger) (*Store,
 			return nil, fmt.Errorf("vmimage: create %s: %w", d, err)
 		}
 	}
+	return s, nil
+}
+
+// OpenConfigs opens a store that keeps the configuration of each image and
+// builds no disk from it, for a server whose sessions all boot on other
+// machines. It reads an image's manifest and configuration from its
+// registry, never a layer. No VM can boot from it: use a directory no
+// store of Open has.
+func OpenConfigs(dir string, ledger *disk.Ledger) (*Store, error) {
+	s, err := Open(dir, "", nil, ledger)
+	if err != nil {
+		return nil, err
+	}
+	s.configsOnly = true
 	return s, nil
 }
 

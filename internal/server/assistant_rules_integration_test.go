@@ -56,9 +56,9 @@ func TestIntegrationAssistantApprovalRule(t *testing.T) {
 		}
 		return resp
 	}
-	launch := func(task string, noFallback bool) protocol.RunLaunchParams {
+	launch := func(task, permission string) protocol.RunLaunchParams {
 		env.rt.script(task, func(c *e2eContainer) { c.exitNow(0) })
-		return protocol.RunLaunchParams{WorkspaceID: string(ws.ID), Task: task, Harness: "fake", Mode: string(domain.LaunchHeadless), NoFallback: noFallback}
+		return protocol.RunLaunchParams{WorkspaceID: string(ws.ID), Task: task, Harness: "fake", Mode: string(domain.LaunchHeadless), Permission: permission}
 	}
 	// answer makes the call, waits for its card and answers it with p.
 	answer := func(params protocol.RunLaunchParams, p protocol.AssistantConfirmParams, out any) (protocol.AssistantConfirmation, protocol.Response) {
@@ -77,7 +77,7 @@ func TestIntegrationAssistantApprovalRule(t *testing.T) {
 	}
 
 	var saved protocol.AssistantConfirmResult
-	card, resp := answer(launch("first of its kind", false), protocol.AssistantConfirmParams{Approve: true, Always: true}, &saved)
+	card, resp := answer(launch("first of its kind", ""), protocol.AssistantConfirmParams{Approve: true, Always: true}, &saved)
 	const wording = "Always approve launches of fake (Background) in rules on your account, permission default, for any task"
 	if card.Rule == nil || card.Rule.Wording != wording {
 		t.Fatalf("card rule = %+v, want %q", card.Rule, wording)
@@ -86,15 +86,15 @@ func TestIntegrationAssistantApprovalRule(t *testing.T) {
 		t.Fatalf("always = %+v, rule %+v", resp.Error, saved.Rule)
 	}
 
-	if resp = tool(protocol.MethodRunLaunch, launch("second of its kind", false)); resp.Error != nil {
+	if resp = tool(protocol.MethodRunLaunch, launch("second of its kind", "")); resp.Error != nil {
 		t.Fatalf("launch the rule covers = %+v", resp.Error)
 	}
 	if st := env.status(); len(st.Confirmations) != 0 {
 		t.Fatalf("cards after a launch the rule covers = %+v", st.Confirmations)
 	}
 
-	card, resp = answer(launch("another kind", true), protocol.AssistantConfirmParams{Approve: false}, nil)
-	if card.Rule == nil || !strings.Contains(card.Rule.Wording, ", no fallback,") || resp.Error == nil || !strings.Contains(resp.Error.Message, "declined") {
+	card, resp = answer(launch("another kind", "isolated"), protocol.AssistantConfirmParams{Approve: false}, nil)
+	if card.Rule == nil || !strings.Contains(card.Rule.Wording, ", permission isolated,") || resp.Error == nil || !strings.Contains(resp.Error.Message, "declined") {
 		t.Fatalf("launch of another kind: card %+v, response %+v; want a card the member declined", card, resp)
 	}
 
@@ -110,7 +110,7 @@ func TestIntegrationAssistantApprovalRule(t *testing.T) {
 	if perr := env.call(protocol.MethodAssistantRuleRevoke, protocol.AssistantRuleRevokeParams{ID: saved.Rule.ID}, nil); perr != nil {
 		t.Fatalf("assistant.rules.revoke: %v", perr)
 	}
-	if _, resp = answer(launch("after the revoke", false), protocol.AssistantConfirmParams{Approve: false}, nil); resp.Error == nil {
+	if _, resp = answer(launch("after the revoke", ""), protocol.AssistantConfirmParams{Approve: false}, nil); resp.Error == nil {
 		t.Fatal("a launch after the revoke ran without the member's answer")
 	}
 

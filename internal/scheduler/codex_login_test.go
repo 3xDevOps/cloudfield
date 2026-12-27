@@ -184,7 +184,7 @@ func TestCodexKeyStartErrorIsPrivate(t *testing.T) {
 }
 
 func TestCodexLoginInUseByMountedHome(t *testing.T) {
-	e := newShareEnv(t, nil)
+	e := newAccountEnv(t, nil)
 	ctx := t.Context()
 	startScheduler(t, e.sched)
 	<-e.sched.RecoveryReady()
@@ -223,28 +223,6 @@ func TestCodexLoginInUseByMountedHome(t *testing.T) {
 	delete(e.sched.runs, run.ID)
 	e.sched.mu.Unlock()
 	check("released", false)
-}
-
-func TestCodexMountWaitsForHomeLoginPublication(t *testing.T) {
-	e := newShareEnv(t, nil)
-	profile, _ := harness.Lookup("codex")
-	writeHomeFile(t, e.ownerHome, ".codex/auth.json", `{"auth_mode":"chatgpt"}`)
-	unlock := e.sched.LockLogins(e.member.ID)
-	done := make(chan error, 1)
-	go func() {
-		_, err := e.sched.loginMounts(t.Context(), e.member.ID, e.owner.ID, profile, "/root")
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		unlock()
-		t.Fatalf("prepared a mount during login publication: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	unlock()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestCodexBackgroundExecBilling(t *testing.T) {

@@ -24,6 +24,12 @@ const membershipTeam = "tabcdefghijkl"
 // function that posts body to /v1/membership.
 func startMembershipSocket(t *testing.T, dir string, db store.Store, accepted, on bool) func(body string) (int, string) {
 	t.Helper()
+	return startLookupSocket(t, Deps{Config: Config{OperatorMembership: on}, DataDir: dir, Store: db}, accepted, "/v1/membership")
+}
+
+func startLookupSocket(t *testing.T, d Deps, accepted bool, path string) func(body string) (int, string) {
+	t.Helper()
+	dir := d.DataDir
 	if accepted {
 		data := []byte(`{"seq":1,"team_id":"` + membershipTeam + `","operator-owns":true,"compute":"active","limits":{"vcpus":4}}`)
 		if err := os.WriteFile(filepath.Join(dir, "operator.last.json"), data, 0600); err != nil {
@@ -34,7 +40,8 @@ func startMembershipSocket(t *testing.T, dir string, db store.Store, accepted, o
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := &operatorService{d: Deps{Config: Config{Operator: policy, OperatorMembership: on}, DataDir: dir, Store: db},
+	d.Config.Operator = policy
+	svc := &operatorService{d: d,
 		apply: func(context.Context) error { return nil }}
 	if err = svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -47,7 +54,7 @@ func startMembershipSocket(t *testing.T, dir string, db store.Store, accepted, o
 	t.Cleanup(client.CloseIdleConnections)
 	return func(body string) (int, string) {
 		t.Helper()
-		resp, postErr := client.Post("http://localhost/v1/membership", "application/json", strings.NewReader(body))
+		resp, postErr := client.Post("http://localhost"+path, "application/json", strings.NewReader(body))
 		if postErr != nil {
 			t.Fatal(postErr)
 		}

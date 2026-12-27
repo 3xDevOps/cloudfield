@@ -36,7 +36,7 @@ export function savedCodexKind(agent: AgentInfo) {
 export function loginInUse(error: unknown) {
   if (error instanceof ApiError && error.code === -32003 &&
     (error.message.includes('your Codex login path is in use') || error.message.includes('your default login is in use'))) {
-    return 'End sessions using your Codex login files. Include sessions using your home on another account.'
+    return 'End sessions using your Codex login files.'
   }
 }
 

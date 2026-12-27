@@ -11,7 +11,7 @@ import type { AssistantConfirmation } from '@/lib/assistant-types'
 import type { DailyBody, DailyCard } from '@/lib/daily-card'
 import { clockTime, formatBytes } from '@/lib/format'
 import type { AttentionItem } from '@/lib/types'
-import { asking, useAttention } from '@/routes/needs-you/attention'
+import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
 import { stepsBlock } from '@/store/session-steps'
@@ -621,10 +621,8 @@ describe('a waiting card in Needs you', () => {
     const running = { ...card(), id: 'card_2', state: 'running' as const }
     const approved = { ...card(), id: 'card_3', state: 'approved' as const }
     expect(assistantWaiting({ assistantConfirmations: [waiting, running, approved], acpSessions: {} })).toBe(1)
-    expect(asking([item, { ...item, kind: 'ready' }])).toEqual([item])
   })
 })
-
 describe('a terminal card', () => {
   const resizeCard: DailyCard = {
     title: 'Resize terminal tab-1',

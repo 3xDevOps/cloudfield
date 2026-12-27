@@ -1981,6 +1981,20 @@ func TestPromptIdleOnAClosedSessionIsUnsent(t *testing.T) {
 	}
 }
 
+func TestStartNamesTheRequestTheAgentDidNotAnswer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	silent, agentOut := io.Pipe()
+	defer func() { _ = agentOut.Close() }()
+	agentIn, in := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, agentIn) }()
+	_, err := Start(ctx, silent, in, newRecorder().config(Config{LogPath: filepath.Join(t.TempDir(), "log"), Logger: discard}))
+	var late *NoAnswerError
+	if !errors.As(err, &late) || late.Method != acp.AgentMethodInitialize || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Start = %v, want the unanswered initialize named", err)
+	}
+}
+
 func TestInitializeDeclaresSubagentSessions(t *testing.T) {
 	for _, tc := range []struct {
 		name string

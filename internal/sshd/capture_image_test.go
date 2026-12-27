@@ -206,17 +206,15 @@ func TestCaptureImageStopsWhenSteerIsRevokedMidRead(t *testing.T) {
 		e := newTestEnv(t, nil)
 		svc := installCapture(t, e, data, 120, 120)
 		_, other := addMember(t, e, "steerer", domain.RoleCollaborator, false)
-		if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-			t.Fatal(err)
-		}
+		handedOffRun(t, e, other.ID)
 		svc.after = func() {
-			if _, err := e.store.RevokeAccountShare(context.Background(), e.member.ID, other.ID); err != nil {
+			if err := e.store.SetRunProtected(context.Background(), e.run.ID, true); err != nil {
 				t.Error(err)
 			}
 		}
 		got, err := captureImage(t, e, other.ID, protocol.CaptureImageParams{RunID: string(e.run.ID), ArtifactID: svc.artifact.ID})
 		if err == nil || err.Code != protocol.CodeDenied || len(got.Data) != 0 || svc.reads != 1 {
-			t.Fatalf("capture.image after the share ended = %d bytes, %v; want it denied", len(got.Data), err)
+			t.Fatalf("capture.image after steer was revoked = %d bytes, %v; want it denied", len(got.Data), err)
 		}
 	})
 	t.Run("view on a retained capture", func(t *testing.T) {
@@ -246,11 +244,9 @@ func TestCaptureImageNeedsAuthorityAtItsEnd(t *testing.T) {
 	e := newTestEnv(t, nil)
 	svc := installCapture(t, e, data, 8, 8)
 	_, other := addMember(t, e, "steerer", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, other.ID)
 	svc.atEnd = func() error {
-		if _, err := e.store.RevokeAccountShare(context.Background(), e.member.ID, other.ID); err != nil {
+		if err := e.store.SetRunProtected(context.Background(), e.run.ID, true); err != nil {
 			t.Error(err)
 		}
 		return &protocol.Error{Code: protocol.CodeDenied, Message: "permission denied"}

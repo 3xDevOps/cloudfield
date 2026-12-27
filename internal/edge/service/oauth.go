@@ -2,6 +2,8 @@ package edge
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -61,6 +63,16 @@ type signinState struct {
 	State    string `json:"s"`
 	Verifier string `json:"v"`
 	Next     string `json:"n"`
+	Consent  []byte `json:"a,omitempty"`
+}
+
+// The browser carries the sign-in cookie, so a version string in it isn't
+// evidence of a click. Bind the notice to this OAuth attempt. A version
+// change or service restart falls back to the signed-in review page.
+func (s *Service) signinConsent(st signinState) []byte {
+	mac := hmac.New(sha256.New, s.consentKey)
+	_, _ = fmt.Fprintf(mac, "%s:%s:%s", consentVersion, st.State, st.Verifier)
+	return mac.Sum(nil)
 }
 
 func (s *Service) signinPage(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +86,12 @@ func (s *Service) signinPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, next, http.StatusSeeOther)
 		return
 	}
-	data := signinData{GitHub: signinPath + "?" + url.Values{"next": {next}}.Encode()}
+	data := signinData{GitHub: signinPath + "?" + url.Values{"next": {next}}.Encode(), Account: next == "/account", Hosted: s.pair(r).hosted}
+	if data.Hosted && !data.Account {
+		data.Version = consentVersion
+		// Browsers apply form-action to the redirect after the POST too.
+		w.Header().Set("Content-Security-Policy", pageCSP+" https://github.com")
+	}
 	if u, err := url.Parse(next); err == nil && s.reviewer != nil && u.Path == edgeproto.PathMCPChoose {
 		data.Reviewer = PathReviewerSignin + "?" + u.RawQuery
 	}
@@ -82,7 +99,8 @@ func (s *Service) signinPage(w http.ResponseWriter, r *http.Request) {
 }
 
 type signinData struct {
-	GitHub, Reviewer string
+	GitHub, Reviewer, Version string
+	Account, Hosted           bool
 }
 
 func (s *Service) signinStart(w http.ResponseWriter, r *http.Request) {
@@ -95,13 +113,34 @@ func (s *Service) signinStart(w http.ResponseWriter, r *http.Request) {
 		Verifier: edgeproto.NewVerifier(),
 		Next:     localPath(r.URL.Query().Get("next")),
 	}
+	if r.Method == http.MethodPost {
+		p := s.pair(r)
+		if !p.hosted || st.Next == "/account" {
+			http.NotFound(w, r)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, edgeproto.MaxRequestBodySize)
+		if err := r.ParseForm(); err != nil {
+			s.fail(w, r, nil, pageErr(http.StatusBadRequest, "invalid sign-in form"))
+			return
+		}
+		// Never infer agreement from a link, refresh or a form from an old tab.
+		if r.PostForm.Get("agree") == consentVersion &&
+			(r.Header.Get("Sec-Fetch-Site") == "same-origin" || r.Header.Get("Origin") == p.signin) {
+			st.Consent = s.signinConsent(st)
+		}
+	}
 	raw, err := json.Marshal(st)
 	if err != nil {
 		s.fail(w, r, nil, fmt.Errorf("encode sign-in state: %w", err))
 		return
 	}
 	setCookie(w, signinCookie, base64.RawURLEncoding.EncodeToString(raw), int(signinTTL.Seconds()))
-	http.Redirect(w, r, s.pair(r).oauth.AuthCodeURL(st.State, oauth2.S256ChallengeOption(st.Verifier)), http.StatusFound)
+	status := http.StatusFound
+	if r.Method == http.MethodPost {
+		status = http.StatusSeeOther
+	}
+	http.Redirect(w, r, s.pair(r).oauth.AuthCodeURL(st.State, oauth2.S256ChallengeOption(st.Verifier)), status)
 }
 
 func (s *Service) signinCallback(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +192,8 @@ func (s *Service) signinCallback(w http.ResponseWriter, r *http.Request) {
 		s.signinFailed(w, r, st.Next, pageErr(status, "GitHub sign-in: %v", err))
 		return
 	}
-	if err := s.startSession(w, r, account); err != nil {
+	agreed := p.hosted && len(st.Consent) != 0 && hmac.Equal(st.Consent, s.signinConsent(st))
+	if err := s.startSession(w, r, account, agreed); err != nil {
 		s.fail(w, r, nil, err)
 		return
 	}
@@ -163,7 +203,7 @@ func (s *Service) signinCallback(w http.ResponseWriter, r *http.Request) {
 func (s *Service) signinFailed(w http.ResponseWriter, r *http.Request, next string, err error) {
 	status := errorStatus(err)
 	logFailure(r, status, err)
-	page := s.view(nil, "GitHub sign-in failed", signinData{GitHub: signinPath + "?" + url.Values{"next": {localPath(next)}}.Encode()})
+	page := s.view(nil, "GitHub sign-in failed", signinData{GitHub: "/signin?" + url.Values{"next": {localPath(next)}}.Encode()})
 	page.Error = fmt.Sprintf("%d %s: %v", status, http.StatusText(status), err)
 	s.render(w, status, "error", page)
 }
@@ -187,7 +227,7 @@ func readSigninState(r *http.Request) (signinState, error) {
 
 // startSession signs the browser in as account, replacing any session it
 // had.
-func (s *Service) startSession(w http.ResponseWriter, r *http.Request, account edgeproto.Account) error {
+func (s *Service) startSession(w http.ResponseWriter, r *http.Request, account edgeproto.Account, agreed bool) error {
 	ctx := r.Context()
 	now := s.now()
 	if old, ok, err := s.visitor(r); err == nil && ok {
@@ -203,9 +243,15 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request, account e
 		return err
 	}
 	token := edgeproto.NewToken()
-	if err := s.store.CreateSession(ctx, edgeproto.NewConnID(), edgeproto.HashToken(token), accountID,
+	id := edgeproto.NewConnID()
+	if err := s.store.CreateSession(ctx, id, edgeproto.HashToken(token), accountID,
 		s.signinOrigin(ctx), now, now.Add(edgeproto.SessionIdle)); err != nil {
 		return err
+	}
+	if agreed {
+		if err := s.store.AcceptTerms(ctx, id, consentVersion, now); err != nil {
+			return errors.Join(err, s.store.DeleteSession(ctx, id))
+		}
 	}
 	setCookie(w, sessionCookie, token, int(edgeproto.SessionIdle.Seconds()))
 	return nil

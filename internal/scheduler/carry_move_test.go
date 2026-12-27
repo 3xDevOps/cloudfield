@@ -4,9 +4,6 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
-	"github.com/3xDevOps/cloudfield/internal/ctxlock"
-	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 // An account move gives the checkouts the origin of the sandbox it starts,
@@ -20,31 +17,15 @@ func TestAccountMoveGivesTheStartedSandboxsOrigin(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, _, notes := newFallbackEnv(t, func(cfg *Config) {
+			e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) {
 				delete(cfg.Harnesses, "claude")
 				cfg.Egress = fakeEgress{}
 			})
-			e.share(t)
-			e.sched.UseUsageFallback(UsageFallback{Usage: claudeUsage{e.owner.ID: 10}, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 			startScheduler(t, e.sched)
 			<-e.sched.RecoveryReady()
-			run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "fix it", "claude", domain.LaunchHeadless)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.waitStoreStatus(t, run.ID, domain.RunRunning)
+			run := e.launchOwn(t)
 			e.confine(run.ID, confined)
-			if _, err = e.bus.Publish(t.Context(), events.Event{WorkspaceID: e.ws.ID, RunID: run.ID, Payload: events.RunUsageLimitPayload{
-				Message: "You've hit your session limit · resets 3pm (UTC)", SessionID: "sess-1",
-			}}); err != nil {
-				t.Fatal(err)
-			}
-			waitFor(t, "the usage limit recorded", func() bool {
-				sc, scErr := e.sched.readSidecar(run.ID)
-				return scErr == nil && sc.UsageLimit != ""
-			})
-			e.rt.byName(string(run.ID)).exitNow(1)
-			e.assertMovedToOwner(t, run.ID, notes)
+			e.switchLogin(t, run.ID, second)
 			e.git.mu.Lock()
 			calls, origins, carried := e.git.reorigins, e.git.reopenOrigins, e.git.reopenCarried
 			e.git.mu.Unlock()

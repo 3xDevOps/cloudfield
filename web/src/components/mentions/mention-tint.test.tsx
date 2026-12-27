@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { useRef } from 'react'
 import { MentionTint } from '@/components/mentions/mention-tint'
 import type { DraftMention } from '@/lib/mentions'
@@ -30,5 +30,24 @@ describe('MentionTint', () => {
     expect([known.includes(alice.color), gone]).toEqual([true, 'var(--text)'])
     rerender(<Box body="ask" mentions={[]} />)
     expect(mirror()).toBeNull()
+  })
+
+  it('uncovers a name while the caret or a selection touches it', () => {
+    const mentions = [{ member_id: 'mem_a', start: 4, length: 6 }, { member_id: 'mem_b', start: 15, length: 4 }]
+    const { container } = render(<Box body="ask @Alice and @Bob now" mentions={mentions} />)
+    const box = container.querySelector('textarea')!
+    const coloured = (from: number, to = from) => {
+      box.setSelectionRange(from, to)
+      fireEvent(document, new Event('selectionchange'))
+      return [...document.querySelectorAll<HTMLElement>('[data-slot="mention-range"]')].map((range) => range.style.color !== '')
+    }
+    expect(coloured(6)).toEqual([true, true])
+    act(() => box.focus())
+    expect(coloured(4)).toEqual([false, true])
+    expect(coloured(10)).toEqual([false, true])
+    expect(coloured(11)).toEqual([true, true])
+    expect(coloured(0, 23)).toEqual([false, false])
+    act(() => box.blur())
+    expect(coloured(0, 23)).toEqual([true, true])
   })
 })

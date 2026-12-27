@@ -140,6 +140,42 @@ func TestBootRollsBackAfterRepeatedUncommittedStarts(t *testing.T) {
 	}
 }
 
+// v0.10.0 applies every release by itself, so nobody there was asked about
+// an update that deletes kept sandboxes. One a person started goes on, and
+// so does one of a server whose admin chose automatic updates.
+func TestBootSendsBackAnUpdateNobodyAskedFor(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		by     string
+		schema int
+		back   bool
+	}{
+		{"scheduled by v0.10.0 itself", string(ServerActor), 120, true},
+		{"started by a member", "mem-1", 120, false},
+		{"started on the server", "", 120, false},
+		{"automatic by an admin's choice", string(ServerActor), unaskedBefore, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTrialEnv(t)
+			e.write(t, swapRecord{RequestedBy: tc.by, SchemaBefore: tc.schema})
+			_, err := Boot(e.state, e.host)
+			rec := e.record(t)
+			if !tc.back {
+				if err != nil || rec.Phase != recordVerifying || readFile(t, e.server) != "new server" {
+					t.Fatalf("Boot = %v, record = %+v, want the trial to go on", err, rec)
+				}
+				return
+			}
+			if err == nil || rec.Phase != recordRolledBack || !strings.Contains(rec.Error, "waits for a person to start the update") {
+				t.Fatalf("Boot = %v, record = %+v, want it rolled back with why", err, rec)
+			}
+			if readFile(t, e.server) != "old server" || readFile(t, e.cli) != "old cli" || len(e.execs) != 1 {
+				t.Fatalf("execs = %v, want the previous release back and running", e.execs)
+			}
+		})
+	}
+}
+
 func TestBootRollsBackPastTheDeadline(t *testing.T) {
 	e := newTrialEnv(t)
 	e.write(t, swapRecord{Boots: 1, Deadline: time.Now().Add(-time.Minute)})

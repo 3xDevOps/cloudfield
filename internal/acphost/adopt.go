@@ -101,7 +101,7 @@ func (s *Session) adopt(openTurn bool) error {
 		// The connection went away before the turn's prompt reached the keeper,
 		// whose prompt, if any, is an earlier turn's.
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "Cloudfield lost the connection to the agent before this turn's prompt reached it. Send it again."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		s.promptTurnEndedLocked("interrupted")
 		s.stateLocked(TurnState{Reason: "interrupted"})
 	default:
 		// The background tasks the log left live still hold the session.

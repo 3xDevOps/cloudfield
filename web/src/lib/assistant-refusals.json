@@ -20,7 +20,7 @@
   "Only you change another member's profile, from Members.",
   "only you change your {} logins; the Assistant changes Claude logins",
   "Only the connector's owner revokes it from the Assistant.",
-  "{}: only you stop sharing your account, with cloudfield account revoke; the Assistant does not",
+  "launches can use only your account without a fallback order",
   "{}: only you change which login your sessions use and bill, on the Agents page; the Assistant does not",
   "steer_others is changed only by you, in the workspace's settings.",
   "{}'s origin may hold a credential, which no card shows; only you change it, by hand.",

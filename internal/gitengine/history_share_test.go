@@ -808,6 +808,10 @@ func TestARemovalInADataFolderWithGlobCharacters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	restored, err := e.scratchBeside(c.run, restoreScratch)
+	if err != nil {
+		t.Fatal(err)
+	}
 	other := filepath.Join(dir, "data1", "checkouts", "run-other"+snapshotStoreSuffix+".share-made-up")
 	if err = os.MkdirAll(other, 0o700); err != nil {
 		t.Fatal(err)
@@ -819,6 +823,9 @@ func TestARemovalInADataFolderWithGlobCharacters(t *testing.T) {
 	t.Cleanup(func() { _ = again.Close() })
 	if _, err = os.Lstat(scratch); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the share scratch after a start: %v", err)
+	}
+	if _, err = os.Lstat(restored); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the restore scratch after a start: %v", err)
 	}
 	if _, err = os.Lstat(other); err != nil {
 		t.Fatalf("the folder the data folder's name matches: %v", err)

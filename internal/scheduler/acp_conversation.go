@@ -32,12 +32,34 @@ func (s *Scheduler) hadTurn(run domain.RunID) (bool, error) {
 // reopen is OpenConversation for an Enhanced session.
 func (d *acpDriver) reopen(ctx context.Context, entry *supervised, actor domain.MemberID, anew bool) (bool, error) {
 	defer d.lockOp(entry.runID)()
-	if _, err, _ := d.liveNow(entry.runID); err == nil {
-		return false, fmt.Errorf("%w: the session's conversation is open", ErrInvalidTransition)
+	d.s.mu.Lock()
+	refused := entry.refusedStop()
+	d.s.mu.Unlock()
+	if anew && refused {
+		if err := d.s.uncontrolled(entry.runID, actor); err != nil {
+			return false, err
+		}
+	}
+	replaces := false
+	if sess, err, _ := d.liveNow(entry.runID); err == nil {
+		// Only one whose provider keeps refusing it is replaced, and only
+		// between turns.
+		if anew && refused {
+			var done func()
+			if done, replaces = d.replaceIdle(entry.runID, sess); replaces {
+				defer done()
+			}
+		}
+		if !replaces {
+			return false, fmt.Errorf("%w: the session's conversation is open", ErrInvalidTransition)
+		}
 	}
 	var recorded string
 	if anew {
 		if err := d.s.forgetConversation(ctx, entry, actor); err != nil {
+			if replaces {
+				d.connectLocked(ctx, entry, openRestore)
+			}
 			return false, err
 		}
 	} else {

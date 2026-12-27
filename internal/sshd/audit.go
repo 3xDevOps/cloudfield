@@ -65,8 +65,6 @@ var auditedMethods = map[string]bool{
 	"connection.signout":                    true,
 
 	protocol.MethodConnectorRevoke:      true,
-	protocol.MethodAccountShare:         true,
-	protocol.MethodAccountRevoke:        true,
 	protocol.MethodMemberRole:           true,
 	protocol.MethodMemberRemove:         true,
 	protocol.MethodMemberDeviceRevoke:   true,
@@ -194,9 +192,7 @@ type auditNote struct {
 	pending *store.AuditEntry
 }
 
-// noteChange marks the call behind ctx as having changed a connector, an
-// account share, a member or a Slack link, so its audit entry is kept
-// among the security entries.
+// noteChange keeps a changed connector, member or Slack link in the security audit.
 func noteChange(ctx context.Context) {
 	if note, ok := ctx.Value(auditNoteKey{}).(*auditNote); ok {
 		note.changed = true
@@ -400,7 +396,7 @@ func (s *Server) auditEntry(ctx context.Context, member domain.MemberID, method 
 		}
 	case protocol.MethodConnectorRevoke:
 		target = ids.ConnectorID
-	case protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodMemberRole,
+	case protocol.MethodMemberRole,
 		protocol.MethodMemberRemove, protocol.MethodMemberIdentityLink, protocol.MethodMemberIdentityRemove, protocol.MethodWorkspaceAccessRevoke,
 		protocol.MethodWorkspaceOwnerSet:
 		target = ids.MemberID

@@ -1803,7 +1803,7 @@ ALTER TABLE runs ADD COLUMN review_changed_at INTEGER;
 	`
 CREATE INDEX idx_events_run ON events (run_id);
 `,
-	// v74: the ChatGPT and Claude connectors members authorized. Tokens
+	// v74: the remote MCP connectors members authorized. Tokens
 	// are kept as SHA-256 hashes and are good only for resource, the
 	// connector URL they were minted for. device_id is the edge device the
 	// pairing code was minted on, NULL over a member SSH key or a tailnet.
@@ -5075,7 +5075,74 @@ CREATE TABLE room_mentions (
 );
 CREATE INDEX idx_room_mentions_unseen ON room_mentions(member_id) WHERE seen_at IS NULL;
 `,
-	// v217: the joined machine each session was given to when it was
+	// v217: the message a mention was made in. It stays when another message
+	// takes the mention over, so the member's devices know it as the same.
+	`
+ALTER TABLE room_mentions ADD COLUMN first_message_id TEXT NOT NULL DEFAULT '';
+UPDATE room_mentions SET first_message_id = message_id;
+`,
+	// v218: one original claim per server, retained across membership changes.
+	`
+CREATE TABLE first_owner_claim (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	server_id TEXT NOT NULL,
+	team TEXT NOT NULL,
+	statement_id TEXT NOT NULL,
+	provisioning_sha256 TEXT NOT NULL,
+	member_id TEXT NOT NULL,
+	provider TEXT NOT NULL,
+	subject TEXT NOT NULL,
+	revision TEXT NOT NULL,
+	claimed_at INTEGER NOT NULL
+);
+`,
+	// v219: runs.timer_fired is 1 once a time the session waited on came, until
+	// a report or a person's prompt answers it, and runs.timer_resets how
+	// many reports in a row answered one by only setting another. A state
+	// report's timer is 'only' when it waits on nothing but times, 'early'
+	// when it set one and none had fired, 'stopped' when its own was not set
+	// and 'check-back' when the server
+	// set one for it. drop_waits is 1 on a report that
+	// ends the conditions its session waits on.
+	`
+ALTER TABLE runs ADD COLUMN timer_fired INTEGER NOT NULL DEFAULT 0 CHECK (timer_fired IN (0, 1));
+ALTER TABLE runs ADD COLUMN timer_resets INTEGER NOT NULL DEFAULT 0 CHECK (timer_resets >= 0);
+ALTER TABLE coord_state_reports ADD COLUMN timer TEXT NOT NULL DEFAULT '' CHECK (timer IN ('', 'only', 'early', 'stopped', 'check-back'));
+ALTER TABLE coord_state_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK (drop_waits IN (0, 1));
+ALTER TABLE coord_reports ADD COLUMN drop_waits INTEGER NOT NULL DEFAULT 0 CHECK (drop_waits IN (0, 1));
+`,
+	// v220: how many turns in a row the model provider refused, when they
+	// stopped the session's wakes, in nanoseconds, and the conversation they
+	// were refused in, which a resume of the ended session takes up.
+	`ALTER TABLE runs ADD COLUMN refused_turns INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN refused_since INTEGER;
+ALTER TABLE runs ADD COLUMN refused_conversation TEXT NOT NULL DEFAULT '';`,
+	// v221: revoke account grants and discard routing preferences. Keep
+	// session, home and segment identities for revocation and attribution.
+	`
+DROP TABLE account_shares;
+ALTER TABLE members DROP COLUMN share_new_logins;
+ALTER TABLE agent_logins DROP COLUMN shared;
+ALTER TABLE agent_logins DROP COLUMN usage_credits;
+ALTER TABLE agent_logins DROP COLUMN usage_limit;
+DELETE FROM agent_logins AS d WHERE d.id = 'default' AND d.automatic = 1 AND NOT EXISTS (
+	SELECT 1 FROM agent_logins a WHERE a.member_id = d.member_id AND a.agent = d.agent AND a.id <> d.id);
+ALTER TABLE runs DROP COLUMN fallback_disabled;
+ALTER TABLE runs DROP COLUMN fallback_order;
+ALTER TABLE run_children DROP COLUMN fallback_disabled;
+ALTER TABLE run_children DROP COLUMN fallback_order;
+INSERT OR REPLACE INTO launch_defaults (member_id, agent, agents, permission, source, updated_at)
+	SELECT member_id, agent, agents, permission, source, updated_at FROM launch_defaults
+	WHERE account_member_id <> '' OR fallback_policy <> '' OR fallback_order <> '[]';
+ALTER TABLE launch_defaults DROP COLUMN account_member_id;
+ALTER TABLE launch_defaults DROP COLUMN fallback_policy;
+ALTER TABLE launch_defaults DROP COLUMN fallback_order;
+UPDATE child_settings SET off = (
+	SELECT json_group_array(json(value) ORDER BY key) FROM json_each(child_settings.off)
+	WHERE COALESCE(json_extract(value, '$.account_member_id'), '') IN ('', child_settings.member_id))
+WHERE off <> '[]';
+`,
+	// v222: the joined machine each session was given to when it was
 	// launched (store/run_machines.go). A session with no row is this
 	// server's, for ever: every session made before this is one. Only such
 	// a choice lets runs.machine be a joined machine's ID. A machine takes

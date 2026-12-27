@@ -285,10 +285,18 @@ func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID
 	if err != nil {
 		return err
 	}
-	isModel := optionID == sess.ModelOptionID()
+	isModel, before := optionID == sess.ModelOptionID(), sess.Model()
 	effortID := sess.EffortOptionID()
 	if err = sess.SetOption(ctx, optionID, value); err != nil {
 		return err
+	}
+	if isModel && sess.Model() != before {
+		s.mu.Lock()
+		entry := s.runs[run]
+		s.mu.Unlock()
+		if entry != nil {
+			s.refusalsOver(entry)
+		}
 	}
 	if effortID != "" && optionID == effortID {
 		effort := sess.Effort()
@@ -345,13 +353,16 @@ func (s *Scheduler) ACPSetOption(ctx context.Context, run domain.RunID, optionID
 // across a server restart lacks until its resume.
 func (s *Scheduler) optionsAnswered(run domain.RunID) error {
 	s.mu.Lock()
-	var paused bool
+	var paused, switching bool
 	var cid runtime.ID
 	if entry := s.runs[run]; entry != nil {
 		paused, cid = entry.paused, entry.containerID
+		switching = entry.switching != ""
 	}
 	s.mu.Unlock()
 	switch {
+	case switching:
+		return ErrSwitching
 	case paused:
 		return fmt.Errorf("%w: the session is paused: run cloudfield resume %s first", ErrInvalidTransition, run)
 	case s.vmFrozen(cid):
@@ -621,13 +632,13 @@ func (s *Scheduler) attachedAppServer(run domain.RunID) bool {
 // IdleEnhanced counts an open Enhanced session that sleeps or has no
 // sandbox as idle: a prompt wakes it, or builds its sandbox. One a person
 // paused is never idle, nor is one that sleeps with a request its agent
-// waits on.
+// waits on, nor one whose provider keeps refusing its turns.
 func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	s.mu.Lock()
 	entry := s.runs[run]
 	// A move stops the agent it replaces, and its continuation goes first;
 	// its turn's end wakes again.
-	owed := entry != nil && (entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "" || s.heldLocked(run) != nil)
+	owed := entry != nil && (entry.refusedStop() || entry.moving || entry.personPaused || entry.accountSwap != nil && entry.accountSwap.Continuation != "" || s.heldLocked(run) != nil)
 	asleep := entry != nil && entry.launchMode == domain.LaunchACP && (entry.sleeping || !entry.asleepSince.IsZero() || entry.gone) && !holdsCardLocked(entry) && (!entry.sleeping || len(entry.pendingInputs) == 0)
 	enhanced := entry != nil && entry.launchMode == domain.LaunchACP && !entry.paused && entry.switching == ""
 	s.mu.Unlock()

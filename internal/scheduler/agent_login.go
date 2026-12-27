@@ -70,14 +70,13 @@ func (s *Scheduler) LoginProblem(member, account domain.MemberID, agent string, 
 	return "", false, nil
 }
 
-// loginFileProblem is LoginProblem from the login file alone, for a session
-// whose container mounts member's home. On member's own account a login the
-// agent keeps elsewhere in the home signs it in whatever the file holds; an
-// account share carries the file only. Such a login the server cannot read
-// leaves the file's problem standing.
+// A sign-in elsewhere in the member's home can override the login file.
 func (s *Scheduler) loginFileProblem(member, account domain.MemberID, agent string, profile harness.Profile) (string, error) {
+	if member != account {
+		return "", errForeignAccount
+	}
 	problem, err := s.signInFileProblem(account, agent, profile)
-	if err != nil || problem == "" || member != account {
+	if err != nil || problem == "" {
 		return problem, err
 	}
 	own, ownErr := s.cfg.Homes.OwnerLogin(account, agent)
@@ -134,8 +133,7 @@ func (s *Scheduler) loginStamp(account domain.MemberID, agent string, profile ha
 
 // loginRefused records that agent refused on account for want of a sign-in,
 // while the account's login files read stamp. Only the agent's own message
-// is kept, and bounded: the error around it can carry the agent's stderr,
-// and everyone the account is shared with reads this.
+// is kept, and bounded: the error around it can carry the agent's stderr.
 func (s *Scheduler) loginRefused(account domain.Account, agent, stamp string, cause error) {
 	message := "Authentication required"
 	if refused := (*acp.RequestError)(nil); errors.As(cause, &refused) {
@@ -339,9 +337,6 @@ type runLogin struct {
 	profile harness.Profile
 	// name is the added login's, empty for the default login.
 	name string
-	// A session can outlive the subscription it borrowed. Its turns say
-	// nothing about a Console sign-in in the owner's home.
-	shareProblem string
 	// fileProblem is loginFileProblem's answer and stamp the login files'.
 	fileProblem string
 	stamp       string
@@ -353,7 +348,7 @@ func (s *Scheduler) runLogin(ctx context.Context, runID domain.RunID) runLogin {
 		return runLogin{}
 	}
 	login := runLogin{account: run.Account(), agent: run.Harness}
-	if login.profile, _, err = s.launchProfile(ctx, run.MemberID, login.account.Member, run.Harness); err != nil {
+	if login.profile, _, err = s.launchProfile(ctx, run.HomeMember(), login.account.Member, run.Harness); err != nil {
 		return runLogin{}
 	}
 	if byEnv, envErr := s.environmentSignsIn(ctx, run.WorkspaceID, login.agent, login.profile, run.Mode); envErr != nil || byEnv {
@@ -373,14 +368,6 @@ func (s *Scheduler) runLogin(ctx context.Context, runID domain.RunID) runLogin {
 		}
 		if login.stamp, err = s.loginStamp(login.account.Member, login.agent, login.profile); err != nil {
 			return runLogin{}
-		}
-		if login.agent == "claude" && run.HomeMember() != login.account.Member && s.cfg.Homes != nil {
-			if _, err := s.accountLogins(ctx, login.account.Member, login.profile); err != nil {
-				return runLogin{shareProblem: err.Error()}
-			}
-			if login.fileProblem != "" {
-				return runLogin{shareProblem: "the shared Claude Code subscription is signed out: " + login.fileProblem}
-			}
 		}
 	}
 	login.known, login.owner, login.label = true, s.memberName(ctx, login.account.Member), cmp.Or(login.profile.Label(), run.Harness)
@@ -405,9 +392,6 @@ const (
 // sign-in and returns what follows the refusal in the run's reason, whose
 // length cap keeps its end: whose login it is and where they sign in again.
 func (s *Scheduler) loginRefusedAdvice(login runLogin, cause error, how refusedHow) string {
-	if login.shareProblem != "" {
-		return login.shareProblem
-	}
 	if !login.known {
 		switch how {
 		case refusedRestarting:

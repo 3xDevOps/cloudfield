@@ -150,7 +150,7 @@ func TestAResumedSubsessionKeepsOffTheAccountsItsOwnerTurnedOff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = h.resume(child, false, &domain.Account{Member: h.bob.ID})
+	err = h.resume(child, false, &domain.Account{Member: h.ada.ID, Login: "lgn-work000000"})
 	if !errors.Is(err, permissions.ErrDenied) || !strings.Contains(err.Error(), "off for subsessions") {
 		t.Fatalf("resume on an account turned off for subsessions = %v; want it denied", err)
 	}

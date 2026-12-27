@@ -78,11 +78,14 @@ type SleepState struct {
 	// can start a Standard session's agent on the recorded conversation.
 	ConversationError     string
 	ConversationResumable bool
+	// Changing says the run is neither asleep nor awake: it is falling
+	// asleep, or its wake is about to end.
+	Changing bool
 }
 
 // Sleep reports run's sleep state; a run that is awake, or still falling
-// asleep, has none but its ConversationError. One whose halted VM is being
-// saved to disk stays asleep in memory meanwhile.
+// asleep, has none but its ConversationError and Changing. One whose halted
+// VM is being saved to disk stays asleep in memory meanwhile.
 func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -91,7 +94,7 @@ func (s *Scheduler) Sleep(run domain.RunID) SleepState {
 		return SleepState{}
 	}
 	if !entry.asleep() {
-		return SleepState{ConversationError: entry.conversationErr, ConversationResumable: entry.resumable}
+		return SleepState{ConversationError: entry.conversationErr, ConversationResumable: entry.resumable, Changing: entry.sleeping || entry.waking != nil}
 	}
 	since := entry.asleepSince
 	state := SleepState{AsleepSince: &since, Saved: entry.asleepSaved || entry.asleepRunning, InMemory: entry.asleepRunning, Waking: entry.waking != nil || entry.sleeping && entry.wakeWaits, ConversationError: entry.conversationErr, ConversationResumable: entry.resumable}
@@ -748,27 +751,24 @@ func (s *Scheduler) recordAwake(entry *supervised) error {
 	return nil
 }
 
-// checkWakeLogin refuses to wake a session whose container mounts a login
-// of an account with added logins that its launcher or owner may no longer
-// use, and hands the session to the revoke path, which stops it. Caller
-// holds entry.lifecycleMu.
+// checkWakeLogin validates the mounted login against the launcher, whose
+// home stays mounted across a handoff. Caller holds entry.lifecycleMu.
 func (s *Scheduler) checkWakeLogin(ctx context.Context, entry *supervised, run *domain.Run) error {
-	if err := s.operatorLogin(run.MemberID, run.Account(), run.Harness); err != nil {
+	if err := s.operatorLogin(runLauncher(run), run.Account(), run.Harness); err != nil {
 		return err
+	}
+	revoked, err := s.accountRevoked(ctx, run)
+	if err != nil {
+		return err
+	}
+	if revoked {
+		s.goMove(func() { s.stopRevokedRun(entry) })
+		return fmt.Errorf("%w: the launcher lost workspace access, so the session stops", ErrNoLiveEnvironment)
 	}
 	if run.Harness == "codex" && run.AccountLogin.Added() {
 		return s.checkCodexReuse(ctx, run)
 	}
-	logins, err := s.cfg.Store.ListAgentLogins(ctx, run.AccountMember(), run.Harness)
-	if err != nil || len(logins) == 0 {
-		return err
-	}
-	revoked, err := s.accountRevoked(ctx, run)
-	if err != nil || !revoked {
-		return err
-	}
-	s.goMove(func() { s.leaveRevokedAccount(entry) })
-	return fmt.Errorf("%w: the login this session is on is no longer shared with it, so the session stops", ErrNoLiveEnvironment)
+	return nil
 }
 
 // untilExit is ctx ending once cid's container exits, with the exit as its
@@ -1013,7 +1013,8 @@ const heldInFlight = "a delivery, exec or browser operation is in flight"
 // as a dev server, keeps only a container awake, since a VM's save keeps it.
 // Work the agent waits for keeps a VM awake too, as nothing would wake the
 // VM when it ends, and so does a subagent that still works. So does a wakeup the agent set: its timer counts only time
-// the VM runs, so a save would make it fire late.
+// the VM runs, so a save would make it fire late. A command in a terminal
+// whose exit the agent waits on keeps either awake.
 func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idleFacts) idleFacts {
 	if enhanced {
 		if sess := s.acp.session(run); sess == nil {
@@ -1033,6 +1034,9 @@ func (s *Scheduler) sessionFacts(run domain.RunID, enhanced, saving bool, f idle
 			}
 			f.active = append(f.active, st.LastProgress, st.TurnStartedAt, st.OpenedAt)
 		}
+	}
+	if f.busy == "" && s.waitsOnTerminal(run) {
+		f.busy = "the agent waits for a command in a terminal"
 	}
 	keys := append(s.cfg.PTY.ActiveSessions(string(ptyhost.RunShellSession(run, ""))), ptyhost.RunSession(run))
 	for _, key := range keys {
