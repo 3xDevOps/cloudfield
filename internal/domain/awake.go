@@ -86,6 +86,8 @@ var ErrStartWaitOver = errors.New("scheduler: no awake session came free while t
 type StartAsk struct {
 	// OnMachine says a launch has a place on a joined machine.
 	OnMachine bool `json:"-"`
+	// LocalRefusal lasts until the queue retries a launch that lacked local memory or disk.
+	LocalRefusal bool `json:"-"`
 	// Run is the session, or the ID reserved for it; empty for a launch
 	// that has none yet, which keeps no place when it is refused.
 	Run    RunID
