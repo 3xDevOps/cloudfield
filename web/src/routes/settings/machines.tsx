@@ -10,6 +10,7 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { verbatim } from '@/components/update-banner-shared'
 import { api, type Api } from '@/lib/api'
 import { formatDuration, message } from '@/lib/format'
+import { savedServers } from '@/lib/saved-servers'
 import { runLabel } from '@/lib/status'
 import type { Host, ServerCapacity, ServerCapacityCount, ServerCapacityDisk, ServerCapacityRefusal } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -101,6 +102,8 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   const hosting = offered ? hostsClient(client) : null
   const superAdmin = useIsSuperAdmin()
   const mainName = useStore((s) => s.mainServerName)
+  const link = useStore((s) => s.linkStatus)
+  const current = savedServers(link).find((server) => server.active)?.label || link?.addr
   const viewer = useStore((s) => s.identityKey)
   const management = useMachineManagement()
   const mayAdd = useCapability().hasMethod('host.join_code') && superAdmin && management
@@ -143,7 +146,17 @@ export function MachinesSection({ client = api }: { client?: CapacityClient }) {
       )
   const add = mayAdd && !unknown && joinCode && <AddMachine key={`add:${viewer}`} client={{ hostJoinCode: joinCode }} />
   // Keyed, so an open dialog or a draft stays when the first machine joins and the order changes.
-  return <>{listed ? [hostList, add, machine] : [machine, add]}{result && <History r={result} />}</>
+  return (
+    <>
+      {management && (listed || mayAdd) && !unknown && (
+        <Callout tone="neutral" title={<span className="block">{current ? `Main machine · ${current}` : 'This server is the main machine.'}</span>}>
+          If the main machine goes down, the dashboard stops working. Joined machines pause their sessions until they reconnect.
+        </Callout>
+      )}
+      {listed ? [hostList, add, machine] : [machine, add]}
+      {result && <History r={result} />}
+    </>
+  )
 }
 
 function Machine({ title, result: r, readAt, failed, reading, refresh, live }: { title: string; result: ServerCapacity; readAt: string; failed: ReactNode; reading: boolean; refresh: () => void; live: boolean }) {

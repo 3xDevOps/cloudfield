@@ -224,8 +224,8 @@ come back by themselves.
 ## What stays on the main machine
 
 The dashboard, repositories, members' homes, Environments and the Assistant
-stay on the main machine. If it stops, sessions on every machine pause until it
-is back.
+stay on the main machine. If the main machine goes down, the dashboard stops
+working. Joined machines pause their sessions until they reconnect.
 
 The main machine copies your [saved environment](environments.md) to joined
 machines that take your sessions. Until the copy arrives, automatic placement

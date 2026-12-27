@@ -369,9 +369,22 @@ describe('Machines with hosts', () => {
   test('a wildcard gateway can list machines without offering the super admin unsupported changes', async () => {
     await showHosts(hostsClient([host()]), alice, ['*'], ['machines'])
     expect(screen.getByRole('region', { name: 'build-box' })).toBeDefined()
+    expect(screen.queryByText(/If the main machine goes down/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add machine…' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Remove…' })).toBeNull()
+  })
+
+  test('the main machine and the effect of losing it appear before joined machines', async () => {
+    await showHosts(hostsClient([host()]), bob)
+    const warning = screen.getByText('If the main machine goes down, the dashboard stops working. Joined machines pause their sessions until they reconnect.')
+    expect(warning.compareDocumentPosition(screen.getByRole('region', { name: 'build-box' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByText('This server is the main machine.')).toBeDefined()
+    await act(async () => useStore.setState({ linkStatus: {
+      server_configured: true, linked: true, addr: 'lab:2222', user: 'bob', repo: '', active: 'lab',
+      links: [{ name: 'other', addr: 'other:2222' }, { name: 'lab', addr: 'lab:2222' }],
+    } }))
+    expect(screen.getByText('Main machine · lab')).toBeDefined()
   })
 
   test('a super admin compares the fingerprint, turns a joined host on, sets its cap and workspaces, and removes it', async () => {
