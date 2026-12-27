@@ -470,16 +470,6 @@ func (f *ChannelFile) SetReleaseChannel(ctx context.Context, channel string) err
 	return writeReleaseChannel(ctx, f.db, channel, false)
 }
 
-func (f *ChannelFile) ChooseReleaseChannel(ctx context.Context, channel string) (string, error) {
-	if f.db == nil {
-		return f.ReleaseChannel(ctx)
-	}
-	if err := writeReleaseChannel(ctx, f.db, channel, true); err != nil {
-		return "", err
-	}
-	return f.ReleaseChannel(ctx)
-}
-
 func (f *ChannelFile) predates() error {
 	return fmt.Errorf("store: the database at %s is at a schema from before release channels (below %d); restart aether-server onto this release first", f.path, releaseChannelSchema)
 }

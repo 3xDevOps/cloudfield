@@ -42,7 +42,6 @@ func invalid(format string, args ...any) error {
 
 // Links into the dashboard.
 func WatchLink(id string) string { return "/?page=settings&id=watches&watch=" + url.QueryEscape(id) }
-func WatchesLink() string        { return "/?page=settings&id=watches" }
 func RunLink(id domain.RunID) string {
 	return "/?run=" + url.QueryEscape(string(id))
 }

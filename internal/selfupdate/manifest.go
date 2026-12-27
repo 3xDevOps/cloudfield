@@ -232,13 +232,8 @@ func (m Manifest) Download(ctx context.Context, name string, f *os.File, progres
 	return want, nil
 }
 
-// FetchManifest downloads tag's manifest and signature and verifies them.
-func FetchManifest(ctx context.Context, tag string) (Manifest, error) {
-	return FetchManifestFrom(ctx, defaultBaseURL, tag)
-}
-
-// FetchManifestFrom is FetchManifest against a repository base URL such
-// as Checker.BaseURL.
+// FetchManifestFrom downloads tag's manifest and signature from a
+// repository base URL such as Checker.BaseURL and verifies them.
 func FetchManifestFrom(ctx context.Context, baseURL, tag string) (Manifest, error) {
 	return fetchManifest(ctx, baseURL, tag)
 }
