@@ -82,7 +82,7 @@ caches() {
 vm() {
 	case $1 in
 	internal/runtime/vm/* | internal/guest/* | internal/vmimage/* | internal/vmkind/* | internal/hostbare/* | wire/* | internal/ompbroker/* | images/kernel/* | \
-		internal/acpkeeper/* | internal/version/* | internal/devexec/* | internal/disk/* | internal/egress/* | internal/repotoken/* | \
+		internal/acpkeeper/* | internal/version/* | internal/devexec/* | internal/disk/* | internal/egress/* | internal/envcopy/* | internal/repotoken/* | \
 		internal/gitengine/* | internal/gitview/* | internal/hostcall/* | internal/hostproto/hostpb/* | internal/hosthome/* | internal/rootfs/* | internal/sysstats/* | \
 		internal/teamkey/* | internal/teamlimit/* | internal/teamslice/* | \
 		internal/hoststage/* | internal/hostvm/* | internal/sharedhost/* | internal/workerdisks/* | internal/workerstart/* | \
