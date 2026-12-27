@@ -219,10 +219,14 @@ func (s *Scheduler) leaveMachine(ctx context.Context, r *domain.Run, t store.Run
 	}
 	// The runtime has the session's VM as its machine's until it is told to
 	// destroy it, which asks nothing of a machine that was removed.
-	if sc, err := s.readSidecar(r.ID); err == nil && sc.ContainerID != "" {
-		if as == nil {
-			as = sc.Ending
-		}
+	sc, err := s.readSidecar(r.ID)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if sc.Ending != nil && sc.Ending.Kind == endKindEnding {
+		as = sc.Ending
+	}
+	if sc.ContainerID != "" {
 		if err = s.cfg.Runtime.Destroy(ctx, runtime.ID(sc.ContainerID)); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
@@ -240,7 +244,7 @@ func (s *Scheduler) movedFrom(ctx context.Context, run domain.RunID) (t store.Ru
 		return t, work, false, nil
 	}
 	t, err = s.moves.RunTransfer(ctx, run)
-	if errors.Is(err, store.ErrNotFound) || err == nil && t.Stage == store.TransferDone {
+	if errors.Is(err, store.ErrNotFound) {
 		return t, work, false, nil
 	}
 	if err == nil {
@@ -248,7 +252,7 @@ func (s *Scheduler) movedFrom(ctx context.Context, run domain.RunID) (t store.Ru
 			err = fmt.Errorf("scheduler: read the move of session %s: %w", run, err)
 		}
 	}
-	return t, work, err == nil, err
+	return t, work, err == nil && t.Stage != store.TransferDone, err
 }
 
 // publishMoved puts the saved files of run, which left a machine, on its
@@ -565,11 +569,11 @@ func (s *Scheduler) saveBeforeDelete(ctx context.Context, id domain.RunID, actor
 		return err
 	}
 	if unpublished == nil {
-		t, work, open, readErr := s.movedFrom(ctx, id)
-		if readErr != nil || !open {
+		_, work, _, readErr := s.movedFrom(ctx, id)
+		if readErr != nil {
 			return readErr
 		}
-		if t.Stage != store.TransferRestoring || work.Beside == "" {
+		if work.Beside == "" {
 			return nil
 		}
 		unpublished = fmt.Errorf("the branch moved and the saved files are in the session's private commit %s", work.Beside)

@@ -300,6 +300,36 @@ func TestAParentStopsASubsessionOnARemovedMachine(t *testing.T) {
 	}
 }
 
+func TestARecordedCloseSurvivesAStopOnARemovedMachine(t *testing.T) {
+	for _, by := range []string{"person", "parent"} {
+		t.Run(by, func(t *testing.T) {
+			t.Parallel()
+			s, st, run, _, _ := lostSession(t)
+			ctx := t.Context()
+			entry := recordedMachineEnd(t, s, run)
+			s.mu.Lock()
+			entry.end.Outcome, entry.end.Reason = domain.RunMerged, "merged"
+			sc := entry.sidecar()
+			s.mu.Unlock()
+			if err := s.writeSidecar(sc); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if by == "parent" {
+				err = s.StopForParent(ctx, run, "run-parent", func() error { return nil })
+			} else {
+				err = s.Kill(ctx, run, "")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row, readErr := st.GetRun(ctx, run); readErr != nil || row.Status != domain.RunMerged || row.Reason != "merged" {
+				t.Fatalf("after stop: %v, %v, want the recorded merge", row.Status, readErr)
+			}
+		})
+	}
+}
+
 func TestARecordedEndRetriesLeavingARemovedMachine(t *testing.T) {
 	t.Parallel()
 	s, st, run, did, _ := lostSession(t)
@@ -447,7 +477,7 @@ func TestStartElsewhereRetriesAFailedBuild(t *testing.T) {
 	e, run := endedWithNoSandbox(t)
 	failedStart(t, e, run.ID)
 	e.sched.moves = machineStore{Unscoped: storetest.Unscoped{DB: e.db}, run: run.ID, mu: &sync.Mutex{},
-		move: &store.RunTransfer{Run: run.ID, Stage: store.TransferDone}}
+		move: &store.RunTransfer{Run: run.ID, Stage: store.TransferDone, Work: json.RawMessage("{}")}}
 	if _, err := e.sched.ResumeSession(t.Context(), run.ID, e.member.ID, ResumeOptions{Elsewhere: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +717,7 @@ func TestTheRestartSaysWhatIsLost(t *testing.T) {
 }
 
 func TestDeleteWarnsBeforeDiscardingASaveBesideTheBranch(t *testing.T) {
-	for _, when := range []string{"directly", "after kill"} {
+	for _, when := range []string{"directly", "after kill", "after a failed start"} {
 		t.Run(when, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -738,7 +768,20 @@ func TestDeleteWarnsBeforeDiscardingASaveBesideTheBranch(t *testing.T) {
 			ref := "refs/heads/" + branch
 			tip := runGit(t, repo, "commit-tree", tree, "-p", base, "-m", "advanced separately")
 			runGit(t, repo, "update-ref", ref, tip)
-			if when == "after kill" {
+			if when == "after a failed start" {
+				if err = e.sched.moveHere(ctx, id, "", nil); err != nil {
+					t.Fatal(err)
+				}
+				row, readErr := st.GetRun(ctx, id)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				if err = e.sched.restoreMoved(ctx, row, func() error { return nil }); err != nil || st.stage() != store.TransferDone {
+					t.Fatalf("before creating the new sandbox: %v, stage %s", err, st.stage())
+				}
+				// The start fails before a checkout exists.
+			}
+			if when != "directly" {
 				if err = e.sched.Kill(ctx, id, ""); err != nil {
 					t.Fatal(err)
 				}
