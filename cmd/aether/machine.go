@@ -107,7 +107,7 @@ func runMachine(args []string) error {
 		yes := fs.Bool("yes", false, "remove without asking")
 		var params protocol.HostRemoveParams
 		fs.BoolVar(&params.Force, "force", false, "also remove when the newest work of its sessions cannot be saved; that work is lost")
-		fs.BoolVar(&params.PoweredOff, poweredOffFlag, false, "confirm you have powered off the machine so its sessions cannot keep running")
+		fs.BoolVar(&params.PoweredOff, poweredOffFlag, false, "I’ve powered off this machine and won’t resume its old VMs.")
 		name, err := parseLeadingArg(fs, args)
 		if err != nil {
 			return flagError(err, "usage: "+machineRemoveUsage)

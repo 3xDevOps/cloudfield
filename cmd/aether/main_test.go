@@ -115,6 +115,7 @@ func TestEveryCommandAnswersHelp(t *testing.T) {
 
 func TestSubcommandHelpShowsFlagDefaults(t *testing.T) {
 	for path, wants := range map[string][]string{
+		"machine remove":             {"--powered-off", "I’ve powered off this machine and won’t resume its old VMs."},
 		"template save":              {"-mode string", `(default "background")`},
 		"workspace mirror configure": {"-auth string", `(default "public")`},
 	} {
