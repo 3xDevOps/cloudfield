@@ -403,7 +403,7 @@ func (e *Engine) LastSaved(run *domain.Run) (SavedWork, error) {
 		return SavedWork{}, err
 	}
 	digests, finished, err := finishedCaptures(savedRepo(repo, run.ID), run.ID)
-	if err != nil || len(digests) == 0 {
+	if len(digests) == 0 || err != nil && !errors.Is(err, errDamagedPartial) {
 		return SavedWork{}, err
 	}
 	m := finished[0]

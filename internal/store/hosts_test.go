@@ -419,7 +419,14 @@ func TestHostAllowLists(t *testing.T) {
 			t.Fatalf("MachineTakes(%s, %q, %v) = %v, %v; want %v", host, ws, members, got, err, want)
 		}
 	}
-	takes(second.ID, w.ID, true, other.ID)
+	takes(second.ID, w.ID, false, other.ID)
+	if err := db.SetHostMember(ctx, second.ID, other.ID, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetHostMember(ctx, first.ID, admin.ID, true, now); err != nil {
+		t.Fatal(err)
+	}
+	takes(second.ID, w.ID, true, other.ID, other.ID)
 	takes(first.ID, w.ID, false, admin.ID)
 	takes(first.ID, "ws-other", true, admin.ID)
 	takes(first.ID, "ws-other", false, admin.ID, other.ID)
@@ -453,7 +460,7 @@ func TestHostAllowLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	if hosts, herr := db.MemberHosts(ctx, admin.ID); herr != nil || !slices.Equal(hosts, []domain.HostID{first.ID}) {
-		t.Fatalf("the survivor's MemberHosts = %v, %v; want all but the host the survivor refused", hosts, herr)
+		t.Fatalf("the survivor's MemberHosts = %v, %v; want only the host the survivor allowed", hosts, herr)
 	}
 	for range 2 {
 		if err = db.SetHostMember(ctx, second.ID, admin.ID, true, now); err != nil {
