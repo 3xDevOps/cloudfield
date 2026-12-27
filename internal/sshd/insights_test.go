@@ -392,12 +392,6 @@ func TestInsightsGet(t *testing.T) {
 	// container was gone; top3,
 	// publishing the same branch, recorded the same PR, and a stale open
 	// observation of top1's must not undo its merge.
-	// top2 ran on bob's shared agent login in alice's home, so gh there used
-	// alice's GitHub login.
-	exec(`UPDATE runs SET account_member_id = ? WHERE id = 'top2'`, bob)
-	if _, err := db.ShareAccount(ctx, bob, alice); err != nil {
-		t.Fatal(err)
-	}
 	pr("top2", 4, "open", "2026-03-09T00:00:00-07:00", nil, true)
 	pr("top2", 4, "closed", "2026-03-09T00:20:00-07:00", nil, false)
 	pr("top3", 4, "open", "2026-03-09T09:30:00-07:00", nil, true)
@@ -415,7 +409,7 @@ func TestInsightsGet(t *testing.T) {
 	}
 	lookup := []string{string(alice) + " acme/app#4"}
 	observed, perr := status("top2")
-	if perr != nil || observed.PullRequest == nil || observed.PullRequest.State != "merged" || observed.Identity != "octocat" || observed.AccountMemberID != string(bob) || !reflect.DeepEqual(gh.lookups, lookup) {
+	if perr != nil || observed.PullRequest == nil || observed.PullRequest.State != "merged" || observed.Identity != "octocat" || observed.AccountMemberID != string(alice) || !reflect.DeepEqual(gh.lookups, lookup) {
 		t.Errorf("run.pr.status of a finished session = %+v, %+v, lookups %v; want the merge observed with the session home's GitHub login", observed, perr, gh.lookups)
 	}
 	again, perr := status("top2")
@@ -439,12 +433,9 @@ func TestInsightsGet(t *testing.T) {
 		gh.lookups[len(gh.lookups)-1] != "snapshot "+string(alice)+" acme/app#4 page 2" {
 		t.Errorf("run.pr.feedback of a finished session = %+v, %+v, lookups %v; want GitHub's checks and reviews, truncated by the clipped review, comments marked unavailable", feedback, perr, gh.lookups)
 	}
-	// Bob revoking his share while the read is between pages stops it,
-	// with the access error and nothing read after.
+	// A session account change between pages stops the read.
 	gh.betweenPages = func() {
-		if _, err := db.RevokeAccountShare(ctx, bob, alice); err != nil {
-			t.Error(err)
-		}
+		exec(`UPDATE runs SET account_member_id = ? WHERE id = 'top2'`, bob)
 	}
 	before := len(gh.lookups)
 	if out, perr = e.srv.dispatch(ctx, alice, protocol.MethodRunPRFeedback, repoParams(t, protocol.RunPRFeedbackParams{RunID: "top2", Limit: 30})); perr == nil ||
@@ -452,9 +443,7 @@ func TestInsightsGet(t *testing.T) {
 		t.Errorf("run.pr.feedback revoked between pages = %s, %+v after lookups %v; want denied after one page", out, perr, gh.lookups[before:])
 	}
 	gh.betweenPages = nil
-	if _, err := db.ShareAccount(ctx, bob, alice); err != nil {
-		t.Fatal(err)
-	}
+	exec(`UPDATE runs SET account_member_id = ? WHERE id = 'top2'`, alice)
 	// A failed reviews read keeps the checks read before it.
 	read := gh.snap
 	gh.snap.Reviews, gh.err = nil, &githubservice.ReviewsError{Err: errors.New("github: API request: HTTP 502 Bad Gateway")}

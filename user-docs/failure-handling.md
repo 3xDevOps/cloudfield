@@ -12,13 +12,56 @@ That path matches the Mac and Linux [Quickstart](quickstart.md).
 If you installed the desktop app, use `cloudfield status` from your
 terminal instead.
 
+## Virtual machines won’t start
+
+Each session runs in its own virtual machine. The server’s installer
+stops at the first thing it can’t use.
+
+**`session VMs need KVM: open /dev/kvm: no such file or directory`** means
+virtualization is off or missing. So does an error from `ls /dev/kvm`.
+On your own hardware, turn on Intel VT-x or AMD-V in the firmware
+settings. On a cloud server, turn on nested virtualization or pick a
+machine type that offers it.
+
+**`session VMs need Linux 6.8 or newer`** means the kernel is too old.
+Install Ubuntu Server 24.04 from its server image, which comes with 6.8.
+
+**`session VMs need an x86-64 host`** means the server has an Arm
+processor. Use an x64 server.
+
+**`session VMs need the data directory on XFS with reflink`** means
+`/var/lib/aether` isn’t on an XFS disk yet. On a new server,
+[prepare the data disk](quickstart.md#prepare-the-data-disk). If the server
+already holds your work,
+[move it to an XFS disk](../docs/install.md#moving-the-data-directory-to-xfs).
+Formatting a disk erases it.
+
+**`Docker does not answer`**, or an error that names `docker.service`, means
+Docker Engine isn’t running or is the snap version.
+[Install Docker Engine](https://docs.docker.com/engine/install/ubuntu/), then
+start the service again.
+
+**Any other error**, such as a failed download or `apt-get` step: wait a
+minute, then run the same command again. Repeating it is safe.
+
+After a fix, repeat the [check in the Quickstart](quickstart.md#before-you-start).
+Then run `sudo cloudfield-server install --session-runtime vm` again.
+[See which AWS servers work](../docs/install.md#hosts-for-vm-sessions).
+
+## Updating from v0.10.0
+
+An old server doesn’t take v0.11.0 by itself. Read
+[what changes and what to do first](../docs/install.md#upgrading-from-v0100).
+You can’t go back afterwards, so make a backup.
+
 ## The dashboard won’t connect
 
 **`not linked`** means this computer still needs a server. Use your
 [invitation](join.md) or [claim your own server](quickstart.md#2-connect-from-your-computer).
 
-**`pending approval`** means an admin needs to approve your membership.
-Send them your account name. Keep invitation links and device codes private.
+**`this server signs people in with GitHub`** means it no longer takes SSH
+keys or invite codes. Run `cloudfield login`. If you still can’t get in, ask
+an admin to link your GitHub account to your membership.
 
 **`disconnected since`** appears in the relay status on the server.
 If you run that server, read the reason on the same line. Check the

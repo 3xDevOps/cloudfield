@@ -48,6 +48,8 @@ type fakeCoordinator struct {
 	opened         []domain.RunID
 	refusedWakes   []domain.RunID
 	cleared        []domain.RunID
+	owedAgain      int
+	toldRefused    []int
 	coAuthors      map[domain.RunID][]string
 	coAuthorWrites map[domain.RunID]int
 }
@@ -167,6 +169,19 @@ func (f *fakeCoordinator) ConversationCleared(run domain.RunID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cleared = append(f.cleared, run)
+}
+
+func (f *fakeCoordinator) MailOwedAgain(domain.RunID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.owedAgain++
+}
+
+func (f *fakeCoordinator) TellRefusedSenders(_ context.Context, _ domain.RunID, turns int, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.toldRefused = append(f.toldRefused, turns)
+	return nil
 }
 
 func (f *fakeCoordinator) RemindReport(ctx context.Context, run domain.RunID, prompt string) error {

@@ -409,6 +409,10 @@ const messageKinds: Record<string, string> = {
 }
 
 function modeLine(p: Payload): string {
+  if (p.mode === 'acp' && p.previous === 'acp') {
+    if (p.switching) return 'Switching agents'
+    return p.reason ? `Agent switch failed: ${text(p.reason)}` : 'Switched agents in Enhanced mode'
+  }
   const mode = modeLabel[text(p.mode)] ?? 'another mode'
   if (p.switching) return `Switching to ${mode}`
   return p.reason ? `Stayed ${mode}: ${text(p.reason)}` : `Now ${mode}`

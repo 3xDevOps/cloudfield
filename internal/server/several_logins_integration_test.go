@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,10 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/quota"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -121,27 +117,6 @@ func (r *countedRuntime) runStarts(run string) int {
 	return r.created[run]
 }
 
-// resetLoginUsage is stubLoginUsage whose default login and added logins
-// reset at times of their own.
-type resetLoginUsage struct {
-	*stubLoginUsage
-	defaultReset, addedReset time.Time
-}
-
-func (u *resetLoginUsage) Read(ctx context.Context, account domain.MemberID, refresh bool) ([]quota.Provider, error) {
-	return u.ReadLogin(ctx, domain.AccountOf(account), refresh)
-}
-
-func (u *resetLoginUsage) ReadLogin(ctx context.Context, account domain.Account, refresh bool) ([]quota.Provider, error) {
-	providers, err := u.stubLoginUsage.ReadLogin(ctx, account, refresh)
-	reset := u.defaultReset
-	if account.Login.Added() {
-		reset = u.addedReset
-	}
-	providers[0].Windows[0].ResetsAt = &reset
-	return providers, err
-}
-
 // sessionRow is the line cloudfield sessions prints for id.
 func sessionRow(t *testing.T, table, id string) string {
 	t.Helper()
@@ -163,14 +138,12 @@ type sessionSnapshot struct {
 
 // TestIntegrationSeveralLoginsEndToEnd drives several Claude Code logins
 // through the built CLI and a real in-process server, with a stand-in
-// agent that runs out on cue: add a login, launch, run out, move to the
-// added login, run out there too.
+// agent that runs out on cue while a second login still has usage.
 func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	rt := newCountedRuntime()
-	now := time.Now().Truncate(time.Second)
-	usage := &resetLoginUsage{stubLoginUsage: &stubLoginUsage{used: map[domain.Account]float64{}}, defaultReset: now.Add(2 * time.Hour), addedReset: now.Add(time.Hour)}
+	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
 	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
 	srv := e.seed(ctx, t, false)
 	sub := srv.subscribe(ctx, t)
@@ -227,8 +200,7 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	said.WriteString(shown)
 	t.Logf("$ cloudfield agent login claude --as second\n%s", shown)
 	if code != 0 || !strings.Contains(shown, "added login second: subscription, plan max, ada@second.example.test, organisation Second Org\n"+
-		ada.named("Automatic is on: Cloudfield may start or move your sessions onto it; turn it off with: cloudfield agent logins auto second off\n")+
-		ada.named("Use for shares is on: teammates you share your account with can be served by it; turn it off with: cloudfield agent logins share second off\n")) {
+		ada.named("Automatic is on: Cloudfield may start your sessions on it; turn it off with: cloudfield agent logins auto second off\n")) {
 		t.Fatalf("agent login claude --as second = %d:\n%s", code, shown)
 	}
 	rows, err := srv.srv.Store().ListAgentLogins(ctx, e.ada.id, "claude")
@@ -238,9 +210,9 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	second := domain.Account{Member: e.ada.id, Login: rows[1].ID}
 	usage.set(domain.AccountOf(e.ada.id), 30)
 	usage.set(second, 20)
-	if out := cli("agent", "logins"); out != "#  LOGIN    KIND          PLAN  EMAIL                    ORGANISATION  USAGE  AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED  YOUR SESSIONS\n"+
-		"1  default  subscription  -     -                        -              30%   on         on      off      100%   -       0\n"+
-		"2  second   subscription  max   ada@second.example.test  Second Org     20%   on         on      off      100%   -       0\n" {
+	if out := cli("agent", "logins"); out != "#  LOGIN    KIND          PLAN  EMAIL                    ORGANISATION  USAGE  AUTOMATIC  BILLED  YOUR SESSIONS\n"+
+		"1  default  subscription  -     -                        -              30%   on         -       0\n"+
+		"2  second   subscription  max   ada@second.example.test  Second Org     20%   on         -       0\n" {
 		t.Fatalf("agent logins after the add:\n%s", out)
 	}
 
@@ -249,8 +221,6 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	const task = "work until a login runs out"
 	agent := newCuedClaude(t)
 	rt.script(task, agent.run)
-	const continuation = "Your previous turn stopped because Ada's usage ran out. The session continues on Ada (second)'s account. Continue the task where you stopped."
-	rt.script(continuation, agent.run)
 	out := cli("session", task, "--agent", "claude", "--mode", "background")
 	if !strings.HasPrefix(out, "session run-") {
 		t.Fatalf("session printed %q; want the session id", out)
@@ -276,43 +246,15 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	usage.set(domain.AccountOf(e.ada.id), 100)
 	agent.cue(t)
 
-	// 4. Move: a new start on login second resumes the conversation with one
-	// continuation that names both logins, and never sends the task again.
-	waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.AccountLogin == string(second.Login) })
-	starts = agent.started(t, 2)
-	argv := starts[1].Command
-	sent := 0
-	for _, arg := range argv {
-		if arg == continuation || strings.HasPrefix(arg, continuation+"\n") {
-			sent++
-		}
+	ended := waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.Status == string(domain.RunFailed) })
+	if ended.AccountMemberID != string(e.ada.id) || ended.AccountLogin != "" || ended.Reason != "Usage limit reached on Ada's account" {
+		t.Fatalf("session ended on %s/%q: %s", ended.AccountMemberID, ended.AccountLogin, ended.Reason)
 	}
-	at := slices.Index(argv, "--resume")
-	if sent != 1 || at < 0 || at+1 >= len(argv) || argv[at+1] != "s1" || slices.ContainsFunc(argv, func(arg string) bool { return strings.Contains(arg, task) }) {
-		t.Fatalf("the start after the move: argv %q; want --resume s1 and the continuation once, without the task", argv)
-	}
-	secondDir := filepath.Join(loginsDir, string(e.ada.id), "claude", string(second.Login))
-	home := starts[1].Env["HOME"]
-	if home == "" || !slices.ContainsFunc(starts[1].Mounts, func(m runtime.Mount) bool {
-		return m.HostPath == secondDir && m.Subpath == memberhome.LoginCredentials && m.ContainerPath == path.Join(home, ".claude", ".credentials.json")
-	}) {
-		t.Fatalf("the start after the move does not mount login second's credentials at $HOME/.claude/.credentials.json; HOME %q, mounts %+v", home, starts[1].Mounts)
-	}
-	if profile, set := starts[1].Env["ANTHROPIC_PROFILE"]; starts[1].Env["CLAUDE_CONFIG_DIR"] != path.Join(home, ".claude") ||
-		starts[1].Env["ANTHROPIC_CONFIG_DIR"] != path.Join(home, ".config", "anthropic") || !set || profile != "" {
-		t.Fatalf("the start after the move: env %q; want CLAUDE_CONFIG_DIR=$HOME/.claude, ANTHROPIC_CONFIG_DIR=$HOME/.config/anthropic and ANTHROPIC_PROFILE empty", starts[1].Env)
-	}
-	if row := sessionRow(t, cli("sessions"), id); !strings.Contains(row, " Ada, login second ") {
-		t.Fatalf("the moved session lists %q; want login second", row)
-	}
-	if s := snapshot(id); s.State != string(domain.RunRunning) || s.AccountLogin != string(second.Login) || s.AccountLoginName != "second" {
-		t.Fatalf("the moved session is %+v; want running on login second", s)
-	}
+	// Account segments are created on the first switch, not on launch.
 	segments, err := srv.srv.Store().ListRunAccountSegments(ctx, domain.RunID(id))
-	if err != nil || len(segments) != 2 || segments[0].Account() != domain.AccountOf(e.ada.id) || segments[1].Account() != second {
-		t.Fatalf("account segments = %+v, %v; want the default login then second", segments, err)
+	if err != nil || len(segments) != 0 {
+		t.Fatalf("account segments = %+v, %v; want no login switches", segments, err)
 	}
-	const note = "Continued on Ada (second)'s account because Ada's usage ran out."
 	room := func() []string {
 		t.Helper()
 		page, err := srv.srv.Store().ListRoomMessages(ctx, e.ws.ID, domain.RunID(id), "", 50)
@@ -327,60 +269,17 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 		}
 		return bodies
 	}
-	for deadline := time.Now().Add(time.Minute); !slices.Contains(room(), note); time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the room's notes %q do not include %q", room(), note)
-		}
-	}
-	moved := events.RunAccountPayload{Account: e.ada.id, Previous: e.ada.id, Login: second.Login, LoginName: "second"}
-	movedEvent := func() bool {
-		eventsMu.Lock()
-		defer eventsMu.Unlock()
-		return slices.ContainsFunc(published, func(ev string) bool {
-			var event struct {
-				Type    events.Type
-				RunID   domain.RunID
-				Payload json.RawMessage
-			}
-			var payload events.RunAccountPayload
-			return json.Unmarshal([]byte(ev), &event) == nil && event.Type == events.TypeRunAccount && event.RunID == domain.RunID(id) &&
-				json.Unmarshal(event.Payload, &payload) == nil && payload == moved
-		})
-	}
-	for deadline := time.Now().Add(time.Minute); !movedEvent(); time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no run.account event names the move from the default login to second")
-		}
-	}
-
-	// 5. All spent: login second runs out too, and no login or account is
-	// left, so the session ends with the logins it tried.
-	usage.set(second, 100)
-	agent.cue(t)
-	ended := waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.Status == string(domain.RunFailed) })
-	want := "Usage limit reached on Ada (second)'s account; no fallback has usage left; logins tried: Ada, Ada (second); the first is usable again at " + usage.addedReset.UTC().Format(time.RFC3339)
-	if ended.Reason != want || ended.AccountLogin != string(second.Login) {
-		t.Fatalf("the session ended on login %q with %q; want login second and %q, the earliest of the logins' resets", ended.AccountLogin, ended.Reason, want)
-	}
 	if s := snapshot(id); s.State != string(domain.RunFailed) || s.Reason != ended.Reason {
 		t.Fatalf("cloudfield sessions %s --json = %+v; want failed with %q", id, s, ended.Reason)
 	}
 	cli("logs", id)
 	notes := room()
-	if moves := slices.DeleteFunc(slices.Clone(notes), func(n string) bool { return !strings.HasPrefix(n, "Continued on") }); !slices.Equal(moves, []string{note}) {
-		t.Fatalf("the room's notes %q; want the one move", notes)
+	if slices.ContainsFunc(notes, func(note string) bool { return strings.HasPrefix(note, "Continued on") }) {
+		t.Fatalf("a session that stopped on its login announced a switch: %v", notes)
 	}
-	settled := func() {
-		t.Helper()
-		if n, starts := rt.runStarts(id), agent.started(t, 2); n != 2 || len(starts) != 2 {
-			t.Fatalf("the runtime created %d containers for the session and the stand-in started %d times; want 2, nothing replayed after the last limit", n, len(starts))
-		}
+	if n, starts := rt.runStarts(id), agent.started(t, 1); n != 1 || len(starts) != 1 {
+		t.Fatalf("the runtime created %d containers and the agent started %d times; want one", n, len(starts))
 	}
-	settled()
-
-	time.Sleep(2 * time.Second)
-	settled()
-
 	eventsMu.Lock()
 	collected := said.String() + strings.Join(published, "\n") + strings.Join(notes, "\n") + ended.Reason
 	eventsMu.Unlock()
@@ -390,173 +289,6 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 		}
 	}
 }
-
-// TestIntegrationSeveralLoginsUsageCredits: Ada's default login is at its
-// plan limit. A launch passes it over until she sets it to spend usage
-// credits, then starts and stays there; once that session reports its limit
-// it moves to her second login, and the next launch passes the default over
-// though the switch is still on.
-func TestIntegrationSeveralLoginsUsageCredits(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	rt := newCountedRuntime()
-	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
-	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
-	srv := e.seed(ctx, t, false)
-	signInDefault(t, e.dataDir, e.ada.id)
-	second := domain.LoginID("lgn-second0000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
-	usage.set(domain.AccountOf(e.ada.id), 100)
-	usage.set(domain.Account{Member: e.ada.id, Login: second}, 20)
-	ada := newCLIUser(t, buildCLIBinary(t), srv.addr, e.keyPath)
-	cli := func(args ...string) string {
-		t.Helper()
-		out, stderr, code := ada.cli(args...)
-		t.Logf("$ cloudfield %s\n%s%s", strings.Join(args, " "), out, stderr)
-		if code != 0 {
-			t.Fatalf("cloudfield %v exited %d: %s", args, code, stderr)
-		}
-		return out
-	}
-	ctrl, client := srv.control(t, e.ada.key)
-	defer func() { _ = client.Close() }()
-	agent := newCuedClaude(t)
-	launches := 0
-	launch := func(task string) protocol.Run {
-		t.Helper()
-		rt.script(task, agent.run)
-		id := strings.Fields(cli("session", task, "--agent", "claude", "--mode", "background"))[1]
-		launches++
-		agent.started(t, launches)
-		return waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) })
-	}
-	credits := func() (onDefault, onSecond bool) {
-		t.Helper()
-		var logins []protocol.AgentLogin
-		if err := json.Unmarshal([]byte(cli("agent", "logins", "--json")), &logins); err != nil {
-			t.Fatal(err)
-		}
-		if len(logins) != 2 || logins[0].Name != "default" || logins[0].Kind != memberhome.LoginSubscription || logins[1].Name != "second" {
-			t.Fatalf("agent logins = %+v; want the default subscription login, then second", logins)
-		}
-		return logins[0].UsageCredits, logins[1].UsageCredits
-	}
-
-	// 1. Switch off: the default login at its limit is passed over.
-	if run := launch("work with usage credits off"); run.AccountLogin != string(second) {
-		t.Fatalf("with usage credits off the launch started on login %q; want second", run.AccountLogin)
-	}
-
-	// 2. Switch on: the launch starts on the default login and stays.
-	if out := cli("agent", "logins", "credits", "default", "on"); !strings.HasPrefix(out, "login default: at its plan limit Cloudfield keeps choosing it") {
-		t.Fatalf("agent logins credits default on printed %q", out)
-	}
-	if onDefault, onSecond := credits(); !onDefault || onSecond {
-		t.Fatalf("usage credits on default %v, second %v; want on for the default login only", onDefault, onSecond)
-	}
-	onCredits := launch("work on usage credits")
-	if onCredits.AccountLogin != "" {
-		t.Fatalf("with usage credits on the launch started on login %q; want the default login", onCredits.AccountLogin)
-	}
-	time.Sleep(2 * time.Second)
-	if run := waitLoginRun(t, ctrl, onCredits.ID, func(protocol.Run) bool { return true }); run.Status != string(domain.RunRunning) || run.AccountLogin != "" || rt.runStarts(run.ID) != 1 {
-		t.Fatalf("the session is %s on login %q after %d containers; want it still running in its first, on the default login", run.Status, run.AccountLogin, rt.runStarts(run.ID))
-	}
-
-	// 3. Credits gone: the session moves, and the next launch passes the
-	// default login over.
-	rt.script("Your previous turn stopped because Ada's usage ran out. The session continues on Ada (second)'s account. Continue the task where you stopped.", agent.run)
-	agent.cue(t)
-	launches++
-	agent.started(t, launches)
-	waitLoginRun(t, ctrl, onCredits.ID, func(r protocol.Run) bool {
-		return r.Status == string(domain.RunRunning) && r.AccountLogin == string(second)
-	})
-	const note = "Continued on Ada (second)'s account because Ada's usage ran out."
-	for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
-		page, err := srv.srv.Store().ListRoomMessages(ctx, e.ws.ID, domain.RunID(onCredits.ID), "", 50)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if slices.ContainsFunc(page.Items, func(m *store.RoomMessage) bool { return m.Kind == store.RoomMessageSystem && m.Body == note }) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the room has no note %q", note)
-		}
-	}
-	if run := launch("work after the credits ran out"); run.AccountLogin != string(second) {
-		t.Fatalf("after the credits ran out the launch started on login %q; want second", run.AccountLogin)
-	}
-	if onDefault, _ := credits(); !onDefault {
-		t.Fatal("the default login's usage credits went off with the run-out; want the switch as Ada set it")
-	}
-}
-
-// TestIntegrationSeveralLoginsUsageLimit: Ada limits her default login, at
-// 60% of its window, to 50%. A launch starts on her second login while the
-// session already on the default one keeps going; back at 100%, a launch
-// starts on the default login again.
-func TestIntegrationSeveralLoginsUsageLimit(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	rt := newCountedRuntime()
-	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
-	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
-	srv := e.seed(ctx, t, false)
-	signInDefault(t, e.dataDir, e.ada.id)
-	second := domain.LoginID("lgn-second0000")
-	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
-	usage.set(domain.AccountOf(e.ada.id), 60)
-	usage.set(domain.Account{Member: e.ada.id, Login: second}, 20)
-	ada := newCLIUser(t, buildCLIBinary(t), srv.addr, e.keyPath)
-	cli := func(args ...string) string {
-		t.Helper()
-		out, stderr, code := ada.cli(args...)
-		if code != 0 {
-			t.Fatalf("cloudfield %v exited %d: %s", args, code, stderr)
-		}
-		return out
-	}
-	ctrl, client := srv.control(t, e.ada.key)
-	defer func() { _ = client.Close() }()
-	agent := newCuedClaude(t)
-	launches := 0
-	launch := func(task string) protocol.Run {
-		t.Helper()
-		rt.script(task, agent.run)
-		id := strings.Fields(cli("session", task, "--agent", "claude", "--mode", "background"))[1]
-		launches++
-		agent.started(t, launches)
-		return waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) })
-	}
-
-	before := launch("work with no limit")
-	if before.AccountLogin != "" {
-		t.Fatalf("with no limit the launch started on login %q; want the default login", before.AccountLogin)
-	}
-	if out := cli("agent", "logins", "limit", "default", "50"); !strings.HasPrefix(out, "login default: once its 5 hour or 7 day usage reads 50% or more") {
-		t.Fatalf("agent logins limit default 50 printed %q", out)
-	}
-	if out := cli("agent", "logins"); !strings.Contains(out, "60%   on         on      off      50%    -") {
-		t.Fatalf("agent logins with the default login limited to 50%%:\n%s", out)
-	}
-	if run := launch("work past the limit"); run.AccountLogin != string(second) {
-		t.Fatalf("with the default login limited to 50%% the launch started on login %q; want second", run.AccountLogin)
-	}
-	if run := waitLoginRun(t, ctrl, before.ID, func(protocol.Run) bool { return true }); run.Status != string(domain.RunRunning) || run.AccountLogin != "" || rt.runStarts(run.ID) != 1 {
-		t.Fatalf("the session is %s on login %q after %d containers; want it still running in its first, on the default login", run.Status, run.AccountLogin, rt.runStarts(run.ID))
-	}
-	cli("agent", "logins", "limit", "default", "100")
-	if run := launch("work with the limit gone"); run.AccountLogin != "" {
-		t.Fatalf("back at 100%% the launch started on login %q; want the default login", run.AccountLogin)
-	}
-}
-
-// TestIntegrationSeveralLoginsModelUsage: Ada's default login has its Opus
-// limit used up and Sonnet left, and her second login is at its plan limit on
-// usage credits. An Opus launch starts on the second, a Sonnet launch on the
-// default, and once credits are off an Opus launch is refused.
 func TestIntegrationSeveralLoginsModelUsage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -568,18 +300,19 @@ func TestIntegrationSeveralLoginsModelUsage(t *testing.T) {
 	second := domain.LoginID("lgn-second0000")
 	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
 	usage.used[domain.AccountOf(e.ada.id)] = map[string]float64{"": 10, "Opus": 100, "Sonnet": 20}
-	usage.used[domain.Account{Member: e.ada.id, Login: second}] = map[string]float64{"": 97}
+	usage.used[domain.Account{Member: e.ada.id, Login: second}] = map[string]float64{"Opus": 10}
 	ada := newCLIUser(t, buildCLIBinary(t), srv.addr, e.keyPath)
-	if out, stderr, code := ada.cli("agent", "logins", "credits", "second", "on"); code != 0 {
-		t.Fatalf("agent logins credits second on = %d %q %q", code, out, stderr)
-	}
 	ctrl, client := srv.control(t, e.ada.key)
 	defer func() { _ = client.Close() }()
 	agent := newCuedClaude(t)
 	for i, tc := range []struct{ model, want string }{{"opus", string(second)}, {"sonnet", ""}} {
 		task := "work on " + tc.model
 		rt.script(task, agent.run)
-		out, stderr, code := ada.cli("session", task, "--agent", "claude", "--model", tc.model, "--mode", "background")
+		args := []string{"session", task, "--agent", "claude", "--model", tc.model, "--mode", "background"}
+		if tc.want != "" {
+			args = append(args, "--login", "second")
+		}
+		out, stderr, code := ada.cli(args...)
 		t.Logf("$ cloudfield session --model %s\n%s%s", tc.model, out, stderr)
 		if code != 0 {
 			t.Fatalf("session --model %s exited %d: %s", tc.model, code, stderr)
@@ -589,13 +322,10 @@ func TestIntegrationSeveralLoginsModelUsage(t *testing.T) {
 			t.Fatalf("the %s launch started on login %q with model %q; want login %q", tc.model, run.AccountLogin, run.Model, tc.want)
 		}
 	}
-	if out, stderr, code := ada.cli("agent", "logins", "credits", "second", "off"); code != 0 {
-		t.Fatalf("agent logins credits second off = %d %q %q", code, out, stderr)
-	}
 	out, stderr, code := ada.cli("session", "work on nothing", "--agent", "claude", "--model", "opus", "--mode", "background")
 	t.Logf("$ cloudfield session --model opus\n%s%s", out, stderr)
-	if code == 0 || out != "" || !strings.Contains(stderr, "No login has Opus usage left; choose another model") {
-		t.Fatalf("an opus launch no login can serve = %d %q %q; want it refused", code, out, stderr)
+	if code == 0 || out != "" || !strings.Contains(stderr, "This login has no Opus usage left; choose another model") {
+		t.Fatalf("an opus launch the default login cannot serve = %d %q %q; want it refused", code, out, stderr)
 	}
 }
 
@@ -630,7 +360,7 @@ func TestIntegrationSeveralLoginsOneLoginControl(t *testing.T) {
 	ended := waitLoginRun(t, ctrl, id, func(r protocol.Run) bool {
 		return r.Status == string(domain.RunFailed) && r.Sandbox != nil && r.Sandbox.State == protocol.SandboxNone
 	})
-	if ended.Reason != "Usage limit reached on Ada's account; no other account is shared to fall back on" || ended.AccountLogin != "" {
+	if ended.Reason != "Usage limit reached on Ada's account" || ended.AccountLogin != "" {
 		t.Fatalf("the session ended on login %q with %q; want the reason from before logins", ended.AccountLogin, ended.Reason)
 	}
 	table, stderr, code := ada.cli("sessions")

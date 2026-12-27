@@ -294,6 +294,9 @@ type options struct {
 }
 
 func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts options) (_ runtime.ID, err error) {
+	if e.cfg.controller {
+		return "", runtime.ErrControllerOnly
+	}
 	if err = spec.Validate(); err != nil {
 		return "", err
 	}

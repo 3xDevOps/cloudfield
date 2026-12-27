@@ -40,8 +40,8 @@ test('Add a login… in New session adds one and comes back with it picked', asy
 
   await expect(launch.getByRole('combobox', { name: 'Login' })).toContainText('team')
   await expect(launch.getByRole('radiogroup', { name: 'Agent', exact: true }).getByRole('radio', { name: 'Claude Code' })).toBeChecked()
-  await launch.getByRole('button', { name: /^Notes: / }).click()
-  await expect(launch.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeVisible()
+  await picker.click()
+  await expect(page.getByRole('option', { name: 'team' })).toHaveAttribute('aria-selected', 'true')
 })
 
 function credential(accessToken: string): string {

@@ -31,7 +31,7 @@ func TestASubsessionThatStartsOnAnAddedLoginIsReservedUnderNoSpare(t *testing.T)
 	if err = logins.Settle(e.member.ID, "claude", work, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: work, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err = e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: work, Name: "work", CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 	home, err := e.cfg.Homes.Path(e.member.ID)

@@ -1,10 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -16,7 +18,9 @@ import (
 // consecutive failed reads, the last error and the last read; WaitState is
 // the state the run is told about: registered until its report is
 // applied. The conditions of one report share a Revision. HeadSHA is the
-// commit a checks condition resolves on, Observation what it resolved on,
+// commit a checks condition resolves on, Observation what it resolved on
+// or, while a terminal or reported condition is pending, what it was
+// registered against,
 // and Detail text from GitHub or another agent. DeliveryNextAt is set while
 // the wake is due to the run's inbox.
 type RunWait struct {
@@ -47,10 +51,12 @@ type RunWait struct {
 // Wait states, as protocol.Wait* names them, and the state of a condition
 // whose report is not applied yet.
 const (
+	waitKindTime   = "time"
 	waitRegistered = "registered"
 	waitResolved   = "resolved"
 	waitExpired    = "expired"
 	waitError      = "error"
+	waitCancelled  = "cancelled"
 )
 
 // Woke reports whether the wait's state wakes its run.
@@ -97,7 +103,7 @@ type RunWaitStore interface {
 	// records nothing; the same key with other inputs fails
 	// ErrCoordReportIdempotencyConflict. A run that registered
 	// MaxWaitReportsPerHour reports with conditions in the last hour fails
-	// ErrRunWaitLimit.
+	// ErrRunWaitLimit. One that is Stopped registers no condition.
 	RecordWaitingReport(ctx context.Context, report *CoordStateReport, waits []*RunWait) (inserted bool, err error)
 	GetRunWait(ctx context.Context, id string) (*RunWait, error)
 	// RunWaitConditions is the run's latest revision of conditions.
@@ -105,16 +111,19 @@ type RunWaitStore interface {
 	// RunWaitConditionsOf is RunWaitConditions of each of runs, in one
 	// read; a run with none has no entry.
 	RunWaitConditionsOf(ctx context.Context, runs []domain.RunID) (map[domain.RunID][]*RunWait, error)
+	// LastReportAt is when run's newest report of any outcome took effect,
+	// zero when it has none. NextReport is its first that took effect after
+	// after, with that time as CreatedAt, or ErrNotFound.
+	LastReportAt(ctx context.Context, run domain.RunID) (time.Time, error)
+	NextReport(ctx context.Context, run domain.RunID, after time.Time) (LatestReport, error)
 	// PurgeRegisteredRunWaits deletes the conditions of reports never
 	// applied that were registered before cutoff, with those reports'
 	// receipts, so a retry registers them again.
 	PurgeRegisteredRunWaits(ctx context.Context, cutoff time.Time) error
 	// CommitRunWait writes w if w.Version is still stored, else returns
-	// ErrConflict. A w that wakes its run ends the revision's other pending
-	// conditions cancelled and records n with a pending run delivery, unless
-	// another condition of the revision already woke it: then w ends
-	// cancelled instead. ended lists the others it ended.
-	CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) (ended []*RunWait, err error)
+	// ErrConflict, and records n with a pending run delivery when w wakes
+	// its run. The other conditions of the revision stay as they are.
+	CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) error
 	// EndRunWaits ends run's pending conditions registered before before,
 	// or all when it is zero, or only wait when it is set, in state with
 	// cause, by the member who cancelled them if one did, and drops their
@@ -126,6 +135,8 @@ type RunWaitStore interface {
 	// attempts, next attempt, delivered time and error, and the delivery
 	// row d.
 	SetRunWaitDelivery(ctx context.Context, w *RunWait, d WatchDelivery) error
+	// ClearTimers starts run's count of re-set timers over.
+	ClearTimers(ctx context.Context, run domain.RunID) error
 }
 
 // MaxWaitReportsPerHour bounds the waiting reports with conditions one run
@@ -134,7 +145,11 @@ const MaxWaitReportsPerHour = 30
 
 // ErrRunWaitLimit refuses a run's waiting report with conditions past
 // MaxWaitReportsPerHour.
-var ErrRunWaitLimit = fmt.Errorf("store: this run recorded %d waiting reports with conditions in the last hour; wait on the conditions it has, or report waiting without them", MaxWaitReportsPerHour)
+var ErrRunWaitLimit = fmt.Errorf("store: this run recorded %d waiting reports with conditions in the last hour; wait on the conditions it has, or report again later", MaxWaitReportsPerHour)
+
+// ErrWaitClaimLost refuses the message of a wait that changed since its
+// delivery was claimed, as when its run was handed over.
+var ErrWaitClaimLost = errors.New("store: the wait changed since its delivery was claimed")
 
 func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, waits []*RunWait) (bool, error) {
 	if report.CreatedAt.IsZero() {
@@ -145,25 +160,28 @@ func (d *DB) RecordWaitingReport(ctx context.Context, report *CoordStateReport, 
 		return false, fmt.Errorf("store: record waiting report: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	if _, err = getCoordStateReport(ctx, tx, report.RunID, report.IdempotencyKey); errors.Is(err, ErrNotFound) {
+	if _, err = getCoordStateReport(ctx, tx, report.RunID, report.IdempotencyKey); errors.Is(err, ErrNotFound) && len(waits) > 0 {
 		since, encodeErr := encodeTime(report.CreatedAt.Add(-time.Hour))
 		if encodeErr != nil {
 			return false, fmt.Errorf("store: record waiting report: %w", encodeErr)
 		}
 		var recent int
 		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM coord_state_reports
-			WHERE run_id = ? AND until_conditions <> '' AND created_at > ?`, report.RunID, since).Scan(&recent); err != nil {
+			WHERE run_id = ? AND (until_conditions <> '' OR timer = 'check-back') AND created_at > ?`, report.RunID, since).Scan(&recent); err != nil {
 			return false, fmt.Errorf("store: record waiting report: %w", err)
 		}
 		if recent >= MaxWaitReportsPerHour {
 			return false, ErrRunWaitLimit
 		}
-	} else if err != nil {
+	} else if err != nil && !errors.Is(err, ErrNotFound) {
 		return false, err
 	}
 	inserted, err := recordCoordStateReport(ctx, tx, report)
 	if err != nil || !inserted {
 		return false, err
+	}
+	if report.Stopped {
+		waits = nil
 	}
 	for _, w := range waits {
 		w.OwnerRunID, w.ReportKey, w.WaitState, w.State = report.RunID, report.IdempotencyKey, waitRegistered, "paused"
@@ -229,10 +247,10 @@ func insertRunWait(ctx context.Context, tx *sql.Tx, w *RunWait) error {
 		`INSERT INTO watches (id, member_id, workspace_id, target_kind, repo, pr_number, created_at,
 		   target_title, conditions, label, state, error, failures, observed, fired, updated_at, expires_at,
 		   last_check_at, next_check_at, ended_at, source, relay_to, adopted,
-		   owner_run_id, wait_revision, wait_report_key, wait_spec, wait_kind, wait_target_run, wait_state, wait_head_sha)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   owner_run_id, wait_revision, wait_report_key, wait_spec, wait_kind, wait_target_run, wait_state, wait_head_sha, wait_observation)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		append(append([]any{id, w.MemberID, w.WorkspaceID, w.TargetKind, w.Repo, w.Number, created}, args...),
-			w.OwnerRunID, w.Revision, w.ReportKey, w.Spec, w.Kind, w.TargetRun, w.WaitState, w.HeadSHA)...); err != nil {
+			w.OwnerRunID, w.Revision, w.ReportKey, w.Spec, w.Kind, w.TargetRun, w.WaitState, w.HeadSHA, w.Observation)...); err != nil {
 		return fmt.Errorf("store: record wait: %w", mapConstraint(err, ErrNotFound))
 	}
 	w.ID, w.Version = id, 1
@@ -304,43 +322,32 @@ func (d *DB) PurgeRegisteredRunWaits(ctx context.Context, cutoff time.Time) erro
 	return nil
 }
 
-func (d *DB) CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) ([]*RunWait, error) {
+func (d *DB) CommitRunWait(ctx context.Context, w *RunWait, n *WatchNotification) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("store: commit wait: %w", err)
+		return fmt.Errorf("store: commit wait: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	var ended []*RunWait
-	if w.Woke() {
-		var woken int
-		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM watches WHERE owner_run_id = ? AND wait_revision = ? AND id <> ?
-			AND wait_state IN ('resolved', 'expired', 'error')`, w.OwnerRunID, w.Revision, w.ID).Scan(&woken); err != nil {
-			return nil, fmt.Errorf("store: commit wait: %w", err)
-		}
-		if woken > 0 {
-			w.WaitState, w.Cause, w.DeliveryNextAt = "cancelled", "another condition of this wait already woke the run", nil
-		} else {
-			if ended, err = endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND wait_revision = ? AND id <> ?`,
-				[]any{w.OwnerRunID, w.Revision, w.ID}, "cancelled", w.Spec+" resolved first", "", w.UpdatedAt); err != nil {
-				return nil, err
-			}
-			if n != nil {
-				if _, err := insertWatchNotification(ctx, tx, w.ID, n); err != nil {
-					return nil, err
-				}
-			}
+	if n != nil {
+		if _, err := insertWatchNotification(ctx, tx, w.ID, n); err != nil {
+			return err
 		}
 	}
 	version := w.Version
 	if err := updateRunWait(ctx, tx, w); err != nil {
 		w.Version = version
-		return nil, err
+		return err
+	}
+	if w.Kind == waitKindTime && w.WaitState == waitResolved {
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET timer_fired = 1 WHERE id = ?`, w.OwnerRunID); err != nil {
+			return fmt.Errorf("store: commit wait: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		w.Version = version
-		return nil, fmt.Errorf("store: commit wait: %w", err)
+		return fmt.Errorf("store: commit wait: %w", err)
 	}
-	return ended, nil
+	return nil
 }
 
 func updateRunWait(ctx context.Context, db execer, w *RunWait) error {
@@ -443,6 +450,118 @@ func endRunWaitsWhere(ctx context.Context, tx *sql.Tx, where string, args []any,
 	return append(ended, dropped...), nil
 }
 
+// waitHandedOver is the cause of the waits a handover ended.
+const waitHandedOver = "the session was handed to another member"
+
+// endTransferredWaits runs only in a transfer that changed run's owner: it
+// ends the waits run, which now belongs to to, set for
+// its earlier owner, those of a report not yet applied and undelivered wakes
+// included, withdraws the wakes run has not acknowledged, and writes run a
+// message that says so.
+func endTransferredWaits(ctx context.Context, tx *sql.Tx, run domain.RunID, to domain.MemberID, at time.Time) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE watches SET wait_state = 'pending',
+		wait_revision = (SELECT COALESCE(MAX(wait_revision), 0) FROM watches WHERE owner_run_id = ?1), version = version + 1
+		WHERE owner_run_id = ?1 AND member_id <> ?2 AND wait_state = 'registered'`, run, to); err != nil {
+		return err
+	}
+	// A count the earlier owner's reports ran up says nothing of the new one.
+	if _, err := tx.ExecContext(ctx, `UPDATE runs SET timer_resets = 0, timer_fired = 0 WHERE id = ?`, run); err != nil {
+		return err
+	}
+	ended, err := endRunWaitsWhere(ctx, tx, `owner_run_id = ? AND member_id <> ?`, []any{run, to}, waitCancelled, waitHandedOver, "", at)
+	if err != nil {
+		return err
+	}
+	withdrawn, err := withdrawWakes(ctx, tx, run, at)
+	if err != nil || len(ended)+len(withdrawn) == 0 {
+		return err
+	}
+	return tellHandedOver(ctx, tx, run, ended, withdrawn, at)
+}
+
+// withdrawWakes takes the wakes run has not acknowledged out of its inbox:
+// each lists what else its earlier owner's waits were on. They are found by
+// their key, as a later report prunes the row of a wait that woke run. A
+// message of an earlier handover stays.
+func withdrawWakes(ctx context.Context, tx *sql.Tx, run domain.RunID, at time.Time) ([]*RunMessage, error) {
+	when, err := encodeTime(at)
+	if err != nil {
+		return nil, err
+	}
+	return readBatch(ctx, tx, `UPDATE run_messages SET retired_at = ? WHERE to_run = ? AND from_run = to_run AND `+unreadMessage+`
+		AND correlation_id <> '' AND idempotency_key LIKE 'wait:' || correlation_id || ':%'
+		AND idempotency_key <> 'wait:' || correlation_id || ':handover' RETURNING `+runMessageCols, when, run)
+}
+
+// tellHandedOver writes run the message that a handover ended waits and
+// withdrew wakes, at least one of either. It names only those waits that
+// everyone who reads run may read about, and nothing a read found: the
+// earlier owner may have reached more. Its first line, which is all most
+// members read of a wait's mail, names none.
+func tellHandedOver(ctx context.Context, tx *sql.Tx, run domain.RunID, waits []*RunWait, wakes []*RunMessage, at time.Time) error {
+	const reach = `(SELECT workspace_id FROM visible_runs WHERE id = ?1 UNION SELECT workspace_id FROM run_repos WHERE run_id = ?1)`
+	repos := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT origin FROM workspaces WHERE id IN `+reach+`
+		UNION SELECT source_url FROM workspace_mirrors WHERE workspace_id IN `+reach, run)
+	if err != nil {
+		return err
+	}
+	urls, err := collect(rows, func(row interface{ Scan(...any) error }) (*string, error) {
+		url := new(string)
+		return url, row.Scan(url)
+	})
+	if err != nil {
+		return err
+	}
+	for _, url := range urls {
+		repos[strings.ToLower(domain.GitHubRemoteRepository(*url))] = true
+	}
+	var specs []string
+	var about string
+	unnamed := 0
+	for _, w := range waits {
+		named := w.Repo == "" || repos[w.Repo]
+		if w.TargetRun != "" {
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible_runs t WHERE t.id = ?2 AND t.workspace_id IN `+reach+`
+				AND NOT EXISTS (SELECT 1 FROM run_repos WHERE run_id = t.id AND workspace_id NOT IN `+reach+`))`, run, w.TargetRun).Scan(&named); err != nil {
+				return err
+			}
+		}
+		if !named {
+			unnamed++
+			continue
+		}
+		if len(specs) == 0 {
+			about = w.ID
+		}
+		specs = append(specs, "- "+w.Spec+"\n")
+	}
+	if unnamed > 0 {
+		specs = append(specs, fmt.Sprintf("- %d more, about a repository or session outside this session's workspaces\n", unnamed))
+	}
+	body, next := "Cloudfield: this session was handed to another member.\n", "To wait again, report waiting with --until."
+	var workspace domain.WorkspaceID
+	if len(waits) > 0 {
+		about, workspace = cmp.Or(about, waits[0].ID), waits[0].WorkspaceID
+		body = "Cloudfield: this session was handed to another member, which ended what it waited on:\n" + strings.Join(specs, "")
+		next = "Nothing wakes you for these now. To wait on them again, report waiting with an --until for each."
+	} else {
+		about, workspace = wakes[0].CorrelationID, wakes[0].WorkspaceID
+	}
+	switch len(wakes) {
+	case 0:
+	case 1:
+		body += "1 wake you had not acknowledged was withdrawn.\n"
+	default:
+		body += fmt.Sprintf("%d wakes you had not acknowledged were withdrawn.\n", len(wakes))
+	}
+	_, err = appendRunMessage(ctx, tx, &RunMessage{
+		WorkspaceID: workspace, FromRun: run, ToRun: run, Kind: RunMessageKindMessage, CreatedAt: at,
+		Body: body + next, CorrelationID: about, IdempotencyKey: "wait:" + about + ":handover",
+	}, math.MaxInt)
+	return err
+}
+
 func (d *DB) DueRunWaitDeliveries(ctx context.Context, now time.Time) ([]*RunWait, error) {
 	at, err := encodeTime(now)
 	if err != nil {
@@ -462,24 +581,28 @@ func (d *DB) SetRunWaitDelivery(ctx context.Context, w *RunWait, del WatchDelive
 		return fmt.Errorf("store: set wait delivery: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
-	if err = updateRunWait(ctx, tx, w); err != nil {
+	if err = setRunWaitDelivery(ctx, tx, w, del); err != nil {
 		return err
-	}
-	var notification string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM watch_notifications WHERE watch_id = ? ORDER BY created_at DESC LIMIT 1`, w.ID).Scan(&notification)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return fmt.Errorf("store: set wait delivery: %w", err)
-	default:
-		if err := setWatchDelivery(ctx, tx, notification, del); err != nil {
-			return err
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: set wait delivery: %w", err)
 	}
 	return nil
+}
+
+func setRunWaitDelivery(ctx context.Context, tx *sql.Tx, w *RunWait, del WatchDelivery) error {
+	if err := updateRunWait(ctx, tx, w); err != nil {
+		return err
+	}
+	var notification string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM watch_notifications WHERE watch_id = ? ORDER BY created_at DESC LIMIT 1`, w.ID).Scan(&notification)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("store: set wait delivery: %w", err)
+	}
+	return setWatchDelivery(ctx, tx, notification, del)
 }
 
 // RunStatusActor is the member on run's latest run.status event that

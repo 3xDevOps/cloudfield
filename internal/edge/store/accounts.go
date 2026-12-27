@@ -84,10 +84,11 @@ func (d identityAt) Scan(v any) error {
 // row id; Account.ID its public id. SignedInAt is when this browser
 // signed in with the provider: only a sign-in creates a session.
 type Session struct {
-	ID         string
-	AccountID  int64
-	Account    edgeproto.AccountInfo
-	SignedInAt time.Time
+	ID              string
+	AccountID       int64
+	Account         edgeproto.AccountInfo
+	SignedInAt      time.Time
+	AcceptedVersion string // Cloudfield terms and acceptable use; empty until accepted
 }
 
 // CreateSession stores a session signed in at the sign-in origin signin,
@@ -126,8 +127,10 @@ func (s *Store) UseSession(ctx context.Context, tokenHash, signin string, now, e
 	}
 	sess.SignedInAt = fromUnix(created)
 	var id int64
-	if err := s.rdb.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ?`,
-		sess.AccountID).Scan(accountDest(&id, &sess.Account)...); err != nil {
+	dest := append(accountDest(&id, &sess.Account), &sess.AcceptedVersion)
+	if err := s.rdb.QueryRowContext(ctx, `SELECT `+accountCols+`, COALESCE(c.version, '')
+		FROM accounts a LEFT JOIN edge_consent c ON c.account_id = a.id WHERE a.id = ?`,
+		sess.AccountID).Scan(dest...); err != nil {
 		return Session{}, fmt.Errorf("edgestore: use session: %w", err)
 	}
 	return sess, nil
@@ -136,6 +139,20 @@ func (s *Store) UseSession(ctx context.Context, tokenHash, signin string, now, e
 // useSessionQuery runs on every signed-in page.
 var useSessionQuery = `UPDATE web_sessions SET expires_at = ?, ` + seenAt + `
 	WHERE token_hash = ? AND expires_at > ? AND ` + notBlocked("web_sessions.account_id") + ` RETURNING id, account_id, created_at`
+
+// AcceptTerms records the account's current agreement, not every submission.
+// Resolve the account through the live session: after deletion, another
+// account can have the same integer row id.
+func (s *Store) AcceptTerms(ctx context.Context, sessionID, version string, now time.Time) error {
+	_, err := s.exec(ctx, wAcceptTerms, `INSERT INTO edge_consent (account_id, version, accepted_at)
+		SELECT account_id, ?, ? FROM web_sessions WHERE id = ? AND expires_at > ?
+		ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, accepted_at = excluded.accepted_at
+		WHERE version <> excluded.version`, version, unix(now), sessionID, unix(now))
+	if err != nil {
+		return fmt.Errorf("edgestore: accept terms: %w", err)
+	}
+	return nil
+}
 
 // DeleteSession signs a session out.
 func (s *Store) DeleteSession(ctx context.Context, id string) error {

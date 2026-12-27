@@ -9,14 +9,14 @@ import type { Page } from '@playwright/test'
 
 import { expect, test, type Aether, type Member } from './fixtures'
 import { dockerReachable } from './harness/server'
-import { join, memberID } from './harness/setup'
+import { memberID } from './harness/setup'
 import { chooseKind, claudeRow, expectLink, memberWithStandIn, openAgents, pasteCode, signInDialog, startAdd, storedText } from './sign-in'
 
 test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
 test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 
-test('adds a subscription login and shows what was added with its switches live', async ({ page, aether }) => {
+test('adds a subscription login and shows what was added with Automatic enabled', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice')
   await openAgents(page, alice)
   await startAdd(page, 'team-max')
@@ -28,17 +28,17 @@ test('adds a subscription login and shows what was added with its switches live'
   await expect(dialog.getByRole('heading', { name: 'Added team-max' })).toBeVisible({ timeout: 60_000 })
   await expect(dialog.getByRole('status').first()).toHaveText('Subscription / max / ada@example.com / Test Org')
   await expect(dialog.getByText('Added second in your Claude Code login order.')).toBeVisible()
-  const share = dialog.getByRole('switch', { name: 'Use for shares' })
-  await expect(share).toBeChecked()
-  await share.click()
-  await expect(share).not.toBeChecked()
+  const automatic = dialog.getByRole('switch', { name: 'Automatic' })
+  await expect(automatic).toBeChecked()
+  await automatic.click()
+  await expect(automatic).not.toBeChecked()
   await dialog.getByRole('button', { name: 'Done' }).click()
   await expect(dialog).toBeHidden()
   await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   await expect(page.getByRole('heading', { name: 'Claude Code logins' })).toBeFocused()
   const row = page.getByRole('listitem', { name: 'Login team-max' })
   await expect(row).toContainText('ada@example.com / Test Org')
-  await expect(row.getByRole('switch', { name: 'Use for shares' })).not.toBeChecked()
+  await expect(row.getByRole('switch', { name: 'Automatic, team-max' })).not.toBeChecked()
 })
 
 test('cancels a sign-in midway and adds nothing', async ({ page, aether }) => {
@@ -91,7 +91,7 @@ test('a sign-in left running is offered again after a reload, and returns to it'
   await expect(dialog.getByRole('heading', { name: 'Added later' })).toBeVisible({ timeout: 60_000 })
 })
 
-test('a Console login is added unshared and says why', async ({ page, aether }) => {
+test('a Console login names the organization billed per use', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice')
   await openAgents(page, alice)
   await startAdd(page, 'api', 'Anthropic Console')
@@ -100,8 +100,7 @@ test('a Console login is added unshared and says why', async ({ page, aether }) 
   await pasteCode(dialog, 'console-api')
   await expect(dialog.getByRole('heading', { name: 'Added api' })).toBeVisible({ timeout: 60_000 })
   await expect(dialog.getByRole('status').first()).toContainText('Console / api@example.com / Test Org')
-  await expect(dialog.getByRole('switch', { name: 'Use for shares' })).not.toBeChecked()
-  await expect(dialog.getByText(/^Off, because a teammate's session here would be charged per use to Test Org\./)).toBeVisible()
+  await expect(dialog.getByText(/billed per use to Test Org/)).toBeVisible()
 })
 
 for (const [ending, text] of [
@@ -140,15 +139,13 @@ test('nothing pasted into the sign-in is kept in the browser', async ({ page, ae
   expect(await storedText(page)).not.toContain(sentinel)
 })
 
-type Listed = { logins: { id: string; name: string; shared: boolean; problem?: string }[]; share_new: boolean }
+type Listed = { logins: { id: string; name: string; problem?: string }[] }
 
-/** Adds a login through the dialog with `code`, leaving its Use for shares as `shared` on the Name step, and closes Done. */
-async function addLogin(page: Page, name: string, code: string, shared?: boolean) {
+/** Adds a login through the dialog with `code`, and closes Done. */
+async function addLogin(page: Page, name: string, code: string) {
   await claudeRow(page).getByRole('button', { name: agentLabels.addLogin }).click()
   const dialog = signInDialog(page)
   await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
-  const share = dialog.getByRole('switch', { name: 'Use for shares' })
-  if (shared !== undefined && (await share.getAttribute('aria-checked') === 'true') !== shared) await share.click()
   await dialog.getByRole('button', { name: 'Start sign-in' }).click()
   await expectLink(dialog)
   await pasteCode(dialog, code)
@@ -163,59 +160,25 @@ async function signOut(aether: Aether, member: Member, id: string) {
   writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: 'test-access', expiresAt: Date.now() - 60_000, scopes: ['user:inference'], subscriptionType: 'max' } }) + '\n', { mode: 0o600 })
 }
 
-test('a login is set to use usage credits and back, and shows what its sessions reported', async ({ page, aether }) => {
+test('a login shows the usage credits its sessions reported', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice')
   await openAgents(page, alice)
   await addLogin(page, 'work', 'sub-work')
   await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
   const row = page.getByRole('listitem', { name: 'Login work' })
-  const credits = row.getByRole('switch', { name: 'Use usage credits' })
-  type Credits = { logins: { name: string; usage_credits?: boolean }[] }
-  const saved = async () => (await alice.api.rpc<Credits>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.name === 'work')?.usage_credits
-  await expect(credits).not.toBeChecked()
-  await credits.click()
-  await expect(credits).toBeChecked()
-  expect(await saved()).toBe(true)
-  await expect(row).not.toContainText('Claude refused at the limit')
   await expect(row).not.toContainText('Using usage credits')
 
-  // Only a real Claude Code session reports either, so the server's list gets them here.
-  const planted = { credits_refused_until: new Date(Date.now() + 20 * 60_000).toISOString(), using_credits_at: new Date().toISOString() }
+  const planted = { using_credits_at: new Date().toISOString() }
   await page.route('**/api/v1/agent.login.list', async (route) => {
     const response = await route.fetch()
-    const list = await response.json() as Credits
+    const list = await response.json() as Listed
     await route.fulfill({ response, json: { ...list, logins: list.logins.map((login) => (login.name === 'work' ? { ...login, ...planted } : login)) } })
   })
   await page.reload()
   await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
-  await expect(row).toContainText(/Claude refused at the limit\. Passed over until .+\./)
   await expect(row.getByText('Using usage credits', { exact: true })).toBeVisible()
   await expect(row).toContainText(/A session on this login reported using usage credits at .+\./)
   await page.unroute('**/api/v1/agent.login.list')
-
-  await credits.click()
-  await expect(credits).not.toBeChecked()
-  expect(await saved()).toBeUndefined()
-})
-
-test('the share choice made on one add is where the next add starts', async ({ page, aether }) => {
-  const alice = await memberWithStandIn(aether, 'alice')
-  const bob = await aether.member('bob')
-  await join(alice, bob, aether.server, 'bob')
-  await alice.api.rpc('account.share', { member_id: await memberID(bob) })
-  await openAgents(page, alice)
-  await addLogin(page, 'first', 'sub-first', false)
-  expect((await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })).share_new).toBe(false)
-
-  await claudeRow(page).getByRole('button', { name: agentLabels.addLogin }).click()
-  const dialog = signInDialog(page)
-  const share = dialog.getByRole('switch', { name: 'Use for shares' })
-  await expect(share).not.toBeChecked()
-  await expect(share).toBeEnabled()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await addLogin(page, 'second', 'sub-second')
-  const { logins } = await alice.api.rpc<Listed>('agent.login.list', { agent: 'claude' })
-  expect(logins.filter((login) => login.name !== 'default').map((login) => [login.name, login.shared])).toEqual([['first', false], ['second', false]])
 })
 
 test('Sign in again of a signed-out added login keeps it in place', async ({ page, aether }) => {

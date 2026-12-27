@@ -51,7 +51,8 @@ type PushStore interface {
 	// PushedCards lists every member's assistant cards that a push or a
 	// digest told them of and that still wait, each with whether it has a
 	// notification of its own on their devices; AddPushedCard and
-	// DeletePushedCard keep the list.
+	// DeletePushedCard keep the list. It holds the mentions told of too,
+	// under mention:<message id>.
 	PushedCards(ctx context.Context) (map[domain.MemberID]map[string]bool, error)
 	AddPushedCard(ctx context.Context, member domain.MemberID, card string, own bool) error
 	DeletePushedCard(ctx context.Context, member domain.MemberID, card string) error

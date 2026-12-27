@@ -119,9 +119,12 @@ jobs:
           path: dist
       # The install a server runs, so the job uses the Cloud Hypervisor pin
       # and the tool list servers get. It refuses the runner's own ext4 and
-      # accepts a data directory on XFS with reflink.
+      # accepts a data directory on XFS with reflink. Both this step and the
+      # install run apt-get update, which fails when any source does, so the
+      # Microsoft source, which has nothing they need, goes first.
       - name: Install what session VMs need (aether-server vm install)
         run: |
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -r rm
           sudo apt-get update -qq
           sudo apt-get install -y -qq xfsprogs >/dev/null
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server
@@ -170,6 +173,7 @@ jobs:
           path: dist
       - name: Install what session VMs need (aether-server vm install)
         run: |
+          grep -rl packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -r rm
           sudo apt-get update -qq
           sudo apt-get install -y -qq xfsprogs >/dev/null
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aether-server" ./cmd/aether-server

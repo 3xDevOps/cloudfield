@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,14 +231,58 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 	}
 	snap.Pages = append(snap.Pages, Page{Path: pullPath, ETag: etagOf(header, etag, notModified)})
 
-	commit := "/repos/" + repo + "/commits/" + snap.HeadSHA
+	if err = readCommitChecks(ctx, fetch, prev, &snap); err != nil {
+		return Snapshot{}, err
+	}
+	snap.LinkForms(repo, number)
+
+	type reviewRecord struct {
+		ID          int64      `json:"id"`
+		State       string     `json:"state"`
+		Body        string     `json:"body"`
+		URL         string     `json:"html_url"`
+		SubmittedAt *time.Time `json:"submitted_at"`
+		User        *struct {
+			Login string `json:"login"`
+		} `json:"user"`
+	}
+	// A PENDING review is the token owner's unsubmitted draft; submitting it
+	// later keeps the ID, so announcing the draft would hide the real review.
+	submitted := func(r Review) bool { return r.State != "PENDING" }
+	var prevReviews []Review
+	if prev != nil {
+		prevReviews = prev.Reviews
+	}
+	reviews, pages, err := paginate(ctx, fetch, pullPath+"/reviews?", prev, prevReviews, "reviews", submitted, func(page []reviewRecord) []Review {
+		out := make([]Review, 0, len(page))
+		for _, r := range page {
+			review := Review{ID: r.ID, State: r.State, Body: truncate(r.Body, reviewBodyMax), URL: r.URL, SubmittedAt: r.SubmittedAt,
+				Clipped: utf8.RuneCountInString(r.Body) > reviewBodyMax}
+			// GitHub returns a null user for deleted accounts.
+			if r.User != nil {
+				review.User = r.User.Login
+			}
+			out = append(out, review)
+		}
+		return out
+	})
+	if err != nil {
+		return snap, &ReviewsError{Err: err}
+	}
+	snap.Reviews, snap.Pages = reviews, append(snap.Pages, pages...)
+	return snap, nil
+}
+
+// readCommitChecks reads the check suites, check runs, workflow runs and
+// commit statuses on snap.HeadSHA into snap, conditionally against prev.
+func readCommitChecks(ctx context.Context, fetch fetchFunc, prev, snap *Snapshot) error {
+	commit := "/repos/" + snap.Repo + "/commits/" + snap.HeadSHA
 	var prevRuns []CheckRun
 	var prevSuites []CheckSuite
 	var prevStatuses []CommitStatus
-	var prevReviews []Review
 	var prevWorkflows []WorkflowRun
 	if prev != nil {
-		prevRuns, prevSuites, prevStatuses, prevReviews, prevWorkflows = prev.CheckRuns, prev.Suites, prev.Statuses, prev.Reviews, prev.Workflows
+		prevRuns, prevSuites, prevStatuses, prevWorkflows = prev.CheckRuns, prev.Suites, prev.Statuses, prev.Workflows
 	}
 	// Suites are read first: a suite read as completed had all its runs
 	// created before the runs are read.
@@ -269,7 +314,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return out
 	})
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	snap.Suites, snap.Pages = suites, append(snap.Pages, pages...)
 
@@ -303,7 +348,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return out
 	})
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	snap.CheckRuns, snap.Pages = runs, append(snap.Pages, pages...)
 
@@ -316,7 +361,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 			WorkflowRuns []WorkflowRun `json:"workflow_runs"`
 		}
 		var workflows []WorkflowRun
-		workflows, pages, err = paginate(ctx, fetch, "/repos/"+repo+"/actions/runs?head_sha="+snap.HeadSHA+"&", prev, prevWorkflows, "workflow runs", nil, func(page workflowRunsPage) []WorkflowRun {
+		workflows, pages, err = paginate(ctx, fetch, "/repos/"+snap.Repo+"/actions/runs?head_sha="+snap.HeadSHA+"&", prev, prevWorkflows, "workflow runs", nil, func(page workflowRunsPage) []WorkflowRun {
 			return page.WorkflowRuns
 		})
 		var refused *APIError
@@ -324,7 +369,7 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		case errors.As(err, &refused) && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound):
 			snap.WorkflowsUnreadable = refused.Error()
 		case err != nil:
-			return Snapshot{}, err
+			return err
 		default:
 			snap.Workflows, snap.Pages = workflows, append(snap.Pages, pages...)
 		}
@@ -337,41 +382,64 @@ func (s *Service) pullRequestSnapshot(ctx context.Context, token, repo string, n
 		return page.Statuses
 	})
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	snap.Statuses, snap.Pages = statuses, append(snap.Pages, pages...)
-	snap.LinkForms(repo, number)
+	return nil
+}
 
-	type reviewRecord struct {
-		ID          int64      `json:"id"`
-		State       string     `json:"state"`
-		Body        string     `json:"body"`
-		URL         string     `json:"html_url"`
-		SubmittedAt *time.Time `json:"submitted_at"`
-		User        *struct {
-			Login string `json:"login"`
-		} `json:"user"`
+var commitName = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// CommitSnapshot reads the commit ref names and the checks on it, with no
+// pull request: Number is 0, HeadSHA the commit, and HeadRef ref when it is
+// a branch. ref is a commit when it is 7 to 40 hex digits that begin one,
+// else a branch. The checks are left out when pinned is set and ref names
+// another commit. A failure to read ref itself is a *PullRequestError; one
+// to read the checks comes with a snapshot that names the commit.
+func (s *Service) CommitSnapshot(ctx context.Context, token, repo, ref, pinned string, prev *Snapshot) (Snapshot, error) {
+	if !ValidFullName(repo) || ref == "" {
+		return Snapshot{}, errors.New("github: a commit must be an owner/name on github.com and a branch or sha")
 	}
-	// A PENDING review is the token owner's unsubmitted draft; submitting it
-	// later keeps the ID, so announcing the draft would hide the real review.
-	submitted := func(r Review) bool { return r.State != "PENDING" }
-	reviews, pages, err := paginate(ctx, fetch, pullPath+"/reviews?", prev, prevReviews, "reviews", submitted, func(page []reviewRecord) []Review {
-		out := make([]Review, 0, len(page))
-		for _, r := range page {
-			review := Review{ID: r.ID, State: r.State, Body: truncate(r.Body, reviewBodyMax), URL: r.URL, SubmittedAt: r.SubmittedAt,
-				Clipped: utf8.RuneCountInString(r.Body) > reviewBodyMax}
-			// GitHub returns a null user for deleted accounts.
-			if r.User != nil {
-				review.User = r.User.Login
-			}
-			out = append(out, review)
-		}
-		return out
-	})
+	fetch := func(ctx context.Context, path, etag string, dst any) (http.Header, bool, error) {
+		return s.fetch(ctx, token, path, etag, dst)
+	}
+	path := "/repos/" + repo + "/branches/" + url.PathEscape(ref)
+	var found struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	named := commitName.MatchString(ref)
+	if named {
+		// The answer lists the commit's files a page at a time.
+		path = "/repos/" + repo + "/commits/" + ref + "?per_page=1"
+	}
+	old, _ := prev.page(path)
+	header, notModified, err := fetch(ctx, path, old.ETag, &found)
 	if err != nil {
-		return snap, &ReviewsError{Err: err}
+		return Snapshot{}, &PullRequestError{Err: err}
 	}
-	snap.Reviews, snap.Pages = reviews, append(snap.Pages, pages...)
+	snap := Snapshot{Repo: repo, HeadSHA: found.Commit.SHA}
+	if named {
+		snap.HeadSHA = found.SHA
+	}
+	if notModified {
+		snap.HeadSHA = prev.HeadSHA
+	}
+	if !validSHA(snap.HeadSHA) {
+		return Snapshot{}, errors.New("github: API returned invalid commit metadata")
+	}
+	if !named || !strings.HasPrefix(snap.HeadSHA, ref) {
+		snap.HeadRef = ref
+	}
+	if pinned != "" && snap.HeadSHA != pinned {
+		return snap, nil
+	}
+	snap.Pages = append(snap.Pages, Page{Path: path, ETag: etagOf(header, old.ETag, notModified)})
+	if err = readCommitChecks(ctx, fetch, prev, &snap); err != nil {
+		return Snapshot{Repo: repo, HeadSHA: snap.HeadSHA, HeadRef: snap.HeadRef}, err
+	}
 	return snap, nil
 }
 
@@ -541,7 +609,7 @@ func paginate[R, T any](ctx context.Context, fetch fetchFunc, base string, prev 
 	offset, reusable := 0, prev != nil
 	for number := 1; ; number++ {
 		if number > maxPages {
-			return nil, nil, fmt.Errorf("github: pull request has more than %d %s", maxPages*pageSize, what)
+			return nil, nil, fmt.Errorf("github: the read has more than %d %s", maxPages*pageSize, what)
 		}
 		path := base + "per_page=" + strconv.Itoa(pageSize) + "&page=" + strconv.Itoa(number)
 		var old Page

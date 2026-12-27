@@ -48,6 +48,9 @@ func TestAPushActionDecidesItsCardOnceAndOnlyForItsMember(t *testing.T) {
 	if state, summary, stateErr := w.svc.CardState(t.Context(), w.member, c.ID); stateErr != nil || state == protocol.AssistantCardPending || summary != c.Summary {
 		t.Fatalf("card state = %q, %q, %v; want decided with the card's summary", state, summary, stateErr)
 	}
+	if state, summary, stateErr := w.svc.CardState(t.Context(), bob.ID, c.ID); stateErr != nil || state != "" || summary != "" {
+		t.Fatalf("state of another member's card = %q, %q, %v; want none and no error", state, summary, stateErr)
+	}
 	if pending, err = w.svc.PendingCards(t.Context(), w.member); err != nil || len(pending) != 0 {
 		t.Fatalf("pending cards after the decision = %+v, %v, want none, so the push is withdrawn", pending, err)
 	}

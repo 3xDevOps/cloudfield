@@ -1754,12 +1754,12 @@ describe('onboarding wizard', () => {
     })
   })
 
-  it('offers connector settings for ChatGPT or Claude on the first run step', async () => {
+  it('offers MCP connector settings on the first run step', async () => {
     seed()
     render(<OnboardingRoute params={{}} client={fakeApi()} />)
     await toFirstRunStep()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Open connector settings for ChatGPT or Claude' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open MCP connector settings' }))
 
     expect(useStore.getState()).toMatchObject({ onboarded: true, route: { name: 'settings', params: { section: 'connectors' } } })
   })

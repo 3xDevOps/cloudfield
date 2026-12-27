@@ -89,9 +89,7 @@ func TestACheckoutRefusalKeepsWhenItBeganAndWasTold(t *testing.T) {
 	}
 }
 
-// A kept checkout is told once: recorded again with the same outcome it
-// stays told, and kept anew after another outcome it is untold.
-func TestAKeptCheckoutIsToldOnceInTheStore(t *testing.T) {
+func TestKeptCheckoutsAreNotQueuedForPush(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	ctx := t.Context()
@@ -104,39 +102,13 @@ func TestAKeptCheckoutIsToldOnceInTheStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	told := func() []bool {
-		t.Helper()
-		rows, err := db.ListPublishRefusals(ctx, run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []bool
-		for _, r := range rows {
-			out = append(out, r.Told)
-		}
-		return out
-	}
 	keep(run.ID, domain.PublishCheckoutKept)
 	keep(run.ID+"-x", domain.PublishCheckoutKept)
-	if err := db.TellKeptCheckouts(ctx, run.ID, []domain.RunID{run.ID}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	keep(run.ID, domain.PublishCheckoutKept)
-	if got := told(); !slices.Equal(got, []bool{true, false}) {
-		t.Fatalf("told = %v; want the told one kept told and the other untold", got)
-	}
-	if untold, err := db.UntoldCheckouts(ctx); err != nil || !slices.Equal(untold, []domain.RunID{run.ID}) {
-		t.Fatalf("UntoldCheckouts = %v, %v", untold, err)
-	}
-	keep(run.ID, domain.PublishFailed)
-	keep(run.ID, domain.PublishCheckoutKept)
-	if got := told(); !slices.Equal(got, []bool{false, false}) {
-		t.Fatalf("told after another outcome = %v; want both untold", got)
+	if untold, err := db.UntoldCheckouts(ctx); err != nil || len(untold) != 0 {
+		t.Fatalf("UntoldCheckouts = %v, %v; want none", untold, err)
 	}
 }
 
-// A checkout kept before the told state existed is told already, so only a
-// checkout kept after the upgrade is pushed.
 func TestCheckoutsKeptBeforeTheUpgradeAreToldAlready(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")

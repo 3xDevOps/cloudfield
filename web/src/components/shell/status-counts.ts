@@ -1,5 +1,5 @@
-import { endedBadly, runLabel } from '@/lib/status'
-import type { RunRow, SidebarGroup } from '@/store/selectors'
+import { runLabel } from '@/lib/status'
+import type { RunRow, RunTree, SidebarGroup } from '@/store/selectors'
 
 /** Where a session stands in the status pill. */
 export type Standing = 'needs' | 'failed' | 'working' | 'done'
@@ -11,14 +11,18 @@ export interface StatusCounts {
 }
 
 export interface Arrival {
-  kind: 'needs' | 'failed' | 'finished'
+  kind: 'needs' | 'failed'
   runId: string
   title: string
-  /** What happened: Needs you, Failed or Finished. */
+  /** What happened: Needs you or Failed. */
   words: string
 }
 
 export type Standings = Map<string, { standing: Standing; row: RunRow }>
+
+export function workingTree(tree: RunTree): boolean {
+  return !tree.ignoredWait || (tree.childRuns?.counts.working ?? 0) > 0
+}
 
 /** The rows the Needs you group counts: a session that asks itself, and each subsession that asks. */
 export function waitingRows(groups: SidebarGroup[]): RunRow[] {
@@ -36,7 +40,7 @@ export function statusCounts(groups: SidebarGroup[], cards: number): StatusCount
   return {
     needs: (groups.find((group) => group.key === 'needs-you')?.count ?? 0) + cards,
     failed: waitingRows(groups).filter((row) => row.state === 'failed').length,
-    working: groups.find((group) => group.key === 'working')?.count ?? 0,
+    working: groups.find((group) => group.key === 'working')?.runs.reduce((n, tree) => n + Number(workingTree(tree)), 0) ?? 0,
   }
 }
 
@@ -50,9 +54,9 @@ export function standingsOf(groups: SidebarGroup[]): Standings {
   return standings
 }
 
-const urgency: Arrival['kind'][] = ['needs', 'failed', 'finished']
+const urgency: Arrival['kind'][] = ['needs', 'failed']
 
-/** The most urgent session that started needing the viewer, failed or finished between two readings. */
+/** The most urgent session that started needing the viewer or failed between two readings. */
 export function arrivalBetween(before: Standings, after: Standings): Arrival | undefined {
   const found: Arrival[] = []
   for (const [runId, { standing, row }] of after) {
@@ -60,7 +64,6 @@ export function arrivalBetween(before: Standings, after: Standings): Arrival | u
     const title = runLabel(row.run)
     if (standing === 'needs' && was !== 'needs') found.push({ kind: 'needs', runId, title, words: 'Needs you' })
     else if (standing === 'failed' && was !== 'failed') found.push({ kind: 'failed', runId, title, words: 'Failed' })
-    else if (standing === 'done' && was === 'working' && !endedBadly(row.state)) found.push({ kind: 'finished', runId, title, words: 'Finished' })
   }
   return found.sort((a, b) => urgency.indexOf(a.kind) - urgency.indexOf(b.kind))[0]
 }

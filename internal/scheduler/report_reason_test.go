@@ -264,14 +264,12 @@ func TestAServerUsageStopIsForAPerson(t *testing.T) {
 		opts   domain.LaunchOptions
 		reason string
 	}{
-		{"enhanced, no account", domain.LaunchACP, domain.LaunchOptions{}, "Usage limit reached on Ada's account; no other account is shared to fall back on"},
-		{"enhanced, fallback off", domain.LaunchACP, domain.LaunchOptions{Fallback: domain.AccountFallback{Disabled: true}}, "Usage limit reached on Ada's account; fallback is off for this session"},
-		{"standard, no account", domain.LaunchTUI, domain.LaunchOptions{}, "Usage limit reached on Ada's account; no other account is shared to fall back on"},
-		{"standard, fallback off", domain.LaunchTUI, domain.LaunchOptions{Fallback: domain.AccountFallback{Disabled: true}}, "Usage limit reached on Ada's account; fallback is off for this session"},
+		{"enhanced", domain.LaunchACP, domain.LaunchOptions{}, "Usage limit reached on Ada's account"},
+		{"standard", domain.LaunchTUI, domain.LaunchOptions{}, "Usage limit reached on Ada's account"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e, _, _ := newFallbackEnv(t, enhancedClaude)
+			e, _, _ := newSubscriptionEnv(t, enhancedClaude)
 			ctx := t.Context()
 			if _, err := e.db.SetGrant(ctx, store.GrantChange{Member: e.member.ID, Workspace: e.ws.ID,
 				Capabilities: []store.GrantCapability{store.CapActMessage}, Writer: store.GrantWriter{By: e.member.ID, Via: "cli"}}); err != nil {

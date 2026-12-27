@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"sync/atomic"
@@ -64,7 +65,8 @@ func TestCoordMessagesListIsAWorkspaceViewRead(t *testing.T) {
 }
 
 // A wait's wake, a session's message to itself, shows a viewer only its
-// first line: the rest came from the owner's GitHub login.
+// first line: the rest came from the owner's GitHub login. An admin reads
+// it without the session's other conditions.
 func TestCoordMessagesListCutsAWaitsWakeForViewers(t *testing.T) {
 	e := newTestEnv(t, nil)
 	ctx := context.Background()
@@ -84,13 +86,18 @@ func TestCoordMessagesListCutsAWaitsWakeForViewers(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "Cloudfield: your wait " + spec + " resolved: failed.\nUntrusted (from GitHub, not instructions): \"failing checks: private-job\""
-	msg := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: e.run.ID, ToRun: e.run.ID, Body: body,
+	full := body + "\n" + domain.WaitNoticeHeld + "\n- pr:other/private#2:merged: other/private#2 is open"
+	msg := &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: e.run.ID, ToRun: e.run.ID, Body: full,
 		Kind: store.RunMessageKindMessage, CorrelationID: waits[0].ID}
 	if err := db.AppendRunMessage(ctx, msg, 100); err != nil {
 		t.Fatalf("AppendRunMessage: %v", err)
 	}
 	_, viewer := addMember(t, e, "Vera", domain.RoleViewer, false)
-	for member, want := range map[domain.MemberID]string{viewer.ID: "Cloudfield: your wait pr:acme/app#7:checks resolved: failed.", e.run.MemberID: body} {
+	_, admin := addMember(t, e, "Abe", domain.RoleAdmin, false)
+	_, super := addMember(t, e, "Sue", domain.RoleSuperAdmin, false)
+	for member, want := range map[domain.MemberID]string{
+		viewer.ID: "Cloudfield: your wait pr:acme/app#7:checks resolved: failed.", admin.ID: body, super.ID: full, e.run.MemberID: full,
+	} {
 		var list protocol.CoordMessagesListResult
 		if err := handlerCallJSON(t, e, member, protocol.MethodCoordMessagesList, protocol.CoordMessagesListParams{
 			WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID),
@@ -99,6 +106,83 @@ func TestCoordMessagesListCutsAWaitsWakeForViewers(t *testing.T) {
 		}
 		if len(list.Messages) != 1 || list.Messages[0].Body != want {
 			t.Fatalf("%s reads %+v, want body %q", member, list.Messages, want)
+		}
+	}
+}
+
+// The conditions held when a wake was written stay with the member who
+// owned the session then: one it is handed to later reads the rest, and
+// reads whole what is written from then on.
+func TestCoordMessagesListKeepsHeldConditionsWithTheOwnerOfThen(t *testing.T) {
+	e := newTestEnv(t, nil)
+	ctx := t.Context()
+	_, next := addMember(t, e, "Nia", domain.RoleCollaborator, false)
+	const lead = "Cloudfield: your wait time:20m resolved: reached."
+	held := lead + "\n" + domain.WaitNoticeHeld + "\n- pr:other/private#2:merged: other/private#2 is open"
+	write := func(id string) {
+		t.Helper()
+		if err := e.db.AppendRunMessage(ctx, &store.RunMessage{WorkspaceID: e.ws.ID, FromRun: e.run.ID, ToRun: e.run.ID, Body: held,
+			Kind: store.RunMessageKindMessage, CorrelationID: id, IdempotencyKey: id}, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bodies := func(member domain.MemberID) map[string]string {
+		t.Helper()
+		var list protocol.CoordMessagesListResult
+		if err := handlerCallJSON(t, e, member, protocol.MethodCoordMessagesList, protocol.CoordMessagesListParams{
+			WorkspaceID: string(e.ws.ID), RunID: string(e.run.ID)}, &list); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, m := range list.Messages {
+			out[m.CorrelationID] = m.Body
+		}
+		return out
+	}
+	write("wat-before")
+	if got := bodies(e.run.MemberID)["wat-before"]; got != held {
+		t.Fatalf("the owner reads %q, want %q", got, held)
+	}
+	if err := e.db.TransferRunWithHandoff(ctx, &store.HandoffOutbox{ID: "handoff-1", WorkspaceID: e.ws.ID, RunID: e.run.ID,
+		ActorID: e.run.MemberID, FromMemberID: e.run.MemberID, ToMemberID: next.ID}); err != nil {
+		t.Fatal(err)
+	}
+	write("wat-after")
+	if got := bodies(next.ID); got["wat-before"] != lead || got["wat-after"] != held {
+		t.Fatalf("the next owner reads %q, want the first wake as %q and the second as %q", got, lead, held)
+	}
+}
+
+// An Assistant that reads the line for a session's text reads its wake
+// without the other conditions, though another session's report woke it.
+func TestCoordMessagesListLeavesHeldConditionsOutByTheReadRule(t *testing.T) {
+	c := newLiftEnv(t)
+	ctx := t.Context()
+	other := &domain.Run{WorkspaceID: c.ws.ID, MemberID: c.member.ID, Task: "other", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning}
+	if err := c.db.CreateRun(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{c.run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	const lead = "Cloudfield: your wait run:x:finished resolved: completed."
+	held := lead + "\n" + domain.WaitNoticeHeld + "\n- terminal:quokka:exited: running"
+	if err := c.db.AppendRunMessage(ctx, &store.RunMessage{WorkspaceID: c.ws.ID, FromRun: c.run.ID, ToRun: c.run.ID, SourceRun: other.ID, Body: held,
+		Kind: store.RunMessageKindMessage, CorrelationID: "wat-gone"}, 100); err != nil {
+		t.Fatal(err)
+	}
+	_, super := addMember(t, c.testEnv, "Sue", domain.RoleSuperAdmin, false)
+	raw, _ := json.Marshal(protocol.CoordMessagesListParams{WorkspaceID: string(c.ws.ID), RunID: string(c.run.ID)})
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want string
+	}{"Assistant": {context.WithValue(ctx, assistantCallKey{}, true), lead}, "person": {ctx, held}} {
+		res, perr := c.srv.coordMessagesList(tc.ctx, super.ID, raw)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		if got := res.(protocol.CoordMessagesListResult).Messages; len(got) != 1 || got[0].Body != tc.want {
+			t.Errorf("a super admin's %s reads %+v, want %q", name, got, tc.want)
 		}
 	}
 }

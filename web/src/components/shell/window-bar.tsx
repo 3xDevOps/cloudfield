@@ -30,6 +30,10 @@ export type AetherDesktop = {
   /** Shown only while no app window is focused, once per `key`
    * (`server:<tag>` or `cli:<tag>`). */
   notifyUpdate?: (update: { key: string; title: string; body: string }) => void
+  /** The gateway origin (and thus page storage) changes on every launch. */
+  readIgnored?: (identity: string) => string[] | undefined
+  saveIgnored?: (identity: string, keys: string[]) => void
+  setNeedsYouCount?: (count: number) => void
 }
 
 export function desktopBridge(): AetherDesktop | undefined {

@@ -179,7 +179,7 @@ func waitRun(c *protocol.Client, w, stderr io.Writer, runIDs []string, asJSON bo
 			code   int
 			done   bool
 		)
-		attention := map[string][]protocol.AttentionItem{}
+		attention := map[string]protocol.AttentionListResult{}
 		for _, id := range runIDs {
 			r, err := getRun(c, id)
 			if err != nil {
@@ -194,13 +194,15 @@ func waitRun(c *protocol.Client, w, stderr io.Writer, runIDs []string, asJSON bo
 					_, _ = fmt.Fprintf(stderr, "session %s still waits, but %s\n", r.ID, printable(r.Wait.Text(time.Now())))
 				}
 			}
-			items, listed := attention[r.WorkspaceID]
-			if !listed {
-				if items, err = attentionItems(c, r.WorkspaceID); err != nil {
+			listed, ok := attention[r.WorkspaceID]
+			if !ok {
+				if listed, err = attentionList(c, r.WorkspaceID); err != nil {
 					return err
 				}
-				attention[r.WorkspaceID] = items
+				attention[r.WorkspaceID] = listed
 			}
+			normalizeActivity(&r, listed)
+			items := listed.Items
 			if code, done = waitOutcome(r, items); done {
 				waited = []waitedRun{{r, items}}
 				break
@@ -269,19 +271,19 @@ func waitOutcome(r protocol.Run, items []protocol.AttentionItem) (int, bool) {
 		return waitFailed, true
 	case status.Terminal():
 		return waitFinished, true
-	case !status.Live() || r.Paused:
+	case r.Paused:
 		return 0, false
 	case r.Activity == string(domain.ActivityNeedsYou) && r.Cause == string(events.CauseWaitFault):
 		return waitBroken, true
 	}
 	for _, it := range items {
-		// An ended item beside a session read as live a moment ago says it
-		// has since ended: the next read gives its outcome.
-		if it.RunID == r.ID && it.Kind != protocol.AttentionKindReady && it.Kind != protocol.AttentionKindFailed && it.Kind != protocol.AttentionKindEnded {
+		if it.RunID == r.ID && it.Kind != protocol.AttentionKindFailed {
 			return waitNeedsYou, true
 		}
 	}
 	switch activity := domain.RunActivity(r.Activity); {
+	case !status.Live():
+		return 0, false
 	case activity == domain.ActivityFinished:
 		return waitFinished, true
 	case activity == domain.ActivityFailed:

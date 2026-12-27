@@ -68,22 +68,11 @@ func carriedInstall(profile harness.Profile) []string {
 	return slices.Compact(rels)
 }
 
-// carriedInstallHome is the home a carried start of run links profile's
-// install from: the one admission finds the agent in, the launcher's or
-// the account owner's, else the launcher's.
-func (s *Scheduler) carriedInstallHome(run *domain.Run, profile harness.Profile) (string, error) {
+func (s *Scheduler) carriedInstallHome(run *domain.Run) (string, error) {
 	if s.cfg.Homes == nil {
 		return "", nil
 	}
-	installation := runLauncher(run)
-	if len(profile.TUIArgs) > 0 {
-		found, err := s.cfg.Homes.Installation(installation, run.AccountMember(), profile.TUIArgs[0], profile.InstallPaths)
-		if err != nil {
-			return "", fmt.Errorf("scheduler: find %s: %w", profile.TUIArgs[0], err)
-		}
-		installation = cmp.Or(found, installation)
-	}
-	home, err := s.cfg.Homes.Path(installation)
+	home, err := s.cfg.Homes.Path(runLauncher(run))
 	if err != nil {
 		return "", fmt.Errorf("scheduler: %w", err)
 	}
@@ -343,7 +332,7 @@ func (s *Scheduler) removeCarriedInstalls(run domain.RunID) error {
 // configuration, and the session's own copy of the agent's account settings,
 // which env then points the agent at.
 func (s *Scheduler) carriedHomeMounts(run *domain.Run, member *domain.Member, profile harness.Profile, home string, env map[string]string) ([]runtime.Mount, error) {
-	installHome, err := s.carriedInstallHome(run, profile)
+	installHome, err := s.carriedInstallHome(run)
 	if err != nil {
 		return nil, err
 	}

@@ -15,8 +15,8 @@ import { sameIdentity, useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 
 /** Opening New session on phone or desktop can list models and start the member's environment. */
-export function useModelSelection(harness: string, value: string, accountMemberID?: string) {
-  const key = `${accountMemberID ?? ''}/${harness}`
+export function useModelSelection(harness: string, value: string) {
+  const key = `/${harness}`
   const supported = useCapability().hasMethod('agent.models')
   const entry = useStore((s) => s.agentModels[key])
   const identity = useStore((s) => s.identityKey)
@@ -24,11 +24,11 @@ export function useModelSelection(harness: string, value: string, accountMemberI
     const same = sameIdentity()
     const { agentModels, setAgentModels } = useStore.getState()
     setAgentModels(key, { result: agentModels[key]?.result, loading: true })
-    api.agentModels(harness, accountMemberID, refresh).then(
+    api.agentModels(harness, refresh).then(
       (result) => { if (same()) useStore.getState().setAgentModels(key, { result }) },
       (err: unknown) => { if (same()) useStore.getState().setAgentModels(key, { result: useStore.getState().agentModels[key]?.result, error: message(err) }) },
     )
-  }, [key, harness, accountMemberID])
+  }, [key, harness])
   useEffect(() => {
     const current = useStore.getState().agentModels[key]
     if (supported && harness && (!current || (current.error && !current.loading))) load(false)
@@ -43,9 +43,8 @@ export function useModelSelection(harness: string, value: string, accountMemberI
 const sourceNotes: Record<string, string> = { cache: "From the agent's cache" }
 
 /** A model for `harness`: "" is the agent's own default, and any typed id is accepted. */
-export function ModelPicker({ harness, accountMemberID, value, onChange, disabled = false, align, plainDefault = false, look, className, ...trigger }: {
+export function ModelPicker({ harness, value, onChange, disabled = false, align, plainDefault = false, look, className, ...trigger }: {
   harness: string
-  accountMemberID?: string
   value: string
   onChange: (model: string) => void
   disabled?: boolean
@@ -57,7 +56,7 @@ export function ModelPicker({ harness, accountMemberID, value, onChange, disable
 } & Omit<React.ComponentProps<'button'>, 'value' | 'onChange'>) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
-  const { result, models, selected, label, loading, error, supported, refresh } = useModelSelection(harness, value, accountMemberID)
+  const { result, models, selected, label, loading, error, supported, refresh } = useModelSelection(harness, value)
   const typed = search.trim()
   const failure = error ?? result?.error
   const listedAt = result?.source === 'agent' && result.error && models.length > 0 ? result.fetched_at : undefined

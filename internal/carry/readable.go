@@ -89,18 +89,27 @@ const (
 )
 
 // serverWait matches what the scheduler writes after
-// domain.WaitBrokenReasonPrefix when it names no wait condition: a pull
+// domain.WaitBrokenReasonPrefix: conditions by their kind (waitName), a pull
 // request nobody queued (readyNotQueued), a store that cannot be read
 // (conditionsUnread), mail that started no turn (owedText) and the message
-// behind a turn of an earlier release. Any other names a condition the
-// session's agent chose.
-var serverWait = regexp.MustCompile(`^(?:` +
-	`a pull request this session waits on can merge and is not queued` + domain.MergeOrQueueIt + `|` +
-	`cannot read this session's wait conditions for over [0-9hms]+, so the agent will not be woken|` +
-	`(?:a Cloudfield notice|mail from another session|mail from subsession \S+) arrived at ` + reasonTime + ` and started no turn|` +
-	`a message has waited since ` + reasonTime + ` behind a turn that shows no progress` + domain.LegacyInterruptOrWait + `)$`)
+// behind a turn of an earlier release. Any other is of an earlier release
+// and names a condition the session's agent chose.
+var serverWait = regexp.MustCompile(`^` + serverWaitItem + `(?:; ` + serverWaitItem + `)*$`)
 
-const reasonTime = `\d{4}-\d\d-\d\d \d\d:\d\d UTC`
+const (
+	waitKind = `(?:a pull request's (?:merge|checks)|a commit's checks|another session's (?:end|report)|a terminal command's exit|a set time|a condition)`
+
+	serverWaitItem = `(?:` +
+		waitKind + ` (?:resolved|expired|errored), but the agent was not woken|` +
+		`cannot read ` + waitKind + ` for over [0-9hms]+, so the agent will not be woken|` +
+		waitKind + ` (?:resolved|expired|error); the agent was told at ` + reasonTime + ` and started no turn|` +
+		`a pull request this session waits on can merge and is not queued` + domain.MergeOrQueueIt + `|` +
+		`cannot read this session's wait conditions for over [0-9hms]+, so the agent will not be woken|` +
+		`(?:a Cloudfield notice|mail from another session|mail from subsession \S+) arrived at ` + reasonTime + ` and started no turn|` +
+		`a message has waited since ` + reasonTime + ` behind a turn that shows no progress` + domain.LegacyInterruptOrWait + `)`
+
+	reasonTime = `\d{4}-\d\d-\d\d \d\d:\d\d UTC`
+)
 
 // serverStopReasons are the stop reasons of a turn ACP defines and those the
 // server sets itself. An agent may answer a prompt with any other string,

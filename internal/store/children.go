@@ -85,7 +85,7 @@ const terminalStatuses = `'completed', 'merged', 'abandoned', 'failed', 'interru
 
 const childCols = `rc.run_id, rc.parent_run_id, rc.root_run_id, rc.tree_key, rc.workspace_id,
 	rc.owner_member_id, rc.account_member_id, rc.harness, rc.mode, rc.model, rc.purpose, rc.task,
-	rc.base_commit, rc.base_branch, rc.fallback_disabled, rc.fallback_order, rc.idempotency_key, rc.request_hash, rc.state,
+	rc.base_commit, rc.base_branch, rc.idempotency_key, rc.request_hash, rc.state,
 	rc.detached, rc.error, rc.end_notified, rc.created_at, rc.account_login`
 
 // childReported holds for a reservation whose run's latest word is a
@@ -105,11 +105,13 @@ const childBusy = `(rc.state = 'launching' OR (rc.state = 'started' AND NOT ` + 
 
 // childUnfinished holds for a reservation its parent still waits on. A
 // child whose agent is not running, whose sandbox did not start, or whose
-// VM was stopped reports nothing until it is started again.
+// VM was stopped reports nothing until it is started again, nor does one
+// whose provider keeps refusing until a person changes it.
 var childUnfinished = `(rc.state IN ('queued', 'launching') OR (rc.state = 'started' AND NOT ` + childReported + ` AND EXISTS (
 	SELECT 1 FROM visible_runs r WHERE r.id = rc.run_id AND r.status IN ('queued', 'provisioning', 'running', 'needs-attention')
 		AND r.activity NOT IN ('finished', 'failed', 'answered') AND NOT ` + parkedOn(domain.AgentNotRunningReasonPrefix) + `
-		AND NOT ` + parkedOn(domain.SandboxNotStartedReasonPrefix) + ` AND NOT ` + parkedOn(domain.GuestStoppedReasonPrefix) + `)))`
+		AND NOT ` + parkedOn(domain.SandboxNotStartedReasonPrefix) + ` AND NOT ` + parkedOn(domain.GuestStoppedReasonPrefix) + `
+		AND NOT ` + parkedOn(domain.ProviderRefusedReasonPrefix) + `)))`
 
 // parkedOn is domain.Run.ParkedOn for the run row r.
 func parkedOn(prefix string) string {
@@ -120,23 +122,22 @@ func parkedOn(prefix string) string {
 func scanChild(row interface{ Scan(...any) error }) (*domain.ChildReservation, error) {
 	var (
 		c         domain.ChildReservation
-		order     string
 		createdAt int64
 	)
 	if err := row.Scan(&c.RunID, &c.ParentRunID, &c.RootRunID, &c.TreeKey, &c.WorkspaceID,
 		&c.OwnerID, &c.AccountID, &c.Harness, &c.Mode, &c.Model, &c.Purpose, &c.Task,
-		&c.BaseCommit, &c.BaseBranch, &c.Fallback.Disabled, &order, &c.IdempotencyKey, &c.RequestHash, &c.State,
+		&c.BaseCommit, &c.BaseBranch, &c.IdempotencyKey, &c.RequestHash, &c.State,
 		&c.Detached, &c.Error, &c.EndNotified, &createdAt, &c.AccountLogin); err != nil {
 		return nil, err
-	}
-	if err := json.Unmarshal([]byte(order), &c.Fallback.Order); err != nil {
-		return nil, fmt.Errorf("store: decode subsession fallback order: %w", err)
 	}
 	c.CreatedAt = decodeTime(createdAt)
 	return &c, nil
 }
 
 func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*domain.ChildReservation, bool, error) {
+	if len(c.Fallback.Order) != 0 || (c.AccountID != "" && c.AccountID != c.OwnerID) {
+		return nil, false, fmt.Errorf("store: reserve subsession: only the owner's account is available")
+	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)
@@ -159,10 +160,6 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 	if c.RunID != "" {
 		id = string(c.RunID)
 	}
-	order, err := jsonText(c.Fallback.Order, "[]")
-	if err != nil {
-		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)
-	}
 	createdAt, err := encodeTime(ts)
 	if err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", err)
@@ -171,11 +168,11 @@ func (d *DB) ReserveChild(ctx context.Context, c *domain.ChildReservation) (*dom
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO run_children (run_id, parent_run_id, root_run_id, tree_key, workspace_id,
 			owner_member_id, account_member_id, harness, mode, model, purpose, task, base_commit,
-			base_branch, fallback_disabled, fallback_order, idempotency_key, request_hash, state, created_at, account_login)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			base_branch, idempotency_key, request_hash, state, created_at, account_login)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.RunID, c.ParentRunID, c.RootRunID, c.TreeKey, c.WorkspaceID, c.OwnerID, c.AccountID,
 		c.Harness, c.Mode, c.Model, c.Purpose, c.Task, c.BaseCommit, c.BaseBranch,
-		c.Fallback.Disabled, order, c.IdempotencyKey, c.RequestHash, c.State, createdAt, c.AccountLogin); err != nil {
+		c.IdempotencyKey, c.RequestHash, c.State, createdAt, c.AccountLogin); err != nil {
 		return nil, false, fmt.Errorf("store: reserve subsession: %w", mapConstraint(err, ErrNotFound))
 	}
 	d.scope.linkChild(c.RunID, c.RootRunID, c.ParentRunID)
@@ -478,6 +475,11 @@ func (d *DB) ChildSettings(ctx context.Context, member domain.MemberID) (ChildSe
 }
 
 func (d *DB) PutChildSettings(ctx context.Context, member domain.MemberID, s ChildSettings) error {
+	for _, choice := range s.Off {
+		if choice.Account != "" && choice.Account != member {
+			return fmt.Errorf("store: put subsession settings: only the member's account is available")
+		}
+	}
 	off := []byte("[]")
 	if len(s.Off) > 0 {
 		var err error
@@ -573,6 +575,47 @@ func (d *DB) LatestReportOfAnyOutcome(ctx context.Context, run domain.RunID) (La
 	}
 	if err != nil {
 		return r, fmt.Errorf("store: latest report of any outcome: %w", err)
+	}
+	r.CreatedAt = decodeTime(at)
+	return r, nil
+}
+
+// effectiveReports are run ?1's reports of any outcome by when each took
+// effect, superseded ones included: a report reserved first can finish last.
+const effectiveReports = `SELECT outcome, summary, COALESCE(finalized_at, created_at) AS at, idempotency_key FROM coord_reports WHERE run_id = ?1 AND state = 'finalized'
+	UNION ALL
+	SELECT outcome, summary, applied_at, idempotency_key FROM coord_state_reports WHERE run_id = ?1 AND applied_at IS NOT NULL`
+
+func (d *DB) LastReportAt(ctx context.Context, run domain.RunID) (time.Time, error) {
+	var at sql.NullInt64
+	if err := d.db.QueryRowContext(ctx, `SELECT MAX(at) FROM (`+effectiveReports+`)`, run).Scan(&at); err != nil {
+		return time.Time{}, fmt.Errorf("store: last report of %s: %w", run, err)
+	}
+	if !at.Valid {
+		return time.Time{}, nil
+	}
+	return decodeTime(at.Int64), nil
+}
+
+func (d *DB) NextReport(ctx context.Context, run domain.RunID, after time.Time) (LatestReport, error) {
+	var since int64
+	if !after.IsZero() {
+		var err error
+		if since, err = encodeTime(after); err != nil {
+			return LatestReport{}, fmt.Errorf("store: next report of %s: %w", run, err)
+		}
+	}
+	var (
+		r  LatestReport
+		at int64
+	)
+	err := d.db.QueryRowContext(ctx, `SELECT outcome, summary, at FROM (`+effectiveReports+`) WHERE at > ?2 ORDER BY at, idempotency_key LIMIT 1`, run, since).
+		Scan(&r.Outcome, &r.Summary, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	if err != nil {
+		return r, fmt.Errorf("store: next report of %s: %w", run, err)
 	}
 	r.CreatedAt = decodeTime(at)
 	return r, nil

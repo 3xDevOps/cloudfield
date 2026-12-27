@@ -45,4 +45,6 @@ Keep these references in the user guides. Contributors use the same pages.
   describes a proposed change.
 - [The certified worker link](certified-worker-link.md) records what
   crosses the link of a worker with no host record.
+- [The controller-only server](controller-only.md) records what a server
+  whose sessions all run on workers leaves out.
 - [Knowledge](knowledge.md) describes an experimental store.

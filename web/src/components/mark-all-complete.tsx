@@ -21,8 +21,8 @@ const perCall = 200
 
 const sessions = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`
 
-/** Which sessions the check covers: `workspaceID` narrows it to one workspace, none takes every one the member reaches; `readyOnly` leaves out those put off for later, as Needs you does. */
-export type MarkAllScope = { workspaceID?: string; readyOnly?: boolean }
+/** Which sessions the check covers: `workspaceID` narrows it to one workspace, none takes every one the member reaches. */
+export type MarkAllScope = { workspaceID?: string }
 
 /**
  * Mark all complete's button for a Finished: review header, and its dialog to render outside the group:
@@ -45,7 +45,7 @@ function markedSentence({ closed, ending }: Pick<MarkAllResult, 'closed' | 'endi
   return `Marked ${closed} complete. ${ending} ${ending === 1 ? 'is' : 'are'} still closing.`
 }
 
-export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkAllScope & { onClose: () => void }) {
+export function MarkAllCompleteDialog({ workspaceID, onClose }: MarkAllScope & { onClose: () => void }) {
   const [check, setCheck] = useState<RunReviewFinishedResult>()
   const [error, setError] = useState<string>()
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -55,7 +55,7 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
   const [rechecking, setRechecking] = useState(false)
   useEffect(() => {
     let live = true
-    api.runReviewFinished({ ...(workspaceID ? { workspace_id: workspaceID } : {}), ...(readyOnly ? { ready_only: true } : {}) }).then(
+    api.runReviewFinished(workspaceID ? { workspace_id: workspaceID } : {}).then(
       (read) => {
         if (!live) return
         setCheck(read)
@@ -73,7 +73,7 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
     return () => {
       live = false
     }
-  }, [workspaceID, readyOnly, attempt])
+  }, [workspaceID, attempt])
 
   const recheck = () => {
     setRechecking(true)

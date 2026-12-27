@@ -51,7 +51,7 @@ type Origin struct {
 
 // Call is one call of member's delegate. Confirmed marks a call the
 // approver judges, as opposed to a reversible one; OtherMember is the
-// card's mark of a call on another member's session or account.
+// card's mark of a call on another member's session.
 type Call struct {
 	Origin      Origin
 	Member      domain.MemberID

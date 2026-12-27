@@ -247,6 +247,20 @@ describe('a Standard session whose agent is not running', () => {
     expect(text).not.toContain('resume command')
   })
 
+  it('gets out of the way of a manual program only above the live terminal, not in Chat or while paused', () => {
+    const view = render(<SleepCallout run={shell()} noComposer />)
+    const show = (foregroundProgram: boolean) => act(() => useStore.getState().setTerminal('run_1', { connection: 'live', foregroundProgram }))
+    show(true)
+    expect(view.container.textContent).toBe('')
+    view.rerender(<SleepCallout run={shell()} />)
+    expect(details()).toContain('a message sent now waits until the agent starts')
+    view.rerender(<SleepCallout run={shell({ paused: true })} noComposer />)
+    expect(actions()).toEqual(['Resume'])
+    view.rerender(<SleepCallout run={shell()} noComposer />)
+    show(false)
+    expect(actions()).toEqual(['Resume', 'Start a new conversation'])
+  })
+
   it("offers no Resume where Cloudfield cannot bring the conversation back, with the server's reason and the agent's own command", () => {
     const why = `${exited}; Cloudfield has no resume command for pi`
     render(<SleepCallout run={shell({ conversation_error: why, conversation_resumable: undefined })} />)

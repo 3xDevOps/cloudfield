@@ -101,7 +101,7 @@ func TestSessionsShowAConversationNotRestored(t *testing.T) {
 		Title: "Fix", Task: "fix", ConversationError: lostConversation}
 	item := protocol.AttentionItem{Kind: protocol.AttentionKindConversation, RunID: "r1", Reason: "Conversation not restored: " + lostConversation}
 	var table, needs bytes.Buffer
-	if err := renderRuns(&table, &needs, []protocol.Run{waiting}, func(string) string { return "Ada" }, nil, []protocol.AttentionItem{item}, true, false); err != nil {
+	if err := renderRuns(&table, &needs, []protocol.Run{waiting}, func(string) string { return "Ada" }, nil, runAttention{"r1": {item}}, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(table.String(), "r1  Disconnected (conversation not restored)           claude") {
@@ -281,7 +281,7 @@ func TestSessionsShowAStandardSessionsAgentNotRunning(t *testing.T) {
 		Title: "Fix", Task: "fix", ConversationError: shellReason, ConversationResumable: true}
 	item := protocol.AttentionItem{Kind: protocol.AttentionKindConversation, RunID: "r1", Reason: "Agent not running: " + shellReason}
 	var table, needs bytes.Buffer
-	if err := renderRuns(&table, &needs, []protocol.Run{shell}, func(string) string { return "Ada" }, nil, []protocol.AttentionItem{item}, true, false); err != nil {
+	if err := renderRuns(&table, &needs, []protocol.Run{shell}, func(string) string { return "Ada" }, nil, runAttention{"r1": {item}}, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(table.String(), "r1  Agent not running           claude") {

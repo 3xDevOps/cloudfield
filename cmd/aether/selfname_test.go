@@ -154,13 +154,10 @@ func TestHelpNamesTheCommandThatRunsIt(t *testing.T) {
 				"Then run " + tc.name + " agent login claude again\n",
 				"return to it with: " + tc.name + " agent login claude --attach lgn-…\n",
 				"turn it off with: " + tc.name + " agent logins auto work off\n",
-				"turn it on with: " + tc.name + " agent logins share console on\n",
 				"run " + tc.name + " agent add\nclaude first`",
 				"update the server with cloudfield\nserver update`, which a super admin runs",
 				"`" + tc.name + " agent logins remove: nothing was removed`",
 				"because " + tc.name + " agent logins remove deletes the login's files from\nCloudfield: " + tc.name + " agent logins remove personal --yes`",
-				"with cloudfield account revoke <member-id>, moves their running sessions off it",
-				"name one with cloudfield session --agent claude --login <name>",
 				"\n" + tc.name + ": your default login is in use by ",
 			} {
 				if !strings.Contains(guide, want) {

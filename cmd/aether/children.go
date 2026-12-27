@@ -15,11 +15,10 @@ func init() {
 	register(command{
 		name:  "subsessions",
 		short: "turn subsessions, or one agent for them, on or off, or list a session's subsessions",
-		usage: "cloudfield subsessions [on|off] [--agent <agent> [--account <member-id>]]\n" +
+		usage: "cloudfield subsessions [on|off] [--agent <agent>]\n" +
 			"cloudfield subsessions <session-id>",
 		example: "cloudfield subsessions off\n" +
 			"cloudfield subsessions off --agent codex\n" +
-			"cloudfield subsessions off --agent claude --account mem-3j2sxtk2zk\n" +
 			"cloudfield subsessions run-d6ay38tj8j",
 		run: runChildren,
 	})
@@ -36,16 +35,15 @@ func runChildren(args []string) error {
 	}
 	fs := newFlagSet("subsessions")
 	agent := fs.String("agent", "", "turn only this agent on or off for subsessions")
-	account := fs.String("account", "", "with --agent, only on this account (member ID); every account when omitted")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || (*account != "" && *agent == "") || (*agent != "" && on == nil) {
-		return errors.New(named("usage: cloudfield subsessions [on|off] [--agent <agent> [--account <member-id>]]\n   or: cloudfield subsessions <session-id>"))
+	if fs.NArg() != 0 || (*agent != "" && on == nil) {
+		return errors.New(named("usage: cloudfield subsessions [on|off] [--agent <agent>]\n   or: cloudfield subsessions <session-id>"))
 	}
 	var p protocol.ChildSettingsParams
 	if *agent != "" {
-		p.Choice = &protocol.ChildChoiceSetting{Harness: *agent, AccountMemberID: *account, On: *on}
+		p.Choice = &protocol.ChildChoiceSetting{Harness: *agent, On: *on}
 	} else {
 		p.Enabled = on
 	}
@@ -63,9 +61,7 @@ func runChildren(args []string) error {
 	})
 }
 
-// printChildChoices lists each installed agent and account with whether
-// subsessions may use it, then every off entry, those no listed agent shows
-// included.
+// printChildChoices lists installed agents and any others turned off.
 func printChildChoices(s protocol.ChildSettings) {
 	off := make(domain.ChildChoicesOff, 0, len(s.Off))
 	for _, c := range s.Off {
@@ -79,17 +75,13 @@ func printChildChoices(s protocol.ChildSettings) {
 		if off.Covers(c.Harness, domain.MemberID(c.AccountMemberID)) {
 			use = "off"
 		}
-		fmt.Printf("  %-3s  %-10s  %s's account (%s)  %s\n", use, c.Harness, c.AccountName, c.AccountMemberID, c.Status)
+		fmt.Printf("  %-3s  %-10s  %s\n", use, c.Harness, c.Status)
 	}
 	if s.ChoicesError != "" {
-		fmt.Println("  could not list every account's agents: " + s.ChoicesError)
+		fmt.Println("  could not list your agents: " + s.ChoicesError)
 	}
 	for _, c := range s.Off {
-		account := "every account"
-		if c.AccountMemberID != "" {
-			account = "account " + c.AccountMemberID
-		}
-		fmt.Printf("off: %s on %s\n", c.Harness, account)
+		fmt.Printf("off: %s\n", c.Harness)
 	}
 }
 

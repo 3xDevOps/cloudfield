@@ -289,7 +289,7 @@ func TestKnowledgeAQueuedMessageThatGaveItsInstructionsBackSendsThemOnce(t *test
 	sess := e.sched.acp.session(e.run.ID)
 	instructions, settle := e.sched.acp.claimInstructions(e.run.ID, sess, false)
 	member := []acp.ContentBlock{acp.TextBlock("hello")}
-	rebuild := e.sched.acp.rebuildInstructions(e.run.ID, member, instructions, settle)
+	rebuild := e.sched.acp.rebuildInstructions(e.run.ID, instructions, settle)
 	release := e.hold(t)
 	steered, done := rebuild(t.Context(), member)
 	done()

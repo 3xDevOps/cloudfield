@@ -674,7 +674,12 @@ func TestAttentionListReadsNoHistory(t *testing.T) {
 		}
 		return r.ID
 	}
-	ready := create(domain.RunCompleted, domain.ReviewReady)
+	for range 100 {
+		create(domain.RunCompleted, domain.ReviewReady)
+	}
+	if got := attentionResult(t, e, e.member.ID); len(got.Items) != 0 {
+		t.Fatalf("after 100 successful sessions: %+v", got.Items)
+	}
 	const finished = 400
 	for range finished {
 		create(domain.RunCompleted, domain.ReviewAccepted)
@@ -686,11 +691,11 @@ func TestAttentionListReadsNoHistory(t *testing.T) {
 
 	counted.rows.Store(0)
 	items := attentionItems(t, e, e.member.ID, protocol.AttentionListParams{})
-	if len(items) != 2 || items[ready].Kind != protocol.AttentionKindReady || items[asks].Kind != protocol.AttentionKindNeedsInput {
-		t.Fatalf("attention.list = %+v, want the review that waits and the session that asks", items)
+	if len(items) != 1 || items[asks].Kind != protocol.AttentionKindNeedsInput {
+		t.Fatalf("attention.list = %+v, want only the session that asks", items)
 	}
 	if read := counted.rows.Load(); read > 10 {
-		t.Errorf("attention.list read %d session rows with %d finished sessions behind 3 open or awaiting review, want it to read no history", read, finished)
+		t.Errorf("attention.list read %d session rows with %d finished sessions and 100 awaiting review, want it to read no history", read, finished)
 	}
 }
 

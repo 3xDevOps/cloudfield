@@ -40,7 +40,7 @@ func asksOf(items []protocol.AttentionItem) (map[string]protocol.AttentionItem, 
 	return asks, rows
 }
 
-// Every open question is an item of its own, beside a permission request on
+// Blocking and optional questions stay separate beside a permission request on
 // the same session (the liaison's "missed questions" test, with a
 // report's question); a needs-input report's question replaces the
 // session's needs-input row; a teammate with Steer who neither owns nor
@@ -84,8 +84,9 @@ func TestAttentionListsEveryQuestionByItself(t *testing.T) {
 
 	list := attentionResult(t, e, e.member.ID)
 	asks, rows := asksOf(list.Items)
-	if len(asks) != 3 {
-		t.Fatalf("ask items = %+v, want the report's, the ask's and the needs-input question", asks)
+	optional, _ := asksOf(list.Optional)
+	if len(asks) != 2 || len(optional) != 1 || optional[asked].Question == nil {
+		t.Fatalf("expected report and needs-input decisions, optional default: %+v", list)
 	}
 	if got := rows[string(permission.ID)]; len(got) != 1 || got[0] != protocol.AttentionKindPermission {
 		t.Fatalf("session with a permission request lists %v beside its questions, want its permission row", got)
@@ -97,7 +98,7 @@ func TestAttentionListsEveryQuestionByItself(t *testing.T) {
 	if fyi.Text != "Deploy to staging too?" || fyi.Pick != "no" || fyi.Reason != "staging is busy" || len(fyi.Options) != 2 || fyi.Urgency != protocol.QuestionUrgencyFYI {
 		t.Fatalf("report question = %+v", fyi)
 	}
-	owner := asks[asked].Question
+	owner := optional[asked].Question
 	if owner.Default != "wait" || owner.Deadline == "" || owner.State != protocol.QuestionOpen || owner.Ended {
 		t.Fatalf("ask question = %+v, want its default and deadline", owner)
 	}
@@ -105,7 +106,7 @@ func TestAttentionListsEveryQuestionByItself(t *testing.T) {
 		t.Fatalf("needs-input item reason = %q", asks[q.ID].Reason)
 	}
 
-	if teammate, _ := asksOf(attentionResult(t, e, bob.ID).Items); len(teammate) != 0 {
+	if teammate := attentionResult(t, e, bob.ID); len(teammate.Items)+len(teammate.Optional) != 0 {
 		t.Fatalf("a teammate who neither owns nor controls the session lists %v", teammate)
 	}
 	if _, perr := answerQuestion(t, e.srv.Local(bob.ID), protocol.QuestionAnswerParams{QuestionID: asked, OptionID: "merge"}); perr == nil ||
@@ -118,7 +119,7 @@ func TestAttentionListsEveryQuestionByItself(t *testing.T) {
 	if _, _, err := e.srv.cfg.Control.Acquire(string(permission.ID), string(bob.ID), "bob-tab", false); err != nil {
 		t.Fatal(err)
 	}
-	if controlled, _ := asksOf(attentionResult(t, e, bob.ID).Items); len(controlled) != 2 {
+	if controlled := attentionResult(t, e, bob.ID); len(controlled.Optional) != 1 || controlled.Optional[0].Question.ID != asked {
 		t.Fatalf("controller lists %v, want the two questions of the session he controls", controlled)
 	}
 	if held, _ := asksOf(attentionResult(t, e, e.member.ID).Items); len(held) != 1 || held[q.ID].Question == nil {
@@ -148,11 +149,27 @@ func TestAttentionListsEveryQuestionByItself(t *testing.T) {
 	}
 	off := attentionResult(t, e, e.member.ID)
 	offAsks, offRows := asksOf(off.Items)
-	if len(offAsks) != 0 || len(off.Defaulted) != 0 {
+	if len(offAsks)+len(off.Optional)+len(off.Defaulted) != 0 {
 		t.Fatalf("questions off lists %v, defaulted %v", offAsks, off.Defaulted)
 	}
 	if got := offRows[string(needs.ID)]; len(got) != 1 || got[0] != protocol.AttentionKindNeedsInput {
 		t.Fatalf("questions off: needs-input session lists %v, want today's needs-input row", got)
+	}
+}
+
+func TestAttentionSeparatesAutomaticDefaultsFromBlockingDecisions(t *testing.T) {
+	e, svc := newQuestionEnv(t)
+	for _, urgency := range []string{protocol.QuestionUrgencySoon, protocol.QuestionUrgencyFYI, protocol.QuestionUrgencyBlocking} {
+		askOwner(t, svc, e.run.ID, urgency, protocol.CoordQuestionChoice{Urgency: urgency})
+	}
+	list := attentionResult(t, e, e.member.ID)
+	if len(list.Items) != 1 || list.Items[0].Question.Urgency != protocol.QuestionUrgencyBlocking || len(list.Optional) != 2 {
+		t.Fatalf("want only the blocking choice waiting: %+v", list)
+	}
+	for _, it := range list.Optional {
+		if !it.Question.Answers || it.Question.Default != "wait" || it.Question.Urgency == protocol.QuestionUrgencyBlocking {
+			t.Fatalf("optional question: %+v", it.Question)
+		}
 	}
 }
 
@@ -191,7 +208,7 @@ func TestAttentionListsDefaultedAndEndedQuestions(t *testing.T) {
 		t.Fatal(err)
 	}
 	list = attentionResult(t, e, e.member.ID)
-	asks, _ := asksOf(list.Items)
+	asks, _ := asksOf(list.Optional)
 	if q := asks[open].Question; q == nil || !q.Ended || q.ToParent || asks[open].Reason != "Asked you before it ended" {
 		t.Fatalf("ended session's question = %+v", asks[open])
 	}
@@ -216,7 +233,7 @@ func TestAttentionListsDefaultedAndEndedQuestions(t *testing.T) {
 	if _, perr := e.srv.Local(e.member.ID).Call(ctx, protocol.MethodQuestionDismiss, raw); perr != nil {
 		t.Fatalf("dismiss: %v", perr)
 	}
-	if asks, _ = asksOf(attentionResult(t, e, e.member.ID).Items); len(asks) != 0 {
+	if asks, _ = asksOf(attentionResult(t, e, e.member.ID).Optional); len(asks) != 0 {
 		t.Fatalf("dismissed question still listed: %+v", asks)
 	}
 }
@@ -230,10 +247,10 @@ func TestHandedOverQuestionIsTheNewOwners(t *testing.T) {
 	if err := e.db.TransferRun(t.Context(), e.run.ID, bob.ID); err != nil {
 		t.Fatal(err)
 	}
-	if asks, _ := asksOf(attentionResult(t, e, e.member.ID).Items); len(asks) != 0 {
+	if asks, _ := asksOf(attentionResult(t, e, e.member.ID).Optional); len(asks) != 0 {
 		t.Fatalf("old owner lists %v", asks)
 	}
-	if asks, _ := asksOf(attentionResult(t, e, bob.ID).Items); len(asks) != 1 {
+	if asks, _ := asksOf(attentionResult(t, e, bob.ID).Optional); len(asks) != 1 {
 		t.Fatalf("new owner lists %v, want the question", asks)
 	}
 	if _, perr := answerQuestion(t, e.srv.Local(e.member.ID), protocol.QuestionAnswerParams{QuestionID: asked, OptionID: "merge"}); perr == nil || perr.Code != protocol.CodeDenied {
@@ -254,7 +271,7 @@ func TestViewerListsNoQuestionsOfTheirSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := askOwner(t, svc, run.ID, "k1", protocol.CoordQuestionChoice{})
-	if asks, _ := asksOf(attentionResult(t, e, carol.ID).Items); len(asks) != 0 {
+	if asks, _ := asksOf(attentionResult(t, e, carol.ID).Optional); len(asks) != 0 {
 		t.Fatalf("viewer lists %v, want none", asks)
 	}
 	if _, perr := answerQuestion(t, e.srv.Local(carol.ID), protocol.QuestionAnswerParams{QuestionID: asked, OptionID: "merge"}); perr == nil {

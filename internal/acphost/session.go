@@ -90,6 +90,8 @@ type Config struct {
 	// An agent that declared neither session/resume nor session/load at
 	// initialize restores none: it is not asked, and a new session starts.
 	SessionID string
+	// AgentChange starts a new epoch even if the previous agent took no turns.
+	AgentChange *AgentChange
 	// ReplaceLost starts a new session where Start would fail with a
 	// RestoreError.
 	ReplaceLost bool
@@ -174,6 +176,15 @@ type Config struct {
 	// conversation under the same session ID, once it is sent, and after
 	// one was steered into a running turn, at every later turn's end.
 	OnCleared func()
+	// Files, when set, records the checkout's files as a turn starts and
+	// returns their git tree, empty for none. The agent is already at work:
+	// ctx ends with its first tool call, which can change them, or the next
+	// turn.
+	Files func(ctx context.Context) string
+	// OnTurnEnd reports the stop reason of every prompt turn, one cut off by
+	// the connection's end included, before the state that follows it. A turn a queued prompt follows at once has no
+	// state of its own.
+	OnTurnEnd func(stop string)
 	// Take, when set, records that the prompt sent with WithTag(tag) is
 	// handed to the agent, right before each write of it to the agent; its
 	// error, which wraps ErrNotTaken, stops the write. GiveBack has one the
@@ -335,8 +346,10 @@ type Session struct {
 	proj       *projector
 	turn       int64
 	turnActive bool
-	starting   *turnAck
-	queue      []queuedPrompt
+	// stopFiles ends the latest Config.Files.
+	stopFiles context.CancelFunc
+	starting  *turnAck
+	queue     []queuedPrompt
 	// steeringWaiting says steerWaitingLocked's goroutine runs: a later steer
 	// joins its line rather than pass it.
 	steeringWaiting bool
@@ -496,7 +509,11 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	if openTurn && adopt == nil {
 		s.mu.Lock()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection ended before the turn finished."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		if LastItem(log, KindTurnStart).Autonomous {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted"})
+		} else {
+			s.promptTurnEndedLocked("interrupted")
+		}
 		s.mu.Unlock()
 	}
 	if cfg.ClaudeCode {
@@ -674,14 +691,21 @@ func (s *Session) openConversation(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cfg.SessionID == "" || restoreErr != nil {
+	if s.cfg.AgentChange != nil {
+		// The switch commits its zero baseline with the new conversation.
+		// A failed switch must not zero the previous agent's running cost.
+		s.spend, s.spendDue = Spend{}, false
+	} else if s.cfg.SessionID == "" || restoreErr != nil {
 		s.spend, s.spendDue = Spend{FromZero: true}, true
 		s.reportSpendLocked()
 	}
 	// A session that follows another's turns opens a new epoch: what the
 	// log records before it is not the new conversation's.
-	if restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
-		s.emitLocked(Item{Kind: KindReset})
+	if s.cfg.AgentChange != nil || restoreErr != nil || s.cfg.SessionID == "" && s.log.TurnStartSeq() != 0 {
+		s.emitLocked(Item{Kind: KindReset, AgentChange: s.cfg.AgentChange})
+		if s.cfg.AgentChange != nil && s.unrecorded != nil {
+			return fmt.Errorf("record the agent change: %w", s.unrecorded)
+		}
 	}
 	if restoreErr != nil {
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{
@@ -750,6 +774,18 @@ func (s *Session) Close() error {
 	s.hostClosed = true
 	s.mu.Unlock()
 	return s.conn.Close()
+}
+
+// CloseIdle has an idle session take no more prompts and reports whether it
+// did: not while a turn runs or a prompt waits for one. Close follows.
+func (s *Session) CloseIdle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turnActive || s.autonomous || len(s.queue) > 0 || s.closingLocked() {
+		return false
+	}
+	s.hostClosed = true
+	return true
 }
 
 // Cancel stops the running turn and answers every pending request
@@ -974,6 +1010,8 @@ func (s *Session) emitLocked(it Item) {
 				s.reportSpendLocked()
 			}
 		}
+	case KindTurnStart:
+		s.stopFilesLocked()
 	case KindTurnEnd:
 		s.reportSpendLocked()
 	case KindSessionInfo:
@@ -981,6 +1019,7 @@ func (s *Session) emitLocked(it Item) {
 			s.callback(func() { s.cfg.OnTitle(it.Title) })
 		}
 	case KindToolCall:
+		s.stopFilesLocked()
 		s.trackTaskCallLocked(&it)
 		s.wakeups.note(it.ToolCall, time.Now())
 	}
@@ -1300,7 +1339,11 @@ func (s *Session) watch() {
 	if s.turnActive || s.autonomous {
 		s.proj.endTurn()
 		s.emitLocked(Item{Kind: KindNotice, Notice: &Notice{Severity: "error", Title: "Turn interrupted", Description: "The agent connection closed before the turn finished."}})
-		s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted", Autonomous: s.autonomous})
+		if s.turnActive {
+			s.promptTurnEndedLocked("interrupted")
+		} else {
+			s.emitLocked(Item{Kind: KindTurnEnd, StopReason: "interrupted", Autonomous: true})
+		}
 	}
 	if s.turnActive || s.backgroundLocked() {
 		s.stateLocked(TurnState{Reason: "interrupted"})

@@ -242,7 +242,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 		refuse(err.Error())
 		return
 	}
-	// Decided with the account the launch fell back to and the parent as
+	// Decided with the selected login and the parent as
 	// read under the lock a handoff takes, so the answer holds until the
 	// launch has recorded where the subsession runs.
 	if ownVM := s.cfg.Runs.HelperPlacement(ctx, lead, c.OwnerID, domain.Account{Member: account, Login: opts.AccountLogin}, c.Harness, c.Mode, opts.Permission, p.limits.MaxLive); ownVM == "" {
@@ -550,8 +550,9 @@ func (s *Service) noticeIdle(ctx context.Context) error {
 // stopped reports whether a live run in this activity and reason stopped on
 // an error with nothing it reported saying so: its agent is not running or
 // its sandbox did not start, a turn failed or was cut short, a Standard
-// agent's usage limit Aether did not act on included, its wait's wake was
-// never delivered, or its VM was stopped. A reason is read only in an
+// agent's usage limit Aether did not act on included, its model provider
+// keeps refusing its turns, its wait's wake was never delivered, or its VM
+// was stopped. A reason is read only in an
 // activity that does not show the agent's own summary (domain.Run.ParkedOn).
 func stopped(activity domain.RunActivity, reason string) bool {
 	if !activity.ShowsSummary() && (strings.HasPrefix(reason, domain.AgentNotRunningReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix)) {
@@ -562,8 +563,11 @@ func stopped(activity domain.RunActivity, reason string) bool {
 		return true
 	case domain.ActivityFailed:
 		return !strings.HasPrefix(reason, domain.ReportedFailureReason)
+	case domain.ActivityWaiting:
+		// The parent can continue a cut-off turn without involving a member.
+		return reason == domain.InterruptedReason
 	case domain.ActivityNeedsYou:
-		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) ||
+		return reason == domain.InterruptedReason || strings.HasPrefix(reason, domain.StoppedShortReasonPrefix) || strings.HasPrefix(reason, domain.ProviderRefusedReasonPrefix) ||
 			strings.HasPrefix(reason, domain.UsageLimitReasonPrefix) || strings.HasPrefix(reason, domain.WaitBrokenReasonPrefix) || behindTurn(reason) ||
 			strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || agentstatus.IsUsageLimitMessage(reason)
 	}
@@ -592,6 +596,7 @@ const (
 	stopAgentNotRunning   = "agent-not-running"
 	stopSandboxNotStarted = "sandbox-not-started"
 	stopVMStopped         = "vm-stopped"
+	stopProviderRefused   = "provider-refused"
 	stopDisconnected      = "disconnected"
 	stopError             = "error"
 )
@@ -609,6 +614,8 @@ func stopKind(r *domain.Run) string {
 		return stopSandboxNotStarted
 	case r.ParkedOn(domain.GuestStoppedReasonPrefix):
 		return stopVMStopped
+	case r.ParkedOn(domain.ProviderRefusedReasonPrefix):
+		return stopProviderRefused
 	case r.Activity == domain.ActivityDisconnected:
 		return stopDisconnected
 	}
@@ -619,7 +626,7 @@ func stopKind(r *domain.Run) string {
 // empty for any other.
 func toldAgain(r *domain.Run) string {
 	switch k := stopKind(r); k {
-	case stopAgentNotRunning, stopSandboxNotStarted, stopVMStopped:
+	case stopAgentNotRunning, stopSandboxNotStarted, stopVMStopped, stopProviderRefused:
 		return k
 	}
 	return ""
@@ -652,6 +659,10 @@ func (s *Service) noticeStopped(ctx context.Context) error {
 			return fmt.Sprintf("Subsession %s (%s) stopped: its VM could not start a program, so Cloudfield stopped the VM and kept its disks. It will not report until it starts again.", id, c.Child.Purpose) +
 				"\nA message to it starts it again from its disk: " + cli + " send --to " + id + " --body <text>." +
 				"\nIts owner " + s.ownerName(ctx, c.Run) + ", or another member who may steer it, can also start it with Resume on its page, or cloudfield resume " + id + "." + cancel
+		case stopProviderRefused:
+			turns := strings.TrimSuffix(strings.TrimPrefix(c.Run.Reason, domain.ProviderRefusedReasonPrefix), " in a row")
+			return fmt.Sprintf("Subsession %s (%s) cannot continue: the model provider refused its last %s. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with %s subsession cancel --run-id %s.",
+				id, c.Child.Purpose, turns, cli, id)
 		}
 		msg := fmt.Sprintf("Subsession %s (%s) stopped (%s) and does not continue on its own.", id, c.Child.Purpose, c.Run.Activity)
 		if c.Run.Activity == domain.ActivityDisconnected {
@@ -689,8 +700,19 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		// An idle body names a growing duration, so a resend under the same
 		// key would be refused as a different message.
 		key := prefix + string(c.Child.RunID) + ":" + c.Since.UTC().Format(time.RFC3339Nano)
+		refused := false
 		if kind != nil {
-			if k := kind(c.Run); k != "" {
+			switch k := kind(c.Run); k {
+			case "":
+			case stopProviderRefused:
+				// Each further refused turn starts a spell, and tells the
+				// parent nothing new.
+				_, since := s.cfg.Runs.ProviderRefused(c.Child.RunID)
+				if since.IsZero() {
+					continue
+				}
+				refused, key = true, prefix+string(c.Child.RunID)+":"+k+":"+since.UTC().Format(time.RFC3339Nano)
+			default:
 				key += ":" + k
 			}
 		}
@@ -702,6 +724,10 @@ func (s *Service) noticeSpells(ctx context.Context, prefix string, after time.Du
 		// The commands come before the reason and report, which a long
 		// question can push past the mailbox's body limit.
 		msg := head(c, now, s.cfg.Runs.RunCLI(ctx, c.Child.ParentRunID))
+		if refused {
+			_ = s.mailTo(ctx, c.Child.RunID, c.Child.ParentRunID, msg, key, true)
+			continue
+		}
 		if c.Run.Reason != "" {
 			msg += "\nIts status reason: " + truncateSummary(c.Run.Reason)
 		}
@@ -729,22 +755,16 @@ func truncateSummary(summary string) string {
 // changes between them. lead gives the parent the launch runs under, after
 // the usage of c's account was read.
 func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReservation, lead func() (*domain.Run, error)) (domain.MemberID, domain.LaunchOptions, error) {
-	// Login order and availability can change while a subsession is queued.
-	inherited := c.AccountLogin
-	if c.Harness == "claude" && !c.Fallback.Disabled {
-		inherited = "" // Includes reservations queued under the old order.
+	if c.AccountID != c.OwnerID || len(c.Fallback.Order) != 0 {
+		return "", domain.LaunchOptions{}, errors.New("a subsession can use only its owner's account without a fallback order")
 	}
-	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, inherited, c.Harness, c.Mode, p.parent.Permission)
+	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, p.parent.Permission)
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
 	}
 	payer := sync.OnceValues(func() (string, error) {
 		return s.cfg.Runs.LoginPayer(ctx, c.WorkspaceID, c.OwnerID, c.Harness, c.Mode)
 	})
-	// A subsession names no login, so one billed per use, or whose kind
-	// cannot be read, serves it only when no login with readable usage left
-	// can, unless something else signs the agent in: that pays on every
-	// account.
 	unknown, err := s.cfg.Runs.LoginUsageUnknown(ctx, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness)
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
@@ -756,10 +776,11 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 		}
 		unknown = paidBy == ""
 	}
-	asked := &fallback.ModelLaunch{Model: c.Model, Payer: payer, UsageUnknown: s.cfg.Runs.LoginUsageUnknown}
-	measured, err := asked.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness, c.Fallback, unknown)
-	if err != nil {
-		return "", domain.LaunchOptions{}, err
+	if !unknown {
+		asked := fallback.ModelLaunch{Model: c.Model, Payer: payer}
+		if err = asked.Check(ctx, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness); err != nil {
+			return "", domain.LaunchOptions{}, err
+		}
 	}
 	parent, err := lead()
 	if err != nil {
@@ -770,25 +791,8 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
 	}
-	chosen, excluded, refusal := asked.Select(ctx, s.cfg.Store, measured, c.OwnerID, domain.Account{Member: requested, Login: login}, c.Harness, workspaces, c.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
-		if p.settings.Off.Covers(c.Harness, account.Member) {
-			return false, nil
-		}
-		if account.Login.Added() {
-			if paidBy, payerErr := payer(); payerErr != nil || paidBy != "" {
-				return false, payerErr
-			}
-		}
-		return s.cfg.Runs.FallbackLaunchable(ctx, c.OwnerID, requested, account, c.Harness, c.Mode, parent.Permission)
-	})
-	if excluded != nil {
-		slog.Warn("subsessions: fallback accounts left out of a subsession launch", "child", c.RunID, "error", excluded)
-	}
-	if refusal != nil {
-		return "", domain.LaunchOptions{}, refusal
-	}
-	return chosen.Member, domain.LaunchOptions{
-		Model: c.Model, Permission: parent.Permission, PromptParent: parent.ID, RequestedAccount: requested, AccountLogin: chosen.Login, Fallback: c.Fallback,
+	return requested, domain.LaunchOptions{
+		Model: c.Model, Permission: parent.Permission, PromptParent: parent.ID, RequestedAccount: requested, AccountLogin: login,
 		FromCommit: c.BaseCommit, FromBranch: c.BaseBranch, ExtraWorkspaces: workspaces[1:],
 		LinearIssueURL: cmp.Or(linear.FindIssueURL(c.Task), parent.LinearIssueURL),
 	}, nil

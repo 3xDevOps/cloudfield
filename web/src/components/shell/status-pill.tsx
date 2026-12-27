@@ -37,7 +37,7 @@ useStore.subscribe((state, previous) => {
 })
 
 /**
- * Reads the sessions list once for every pill: the counts, and what started needing the viewer, failed or finished
+ * Reads the sessions list once for every pill: the counts, and what started needing the viewer or failed
  * since the last reading of a live list, which it announces once.
  */
 export function StatusWatch() {
@@ -67,7 +67,7 @@ export function StatusWatch() {
 }
 
 const tones: Record<keyof StatusCounts, Tone> = { needs: 'needs-you', failed: 'failed', working: 'working' }
-const arrivalTones: Record<Arrival['kind'], Tone> = { needs: 'needs-you', failed: 'failed', finished: 'review' }
+const arrivalTones: Record<Arrival['kind'], Tone> = { needs: 'needs-you', failed: 'failed' }
 
 /** What just happened, hanging under the pill, so the toolbar around it never moves. Announced by StatusWatch. */
 function ArrivalFlag({ arrival }: { arrival: Arrival }) {

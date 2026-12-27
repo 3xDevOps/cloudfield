@@ -30,7 +30,7 @@ var errHasMembers = errors.New("the server already has members; an owner stateme
 // recorded: when the account begun names is a member, that call made it,
 // and it is returned again, with no statement read, only while the edge
 // still names it and it still is a super admin.
-func (s *Server) FirstOwner(path string) func(ctx context.Context, edgeOwner edgeproto.Account, begun *edgeagent.FirstOwnerUse, begin func(edgeagent.FirstOwnerUse) error) (edgeproto.Account, error) {
+func (s *Server) FirstOwner(path string, record bool) func(ctx context.Context, edgeOwner edgeproto.Account, begun *edgeagent.FirstOwnerUse, begin func(edgeagent.FirstOwnerUse) error) (edgeproto.Account, error) {
 	serverID := edgeproto.ServerID(s.hostKey.PublicKey())
 	return func(ctx context.Context, edgeOwner edgeproto.Account, begun *edgeagent.FirstOwnerUse, begin func(edgeagent.FirstOwnerUse) error) (edgeproto.Account, error) {
 		ids, err := s.identityStore()
@@ -51,7 +51,19 @@ func (s *Server) FirstOwner(path string) func(ctx context.Context, edgeOwner edg
 				return edgeproto.Account{}, merr
 			}
 		}
-		file, err := provision.Read(path)
+		var file provision.File
+		var digest string
+		var claims store.FirstOwnerStore
+		if record {
+			var ok bool
+			claims, ok = ids.(store.FirstOwnerStore)
+			if !ok {
+				return edgeproto.Account{}, errors.New("sshd: first owner store unavailable")
+			}
+			file, digest, err = provision.ReadOrder(path)
+		} else {
+			file, err = provision.Read(path)
+		}
 		if err != nil {
 			return edgeproto.Account{}, err
 		}
@@ -70,11 +82,18 @@ func (s *Server) FirstOwner(path string) func(ctx context.Context, edgeOwner edg
 		if len(members) > 0 {
 			return edgeproto.Account{}, fmt.Errorf("sshd: owner statement %s: %w", st.StatementID, errHasMembers)
 		}
-		if err = begin(edgeagent.FirstOwnerUse{StatementID: st.StatementID, Owner: st.Owner}); err != nil {
+		if err = begin(edgeagent.FirstOwnerUse{StatementID: st.StatementID, Owner: st.Owner, ProvisioningSHA256: digest}); err != nil {
 			return edgeproto.Account{}, err
 		}
 		owner := &domain.Member{DisplayName: displayNameOf(edgeOwner), Role: domain.RoleSuperAdmin}
-		err = ids.ClaimMember(ctx, owner, identityOf(edgeOwner))
+		if record {
+			err = claims.ClaimFirstOwner(ctx, owner, identityOf(edgeOwner), store.FirstOwnerClaim{
+				ServerID: serverID, Team: st.TeamID, StatementID: st.StatementID, ProvisioningSHA256: digest,
+				IssuedAt: st.IssuedAt, NotAfter: st.NotAfter,
+			})
+		} else {
+			err = ids.ClaimMember(ctx, owner, identityOf(edgeOwner))
+		}
 		if errors.Is(err, store.ErrConflict) {
 			err = errHasMembers
 		}

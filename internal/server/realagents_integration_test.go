@@ -339,8 +339,10 @@ func TestIntegrationRealAgents(t *testing.T) {
 						steps func(turn string) []step
 						want  func(turn string) turnWant
 					}{{
-						name:  "waiting",
-						steps: func(turn string) []step { return []step{{command: reportCommand("waiting --for ci", turn)}} },
+						name: "waiting",
+						steps: func(turn string) []step {
+							return []step{{command: reportCommand("waiting --for ci --until time:1h", turn)}}
+						},
 						want: func(turn string) turnWant {
 							return turnWant{activity: domain.ActivityWaitingCI, cause: events.CauseReport, outcome: protocol.CoordOutcomeWaiting, waitingFor: protocol.CoordWaitingForCI, summary: turn}
 						},
@@ -357,11 +359,11 @@ func TestIntegrationRealAgents(t *testing.T) {
 						steps: func(turn string) []step {
 							// A reminder gets the same report, so whichever lands
 							// last leaves the run where the late one should.
-							model.remind(turn, "waiting --for process")
+							model.remind(turn, "waiting --for process --until time:1h")
 							// Codex kills a command's process group once it exits,
 							// so the command waits for the report's line, printed
 							// only after setsid has left that group.
-							return []step{{command: "{ setsid sh -c \"echo; exec >/dev/null 2>&1; sleep 15; " + reportCommand("waiting --for process", turn) + "\" & } | read -r _"}}
+							return []step{{command: "{ setsid sh -c \"echo; exec >/dev/null 2>&1; sleep 15; " + reportCommand("waiting --for process --until time:1h", turn) + "\" & } | read -r _"}}
 						},
 						want: func(turn string) turnWant {
 							return turnWant{activity: domain.ActivityWaitingTools, cause: events.CauseReport, outcome: protocol.CoordOutcomeWaiting, waitingFor: protocol.CoordWaitingForProcess, summary: turn, reminders: -1, late: true}

@@ -34,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/sshd/workerlink"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/teamlimit"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workercapture"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
@@ -132,7 +133,8 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 		return nil, err
 	}
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
-		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
+		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Path: cfg.Path,
+		Certificate: cfg.Certificate, GetClientCertificate: cfg.GetClientCertificate,
 		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
 		Limits: placementLimits(policy), Unused: unused, Called: called, Now: time.Now,
@@ -144,9 +146,14 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 
 // readerConnection is workeradmission.ClientConfig's Connect and Host for
 // cfg.Reader: a connection of its own for each request, accepted only
-// from the pinned key, that shows cfg.Certificate.
+// from the pinned key, that shows the controller's certificate.
 func readerConnection(cfg WorkerSessions) (connect func(context.Context) (*tls.Conn, error), host string, err error) {
-	client, err := cfg.Reader.ClientAs(cfg.Certificate)
+	var client *http.Client
+	if cfg.GetClientCertificate != nil {
+		client, err = cfg.Reader.ClientWithCertificate(cfg.GetClientCertificate)
+	} else {
+		client, err = cfg.Reader.ClientAs(cfg.Certificate)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -158,9 +165,13 @@ func readerConnection(cfg WorkerSessions) (connect func(context.Context) (*tls.C
 	if u.Port() == "" {
 		address = net.JoinHostPort(u.Hostname(), "443")
 	}
-	dialer := &tls.Dialer{Config: client.Transport.(*http.Transport).TLSClientConfig}
+	transport := client.Transport.(*http.Transport)
+	dial := transport.DialTLSContext
+	if dial == nil {
+		dial = (&tls.Dialer{Config: transport.TLSClientConfig}).DialContext
+	}
 	return func(ctx context.Context) (*tls.Conn, error) {
-		conn, dialErr := dialer.DialContext(ctx, "tcp", address)
+		conn, dialErr := dial(ctx, "tcp", address)
 		if dialErr != nil {
 			return nil, dialErr
 		}
@@ -476,6 +487,8 @@ type workerSessions struct {
 	// moved is what the VM runtime gave to be told of a session whose
 	// sandbox was handed over to another worker.
 	moved atomic.Pointer[func(run string, host domain.HostID, generation int64)]
+	// signInRoutes is what the VM runtime gave to be told of sign-ins.
+	signInRoutes atomic.Pointer[signInRoutes]
 }
 
 // startWorkerSessions composes cfg for the server whose data is under
@@ -491,6 +504,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
 	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
 		return nil, errors.New("sessions on workers need the directory of a session's state disk, the class and the lifetime of a sandbox, the git engine and the homes")
+	}
+	if cfg.SignIns && (cfg.HoldPath == "" || cfg.FinalizePath == "") {
+		return nil, errors.New("sign-ins on workers need the selection service's hold and finalize paths")
 	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -558,19 +574,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			r, madeErr := w.made(session, generation)
 			return r.Worker, madeErr
 		},
-		func(ctx context.Context, session string, generation int64) (string, error) {
-			r, madeErr := w.made(session, generation)
-			if madeErr != nil {
-				return "", madeErr
-			}
-			switch p, rowErr := db.WorkerPlacement(ctx, domain.RunID(session)); {
-			case rowErr != nil:
-				return "", rowErr
-			case p.State != store.WorkerPlaced || p.Worker != r.Worker || p.Generation != generation:
-				return "", fmt.Errorf("session %s is not placed at generation %d on the worker that made it", session, generation)
-			}
-			return r.Spec, nil
-		}, s.handed); err != nil {
+		s.servedSpec, s.handed); err != nil {
 		return nil, err
 	}
 	s.streams = s.routes
@@ -634,7 +638,32 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		s.build = &build
 	}
 	w.opened = s.reconcile
+	if cfg.SignIns {
+		return newSignInWorkers(s, cfg.Team, dir), nil
+	}
 	return s, nil
+}
+
+// servedSpec is the sum of the spec that the stored, made create of
+// generation of session was reserved for, while the session's record
+// names that generation on that create's worker now.
+func (s *workerSessions) servedSpec(ctx context.Context, session string, generation int64) (string, error) {
+	r, err := s.made(session, generation)
+	if err != nil {
+		return "", err
+	}
+	// A sign-in has no row and never moves: its one create is all there is
+	// of it.
+	if vmkind.IsSignIn(session) {
+		return r.Spec, nil
+	}
+	switch p, rowErr := s.db.WorkerPlacement(ctx, domain.RunID(session)); {
+	case rowErr != nil:
+		return "", rowErr
+	case p.State != store.WorkerPlaced || p.Worker != r.Worker || p.Generation != generation:
+		return "", fmt.Errorf("session %s is not placed at generation %d on the worker that made it", session, generation)
+	}
+	return r.Spec, nil
 }
 
 func (s *workerSessions) admit(_ context.Context, conn *sshd.HostConn, p workeradmission.Presented) (string, func(), error) {

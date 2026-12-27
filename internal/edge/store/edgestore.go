@@ -456,6 +456,12 @@ END;
 CREATE TRIGGER provision_server_block AFTER INSERT ON blocked_servers BEGIN
  UPDATE provision_receipts SET account_id = NULL WHERE server_id = NEW.id;
 END;
+`}, {floor: 6, sql: `
+CREATE TABLE edge_consent (
+ account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+ version TEXT NOT NULL,
+ accepted_at INTEGER NOT NULL
+);
 `}}
 
 // Schema is a database's schema version and the compat floor recorded

@@ -36,6 +36,9 @@ func (s *Store) BlockServer(ctx context.Context, id string, now time.Time) error
 	if _, err = tx.ExecContext(ctx, `DELETE FROM servers WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("edgestore: block server: %w", err)
 	}
+	if err = retireServer(ctx, tx, id); err != nil {
+		return fmt.Errorf("edgestore: block server: %w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("edgestore: block server: %w", err)
 	}

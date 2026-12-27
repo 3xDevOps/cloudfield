@@ -17,14 +17,13 @@ export function useRunAccountOwner(run: Run): string | null {
   return own ? null : owner
 }
 
-/** The account a run spends, when it is worth saying: an added login, a default login billed per use, or a fallback to another account. */
+/** The account a run spends, when it is worth saying: an added login, a default login billed per use, or a run backed by a different member. */
 export function useRunAccountWords(run: Run): string | null {
   const owner = useRunAccountOwner(run)
   const whose = owner === null ? 'your' : `${owner}'s`
-  const fallback = run.requested_account_member_id ? ' (fallback)' : ''
   const login = runLoginName(run) || (run.account_login_per_use ? 'default' : '')
-  if (login) return `On ${whose} account, login ${login}${fallback}`
-  return fallback ? `On ${whose} account${fallback}` : null
+  if (login) return `On ${whose} account, login ${login}`
+  return run.account_member_id && run.account_member_id !== run.member_id ? `On ${whose} account` : null
 }
 
 /** Who pays for a run on a login billed per use: "yours" or "Ada's" for a badge, and its title; null for any other run. */
@@ -39,7 +38,6 @@ export function useRunPayer(run: Run): { payer: string; title: string } | null {
   }
 }
 
-/** The same words for a surface that named no account before logins: from a server without them, a run's fallback stays off it. */
 export function useRunAccountLine(run: Run): string | null {
   const words = useRunAccountWords(run)
   const loginsServer = useLoginsServer()

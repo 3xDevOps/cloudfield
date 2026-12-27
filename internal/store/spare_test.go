@@ -176,13 +176,13 @@ func TestClaimedSpareMatchesAColdLaunch(t *testing.T) {
 	ctx := context.Background()
 	db := openTestDB(t)
 	w := mustCreateWorkspace(t, db)
-	ada, bob := mustCreateMember(t, db), mustCreateTeammate(t, db)
+	ada := mustCreateMember(t, db)
 	launch := func() *domain.Run {
 		return &domain.Run{WorkspaceID: w.ID, MemberID: ada.ID, Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunQueued,
 			Permission: domain.PermissionRoot, PromptPolicy: domain.PermissionPromptsAllow, Limits: domain.RunLimits{CPUs: 2}, BaseCommit: "abc123", BaseBranch: "main",
 			Worktree: "/srv/checkouts/one", Branch: "cloudfield/run-one",
 			Task: "fix the auth bug", Model: "opus", Effort: "high",
-			Fallback: domain.AccountFallback{Order: []domain.MemberID{bob.ID}}, BaseSource: "mirror", BaseCheckedAt: time.Unix(1_800_000_000, 0).UTC()}
+			BaseSource: "mirror", BaseCheckedAt: time.Unix(1_800_000_000, 0).UTC()}
 	}
 	cold := launch()
 	if err := db.CreateRun(ctx, cold); err != nil {
@@ -192,7 +192,7 @@ func TestClaimedSpareMatchesAColdLaunch(t *testing.T) {
 
 	spare := launch()
 	spare.Spare, spare.Task, spare.Model, spare.Effort, spare.HarnessSessionID = true, "", "", "", "session-1"
-	spare.Fallback, spare.BaseSource, spare.BaseCheckedAt = domain.AccountFallback{Disabled: true}, "", time.Time{}
+	spare.BaseSource, spare.BaseCheckedAt = "", time.Time{}
 	// The name its checkout was made on, before the task was known.
 	spare.Branch = "cloudfield/run-spare"
 	if err := db.CreateRun(ctx, spare); err != nil {

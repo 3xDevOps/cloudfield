@@ -635,28 +635,9 @@ GitHub, after a report of the agent or on a `run.close_check`
 ([coordination.md](coordination.md#native-git-and-pull-requests)).
 
 `account_member_id` on a session snapshot is the account the session uses.
-`requested_account_member_id` appears only when [usage
-fallback](teams.md#usage-fallback) launched the session on another account than
-the one asked for, and holds that one; after a mid-session move it holds the
-account the session first used, and is absent again if the session moves back to
-it. Each move publishes a `run.account` event `{account_member_id,
-previous_account_member_id, requested_account_member_id}` carrying the same
-fields. A headless Claude session whose output reports the usage limit
-publishes `run.usage_limit` `{message}` with the agent's message. `run.launch`
-takes the fallback policy as `fallback_account_member_ids` (member IDs, tried
-in order) or `no_fallback: true`; omitting both orders the launcher's
-accounts by usage left, and sending both is refused with `-32602`
-`fallback_account_member_ids and no_fallback cannot both be set`. When no
-account qualifies, the session launches on the requested account, or, where that
-is out of the [own limit of the model](agents.md#when-a-plan-limits-one-model) it
-asks for, is refused with `-32002`. Session snapshots
-carry the policy back in the same two fields. A fallback account
-whose check failed, rather than one that is exhausted or not shared, is left
-out, and `run.launch` lists it in
-`skipped_fallback_accounts` `[{account_member_id, error}]` (an entry with no
-account means listing the candidates failed); `error` is a fixed reason, such
-as `the account's agent could not be checked`, and the server log has the
-detail. A replay does not repeat them.
+Launches and login changes use only the caller's own logins. A headless
+Claude session whose output reports a usage limit
+publishes `run.usage_limit` `{message}` with the agent's message.
 
 `run.launch` takes optional `limits` `{cpus, memory_bytes, pids}` for this
 session alone. A field above the server's session limit
@@ -777,8 +758,7 @@ drops it and runs the agent as root. Session snapshots carry `permission`, and
 Auto-allow makes the server answer an Enhanced session's unambiguous ACP tool
 request with `allow_once` without a person. `server.info` lists
 `permission-prompt-defaults` for new Enhanced sessions that default to
-automatic tool approvals on the launcher's own or a shared account, including
-after account fallback. The launcher's setting decides. Older sessions retain
+automatic tool approvals. The launcher's setting decides. Older sessions retain
 their recorded behavior. A client checks the feature before relying on the
 new launch default. `auto-allow` remains the feature for the set and answer
 calls below; a server without it drops `always` and asks, and refuses a
@@ -879,8 +859,7 @@ of live changes and native launch settings. A session from before the upgrade
 omits it. When the agent refuses its bypass mode or switches away from it, the implicit default
 stops and `auto_allow` is absent until that mode returns or someone explicitly
 turns Always allow on. An active implicit default appears as
-`auto_allow.from: "member"` with `source: "default"` on the launcher's own or a
-shared account. Account fallback does not change the launcher's choice.
+`auto_allow.from: "member"` with `source: "default"`.
 Custom command definitions receive no new implicit automatic answers.
 `launched_by` is the member who
 launched it, empty on a
@@ -1131,8 +1110,8 @@ survives server restart for still-live sessions. A terminated session's set is
 hidden and never saved. A resume that thaws the same frozen Standard
 agent brings its requests back, sudo requests included, with the same ids. A
 resume that starts the agent again from a closed VM's disks or in a new
-sandbox, a server restart while the session is closed, and a move to another
-account, which starts a new agent, all discard it; stale saved snapshots cannot restore a
+sandbox, a server restart while the session is closed, and a manual login
+switch that starts a new agent all discard it; stale saved snapshots cannot restore a
 previous lifetime's requests. Persistence errors are returned to the reporter rather than
 announcing input state that was not saved.
 
@@ -1351,7 +1330,7 @@ that the caller opened the session, which clears up to two flags on it:
   when it changes nothing else, the server publishes `run.finish_opened`.
   `run.release` removes a sandbox without dismissing the session and leaves the
   flag as it was. A `run.seen` call from any member who may view the session
-  clears it, and with it the owner's `ended` item in `attention.list`. Sessions that finished before the server had this flag never carry
+  clears it, including a blocked start notice. Sessions that finished before the server had this flag never carry
   it.
 
 One call publishes at most one event, with an empty payload:
@@ -1432,7 +1411,7 @@ closes with the session adds its own `pull_request`, `unmerged_work`,
 | `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. `unconfirmed` is true when the check failed or ran out of time. |
 | `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, without what an inbox read returned before it reported the success awaiting review, unless that is a question it never answered; or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
-| `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
+| `awaited` | Live sessions wait on `run:<session-id>:finished` or `:reported`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
@@ -1454,7 +1433,7 @@ is ending: Cloudfield is saving its work and removing its sandbox`.
 it returns `{"runs":[{"run_id":"...","workspace_id":"...","title":"...","status_seq":N,"warnings":[...],"acknowledge":["messages#1"]}],"others":N}`,
 one row for each of your own sessions in Finished: review and, in `others`,
 the count of other members' sessions in the group; `"ready_only":true`
-lists only the sessions Needs you shows under Finished. `warnings` are
+excludes deferred reviews and sessions showing a request instead. `warnings` are
 `run.close_check`'s for `completed`, without the session's own
 `pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
 Cloudfield has not published or kept a checkout for; a check that fails is
@@ -1505,7 +1484,7 @@ cfd resume <session-id>
 
 The equivalent gateway call is `POST /api/v1/run.resume` with
 `{"run_id":"run_..."}` and a `RunResult` response. Optional
-`account_member_id` and `login` name the login an ended session reopens on,
+`login` names one of your own logins an ended session reopens on,
 as on `run.launch`; `detach: true` resumes on its own a subsession whose
 parent has ended, which is refused without it. On an open session it
 un-pauses, wakes or starts a Standard session's agent, and starts the build
@@ -1622,12 +1601,12 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.acp.history` | `{run_id, before_seq, limit}` (View); `before_seq` 0 reads from the newest, `limit` at most 1000 | `{frames: [...], oldest_seq, truncated_before?}`, oldest first, cut like stream frames; metadata and items are one atomic retained page. A session with `acp: false` gets the log it recorded as an Enhanced or ACP Background session before; with none, `before_seq` 0 is refused with `-32602` and `session <run_id> does not run its agent over ACP` |
 | `run.acp.item` | `{run_id, seq}` (View) | `{item: {...}}`, whole, from a session with `acp: false` too; expired IDs return unavailable with an explicit retained-history expiry message, missing IDs return not-found |
 | `run.mode.switch` | `{run_id, mode, control_session_id, control_generation}`; `mode` is `tui` (Standard) or `acp` (Enhanced); the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the switch is done; see [Switching a running agent](enhanced-sessions.md#switching-a-running-agent) |
-| `run.subscription.list` | `{run_id}` | `{subscriptions: [{account_member_id, login, label, refusal}]}` for the session owner; `refusal` holds the reason a login cannot take the session, and a session no login can take fails with that error |
+| `run.subscription.list` | `{run_id}` | `{subscriptions: [{account_member_id, login, label, refusal}]}` for the session owner’s own logins; `refusal` holds the reason a login cannot take the session, and a session no login can take fails with that error |
 | `run.subscription.switch` | `{run_id, account_member_id, login, control_session_id, control_generation}`; empty `login` selects the account's default, and the lease may be omitted while nobody holds control | `{run: {...}}` once the session owner has moved the session to the selected login |
-| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session is asleep, while the session is paused, ended, switching or moving, has its conversation open or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal |
+| `run.conversation` | `{run_id, action}`; `action` is `retry` or `new`; **Steer**, no lease; refused to every connector | `{opened}` once a conversation is open: `restored`, or `new` when another was started, as `retry` also does for an Enhanced session that records none. On an Enhanced session, `retry` asks the agent to restore the conversation the session records; `new` forgets it, writes its id to the timeline and starts another with a brief ([A conversation not restored](enhanced-sessions.md#a-conversation-not-restored)). On a Standard session whose agent is not running, both wake a sleeping session, then start the agent in place of the shell its terminal runs: `retry` on the recorded conversation, as `run.resume` does, and `new` on a new one, with the earlier id written to the timeline. Refused with the reason while an Enhanced session with a conversation open is asleep (a `new` that replaces a refused one wakes it first), while the session is paused, ended, switching or moving, has its conversation open (unless `new` replaces one [the provider keeps refusing](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing), between turns) or its agent running, or while a program other than a shell runs in a Standard session's terminal; an agent that refuses again answers with its own error. While another member holds control of a Standard session whose agent is not running, it and `run.resume` answer `-32003` with `data: {"reason":"control_held","member_id":"..."}` and the controller's name, since the start ends the shell in its terminal. `new` on an Enhanced session whose provider keeps refusing it answers the same while another member holds control |
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
-| `run.unwind` | `{run_id, seq, undo, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
+| `run.unwind` | `{run_id, seq, undo, restore_files, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; `restore_files` (optional) also puts the files back as they were at that message, for which its turn must hold a `files` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
 | `run.side.ask` | `{run_id, question, idempotency_key}`, `question` at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
 | `run.side.list` | `{run_id}` (View) | `{side_questions: [...]}`, the session's newest 100, oldest first |
 
@@ -1750,7 +1729,8 @@ the agent once `run.conversation` opens one. On a server with the `sandbox`
 feature a message the session holds carries `cause`: `sandbox` while it has
 no sandbox up, `agent_not_running` while a Standard session's agent is not
 running, or `conversation_not_open`. Such a message is held again after a
-server restart, and is `not_sent` once the session ends.
+server restart, or wakes its session and is delivered when it was waiting for
+[that wake](#mention-a-teammate). It is `not_sent` once the session ends.
 A message the server could not hand to the agent at all is `not_sent` with
 `failure.message` the real error and `failure.code`: `session_unavailable`
 (no running agent, or a mode switch in flight), `prompt_not_sent` (such as a
@@ -1778,7 +1758,8 @@ failed part-way; or a server that stopped after it claimed the message.
 Nothing settles an `uncertain` message later, so a failure the server sees
 before the write does not leave one: it is stored `not_sent` with the error.
 A sleeping session that cannot be woken fails a `run.inject` that delivers
-at once, with the error and no stored message; a message delivered after
+at once, with the error and no stored message, unless the message
+[mentions a teammate](#mention-a-teammate); a message delivered after
 its delay is stored `not_sent` for it, as above.
 `sent` is the server's handover: for an Enhanced agent that says nothing for
 1.5 seconds after a prompt that starts a turn it is recorded without the
@@ -1832,9 +1813,11 @@ that was deleted answers without its text, mentions and attachments.
 
 #### Mention a teammate
 
-A message posted with `run.room.post` can mention teammates. Each one is told
-at once, whether or not the message has reached the agent, and finds it in
-`attention.list`. `mentions` says which part of `body` names which member:
+A message posted with `run.room.post` or `run.inject` can mention teammates.
+Each one is told at once, whether or not the message has reached the agent, by
+a [notification](networking.md#notifications) on their devices, and finds it in
+`attention.list`. `mentions` says which part of `body`, for `run.inject` of
+`message`, names which member:
 
 ```json
 {"workspace_id":"ws_...","run_id":"run_...","kind":"comment",
@@ -1847,6 +1830,15 @@ at once, whether or not the message has reached the agent, and finds it in
 `body` holds the name without an `@`, which the dashboard draws in front of
 it. Every result that returns the message returns its `mentions`, in the order
 of `body`.
+
+A `run.inject` with mentions to a sleeping session is stored before the session
+wakes, and delivered after. Until then it reads `sent` with
+`agent_delivery: "queued"` and `cause: "sandbox"`, or `queued` when it is held
+for the member in control. If the server stops meanwhile, its next start wakes
+the session and delivers the message. If the session does not wake, the result
+is the stored message, `not_sent` with the wake's error. When its author's next
+message has the same text and mentions, under a new `idempotency_key`, it takes
+over the mentions, seen or not, and the one not sent has none.
 
 | Method | Params | Result |
 | --- | --- | --- |
@@ -1865,10 +1857,13 @@ stored message without these checks. Only a person's own client may mention:
 
 `attention.list` returns the caller's unseen mentions in `mentions`, oldest
 first and apart from `items`. It holds the newest 100, and older ones as those
-are seen. Each is `{message_id, kind, run_id, workspace_id, title,
-harness, from, body, mentions, since, ended}`. `title` and `harness` are the
-session's, `from` is the author's member id, and `ended` says that the session
-has ended. The Assistant and connectors get no `mentions`. A mention is listed
+are seen. Each is `{message_id, first_message_id, kind, run_id, workspace_id,
+title, harness, from, body, mentions, since, ended}`. `title` and `harness` are
+the session's, `from` is the author's member id, and `ended` says that the
+session has ended. `first_message_id` is there only when the message took the
+mention over from one that was not sent, and is that first message's id: a
+client that notified the member of it need not do so again. The Assistant and
+connectors get no `mentions`. A mention is listed
 until the member marks it seen, the note is completed or deleted, or the author
 takes the message back. A message that was denied, was not delivered, or was
 cancelled by protecting the session keeps its mentions. While the session is
@@ -1946,7 +1941,7 @@ These serve a client with no dashboard and no stream, such as the
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, `ready` items last: each session that waits on the caller, once, under the first **Needs you** row that holds, worded as the dashboard words it, and each of the caller's sessions the server ended that nobody has opened (`ended`), then each reported success awaiting the caller's review. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate) |
+| `attention.list` | `{"workspace_id":"..."}` (optional; omitted lists every workspace). View | `{"items":[AttentionItem]}`, oldest `since` first, for requests and blockers. Optional questions and recent defaults are separate arrays, `optional` and `defaulted`. A person's own read also has `mentions`, their unseen [mentions](#mention-a-teammate). |
 | `run.input.respond` | `{"run_id":"...","request_id":"...","option_id":"...","values":{...}}`; Steer | `{"status":"answered"}`, or `{"status":"already_answered"}` when an earlier answer won |
 | `question.answer` | `{"question_id":"q-...","option_id":"..."}` or `{"question_id":"q-...","text":"..."}`; Steer, and the recipient | `{"state":"answered"}`, or `{"state":"answered_late"}` after the question's default was taken ([Ask the owner](coordination.md#ask-the-owner-and-keep-working)) |
 | `question.dismiss` | `{"question_id":"q-..."}`; Steer, and the recipient; only for a session that ended | `{"state":"dismissed"}` |
@@ -1955,57 +1950,43 @@ These serve a client with no dashboard and no stream, such as the
 | `run.report.get` | `{"run_id":"...","report_id":"..."}` (View); `report_id` is a success, failure or blocked report's `report_id` from the session's `workspace.timeline` entry | `{"report":{"id":"...","run_id":"...","outcome":"...","summary":"...","next_action":"...","body":"...","created_at":"..."}}`; `body` is absent for a report sent without one. A report of another session answers `-32000` exactly as an id that does not exist |
 
 An `AttentionItem` is `{kind, run_id, workspace_id, title,
-harness, reason, since}` plus what answering it needs. A
+harness, reason, since}` plus what answering it needs. Each pending request
+and room decision has its own item. A status item carries `status_seq` so a
+client can distinguish two occurrences even in the same second. A held
+start also supplies `status_changed_at` to identify the attempt while
+`since` still gives the first hold. A
 [stalled](failure-handling.md#stalled) session's item is a `needs-input` one
 that also carries `stalled`, the rule's name (`owed-wake`,
 `ready-not-queued` or `message-behind-turn`); its reason starts `Stalled: `
 and its `since` is when the server found the rule to hold. `kind` is one of
 `permission`, `question`, `queued-message`, `room-question`,
 `conversation`, `disconnected`,
-`blocked`, `needs-input`, `ready`, `failed`, `ended`, `checkout-kept`,
-`checkout-refused` or `ask`. `checkout-kept` is an ended, unarchived session
-of the caller's whose checkout the server keeps (reason `Checkout kept for
-branch <branch>: <reason>`), in place of its `ended` or `ready` item;
-`run.resume` takes the checkout up and `run.discard` deletes it. The item of
-a session with subsessions also carries `kept: [{run_id, title,
-repository, branch, reason}]`, one entry for each checkout kept of them, with
-`repository` for a subsession that has more than one; its reason is then
-`Checkouts kept for <n> subsessions`, or ends `, and for <n> subsessions`
-after the session's own. A subsession whose parent is open has no item.
+`blocked`, `needs-input`, `failed`, `checkout-refused`, `assistant_card`
+or `ask`. Reviews, interruptions and kept checkouts are session records,
+not requests. `run.resume` takes a kept checkout up; `run.discard` deletes it.
 `checkout-refused` is an open session of the caller's whose diff a refused
 object of its checkout stopped. Its reason is `Diff not current: <error>`,
-and its time is when the refusal began. While the session has a `failed` or
-`ready` item, that item is listed instead. `ask` is an
+and its time is when the refusal began. A `failed` item takes precedence. `ask` is an
 open question a session asked the caller, one item per question beside the
 session's own item, listed only in a workspace with the questions setting
 on. It carries `question: {id, text, source, options, pick, reason,
 default, deadline, urgency, in_person, state, ended, to_parent, answers}`.
 `answers` is true when `question.answer` takes an answer now: while the
 session is live, or after it ended when the answer goes to its live parent
-(`to_parent`); otherwise `question.dismiss` closes it. Questions that took
+(`to_parent`); otherwise `question.dismiss` closes it. Questions that cannot
+be answered and nonblocking questions with defaults are in `optional`, not
+`items`. Questions that took
 their default while nobody answered are not in `items` but in the result's
 `defaulted` array, as `ask` items with `state` `defaulted`, from the last
-24 hours or since `defaulted_since`. The server ignores `shown`; the
-Assistant's tool socket keeps the question versions of a reply marked
-`shown`, as `aether_needs_attention` marks the rows it returns, and raises
-an answer card for a replaced question only for one of those.
-`conversation` is an
+24 hours or since `defaulted_since`. The server ignores `shown` and
+`shown_run_id`. The Assistant keeps the question versions shown by
+`aether_needs_attention` and by `aether_get_session` for the named session.
+A session whose
+model provider keeps refusing is `needs-input` with the reason
+`The model provider refused <n> turns in a row`. `conversation` is an
 Enhanced session whose agent did not restore its conversation (reason
 `Conversation not restored: <the agent's error>`), listed to its owner and
-answered with `run.conversation`. `ready` is a finished session
-whose success awaits review (reason `Finished: review the result`); it blocks
-nothing and is not Needs you. `ended` is a session of the caller's, ended in
-the last 7 days, that a server restart interrupted or that failed with no
-report from its agent, and that no member has opened, closed or archived
-since. Its reason is `Ended by a server restart with unmerged work on
-<branch> · open it to continue from the branch` when the server recorded a
-commit on the session's own branch that is not merged, by the rule of
-`run.close_check`'s `merged_pull_request` without the fetch, and `Ended by a
-server restart before it finished · open it to see where it stopped`
-otherwise; a failure leads with `Ended: <reason>`, or `Ended: failed` with no
-reason, in place of `Ended by a server restart`. An attached subsession is listed only once its parent has
-ended too. It has no `request` or `message`: opening the session is the
-answer. `permission` and
+answered with `run.conversation`. `permission` and
 `question` carry `request: {id, kind, title, options, schema}`; an enhanced
 session's `options` are `{id, label, kind}`, `kind` being `allow_once`,
 `allow_always`, `reject_once` or `reject_always` for a permission, and a
@@ -2144,15 +2125,15 @@ The dashboard also calls these methods through the same route:
 | `server.awake` | none; needs the `awake-settings` option as above | `{"awake":2,"limit":2,"holding":[{"run_id":"...","title":"...","owner":"Ada","working":true,"may_pause":true}],"others":[{"owner":"Grace","count":1}]}` - the sessions awake now: in `holding` those the caller may read, the one awake longest first, with `working` (a turn, a request or an operation keeps it awake) and `may_pause` (the caller may pause it with `run.pause`); in `others` the rest, counted by owner. `limit` is `0` with no limit |
 | `server.sysbox.status` | none; admin only | `{"state":"on"\|"off"\|"unsupported"\|"installing"\|"failed","reason":"...","log":"..."}` - whether Docker lists `sysbox-runc`. `reason` explains `off`, `unsupported` and `failed`; `off` with a reason naming `sudo cloudfield-server sysbox install` means the server is not root. `log` is the last 8 KiB of installer output |
 | `server.sysbox.install` | none; admin only | the same status. Starts the installer in the background, one at a time; a call while one runs returns `installing`. Poll `server.sysbox.status` until `on`, `unsupported` or `failed`. The server then uses Sysbox for new containers at once. Never retried after a transport failure. While it runs, `server.update` answers `-32003` |
-| `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` may be empty for the caller's account) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","model":"Opus","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}`; `model` names the model a window [limits on its own](agents.md#when-a-plan-limits-one-model) and is omitted for any other window |
+| `account.usage` | `{"account_member_id":"<member-id>","refresh":false}` (`account_member_id` must identify the caller or be empty) | `{"account_member_id":"<member-id>","providers":[{"provider":"claude"\|"codex","status":"ok"\|"stale"\|"unauthenticated"\|"unsupported"\|"unavailable"\|"error","windows":[{"id":"...","label":"...","model":"Opus","used_percent":12.5,"resets_at":"2026-09-18T13:00:00Z"}],"plan":"...","updated_at":"2026-09-18T11:59:00Z","checked_at":"2026-09-18T12:00:00Z","retry_at":"...","error":"..."},...]}`; `model` names the model a window [limits on its own](agents.md#when-a-plan-limits-one-model) and is omitted for any other window |
 | `insights.get` | `{"workspace_id":"","scope":"mine"\|"everyone","from":"<RFC3339>","to":"<RFC3339>","time_zone":"America/Los_Angeles"}` | `{"generated_at":"...","from":"...","to":"...","time_zone":"...","bucket":"day"\|"week","totals":Totals,"previous":Totals,"series":[{"start":"2026-10-09","launched":3,"completed":2,"merged":1,"failed":0,"interrupted":0,"abandoned":0}],"heatmap":[{"date":"2026-04-20","runs":2}],"by_workspace":[{"workspace_id":"...","name":"...","launched":4,"finished":3,"failed":1}],"by_agent":[{"harness":"claude","model":"","launched":4,"finished":3,"failed":1}],"durations":{"runs_measured":9,"median_run_seconds":1260,"p90_run_seconds":4100,"state_runs_measured":6,"median_working_seconds":900,"median_waiting_seconds":240,"median_response_seconds":75},"cost":{"metered_runs":3,"unmetered_runs":6,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000,"by_agent":[{"harness":"claude","metered_runs":3,"unmetered_runs":0,"cost_usd":4.12,"input_tokens":120000,"output_tokens":9000,"total_tokens":129000}]},"pull_requests":{"opened":2,"merged":1},"success":{"runs":{"succeeded":4,"finished":9}},"outcomes":{"runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}],"members":[{"member_id":"...","display_name":"...","color":"#e6194b","runs":Outcome,"series":[{"start":"2026-10-09","runs":Outcome}]}]},"recent":[{"run_id":"...","title":"...","workspace_id":"...","status":"completed","reason":"","harness":"claude","model":"","created_at":"...","finished_at":"...","duration_seconds":1200,"pr_url":"","pr_state":""}],"needs_you":2,"coverage":{"state_times_since":"...","pull_requests_since":""}}`; `Outcome` is `{"done","failed","abandoned"}`; `outcomes.members` is filled only for `scope` `everyone`. `Totals` is `{"launched","completed","merged","failed","interrupted","abandoned","killed","active","finished"}`. What each number counts is in [insights.md](insights.md) |
-| `agent.list` | `{"account_member_id":"<member-id>"}` (optional; empty selects the caller's account) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"unwindable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_missing":false,"own_account_only":false,"unavailable":"","login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents, also for a shared account; `installed` reads the caller's `~/.local/bin`, and on a shared account is also true when only the owner's has the executable, whose installation a launch there then uses. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `sign_in_sandbox` is true on your own account when the server signs the agent's default login in in a sandbox of its own, which `agent.login.add` with `replace` set to `default` starts, and `sign_in_refused` is why it signs the agent in nowhere; both are absent unless the server runs [scoped sessions](scoped-sessions.md). For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced, and `unwindable` whether `run.unwind` can take its Enhanced sessions back to an earlier message. On a shared account, `login_missing` is true when a launch of that agent there is refused because its owner has no login for it (a missing or empty file), and `own_account_only` when it is refused because the name resolves to the caller's own member-defined agent, which runs only on the caller's own account, and `unavailable` carries the launch's own error when the owner's login exists but cannot be shared; at most one is set |
-| `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes sessions using your home on another account, and ended sessions whose sandbox is not yet removed. This check reserves nothing. |
-| `agent.login.list` | `{"agent":"codex"}` requires `logins` and `codex-logins` in `server.info.features`. `{"agent":"claude","workspace_id":"<workspace-id>"}` also asks what signs Claude Code in there whatever the login. | `paid_by` answers `workspace_id`: a workspace or server variable or `~/.claude/settings.json`, or `""` for none. Check `added_refused` before sign-in. Each named login in `logins` has `automatic:false` and `shared:false`. Use its ID in `account.usage.login` or as `login` in a new `run.launch` with `harness:"codex"` and `no_fallback:true`. |
-| `agent.login.add` | For Codex use `{"agent":"codex","name":"work"}` or replace `name` with `replace` set to a named login ID. `replace` set to `default`, with no `name` or `shared`, signs the default login in where `agent.list` gives `sign_in_sandbox`. | Open the sign-in terminal with the returned login ID in `agent_login`. Use `agent.login.result` or `agent.login.cancel` for that sign-in. |
+| `agent.list` | `{"account_member_id":"<member-id>"}` (must identify the caller or be empty) | `{"agents":[{"name":"claude","display_name":"Claude Code","glyph":"claude","source":"shipped"\|"member","installed":true,"executable":"claude","enhanced":"native"\|"adapter"\|"none","enhanced_installed":false,"switchable":true,"unwindable":true,"side_questions":true,"login_found":true,"login_problem":"","login_blocks_launch":false,"default_mode":"tui"\|"acp","enhanced_default":false,"login_command":"claude auth login","console_login_command":"claude auth login --console","login_kind":"interactive","install_script":"...","enhanced_install_script":"..."}]}` - the caller's own shipped and member-defined agents; `installed` reads the caller's `~/.local/bin`. `glyph` is the shipped name, or `custom` for a member-defined agent. `enhanced_installed`, `login_found` and `enhanced_default` are described in [harnesses.md](harnesses.md#enhanced-adapters); `default_mode` is `acp` when `enhanced_installed` is true, else `tui`, the mode a `run.launch` without `mode` starts in; `executable` is the command the agent sessions, which a member's agent may name differently from the agent; `login_found` is absent for an agent that declares no login path. `login_problem` is why the login cannot sign the agent in, empty when the server knows of none, and `login_blocks_launch` whether `run.launch` on the account refuses over it ([harnesses.md](harnesses.md#when-a-login-is-signed-out)). `login_command` is the vendor's sign-in command `cfd agent login` types, `login_kind` is `device` when it prints a URL and code and needs nothing typed back, else `interactive`; both are absent for a member-defined agent. `sign_in_sandbox` is true on your own account when the server signs the agent's default login in in a sandbox of its own, which `agent.login.add` with `replace` set to `default` starts, and `sign_in_refused` is why it signs the agent in nowhere; both are absent unless the server runs [scoped sessions](scoped-sessions.md). For shipped Codex on your own account in person, `api_key_login` is true when the server supports `agent.login.api_key`. For the same caller, `saved_login_kind` is `API key` or `ChatGPT sign-in` when recognized, otherwise absent. It describes the saved login, which `CODEX_API_KEY` overrides in Background `codex exec`. `console_login_command` is the sign-in for an Anthropic Console account instead of a subscription, which `cfd agent login --console` types; only Claude Code has one ([agents.md](agents.md#claude-subscription-or-anthropic-console)). `side_questions` is present and true for an agent that answers [side questions](#side-questions). `switchable` says whether `run.mode.switch` can move a running session of that agent between Standard and Enhanced, and `unwindable` whether `run.unwind` can take its Enhanced sessions back to an earlier message. |
+| `agent.login.check` | `{"agent":"codex"}` or `{"agent":"claude"}` | `{}` if no session uses your default login for that agent, otherwise `-32003`. For Codex this includes ended sessions whose sandbox is not yet removed. This check reserves nothing. |
+| `agent.login.list` | `{"agent":"codex"}` requires `logins` and `codex-logins` in `server.info.features`. `{"agent":"claude","workspace_id":"<workspace-id>"}` also asks what signs Claude Code in there whatever the login. | `paid_by` answers `workspace_id`: a workspace or server variable or `~/.claude/settings.json`, or `""` for none. Check `added_refused` before sign-in. Each named login in `logins` has `automatic:false`. Use its ID in `account.usage.login` or as `login` in a new `run.launch` with `harness:"codex"`. |
+| `agent.login.add` | For Codex use `{"agent":"codex","name":"work"}` or replace `name` with `replace` set to a named login ID. `replace` set to `default`, with no `name`, signs the default login in where `agent.list` gives `sign_in_sandbox`. | Open the sign-in terminal with the returned login ID in `agent_login`. Use `agent.login.result` or `agent.login.cancel` for that sign-in. |
 | `agent.login.remove` | `{"agent":"codex","login_id":"<login-id>"}` | Removes the caller's named login and its files when unused. |
-| `agent.login.api_key` | For the default login use `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | For [named Codex logins](agents.md#named-codex-logins), require `codex-logins` before sending a key. Add `name` to create or `login_id` and `replace:true` to replace. These return the login record. The default returns `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. For the default, an existing login without confirmation, a Codex session using the default path (an ended one until its sandbox is removed), or an active account share returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
-| `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. A shared account that a launch would refuse answers with that refusal. See [harnesses.md](harnesses.md#choose-a-model) |
+| `agent.login.api_key` | For the default login use `{"agent":"codex","api_key":"…"}`, optional `"replace":true` for an existing login. Through `cloudfield gui` include `gateway_link` from the dialog's initial `link.status` (`link_key`). | For [named Codex logins](agents.md#named-codex-logins), require `codex-logins` before sending a key. Add `name` to create or `login_id` and `replace:true` to replace. These return the login record. The default returns `{}` when Codex saved the key, without testing vendor acceptance. Only the member in person may save it. For the default, an existing login without confirmation or a Codex session using the default path (an ended one until its sandbox is removed) returns `-32003`. The gateway refuses a changed link and never replays this call. See [Codex](harnesses.md#codex). |
+| `agent.models` | `{"name":"claude","account_member_id":"<member-id>","refresh":true}` (`account_member_id` and `refresh` optional) | `{"models":[{"id":"opus","name":"Opus 5.5","description":"..."}],"default_label":"Opus 5.5 · ...","source":"agent"\|"cache"\|"none","fetched_at":"<RFC3339>","error":"..."}` - the models the agent's installed CLI offers on the account's login, cached for an hour and until Cloudfield updates the agent; `refresh` discovers again. `error` is the last failed discovery's error, also when `models` holds the last list that worked (`fetched_at` says when); a failure is retried after a minute. `cache` is Codex's own `~/.codex/models_cache.json`; `none` lists nothing. See [harnesses.md](harnesses.md#choose-a-model) |
 | `agent.install` | `{"name":"claude","enhanced":true}` (`enhanced` optional) | `{"log_tail":"...","installed":true,"enhanced_installed":true,"error":"the install command exited 1"}` - runs a shipped agent's install command, and its adapter's with `enhanced`, in the caller's environment terminal, starting it if needed; `error` is set when the command failed. Needs the launch capability. Answers within 10 minutes; one install per member at a time, a second answers `-32003` |
 | `agent.remove` | `{"name":"claude"}` | `{"removed":["~/.local/bin/claude","~/.local/bin/claude-agent-acp"]}` - removes an agent from the caller's own environment so new sessions cannot start it. A shipped name (it wins over a member's definition of the same name; `custom` is not removable) deletes its `~/.local/bin` links, the Enhanced adapter's too; `removed` lists those that existed, and none existing answers `-32602` `agent "claude" is not installed in your environment: ~/.local/bin/claude does not exist`. Any other name deletes the caller's definition and answers `{}`, or `-32602` `you have no agent "x"; cloudfield agent list shows yours`. `-32004` `persistent homes are not enabled` without member homes. Needs the launch capability; refused with `-32003` while an install or a harness update runs in the home. Package files, logins and settings stay. Not replayed on a transport failure |
 | `files.tree` | `{"workspace_id":"...","run_id":"...","path":"src"}` (`run_id` optional; an empty, omitted or `"."` path is the root) | `{"entries":[{"name":"main.go","kind":"file","size":1234},...]}` |
@@ -2195,7 +2176,7 @@ The dashboard also calls these methods through the same route:
 | `assistant.queue.remove` | `{"entry_id":"..."}` | empty result; removes one of the caller's queued prompts before it runs, or dismisses one that failed or was interrupted. One running or done is `not found`. The assistant's tool socket and connectors cannot call it |
 | `assistant.answer` | `{"request_id":"...","option_id":"...","values":{}}` | empty result; answers one of the harness's permission prompts or questions |
 | `assistant.confirm` | `{"confirmation_id":"...","approve":true}`, or `{"confirmation_id":"...","approve":true,"always":true}` | `{}`; decides a pending card. Its tool call gets the answer while it waits; otherwise the server runs an approved call itself. A card expires after 10 minutes, or 24 hours from a connector turn. A decided or expired card, or one a new conversation withdrew, is `not found`. `always` also saves the rule the card offers, built by the server from the card it stored, and returns it as `{"rule":AssistantRule}`; a card that offers none answers `-32002`. The assistant's own calls and connectors cannot use `always` (`-32001`) |
-| `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone or its account is no longer shared with the caller. Refused to connectors and to the assistant's own calls (`-32001`), except that with `assistant-actions` on the tool socket serves the assistant each rule's `id` and `wording` |
+| `assistant.rules` | none | `{"rules":[AssistantRule]}` - the caller's [approval rules](assistant.md#approval-rules), oldest first: `{"id":"rule-...","method":"run.launch","wording":"Always approve ...","summary":"<the card it came from>","created_at":"...","last_used_at":"...","uses":3,"inactive":"<reason>"}`; `inactive` is set when the rule's workspace is gone. Refused to connectors and to the assistant's own calls (`-32001`), except that with `assistant-actions` on the tool socket serves the assistant each rule's `id` and `wording` |
 | `assistant.rules.revoke` | `{"id":"rule-..."}` | empty result; deletes the caller's rule, which applies to the next card. `-32000` when the caller has no such rule. Refused to connectors and to the assistant's own calls, except from a card you approve while `assistant-actions` is on |
 | `assistant.reset` | none, or `{"unreadable_only":true}` | `AssistantStatus` - stops the session, discards the conversation and deletes the agent's state in the assistant's home. With `unreadable_only` it does so only while the conversation cannot be read; otherwise it changes nothing and the status carries `"kept":true` |
 | `assistant.settings` | `{"auto_approve":true,"share_view":false}`, `{"suggestion":"later"}`, `{"suggestion":"never"}`, `{"model":"sonnet","model_agent":"claude"}` or `{"use_assistant":false}` (each optional; omitted reads) | `AssistantSettings` (`{"auto_approve":true,"suggest_auto_approve":false,"suggestion_off":false,"share_view":false,"approval_chosen":true,"model":"sonnet","model_agent":"claude","use_assistant":true}`) - the caller's own assistant settings. `approval_chosen` is set once the caller set `auto_approve` or answered the suggestion, and the dashboard then stops asking how the assistant should act. With `auto_approve` on, the assistant's confirmed tools run without a card, except on another member's session. `suggestion` answers the [suggestion](assistant.md#auto-approval) to turn it on; `suggestion_off` means it will not show again. `share_view` (default on) lets prompts and `assistant.view` carry the caller's view context; off forgets the one held. `model` is the model the assistant uses while its agent is `model_agent` ([Model](assistant.md#model)); it must be one `agent.models` lists for that agent, else the call fails with invalid params (`assistant: unknown model: claude does not offer "gpt-9"; it offers opus, sonnet`), and `""` clears both without that check, which leaves the agent's default. `use_assistant` false turns the caller's assistant off ([Turn it off](assistant.md#turn-it-off)): the call destroys its sandbox, its ready sandbox and an agent install's, stops its adapter and withdraws its pending cards, keeping its home, and runs to the end even if the request goes away; and `assistant.start` and `assistant.prompt` then fail with invalid state (`the assistant is off: turn on Settings → Assistant → Use the Assistant to use it`); true starts nothing. `assistant.status` carries the same `use_assistant`. The assistant's tool socket does not serve this method |
@@ -2664,10 +2645,7 @@ rules as `files.write`. `config.import` writes a batch of files into one
 agent's directory in that home; `cfd config push` calls it over the SSH
 control channel ([Upload agent configuration](quickstart.md#upload-agent-configuration)).
 All sessions the member launches and the environment terminal mount one shared
-read-write persistent HOME; an account share exposes only the agent login
-from it, except that an `omp` share exposes the whole `~/.omp/agent`, and a
-recipient with no installation of the agent also gets the owner's
-installation read-only ([security.md](security.md#account-sharing)). A file edit, configuration upload, or
+read-write persistent HOME by default. A file edit, configuration upload, or
 manual CLI profile operation is therefore visible to active and future sessions,
 although a tool may need to reload its configuration.
 Configuration saves and imports bind inherited permissions to the observed
@@ -2698,7 +2676,7 @@ path, a `..` or empty segment, a backslash, or a NUL byte is refused.
 | `home.remove` | Deletes a file or symlink, or a directory with everything in it. The home itself is refused. |
 | `home.upload` | Writes one file of arbitrary bytes up to 64 MiB, creating missing parent directories. An existing file is replaced only with `"overwrite":true` and keeps its mode; a new file is `0644`. |
 | `home.download` | Returns one regular file up to 64 MiB as base64. |
-| `home.locks` | Lists the `flock` and `fcntl` locks on one regular file, a credential file too, and who holds them; `cfd home locks <path>` prints them ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)). A file on another mount than the home, such as one an operator bound under it, or on Btrfs or overlayfs, is refused with `-32001`. `kind` is `flock` or `fcntl`, `mode` `read` or `write`; `start` and `end` are the byte range, `end` `-1` to the end of the file, which a `flock` always covers. `holder` is `session`, with its `run_id`, or `terminal`, the caller's Environment terminal. A session is named only when it is related to the caller: the caller owns it, it mounts the caller's home, or it runs on the caller's account; any other session's lock is listed in `unknown`. A session the caller owns has its `title`; one another member owns, after a handoff or on the caller's shared account, has only that member's `member_name`. `state` is a closed session's final status, even while its sandbox still runs; otherwise `saving` to disk while frozen, `frozen` by the memory brake ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)), `asleep`, `paused`, or the session's status; the terminal's is `running`. `unknown` lists the locks whose holder the server could not name, with kind, mode and range only: a process outside every session, such as another member's Environment terminal; a `flock` whose taker has exited; an OFD lock (`F_OFD_SETLK`) that no session VM's file service holds, which is every OFD lock a container session holds; or a lock the server could not read within its limits. `locks` and `unknown` both empty means no lock was seen: the kernel does not print `/proc/locks` as one snapshot, so a lock held throughout can be missed, and asking again can find it. The server reads `/proc/locks`, places each lock by the cgroup of the process that holds it, names it only when that process's own `/proc/<pid>/fdinfo` shows it, and asks no VM. Naming needs cgroup v2: on cgroup v1 every session's lock is unknown. A session container created before its server put containers in `aether.slice` still sits under Docker's former parent ([install.md](install.md#keep-the-server-reachable-under-load)), so its locks are unknown until it is replaced. The lookup needs a host kernel of Linux 5.14 or newer ([install.md](install.md#server-prerequisites)): on an older one, whose fdinfo names no inode, it answers `-32001` with `home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>`, the release read from `/proc/sys/kernel/osrelease`, or with `...; this host's kernel release could not be read` when that file cannot be read. Any other failure to read the host's locks, such as a `/proc/locks` of more than 200,000 lines (it lists every lock on the host), answers `-32603` with `could not read the host's locks; the server log has the cause`. Locks a FUSE file system keeps in its own daemon instead of the kernel never appear: on such a homes directory the answer stays empty. A session VM's own locks, and those of an Environment terminal on a server whose sessions run in VMs, which is a VM too, hold only inside the VM and are not listed until VMs take host locks ([#1493](https://github.com/3xDevOps/cloudfield/issues/1493)). A file is known by its filesystem's device and inode number, as `/proc/locks` names it. That is not unique on Btrfs, which only servers with session VMs rule out ([install.md](install.md#hosts-for-vm-sessions)), nor on an overlay of several file systems without `xino`, hence the refusal there: `.claude/history.db is on Btrfs: locks cannot be told apart on this file system`. A member's lookups run one at a time. Answers `-32004` while the server is still taking up the sessions it ran before a restart. For `{"path":".claude/history.db"}` the result looks like `{"locks":[{"kind":"fcntl","mode":"write","start":0,"end":9,"holder":"session","run_id":"run-abc123","title":"Fix the login","state":"running"}],"unknown":[{"kind":"fcntl","mode":"read","start":124,"end":124}]}`. |
+| `home.locks` | Lists the `flock` and `fcntl` locks on one regular file, a credential file too, and who holds them; `cfd home locks <path>` prints them ([environment-home.md](environment-home.md#who-holds-a-lock-on-a-home-file)). A file on another mount than the home, such as one an operator bound under it, or on Btrfs or overlayfs, is refused with `-32001`. `kind` is `flock` or `fcntl`, `mode` `read` or `write`; `start` and `end` are the byte range, `end` `-1` to the end of the file, which a `flock` always covers. `holder` is `session`, with its `run_id`, or `terminal`, the caller's Environment terminal. A session is named only when it is related to the caller: the caller owns it, it mounts the caller's home, or it runs on the caller's account; any other session's lock is listed in `unknown`. A session the caller owns has its `title`; one another member owns, after a handoff, has only that member's `member_name`. `state` is a closed session's final status, even while its sandbox still runs; otherwise `saving` to disk while frozen, `frozen` by the memory brake ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)), `asleep`, `paused`, or the session's status; the terminal's is `running`. `unknown` lists the locks whose holder the server could not name, with kind, mode and range only: a process outside every session, such as another member's Environment terminal; a `flock` whose taker has exited; an OFD lock (`F_OFD_SETLK`) that no session VM's file service holds, which is every OFD lock a container session holds; or a lock the server could not read within its limits. `locks` and `unknown` both empty means no lock was seen: the kernel does not print `/proc/locks` as one snapshot, so a lock held throughout can be missed, and asking again can find it. The server reads `/proc/locks`, places each lock by the cgroup of the process that holds it, names it only when that process's own `/proc/<pid>/fdinfo` shows it, and asks no VM. Naming needs cgroup v2: on cgroup v1 every session's lock is unknown. A session container created before its server put containers in `aether.slice` still sits under Docker's former parent ([install.md](install.md#keep-the-server-reachable-under-load)), so its locks are unknown until it is replaced. The lookup needs a host kernel of Linux 5.14 or newer ([install.md](install.md#server-prerequisites)): on an older one, whose fdinfo names no inode, it answers `-32001` with `home.locks needs a host kernel of Linux 5.14 or newer; this host runs Linux <release>`, the release read from `/proc/sys/kernel/osrelease`, or with `...; this host's kernel release could not be read` when that file cannot be read. Any other failure to read the host's locks, such as a `/proc/locks` of more than 200,000 lines (it lists every lock on the host), answers `-32603` with `could not read the host's locks; the server log has the cause`. Locks a FUSE file system keeps in its own daemon instead of the kernel never appear: on such a homes directory the answer stays empty. A session VM's own locks, and those of an Environment terminal on a server whose sessions run in VMs, which is a VM too, hold only inside the VM and are not listed until VMs take host locks ([#1493](https://github.com/3xDevOps/cloudfield/issues/1493)). A file is known by its filesystem's device and inode number, as `/proc/locks` names it. That is not unique on Btrfs, which only servers with session VMs rule out ([install.md](install.md#hosts-for-vm-sessions)), nor on an overlay of several file systems without `xino`, hence the refusal there: `.claude/history.db is on Btrfs: locks cannot be told apart on this file system`. A member's lookups run one at a time. Answers `-32004` while the server is still taking up the sessions it ran before a restart. For `{"path":".claude/history.db"}` the result looks like `{"locks":[{"kind":"fcntl","mode":"write","start":0,"end":9,"holder":"session","run_id":"run-abc123","title":"Fix the login","state":"running"}],"unknown":[{"kind":"fcntl","mode":"read","start":124,"end":124}]}`. |
 
 A credential file is listed and never served; `member.signins.export`
 ([privacy.md](privacy.md#sign-ins)) returns named fields of some of them,
@@ -3173,7 +3151,7 @@ largest 50 measured owners; `truncated` indicates clipping. Each entry has
 `kind`, `owner_kind` (`run`, `member`, `workspace` or `server`), optional
 `owner_id`, `bytes` and `reason`, with optional `retained_until` (ISO
 8601), `pool` and `error`. Cache pools are `runs` or
-`terminal`, owned by the immutable launcher rather than a shared login account.
+`terminal`, owned by the immutable launcher.
 Their deadline is an age target: byte pressure may reclaim eligible inactive
 caches earlier. Entries attribute the category
 totals; they must not be added to them. Retention reasons use live lifecycle
@@ -3227,7 +3205,7 @@ Omit `run_id` to target the authenticated caller's live environment terminal;
 that terminal must already be running. Supplying `run_id` targets that session's
 live supervised container and requires the caller's `Steer` capability. The
 server stores the generated file in the persistent member home that container
-mounts (the session's launcher's, also on a shared account) and returns its
+mounts (the session launcher's) and returns its
 absolute path as mounted at `$HOME` there.
 The path and filename are server-generated; callers cannot choose a host path
 or ask this method to read an arbitrary path.
@@ -4456,7 +4434,9 @@ does not run its agent over ACP`. Every frame is JSON text.
    `acphost.Item` kinds `message`, `thought`, `tool_call`, `plan`, `request`,
    `mode_change`, `config_options`, `commands`, `usage`, `auth_status`,
    `session_info`, `notice`, `turn_start`, `turn_end`, `background`,
-   `reset` and `unwind`; skip kinds you do not know. An `unwind` item takes the
+   `reset`, `unwind` and `files`; skip kinds you do not know. A `files` item
+   records the checkout's files as its turn's message found them, for
+   `restore_files` of `run.unwind`. An `unwind` item takes the
    items from seq `unwind.from` up to itself, with `unwind.messages` messages
    among them, out of the agent's conversation; one with `unwind.undo` puts
    back what the `unwind` item at `unwind.from` took. `turn_start`, `turn_end` and
