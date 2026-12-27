@@ -72,7 +72,7 @@ func (g budgetGate) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	if err != nil {
 		return nil, err
 	}
-	if r.Status.Terminal() {
+	if r.Status.Terminal() || opts.Elsewhere {
 		if err := g.svc.Admit(ctx, r.WorkspaceID, actor); err != nil {
 			return nil, err
 		}

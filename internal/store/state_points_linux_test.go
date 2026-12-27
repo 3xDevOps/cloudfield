@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -133,7 +134,7 @@ func TestAPointThatIsKeptOutlivesLaterOnes(t *testing.T) {
 	}
 	take := func(at int64) artifact.Point {
 		t.Helper()
-		p, takeErr := db.CaptureState(ctx, objects, artifact.Capture{Run: run.ID, At: time.Unix(at, 0)}, []string{"state"}, strings.NewReader(fmt.Sprint("disk ", at)))
+		p, takeErr := db.CaptureState(ctx, objects, artifact.Capture{Run: run.ID, At: time.Unix(at, 0), Wake: 1}, []string{"state"}, strings.NewReader(fmt.Sprint("disk ", at)))
 		if takeErr != nil {
 			t.Fatal(takeErr)
 		}
@@ -157,6 +158,24 @@ func TestAPointThatIsKeptOutlivesLaterOnes(t *testing.T) {
 	}
 	fifth, sixth := take(5), take(6)
 	has(sixth, fifth, third)
+
+	// The state that goes with the selected parked checkout stays too.
+	const checkout = "checkout"
+	park := artifact.Park{Point: artifact.Point{Capture: fifth.Capture, Size: int64(len(checkout)), Disk: sha256.Sum256([]byte(checkout))},
+		Checkout: run.ID, Reason: "no carry", Readable: true}
+	receipt, err := db.ParkCheckout(ctx, objects, park, strings.NewReader(checkout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.db.ExecContext(ctx, `UPDATE parked_checkouts SET selected = 1 WHERE run_id = ? AND manifest = ?`, run.ID, receipt.Manifest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.KeepStatePoints(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	take(7)
+	eighth, ninth := take(8), take(9)
+	has(ninth, eighth, fifth)
 }
 
 func TestStatePointSweep(t *testing.T) {

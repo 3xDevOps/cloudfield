@@ -269,7 +269,7 @@ func (i *Issuer) report(ctx context.Context, c call, req fleetv1.ReportRequest) 
 	if m.Gone != nil {
 		// Withdrawn first where that is still owed, so that the machine is
 		// answered with nothing it could go on under.
-		if err = i.Withdraw(ctx, m.ID, *m.Gone); err != nil {
+		if err = i.Withdraw(ctx, m.ID, *m.Gone, false); err != nil {
 			return none, err
 		}
 		return none, denied(errGone)

@@ -26,7 +26,7 @@ func TestParkReceiptWaitsForTheRecordedSession(t *testing.T) {
 	c := artifact.Capture{Run: run.ID, At: time.Now(), Wake: 1}
 	park := artifact.Park{
 		Point:    artifact.Point{Capture: c, Size: int64(len(data)), Disk: sha256.Sum256([]byte(data))},
-		Checkout: "main", Reason: "carry failed", Readable: true,
+		Checkout: run.ID, Reason: "carry failed", Readable: true,
 	}
 	save := func() (artifact.Receipt, error) {
 		return db.ParkCheckout(ctx, objects, park, strings.NewReader(data))
@@ -43,6 +43,9 @@ func TestParkReceiptWaitsForTheRecordedSession(t *testing.T) {
 		t.Fatalf("wrong generation produced %+v: %v", receipt, err)
 	}
 	park.Generation--
+	if err = db.SetRunAgentSession(ctx, run.ID, "parked"); err != nil {
+		t.Fatal(err)
+	}
 	receipt, err = save()
 	if err != nil {
 		t.Fatal(err)
@@ -54,9 +57,15 @@ func TestParkReceiptWaitsForTheRecordedSession(t *testing.T) {
 	if err = db.SelectParks(ctx, run.ID, 0, 1, keys, []artifact.Receipt{receipt}); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.SetRunAgentSession(ctx, run.ID, "later"); err != nil {
+		t.Fatal(err)
+	}
 	again, err := save()
 	if err != nil || receipt != again {
 		t.Fatalf("retry: %+v, %v", again, err)
+	}
+	if got, known, readErr := db.ParkConversation(ctx, run.ID, receipt.Manifest); readErr != nil || !known || got != "parked" {
+		t.Fatalf("conversation after retry = %q, known %t, %v; want the original conversation", got, known, readErr)
 	}
 	if _, err = db.ParkedCheckout(ctx, "another", park.Checkout, receipt.Manifest); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("read another session's checkout: %v", err)

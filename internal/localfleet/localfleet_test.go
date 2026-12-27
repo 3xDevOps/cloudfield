@@ -524,18 +524,18 @@ func TestAJoinedMachineServesThisServersSessions(t *testing.T) {
 		t.Fatalf("a machine the server still lists is no longer assigned: %v", assigned)
 	}
 	first := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
-	if err = s.issuer.Withdraw(t.Context(), testMachine, first); err != nil {
+	if err = s.issuer.Withdraw(t.Context(), testMachine, first, true); err != nil {
 		t.Fatal(err)
 	}
 	if !cut() {
 		t.Fatal("the link of a withdrawn machine is still open")
 	}
-	if err = s.issuer.Withdraw(t.Context(), testMachine, time.Now()); err != nil {
+	if err = s.issuer.Withdraw(t.Context(), testMachine, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	stop()
 	s.open()
-	if gone, ok, readErr := s.issuer.Withdrawn(testMachine); readErr != nil || !ok || !gone.Equal(first) {
+	if gone, stopped, ok, readErr := s.issuer.Withdrawn(testMachine); readErr != nil || !ok || !stopped || !gone.Equal(first) {
 		t.Fatalf("after a restart the machine is withdrawn at %v, %v, %v; want %v", gone, ok, readErr, first)
 	}
 	if assigned := s.issuer.Assigned(); len(assigned) != 0 {
@@ -1053,7 +1053,7 @@ func TestAMachineThatJoinsMeanwhileIsKept(t *testing.T) {
 	if err := s.issuer.Settle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, gone, _ := s.issuer.Withdrawn(testMachine); gone {
+	if _, _, gone, _ := s.issuer.Withdrawn(testMachine); gone {
 		t.Fatal("a machine that joined during the comparison was withdrawn")
 	}
 }
@@ -1080,7 +1080,7 @@ func TestDocumentsDatedAheadAreSignedAgain(t *testing.T) {
 		}
 		return deny, order
 	}
-	if err := s.issuer.Withdraw(t.Context(), "host-gone", now); err != nil {
+	if err := s.issuer.Withdraw(t.Context(), "host-gone", now, false); err != nil {
 		t.Fatal(err)
 	}
 	aheadDeny, aheadOrder := read()

@@ -84,9 +84,9 @@ type HostStore interface {
 	// never goes back to joined. ErrConflict unless by is an approved
 	// super admin; an empty by is the machine administrator.
 	UpdateHost(ctx context.Context, id domain.HostID, change domain.HostChange, by domain.MemberID, now time.Time) (*domain.Host, error)
-	// RemoveHost marks the host removed and drops its allow lists, on
-	// behalf of by, whose authority is decided as for UpdateHost.
-	RemoveHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error
+	// RemoveIdleHost removes a host only if no placement is in progress
+	// or active. Authority is decided as for UpdateHost.
+	RemoveIdleHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error
 	// SetHostHello records what a host said when it connected from addr,
 	// and names a host that has no name yet after hostname, with the end of
 	// its ID added where another host has that name.
@@ -364,10 +364,10 @@ func (e *HostBusyError) Error() string {
 }
 func (e *HostBusyError) Unwrap() error { return ErrConflict }
 
-// RemoveIdleHost is for the console, which cannot save or move a session.
+// RemoveIdleHost is for callers that cannot save or move a session.
 // The count and the removal share the write lock with ReserveWorkerGeneration.
-func (d *DB) RemoveIdleHost(ctx context.Context, id domain.HostID, now time.Time) error {
-	return d.removeHost(ctx, id, "", now, true)
+func (d *DB) RemoveIdleHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time) error {
+	return d.removeHost(ctx, id, by, now, true)
 }
 
 func (d *DB) removeHost(ctx context.Context, id domain.HostID, by domain.MemberID, now time.Time, idleOnly bool) error {

@@ -91,7 +91,8 @@ type machine struct {
 	OrderedAt time.Time `json:"ordered_at"`
 	// WithdrawnAt is when the machine was first declared gone. Nothing is
 	// ever assigned to it again.
-	WithdrawnAt *time.Time `json:"withdrawn_at,omitempty"`
+	WithdrawnAt     *time.Time `json:"withdrawn_at,omitempty"`
+	SessionsStopped bool       `json:"sessions_stopped,omitempty"`
 
 	Applied inventoryv1.Applied `json:"applied"`
 	Staged  inventoryv1.Staged  `json:"staged"`

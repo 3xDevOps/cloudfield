@@ -35,7 +35,7 @@ func (s *runningSave) save(t *testing.T, n byte) ([]string, error) {
 	t.Helper()
 	writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), strconv.Itoa(int(n)))
 	c := artifact.Capture{Run: s.run.ID, Generation: s.run.VMGeneration, Wake: 1, At: time.Unix(int64(n), 0), Live: true}
-	return s.e.SaveRunning(t.Context(), s.run, c, SavedState{Point: artifact.Digest{n}, Keep: func(points ...artifact.Digest) error {
+	return s.e.SaveRunning(t.Context(), s.run, c, SavedState{Point: artifact.Digest{n}, Conversation: "conversation-" + strconv.Itoa(int(n)), Keep: func(points ...artifact.Digest) error {
 		if s.keep != nil {
 			if err := s.keep(points); err != nil {
 				return err
@@ -414,4 +414,55 @@ func TestASaveLeavesAnExistingGitLockAlone(t *testing.T) {
 	}
 	s.mustSave(t, 3, false)
 	s.check(t, 3)
+}
+
+func TestPublishLastWholeSaveAfterMachineRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name, damaged  string
+		whole, publish bool
+	}{
+		{"later partial missing", capturePartial, true, true},
+		{"only partial missing", capturePartial, false, false},
+		{"whole missing", carryLatest, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := startSaving(t)
+			var whole string
+			if tc.whole {
+				s.mustSave(t, 1, false)
+				var err error
+				whole, _, err = namedCapture(s.archive, s.run.ID, carryLatest)
+				if err != nil || whole == "" {
+					t.Fatalf("whole save %q: %v", whole, err)
+				}
+			}
+			s.conflict(t)
+			s.mustSave(t, 2, true)
+			damaged, _, err := namedCapture(s.archive, s.run.ID, tc.damaged)
+			if err != nil || damaged == "" {
+				t.Fatalf("save to remove %q: %v", damaged, err)
+			}
+			if err = os.Remove(filepath.Join(s.dir, damaged+".json")); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := s.e.LastSaved(s.run)
+			if !tc.publish {
+				if err == nil || saved.Digest != "" {
+					t.Fatalf("selected %+v without a readable save: %v", saved, err)
+				}
+				return
+			}
+			if err != nil || saved.Digest != whole || saved.State != (artifact.Digest{1}) || saved.Conversation != "conversation-1" || len(saved.LeftOut) != 0 {
+				t.Fatalf("selected %+v, %v; want the whole save %s", saved, err, whole)
+			}
+			published, err := s.e.PublishSaved(t.Context(), s.run, saved.Digest, "saved work", domain.GitIdentity{Name: "Ada", Email: "ada@example.test"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := runCheckoutGit(t, s.repo, "show", published.Commit+":work.txt"); got != "1" {
+				t.Fatalf("published %q, want the whole save", got)
+			}
+		})
+	}
 }

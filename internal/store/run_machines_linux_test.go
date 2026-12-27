@@ -300,7 +300,7 @@ func TestConsoleRemovalAndPlacementExcludeOneAnother(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err := console.RemoveIdleHost(ctx, host, workerNow)
+			err := console.RemoveIdleHost(ctx, host, "", workerNow)
 			if first == "removal" {
 				if err != nil {
 					t.Fatal(err)

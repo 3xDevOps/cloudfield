@@ -10,6 +10,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -102,10 +103,10 @@ type WorkerSessions struct {
 type MachineAssignments interface {
 	// Withdraw takes machine's assignment away for good. It is durable once
 	// it returns, may be repeated, and keeps the first at.
-	Withdraw(ctx context.Context, machine string, at time.Time) error
-	// Withdrawn is when machine's assignment was withdrawn, and whether it
-	// was, from what is stored.
-	Withdrawn(machine string) (at time.Time, ok bool, err error)
+	Withdraw(ctx context.Context, machine string, at time.Time, sessionsStopped bool) error
+	// Withdrawn reports the first withdrawal and whether all sessions
+	// were confirmed stopped when the assignment was withdrawn.
+	Withdrawn(machine string) (at time.Time, sessionsStopped, ok bool, err error)
 }
 
 // WorkerCreate is one create as this controller stored it: the worker it
@@ -186,7 +187,9 @@ type workerLinks interface {
 	hosts() vm.Hosts
 	run(ctx context.Context)
 	lastSave(ctx context.Context, run *domain.Run) (at *time.Time, failed string)
-	machineGone(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) error
+	machineGone(ctx context.Context, by domain.MemberID, p protocol.HostRemoveParams) error
+	// reached is whether the link of host its sessions are served on is open.
+	reached(ctx context.Context, host domain.HostID) bool
 	// linked is nil while worker's admitted link takes a new create, and
 	// renew puts a renewed certificate on it.
 	linked(worker string) error

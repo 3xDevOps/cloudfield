@@ -96,9 +96,13 @@ func (d *DB) commitStatePoint(ctx context.Context, point artifact.Point, previou
 		if n != 1 {
 			return ErrConflict
 		}
+		// The state that goes with the parked checkout a restore takes stays.
 		_, err = tx.ExecContext(ctx, `DELETE FROM state_points WHERE run_id = ? AND kept = 0 AND rowid NOT IN (
 			SELECT rowid FROM state_points WHERE run_id = ? AND manifest IS NOT ? ORDER BY generation DESC, captured_at DESC LIMIT 2
-		)`, point.Run, point.Run, invalid)
+		) AND NOT EXISTS (SELECT 1 FROM parked_checkouts p WHERE p.run_id = state_points.run_id AND p.selected = 1
+			AND json_extract(CAST(p.park AS TEXT), '$.generation') = json_extract(CAST(state_points.point AS TEXT), '$.generation')
+			AND json_extract(CAST(p.park AS TEXT), '$.wake') = json_extract(CAST(state_points.point AS TEXT), '$.wake')
+			AND json_extract(CAST(p.park AS TEXT), '$.at') = json_extract(CAST(state_points.point AS TEXT), '$.at'))`, point.Run, point.Run, invalid)
 		return err
 	})
 }

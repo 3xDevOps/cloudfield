@@ -3,11 +3,13 @@ package sshd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func init() {
@@ -206,9 +208,12 @@ func (s *Server) hostRemove(ctx context.Context, member domain.MemberID, raw jso
 	}
 	var err error
 	if s.cfg.MachineGone != nil {
-		err = s.cfg.MachineGone(ctx, domain.HostID(p.HostID), member, p.Force)
+		err = s.cfg.MachineGone(ctx, member, p)
 	} else {
-		err = s.cfg.Store.RemoveHost(ctx, domain.HostID(p.HostID), member, time.Now())
+		err = s.cfg.Store.RemoveIdleHost(ctx, domain.HostID(p.HostID), member, time.Now())
+		if errors.As(err, new(*store.HostBusyError)) {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "This machine still has sessions. Turn joined machines back on before removing it."}
+		}
 	}
 	if err != nil {
 		return nil, rpcError(err)

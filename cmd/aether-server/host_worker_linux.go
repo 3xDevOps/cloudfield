@@ -347,7 +347,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Receipt:   func(teamkey.Key, string) bool { return false },
 		Lifecycle: workerLifecycle,
 	}
-	fence, err := workercheck.NewFence(workercheck.DefaultFenceTimes, manager, taps)
+	times := workercheck.DefaultFenceTimes
+	if parts.Own {
+		times.HardAfter = ownHardFreeze
+	}
+	fence, err := workercheck.NewFence(times, manager, taps)
 	if err != nil {
 		return err
 	}
