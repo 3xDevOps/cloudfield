@@ -238,9 +238,11 @@ func runRun(args []string) error {
 			params.Login = id
 		}
 		if *machine != "" {
-			if params.MachineID, err = launchMachine(c, info, *machine); err != nil {
+			id, err := launchMachine(c, info, *machine)
+			if err != nil {
 				return err
 			}
+			params.MachineID = id
 		}
 		params.Children = *children
 		params.Permission = *permission
