@@ -66,13 +66,13 @@ func (s machineStore) RunTransfer(_ context.Context, run domain.RunID) (store.Ru
 	return *s.move, nil
 }
 
-func (s machineStore) SetRunTransferStage(_ context.Context, _ domain.RunID, from, to string, _ time.Time) error {
+func (s machineStore) SetRunTransferStage(_ context.Context, _ domain.RunID, from, to string, work json.RawMessage, _ time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.move.Stage != from {
 		return store.ErrConflict
 	}
-	s.move.Stage = to
+	s.move.Stage, s.move.Work = to, work
 	return nil
 }
 
@@ -683,5 +683,85 @@ func TestTheRestartSaysWhatIsLost(t *testing.T) {
 		if got := movedHere(movedWork{Machine: "big-1", At: c.at, LeftOut: c.leftOut}, gitengine.PublishedSave{Commit: "0123456789abcdef", Beside: c.beside}); got != c.want {
 			t.Errorf("told %q; want %q", got, c.want)
 		}
+	}
+}
+
+func TestDeleteWarnsBeforeDiscardingASaveBesideTheBranch(t *testing.T) {
+	for _, when := range []string{"directly", "after kill"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			git, err := gitengine.New(gitengine.Config{ReposDir: t.TempDir(), CheckoutsDir: t.TempDir(), CarryGitWork: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = git.Close() })
+			id, err := store.NewRunID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var did []string
+			st := machineStore{run: id, removed: &atomic.Bool{}, mu: &sync.Mutex{}, move: &store.RunTransfer{}}
+			st.removed.Store(true)
+			e := newTestEnv(t, func(c *Config) {
+				st.Unscoped = c.Store.(storetest.Unscoped)
+				st.configure(t, c, &leavingWorkers{did: &did}, nil)
+				c.Git = git
+			})
+			recovered(e.sched)
+			repo, err := git.InitWorkspaceRepo(ctx, e.ws.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree := runGit(t, repo, "mktree")
+			base := runGit(t, repo, "commit-tree", tree, "-m", "base")
+			runGit(t, repo, "update-ref", "refs/heads/main", base)
+			dir, branch, err := git.CreateRunCheckout(ctx, e.ws.ID, id, "main", "test", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := &domain.Run{ID: id, WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "test", Harness: "fake", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: branch, BaseBranch: "main", BaseCommit: base, VMGeneration: 1}
+			if err = st.CreateRunWithID(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(dir, "work.txt"), []byte("saved"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			capture := artifact.Capture{Run: id, Generation: 1, Wake: 1, Live: true, At: time.Now()}
+			if _, err = git.SaveRunning(ctx, run, capture, gitengine.SavedState{Keep: func(...artifact.Digest) error { return nil }}); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := git.LastSaved(run)
+			if err != nil || saved.Digest == "" {
+				t.Fatalf("save: %v, %v", saved, err)
+			}
+			ref := "refs/heads/" + branch
+			tip := runGit(t, repo, "commit-tree", tree, "-p", base, "-m", "advanced separately")
+			runGit(t, repo, "update-ref", ref, tip)
+			if when == "after kill" {
+				if err = e.sched.Kill(ctx, id, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = e.sched.DeleteRun(ctx, id, ""); err == nil || !strings.Contains(err.Error(), "delete it again") {
+				t.Fatalf("first delete: %v, want warning", err)
+			}
+			if _, err = st.GetRun(ctx, id); err != nil {
+				t.Fatalf("first delete removed the session: %v", err)
+			}
+			archive := filepath.Join(repo, "saved", string(id)+".git")
+			if got := runGit(t, archive, "show", "refs/aether/capture/"+string(id)+"/"+saved.Digest+"/commit:work.txt"); got != "saved" {
+				t.Fatalf("private commit holds %q", got)
+			}
+			if now := runGit(t, repo, "rev-parse", ref); now != tip {
+				t.Fatalf("branch changed to %s", now)
+			}
+			if err = e.sched.DeleteRun(ctx, id, ""); err != nil {
+				t.Fatalf("confirmed delete: %v", err)
+			}
+			if _, err = st.GetRun(ctx, id); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("session after confirmed delete: %v", err)
+			}
+		})
 	}
 }

@@ -40,7 +40,7 @@ type transferStore interface {
 	BeginRunTransfer(ctx context.Context, t store.RunTransfer, keepPark bool, now time.Time) error
 	RunTransfer(ctx context.Context, run domain.RunID) (store.RunTransfer, error)
 	UnpublishedRunTransfers(ctx context.Context) (map[domain.RunID]string, error)
-	SetRunTransferStage(ctx context.Context, run domain.RunID, from, to string, now time.Time) error
+	SetRunTransferStage(ctx context.Context, run domain.RunID, from, to string, work json.RawMessage, now time.Time) error
 	ParkConversation(ctx context.Context, run domain.RunID, manifest artifact.Digest) (conversation string, known bool, err error)
 	KeepOnlyStatePoint(ctx context.Context, run domain.RunID, manifest artifact.Digest) error
 }
@@ -64,6 +64,7 @@ type machineLeaver interface {
 type movedWork struct {
 	Machine      string          `json:"machine"`
 	Save         string          `json:"save,omitempty"`
+	Beside       string          `json:"beside,omitempty"`
 	Park         bool            `json:"park,omitempty"`
 	At           time.Time       `json:"at,omitzero"`
 	LeftOut      []string        `json:"left_out,omitempty"`
@@ -229,7 +230,7 @@ func (s *Scheduler) leaveMachine(ctx context.Context, r *domain.Run, t store.Run
 	if err := s.endOnMachine(ctx, r.ID, "machine "+work.Machine+" was removed", as); err != nil {
 		return err
 	}
-	return s.moves.SetRunTransferStage(ctx, r.ID, store.TransferLeaving, store.TransferPublishing, time.Now())
+	return s.moves.SetRunTransferStage(ctx, r.ID, store.TransferLeaving, store.TransferPublishing, t.Work, time.Now())
 }
 
 // movedFrom is run's move and what it goes on from, and false where it made
@@ -270,11 +271,18 @@ func (s *Scheduler) publishMoved(ctx context.Context, run *domain.Run) error {
 		final := finalResult{committed: published.Commit}
 		if published.Beside == "" {
 			final.published = published.Commit
+		} else {
+			// The branch moved. Keep the private ref with the transfer so
+			// a later delete still warns before removing its only copy.
+			work.Beside = published.Beside
+			if t.Work, err = json.Marshal(work); err != nil {
+				return err
+			}
 		}
 		s.recordFinal(ctx, run.ID, final)
 	}
 	s.publishTimeline(ctx, run.WorkspaceID, run.ID, t.Actor, events.TimelineNote, movedHere(work, published))
-	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferPublishing, store.TransferRestoring, time.Now())
+	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferPublishing, store.TransferRestoring, t.Work, time.Now())
 }
 
 // restoreMoved puts all the saved work of run, which left a machine, where
@@ -315,7 +323,7 @@ func (s *Scheduler) restoreMoved(ctx context.Context, run *domain.Run, settle fu
 			s.publishTimeline(ctx, run.WorkspaceID, run.ID, t.Actor, events.TimelineNote, "This session's conversation was not saved, so it starts a new one.")
 		}
 	}
-	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferRestoring, store.TransferDone, time.Now())
+	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferRestoring, store.TransferDone, t.Work, time.Now())
 }
 
 // movedHere says what a session has left once it is the main server's.
@@ -553,8 +561,18 @@ func (s *Scheduler) closeOnRemovedMachine(ctx context.Context, id domain.RunID, 
 // is refused once, with the reason, and then goes on.
 func (s *Scheduler) saveBeforeDelete(ctx context.Context, id domain.RunID, actor domain.MemberID) error {
 	unpublished, err := s.saveFromRemovedMachine(ctx, id, actor, nil)
-	if err != nil || unpublished == nil {
+	if err != nil {
 		return err
+	}
+	if unpublished == nil {
+		t, work, open, readErr := s.movedFrom(ctx, id)
+		if readErr != nil || !open {
+			return readErr
+		}
+		if t.Stage != store.TransferRestoring || work.Beside == "" {
+			return nil
+		}
+		unpublished = fmt.Errorf("the branch moved and the saved files are in the session's private commit %s", work.Beside)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
