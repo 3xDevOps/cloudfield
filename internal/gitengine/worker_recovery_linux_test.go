@@ -862,3 +862,61 @@ func TestCompactedSaveOutlivesEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRecoveryDoesNotPairPublishedFilesWithASavedDisk(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := startSaving(t)
+	key := s.run.ID
+	s.mustSave(t, 1, false)
+	_, saved, err := savedCapture(s.archive, s.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCarryFile(t, filepath.Join(s.checkout, "work.txt"), "after the save")
+	tree, head, _, err := s.e.StageCommit(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, carry, _, carryErr := s.e.carryUncarried(ctx, key, nil); carryErr != nil || carry == nil {
+		t.Fatalf("carry at close: %v, %v", carry, carryErr)
+	}
+	meta, err := s.e.readRunMeta(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.VM = true
+	if err = s.e.writeRunMeta(key, meta); err != nil {
+		t.Fatal(err)
+	}
+	store, err := s.e.snapshotStorePath(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, store, "fetch", "-q", s.checkout, "HEAD:refs/heads/"+meta.Branch)
+	if err = recordVMHead(key, store, head); err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, store, "update-ref", snapshotPublishedRef, tree)
+	gitOutput(t, store, "update-ref", snapshotPublishedHeadRef, head)
+	if disk, readErr := s.e.SavedState(s.run); readErr != nil || disk != saved.State || disk == (artifact.Digest{}) {
+		t.Fatalf("saved disk: %v, %v", disk, readErr)
+	}
+	if published, readErr := s.e.publishedWork(ctx, s.run); readErr != nil || published.tree == saved.Tree {
+		t.Fatalf("expected different published files: %s, %v", published.tree, readErr)
+	}
+	if err = os.Remove(filepath.Join(carryDir(s.archive, key), saved.Carry+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if work, readErr := s.e.workerWork(ctx, s.run); !errors.Is(readErr, fs.ErrNotExist) {
+		t.Fatalf("missing carry for saved tree %s: got tree %s, %v", saved.Tree, work.tree, readErr)
+	}
+	later := *s.run
+	later.VMGeneration++
+	if disk, readErr := s.e.SavedState(&later); readErr != nil || disk != (artifact.Digest{}) {
+		t.Fatalf("disk without a save: %v, %v", disk, readErr)
+	}
+	if work, readErr := s.e.workerWork(ctx, &later); readErr != nil || work.tree != tree {
+		t.Fatalf("without a save: %s, %v", work.tree, readErr)
+	}
+}

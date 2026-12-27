@@ -72,7 +72,7 @@ type workerWork struct {
 // still the staged commit, where there is one.
 func (e *Engine) workerWork(ctx context.Context, run *domain.Run) (workerWork, error) {
 	saved, err := e.savedWork(ctx, run)
-	if err == nil || !errors.Is(err, fs.ErrNotExist) {
+	if !errors.Is(err, errNoRunningSave) {
 		return saved, err
 	}
 	return e.publishedWork(ctx, run)
@@ -112,9 +112,13 @@ func (e *Engine) publishedWork(ctx context.Context, run *domain.Run) (w workerWo
 	return w, nil
 }
 
+// Only an absent save permits using published files. A missing file
+// within a selected save also wraps fs.ErrNotExist.
+var errNoRunningSave = fmt.Errorf("was not saved while its sandbox ran: %w", fs.ErrNotExist)
+
 // savedCapture is the save of run its work is taken from: the last whole one
 // made while its sandbox of this generation ran, and else the last one that
-// left work out. It wraps fs.ErrNotExist where run has none.
+// left work out. It wraps errNoRunningSave where run has none.
 func savedCapture(archive string, run *domain.Run) (digest string, m captureManifest, err error) {
 	digests, finished, err := finishedCaptures(archive, run.ID)
 	for i, c := range finished {
@@ -125,7 +129,7 @@ func savedCapture(archive string, run *domain.Run) (digest string, m captureMani
 	if err != nil {
 		return "", m, err
 	}
-	return "", m, fmt.Errorf("gitengine: session %s was not saved while its sandbox ran: %w", run.ID, fs.ErrNotExist)
+	return "", m, fmt.Errorf("gitengine: session %s %w", run.ID, errNoRunningSave)
 }
 
 // SavedState is the point of the state disk that goes with the checkout
@@ -136,7 +140,7 @@ func (e *Engine) SavedState(run *domain.Run) (artifact.Digest, error) {
 		return artifact.Digest{}, err
 	}
 	_, m, err := savedCapture(savedRepo(repo, run.ID), run)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, errNoRunningSave) {
 		return artifact.Digest{}, nil
 	}
 	return m.State, err
