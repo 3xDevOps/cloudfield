@@ -697,6 +697,8 @@ type supervised struct {
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
+	// A new sandbox on this entry can reuse the previous VM's ID.
+	sandboxGen uint64
 	// helper is set for a run that runs beside its session, in that
 	// session's VM, and has no sandbox of its own: containerID is then the
 	// helper's runtime ID. helpers holds the runs that are helpers beside

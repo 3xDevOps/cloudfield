@@ -175,7 +175,7 @@ func TestAHeldSessionsSandboxIsNotReleased(t *testing.T) {
 	if err := e.sched.HoldForOperator(ctx, run.ID, store.HoldProvider, "report 16"); err != nil {
 		t.Fatalf("hold: %v", err)
 	}
-	err := e.sched.releaseOpen(ctx, run.ID, e.member.ID, nil)
+	err := e.sched.Release(ctx, run.ID, e.member.ID)
 	if !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "the operator") {
 		t.Fatalf("release of a held session's sandbox: %v", err)
 	}

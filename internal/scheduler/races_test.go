@@ -1,16 +1,20 @@
 package scheduler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestKillDuringProvisioning pins the invariant that a Kill landing while
@@ -150,6 +154,90 @@ func TestReleaseRacingRelaunchNeverDestroysActiveRun(t *testing.T) {
 	})
 	if c := e.rt.byName(string(run.ID)); c == container {
 		t.Fatal("the resume reused the sandbox the close removed")
+	}
+}
+
+// Delay only Release's first read. The relaunched sandbox is idle and
+// eligible for a new release before that read returns.
+func TestReleaseDelayedUntilAfterRelaunch(t *testing.T) {
+	t.Parallel()
+	hook := &atomic.Pointer[func(domain.RunID)]{}
+	e := newTestEnv(t, func(cfg *Config) {
+		cfg.Store = onGetRun{Unscoped: cfg.Store.(storetest.Unscoped), hook: hook}
+	})
+	ctx := t.Context()
+	run, _ := e.launchFake(t, "release before a relaunch")
+	if err := e.sched.CloseRun(ctx, run.ID, e.member.ID, domain.RunMerged); err != nil {
+		t.Fatal(err)
+	}
+
+	var replacement *fakeContainer
+	relaunch := func(id domain.RunID) {
+		hook.Store(nil)
+		if _, err := e.sched.Relaunch(ctx, id, e.member.ID); err != nil {
+			t.Fatal(err)
+		}
+		waitAwake(t, e.sched, id)
+		entry := e.entryOf(id)
+		waitFor(t, "the new sandbox to be idle", func() bool { return e.sched.releaseHold(entry) == "" })
+		replacement = e.rt.byName(string(id))
+	}
+	hook.Store(&relaunch)
+	err := e.sched.Release(ctx, run.ID, e.member.ID)
+	if err != nil && !errors.Is(err, ErrInvalidTransition) {
+		t.Fatal(err)
+	}
+	if replacement == nil || e.rt.byName(string(run.ID)) != replacement || replacement.currentState() != "running" {
+		t.Fatal("the delayed release did not leave the replacement sandbox running")
+	}
+}
+
+func TestReleaseKeepsItsTargetThroughSleep(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t, func(cfg *Config) {
+		cfg.Store = rowReadStore{cfg.Store}
+		cfg.RunSleepAfter = time.Nanosecond
+		cfg.sleepAnyAgent = true
+	})
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
+	instance := e.sched.Sandbox(run.ID).Instance
+	ctx := context.WithValue(t.Context(), afterRowRead{}, sync.OnceFunc(func() {
+		e.sleepRun(t, run.ID)
+	}))
+	if err := e.sched.ReleaseSandbox(ctx, run.ID, e.member.ID, instance); err != nil {
+		t.Fatalf("release after sleep: %v", err)
+	}
+	e.waitReleased(t, run.ID)
+}
+
+func TestReleaseDuringAccountMoveWithSameRuntimeID(t *testing.T) {
+	t.Parallel()
+	e, _, _, _, second := newLoginMoveEnv(t, func(cfg *Config) {
+		delete(cfg.Harnesses, "claude")
+		cfg.Store = rowReadStore{cfg.Store}
+	})
+	e.rt.mu.Lock()
+	e.rt.idByName = true
+	e.rt.mu.Unlock()
+	run := e.launchOwn(t)
+	original := e.rt.byName(string(run.ID))
+	entry := e.entryOf(run.ID)
+	var replacement *fakeContainer
+	ctx := context.WithValue(t.Context(), afterRowRead{}, sync.OnceFunc(func() {
+		e.switchLogin(t, run.ID, second)
+		e.report(t, run.ID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle})
+		waitFor(t, "the replacement to be idle", func() bool { return e.sched.releaseHold(entry) == "" })
+		replacement = e.rt.byName(string(run.ID))
+		if replacement == nil || replacement == original || replacement.id != original.id || e.entryOf(run.ID) != entry {
+			t.Fatal("the account move did not replace the sandbox on the same entry and runtime ID")
+		}
+	}))
+	if err := e.sched.Release(ctx, run.ID, e.member.ID); !errors.Is(err, ErrSandboxChanged) {
+		t.Errorf("release across an account move = %v, want ErrSandboxChanged", err)
+	}
+	if replacement == nil || e.rt.byName(string(run.ID)) != replacement || replacement.currentState() != "running" {
+		t.Fatal("the replacement sandbox did not stay running")
 	}
 }
 
