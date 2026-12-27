@@ -305,6 +305,9 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 	if err = db.CreateMember(ctx, member); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.SetHostMember(ctx, host.ID, member.ID, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	const image = "aether/member-one:1"
 	if err = db.UpdateMemberImage(ctx, member.ID, image); err != nil {
 		t.Fatal(err)
