@@ -111,6 +111,10 @@ func TestWhatAMachineCannotRunStaysHere(t *testing.T) {
 			o.Base = &domain.LaunchBase{WorkingBranch: "orders", Branch: "main"}
 			return nil
 		}, "it continues an existing branch"},
+		"saved environment without a copy": {domain.HostOn, func(e *testEnv, _ *domain.Host, _ *domain.LaunchOptions) error {
+			e.member.Image = "aether/member-one:1"
+			return nil
+		}, "saved environment"},
 		"limited network": {domain.HostOn, func(_ *testEnv, _ *domain.Host, o *domain.LaunchOptions) error {
 			o.Permission = domain.PermissionIsolated
 			return nil

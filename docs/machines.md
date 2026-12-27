@@ -217,13 +217,15 @@ The dashboard, repositories, members' homes, Environments and the Assistant
 stay on the main server. If it stops, sessions on every machine pause until it
 is back.
 
+Sessions that start from a saved environment (`cfd env save`) run only on
+the main server. If you pin one to a joined machine, the launch is refused.
+
 For now these sessions also run there, and a launch that picks another machine
 for one is refused with the reason:
 
 - a session with more than one repository;
 - a session with limited network access: workspace egress control or the
   Isolated permission;
-- a session that starts from your saved Environment (`cfd env save`);
 - a session with no CPU or memory limit;
 - a subsession that runs beside its parent.
 
