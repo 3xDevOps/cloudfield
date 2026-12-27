@@ -49,15 +49,6 @@ func newMachineEnv(t *testing.T, mode domain.HostMode) (*testEnv, *fakeMachines,
 
 func joinMachine(t *testing.T, e *testEnv, mode domain.HostMode) *domain.Host {
 	t.Helper()
-	h := joinMachineBeforeConsent(t, e, mode)
-	if err := e.db.SetHostMember(t.Context(), h.ID, e.member.ID, true, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	return h
-}
-
-func joinMachineBeforeConsent(t *testing.T, e *testEnv, mode domain.HostMode) *domain.Host {
-	t.Helper()
 	if err := e.db.SetHostJoinCode(t.Context(), "hash", time.Now().Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -1017,22 +1008,5 @@ func TestLaunchAdmissionUsesTheSelectedMachine(t *testing.T) {
 				t.Fatal("asked a joined machine for a local session")
 			}
 		})
-	}
-}
-
-func TestLaunchBeforeMemberAllowsMachine(t *testing.T) {
-	t.Parallel()
-	machines := &fakeMachines{}
-	e := newTestEnv(t, func(c *Config) { c.WorkerSessions, c.Machines = &fakeWorkerSessions{}, machines })
-	h := joinMachineBeforeConsent(t, e, domain.HostOn)
-	machines.answer = string(h.ID)
-	if run, err := e.launchLimited(t, domain.LaunchOptions{}); err != nil || run.ChosenMachine != "" {
-		t.Errorf("automatic launch = %+v, %v; want main machine", run, err)
-	}
-	if _, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(h.ID)}); err == nil || !strings.Contains(err.Error(), "takes no session") {
-		t.Errorf("pinned launch = %v; want refusal", err)
-	}
-	if len(machines.needs) != 0 {
-		t.Error("asked the picker before the member allowed the machine")
 	}
 }

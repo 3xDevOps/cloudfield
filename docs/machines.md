@@ -1,9 +1,8 @@
 # Run sessions on more machines
 
 The **main machine** runs Cloudfield Server, the dashboard and your repositories.
-A cluster is the main machine and the machines joined to it. Each member
-chooses which machines can run their sessions. Only you can give this
-permission, even if someone else is a super admin.
+A cluster is the main machine and the machines joined to it. When an admin
+turns on a joined machine, it can run every member's sessions by default.
 
 **Developer nightly only.** This requires a newer build than v0.12.0.
 
@@ -69,16 +68,6 @@ Over a tailnet it must be a [tagged node](networking.md#joined-machines-on-a-tai
    cfd machine resume <machine>
    ```
 
-4. To run your sessions there, turn on **Run my sessions on this machine**.
-   Or run the following command with the name you chose in step 2.
-
-   ```sh
-   cfd machine allow big-1
-   ```
-
-   Until you allow a machine, your sessions run on the main machine.
-   The administrator of a machine you allow can read your agent logins.
-
 If the join is interrupted, or says that the server did not answer, run
 `sudo cfd-server host join` with the same address again. It finishes the join
 and asks for no other code. A machine belongs to one main machine: it joins
@@ -119,10 +108,15 @@ sessions pause while it restarts.
 
 ## Choose where sessions run
 
-Of the machines you allow and the main machine, the one with the most free
-memory, CPU and disk takes the next session automatically. A
-session stays on the machine it started on. Sessions from before you joined a
-machine stay on the main machine.
+The main machine and the joined machines share new sessions automatically.
+Cloudfield compares how much of each machine's CPU and memory the sessions
+would use after the launch. It takes the higher of those two percentages
+and picks the machine with the lowest result. The main machine wins ties.
+Machines that lack memory or disk space or have reached their session limit
+are skipped.
+
+A session stays on the machine it started on. Sessions from before you joined
+a machine stay on the main machine.
 
 | To | Do this |
 | --- | --- |
@@ -130,7 +124,7 @@ machine stay on the main machine.
 | Use a machine only when a launch picks it | Set **New sessions** to **Only when picked** |
 | Limit its sessions | Set **Session limit**; 0 is no limit |
 | Keep a workspace off it | Untick the workspace under **Workspaces** |
-| Keep your own sessions off it | Turn off **Run my sessions on this machine** or run `cfd machine disallow <machine>`. Sessions already there keep running |
+| Keep your own sessions off it | Turn off **Run my sessions on this machine** in **Settings > Machines**. Sessions already there keep running |
 | Rename it | Use **Name**, or `cfd machine rename <machine> <name>` |
 
 ## Drain a machine

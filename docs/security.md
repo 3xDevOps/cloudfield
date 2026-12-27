@@ -1546,10 +1546,11 @@ machine and forwards it only to the terminal the link appeared in.
 
 ## Joined machines
 
-A [joined machine](machines.md) runs sessions for the main machine, the
-machine your Cloudfield server is installed on. The root user of a joined
-machine can read the logins of the sessions it runs, so join only machines
-you control.
+When an admin joins a machine to the cluster and turns it on, it can run every
+member's sessions by default. As on the main machine, the machine's
+administrator can read the agent logins used there. To keep new sessions off a
+joined machine, turn off **Run my sessions on this machine** in
+**Settings > Machines**.
 
 - It joins only with a code that a super admin makes (`host.join_code`) or
   root prints on the main machine (`sudo cfd-server host join-code`): single
@@ -1722,14 +1723,12 @@ The main machine checks this on every call:
 | Make a join code | a super admin; on the main machine, `sudo cfd-server host join-code` | `host.join_code` |
 | Remove a machine and close its connections | a super admin; on the main machine, `sudo cfd-server host remove <host-id>` once no session is on it | `host.remove` |
 | Keep one workspace off a machine, or allow it again | a super admin | `host.workspace.set` |
-| Allow a machine to run your sessions, or withdraw permission | each member, for their own home only | `host.member.set` |
+| Keep your sessions off a machine, or allow them again | each member, for their own home only | `host.member.set` |
 
 - A new machine takes nothing until a super admin turns it on. Before you do,
   compare the fingerprint the dashboard shows with the one the machine printed
   when it joined.
-- A machine that is on can serve your home only after you allow it. Its
-  administrator can read your agent logins. Nobody else, a super admin
-  included, can turn that on for you. `host.member.set` names no member.
+- Only you can change your own switch. `host.member.set` names no member.
 - The built-in assistant can read a filtered machine list through
   `server_state` but cannot make any of the five changes above.
   Connectors cannot call these methods or `host.list`.

@@ -20,8 +20,8 @@ const WorkersNone = "workers:none"
 // launch. CreateRun stores it, from domain.Run.ChosenMachine, in the
 // transaction that makes the row.
 type RunMachineStore interface {
-	// MachineTakes reports whether the workspace permits the machine and
-	// each member whose home or login the session uses has allowed it.
+	// MachineTakes reports whether neither workspace nor any of members,
+	// whose home or login a session would use, is kept off the machine.
 	MachineTakes(ctx context.Context, machine domain.HostID, workspace domain.WorkspaceID, members ...domain.MemberID) (bool, error)
 	// PlacedMachine is the machine run was given to, and "" for a session
 	// of this server.
@@ -75,14 +75,14 @@ func (d *DB) MachineTakes(ctx context.Context, machine domain.HostID, workspace 
 	for _, m := range members {
 		args = append(args, m)
 	}
-	var allowed bool
+	var refused bool
 	if err := d.db.QueryRowContext(ctx,
-		`SELECT NOT EXISTS (SELECT 1 FROM host_workspaces WHERE host_id = ?1 AND refused = 1 AND workspace_id = ?2)`+
-			strings.Repeat(` AND EXISTS (SELECT 1 FROM host_members WHERE host_id = ?1 AND member_id = ?)`, len(members)),
-		args...).Scan(&allowed); err != nil {
+		`SELECT EXISTS (SELECT 1 FROM host_workspaces WHERE host_id = ?1 AND refused = 1 AND workspace_id = ?2)
+		 OR EXISTS (SELECT 1 FROM host_members WHERE host_id = ?1 AND refused = 1 AND member_id IN (NULL`+strings.Repeat(", ?", len(members))+`))`,
+		args...).Scan(&refused); err != nil {
 		return false, fmt.Errorf("store: read whose sessions machine %s takes: %w", machine, err)
 	}
-	return allowed, nil
+	return !refused, nil
 }
 
 func (d *DB) SavedEnvironments(ctx context.Context) ([]*SavedEnvironment, error) {

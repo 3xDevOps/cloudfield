@@ -27,7 +27,7 @@ function db(dataDir: string, readOnly = true) {
 
 const card = (page: Page) => page.getByRole('region', { name: 'build-box' })
 
-test('a super admin turns a joined host on after comparing its fingerprint, sets who may use it and removes it; a member allows it for their sessions', async ({ page, browser, aether }) => {
+test('a super admin turns a joined host on after comparing its fingerprint, sets who may use it and removes it; a member keeps their sessions off it', async ({ page, browser, aether }) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const bob = await aether.member('bob')
@@ -76,18 +76,20 @@ test('a super admin turns a joined host on after comparing its fingerprint, sets
   await expect(bobHost.getByText(/Only when picked/)).toBeVisible()
   await expect(bobHost.getByRole('radiogroup')).toHaveCount(0)
   await expect(bobHost.getByRole('button', { name: 'Remove…' })).toHaveCount(0)
-  await bobHost.getByRole('switch', { name: 'Run my sessions on this machine' }).click()
-  await expect(bobHost.getByRole('switch', { name: 'Run my sessions on this machine' })).toHaveAttribute('aria-checked', 'true')
+  const mine = bobHost.getByRole('switch', { name: 'Run my sessions on this machine' })
+  await expect(mine).toBeChecked()
+  await mine.click()
+  await expect(mine).not.toBeChecked()
   await bobPage.reload()
-  await expect(card(bobPage).getByRole('switch', { name: 'Run my sessions on this machine' })).toHaveAttribute('aria-checked', 'true')
+  await expect(mine).toHaveAttribute('aria-checked', 'false')
   await context.close()
   const allowed = db(aether.server.dataDir)
-  const homes = allowed.prepare('SELECT COUNT(*) AS n FROM host_members WHERE host_id = ?').get('host-e2etest001') as { n: number }
+  const homes = allowed.prepare('SELECT COUNT(*) AS n FROM host_members WHERE host_id = ? AND refused = 1').get('host-e2etest001') as { n: number }
   allowed.close()
   expect(homes.n).toBe(1)
-  // Bob's switch is his own: Alice's stays off.
+  // Bob's switch is his own: Alice's stays on.
   await page.reload()
-  await expect(card(page).getByRole('switch', { name: 'Run my sessions on this machine' })).toHaveAttribute('aria-checked', 'false')
+  await expect(card(page).getByRole('switch', { name: 'Run my sessions on this machine' })).toBeChecked()
 
   await card(page).getByRole('button', { name: 'Remove…' }).click()
   const remove = page.getByRole('dialog', { name: 'Remove build-box?' })

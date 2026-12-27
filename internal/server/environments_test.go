@@ -16,7 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// A saved environment goes only to machines its owner has allowed.
+// A saved environment follows its owner's sessions unless the owner opts out.
 func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
@@ -74,12 +74,6 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 		slices.Sort(got[0].Machines)
 		if !slices.Equal(got[0].Machines, ids) {
 			t.Errorf("machines = %v, want %v", got[0].Machines, ids)
-		}
-	}
-	want()
-	for _, machine := range []domain.HostID{on, named, off} {
-		if err = db.SetHostMember(ctx, machine, member.ID, true, time.Now()); err != nil {
-			t.Fatal(err)
 		}
 	}
 	want(on, named)
