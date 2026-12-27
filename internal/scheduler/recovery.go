@@ -304,7 +304,7 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 			slog.Warn("scheduler: load sidecar run during recovery", "run", run, "error", err)
 			continue
 		}
-		if !r.Status.Terminal() || elsewhere(r) {
+		if !r.Status.Terminal() || s.leftElsewhere(r) {
 			continue
 		}
 		if err = s.adoptTerminalSidecar(ctx, run); err != nil {
@@ -382,7 +382,7 @@ func (s *Scheduler) cleanupTerminalCreationKeyContainers(ctx context.Context) in
 			continue
 		}
 		for _, r := range runs {
-			if !r.Status.Terminal() || elsewhere(r) {
+			if !r.Status.Terminal() || s.leftElsewhere(r) {
 				continue
 			}
 			if _, err := os.Stat(s.sidecarPath(r.ID)); err == nil || !os.IsNotExist(err) {
@@ -561,6 +561,10 @@ func (s *Scheduler) finishDestroyPending(ctx context.Context, entry *supervised)
 		s.recordCleanupErrorLocked(entry, cleanupLookupError)
 		s.mu.Unlock()
 		return err
+	}
+	if s.joinedLaunch(fresh) && s.heldElsewhere(ctx, fresh) {
+		s.mu.Unlock()
+		return fmt.Errorf("session %s is still waiting for its machine to confirm removal", fresh.ID)
 	}
 	if !fresh.Status.Terminal() {
 		reason := "server restarted"
@@ -1530,8 +1534,9 @@ func (s *Scheduler) entryFromSidecar(r *domain.Run, sc sidecar) *supervised {
 		helper = &helperSandbox{host: sc.HelperHost, links: sc.HelperLinks}
 	}
 	entry := &supervised{
-		runID:  r.ID,
-		helper: helper,
+		runID:     r.ID,
+		onMachine: r.ChosenMachine != "",
+		helper:    helper,
 		// Older sidecars have no workspace scope; the row is the source of truth.
 		workspaceID: r.WorkspaceID,
 		containerID: runtime.ID(sc.ContainerID),

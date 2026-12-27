@@ -168,6 +168,9 @@ type Config struct {
 	// WorkerSessions has workers make the sandboxes of the sessions it
 	// takes; nil has this server make every sandbox.
 	WorkerSessions WorkerSessions
+	// Machines picks the joined machine a new session goes to; nil keeps
+	// every session where WorkerSessions says.
+	Machines Machines
 	// ControllerOnly runs every sandbox on workers. Local CPU and memory
 	// capacity do not limit starts, and the memory guard stays off.
 	ControllerOnly bool
@@ -690,6 +693,7 @@ func (r *credentialUserReservation) blocks(home, login domain.MemberID, user str
 
 // supervised is the in-memory state of one run with a live container.
 type supervised struct {
+	onMachine   bool
 	runID       domain.RunID
 	workspaceID domain.WorkspaceID
 	containerID runtime.ID
@@ -1336,7 +1340,7 @@ func (s *Scheduler) RetainsContainer(ctx context.Context, run domain.RunID) bool
 	if err != nil {
 		return false
 	}
-	if elsewhere(r) {
+	if s.heldElsewhere(ctx, r) {
 		return true
 	}
 	if !r.Status.Terminal() {

@@ -210,8 +210,24 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	write := func(w io.Writer) error {
-		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
+	write := func(w io.Writer) (string, error) {
+		if packErr := h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w); packErr != nil || !h.s.joined {
+			return "", packErr
+		}
+		// The workspace can change after launch. A PR may also have a
+		// different destination from its workspace.
+		engine := h.s.git()
+		if engine == nil {
+			return "", errors.New("the git engine is not started")
+		}
+		checkout, ok, checkoutErr := engine.VMCheckout(r.ID, 0, 0)
+		if checkoutErr != nil {
+			return "", checkoutErr
+		}
+		if !ok || !domain.MachineOriginAllowed(checkout.Origin) {
+			return "", fmt.Errorf("server: session %s has no checkout that can run on a joined machine", r.ID)
+		}
+		return checkout.Origin, nil
 	}
 	if _, _, err = h.s.placer.Reservation(run, generation); errors.Is(err, workerplacement.ErrSuperseded) {
 		// A new pack would look like proof that no earlier create named it.
@@ -225,6 +241,10 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 // StateTarget is where a worker mounts a sandbox's state disk, from this
 // server's own configuration.
 func (h workerHosts) StateTarget() string { return h.s.state.Target }
+
+// StateDirs has every agent run on a joined machine: each directory an
+// agent keeps on its state disk is one of the disk's.
+func (h workerHosts) StateDirs() bool { return h.s.joined }
 
 // Serve serves the home and the sockets files and ports name to the
 // sandbox of generation of run. The streams are given the sum of spec,
@@ -259,8 +279,9 @@ func takes(r *domain.Run) error {
 // answers the worker that holds its sandbox, or store.WorkersNone while
 // none does. One that never had a sandbox and is on no machine becomes a
 // session on workers here, or is refused: with sessions on workers
-// configured this server makes no new sandbox itself. Every other
-// session's row is left as it is.
+// configured this server makes no new sandbox itself, unless they are its
+// joined machines: a session whose launch gave it to none stays here.
+// Every other session's row is left as it is.
 func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, error) {
 	p, err := s.db.WorkerPlacement(ctx, run.ID)
 	switch {
@@ -273,6 +294,14 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 	case run.Spare || run.Machine != "" || run.VMGeneration != 0:
 		return "", nil
 	}
+	if s.joined {
+		// A session of this server keeps generation 0 for ever, so only the
+		// choice stored at its launch tells a new one from an old one.
+		machine, readErr := s.db.PlacedMachine(ctx, run.ID)
+		if readErr != nil || machine == "" {
+			return "", readErr
+		}
+	}
 	if err = takes(run); err != nil {
 		return "", err
 	}
@@ -280,6 +309,20 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 		return "", fmt.Errorf("server: give session %s to the workers: %w", run.ID, err)
 	}
 	return store.WorkersNone, nil
+}
+
+// BackToServer is scheduler.MachineReturns: run, which a launch gave to a
+// joined machine that made nothing for it, is this server's own from here.
+func (s *workerSessions) BackToServer(ctx context.Context, run domain.RunID) error {
+	// Checkout can stage the next generation before the create reserves it.
+	_, generation, err := s.hosts().Machine(ctx, string(run))
+	if err != nil {
+		return err
+	}
+	if err = s.lifecycle.GiveBack(ctx, run); err != nil {
+		return err
+	}
+	return s.packs.forget(string(run), generation)
 }
 
 // Placed is the worker that holds run's sandbox now and that sandbox's
@@ -390,6 +433,7 @@ func (s *workerSessions) hosts() vm.Hosts {
 			Life: s.lifecycle, Class: s.class,
 			EndBy: func(now time.Time) time.Time { return now.Add(s.lifetime) },
 			Dial:  s.dial,
+			Ends:  s.joined,
 		},
 		s: s,
 	}

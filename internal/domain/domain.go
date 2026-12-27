@@ -601,6 +601,9 @@ type LaunchOptions struct {
 	// awake session goes to a person's start first, then the oldest.
 	Unattended bool
 	AskedAt    time.Time
+	// Machine pins the session to the joined machine of that ID, or to
+	// this server as "server"; empty lets the server pick.
+	Machine string
 	// LinearIssueURL is recorded on the run as its Linear issue.
 	LinearIssueURL string
 	// Branch is the name a person gave the session's branch; empty lets
@@ -907,6 +910,16 @@ func ValidOrigin(url string) bool {
 	return scpLikeOrigin.MatchString(url)
 }
 
+// MachineOriginAllowed excludes addresses that may carry credentials from
+// a joined machine's checkout record. The conventional git SSH user is OK.
+func MachineOriginAllowed(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	address := strings.TrimPrefix(strings.TrimPrefix(origin, "ssh://"), "git@")
+	return ValidOrigin(origin) && OriginForNote(address) != ""
+}
+
 // NormalizeOrigin rewrites a github.com SSH origin to its https form, since a
 // run authenticates to github.com over https only. Other hosts are left
 // unchanged: only github.com's https form is known to be the same repository.
@@ -1210,6 +1223,12 @@ type Run struct {
 	// Machine names the machine the session's VM is on; empty is this
 	// server. It is written when the session is created and never changed.
 	Machine string
+	// ChosenMachine is the joined machine the launch gave the session to;
+	// empty is this server, for ever. It is stored with the session's row.
+	// It changes only once that machine is gone (store.MoveRunMachine), or
+	// to this server when the machine never took the session
+	// (store.ReturnRunToServer).
+	ChosenMachine HostID
 	// VMGeneration grows each time the session's VM is created anew.
 	VMGeneration int64
 	// OutcomeUnseen is true while a run an agent's report finished
@@ -1294,6 +1313,9 @@ type Run struct {
 	// InPerson is set on a run being launched by its member in person
 	// (WithInPerson); it is not stored.
 	InPerson bool `json:"-"`
+	// PinnedMachine is set on a run whose launch named its machine; it is
+	// not stored.
+	PinnedMachine bool `json:"-"`
 	// HarnessSessionID is the agent's own session id, which a driver records
 	// so a reopened run can resume the same conversation. Empty until a
 	// driver records one.

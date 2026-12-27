@@ -16,11 +16,12 @@ import (
 
 // Hosts is the sessions on workers as a server's VM runtime reaches the
 // machines that run VMs for it (vm.Hosts). A session with no placement on
-// workers is not its: Machine answers no machine for it. Every field is
-// set.
+// workers is not its: Machine answers no machine for it. Every field but
+// Ends is set.
 //
 // A sandbox on a worker is made, started, paused, resumed and stopped
-// through it and never removed: it leaves its worker by a Release alone.
+// through it and never removed: it leaves its worker by a Release alone,
+// which a destroy asks for where Ends is set (Lifecycle.End).
 // A create is the session's first, with its checkout made anew, only
 // while no worker ever made a sandbox of it; every later one is a return
 // from the release the session's record keeps, or is refused.
@@ -33,6 +34,9 @@ type Hosts struct {
 	// Dial opens a stream to port of the sandbox of generation of run on
 	// worker, on a link admitted for the Lifecycle's scope now.
 	Dial func(ctx context.Context, worker string, run domain.RunID, generation int64, port uint32) (net.Conn, error)
+	// Ends has a destroy take the sandbox off its worker. Unset, a destroy
+	// is refused.
+	Ends bool
 }
 
 var _ vm.Hosts = Hosts{}
@@ -109,6 +113,10 @@ func (h Hosts) Call(ctx context.Context, _ domain.HostID, req *hostpb.CallReques
 	case "stop":
 		_, err = h.Life.Stop(ctx, run)
 	default:
+		if req.GetOp() == "destroy" && h.Ends {
+			err = h.Life.End(ctx, run)
+			break
+		}
 		err = fmt.Errorf("%w: a sandbox on a worker takes no %q from its controller: it leaves by a release", ErrRefused, req.GetOp())
 	}
 	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}

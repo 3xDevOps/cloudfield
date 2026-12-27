@@ -25,6 +25,18 @@ type ID string
 // FindByCreationKey when no container carries the key.
 var ErrNotFound = errors.New("runtime: container not found")
 
+// MachineListError means the machine could not say which VMs it runs.
+type MachineListError struct {
+	Host string
+	Err  error
+}
+
+func (e *MachineListError) Error() string {
+	return fmt.Sprintf("vm runtime: list the VMs of machine %s: %v", e.Host, e.Err)
+}
+
+func (e *MachineListError) Unwrap() error { return e.Err }
+
 // ErrValuesChanged reports a VM that no longer holds the values of its
 // named variables as they were written when it was made: it starts no
 // process, now or at a later try.

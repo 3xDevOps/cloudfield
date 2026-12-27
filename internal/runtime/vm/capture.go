@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -28,7 +29,7 @@ var captureMain = []string{"/bin/sh", "-c", "exec sleep infinity"}
 // way its session's processes stay frozen if they were.
 func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 	if v, ok := r.onHost(id); ok {
-		return v.notHere("capture")
+		return r.remote.capture(ctx, v)
 	}
 	key, ok := vmKey(id)
 	if !ok {
@@ -77,6 +78,23 @@ func (r *Runtime) BootForCapture(ctx context.Context, id runtime.ID) error {
 		return nil
 	}
 	return r.vms.startLocked(ctx, key)
+}
+
+// capture is BootForCapture of a VM on another machine. A session that
+// sleeps there has its processes frozen and its guest up, whose git service
+// answers, and so does that of one whose Main has exited while its VM is
+// up: each stays as it is. A VM that is off is not booted there yet.
+func (m *remote) capture(ctx context.Context, v *remoteVM) error {
+	st, err := m.up(ctx, v, "capture")
+	switch {
+	case errors.Is(err, guest.ErrVMNotRunning):
+		return errors.Join(v.notHere("boot"), err)
+	case err != nil:
+		return err
+	case st.GetFrozen() || len(st.GetHolds()) > 0:
+		return fmt.Errorf("vm runtime: capture VM %s on machine %s: the machine holds it", v.run, v.host)
+	}
+	return nil
 }
 
 // CaptureCold reports whether id runs captureMain, as its record says.

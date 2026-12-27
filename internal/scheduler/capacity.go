@@ -195,6 +195,27 @@ func (s *Scheduler) reserveLaunch(ctx context.Context, run domain.RunID, retry b
 	return s.reserve(ctx, &memoryClaim{bytes: startupMemoryBytes, op: op, run: run, reclaim: reclaim, admitted: true})
 }
 
+// reserveRestart keeps a start admitted through the rebuild. Only a
+// sandbox on this server needs a reservation of its memory and disk.
+func (s *Scheduler) reserveRestart(ctx context.Context, run domain.RunID) (func(), error) {
+	admitted, err := s.admitStart(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.Machines != nil {
+		machine, readErr := s.cfg.Store.PlacedMachine(ctx, run)
+		if readErr != nil {
+			admitted()
+			return nil, readErr
+		}
+		if machine != "" {
+			return admitted, nil
+		}
+	}
+	defer admitted()
+	return s.reserveLaunch(ctx, run, false, nil)
+}
+
 // reserveWake admits the wake of a sleeping container: a saved VM must fit
 // the memory its restore loads back, and the disk needs startupDiskBytes
 // free that no write under way has booked, but not the reserve.
@@ -211,6 +232,21 @@ func (s *Scheduler) reserveWake(ctx context.Context, run domain.RunID, cid runti
 // alone, as a wake: disk reclaim runs that boot to free checkouts, so it
 // neither waits on disk nor saves idle VMs.
 func (s *Scheduler) reserveBoot(ctx context.Context, run domain.RunID, cid runtime.ID) (func(), error) {
+	if s.cfg.Machines != nil {
+		machine, err := s.cfg.Store.PlacedMachine(ctx, run)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errBootHeld, err)
+		}
+		if machine != "" {
+			// The machine checks its running VM. Only the update and
+			// compute holds apply here, not a local VM's memory claim.
+			release, err := s.admitStart(ctx)
+			if err != nil && !errors.Is(err, ErrServerUpdating) {
+				return nil, fmt.Errorf("%w: %w", errBootHeld, err)
+			}
+			return release, err
+		}
+	}
 	claim := s.wakeClaim(ctx, cid)
 	claim.op, claim.run = opBoot, run
 	return s.reserveCaptureBoot(ctx, claim)

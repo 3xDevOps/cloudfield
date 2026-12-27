@@ -10,11 +10,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-// WorkersNone is runs.machine of a session on workers while no worker
-// holds its VM. It is no worker's name and no joined machine's ID: neither
-// holds a colon.
-const WorkersNone = "workers:none"
-
 // The states of a session on workers.
 const (
 	// WorkerUnplaced is a session no machine holds.
@@ -144,8 +139,9 @@ func (d *DB) ReserveWorkerGeneration(ctx context.Context, run domain.RunID, expe
 
 // PlaceRunOnWorker moves a session that is placing at generation to
 // placed on worker. A session already placed there at that generation is
-// left as it is. ErrConflict is any other session, and a worker whose
-// name is a joined machine's ID.
+// left as it is. ErrConflict is any other session. One given to a joined
+// machine is placed only there, while it is neither removed nor lost, and
+// any other never on a joined machine.
 func (d *DB) PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error {
 	if worker == "" || worker == WorkersNone {
 		return errors.New("store: place a session on a worker: no worker is named")
@@ -154,8 +150,11 @@ func (d *DB) PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation 
 		moved, err := changed(tx.ExecContext(ctx,
 			`UPDATE runs SET machine = ? WHERE id = ? AND vm_generation = ? AND machine = ?
 			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ?)
-			 AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.id = ?)`,
-			worker, run, generation, WorkersNone, WorkerPlacing, worker))
+			 AND CASE WHEN EXISTS (SELECT 1 FROM run_machines m WHERE m.run_id = runs.id)
+				THEN EXISTS (SELECT 1 FROM run_machines m JOIN hosts h ON h.id = m.machine
+					WHERE m.run_id = runs.id AND m.machine = ? AND h.removed_at IS NULL AND h.lost_at IS NULL)
+				ELSE NOT EXISTS (SELECT 1 FROM hosts h WHERE h.id = ?) END`,
+			worker, run, generation, WorkersNone, WorkerPlacing, worker, worker))
 		if err != nil {
 			return false, err
 		}
@@ -198,6 +197,45 @@ func (d *DB) UnplaceRun(ctx context.Context, run domain.RunID, generation int64,
 		_, err = tx.ExecContext(ctx,
 			`UPDATE worker_placements SET state = ?, cause = ?, changed_at = ? WHERE run_id = ?`, WorkerUnplaced, cause, at, run)
 		return true, err
+	})
+}
+
+// UnplaceUnstartedRun unplaces a session placed at generation whose VM its
+// worker removed before it ever started. The session is as it was before
+// that VM's create: its next VM is made anew, or from the last confirmed
+// release where there is one.
+func (d *DB) UnplaceUnstartedRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		moved, err := changed(tx.ExecContext(ctx,
+			`UPDATE runs SET machine = ? WHERE id = ? AND vm_generation = ?
+			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ? AND p.made = ?)`,
+			WorkersNone, run, generation, WorkerPlaced, generation))
+		if err != nil || !moved {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, cause = ?, changed_at = ?,
+				made = COALESCE((SELECT generation FROM worker_returns r WHERE r.run_id = worker_placements.run_id), 0)
+			 WHERE run_id = ?`, WorkerUnplaced, cause, at, run)
+		return true, err
+	})
+}
+
+// ReturnRunToServer makes a session that no worker ever made a VM of this
+// server's own, for ever: it keeps no placement and no machine. ErrConflict
+// is a session that is not unplaced, or one that had a VM.
+func (d *DB) ReturnRunToServer(ctx context.Context, run domain.RunID, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, _ int64) (bool, error) {
+		gone, err := changed(tx.ExecContext(ctx,
+			`DELETE FROM worker_placements WHERE run_id = ? AND state = ? AND made = 0
+			 AND NOT EXISTS (SELECT 1 FROM worker_returns r WHERE r.run_id = worker_placements.run_id)`, run, WorkerUnplaced))
+		if err != nil || !gone {
+			return false, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM run_machines WHERE run_id = ?`, run); err != nil {
+			return false, err
+		}
+		return changed(tx.ExecContext(ctx, `UPDATE runs SET machine = '', vm_generation = 0 WHERE id = ? AND machine = ?`, run, WorkersNone))
 	})
 }
 

@@ -528,8 +528,14 @@ func TestACommandInAVMOnAnotherMachineRunsAsItsSession(t *testing.T) {
 		t.Errorf("exec in a paused VM = %v", err)
 	}
 	hosts.exit(0)
+	if _, err = r.Git(t.Context(), "run-a"); err != nil {
+		t.Errorf("git of an ended session whose VM is up = %v", err)
+	}
+	hosts.mu.Lock()
+	hosts.vms["run-a"].UnitActive = false
+	hosts.mu.Unlock()
 	if _, err = r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
-		t.Errorf("git of an ended VM = %v", err)
+		t.Errorf("git of a VM that is off = %v", err)
 	}
 	if _, err = r.Freeze(id); !errors.Is(err, errNotHere) {
 		t.Errorf("freeze = %v", err)
@@ -596,17 +602,27 @@ func TestARoutedExecRefusesAFrozenHostGroup(t *testing.T) {
 func TestRemoteGitSurfacesATransientListFailure(t *testing.T) {
 	h := newHarness(t)
 	hosts := newFakeHosts("run-a")
-	r, _ := bootedRemoteRun(t, h, hosts)
+	r, id := bootedRemoteRun(t, h, hosts)
 	// A transient List failure of a live VM must not read as not running, or
 	// Files would serve its old recorded tree as if it were current.
 	hosts.mu.Lock()
-	hosts.listFails = 1
+	hosts.listFails = 2
 	hosts.mu.Unlock()
-	if _, err := r.Git(t.Context(), "run-a"); err == nil || errors.Is(err, guest.ErrVMNotRunning) {
-		t.Fatalf("git on a transient List failure = %v; want a surfaced error, not ErrVMNotRunning", err)
+	if _, err := r.Git(t.Context(), "run-a"); !errors.As(err, new(*runtime.MachineListError)) || errors.Is(err, guest.ErrVMNotRunning) {
+		t.Errorf("git on a transient List failure = %v; want a machine list error", err)
 	}
-	// Once the VM has definitively ended, git reports it not running.
+	if err := r.BootForCapture(t.Context(), id); !errors.As(err, new(*runtime.MachineListError)) {
+		t.Errorf("capture on a transient List failure = %v; want a machine list error", err)
+	}
+	// Once Main has exited the VM stays up for the work on its checkout, and
+	// its git answers. Once it is off, git reports it not running.
 	hosts.exit(0)
+	if _, err := r.Git(t.Context(), "run-a"); err != nil {
+		t.Errorf("git of a VM whose Main exited = %v; want it to answer", err)
+	}
+	hosts.mu.Lock()
+	hosts.vms["run-a"].UnitActive = false
+	hosts.mu.Unlock()
 	if _, err := r.Git(t.Context(), "run-a"); !errors.Is(err, guest.ErrVMNotRunning) {
 		t.Errorf("git of an ended VM = %v; want ErrVMNotRunning", err)
 	}

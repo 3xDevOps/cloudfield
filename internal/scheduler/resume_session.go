@@ -96,6 +96,9 @@ func (s *Scheduler) ResumeSession(ctx context.Context, run domain.RunID, actor d
 	var login *resumeLogin
 	if opts.Account != nil && *opts.Account != old.Account() {
 		login = &resumeLogin{account: *opts.Account}
+		if err = s.machineAccount(ctx, old, login.account.Member); err != nil {
+			return nil, err
+		}
 		if login.perUse, err = s.LoginPerUse(ctx, old.HomeMember(), login.account, old.Harness); err != nil {
 			return nil, err
 		}
@@ -143,13 +146,7 @@ func (s *Scheduler) resumeFresh(ctx context.Context, run domain.RunID, actor dom
 	if err != nil {
 		return nil, err
 	}
-	admitted, err := s.admitStart(ctx)
-	if err != nil {
-		awake.release()
-		return nil, err
-	}
-	reserved, err := s.reserveLaunch(ctx, run, false, nil)
-	admitted()
+	reserved, err := s.reserveRestart(ctx, run)
 	if err != nil {
 		awake.release()
 		return nil, err

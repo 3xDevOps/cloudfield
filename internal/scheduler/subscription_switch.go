@@ -101,6 +101,9 @@ func (s *Scheduler) checkSubscriptionLogin(ctx context.Context, run *domain.Run,
 	if account.Member != runLauncher(run) || !personalAccount(run) {
 		return errForeignAccount
 	}
+	if err := s.machineAccount(ctx, run, account.Member); err != nil {
+		return err
+	}
 	if run.ParentRunID != "" && !run.Detached {
 		settings, err := s.cfg.Store.ChildSettings(ctx, run.MemberID)
 		if err != nil {

@@ -166,9 +166,9 @@ func localCall(l *Local) func(string, json.RawMessage) *protocol.Error {
 	}
 }
 
-// A super admin sees each host's allowed workspaces and a member does not;
-// each member's own switch is theirs alone, and nobody's call sets
-// another's.
+// A host takes every workspace and member until one is refused. A super
+// admin sees each host's allowed workspaces and a member does not; each
+// member's own switch is theirs alone, and nobody's call sets another's.
 func TestHostListShapesForTheCaller(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
@@ -176,18 +176,23 @@ func TestHostListShapesForTheCaller(t *testing.T) {
 	_, bob := addMember(t, e, "Bob", domain.RoleCollaborator, false)
 	h := joinTestHost(t, e, "box")
 	super, member := e.srv.Local(e.member.ID), e.srv.Local(bob.ID)
-	raw, perr := hostCall(t, super, protocol.MethodHostWorkspaceSet,
-		protocol.HostWorkspaceSetParams{HostID: string(h.ID), WorkspaceID: string(e.ws.ID), Allowed: true})
-	if perr != nil {
-		t.Fatal(perr)
+	if unset := listHostsAs(t, member); len(unset) != 1 || !unset[0].HomeAllowed {
+		t.Fatalf("host.list before anyone answered = %+v; want the home allowed", unset)
 	}
-	var set protocol.Host
-	if err := json.Unmarshal(raw, &set); err != nil || !slices.Equal(set.Workspaces, []string{string(e.ws.ID)}) {
-		t.Fatalf("host.workspace.set = %s, %v", raw, err)
+	for _, allowed := range []bool{false, true} {
+		raw, perr := hostCall(t, super, protocol.MethodHostWorkspaceSet,
+			protocol.HostWorkspaceSetParams{HostID: string(h.ID), WorkspaceID: string(e.ws.ID), Allowed: allowed})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var set protocol.Host
+		if err := json.Unmarshal(raw, &set); err != nil || slices.Contains(set.Workspaces, string(e.ws.ID)) != allowed {
+			t.Fatalf("host.workspace.set to %v = %s, %v", allowed, raw, err)
+		}
 	}
 	// A member_id in the params is not a field: Bob's call sets Bob's.
 	if _, perr := member.Call(context.Background(), protocol.MethodHostMemberSet,
-		json.RawMessage(`{"host_id":"`+string(h.ID)+`","allowed":true,"member_id":"`+string(e.member.ID)+`"}`)); perr != nil {
+		json.RawMessage(`{"host_id":"`+string(h.ID)+`","allowed":false,"member_id":"`+string(e.member.ID)+`"}`)); perr != nil {
 		t.Fatal(perr)
 	}
 	for method, params := range map[string]string{
@@ -203,12 +208,12 @@ func TestHostListShapesForTheCaller(t *testing.T) {
 		}
 	}
 	mine := listHostsAs(t, member)
-	if len(mine) != 1 || !mine[0].HomeAllowed || mine[0].Workspaces != nil || mine[0].Link != protocol.HostLinkNever ||
+	if len(mine) != 1 || mine[0].HomeAllowed || mine[0].Workspaces != nil || mine[0].Link != protocol.HostLinkNever ||
 		mine[0].Mode != string(domain.HostJoined) || !strings.HasPrefix(mine[0].Fingerprint, "SHA256:") {
 		t.Fatalf("member's host.list = %+v", mine)
 	}
 	theirs := listHostsAs(t, super)
-	if len(theirs) != 1 || theirs[0].HomeAllowed || !slices.Equal(theirs[0].Workspaces, []string{string(e.ws.ID)}) {
+	if len(theirs) != 1 || !theirs[0].HomeAllowed || !slices.Equal(theirs[0].Workspaces, []string{string(e.ws.ID)}) {
 		t.Fatalf("super admin's host.list = %+v", theirs)
 	}
 	mode := "joined"
@@ -299,5 +304,13 @@ func TestHostWireShapesTheLinkState(t *testing.T) {
 	}
 	if link.Report.VMHostError != "open /dev/kvm: permission denied" {
 		t.Fatal("wire changed the link's own report")
+	}
+}
+
+func TestAHostShowsHowManySessionsItHolds(t *testing.T) {
+	t.Parallel()
+	v := hostView{sessions: map[domain.HostID]int{"host-a": 5}}
+	if a, b := v.wire(&domain.Host{ID: "host-a"}, HostLinkState{}), v.wire(&domain.Host{ID: "host-b"}, HostLinkState{}); a.Sessions != 5 || b.Sessions != 0 {
+		t.Fatalf("sessions = %d and %d; want 5 and 0", a.Sessions, b.Sessions)
 	}
 }

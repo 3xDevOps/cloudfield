@@ -33,21 +33,30 @@ type relay struct {
 // caller rather than its wait.
 func (e *engine) relay(key string, port uint32, hostPath string) error {
 	e.stopRelay(key)
+	vsock := e.path(key, vsockSocket)
+	r, err := newRelay(key, func(ctx context.Context) (net.Conn, error) { return guest.DialServed(ctx, vsock, port) }, hostPath)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.relays[key] = r
+	e.mu.Unlock()
+	return nil
+}
+
+// newRelay is a relay from hostPath to the socket dial reaches in VM key.
+func newRelay(key string, dial guest.Dialer, hostPath string) (*relay, error) {
 	_ = os.Remove(hostPath)
 	probe, err := net.Listen("unix", hostPath)
 	if err != nil {
-		return fmt.Errorf("vm runtime: listen for the socket of VM %s: %w", key, err)
+		return nil, fmt.Errorf("vm runtime: listen for the socket of VM %s: %w", key, err)
 	}
 	_ = probe.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &relay{cancel: cancel, done: make(chan struct{})}
-	e.mu.Lock()
-	e.relays[key] = r
-	e.mu.Unlock()
-	vsock := e.path(key, vsockSocket)
 	go func() {
 		defer close(r.done)
-		if !awaitServed(ctx, vsock, port) {
+		if !awaitServed(ctx, dial) {
 			return
 		}
 		_ = os.Remove(hostPath)
@@ -67,10 +76,10 @@ func (e *engine) relay(key string, port uint32, hostPath string) error {
 			if err != nil {
 				return
 			}
-			go relayConn(ctx, conn, vsock, port)
+			go relayConn(ctx, conn, dial)
 		}
 	}()
-	return nil
+	return r, nil
 }
 
 // relayErr is why key's relay has no host socket, if it failed to make one.
@@ -89,10 +98,10 @@ func (e *engine) relayErr(key string) error {
 	return nil
 }
 
-func awaitServed(ctx context.Context, vsock string, port uint32) bool {
+func awaitServed(ctx context.Context, dial guest.Dialer) bool {
 	for {
 		dialCtx, cancel := context.WithTimeout(ctx, relayDialTimeout)
-		conn, err := guest.DialServed(dialCtx, vsock, port)
+		conn, err := dial(dialCtx)
 		cancel()
 		if err == nil {
 			_ = conn.Close()
@@ -106,10 +115,10 @@ func awaitServed(ctx context.Context, vsock string, port uint32) bool {
 	}
 }
 
-func relayConn(ctx context.Context, conn net.Conn, vsock string, port uint32) {
+func relayConn(ctx context.Context, conn net.Conn, dial guest.Dialer) {
 	defer func() { _ = conn.Close() }()
 	dialCtx, cancel := context.WithTimeout(ctx, relayDialTimeout)
-	vm, err := guest.DialServed(dialCtx, vsock, port)
+	vm, err := dial(dialCtx)
 	cancel()
 	if err != nil {
 		return

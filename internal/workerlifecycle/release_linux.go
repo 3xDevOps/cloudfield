@@ -45,12 +45,17 @@ type Work struct {
 // with its answer lost, has removed the sandbox and keeps no record of
 // that create, and answers the same operation with its confirmation.
 func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (workerrelease.Confirmation, error) {
-	none := workerrelease.Confirmation{}
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
-		return none, err
+		return workerrelease.Confirmation{}, err
 	}
 	defer release()
+	return l.release(ctx, run, work)
+}
+
+// release is Release for a caller that holds run.
+func (l *Lifecycle) release(ctx context.Context, run domain.RunID, work Work) (workerrelease.Confirmation, error) {
+	none := workerrelease.Confirmation{}
 	p, err := l.cfg.Records.WorkerPlacement(ctx, run)
 	if err != nil {
 		return none, err

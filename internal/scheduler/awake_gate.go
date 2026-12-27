@@ -191,7 +191,7 @@ func (s *Scheduler) awakeByState() []domain.AwakeSession {
 		if e.spare != nil || e.gone || stopped || e.status.Terminal() {
 			continue
 		}
-		out = append(out, domain.AwakeSession{Run: e.runID, Member: e.memberID, Since: e.startedAt, Working: s.liveFactsLocked(e).busy != ""})
+		out = append(out, domain.AwakeSession{Run: e.runID, Member: e.memberID, Since: e.startedAt, OnMachine: e.onMachine, Working: s.liveFactsLocked(e).busy != ""})
 	}
 	return out
 }
@@ -299,8 +299,8 @@ func (h awakeHold) release() {
 
 // countAwake holds an awake session for a wake from memory, which is never
 // refused, until the session's state shows it awake.
-func (s *Scheduler) countAwake(run domain.RunID, member domain.MemberID) awakeHold {
-	hold := awakeHold{s: s, session: &domain.AwakeSession{Run: run, Member: member, Since: time.Now().UTC(), Working: true}}
+func (s *Scheduler) countAwake(run *domain.Run) awakeHold {
+	hold := awakeHold{s: s, session: &domain.AwakeSession{Run: run.ID, Member: run.HomeMember(), OnMachine: run.ChosenMachine != "", Since: time.Now().UTC(), Working: true}}
 	s.awake.mu.Lock()
 	s.awake.admitted[hold.session] = struct{}{}
 	s.awake.mu.Unlock()
@@ -351,10 +351,14 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 	if err != nil {
 		return awakeHold{}, err
 	}
-	cores, physical := hostCores()
-	if s.checkoutRescuer() != nil {
-		settings.HostCPUReserve++
+	if kind != awakeLaunch && s.cfg.Machines != nil && ask.Run != "" {
+		machine, readErr := s.cfg.Store.PlacedMachine(ctx, ask.Run)
+		if readErr != nil {
+			return awakeHold{}, readErr
+		}
+		ask.OnMachine = machine != ""
 	}
+	cores := s.awakeRefusal(settings)
 	g := &s.awake
 	g.mu.Lock()
 	waited := g.waiting[ask.Run]
@@ -362,7 +366,8 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		ask.AskedAt = cmp.Or(waited.ask.AskedAt, now)
 	}
 	awake := s.awakeLocked()
-	refusal := &AwakeRefusal{Awake: len(awake), Limit: limit, Cores: cores, Threads: !physical, Floor: settings.CPUFloor, Reserve: settings.HostCPUReserve}
+	refusal := &AwakeRefusal{Limit: limit, Awake: len(awake)}
+	localFull := !s.cfg.ControllerOnly && cores.lacksCores(awake)
 	var over int
 	if braked {
 		// A start a brake holds takes no place in the order: its queue
@@ -382,10 +387,9 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		refusal = nil
 	case limit > 0 && len(awake) >= limit:
 		over = len(awake) - limit + 1
-	// A controller's sessions run on workers and take none of its cores.
-	case !s.cfg.ControllerOnly && settings.CPUFloor > 0 && (len(awake)+1)*millicores(settings.CPUFloor) > cores*1000-millicores(settings.HostCPUReserve):
-		refusal.Room, over = true, 1
-	case g.firstLocked(ask, awake, now, settings.Wait(), brakes) != ask.Run:
+	case !ask.OnMachine && localFull:
+		refusal, over = cores, 1
+	case g.firstLocked(ask, awake, now, settings.Wait(), brakes, localFull) != ask.Run:
 		refusal.Behind = true
 	default:
 		refusal = nil
@@ -399,12 +403,12 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 		}
 		g.mu.Unlock()
 		if over > 0 {
-			s.yieldAwake(over)
+			s.yieldAwake(over, refusal.Room)
 		}
 		return awakeHold{}, refusal
 	}
 	delete(g.waiting, ask.Run)
-	hold := awakeHold{s: s, ask: ask, session: &domain.AwakeSession{Run: ask.Run, Member: ask.Member, Since: now, Working: true}}
+	hold := awakeHold{s: s, ask: ask, session: &domain.AwakeSession{Run: ask.Run, Member: ask.Member, Since: now, Working: true, OnMachine: ask.OnMachine}}
 	if kind == awakeLaunch {
 		hold.charge = &startCharge{at: now, braked: braked, people: g.people}
 	}
@@ -420,6 +424,56 @@ func (s *Scheduler) takeAwake(ctx context.Context, ask domain.StartAsk, kind awa
 	g.mu.Unlock()
 	s.noteAwake("admitted")
 	return hold, nil
+}
+
+func (s *Scheduler) awakeRefusal(settings domain.AwakeSettings) *AwakeRefusal {
+	cores, physical := hostCores()
+	if s.checkoutRescuer() != nil {
+		settings.HostCPUReserve++
+	}
+
+	return &AwakeRefusal{Limit: awakeLimit(settings), Cores: cores, Threads: !physical, Floor: settings.CPUFloor, Reserve: settings.HostCPUReserve}
+}
+
+func (r *AwakeRefusal) lacksCores(awake []domain.AwakeSession) bool {
+	if r.Floor == 0 {
+		return false
+	}
+	local := 0
+	for _, h := range awake {
+		if !h.OnMachine {
+			local++
+		}
+	}
+	if (local+1)*millicores(r.Floor) <= r.Cores*1000-millicores(r.Reserve) {
+		return false
+	}
+	r.Awake, r.Room = local, true
+	return true
+}
+
+// A launch coming back from a machine already holds an awake session.
+// Claim its local cores under the same lock as a new launch, whether
+// it has a supervised entry yet or only the admission.
+func (s *Scheduler) takeLocalCores(ctx context.Context, entry *supervised, hold awakeHold) error {
+	settings, err := s.AwakeSettings(ctx)
+	if err != nil {
+		return err
+	}
+	refusal := s.awakeRefusal(settings)
+	s.awake.mu.Lock()
+	defer s.awake.mu.Unlock()
+	if !s.cfg.ControllerOnly && refusal.lacksCores(s.awakeLocked()) {
+		return refusal
+	}
+	if entry != nil {
+		s.mu.Lock()
+		entry.onMachine = false
+		s.mu.Unlock()
+	} else if hold.session != nil {
+		hold.session.OnMachine = false
+	}
+	return nil
 }
 
 // checkCPUFloor refuses a new session whose own CPU limit, override over
@@ -557,10 +611,12 @@ func (s *Scheduler) wakeWaiting() {
 		slog.Warn("scheduler: awake: read the start limits to wake the sessions that wait", "error", err)
 		return
 	}
+	cores := s.awakeRefusal(settings)
 	now := time.Now().UTC()
 	g := &s.awake
 	g.mu.Lock()
 	awake := s.awakeLocked()
+	localFull := !s.cfg.ControllerOnly && cores.lacksCores(awake)
 	free := 1
 	if limit := awakeLimit(settings); limit > 0 {
 		free = limit - len(awake)
@@ -572,22 +628,34 @@ func (s *Scheduler) wakeWaiting() {
 		holders[h.Run] = true
 	}
 	var turn []domain.StartAsk
+	yieldLocal := false
 	for _, ask := range orderStarts(g.eligibleLocked(now, settings.Wait(), brakes), members, g.people) {
 		// Reattaching to a still-running VM needs no additional place,
 		// even when an earlier cold start must wait for one.
+		w := g.waiting[ask.Run]
+		retry := w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap
 		if !holders[ask.Run] {
 			if free <= 0 {
 				continue
 			}
+			if s.cfg.Machines != nil && w.blockedHere(now, localFull) {
+				// A waiting wake can ask an idle local session to yield
+				// without taking the place a joined machine can use.
+				yieldLocal = yieldLocal || (retry && localFull)
+				continue
+			}
 			free--
 		}
-		if w := g.waiting[ask.Run]; w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap {
+		if retry {
 			w.trying, w.tried = true, now
 			g.waiting[ask.Run] = w
 			turn = append(turn, ask)
 		}
 	}
 	g.mu.Unlock()
+	if yieldLocal {
+		s.yieldAwake(1, true)
+	}
 	for _, ask := range turn {
 		go s.wakeWaited(ask)
 	}
@@ -622,21 +690,28 @@ func (s *Scheduler) wakeWaited(ask domain.StartAsk) {
 	}
 }
 
+// A local start waiting for room, or a wake backing off after a
+// capacity refusal, keeps its place but cannot use a joined machine.
+func (w awakeWait) blockedHere(now time.Time, localFull bool) bool {
+	return !w.ask.OnMachine && (localFull || w.ask.LocalRefusal || w.wake && !w.trying && now.Sub(w.tried) < returnRetryGap)
+}
+
 // firstLocked is the start a free awake session goes to, of ask and the
 // starts that wait: a person's before an unattended one, then the member's
 // with the fewest awake sessions, then the oldest. After
 // peopleBeforeUnattended starts for people in a row, the first unattended
 // one goes. Caller holds g.mu.
-func (g *awakeGate) firstLocked(ask domain.StartAsk, awake []domain.AwakeSession, now time.Time, wait time.Duration, brakes []startBrake) domain.RunID {
+func (g *awakeGate) firstLocked(ask domain.StartAsk, awake []domain.AwakeSession, now time.Time, wait time.Duration, brakes []startBrake, localFull bool) domain.RunID {
 	members := map[domain.MemberID]int{}
 	for _, h := range awake {
 		members[h.Member]++
 	}
 	asks := []domain.StartAsk{ask}
 	for _, w := range g.eligibleLocked(now, wait, brakes) {
-		if w.Run != ask.Run {
-			asks = append(asks, w)
+		if w.Run == ask.Run || ask.OnMachine && g.waiting[w.Run].blockedHere(now, localFull) {
+			continue
 		}
+		asks = append(asks, w)
 	}
 	return orderStarts(asks, members, g.people)[0].Run
 }
@@ -719,7 +794,9 @@ func (s *Scheduler) StartOrder(ctx context.Context, queue string, asks []domain.
 		}
 		var ranked, held []domain.StartAsk
 		for _, ask := range asks {
-			_, has := g.waiting[ask.Run]
+			previous, has := g.waiting[ask.Run]
+			// A queue's list can omit the placement known at its last try.
+			ask.OnMachine = ask.OnMachine || previous.ask.OnMachine
 			if settings.StartBrakes && !has && g.waitingCapLocked(ask, limit, now, settings.Wait()) != nil {
 				held = append(held, ask)
 				continue
@@ -764,7 +841,7 @@ func (s *Scheduler) StartWaits(ctx context.Context, queue string, ask domain.Sta
 // until n sleep or are on their way to. A session that works is never put
 // to sleep to make room, and one that stays awake after all leaves the next
 // to yield.
-func (s *Scheduler) yieldAwake(n int) {
+func (s *Scheduler) yieldAwake(n int, localOnly bool) {
 	now := time.Now().UTC()
 	type lingering struct {
 		c     sleepCandidate
@@ -773,6 +850,9 @@ func (s *Scheduler) yieldAwake(n int) {
 	var idle []lingering
 	s.mu.Lock()
 	for _, e := range s.runs {
+		if localOnly && e.onMachine {
+			continue
+		}
 		if e.sleeping && e.spare == nil {
 			n--
 		}
@@ -792,6 +872,7 @@ func (s *Scheduler) yieldAwake(n int) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		needed := n
 		for _, l := range idle {
 			if n == 0 {
 				break
@@ -800,7 +881,9 @@ func (s *Scheduler) yieldAwake(n int) {
 				n--
 			}
 		}
-		s.noteAwake("asleep")
+		if n < needed {
+			s.noteAwake("asleep")
+		}
 	}()
 }
 

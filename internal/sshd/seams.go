@@ -63,7 +63,7 @@ func launchWithOptions(ctx context.Context, runs RunController, workspace domain
 	if launcher, ok := runs.(RunLauncherWithOptions); ok {
 		return launcher.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)
 	}
-	if harness == "codex" && opts.AccountLogin.Added() || opts.Intent || opts.Base != nil || opts.CachedBase != "" || opts.Model != "" || opts.Effort != "" || len(opts.ExtraWorkspaces) > 0 || opts.Limits != (domain.RunLimits{}) || opts.LinearIssueURL != "" || opts.Branch != "" || (opts.Permission != "" && opts.Permission != domain.PermissionDefault) {
+	if harness == "codex" && opts.AccountLogin.Added() || opts.Intent || opts.Base != nil || opts.CachedBase != "" || opts.Model != "" || opts.Effort != "" || len(opts.ExtraWorkspaces) > 0 || opts.Limits != (domain.RunLimits{}) || opts.LinearIssueURL != "" || opts.Branch != "" || opts.Machine != "" || (opts.Permission != "" && opts.Permission != domain.PermissionDefault) {
 		return nil, errLaunchOptionsUnsupported
 	}
 	return runs.Launch(ctx, workspace, member, account, task, harness, mode)
@@ -92,6 +92,7 @@ type RunController interface {
 	// AwakeSessions lists the sessions that hold an awake session, and
 	// StartOrder the order free ones go to the starts that wait.
 	// ApplyAwakeSettings puts changed awake settings into force.
+	StartsOnMachines() bool
 	AwakeSessions() []domain.AwakeSession
 	StartOrder(ctx context.Context, queue string, asks []domain.StartAsk) ([]domain.RunID, error)
 	// StartWaits gives a start queue has just taken its place in that

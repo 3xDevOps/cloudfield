@@ -4,10 +4,13 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/pem"
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -45,22 +48,27 @@ func newSessionRows(t *testing.T) *sessionRows {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	rows := rowsForSessions(t, &workerSessions{db: db, packs: &checkoutPacks{dir: t.TempDir()}})
+	rows.s.basePack = func(_ context.Context, ws domain.WorkspaceID, base string, w io.Writer) error {
+		rows.packed = append(rows.packed, string(ws)+" "+base)
+		_, writeErr := w.Write([]byte("pack of " + base))
+		return writeErr
+	}
+	return rows
+}
+
+func rowsForSessions(t *testing.T, s *workerSessions) *sessionRows {
+	t.Helper()
+	db := s.db
 	ws := &domain.Workspace{Name: "proj"}
-	if err = db.CreateWorkspace(t.Context(), ws); err != nil {
+	if err := db.CreateWorkspace(t.Context(), ws); err != nil {
 		t.Fatal(err)
 	}
 	member := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Color: "#e6194b", Role: domain.RoleCollaborator}
-	if err = db.CreateMember(t.Context(), member); err != nil {
+	if err := db.CreateMember(t.Context(), member); err != nil {
 		t.Fatal(err)
 	}
-	rows := &sessionRows{t: t, db: db, ws: ws.ID, member: member.ID}
-	rows.s = &workerSessions{db: db, packs: &checkoutPacks{dir: t.TempDir()},
-		basePack: func(_ context.Context, ws domain.WorkspaceID, base string, w io.Writer) error {
-			rows.packed = append(rows.packed, string(ws)+" "+base)
-			_, writeErr := w.Write([]byte("pack of " + base))
-			return writeErr
-		}}
-	return rows
+	return &sessionRows{t: t, db: db, s: s, ws: ws.ID, member: member.ID}
 }
 
 // run stores a session and returns its row as the store reads it.
@@ -84,6 +92,71 @@ func (r *sessionRows) row(id domain.RunID) *domain.Run {
 		r.t.Fatal(err)
 	}
 	return row
+}
+
+func (rows *sessionRows) joinMachine() *domain.Host {
+	t := rows.t
+	t.Helper()
+	ctx := t.Context()
+	if err := rows.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1); err != nil {
+		t.Fatal(err)
+	}
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &domain.Host{Name: "rack", PublicKey: string(ssh.MarshalAuthorizedKey(key))}
+	if err := rows.db.JoinHost(ctx, "hash", host, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	on := domain.HostOn
+	if _, err := rows.db.UpdateHost(ctx, host.ID, domain.HostChange{Mode: &on}, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return host
+}
+
+// Once a machine joined, a session from before stays on this server for
+// ever: after its sandbox was released, when it is resumed after its end
+// and when it moves to another account. Only the session a launch gave to
+// the machine goes there.
+func TestAnEarlierSessionNeverMovesToAJoinedMachine(t *testing.T) {
+	t.Parallel()
+	rows := newSessionRows(t)
+	rows.s.joined = true
+	ctx := t.Context()
+	earlier := rows.run(nil)
+	host := rows.joinMachine()
+	other := &domain.Member{DisplayName: "Bo", TailnetLogin: "bo@example.test", Color: "#3cb44b", Role: domain.RoleCollaborator}
+	if err := rows.db.CreateMember(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	stays := func(when string, row *domain.Run) {
+		t.Helper()
+		if machine, err := rows.s.Session(ctx, row); err != nil || machine != "" || rows.row(earlier.ID).Machine != "" {
+			t.Fatalf("%s, Session = %q, %v and its row is on %q; want this server", when, machine, err, rows.row(earlier.ID).Machine)
+		}
+	}
+	stays("after the machine joined", rows.row(earlier.ID))
+	released := rows.row(earlier.ID)
+	at := time.Now()
+	released.SandboxReleasedAt = &at
+	stays("after its sandbox was released", released)
+	ended := rows.row(earlier.ID)
+	ended.Status, ended.FinishedAt = domain.RunCompleted, &at
+	stays("resumed after its end", ended)
+	moved := rows.row(earlier.ID)
+	moved.AccountMemberID = other.ID
+	stays("moved to another account", moved)
+
+	given := rows.run(func(r *domain.Run) { r.ChosenMachine = host.ID })
+	if machine, err := rows.s.Session(ctx, given); err != nil || machine != store.WorkersNone {
+		t.Fatalf("Session of a session given to the machine = %q, %v; want %q", machine, err, store.WorkersNone)
+	}
 }
 
 // A new session with no machine becomes a session on workers once, and
@@ -143,6 +216,66 @@ func TestANewSessionGoesOnWorkers(t *testing.T) {
 		if _, err = rows.db.WorkerPlacement(ctx, refused.ID); !errors.Is(err, store.ErrNotFound) || rows.row(refused.ID).Machine != "" {
 			t.Fatalf("a refused session with %s was assigned: %v, row on %q", name, err, rows.row(refused.ID).Machine)
 		}
+	}
+}
+
+func TestAJoinedMachineGetsTheCheckoutOriginChosenAtLaunch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rows := newSessionRows(t)
+	rows.s.workers = &workers[*sshd.HostConn]{placer: newWorkerSite(t).placer}
+	rows.s.joined = true
+	engine, err := gitengine.New(gitengine.Config{ReposDir: t.TempDir(), CheckoutsDir: t.TempDir(), VM: &gitengine.VM{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	rows.s.git = func() *gitengine.Engine { return engine }
+	repo, err := engine.InitWorkspaceRepo(ctx, rows.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = repo
+		cmd.Env = []string{"HOME=" + repo, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+		out, runErr := cmd.CombinedOutput()
+		if runErr != nil {
+			t.Fatalf("git %v: %v: %s", args, runErr, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	base := git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit-tree", git("mktree"), "-m", "initial")
+	git("update-ref", "refs/heads/main", base)
+	run := rows.run(func(r *domain.Run) { r.BaseCommit = base })
+	const origin = "https://example.org/team/repo.git"
+	if _, _, err = engine.CreateNamedRunCheckoutAt(ctx, rows.ws, run.ID, base, "main", run.Branch, origin, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = rows.db.SetWorkspaceOrigin(ctx, rows.ws, "https://example.org/team/later.git"); err != nil {
+		t.Fatal(err)
+	}
+	hosts := workerHosts{s: rows.s}
+	stage, err := hosts.Checkout(ctx, string(run.ID), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stage.GetOrigin() != origin {
+		t.Error("the checkout did not keep its launch origin")
+	}
+	stage.Target = "/work"
+	if err = rows.s.packs.name(string(run.ID), 1, stage); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := (&checkoutPacks{dir: rows.s.packs.dir}).named(string(run.ID), 1)
+	if err != nil || saved.GetOrigin() != origin {
+		t.Errorf("the recorded checkout lost its origin: %v", err)
+	}
+	rows.s.joined = false
+	hosted, err := hosts.Checkout(ctx, string(run.ID), 2)
+	if err != nil || hosted.GetOrigin() != "" {
+		t.Errorf("unexpected hosted checkout origin or error: %v", err)
 	}
 }
 
@@ -370,9 +503,9 @@ func TestACreateIsStagedOnlyOnAWorkerShownToRunTheBuild(t *testing.T) {
 	// A create that was selected before, as one sent before a restart is,
 	// does not leave again for a worker outside the set: it stops before
 	// the lifecycle is asked.
-	answered, err := s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) error {
+	answered, err := s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) (string, error) {
 		_, writeErr := w.Write([]byte("pack"))
-		return writeErr
+		return "", writeErr
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -494,5 +627,41 @@ func TestACreateAskedAgainKeepsItsEnd(t *testing.T) {
 	again, ok, err := s.placer.Reservation(id, 1)
 	if err != nil || !ok || again.Request.CreateID != first.Request.CreateID || !again.Request.EndBy.Equal(first.Request.EndBy.Time) || again.Revision != first.Revision {
 		t.Fatalf("the reservation after the retries is %+v, %v, %v; want it as it was", again, ok, err)
+	}
+}
+
+func TestACheckoutExportFailureCanReturnToTheServer(t *testing.T) {
+	e, _ := newEvidenceSite(t)
+	ctx := t.Context()
+	s := e.s
+	s.joined = true
+	rows := rowsForSessions(t, s)
+	host := rows.joinMachine()
+	run := rows.run(func(r *domain.Run) { r.ChosenMachine = host.ID })
+	if at, err := s.Session(ctx, run); err != nil || at != store.WorkersNone {
+		t.Fatalf("session: %q, %v", at, err)
+	}
+	failed := errors.New("cannot pack base")
+	s.basePack = func(context.Context, domain.WorkspaceID, string, io.Writer) error { return failed }
+	hosts := s.hosts().(workerHosts)
+	_, generation, readErr := hosts.Machine(ctx, string(run.ID))
+	if readErr != nil || generation != 1 {
+		t.Fatalf("generation before checkout: %d, %v", generation, readErr)
+	}
+	if _, err := hosts.Checkout(ctx, string(run.ID), generation); !errors.Is(err, failed) {
+		t.Fatalf("checkout: %v", err)
+	}
+	if err := s.BackToServer(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.WorkerPlacement(ctx, run.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("placement after returning: %v", err)
+	}
+	local := rows.row(run.ID)
+	if at, err := s.Session(ctx, local); err != nil || at != "" || local.Machine != "" || local.ChosenMachine != "" {
+		t.Fatalf("session after returning: %q, %v, machine %q, choice %q", at, err, local.Machine, local.ChosenMachine)
+	}
+	if _, err := os.Stat(filepath.Join(s.packs.dir, string(run.ID), "1")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checkout after returning: %v", err)
 	}
 }

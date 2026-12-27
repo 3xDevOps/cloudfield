@@ -61,7 +61,9 @@ type Teams struct {
 	disks  Disks
 	// streams is what BindStreams gave, nil until then.
 	streams Streams
-	of      map[teamkey.Key]*Service
+	// stateDirs is set by BindStateDirs.
+	stateDirs bool
+	of        map[teamkey.Key]*Service
 }
 
 // NewTeams returns the service over engine, with dataDir the machine's
@@ -134,6 +136,7 @@ func (t *Teams) service(key teamkey.Key) (*Service, error) {
 		return nil, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
 	}
 	s.unlisten, s.home = t.unbind(key), t.home(key)
+	s.stateDirs = t.stateDirs
 	t.of[key] = s
 	return s, nil
 }

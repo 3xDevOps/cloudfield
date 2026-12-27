@@ -5142,6 +5142,38 @@ UPDATE child_settings SET off = (
 	WHERE COALESCE(json_extract(value, '$.account_member_id'), '') IN ('', child_settings.member_id))
 WHERE off <> '[]';
 `,
+	// v222: the joined machine each session was given to when it was
+	// launched (store/run_machines.go). A session with no row is this
+	// server's, for ever: every session made before this is one. Only such
+	// a choice lets runs.machine be a joined machine's ID. A machine takes
+	// sessions of every workspace and member but those whose host_workspaces
+	// or host_members row says refused. Times are nanoseconds.
+	`
+CREATE TABLE run_machines (
+	run_id    TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	machine   TEXT NOT NULL REFERENCES hosts(id),
+	chosen_at INTEGER NOT NULL
+);
+CREATE INDEX idx_run_machines_machine ON run_machines(machine);
+ALTER TABLE host_members ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
+-- Earlier versions deleted the row on withdrawal. A recorded change
+-- without a surviving allowance is the only evidence of that choice.
+INSERT INTO host_members (host_id, member_id, created_at, refused)
+SELECT a.target, a.member_id, MAX(a.ts), 1 FROM audit a
+JOIN hosts h ON h.id = a.target AND h.removed_at IS NULL
+JOIN members m ON m.id = a.member_id
+WHERE a.method = 'host.member.set' AND a.security = 1
+GROUP BY a.target, a.member_id
+ON CONFLICT (host_id, member_id) DO NOTHING;
+ALTER TABLE host_workspaces ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1));
+INSERT INTO host_workspaces (host_id, workspace_id, allowed_by, created_at, refused)
+SELECT a.target, a.workspace_id, a.member_id, a.ts, 1 FROM audit a
+JOIN hosts h ON h.id = a.target AND h.removed_at IS NULL
+JOIN workspaces w ON w.id = a.workspace_id
+WHERE a.method = 'host.workspace.set' AND a.security = 1 AND a.workspace_id != ''
+ORDER BY a.seq DESC
+ON CONFLICT (host_id, workspace_id) DO NOTHING;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
