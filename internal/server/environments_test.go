@@ -110,9 +110,6 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	if err = db.CreateMember(ctx, recipient); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ShareAccount(ctx, recipient.ID, member.ID); err != nil {
-		t.Fatal(err)
-	}
 	shared := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, AccountMemberID: recipient.ID,
 		Task: "shared login", Harness: "claude", Branch: "shared", Mode: domain.LaunchTUI, Status: domain.RunRunning, ChosenMachine: named}
 	if err = db.CreateRun(ctx, shared); err != nil {
