@@ -148,13 +148,16 @@ func TestAMachineWithNoLinkDoesNotSayReady(t *testing.T) {
 	vmEvents("run-1", "populated 1\nfrozen 0\n")
 	dir, now := hostOf(t), time.Now()
 	writeHostFile(t, dir, "fleet-status.json", fleetlink.Status{State: fleet.StateReady, VMs: 2, Accepted: true, AcceptedAt: now, UpdatedAt: now})
-	for state, want := range map[string]string{hostlink.StateConnected: "sessions: ready, 2 here", hostlink.StateUnreachable: "sessions: 2 here\n"} {
+	check := func(state, want string) {
+		t.Helper()
 		writeHostFile(t, dir, "status.json", hostlink.Status{State: state, Since: now, UpdatedAt: now})
 		var out bytes.Buffer
 		if _ = hostStatus(&out, dir, now); !strings.Contains(out.String(), want) {
 			t.Errorf("status of a link that is %s does not say %q:\n%s", state, want, out.String())
 		}
 	}
+	check(hostlink.StateConnected, "sessions: ready, 2 here")
+	check(hostlink.StateUnreachable, "sessions: 2 here\n")
 	vmEvents("run-2", "populated 1\nfrozen 1\n")
 	var out bytes.Buffer
 	if _ = hostStatus(&out, dir, now); !strings.Contains(out.String(), "sessions: 2 here, 1 of them stopped where they are") {
