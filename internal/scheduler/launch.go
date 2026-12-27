@@ -1286,6 +1286,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	}
 	s.mu.Lock()
 	entry.containerID = cid
+	entry.sandboxGen++
 	entry.workerLayout = layout
 	entry.replacing = entry.moving
 	if entry.accountSwap != nil {
