@@ -34,7 +34,8 @@ const (
 // generation and create finds them.
 //
 // Where the header's Blocks is artifact.BlockSize, the state and park images
-// come as SendBlocks writes them. Only a server sends so, to a machine
+// come as SendBlocks writes them, and the digest of the park image is its
+// artifact.BlocksDigest. Only a server sends so, to a machine
 // joined to it, and only that machine answers NoRoom, before the images' end
 // too: its disk has not the room for what they hold.
 const (

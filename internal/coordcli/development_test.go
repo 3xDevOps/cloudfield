@@ -150,7 +150,7 @@ func TestSubsessionSkillFollowsChildStart(t *testing.T) {
 		absent       string
 	}{
 		{[]string{protocol.MethodChildOptions, protocol.MethodChildStart},
-			[]string{"--account picks the owner's account or one a teammate shared", "One idle or waiting for over an hour, or stopped\n   on an error for a minute, is reported to your inbox"}, "not available"},
+			[]string{"A subsession uses its owner's login.", "One idle or waiting for over an hour, or stopped\n   on an error for a minute, is reported to your inbox"}, "not available"},
 		{[]string{protocol.MethodChildOptions}, []string{coordhooks.NoSubsessionLine}, "--task-file"},
 	} {
 		s := newCLISocket(t, func(protocol.Request) protocol.Response {

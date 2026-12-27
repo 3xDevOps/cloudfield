@@ -71,8 +71,9 @@ func (e *APIError) Is(target error) bool {
 		target == ErrSSO && e.SSO
 }
 
-// PullRequestError is a failed read of the pull request itself, as opposed
-// to its checks, statuses or reviews.
+// PullRequestError is a failed read of the pull request itself, or of the
+// commit a CommitSnapshot names, as opposed to its checks, statuses or
+// reviews.
 type PullRequestError struct{ Err error }
 
 func (e *PullRequestError) Error() string { return e.Err.Error() }

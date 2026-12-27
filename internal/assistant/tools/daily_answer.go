@@ -56,7 +56,7 @@ func (s *Server) summarizeDailyAnswer(ctx context.Context, req protocol.Request,
 		return rpcErr
 	}
 	var it protocol.AttentionItem
-	for _, item := range append(res.Items, res.Defaulted...) {
+	for item := range res.All() {
 		if item.Kind == protocol.AttentionKindAsk && item.Question != nil && item.Question.ID == p.QuestionID {
 			it = item
 		}

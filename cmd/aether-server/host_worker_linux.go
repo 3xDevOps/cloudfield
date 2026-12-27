@@ -527,6 +527,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	return serveWithWorkerFence(ctx, sessions.KeepFence, feed, func(serving context.Context) error {
 		background, stop := context.WithCancel(serving)
 		var running sync.WaitGroup
+		running.Go(func() { residents.EndSignIns(background) })
 		running.Go(func() { sessions.KeepLinks(background, connect, refused) })
 		running.Go(func() { sendInventory(background, dir, sender) })
 		if parts.Own {

@@ -91,8 +91,8 @@ func (c *attentionCaller) Call(ctx context.Context, method string, params json.R
 // an action on another member's run says whose it is.
 func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 	params := map[string]any{
-		protocol.MethodRunLaunch: protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", AccountMemberID: "m2",
-			FallbackAccountMemberIDs: []string{"m1"}, ExtraWorkspaceIDs: []string{"ws-2"}},
+		protocol.MethodRunLaunch: protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it",
+			ExtraWorkspaceIDs: []string{"ws-2"}},
 		protocol.MethodTemplateLaunch:  protocol.TemplateLaunchParams{WorkspaceID: "ws-1", Name: "triage", Params: map[string]string{"issue": "42"}},
 		protocol.MethodRunInject:       protocol.RunInjectParams{RunID: "run-1", Message: "hi", Attachments: []string{"shot.png"}, IdempotencyKey: "k"},
 		protocol.MethodRunKill:         protocol.RunIDParams{RunID: "run-1"},
@@ -117,12 +117,12 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodAssistantForget: protocol.PreferenceIDParams{ID: "pref-1"},
 		protocol.MethodWatchDelete:     protocol.WatchIDParams{WatchID: "w-1"},
 		protocol.MethodQuestionAnswer:  protocol.QuestionAnswerParams{QuestionID: "q-1", OptionID: "merge"},
-		protocol.MethodLaunchDefaultsSet: protocol.LaunchDefaultsSetParams{Revision: 3, Defaults: &protocol.LaunchDefaults{AccountMemberID: "m2",
-			Agents:   map[string]protocol.AgentLaunchDefault{"claude": {Mode: "acp", Model: "opus"}, "codex": {}},
-			Fallback: &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: []string{"m1", "m3"}}}},
+		protocol.MethodLaunchDefaultsSet: protocol.LaunchDefaultsSetParams{Revision: 3, Defaults: &protocol.LaunchDefaults{
+			Agents: map[string]protocol.AgentLaunchDefault{"claude": {Mode: "acp", Model: "opus"}, "codex": {}},
+		}},
 	}
 	want := map[string]string{
-		protocol.MethodRunLaunch:       `Launch claude (default mode) in shop on Grace's account, falling back to your account in order, with repositories "web": "fix it"`,
+		protocol.MethodRunLaunch:       `Launch claude (default mode) in shop, with repositories "web": "fix it"`,
 		protocol.MethodTemplateLaunch:  `Launch template "triage" in shop: claude (acp, opus) on your account: "triage issue 42…"`,
 		protocol.MethodRunInject:       `Send to session run-1 ("Fix login"), owned by Grace: "hi", attaching "shot.png"`,
 		protocol.MethodRunKill:         `Stop session run-1 ("Fix login"), owned by Grace`,
@@ -144,8 +144,8 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 		protocol.MethodAssistantForget: `Forget your preference pref-1: "Prefer table output"`,
 		protocol.MethodWatchDelete:     `Delete your watch w-1 on session "Fix login" (needs_you, finished) and its 2 notices`,
 		protocol.MethodQuestionAnswer:  `Answer session run-1's question q-1 ("Fix login"), owned by Grace: "Merge #12 now?", choosing "Merge now"`,
-		protocol.MethodLaunchDefaultsSet: `Replace your saved launch choices: launch on Grace's (m2) account; run claude in acp mode with model opus; ` +
-			`run codex in its default mode with its default model; when usage runs out, move only to your own account, then m3's (m3) account`,
+		protocol.MethodLaunchDefaultsSet: `Replace your saved launch choices: run claude in acp mode with model opus; ` +
+			`run codex in its default mode with its default model`,
 	}
 	var got protocol.AssistantConfirmation
 	caller := &attentionCaller{}
@@ -169,8 +169,7 @@ func TestEveryConfirmedMethodHasItsOwnSummary(t *testing.T) {
 			t.Errorf("%s: %v", method, perr)
 			continue
 		}
-		if got.Summary != want[method] || got.OtherMember != (strings.Contains(want[method], "owned by") || strings.Contains(want[method], "held by") ||
-			strings.Contains(want[method], "may fall back to accounts shared with you")) {
+		if got.Summary != want[method] || got.OtherMember != (strings.Contains(want[method], "owned by") || strings.Contains(want[method], "held by")) {
 			t.Errorf("%s summary = %q (other member %t), want %q", method, got.Summary, got.OtherMember, want[method])
 		}
 	}
@@ -209,46 +208,6 @@ func TestWatchDeleteCardCountsAFullPageAsALowerBound(t *testing.T) {
 	}
 }
 
-// A launch that may fall back automatically to a teammate's shared account
-// can spend usage nobody chose, so its card always asks; one that names a
-// shared account, to run on or in its fallback order, does not, and its
-// card still names the account's owner.
-func TestOnlyAutomaticFallbackToATeammateAlwaysAsks(t *testing.T) {
-	var got protocol.AssistantConfirmation
-	s := &Server{Caller: &attentionCaller{}, Member: "m1", Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
-		got = c
-		return nil
-	}}
-	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", FallbackAccountMemberIDs: []string{"m2"}})
-	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
-		t.Fatal(perr)
-	}
-	if got.OtherMember || !strings.Contains(got.Summary, `falling back to Grace's account in order`) {
-		t.Fatalf("explicit fallback confirmation = %+v, want Grace named and the card the member's own", got)
-	}
-	raw, _ = json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", AccountMemberID: "m2", NoFallback: true})
-	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
-		t.Fatal(perr)
-	}
-	if got.OtherMember || !strings.Contains(got.Summary, `on Grace's account`) {
-		t.Fatalf("explicit account confirmation = %+v, want Grace named and the card the member's own", got)
-	}
-	raw, _ = json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it"})
-	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
-		t.Fatal(perr)
-	}
-	if !got.OtherMember || got.OtherOwner != "Grace" || !strings.Contains(got.Summary, "may fall back to accounts shared with you") {
-		t.Fatalf("automatic fallback confirmation = %+v, want it marked as Grace's", got)
-	}
-	raw, _ = json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", NoFallback: true})
-	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
-		t.Fatal(perr)
-	}
-	if got.OtherMember {
-		t.Fatalf("no-fallback confirmation = %+v, want it the member's own", got)
-	}
-}
-
 // A launch card says when the run may start child runs and the permission
 // tier it asks for.
 func TestLaunchCardNamesChildRuns(t *testing.T) {
@@ -257,11 +216,11 @@ func TestLaunchCardNamesChildRuns(t *testing.T) {
 		got = c
 		return nil
 	}}
-	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", NoFallback: true, Children: "on", Permission: "root"})
+	raw, _ := json.Marshal(protocol.RunLaunchParams{WorkspaceID: "ws-1", Harness: "claude", Task: "fix it", Children: "on", Permission: "root"})
 	if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: raw}); perr != nil {
 		t.Fatal(perr)
 	}
-	if want := `Launch claude (default mode) in shop, no fallback, subsessions on, permission root: "fix it"`; got.Summary != want {
+	if want := `Launch claude (default mode) in shop, subsessions on, permission root: "fix it"`; got.Summary != want {
 		t.Fatalf("summary = %q, want %q", got.Summary, want)
 	}
 }
@@ -276,45 +235,6 @@ func (c *savedCaller) Call(ctx context.Context, method string, params json.RawMe
 		return json.RawMessage(c.saved), nil
 	}
 	return c.attentionCaller.Call(ctx, method, params)
-}
-
-// A saved fallback order or a saved account counts as chosen, so
-// auto-approval may pass the launch; saved automatic fallback does not, since
-// it also covers accounts shared after it was saved, and neither does a
-// launch that ignored saved defaults.
-func TestSavedChoicesThatCountAsChosen(t *testing.T) {
-	var got protocol.AssistantConfirmation
-	caller := &savedCaller{saved: `{"revision":2,"defaults":{"account_member_id":"m2","fallback":{"policy":"ordered","order":["m2"]}}}`}
-	s := &Server{Caller: caller, Member: "m1", Confirm: func(_ context.Context, c protocol.AssistantConfirmation) error {
-		got = c
-		return nil
-	}}
-	launch := func(params string) {
-		t.Helper()
-		if _, perr := s.dispatch(t.Context(), protocol.Request{Method: protocol.MethodRunLaunch, Params: json.RawMessage(params)}); perr != nil {
-			t.Fatal(perr)
-		}
-	}
-	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","account_member_id":"m2","fallback_account_member_ids":["m2"]}`)
-	if got.OtherMember || !strings.Contains(got.Summary, `on Grace's account (your saved default), falling back to Grace's account in order`) {
-		t.Fatalf("saved account and fallback order confirmation = %+v, want the account named as saved and no forced card", got)
-	}
-
-	caller.saved = `{"revision":3,"defaults":{"fallback":{"policy":"automatic"}}}`
-	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it"}`)
-	if !got.OtherMember || got.OtherOwner != "Grace" || strings.Contains(got.Summary, "saved default)") {
-		t.Fatalf("saved automatic fallback confirmation = %+v, want it marked as Grace's", got)
-	}
-
-	caller.saved = `{"revision":4,"defaults":{"account_member_id":"m2"}}`
-	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","account_member_id":"m2"}`)
-	if !got.OtherMember || !strings.Contains(got.Summary, "on Grace's account (your saved default), may fall back") {
-		t.Fatalf("launch with the saved account and no saved fallback confirmation = %+v, want automatic fallback marked as Grace's", got)
-	}
-	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","account_member_id":"m2","no_fallback":true}`)
-	if got.OtherMember {
-		t.Fatalf("explicit shared account with no fallback confirmation = %+v, want no forced card", got)
-	}
 }
 
 // A launch card says which fields match the member's saved launch defaults
@@ -337,12 +257,12 @@ func TestLaunchCardComparesTheLaunchWithSavedDefaults(t *testing.T) {
 			t.Fatalf("run.launch params = %s, card params %s, want saved_defaults taken off", sent, got.Params)
 		}
 	}
-	claim := `"saved_defaults":{"applied":["account_member_id","model","mode"],"skipped":[{"field":"harness","reason":"r"}],"unchecked":[{"field":"model","reason":"r"}]}`
+	claim := `"saved_defaults":{"applied":["model","mode"],"skipped":[{"field":"harness","reason":"r"}],"unchecked":[{"field":"model","reason":"r"}]}`
 
-	caller.saved = `{"revision":2,"defaults":{"agent":"claude","agents":{"claude":{"mode":"acp","model":"opus"}},"permission":"root","fallback":{"policy":"off"}}}`
-	launch(`{"workspace_id":"ws-1","harness":"claude","mode":"tui","task":"fix it","no_fallback":true,"permission":"root",` + claim + `}`)
-	want := `, permission root: "fix it". Matches your saved defaults: harness, fallback, permission. Saved mode not used: this launch asks for tui. Saved model not used: this launch leaves it to Cloudfield's default`
-	if !strings.HasSuffix(got.Summary, want) || got.Defaults == nil || !slices.Equal(got.Defaults.Applied, []string{"harness", "fallback", "permission"}) || len(got.Defaults.Skipped) != 2 {
+	caller.saved = `{"revision":2,"defaults":{"agent":"claude","agents":{"claude":{"mode":"acp","model":"opus"}},"permission":"root"}}`
+	launch(`{"workspace_id":"ws-1","harness":"claude","mode":"tui","task":"fix it","permission":"root",` + claim + `}`)
+	want := `, permission root: "fix it". Matches your saved defaults: harness, permission. Saved mode not used: this launch asks for tui. Saved model not used: this launch leaves it to Cloudfield's default`
+	if !strings.HasSuffix(got.Summary, want) || got.Defaults == nil || !slices.Equal(got.Defaults.Applied, []string{"harness", "permission"}) || len(got.Defaults.Skipped) != 2 {
 		t.Fatalf("confirmation = %+v, want the summary to end %q", got, want)
 	}
 
@@ -369,16 +289,10 @@ func TestLaunchCardComparesTheLaunchWithSavedDefaults(t *testing.T) {
 		t.Fatalf("confirmation with saved_defaults null = %+v", got)
 	}
 
-	caller.saved = `{"revision":3,"defaults":{"agent":"codex","account_member_id":"m2","permission":"root","fallback":{"policy":"ordered","order":["m2","m1"]}}}`
-	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","fallback_account_member_ids":["m2"],"permission":"isolated"}`)
+	caller.saved = `{"revision":3,"defaults":{"agent":"codex","permission":"root"}}`
+	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","permission":"isolated"}`)
 	if got.Defaults == nil || len(got.Defaults.Applied) != 0 || !strings.HasSuffix(got.Summary, `. Saved harness not used: this launch asks for claude`) ||
 		strings.Contains(got.Summary, "your saved default") {
-		t.Fatalf("confirmation with another agent, permission and a shorter order = %+v", got)
-	}
-
-	caller.saved = `{"revision":4,"defaults":{"fallback":{"policy":"off"}}}`
-	launch(`{"workspace_id":"ws-1","harness":"claude","task":"fix it","no_fallback":true,"fallback_account_member_ids":["m2"]}`)
-	if got.Defaults != nil && slices.Contains(got.Defaults.Applied, "fallback") {
-		t.Fatalf("confirmation with no_fallback and an order = %+v, want fallback not matched", got)
+		t.Fatalf("confirmation with another agent and permission = %+v", got)
 	}
 }

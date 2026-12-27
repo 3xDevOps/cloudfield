@@ -39,8 +39,8 @@ const (
 	// padding delimiter and the 16-octet tag.
 	maxPayload = recordSize - 86 - 1 - 16
 
-	// urgencyHigh wakes a device for a need; urgencyNormal leaves a
-	// finished result to the device's own schedule (RFC 8030 section 5.3).
+	// urgencyHigh wakes a device for a need; urgencyNormal leaves other
+	// notices to the device's own schedule (RFC 8030 section 5.3).
 	urgencyHigh   = "high"
 	urgencyNormal = "normal"
 

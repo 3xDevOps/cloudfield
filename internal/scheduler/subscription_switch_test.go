@@ -14,12 +14,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
+func TestSwitchSubscriptionBetweenPersonalLogins(t *testing.T) {
 	t.Parallel()
 	e, rt, _, _, second := newLoginMoveEnv(t, enhancedClaude)
 	ctx := t.Context()
-	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP,
-		domain.LaunchOptions{Fallback: domain.AccountFallback{Disabled: true}})
+	run, err := e.sched.Launch(ctx, e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +42,8 @@ func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
 	if err = e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); !errors.Is(err, permissions.ErrDenied) {
 		t.Fatalf("non-owner switch: %v", err)
 	}
-	if _, err = e.db.ShareAccount(ctx, e.member.ID, e.owner.ID); err != nil {
-		t.Fatal(err)
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, domain.AccountOf(e.owner.ID), admitNow); !errors.Is(err, permissions.ErrDenied) {
+		t.Fatalf("switch to another member's login: %v", err)
 	}
 	if err = e.db.TransferRun(ctx, run.ID, e.owner.ID); err != nil {
 		t.Fatal(err)
@@ -53,7 +52,7 @@ func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
 	entry := e.sched.runs[run.ID]
 	entry.usageHeld = &agentstatus.Report{State: agentstatus.Idle, Reason: usageLimitReason + "an earlier login", UsageLimit: true}
 	e.sched.mu.Unlock()
-	if err = e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); err == nil || !strings.Contains(err.Error(), "off for automatic use") {
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); !errors.Is(err, permissions.ErrDenied) {
 		t.Fatalf("switch to a teammate's login with Automatic off after handoff: %v", err)
 	}
 	e.sched.mu.Lock()
@@ -81,8 +80,8 @@ func TestSwitchSubscriptionWithFallbackOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Account() != second || row.HarnessSessionID != originalSession || !row.Fallback.Disabled {
-		t.Fatalf("session = %s, conversation %q, fallback %+v", row.Account(), row.HarnessSessionID, row.Fallback)
+	if row.Account() != second || row.HarnessSessionID != originalSession {
+		t.Fatalf("session = %s, conversation %q", row.Account(), row.HarnessSessionID)
 	}
 	if len(rt.all()) != 2 || !e.mountsLogin(t, e.rt.byName(string(run.ID)).spec, second) {
 		t.Fatal("replacement did not mount the chosen login")
@@ -97,7 +96,7 @@ func TestSwitchSubscriptionLandsWhenTheLoginTurnsAutomaticOffMidMove(t *testing.
 	t.Parallel()
 	e, rt, notes, usage, second := newLoginMoveEnv(t, enhancedClaude)
 	mu := &ctxlock.Mutex{}
-	e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: mu, Note: notes.post})
+	e.sched.UseSubscriptionServices(SubscriptionServices{Usage: usage, AuthorizationMu: mu, Note: notes.post})
 	ctx := t.Context()
 	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{})
 	if err != nil {
@@ -107,24 +106,18 @@ func TestSwitchSubscriptionLandsWhenTheLoginTurnsAutomaticOffMidMove(t *testing.
 		row, getErr := e.db.GetRun(ctx, run.ID)
 		return getErr == nil && row.HarnessSessionID != ""
 	})
-	if _, err = e.db.ShareAccount(ctx, e.member.ID, e.owner.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = e.db.TransferRun(ctx, run.ID, e.owner.ID); err != nil {
-		t.Fatal(err)
-	}
 	ran := e.moveGap(run.ID, mu, func() {
 		if gapErr := e.db.SetAgentLoginAutomatic(ctx, e.member.ID, "claude", second.Login, false); gapErr != nil {
 			panic(gapErr)
 		}
 	})
-	if err = e.sched.SwitchSubscription(ctx, run.ID, e.owner.ID, second, admitNow); err != nil {
-		t.Fatalf("switch to a teammate's login that turned Automatic off after the old sandbox went: %v", err)
+	if err = e.sched.SwitchSubscription(ctx, run.ID, e.member.ID, second, admitNow); err != nil {
+		t.Fatalf("switch to a login that turned Automatic off after the old sandbox went: %v", err)
 	}
 	if !ran.Load() {
 		t.Fatal("the gap never ran")
 	}
-	waitFor(t, "the conversation resumed on the teammate's login", func() bool {
+	waitFor(t, "the conversation resumed on the chosen login", func() bool {
 		return len(rt.all()) == 2 && e.sched.acp.session(run.ID) != nil && e.sched.IdleEnhanced(run.ID)
 	})
 	if row, getErr := e.db.GetRun(ctx, run.ID); getErr != nil || row.Account() != second {
@@ -201,7 +194,7 @@ func TestASessionWithNoSandboxDoesNotHoldItsLogin(t *testing.T) {
 func TestSwitchSubscriptionContinuesATurnUnderASuccess(t *testing.T) {
 	t.Parallel()
 	e, rt, notes, usage, second := newLoginMoveEnv(t, enhancedClaude)
-	e.sched.UseUsageFallback(UsageFallback{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
+	e.sched.UseSubscriptionServices(SubscriptionServices{Usage: usage, AuthorizationMu: &ctxlock.Mutex{}, Note: notes.post})
 	ctx := t.Context()
 	run, err := e.sched.LaunchWithOptions(ctx, e.ws.ID, e.member.ID, e.member.ID, "say pong", "claude", domain.LaunchACP, domain.LaunchOptions{})
 	if err != nil {
@@ -233,4 +226,26 @@ func TestSwitchSubscriptionContinuesATurnUnderASuccess(t *testing.T) {
 	waitFor(t, "the turn to go on under the new login", func() bool {
 		return len(rt.all()) == 2 && len(sentPrompts(t, rt.all()[1])) != 0
 	})
+}
+
+// A launcher who changed their git email since launch gets a replacement
+// that commits under the new address, and the run records that address as
+// its own, so it is not also listed as a co-author.
+func TestMoveRecordsTheReplacementsGitAuthor(t *testing.T) {
+	t.Parallel()
+	e, _, _, _, second := newLoginMoveEnv(t, enhancedClaude)
+	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	if err = e.db.UpdateMemberGitIdentity(t.Context(), e.member.ID, "Ada Lovelace", "ada@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	e.switchLogin(t, run.ID, second)
+	spec := e.rt.byName(string(run.ID)).spec
+	sc, err := e.sched.readSidecar(run.ID)
+	if err != nil || spec.Env["GIT_AUTHOR_EMAIL"] != "ada@example.com" || sc.GitAuthorEmail != "ada@example.com" {
+		t.Fatalf("replacement commits as %q, session records %q, %v; want both the new address", spec.Env["GIT_AUTHOR_EMAIL"], sc.GitAuthorEmail, err)
+	}
 }

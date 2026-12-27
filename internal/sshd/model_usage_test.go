@@ -41,26 +41,22 @@ func TestAccountUsageNamesAWindowsModel(t *testing.T) {
 	}
 }
 
-// run.launch goes down the login order to the first login that can serve the
-// model it asks for, and refuses a launch none can serve.
 func TestALaunchGoesByTheUsageOfItsModel(t *testing.T) {
 	const work = domain.LoginID("lgn-work000000")
 	for _, tc := range []struct {
 		name, model string
 		work        map[string]float64
-		credits     bool
 		pays        bool
 		noFallback  bool
 		want        domain.LoginID
 		refused     string
 	}{
-		{name: "opus used up", model: "opus", work: map[string]float64{"": 97}, credits: true, want: work},
-		{name: "sonnet left", model: "sonnet", work: map[string]float64{"": 97}, credits: true},
-		{name: "no model", work: map[string]float64{"": 97}, credits: true},
-		{name: "unreadable, as one billed per use", model: "opus", want: work},
-		{name: "no login can serve", model: "opus", work: map[string]float64{"": 97}, refused: "No login has Opus usage left; choose another model"},
-		{name: "a variable pays", model: "opus", work: map[string]float64{"": 97}, pays: true},
-		{name: "no fallback", model: "opus", work: map[string]float64{"": 97}, noFallback: true},
+		{name: "opus used up, spare has capacity", model: "opus", work: map[string]float64{"Opus": 10}, refused: "This login has no Opus usage left; choose another model"},
+		{name: "sonnet left", model: "sonnet"},
+		{name: "no model"},
+		{name: "explicit own login", model: "opus", work: map[string]float64{"Opus": 10}, want: work},
+		{name: "a variable pays", model: "opus", pays: true},
+		{name: "no fallback does not bypass the limit", model: "opus", noFallback: true, refused: "This login has no Opus usage left; choose another model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newLoginEnv(t)
@@ -69,15 +65,10 @@ func TestALaunchGoesByTheUsageOfItsModel(t *testing.T) {
 				domain.AccountOf(e.member.ID):      {"": 10, "Opus": 100, "Sonnet": 20},
 				{Member: e.member.ID, Login: work}: tc.work,
 			})
-			if tc.credits {
-				if err := e.store.SetAgentLoginUsageCredits(t.Context(), e.member.ID, "claude", work, true); err != nil {
-					t.Fatal(err)
-				}
-			}
 			e.runs.mu.Lock()
 			e.runs.environmentPays = tc.pays
 			e.runs.mu.Unlock()
-			_, perr := e.call(t, e.member.ID, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "t", Harness: "claude", Model: tc.model, NoFallback: tc.noFallback})
+			_, perr := e.call(t, e.member.ID, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "t", Harness: "claude", Model: tc.model, Login: string(tc.want), NoFallback: tc.noFallback})
 			launches := e.runs.LaunchOptions()
 			if tc.refused != "" {
 				if perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != tc.refused || len(launches) != 0 {

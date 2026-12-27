@@ -11,7 +11,7 @@ import (
 func TestRunUnwindNeedsSteerAndAHeldLease(t *testing.T) {
 	e, run := newACPEnv(t)
 	unwind := func(member domain.MemberID, seq int64, lease protocol.ACPLease) *protocol.Error {
-		_, perr := callJSON(t, e, member, protocol.MethodRunUnwind, protocol.RunUnwindParams{RunID: string(run.ID), Seq: seq, ACPLease: lease})
+		_, perr := callJSON(t, e, member, protocol.MethodRunUnwind, protocol.RunUnwindParams{RunID: string(run.ID), Seq: seq, RestoreFiles: true, ACPLease: lease})
 		return perr
 	}
 	if perr := unwind(e.member.ID, 0, protocol.ACPLease{}); perr == nil || perr.Code != protocol.CodeInvalidParams {
@@ -29,7 +29,7 @@ func TestRunUnwindNeedsSteerAndAHeldLease(t *testing.T) {
 	if perr := unwind(e.member.ID, 7, protocol.ACPLease{}); perr == nil || perr.Code != protocol.CodeConflict {
 		t.Fatalf("unwind without the held lease: %v", perr)
 	}
-	done := fmt.Sprintf("unwind:%s:%s:7:false", run.ID, e.member.ID)
+	done := fmt.Sprintf("unwind:%s:%s:7:false:true", run.ID, e.member.ID)
 	if got := e.runs.count(done); got != 0 {
 		t.Fatalf("refused unwinds ran %d times", got)
 	}

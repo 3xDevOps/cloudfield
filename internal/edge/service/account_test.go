@@ -157,7 +157,7 @@ func TestAccountPageDeletes(t *testing.T) {
 
 	resp, page := f.b.get(t, "/account")
 	for _, want := range []string{f.owned, f.member, html.EscapeString(transferCommand), "sudo aether-server edge claim-code",
-		"What stays: your membership on each server", "Type <strong>owner</strong> to confirm", f.tok.Account.ID} {
+		"does not delete your server memberships", "An offline server gets the request when it reconnects", "until the server confirms removal or is removed or blocked", "Type <strong>owner</strong> to confirm", f.tok.Account.ID} {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(page, want) {
 			t.Errorf("account page lacks %q:\n%s", want, page)
 		}

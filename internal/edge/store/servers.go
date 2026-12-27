@@ -448,11 +448,18 @@ func (s *Store) ServerOwned(ctx context.Context, id string) (bool, error) {
 
 // DeleteServer forgets a server with its directory.
 func (s *Store) DeleteServer(ctx context.Context, id string) error {
-	err := oneRow(s.exec(ctx, wDeleteServer, `DELETE FROM servers WHERE id = ?`, id))
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		err = fmt.Errorf("edgestore: delete server: %w", err)
+	tx, end, err := s.begin(ctx, wDeleteServer)
+	if err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
 	}
-	return err
+	defer end()
+	if err = oneRow(tx.ExecContext(ctx, `DELETE FROM servers WHERE id = ?`, id)); err != nil {
+		return err
+	}
+	if err = retireServer(ctx, tx, id); err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
+	}
+	return tx.Commit()
 }
 
 // DeleteOwnedServer forgets server id with its directory when the account
@@ -478,6 +485,9 @@ func (s *Store) DeleteOwnedServer(ctx context.Context, id string, owner edgeprot
 		return ErrNotFound
 	}
 	if err != nil {
+		return fmt.Errorf("edgestore: delete server: %w", err)
+	}
+	if err = retireServer(ctx, tx, id); err != nil {
 		return fmt.Errorf("edgestore: delete server: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -541,25 +551,20 @@ func (s *Store) replaceDirectory(ctx context.Context, serverID string, entries [
 			return ErrDeletionOwed
 		}
 	}
-	owed, err := owedAccounts(ctx, tx, serverID)
-	if err != nil {
-		return fmt.Errorf("edgestore: replace directory: read deletions owed: %w", err)
-	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM directory_entries WHERE server_id = ?`, serverID); err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
 	}
 	// One prepared insert shortens the time this holds the database's
 	// write lock, which every sign-in and connection also needs.
 	insert, err := tx.PrepareContext(ctx, `INSERT INTO directory_entries
-		(server_id, kind, provider, subject, login, email, role, expires_at, join_by_sign_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		(server_id, kind, provider, subject, login, email, role, expires_at, join_by_sign_in)
+		SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE ?2 != 'member' OR NOT EXISTS (
+			SELECT 1 FROM pending_account_deletions WHERE server_id = ?1 AND provider = ?3 AND subject = ?4)`)
 	if err != nil {
 		return fmt.Errorf("edgestore: replace directory: %w", err)
 	}
 	defer insert.Close() //nolint:errcheck // closed with the transaction
 	for _, e := range entries {
-		if e.Kind == edgeproto.EntryMember && owed[edgeproto.AccountDeleted{Provider: e.Provider, Subject: e.Subject}] {
-			continue
-		}
 		r := storedEntry(e)
 		if _, err := insert.ExecContext(ctx, serverID, r.kind, r.provider, r.subject, r.login, r.email, r.role, r.expires, r.joinBySignIn); err != nil {
 			return fmt.Errorf("edgestore: replace directory: %w", err)

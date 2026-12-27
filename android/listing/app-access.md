@@ -41,8 +41,8 @@ for this review.
 In this mode the app has no accounts, no sign-in and no password of its own:
 the phone's Tailscale login identifies it, and the server decides what that
 member may do. The server and the dashboard are open source, with
-documentation at https://github.com/3xDevOps/cloudfield. In this mode the app
-sends nothing to us and only ever loads the server named above, over HTTPS.
+documentation at https://github.com/3xDevOps/cloudfield. The dashboard
+connects to the named server over HTTPS. The app also checks GitHub for updates.
 The other choice, "Cloudfield Edge", signs in with GitHub through the
 edge and needs no tailnet; it is not needed to review the dashboard.
 ```
@@ -74,7 +74,7 @@ What the app does before a server is reached:
    (net::ERR_NAME_NOT_RESOLVED) with a "Connection" button that
    returns to the first screen.
 3. Type "http://example": refused with "The dashboard is served over
-   HTTPS only", because the app never sends anything unencrypted.
+   HTTPS only", because Tailscale mode requires an HTTPS dashboard.
 4. Type "user:pw@example": refused, a server address carries no
    credentials.
 5. Long-press the app icon on the launcher: the "Connection" shortcut
@@ -84,6 +84,6 @@ What the app does before a server is reached:
 
 The server and the dashboard the app shows are open source, with
 screenshots and documentation at https://github.com/3xDevOps/cloudfield.
-In Tailscale mode the app itself sends nothing to us and only ever loads the
-server the user named, over HTTPS.
+In Tailscale mode the dashboard connects to the named server over HTTPS.
+The app also checks GitHub for updates.
 ```

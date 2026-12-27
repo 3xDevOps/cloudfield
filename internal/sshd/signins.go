@@ -36,7 +36,7 @@ func init() {
 const signInFileLimit = 128 << 10
 
 // signInsNeverIncluded is what no sign-ins file holds.
-var signInsNeverIncluded = []string{"accounts teammates share with you", "workspace secrets", "the server's keys"}
+var signInsNeverIncluded = []string{"workspace secrets", "the server's keys"}
 
 // signInAgain is the reason for a sign-in an export leaves out because no
 // list of its fields exists.

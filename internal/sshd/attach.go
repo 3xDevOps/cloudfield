@@ -756,6 +756,9 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 	if conn.interactive {
 		conn.startControlWriter(attachCtx, revoke)
 		s.spawn(func() { conn.controlWriter() })
+		if req.WatchForeground && run.Mode == domain.LaunchTUI {
+			s.spawn(func() { conn.watchForeground(func() bool { return s.cfg.Runs.TerminalProgram(attachCtx, run.ID) }) })
+		}
 		unregisterTakeover := s.registerTakeoverAttach(takeoverEndpoint)
 		defer unregisterTakeover()
 	}

@@ -614,8 +614,9 @@ prerelease. Latest goes to the published stable release with the highest
 signed build and hotfix, above every release from before channels, which
 carry no build; among those, the highest version wins.
 
-Besides the binaries, the guest kernel (`aether-vmlinux-x86_64`), the
-Windows desktop zips and the Android APK and AAB, a release carries `checksums.txt` and a manifest signed with Ed25519
+Besides the binaries, the guest kernel (`aether-vmlinux-x86_64`) and its
+`aether-vmlinux-x86_64-source.tar`, the Windows desktop zips, the Android
+APKs and AAB and `cloudfield-notices.txt`, a release carries `checksums.txt` and a manifest signed with Ed25519
 (`aether-release.json` and `.sig`) that both update commands verify, and the
 installer too when OpenSSL 3 is present. Images carry Sigstore build
 attestations. Windows and macOS binaries are not code-signed.
@@ -623,6 +624,45 @@ attestations. Windows and macOS binaries are not code-signed.
 A failure before publishing leaves at most a draft: fix the cause and run
 `gh run rerun <run-id> --failed`. Published assets are never replaced, so a
 bad published release needs a new tag.
+
+### Distributing source and licenses
+
+Keep the release tag's complete source (including build and installation
+scripts, patches and lockfiles) freely downloadable wherever you offer the
+binaries. GitHub's **Source code** archives cover the checkout, **not**
+Linux or external dependencies. Mirror the matching kernel source archive
+with the binary; [building and recovering kernel source](engineering/testing.md#the-guest-kernel)
+explains what to verify, including for older tags. Do not promote a commit
+that predates source packaging without backporting the packaging changes.
+
+Before distributing a build or pushing a release tag:
+
+- Check `cloudfield-notices.txt` against the linked Go modules and the
+  dashboard's installed production dependencies. Run `make dashboard` then
+  `make release-notices` locally. Supply missing dashboard licenses and
+  review Go license warnings, bundled
+  code, patches and nested notices against upstream; package-level discovery
+  alone cannot establish which files reach the browser or their terms. Keep
+  `/third-party-notices.txt` with the dashboard and its embedded copies.
+- Check the APK and AAB's `assets/cloudfield-notices.txt`, the resolved
+  Android release runtime classpaths and their AAR/JAR notices, including
+  AndroidX and UnifiedPush. Verify each Windows zip retains the Cloudfield,
+  Electron and Chromium terms. Check the exact Chromium, Electron and media
+  library builds for any additional notice, source or relinking requirements.
+- For each architecture and image digest, inventory the actual layers, not
+  just the Dockerfile. In the standard and browser images compare
+  `/usr/share/doc/cloudfield/packages.tsv` (binary name/version and source
+  name/version) with package copyright files. Include separately installed
+  toolchains, browsers and npm packages, and check the edge base image too.
+  Preserve upstream notices and obtain matching source packages, patches,
+  build scripts and any required installation information for components
+  requiring source delivery. Provide those alongside the affected downloads
+  with clear instructions from the registry or store listing. A version
+  inventory, an upstream URL or the Linux guest archive does not do that.
+
+Resolve missing rights, notices or corresponding source **before** distribution;
+retain the exact materials and test anonymous access for each delivery channel,
+including mirrors. Do not publish signing keys, local caches or credentials.
 
 ### Promote
 

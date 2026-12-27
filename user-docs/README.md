@@ -14,7 +14,7 @@ their work overlaps.
   Use a private invitation to open your team’s project.
 
 Your Linux server runs the agents. You work in your browser or the app.
-Each task gets its own copy of the code and its own Git branch.
+Each task gets its own virtual machine, copy of the code and Git branch.
 
 [Stuck on setup?](failure-handling.md) Start with the error you see.
 

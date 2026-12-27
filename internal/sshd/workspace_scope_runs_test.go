@@ -114,7 +114,7 @@ func TestAHiddenWaitStaysHiddenInHistoryAndCancel(t *testing.T) {
 	now := time.Now()
 	const spec = "pr:acme/b#7:merged"
 	waits := []*store.RunWait{{
-		Watch: store.Watch{MemberID: w.a.ID, WorkspaceID: w.wsA.ID, TargetKind: protocol.WatchTargetPR, Repo: "acme/b", Number: 7, TargetTitle: spec,
+		Watch: store.Watch{MemberID: ua.MemberID, WorkspaceID: w.wsA.ID, TargetKind: protocol.WatchTargetPR, Repo: "acme/b", Number: 7, TargetTitle: spec,
 			Conditions: []string{protocol.WaitKindPRMerged}, Source: protocol.WatchSourceAgent, CreatedAt: now, UpdatedAt: now,
 			ExpiresAt: now.Add(time.Hour), NextCheckAt: &now},
 		Spec: spec, Kind: protocol.WaitKindPRMerged}}
@@ -186,7 +186,7 @@ func TestAWaitOnARepositoryNoWorkspaceHasIsItsWaitersAlone(t *testing.T) {
 	now := time.Now()
 	const spec = "pr:acme/b#7:merged"
 	waits := []*store.RunWait{{
-		Watch: store.Watch{MemberID: w.a.ID, WorkspaceID: w.wsA.ID, TargetKind: protocol.WatchTargetPR, Repo: "acme/b", Number: 7, TargetTitle: spec,
+		Watch: store.Watch{MemberID: ua.MemberID, WorkspaceID: w.wsA.ID, TargetKind: protocol.WatchTargetPR, Repo: "acme/b", Number: 7, TargetTitle: spec,
 			Conditions: []string{protocol.WaitKindPRMerged}, Source: protocol.WatchSourceAgent, CreatedAt: now, UpdatedAt: now,
 			ExpiresAt: now.Add(time.Hour), NextCheckAt: &now},
 		Spec: spec, Kind: protocol.WaitKindPRMerged}}

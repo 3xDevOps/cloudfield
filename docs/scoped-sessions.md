@@ -71,8 +71,7 @@ What follows from that:
 - The agent's backups of the member's account file, such as
   `~/.claude/backups`, are left out: the session's account file is a copy
   of its own.
-- A session runs on its member's own login. A launch on another member's
-  shared account is refused.
+- A session runs on its member's own login.
 - A [carried session](security.md#carried-sessions) keeps its carried home, which
   holds less: the agent's login and install, and a git configuration the
   server writes.

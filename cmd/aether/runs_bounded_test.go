@@ -34,9 +34,10 @@ func TestSessionsTableStaysReadableWhenOverlapsAndTasksAreLarge(t *testing.T) {
 		overlaps = append(overlaps, o)
 	}
 	c := fakeControlMethods(t, map[string]*fakeReply{
-		protocol.MethodRunList:     {result: protocol.RunListResult{Runs: runs}},
-		protocol.MethodMemberList:  {result: protocol.MemberListResult{Members: []protocol.Member{{ID: "m1", DisplayName: "Ada"}}}},
-		protocol.MethodRunOverlaps: {result: protocol.RunOverlapsResult{Overlaps: overlaps}},
+		protocol.MethodRunList:       {result: protocol.RunListResult{Runs: runs}},
+		protocol.MethodAttentionList: {result: protocol.AttentionListResult{}},
+		protocol.MethodMemberList:    {result: protocol.MemberListResult{Members: []protocol.Member{{ID: "m1", DisplayName: "Ada"}}}},
+		protocol.MethodRunOverlaps:   {result: protocol.RunOverlapsResult{Overlaps: overlaps}},
 	})
 	var stdout bytes.Buffer
 	if err := listRuns(c, &stdout, io.Discard, false, false, false, false); err != nil {
@@ -80,9 +81,10 @@ func TestSessionsListsOnePageOfFinishedSessionsUnlessAll(t *testing.T) {
 		return protocol.RunListResult{Runs: []protocol.Run{row("oldest", "abandoned")}, History: history("")}
 	}}
 	c := fakeControlMethods(t, map[string]*fakeReply{
-		protocol.MethodRunList:     list,
-		protocol.MethodMemberList:  {result: protocol.MemberListResult{}},
-		protocol.MethodRunOverlaps: {result: protocol.RunOverlapsResult{}},
+		protocol.MethodRunList:       list,
+		protocol.MethodAttentionList: {result: protocol.AttentionListResult{}},
+		protocol.MethodMemberList:    {result: protocol.MemberListResult{}},
+		protocol.MethodRunOverlaps:   {result: protocol.RunOverlapsResult{}},
 	})
 	ids := func(table string) []string {
 		var got []string

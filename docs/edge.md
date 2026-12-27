@@ -55,10 +55,8 @@ and servers at its first pair, `https://auth.onaether.dev` and
 
 ### Turning it on
 
-On v0.10.0, `sudo cloudfield-server setup` offers the project edge. If you
-use Tailscale sign-in, answer yes to **Turn on the edge too** to use both.
-Choose whether each new device needs approval when setup asks.
-If setup already enabled the edge, skip to [Checking the connection](#checking-the-connection).
+`cloudfield-server setup` and `cloudfield-server install` turn on the
+project edge on a new server: skip to [Checking the connection](#checking-the-connection).
 
 On a server with the edge off, run these commands on the host to enable
 the project edge. Restarting interrupts connections.
@@ -74,15 +72,10 @@ Check for a connected server before [signing in](#signing-in-and-linking).
 sudo cloudfield-server edge status
 ```
 
-When you enable the edge through the config file on v0.10.0, the default
-policy requires device approval. Keep the server console
+Keep the server console
 available if you decide to disable the relay. To turn it off, run
 `sudo cloudfield-server config set edge-url ""`, then
 `sudo systemctl restart aether-server`.
-
-**Developer nightly builds for rapid iteration** enable the project edge
-during setup and retire the device approval setting. The following warning
-and [device lease](#device-lease) apply to those builds.
 
 Before it empties a set `edge-url`, `config set` prints what ends and how to
 come back:
@@ -103,7 +96,7 @@ Where `cfd-server` is not found, type `cloudfield-server`, the same command
 ([Old names](install.md#old-names)). The server honours `HTTPS_PROXY` from
 `/etc/aether/aether-server.env`.
 
-On these developer builds, every member signs in with GitHub through the edge, and an invited account
+Every member signs in with GitHub through the edge, and an invited account
 reaches the server from every device it signs in on ([Access
 policy](#access-policy)). A config file that still sets the retired
 `edge-access` key starts the server, which names the key as ignored.
@@ -209,7 +202,7 @@ What each person redoes afterwards:
 - Member on the Android app: nothing.
 - Member on the desktop app: nothing.
 - Someone holding an unused join link: nothing; it works until it expires.
-- Claude or ChatGPT connector user: nothing. A connector registered at the
+- Remote MCP connector user: nothing. A connector registered at the
   old address keeps working (as of 2026-11-26), and new ones are added at the
   new address ([connectors.md](connectors.md#prerequisites)).
 
@@ -634,6 +627,7 @@ row that says so, the server has no member either:
 | `owner statement <id> names github account <a>, but the edge records github account <b> as this server's owner` | The statement and the edge's record name different accounts | Find which is wrong. A wrong record: `aether-edge servers remove <server id>`, then provision it again |
 | `<edge> has no claimed record of server <server id>` | The server connected before step 4, or the record was removed | Run step 4 |
 | `outside its validity window: owner statement <id> expired at ...` | More than 10 minutes passed since the statement was signed | Sign a new statement and write the file again |
+| `sshd: owner statement <id>: store: first owner claim outside the statement interval` | With `operator-first-owner` enabled, the server tried to record the claim before `issued_at` or at or after `not_after` | Synchronize the server and issuer clocks. If early, wait until `issued_at`. If expired, repeat step 3 for the same server and account. Then restart the server |
 | `issued for another scope: owner statement is for server <x>, this server is <y>` | The statement was signed for another server id | Sign it for the id step 2 printed |
 | `signature is not from the expected key: ...` | The statement or a certificate was not signed by the key the file's anchor leads to | Write the file with the operator's own certificates |
 | `the server already has members; an owner statement sets only a first owner` | The server had members before it used a statement | Nothing: a statement never adds a second owner |
@@ -671,7 +665,11 @@ one zero byte, then the JSON exactly as sent. The JSON has its members in the
 order below and no others, no white space, and times in UTC to the second
 (`2026-12-18T06:00:00Z`). A document in any other form is refused: one with a
 line break in its base64url, or a time written with another offset, such as
-`+01:00`, among them. Clocks may differ by 30 seconds.
+`+01:00`, among them. Clocks may differ by 30 seconds. With
+[`operator-first-owner`](install.md#confirm-the-first-owner) enabled,
+the server must record the first member at or after `issued_at` and before
+`not_after` on its own clock. The 30-second tolerance does not apply to
+that write.
 
 | Kind | Signed by | Members, in order | Life |
 | --- | --- | --- | --- |
@@ -751,6 +749,25 @@ cannot sign in, with no GitHub account linked; link each one, which keeps their 
 
 sign in by a tailnet login alone, which a later release stops accepting; link each a GitHub account, or they run cloudfield member link --github <login> themselves:
   Tia (mem-3cb44b7t2k): sudo cloudfield-server member link mem-3cb44b7t2k --github <login>
+```
+
+`--show-server-public-key` adds the server's Ed25519 public key as the third
+row, after `server id`. The value is the raw 32-byte key in base64url without
+padding, 43 characters:
+
+```sh
+sudo cfd-server edge status --show-server-public-key
+```
+
+```
+server public key  <43 characters>
+```
+
+The exit codes below stay the same. With a host key of another type the
+command prints no table and exits 1:
+
+```
+--show-server-public-key needs an Ed25519 host key; this server's host key is ssh-dss
 ```
 
 `edge status` exits 0 when `connection` reads `connected since <time>`, and 3
@@ -958,6 +975,15 @@ command lists the servers you can reach.
 ```sh
 cloudfield login && cloudfield servers
 ```
+
+On the Cloudfield-operated edge, selecting **Sign in with GitHub** above the
+notice means you agree to the [Terms of Service](https://cloudfield.ai/terms)
+and [Acceptable Use Policy](https://cloudfield.ai/acceptable-use). The edge
+records the agreement only after a successful GitHub sign-in. If you skipped
+the notice or the version changed, review the terms separately when prompted.
+You can still sign out or [delete your account](#deleting-an-account) without
+agreeing. This does not affect independently operated edges or grant device
+or connector access.
 
 Stay signed in to link a server. To sign out later, `cloudfield logout`
 revokes this device's token at the edge and deletes it here.
@@ -1398,9 +1424,10 @@ sign-in ([networking.md](networking.md#the-dashboard)).
 
 ### MCP connectors
 
-A server's MCP connector lets ChatGPT or Claude list, launch, message and stop
-sessions as a member ([connectors.md](connectors.md)). The edge forwards it at two
-URLs, and the server authenticates every request:
+A [supported MCP client](connectors.md#client-compatibility) can list,
+launch, message or stop sessions as a member, subject to the permissions
+they grant. The edge relays remote calls at two URLs. Both require the same
+client checks, and the server authenticates every request:
 
 - `https://<relay host>/mcp`, the universal URL every server on the edge
   shares. `cfd mcp` and `sudo cfd-server edge status` print it once the
@@ -1510,8 +1537,8 @@ Edge protocol 5 brings the reviewer account. A server before protocol 5
 refuses its assertion as malformed, so **Choose a server** lists such a
 server as too old and signs it none.
 
-TLS ends at the edge, because ChatGPT and Claude connect only to a host with a
-public certificate. A compromised edge, while it runs, can read and alter every
+TLS for remote MCP ends at the edge, unlike the end-to-end SSH connection.
+A compromised edge, while it runs, can read and alter every
 connector request and answer, including tokens and the pairing code typed on the
 consent page, and act as that connector's member. Its key can also sign an
 assertion for any member, as it can sign a grant.
@@ -2793,9 +2820,12 @@ id and an error ending `relay: an account deletion owed to the server came after
 this push`, and closes the control connection. The server connects again, receives
 the deletion, and pushes its whole directory, which the edge stores. The edge
 stores no member entry from a server's directory for an account while that
-server has a deletion pending for the account. The edge forgets a pending
-deletion when the server reports it applied it, or, as the oldest of more than
-1000 pending for that server, when another is recorded.
+server has a deletion pending for the account. The edge retains the request
+until the server confirms removal or the server itself is removed or blocked.
+If an older edge already discarded a request, ask the server administrator to
+check the link and revoke access directly. Upgrading cannot recreate lost requests.
+A legacy Google identity must also be unlinked by the administrator. Pending
+GitHub removals do not wait on identities from that retired provider.
 
 A directory that is wrong, rather than unstorable, shows in one of five ways:
 
@@ -2962,9 +2992,11 @@ restore that backup with the new binary or image (older releases have no
 check first, run `docker run --rm -v <data>:/var/lib/aether-edge <old image> schema
 --json` and restore the backup when `supported` is below `compat_floor`.
 
-Schema 6 requires a binary that supports schema 6 or later, even when the
-receipt commands are off. To roll back to an earlier schema, restore the
-pre-upgrade backup. Changes since that backup will be lost.
+Schema 7 adds the Cloudfield edge's account agreement record. It retains
+schema 6 as its compatibility floor. Upgrade receipt readers together with
+the edge: they require the matching schema. A schema 6 edge does not enforce
+agreement. To roll back below schema 6, restore the pre-upgrade backup.
+Changes since that backup will be lost.
 
 #### Rolling back below signed control messages
 

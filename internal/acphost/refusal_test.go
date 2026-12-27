@@ -2,11 +2,14 @@ package acphost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 
@@ -129,5 +132,61 @@ func TestAdoptedCodexTurnWithAnEmptyMessageItemEndsAsRefusal(t *testing.T) {
 	}})
 	if reason := rec.waitIdle(t); reason != "refusal" {
 		t.Fatalf("adopted turn ended %q, want refusal", reason)
+	}
+}
+
+// A steer the agent answers after its turn was refused and the next one
+// started was sent in the refused turn.
+func TestALateSteerBelongsToTheTurnItJoined(t *testing.T) {
+	t.Parallel()
+	m := newMockAgent(t, loadFixture(t, "claude"))
+	refuse, steering, answer, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	m.onPrompt = func(m *mockAgent, call promptCall) (any, *acp.RequestError) {
+		if strings.Contains(string(call.params.Prompt), "queued") {
+			<-finish
+			return map[string]any{"stopReason": "end_turn"}, nil
+		}
+		m.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "working"}})
+		<-refuse
+		return map[string]any{"stopReason": "refusal"}, nil
+	}
+	m.onSteer = func(*mockAgent, json.RawMessage) (any, *acp.RequestError) {
+		close(steering)
+		<-answer
+		return map[string]any{"outcome": OutcomeInjected}, nil
+	}
+	s, rec := startMock(t, m, Config{})
+	if _, err := s.Prompt(context.Background(), textPrompt("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Prompt(context.Background(), textPrompt("queued"), false, nil); err != nil || r.Outcome != OutcomeQueued {
+		t.Fatalf("queued: %+v %v", r, err)
+	}
+	steered := make(chan error, 1)
+	go func() {
+		_, err := s.Prompt(WithTag(context.Background(), "msg-steered"), textPrompt("steered"), true, nil)
+		steered <- err
+	}()
+	<-steering
+	close(refuse)
+	for s.State().Turn != 2 {
+		time.Sleep(time.Millisecond)
+	}
+	close(answer)
+	if err := <-steered; err != nil {
+		t.Fatal(err)
+	}
+	close(finish)
+	rec.waitIdle(t)
+	prompts, err := SentPrompts(s.Log())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, p := range prompts {
+		got[p.Text] = p.Refused
+	}
+	if want := map[string]bool{"first": true, "queued": false, "steered": true}; !maps.Equal(got, want) {
+		t.Fatalf("refused prompts %v, want %v", got, want)
 	}
 }

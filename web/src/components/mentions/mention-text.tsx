@@ -5,9 +5,11 @@ import { useStore } from '@/store'
 
 function Mention({ memberID, name }: { memberID: string; name: string }) {
   const member = useStore((s) => resolveMember(s, memberID).member)
+  const you = useStore((s) => member !== undefined && s.info?.member.id === member.id)
   return (
     <span
       data-slot="mention"
+      data-you={you || undefined}
       title={member && member.display_name !== name ? member.display_name : undefined}
       style={{ color: memberInk(member) }}
       className="rounded-chip bg-[color-mix(in_srgb,currentColor_var(--tone-soft),var(--mention-ground,transparent))] box-decoration-clone px-0.5 font-medium"

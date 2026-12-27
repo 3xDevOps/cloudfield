@@ -16,13 +16,10 @@ type docsInput struct {
 }
 
 type saveDefaultsInput struct {
-	Agent           string   `json:"agent,omitempty" jsonschema:"the agent launches preselect"`
-	Mode            string   `json:"mode,omitempty" jsonschema:"agent's mode"`
-	Model           *string  `json:"model,omitempty" jsonschema:"agent's model; empty for its default"`
-	AccountMemberID string   `json:"account_member_id,omitempty" jsonschema:"your own id for your own account"`
-	Fallback        string   `json:"fallback,omitempty"`
-	FallbackOrder   []string `json:"fallback_order,omitempty" jsonschema:"member ids, with fallback ordered"`
-	Clear           bool     `json:"clear,omitempty" jsonschema:"forget every saved default"`
+	Agent string  `json:"agent,omitempty" jsonschema:"the agent launches preselect"`
+	Mode  string  `json:"mode,omitempty" jsonschema:"agent's mode"`
+	Model *string `json:"model,omitempty" jsonschema:"agent's model; empty for its default"`
+	Clear bool    `json:"clear,omitempty" jsonschema:"forget every saved default"`
 }
 
 type workspaceInput struct {
@@ -51,7 +48,7 @@ var assistantOps = []Op{
 		offer(TierRead).calling(protocol.MethodAssistantViewContext),
 	opOf("aether_save_launch_defaults", "Save launch defaults", "", false, "",
 		"Use this when the member asks to keep a launch choice for next time: it changes only the fields given in their saved launch defaults, which every device and launch tool starts from.",
-		saveLaunchDefaults).enum("mode", "tui", "headless", "acp").enum("fallback", protocol.FallbackAutomatic, protocol.FallbackOrdered, protocol.FallbackOff).
+		saveLaunchDefaults).enum("mode", "tui", "headless", "acp").
 		offer(TierConfirmed).calling(protocol.MethodLaunchDefaultsGet, protocol.MethodLaunchDefaultsSet),
 	opOf("aether_save_environment", "Save environment", "", false, "",
 		"Save the member's environment container as a new image so new sessions and terminals start from it.", saveEnvironment).
@@ -117,37 +114,29 @@ func saveEnvironment(ctx context.Context, c calls, _ struct{}) (string, any, err
 // refusal carries the current ones, and the change is applied to those once
 // more.
 func saveLaunchDefaults(ctx context.Context, c calls, in saveDefaultsInput) (string, any, error) {
-	changes := in.Agent != "" || in.AccountMemberID != "" || in.Fallback != ""
+	changes := in.Agent != ""
 	switch {
 	case in.Clear && changes:
 		return "", nil, invalid("clear forgets every saved default; pass it alone")
 	case (in.Mode != "" || in.Model != nil) && in.Agent == "":
 		return "", nil, invalid("mode and model are saved for an agent; pass agent too")
 	case !in.Clear && !changes:
-		return "", nil, invalid("pass agent, account_member_id or fallback to save, or clear")
-	case len(in.FallbackOrder) > 0 && in.Fallback != protocol.FallbackOrdered:
-		return "", nil, invalid("fallback_order is saved only with fallback ordered")
+		return "", nil, invalid("pass agent to save, or clear")
 	}
 	save := func(current protocol.LaunchDefaultsResult, out *protocol.LaunchDefaultsResult) error {
 		params := protocol.LaunchDefaultsSetParams{Revision: current.Revision, Clear: in.Clear}
 		if !in.Clear {
 			d := current.Defaults
-			if in.Agent != "" {
-				choice := d.Agents[in.Agent]
-				choice.Mode = cmp.Or(in.Mode, choice.Mode)
-				if in.Model != nil {
-					choice.Model = *in.Model
-				}
-				d.Agent, d.Agents = in.Agent, maps.Clone(d.Agents)
-				if d.Agents == nil {
-					d.Agents = map[string]protocol.AgentLaunchDefault{}
-				}
-				d.Agents[in.Agent] = choice
+			choice := d.Agents[in.Agent]
+			choice.Mode = cmp.Or(in.Mode, choice.Mode)
+			if in.Model != nil {
+				choice.Model = *in.Model
 			}
-			d.AccountMemberID = cmp.Or(in.AccountMemberID, d.AccountMemberID)
-			if in.Fallback != "" {
-				d.Fallback = &protocol.LaunchFallbackDefault{Policy: in.Fallback, Order: in.FallbackOrder}
+			d.Agent, d.Agents = in.Agent, maps.Clone(d.Agents)
+			if d.Agents == nil {
+				d.Agents = map[string]protocol.AgentLaunchDefault{}
 			}
+			d.Agents[in.Agent] = choice
 			params.Defaults = &d
 		}
 		return c.act(ctx, protocol.MethodLaunchDefaultsSet, params, out)

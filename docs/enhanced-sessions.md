@@ -25,8 +25,7 @@ first to install and sign in to an agent. Other terms are in the
 `antigravity` has no Enhanced mode ([Agents](harnesses.md#antigravity-cli)).
 
 Like Standard, a new Enhanced session starts with the agent's native bypass
-where available. Cloudfield also answers eligible ACP tool requests by default
-on your own or a shared account, including after account fallback. **Ask me**
+where available. Cloudfield also answers eligible ACP tool requests by default. **Ask me**
 leaves those requests for you without changing the agent's native bypass. An
 agent's policy and safety checks can still ask.
 
@@ -205,10 +204,9 @@ by its member, among the largest storage owners.
   On the production host the 2 would have served 91 to 94 of 100
   subsessions, where a spare for each lead served 31 to 66.
 - **Which launches.** An Enhanced session in one repository, on your
-  default login or on the default login of an account shared with you, from
+  default login, from
   the dashboard, the CLI or a connector, and a subsession a lead session
-  starts. A launch on an added or per-use login, one moved to another
-  account by usage fallback, one with extra repositories or a Linear issue,
+  starts. A launch on an added or per-use login, one with extra repositories or a Linear issue,
   one that waited for room, one of an agent that takes its effort only
   when it starts (GitHub Copilot CLI), one that names a model for an agent
   that takes it in its environment (OpenCode with `--model`), and a
@@ -285,8 +283,7 @@ by its member, among the largest storage owners.
   again when the subsession starts, and reserves a spare for that launch.
   A subsession no spare can stand in for (extra repositories, a Linear
   issue in its task or on its lead, an added login, also one the server
-  chose because it comes first among the account's logins, a move to
-  another account by usage fallback, a workspace with a setup script, a
+  chose because it comes first among the account's logins, a workspace with a setup script, a
   model its agent takes in its environment) reserves
   none. Nor does one that is queued behind its lead's limit of busy
   subsessions ([`--child-max-live`](teams.md#limits-and-usage)): the spare
@@ -303,21 +300,18 @@ by its member, among the largest storage owners.
 - **Removal.** A spare is removed 8 hours after your last launch of its
   kind, when memory or disk runs short
   ([failure-handling.md](failure-handling.md#recover-from-memory-pressure)),
-  when its workspace is deleted, when the share of
-  the account it runs on is revoked or its login turned off for shares, and
-  when you or the owner of the account it runs on are removed, merged into
+  when its workspace is deleted, and when you are removed, merged into
   another member, change role or lose a workspace grant. Nothing of a spare
   is kept, so its removal kills the processes of its VM and asks nothing of
   the guest, whose vCPUs are stopped.
 - **Server restart.** A spare that waits with its vCPUs stopped stays as it
   is while the server restarts or updates. The next server keeps it in the
   pool of the same kind of launch, a spare for subsessions under no lead as
-  before, after it has checked again what the start of a new spare checks: you, the account's owner and the workspace exist, the agent
+  before, after it has checked again what the start of a new spare checks: you and the workspace exist, the agent
   still starts an Enhanced session that takes an effort while it runs, the
-  account's default login is shared with you, signed in and not billed per
-  use, and you and the account's owner reach the workspace. It removes a
-  spare that fails a check, so a share revoked while no server ran leaves
-  none. It also removes one made more than 8 hours ago, one that was
+  default login is signed in and not billed per use, and you reach the
+  workspace. It removes a spare that fails a check. It also removes one
+  made more than 8 hours ago, one that was
   still starting, being claimed or reserved for a subsession when the server
   stopped, one past the limits above or past 2 of its kind, one a server
   from before the pools made for the subsessions of one lead, and one whose
@@ -345,8 +339,7 @@ A spare never serves another member, account, workspace or permission
 tier: a subsession is reserved only under a spare of its own member,
 workspace, agent, account and tier, the claim compares member, account and
 workspace with the launch and its sandbox with the one the launch would
-start, checks your access to the workspace again, and your launch has
-passed the checks of the account's share before it looks for a spare. A
+start, and checks your access to the workspace again before it looks for a spare. A
 spare carries nothing from one lead to another: it has had no prompt, its
 agent has opened no conversation, so it has read no instruction file,
 started no MCP server and written no transcript, and its checkout is
@@ -569,11 +562,30 @@ focus a control for its name.
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
-side questions and `/unwind` where it can [unwind](#unwind-to-an-earlier-message), and `@` completes a path in the session's checkout. Pick a
+side questions and `/unwind` where it can
+[unwind](#unwind-to-an-earlier-message). `@` lists people and the files in the session's checkout. Pick a
 suggestion to insert it at the cursor and keep typing after it. The menus under the box
 set the agent's mode, and its model and effort together (**Fable 5.2 High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
+
+To ask a teammate something in a message, type `@` and pick them. The list
+starts with up to three people, then the files; type letters of a name to find
+anyone else who can open the session. A path (`/` or `.`) lists files alone.
+Or type the name and go on, or send: `@bob can you check` mentions Bob Tran
+when no other teammate is called Bob and no file or folder is
+called that. Among those who can open the session, a whole name goes first.
+Close the list with **Escape** to leave the name as text. The message goes to
+both: the agent gets it as text with the name in it, and the teammate finds it
+in their **Needs you**, under **Mentions**. Their phone, browser and desktop app
+[notify them](networking.md#notifications) as soon as you send it, also while
+the message reads **Queued for the agent**, waits for the member in control or
+waits for the sandbox. If the session cannot wake, the message
+reads **Not sent** and stays in your box; sending it again does not tell them
+twice. **Open** in **Needs you** brings them to the message in Chat. **Take
+back** removes the mention with the message. To write to teammates without the
+agent, [add a note](terminal.md#notes-for-people). A `/btw` side question
+mentions nobody.
 
 People watching this session can [preview your draft](terminal.md#messages-and-notes)
 while it's in the message box. Click a teammate's preview to expand it.
@@ -635,7 +647,9 @@ every built-in agent but Cursor, except where a definition overrides the
 agent's command.
 
 A confirmation says how many messages go and names the background tasks the
-agent runs. **Unwind** then:
+agent runs. It also asks what to do with the files, when Cloudfield has a
+record of them: **Unwind, keep files** or
+[**Unwind and restore files**](#restore-files-with-an-unwind). Either one then:
 
 1. Interrupts a turn in progress.
 2. Copies the agent's conversation up to that point. The original is kept.
@@ -645,12 +659,12 @@ agent runs. **Unwind** then:
 4. Starts the agent on the copy and puts the message's text back in the
    message box.
 
-Files stay as they are: the agent can find changes in the checkout that it no
-longer remembers making.
+Files that you keep stay as they are: the agent can find changes in the
+checkout that it no longer remembers making.
 
 The chat folds what was removed behind **Unwound 2 messages**. **Show** opens
-it. **Undo** returns the agent to the original conversation, until the next
-message is sent; it does not start stopped processes again. `cloudfield logs`
+it. **Undo** returns the agent to the original conversation until you send
+another message or switch agents. It does not restart stopped processes. `cloudfield logs`
 and an exported conversation keep the removed messages and mark the unwind,
 but after an unwind to the first message `logs` starts at the new conversation.
 An unwind deletes no text: what was removed stays in the session's log and in
@@ -675,6 +689,52 @@ while someone holds it. It is refused while a permission request, a question
 or a queued message waits, with the reason. If the agent does not
 open the copy, the error shows and the session returns to the conversation it
 had.
+
+#### Restore files with an unwind
+
+**Unwind and restore files** also puts the files in the checkout back as they
+were when the message was sent. It takes back every change since then, whoever
+made it: the agent, you, a shell tab or another program. **Undo** brings the
+changes back with the conversation.
+
+It never moves a branch or a commit. Commits the agent made since stay, and the
+restored files show as uncommitted changes against them.
+
+Cloudfield records the files while it sends a message to the agent. It has no
+record, and the confirmation offers only **Unwind**, when:
+
+- The agent used its first tool before the record was complete, as can happen
+  in a very large checkout.
+- The message was sent before the server was updated to a release with this.
+- The session has more than one repository.
+- More than 64 MiB of the files are not in the workspace's history yet.
+
+A hook that changes files as you send a message can run before the record is
+complete. A restore can then keep its changes.
+
+If the server stops during a restore, some files can be left as they were.
+Choose **Undo**, then unwind again.
+
+Files that git ignored when the message was sent are not recorded and stay as
+they are, also when the agent has added them to git since. Rules in
+`.git/info/exclude`, and in a `.gitignore` that git ignores itself, count as
+they are now. Git keeps files with its own
+[line-ending rules](https://git-scm.com/docs/gitattributes#_end_of_line_conversion),
+so with `text=auto` a deleted CRLF file can come back with LF.
+
+The restore is refused, with the reason and the file, and changes nothing when:
+
+- A merge, rebase, cherry-pick, revert or bisect is unfinished.
+- A file to restore is in a submodule, or goes through a filter such as Git LFS.
+- A file changes while it is restored, or an ignored one is in its place.
+- A folder took the place of a file, or a file that of a folder.
+- A file has line endings that git does not keep.
+- The files to change hold more than 64 MiB together, or all `.gitignore` and
+  `.gitattributes` files more than 4 MiB.
+
+You can still unwind and keep the files then. While a turn runs, stop it first.
+**Undo** is refused in the same cases, and when a restored file changed since:
+put that file back as the restore left it, then undo again.
 
 ### Side questions
 
@@ -836,9 +896,8 @@ session gets no mail about it.
 ### Always allow
 
 Always allow makes Cloudfield answer the agent's own permission requests to
-use a tool in a running Enhanced session. New sessions on your own or a shared
-account start with it on unless you explicitly chose Ask. Account fallback
-keeps the launcher's choice. Custom command definitions get no implicit ACP
+use a tool in a running Enhanced session. New sessions start with it on
+unless you explicitly chose Ask. Custom command definitions get no implicit ACP
 answer. Existing sessions keep their behavior. Cloudfield picks the
 request's allow once option as the request arrives, never the agent's own
 always option. Turning it on answers no request already waiting; an answer
@@ -848,8 +907,8 @@ mode, or you switch away from it, the implicit default leaves requests for you.
 An explicit Always allow choice still applies.
 
 **Upgrading with Always allow turned off.** Older servers deleted the
-member setting when you turned it off. After upgrade, new sessions on your
-own or a shared account answer eligible tool requests automatically until
+member setting when you turned it off. After upgrade, new sessions
+answer eligible tool requests automatically until
 you choose **Ask me** again. To save Ask for future launches, turn off **Settings →
 Launch → Always allow tool requests**. Cloudfield now stores that choice.
 The upgrade leaves existing sessions, their recorded agent modes and
@@ -858,7 +917,7 @@ requests already waiting alone.
 | Choice | Where | What it covers |
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
-| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own or a shared account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. It follows the launcher after account fallback. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
+| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
 | **Permission prompts**: **Ask me** or **Always allow** | **New session** in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
@@ -1013,11 +1072,12 @@ Standard session whose agent reports its turns. The reason tells you how it ende
 | the summary of a `waiting` report | `waiting-agents`, `waiting-ci` or `waiting-tools` | The agent waits on its own agents, CI or a process |
 | the summary of an `answered` report | `answered` | The agent replied with nothing pending. It never needs you |
 | `turn cancelled` | `waiting` | You or the agent cancelled the turn |
-| `turn interrupted` | `needs-you` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
+| `turn interrupted` | `waiting` | The connection that ran the turn ended first, as after a server restart. Send a message to continue |
 | `turn ended: <stop reason>` | `needs-you` | Any other ACP stop reason, such as `max_tokens`, or `refusal` when the model provider refused the turn. A Codex turn that ran no tool also ends with `refusal` when its whole reply is exactly one of the provider's refusal messages Cloudfield knows; any other wording counts as an ordinary reply until it is added. Send a message to continue |
+| `The model provider refused <n> turns in a row` | `needs-you` | 3 or more prompt turns in a row ended with `refusal`. Mail starts no turn. Start a new conversation or change the model ([below](#a-conversation-the-provider-keeps-refusing)) |
 | `enhanced turn failed: <error>` | `failed` | The agent failed the prompt but stayed connected |
 | `enhanced session ended: <cause>` | `disconnected` | The adapter exited. **Retry Enhanced** starts it again and clears it |
-| `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes |
+| `enhanced session failed: <error>` | `disconnected` | The adapter could not start or open the session, or the agent lost its session twice within 5 minutes. `the agent did not answer initialize within <time>` means its program was still starting at the deadline |
 
 ### Background work
 
@@ -1091,6 +1151,30 @@ puts the session under Needs you
 share one prompt, and each set of new unread messages starts at most one turn,
 even a turn the agent refuses. A session that opens afterwards gets the prompt
 again.
+
+### A conversation the provider keeps refusing
+
+A provider that refused a conversation tends to refuse every later turn in
+it. After 3 prompt turns in a row that ended with `refusal`, whatever started
+them, mail starts no turn in the session and its reason is
+`The model provider refused 3 turns in a row`. The count goes up with each
+further refused turn, and outlasts a server restart and a close: a session
+resumed on the same conversation is still stopped. Mail stays unread, and
+each session whose mail is unread at the third refusal gets one message:
+`Session <id> could not read your message: the model provider refused its last 3 turns.`
+What you type is still sent, as you typed it.
+
+The count starts again, and unread mail wakes the session again, when:
+
+- a turn ends any other way, a failed, cancelled or interrupted one included;
+- you start a new conversation, with **Start a new conversation** or
+  `cfd session conversation <session-id> new`. Between turns this ends the
+  open conversation and starts one in the same sandbox, which gets what
+  anyone types meanwhile, with a brief as in
+  [A conversation not restored](#a-conversation-not-restored). A sleeping
+  session is woken first; one with no sandbox answers with why it has none,
+  and needs **Resume** first;
+- you change its model, its login or its mode.
 
 ### Report reminder
 
@@ -1246,8 +1330,7 @@ Every time Cloudfield starts a session's agent again, it reopens the
 conversation the session records and starts another in its place only in
 the cases at the end of this section:
 after a restart above, a server restart, a wake, a resume of a paused
-session, a resume of an ended session, a
-move to another account and a switch to Enhanced.
+session, a resume of an ended session, a login switch and a switch to Enhanced.
 A switch to Enhanced that the agent refuses fails with the agent's error and
 the session stays Standard
 ([Switching a running agent](#switching-a-running-agent)). In every other
@@ -1273,8 +1356,20 @@ buttons, Needs you lists the session, and `run.get` carries the error as
   earlier one was <id>`) and starts a new one in the same sandbox. Its first
   prompt carries a brief, not shown in the Chat view: the task as work
   already given, the last report, the newest 10 messages people sent the
-  agent, the branch and its last published commit. The brief asks for
-  nothing and says what it cut. The task is never sent again, also when the
+  agent, the branch and its last published commit. After a switch without
+  context it includes only work since the switch. The brief asks for
+  nothing and says what it cut. It leaves out the task and each message
+  whose turn ended with `refusal`, and says so, as the Chat view does where
+  the new conversation starts:
+  `1 earlier message is not carried into this conversation because the model provider refused it.`
+  or `2 earlier messages are not carried into this conversation because the model provider refused them.`
+  The task, and prompts in a log from before Cloudfield recorded which message
+  each was, are known by their text: every message with the text of a refused
+  one is left out and counted. The line is then
+  `1 earlier message is not carried into this conversation. The model provider refused a message with the same words.`
+  or `2 earlier messages are not carried into this conversation. The model provider refused a message with the same words.`
+  If the session's log cannot be read, nothing is left out.
+  The earlier conversation stays above it in the Chat view. The task is never sent again, also when the
   agent ran it in Standard before a switch to Enhanced.
 
 From a terminal, `cfd resume <session-id>` and `cfd sessions <session-id>`
@@ -1303,8 +1398,8 @@ conversation back ([When the agent exits](terminal.md#when-the-agent-exits)).
 
 A message sent while no conversation is open is answered as `sent` with
 `agent_delivery: "queued"` and `awaits_conversation`: no turn runs, and it
-reaches the agent, in the order sent, once one opens. A move to another
-account keeps it for the conversation the move restores, and a server
+reaches the agent, in the order sent, once one opens. A manual login
+switch keeps it for the restored conversation, and a server
 restart keeps it waiting. If the session closes, stops or switches to
 Standard first, the message reads **Not sent**: send it again. Protecting the
 session cancels it at once, unless you may steer the protected session: an
@@ -1402,14 +1497,39 @@ can switch and has reported a conversation, which it does on its first turn.
 Otherwise, as after a failed start, it starts a new Standard session with the
 same task and closes this one without merging, after asking.
 
-A turn that fails on the account's usage limit does not park with
-`enhanced turn failed:`. The session moves to another account
-([usage fallback](teams.md#usage-fallback)): its container is replaced by one on
-the new account, the log gets a **Continued on `<B>`'s account** notice, and the
-session is prompted to continue. The session must be restorable there, or the session
-parks with `enhanced session failed: <error>`. With no account to move to, the session
-parks with a `Usage limit reached on <A>'s account; ...` reason that says why
-([Usage limit mid-session](failure-handling.md#usage-limit-mid-session)).
+When a turn stops at a provider's usage limit, the session keeps its login.
+See [Usage limit mid-session](failure-handling.md#usage-limit-mid-session).
+
+## Switch to a different agent
+
+In your running Enhanced session, choose **More → Switch agent…**. Select
+another agent set up for Enhanced mode. If someone holds control, switch
+from that tab or take control first.
+
+Leave **Carry over context** off for a fresh conversation. Turn it on to
+send the new agent a brief with its first prompt: the original task, last
+report, up to 10 recent messages people sent, branch and last published
+commit. Each text is limited to 2,000 characters. The brief marks these as
+background, not requests. It leaves out [unwound messages](#unwind-to-an-earlier-message),
+system prompts, tool history, attachments and the old agent's replies. The new agent gets
+its own instructions and the usual workspace context either way.
+
+Choose **Switch agent**. This stops the current turn. The session keeps
+its sandbox, branch, uncommitted edits, shell tabs and Chat history. The
+new agent starts with its default model and effort. Send it your next
+request. Switching back starts another conversation, not the old one.
+If the new agent fails to open, Cloudfield shows the error and tries to
+reopen the previous conversation. An interrupted turn does not restart.
+
+Only the owner can switch, in a session using their own home and default
+login. A switch cannot change mounts. For a named login, an
+Isolated, scoped or confined sandbox, or a subsession, start a new session.
+In a [session VM](harnesses.md#agents-in-session-vms), agents that need a
+private database mount also require a new session. If the new agent needs a
+server variable the sandbox started without, stay in Enhanced mode: the
+terminal cannot inherit it. [Insights](insights.md#cost) groups the session's
+usage under the last agent.
+In Standard mode you can [run another CLI in the terminal](terminal.md#when-the-agent-exits).
 
 ## Switching a running agent
 
@@ -1472,8 +1592,8 @@ six without the server, use the agent's headless command line. Claude Code keeps
 
 The Chat view of such a session has no composer while it is open
 ("Background sessions take no input."). The task is the only prompt. By default, Cloudfield gives an
-eligible ACP tool request a single `allow_once` on both your own and shared
-accounts. It refuses other permission requests and never chooses a persistent
+eligible ACP tool request a single `allow_once`. It refuses other
+permission requests and never chooses a persistent
 allow option. With **Ask me**, ACP tool requests wait in **Needs you**.
 Answer once there or with `cfd answer <session-id> <request-id> <option-id>`.
 Background cannot turn on Always allow from an answer. A non-ACP Background

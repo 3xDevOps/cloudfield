@@ -1024,6 +1024,7 @@ func (s *Scheduler) dropRecord(ctx context.Context, entry *supervised) {
 			entry.userReservation = nil
 		}
 		delete(s.runs, run)
+		s.refused.Delete(run)
 		s.syncRunUserReservationsLocked()
 	}
 	s.mu.Unlock()

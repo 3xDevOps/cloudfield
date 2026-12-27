@@ -15,7 +15,7 @@ import { useKept } from '@/store/kept'
 export const childRunsLabel = 'Let my sessions start subsessions'
 
 const scope: [string, string][] = [
-  ['Allows', "Your agent can start another agent on your account or a shared one, message it and receive its result."],
+  ['Allows', "Your agent can start another agent on your account, message it and receive its result."],
   ['Limits', "Workspace budget and subsession limits apply."],
   ['One session', "Options > Subsessions in New session, or More > Allow subsessions on a session, overrides this for that session."],
 ]

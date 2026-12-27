@@ -99,7 +99,6 @@ func (s *Scheduler) ompSharedMounts(member domain.MemberID, homePath, home strin
 // that account, or a terminal's member.
 func (s *Scheduler) authorizeOMP(ctx context.Context, session string) (ompbroker.Account, error) {
 	var account domain.MemberID
-	shared := false
 	if member, ok := strings.CutPrefix(session, ompTerminalPrefix); ok {
 		m, err := s.cfg.Store.GetMember(ctx, domain.MemberID(member))
 		if err != nil {
@@ -129,7 +128,6 @@ func (s *Scheduler) authorizeOMP(ctx context.Context, session string) (ompbroker
 			return ompbroker.Account{}, fmt.Errorf("session %s runs as a carried session, which holds no omp login", session)
 		}
 		account = run.AccountMember()
-		shared = account != runLauncher(run)
 	}
 	if err := s.cfg.Homes.PrepareLoginMountpoint(account, ".omp/agent", true); err != nil {
 		return ompbroker.Account{}, err
@@ -139,7 +137,7 @@ func (s *Scheduler) authorizeOMP(ctx context.Context, session string) (ompbroker
 		return ompbroker.Account{}, err
 	}
 	prepare := func(ctx context.Context) (int, int, error) { return s.prepareOMPBroker(ctx, account) }
-	return ompbroker.Account{ID: string(account), Home: home, Shared: shared, Prepare: prepare}, nil
+	return ompbroker.Account{ID: string(account), Home: home, Prepare: prepare}, nil
 }
 
 // carriedOrChildOfCarried reports whether run's newest sandbox, or its

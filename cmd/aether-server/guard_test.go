@@ -13,7 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/serverupdate"
-	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // TestRefusedStartWritesNothing starts serve under systemd, a command
@@ -78,7 +78,7 @@ func TestRefusedStartWritesNothing(t *testing.T) {
 		}
 	}
 
-	db, dbErr := store.Open(filepath.Join(root, "var/lib/cloudfield/aether.db"))
+	db, dbErr := storetest.Open(filepath.Join(root, "var/lib/cloudfield/aether.db"))
 	if dbErr != nil {
 		t.Fatal(dbErr)
 	}

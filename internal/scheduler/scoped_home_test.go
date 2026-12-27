@@ -794,7 +794,7 @@ func TestACarriedStartUnderScopedSessionsKeepsItsCarriedHome(t *testing.T) {
 			t.Errorf("the carried start mounts ~/%s of the member home at %s", m.Subpath, m.ContainerPath)
 		}
 	}
-	if _, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: "another"}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun); !errors.Is(err, ErrScopedSessions) {
+	if _, err = s.BuildEnvironmentPlan(context.Background(), &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: "another"}, &domain.Workspace{ID: "ws"}, member, claude, EnvironmentPurposeRun); !errors.Is(err, errForeignAccount) {
 		t.Errorf("a carried start on another member's account = %v, want the scoped refusal", err)
 	}
 }
@@ -827,7 +827,7 @@ func TestScopedSessionsRefuseWhatTheyDoNotOffer(t *testing.T) {
 	claude, _ := harness.Lookup("claude")
 	ws := &domain.Workspace{ID: "ws"}
 	other := &domain.Run{ID: "run-1", MemberID: member.ID, AccountMemberID: "owner"}
-	if _, err := s.BuildEnvironmentPlan(context.Background(), other, ws, member, claude, EnvironmentPurposeRun); !errors.Is(err, ErrScopedSessions) {
+	if _, err := s.BuildEnvironmentPlan(context.Background(), other, ws, member, claude, EnvironmentPurposeRun); !errors.Is(err, errForeignAccount) {
 		t.Errorf("another member's account: %v, want a refusal", err)
 	}
 	s.cfg.VMUnloadAfter = 0

@@ -117,6 +117,7 @@ func Priority(f Facts) int {
 var reasonPrefixes = []string{
 	domain.NeedsInputReasonPrefix, domain.BlockedReasonPrefix, domain.UsageLimitReasonPrefix,
 	domain.StoppedShortReasonPrefix, domain.WaitBrokenReasonPrefix, domain.BehindTurnReasonPrefix, domain.InterruptedReason,
+	domain.ProviderRefusedReasonPrefix,
 }
 
 // ReasonPrefix is the prefix of reasonPrefixes reason starts with, "" for

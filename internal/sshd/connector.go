@@ -312,7 +312,7 @@ func (s *Server) connectorCode(ctx context.Context, member domain.MemberID, _ js
 	edge := s.currentEdgeOwner()
 	if edge == nil {
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: fmt.Sprintf(
-			"%s: this server has no edge (edge-url is empty), and ChatGPT and Claude reach a connector only through one; "+
+			"%s: this server has no edge (edge-url is empty); remote MCP connectors require one; "+
 				"an admin turns it on with: sudo %s config set edge-url %s, then sudo systemctl restart %s",
 			method, selfupdate.ServerCommand(), edgeclient.DefaultURL, serverunit.RestartName())}
 	}

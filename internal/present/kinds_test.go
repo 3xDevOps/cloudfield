@@ -14,16 +14,16 @@ import (
 // questions listed for the member, and the pull request of each run.
 type asksCaller struct {
 	reachCaller
-	items, defaulted []protocol.AttentionItem
-	prs              map[string]string
-	listed           int
+	items, optional, defaulted []protocol.AttentionItem
+	prs                        map[string]string
+	listed                     int
 }
 
 func (c *asksCaller) Call(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, *protocol.Error) {
 	switch method {
 	case protocol.MethodAttentionList:
 		c.listed++
-		raw, _ := json.Marshal(protocol.AttentionListResult{Items: c.items, Defaulted: c.defaulted})
+		raw, _ := json.Marshal(protocol.AttentionListResult{Items: c.items, Optional: c.optional, Defaulted: c.defaulted})
 		return raw, nil
 	case protocol.MethodRunPRStatus:
 		var p protocol.RunPRStatusParams
@@ -47,7 +47,7 @@ func screensFixture(t *testing.T) (*fixture, *asksCaller) {
 	t.Helper()
 	f := newFixture(t)
 	f.svc.Screens = true
-	c := &asksCaller{reachCaller: f.callA, items: []protocol.AttentionItem{ask("run-a1", "q-1", 2), ask("run-a1", "q-2", 1)},
+	c := &asksCaller{reachCaller: f.callA, items: []protocol.AttentionItem{ask("run-a1", "q-1", 2)}, optional: []protocol.AttentionItem{ask("run-a1", "q-2", 1)},
 		defaulted: []protocol.AttentionItem{ask("run-a1", "q-late", 1)}, prs: map[string]string{"run-a1": "https://github.com/example/shop/pull/7"}}
 	return f, c
 }

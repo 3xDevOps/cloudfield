@@ -49,6 +49,12 @@ type Coordinator interface {
 	// ConversationCleared says run's agent started a new conversation
 	// under the session ID it had.
 	ConversationCleared(run domain.RunID)
+	// MailOwedAgain says mail starts turns in run again: all it has unread
+	// wakes it at the next WakeIdle.
+	MailOwedAgain(run domain.RunID)
+	// TellRefusedSenders tells the sessions whose mail run has not read that
+	// the model provider refused its last turns, once for each since.
+	TellRefusedSenders(ctx context.Context, run domain.RunID, turns int, since time.Time) error
 	ProvisionalReport(ctx context.Context, run domain.RunID, since time.Time, message string) error
 	// RemindReport prompts an idle session the server drives as a mail
 	// wake would, under the same admission.

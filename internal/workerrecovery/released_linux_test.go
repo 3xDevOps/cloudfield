@@ -248,6 +248,13 @@ func (f *returning) install(t *testing.T, dst Released) {
 		if r.Park == nil || r.Park.Checkout != f.src.Run || r.Park.Capture != f.point.Capture || r.Park.Disk != sha256.Sum256([]byte(releasedCheckout)) {
 			t.Fatalf("install of park %+v", r.Park)
 		}
+		var want artifact.Digest
+		if dst.Blocks {
+			want = artifact.BlocksDigest(int64(len(releasedCheckout)), []artifact.Digest{r.Park.Disk})
+		}
+		if r.CheckoutBlocks != want {
+			t.Fatalf("checkout blocks = %x, want %x", r.CheckoutBlocks, want)
+		}
 		readDisk(t, r.State, releasedState)
 		readDisk(t, r.Checkout, releasedCheckout)
 		return nil
@@ -279,6 +286,12 @@ func (f *returning) saved(t *testing.T) {
 }
 
 func TestReleasedSessionReturnsWithWhatItsReleaseStored(t *testing.T) {
+	t.Run("checkout in blocks", func(t *testing.T) {
+		f := newReturning(t, releaseCase{})
+		f.dst.Blocks = true
+		f.install(t, f.dst)
+		f.saved(t)
+	})
 	for _, worker := range []string{"worker-2", "worker-1"} {
 		t.Run(worker, func(t *testing.T) {
 			f := newReturning(t, releaseCase{})

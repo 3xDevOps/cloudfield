@@ -12,9 +12,7 @@ import (
 
 // mergeRows moves what grants access or carries ongoing work from absorbed
 // to survivor, tombstones absorbed, and gives the survivor its credentials
-// and role. Account shares absorbed granted go with its discarded
-// settings; shares it received move, once each, and none to itself. Open
-// account links of either member are revoked, and when demoted, so are
+// and role. Open account links of either member are revoked, and when demoted, so are
 // the open invitations either created, as member.role does; otherwise
 // the survivor becomes their creator, so a later demotion revokes them.
 func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member, role domain.Role, demoted bool, now time.Time) error {
@@ -70,9 +68,6 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 	}
 	steps := []struct{ what, query string }{
 		{"connection sign-ins", `DELETE FROM connection_members WHERE member_id = ?1`},
-		{"account shares", `DELETE FROM account_shares WHERE owner_member_id = ?1 OR (owner_member_id = ?2 AND grantee_member_id = ?1)`},
-		{"account shares", `UPDATE OR IGNORE account_shares SET grantee_member_id = ?2 WHERE grantee_member_id = ?1`},
-		{"account shares", `DELETE FROM account_shares WHERE grantee_member_id = ?1`},
 		{"run steerers", `UPDATE OR IGNORE run_steerers SET member_id = ?2 WHERE member_id = ?1`},
 		{"run steerers", `DELETE FROM run_steerers WHERE member_id = ?1
 			OR (member_id = ?2 AND run_id IN (SELECT id FROM visible_runs WHERE member_id IN (?1, ?2)))`},
@@ -93,8 +88,6 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"run accounts", `UPDATE runs SET account_member_id = ?2 WHERE account_member_id = ?1`},
 		{"run homes", `UPDATE runs SET home_member_id = ?2 WHERE home_member_id = ?1`},
 		{"run accounts", `UPDATE runs SET requested_account_member_id = ?2 WHERE requested_account_member_id = ?1`},
-		{"run fallback order", `UPDATE runs SET fallback_order = replace(fallback_order, '"' || ?1 || '"', '"' || ?2 || '"')
-			WHERE instr(fallback_order, '"' || ?1 || '"') > 0`},
 		{"run child settings", `UPDATE runs SET children_set_by = ?2 WHERE children_set_by = ?1`},
 		{"carried writers", `UPDATE runs SET carried_writer = ?2 WHERE carried_writer = ?1`},
 		{"subsessions", `UPDATE run_children SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
@@ -114,10 +107,6 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"launch receipts", `DELETE FROM run_launch_receipts WHERE member_id = ?1`},
 		{"waiting launches", `UPDATE launch_intents SET member_id = ?2 WHERE member_id = ?1`},
 		{"subsessions", `UPDATE run_children SET account_member_id = ?2 WHERE account_member_id = ?1`},
-		{"subsession fallback order", `UPDATE run_children SET fallback_order = replace(fallback_order, '"' || ?1 || '"', '"' || ?2 || '"')
-			WHERE instr(fallback_order, '"' || ?1 || '"') > 0`},
-		{"subsession accounts off", `UPDATE child_settings SET off = replace(off, '"' || ?1 || '"', '"' || ?2 || '"')
-			WHERE instr(off, '"' || ?1 || '"') > 0`},
 		{"schedules", `UPDATE schedules SET member_id = ?2 WHERE member_id = ?1`},
 		{"push subscriptions", `UPDATE push_subscriptions SET member_id = ?2 WHERE member_id = ?1`},
 		{"mentions", `UPDATE room_mentions SET member_id = ?2 WHERE member_id = ?1`},
@@ -144,12 +133,6 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"rule requests", `UPDATE present_requests SET member_id = ?2, idempotency_key = CASE WHEN EXISTS (SELECT 1 FROM present_requests p
 			WHERE p.member_id = ?2 AND p.idempotency_key = present_requests.idempotency_key) THEN 'merged-' || id ELSE idempotency_key END
 			WHERE member_id = ?1`},
-		{"launch defaults", `INSERT OR REPLACE INTO launch_defaults (member_id, agent, agents, account_member_id, fallback_policy, fallback_order, source, updated_at)
-			SELECT l.member_id, l.agent, l.agents, CASE l.account_member_id WHEN ?1 THEN ?2 ELSE l.account_member_id END, l.fallback_policy,
-				(SELECT json_group_array(member ORDER BY first) FROM (
-					SELECT CASE value WHEN ?1 THEN ?2 ELSE value END AS member, MIN(key) AS first FROM json_each(l.fallback_order) GROUP BY member)),
-				l.source, l.updated_at
-			FROM launch_defaults l WHERE l.account_member_id = ?1 OR instr(l.fallback_order, '"' || ?1 || '"') > 0`},
 		{"memory pins", `UPDATE memory SET pinned_by = ?2 WHERE pinned_by = ?1`},
 		{"knowledge pins", `UPDATE knowledge_items SET pinned_by = ?2 WHERE pinned_by = ?1`},
 		{"knowledge owners", `UPDATE knowledge_items SET owner_member_id = ?2 WHERE owner_member_id = ?1`},
@@ -164,9 +147,6 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 		{"connectors", `UPDATE connectors SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `UPDATE OR IGNORE slack_links SET member_id = ?2 WHERE member_id = ?1`},
 		{"slack links", `DELETE FROM slack_links WHERE member_id = ?1`},
-		// A person who chose off for new logins on either side gets no
-		// login shared they did not choose.
-		{"share new logins", `UPDATE members SET share_new_logins = share_new_logins AND (SELECT share_new_logins FROM members WHERE id = ?1) WHERE id = ?2`},
 		{"merge records", `UPDATE member_merges SET survivor_id = ?2 WHERE survivor_id = ?1`},
 		{"tombstones", `UPDATE members SET merged_into = ?2 WHERE merged_into = ?1`},
 		{"tombstone", `UPDATE members SET merged_into = ?2, public_key = '', tailnet_login = '' WHERE id = ?1`},

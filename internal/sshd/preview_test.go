@@ -88,9 +88,7 @@ func TestPreviewCloseReleasesReaderWithoutPeerAcknowledgement(t *testing.T) {
 func TestPreviewRequiresOwnerEvenWithSteerAndAccountAccess(t *testing.T) {
 	e := newTestEnv(t, nil)
 	key, other := addMember(t, e, "preview collaborator", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(t.Context(), e.member.ID, other.ID); err != nil {
-		t.Fatal(err)
-	}
+	handedOffRun(t, e, other.ID)
 	e.srv.cfg.Services.Development = &previewTestService{&developmentTestService{env: e}, make(chan struct{})}
 	req := protocol.DevRunParams{RunID: string(e.run.ID)}
 	if _, _, _, err := e.srv.developmentAuthority(t.Context(), other.ID, req.RunID); err != nil {

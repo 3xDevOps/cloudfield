@@ -2,11 +2,9 @@
 
 Cloudfield flags sessions editing the same files and lets both keep working.
 With coordination enabled, their agents can exchange messages if their
-owners have permission. On v0.10.0, [find the session](teams.md#work-together)
+owners have permission. [Find the session](teams.md#work-together)
 and [read the conversation](#seeing-agent-messages). Check the changes
 before merging. Acknowledging a message only records receipt.
-
-**Developer nightly.** Implementation details cover `main` for fast iteration.
 
 ## Session-mounted surfaces
 
@@ -121,10 +119,10 @@ line. The base coordination method set is:
 | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status`, optional `hint` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
-| `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id` |
+| `coord.reply` | `question_id`, `body`, `idempotency_key` | `message_id`; `recipient_status` only for a recipient whose model provider [keeps refusing its turns](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing) |
 | `coord.withdraw` | `question_id` | `question_id`, `state` |
 | `coord.question` | `question_id`, `version` | that version's `text` and `options`, `current_version`, `state`, and the answer given to that version: `kind`, `option_id`, `words`, `answered_at`, and for an option with pictures `checkout`, `checkout_observed_at`, `checkout_dirty`, `pictures_out_of_date` |
-| `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
+| `coord.report` | `outcome`, `summary`, optional `body`, `waiting_for`, `until`, `drop_waits`, `evidence_refs` and `questions`, `idempotency_key` | outcome, summary and next action; `held_waits`, `question_ids` and `hint` when they apply; for success, failure and blocked also the durable `report_id`, evidence references, automatic `evidence_ref`, and `body_bytes` when a body was stored |
 
 The six advertised coordination methods are unchanged; `coord.withdraw`
 closes a question to the owner and needs the workspace's questions setting
@@ -579,7 +577,7 @@ loaded the integration or received the turn.
 
 ## Seeing agent messages
 
-On v0.10.0, open **Activity** > **Filter**. Choose the workspace if you
+Open **Activity** > **Filter**. Choose the workspace if you
 have more than one. Set **Show** to **Agent messages** to read the bodies.
 Use **Sender**, **Recipient** or **Thread** to narrow the conversation.
 Search covers loaded messages. Use **Show all** for older messages.
@@ -1620,7 +1618,13 @@ building the project's sources until
 
 The result contains `message_id` and `recipient_status`. The receipt means the
 message is durably queued, not read; a `needs-attention` recipient may not
-read it soon. `status --peer <run-id>` shows when `last_sent` was delivered
+read it soon. For a recipient whose model provider
+[keeps refusing its turns](enhanced-sessions.md#a-conversation-the-provider-keeps-refusing)
+it reads `needs-attention: the model provider refused its last 3 turns, and this message starts no turn. It is read once its owner <member-id> starts a new conversation or changes the model.`
+While a member also controls that recipient, `send` and `ask` answer the same
+sentence with `held` in place of `needs-attention`.
+A `reply` receipt has a `recipient_status` only for such a recipient.
+`status --peer <run-id>` shows when `last_sent` was delivered
 and acknowledged. A denial states its reason; check `status` instead of retrying.
 `--body-file path` reads a body from a file, and `--body-file -` reads it from
 standard input. A body can also be positional text: `send run-peer 'text'`
@@ -1952,7 +1956,7 @@ subsession (a handoff detaches it), else nowhere yet; the recipient is picked
 in the transaction that records the answer.
 
 A question the owner answered another way, such as in the session's chat,
-stays open on **Needs you** until the session withdraws it:
+stays open in **Waiting** or **Optional** until the session withdraws it:
 
 ```sh
 /usr/local/bin/aether-internal ask --withdraw q-…
@@ -2266,7 +2270,16 @@ version, until a request for a later version is recorded.
 
 #### Where a person sees a question
 
-With the setting on, `attention.list` lists each open question as an item of
+**Needs you → Waiting** shows the agent's native questions and forms, permissions,
+approvals and owner decisions together. A `needs-input` report waits for an
+answer. A question marked `blocking` or without a default also appears in
+Waiting. **Optional** holds other questions with defaults (`soon` or `fyi`)
+and questions that need a follow-up because nothing would read the answer.
+They add no badge and send no push. Both views offer the same answers.
+Ignoring a notification leaves its question and deadline unchanged.
+
+With the setting on, `attention.list` returns required questions in `items`
+and the others in `optional`. Each open question is a separate item of
 kind `ask` of its own, keyed by its question id under `question`, beside the
 session's own row: a permission request on the same session hides none of its
 questions. A needs-input question replaces the session's needs-input row, so
@@ -2285,7 +2298,7 @@ defaults of the live sessions the member controls and does not own on
 the owner's defaulted questions on `idx_questions_defaulted`, and the
 sessions not listed as current.
 
-**Needs you** shows each one with the question, the urgency, one numbered
+Each card shows the question, the urgency, one numbered
 row per option, named `Answer: <label>` (the pick first, tagged **Its pick**
 with its reason; the default tagged with its countdown), a field **Or answer
 in words…** and **Open session**. An `in_person` question is tagged **Only
@@ -2317,10 +2330,9 @@ without it, and `read_at`, the server's time when the read began, while any
 workspace it read has the setting on. Each ask item's `answers` says whether
 `question.answer` would take the caller's answer now: an ended session's
 question takes one only when it reaches the parent, and a default a late
-answer only from its recipient while the session is live. **Needs you**
+answer only from its recipient while the session is live. **Optional**
 sends the `read_at` of the last read it showed on this device, empty or
-not, and lists the defaults after it under **While you were away**, **Went
-ahead on their default**,
+not, and lists the defaults after it under **Went ahead on their default**,
 with the default taken; one with `answers` also offers **Send a different
 answer**, which sends a late answer. A failed read moves nothing. A
 `run.question` event, carrying the question id and state and
@@ -2387,7 +2399,8 @@ command sends a late answer to a question that took its default while its
 session is live, however long ago. Connectors answer with `aether_answer`:
 `answer_id` is the question id, with `option_id` or `answer`, and
 `version` where its item lists one; the scopes above apply. `aether_get_session` keeps the session's own most urgent need
-under `needs_you` and lists its questions apart under `questions`, each with
+under `needs_you` and lists its questions apart under `questions`, with
+`optional: true` on those that do not need a reply. Each has
 the `answer_with` that answers it, a person for a question with pictures,
 a group or `in_person`. For a connector and the Assistant alike,
 `aether_answer` refuses such a question before calling the server:
@@ -2412,12 +2425,10 @@ you or with `cloudfield answer` ``. The server refuses the
 Assistant such a question too, judged when the answer is admitted, and
 writes its answer to a plain question only at the version it judged.
 
-A session's most urgent open question (`blocking`, then `soon`, then `fyi`,
-oldest first) is pushed to the member who may answer it as a need is, `Asks
-you: <question>`, and opens Needs you at it. It never stands in for the
-session's own requests or status: it is pushed only while the session needs
-nothing else, or has only a finished result to review. An `fyi` question goes
-to the [digest](networking.md#notifications). Once two of a session's questions took
+Questions in Waiting notify the member who can answer them, most urgent
+first, then oldest first. A push opens the question. A session's other
+requests and blockers take priority. An `fyi` question without a default
+goes to the [digest](networking.md#notifications). Once two of a session's questions took
 their default within an hour, its later questions go to the digest too, so a
 session that keeps asking while nobody answers cannot keep waking a phone. A
 queued one is sent while its question is open and its member's to answer,
@@ -2462,15 +2473,8 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession options` says whether this session may start subsessions and, if not,
   the exact reason `subsession start` would give. It lists the limit, how many
   of this session's subsessions are busy and queued, and each agent on the
-  owner's own account and on every account shared with the owner whose owner
-  reaches the session's workspaces, with its state: `ready`, `exhausted` (no
-  login of the account that the subsession may use has usage left, each read at
-  95% of its quota or more, or at the lower [usage
-  limit](agents.md#use-only-part-of-a-plan) its owner set; a login set to [spend usage
-  credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having
-  usage left unless its owner's session ran out on it in the last 30 minutes;
-  in a session launched with `--no-fallback`, an account with added Claude Code
-  logins never reads `exhausted`), `not-installed`, `not-signed-in` or `off` (the owner turned it
+  owner's account with its state, such as `ready`, `not-installed`,
+  `not-signed-in` or `off` (the owner turned it
   off for subsessions, [teams.md](teams.md#choose-the-agents-subsessions-use)),
   with the sentence that says how to fix it. A `ready` login the server found signed out says so
   in its sentence. Each agent lists its `modes` and `default_mode`;
@@ -2478,20 +2482,14 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
 - `subsession start` takes `--harness`, `--purpose` (3-8 words, shown in the
   dashboard) and `--task` or `--task-file` (at most 24 KiB, so the escaped request fits the socket's 64 KiB; `-` reads
   standard input), plus optional `--model`, `--mode
-  standard|enhanced|background` and `--account <member-id>`. Without `--mode`
+  standard|enhanced|background`. Without `--mode`
   the subsession runs Enhanced where the agent's Enhanced mode is installed.
   Where it is not, the subsession runs Standard, or Background for
   Antigravity. `--mode standard` for Antigravity is
-  refused with the same message as a Standard Antigravity parent. Cloudfield
-  starts a Claude Code subsession on the owner's first login that can serve
-  its model, then tries shared accounts. A login billed per use comes last.
+  refused with the same message as a Standard Antigravity parent.
   An agent does not choose or name a login. A parent handed over
   from another member is refused: it still runs the previous owner's agent on
-  their home. `--account` takes the owner's account or one shared
-  with them whose owner reaches every workspace of the parent; any other is
-  refused with `-32001 child.start: permission denied: member <id> has not
-  shared their account with you` or `... the owner of account <id> has no
-  access to workspace <id>`. The server
+  their home. The server
   publishes the parent's branch and checks the subsession out from that commit;
   uncommitted changes are not included. The subsession inherits the parent's
   extra repositories (`--repo`) and permission tier. The receipt carries the subsession's
@@ -2596,10 +2594,10 @@ has stopped when its agent is `disconnected` (not running, so mail waits unread
 until a person presses **Retry Enhanced**), a turn `failed` (such as `enhanced
 turn failed: ... Authentication required`) other than by its own failure
 report, a turn was cut short (`turn interrupted`, `turn ended: <reason>`,
-`Usage limit reached on ...`, or the agent's own usage-limit message when
-Cloudfield did not move the session), or its wait broke or it [stalled](failure-handling.md#stalled) (`wait broken: ...` or `Stalled: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
+or the agent's own usage-limit message), or its wait broke or it
+[stalled](failure-handling.md#stalled) (`wait broken: ...` or `Stalled: ...`). For a subsession stalled on a pull request that can merge and that nobody queued, the message says to merge or queue it, not to wake the subsession. A permission prompt or question waiting for a
 person sends nothing, nor does a subsession whose result already reached its
-parent. New work starts a new spell. A subsession a person paused sends none. A subsession's
+parent. A subsession whose model provider refused 3 turns in a row sends one message until its turns start again: `Subsession <id> (<purpose>) cannot continue: the model provider refused its last 3 turns. Mail does not wake it. Its owner can start a new conversation in it or change its model; or end it with cloudfield-internal subsession cancel --run-id <id>.` New work starts a new spell. A subsession a person paused sends none. A subsession's
 `needs-input` question goes to its owner, and the parent is told in its inbox
 so it can answer within the task.
 
@@ -2705,7 +2703,9 @@ explains them.
 `needs-input`, `waiting`, or `answered`; it may instead be the first argument, as in
 `cloudfield-internal report waiting`. `--for` is `agents`, `ci` or `process`
 and is valid only with `waiting`, as is `--until` (see the waiting report
-below). A non-empty summary is required. `--evidence-ref` may be
+below). `--drop-waits`, with any outcome, ends the conditions the session
+still waits on; without it they stay, and the result's `held_waits` lists
+them. A non-empty summary is required. `--evidence-ref` may be
 repeated, and `--summary-file` accepts a file or `-` for standard input. The result contains a durable
 `report_id` and the server-created `evidence_ref`.
 
@@ -2757,7 +2757,7 @@ reports and their evidence remain in history.
 
 **Every report takes a fresh idempotency key.** A key belongs to the first
 report that used it, whatever the outcome. Reusing it retries that report:
-the same outcome, `--for`, `--until` and summary return the same receipt, and anything
+the same outcome, `--for`, `--until`, `--drop-waits` and summary return the same receipt, and anything
 else fails with `CodeConflict` (`-32003`) (`idempotency_key "<key>" was used
 with different report inputs; use a new key for a new report`). A `waiting`,
 `answered` or `needs-input` report that cannot take effect is refused with an
@@ -2849,22 +2849,54 @@ What a report does depends on the session:
   server wakes by typing); elsewhere nothing wakes the
   agent when a reply arrives, so it waits inside its turn with
   `inbox --wait 30`, and a Background session's turn end finishes the session.
-  Nothing re-prompts the agent when a process finishes. For a pull request,
-  its checks or another session, add `--until <condition>` (repeatable, at
-  most 4; `until` in `aether_report`): `pr:<owner>/<repo>#<n>:merged`,
-  `pr:<owner>/<repo>#<n>:checks[@<head-sha>]` or `run:<run-id>:finished`.
+  Nothing re-prompts the agent when a process finishes, unless it runs in a
+  Cloudfield terminal the report names. Claude Code's own `ScheduleWakeup` and
+  `CronCreate` count time only while the agent runs, so use `time:` to wait
+  while idle. Add `--until <condition>`
+  (repeatable, at most 4; `until` in `aether_report`) to be woken by:
+
+  | Condition | Wakes the agent when |
+  | --- | --- |
+  | `pr:<owner>/<repo>#<n>:merged` | the pull request merged, closed or left the merge queue |
+  | `pr:<owner>/<repo>#<n>:checks[@<head-sha>]` | its checks finished |
+  | `checks:<owner>/<repo>@<branch or sha>` | the checks finished on a commit with no pull request |
+  | `run:<run-id>:finished` | that session ended or reported success or failure |
+  | `run:<run-id>:reported` | that session filed its next report, or ended |
+  | `terminal:<name>:exited` | the command in this session's terminal exited |
+  | `time:<when>` | the time came: `20m`, `02:00Z` or an RFC 3339 time, at most 24 hours ahead |
+
   The server parses each strictly, never the summary, and refuses a bad one
   with `CodeInvalidParams` naming it and the grammar. It also refuses
   `--until` with another outcome, a session that is not in this workspace or
-  is the reporting session itself, a server that does not read pull
+  is the reporting session itself, a terminal this session does not have, a
+  time more than 24 hours ahead, a deadline more than 7 days ahead or already
+  past, a server that does not read pull
   requests, and a session past 30 such reports an hour. A condition already
   resolved comes back in the result's `resolved` list, and `next_action`
-  says to act on it now. Otherwise, when the first condition resolves, fails
-  or expires (7 days), the server writes what it saw and what to do next to
-  the session's inbox once, which wakes it. A new waiting report with
-  `--until` replaces the conditions; waiting without it keeps them; any
-  other report, a person's prompt or a resume of the ended session cancels them
-  ([session waits](watches.md#session-waits)). Session details shows them
+  says to act on it now. Otherwise each condition, when it resolves, fails or
+  reaches its deadline, wakes the session once: the server writes to its inbox
+  what it saw, what to do next and which conditions it still holds. The others
+  stay held. A deadline is 7 days, or 24 hours for `checks:`; to set another,
+  end the condition in `,deadline=<when>`, a duration or a UTC time at most 7
+  days ahead, as in `terminal:build:exited,deadline=2h`. A new waiting report with
+  `--until` replaces the conditions. A person's prompt, mail or any other
+  report leaves them held; `--drop-waits` (`drop_waits`) ends them
+  ([session waits](watches.md#session-waits)).
+
+  In a session mail resumes, `waiting` needs something behind it. With no
+  condition held and no live subsession it is refused with
+  `CodeInvalidParams`:
+
+  ```text
+  coord.report: waiting needs something Cloudfield can check. Add --until <condition>, or --until time:<when> (at most 24h) to be woken to look yourself. If nothing is pending, report answered or success, not waiting. Conditions: report --help
+  ```
+
+  With only live subsessions it is accepted, and the server adds a check-back
+  itself, `time:24h`. A session that only sets another `time:` each time one
+  fires is stopped at the third in a row: the report is accepted, the timer is
+  not set, and the session is in **Needs you** with `This session has only
+  re-set a timer 3 times`. Any other condition, a live subsession, a person's
+  prompt or a report of another outcome starts the count over. Session details shows them
   under **Waiting until**. A parent with unfinished
   subsessions shows `waiting-agents` at turn end without reporting it, as
   [Subsessions](#subsessions) describes.
@@ -2944,9 +2976,7 @@ running `/opt/aether/aether-server report <harness>` over the same session socke
 It is not an agent outcome, is not exposed as a `cloudfield-internal` command, and
 has no durable evidence receipt. A lifecycle callback may fail without
 blocking the agent; the session then falls back to its normal stall handling.
-A `waiting` report with `usage_limit: true` asks to move a Standard session to
-another account ([usage fallback](teams.md#usage-fallback)); see
-[status reporting](harnesses.md#status-reporting).
+For usage-limit reports see [status reporting](harnesses.md#status-reporting).
 
 After an interactive success or failure `coord.report`, the next `waiting`
 (turn end) hook with no input request open makes the outcome reviewable without

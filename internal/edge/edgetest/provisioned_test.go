@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/provision"
 	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // provisionedServer is a server a program made, not started yet: its host
@@ -119,7 +120,7 @@ func TestProvisionedOwner(t *testing.T) {
 		t.Error("a second owner statement was begun on a server with members")
 		return nil
 	}
-	if _, err = s.ssh.FirstOwner(s.provisioning)(ctx, bob.account(), nil, begin); err == nil || !strings.Contains(err.Error(), "an owner statement sets only a first owner") {
+	if _, err = s.ssh.FirstOwner(s.provisioning, false)(ctx, bob.account(), nil, begin); err == nil || !strings.Contains(err.Error(), "an owner statement sets only a first owner") {
 		t.Fatalf("a second owner statement on a server with members: %v", err)
 	}
 }
@@ -226,4 +227,75 @@ func TestProvisionedOwnerNeedsStatementAndRecord(t *testing.T) {
 	h.record(missing, alice)
 	missing.start()
 	missing.ownerless(t, "no such file or directory")
+}
+
+func TestProvisionedFirstOwnerRecord(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.login(alice)
+	iss := provisiontest.New(t)
+	for _, record := range []bool{false, true} {
+		s := h.provisionedServer()
+		s.recordFirstOwner = record
+		h.record(s, alice)
+		now := time.Now()
+		st := iss.Statement(s.id, alice.account(), now)
+		provisiontest.Write(t, s.provisioning, iss.FileOf(t, st, now))
+		_, digest, err := provision.ReadOrder(s.provisioning)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.firstOwnerLost = errors.New("stop after first member")
+		s.start()
+		read := func(want bool) {
+			t.Helper()
+			got, readErr := s.state().OriginalFirstOwner(st.StatementID, digest, st.Owner)
+			if readErr != nil || got != want {
+				t.Fatalf("original owner = %v, %v, want %v", got, readErr, want)
+			}
+		}
+		read(false)
+		claim := func() time.Time {
+			t.Helper()
+			at, claimErr := s.db.FirstOwnerAcceptance(t.Context(), s.id, st.TeamID, st.StatementID, digest, st.Owner.Provider, st.Owner.Subject)
+			if record && (claimErr != nil || at.Before(st.IssuedAt) || !at.Before(st.NotAfter)) ||
+				!record && (!errors.Is(claimErr, store.ErrNotFound) || !at.IsZero()) {
+				t.Fatalf("record %v, claim %v, %v", record, at, claimErr)
+			}
+			return at
+		}
+		before := claim()
+		s.restart()
+		s.ownedBy(t, alice, 1)
+		read(record)
+		if !claim().Equal(before) {
+			t.Fatal("restart changed claim time")
+		}
+	}
+}
+
+func TestProvisionedFirstOwnerClockTolerance(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	iss := provisiontest.New(t)
+	for _, early := range []bool{true, false} {
+		s := h.provisionedServer()
+		s.start()
+		now := time.Now().UTC().Truncate(time.Second)
+		st := iss.Statement(s.id, alice.account(), now.Add(-time.Minute))
+		if early {
+			st.IssuedAt = now.Add(provision.ClockSkew / 2)
+		} else {
+			st.NotAfter = now.Add(-time.Second)
+		}
+		provisiontest.Write(t, s.provisioning, iss.FileOf(t, st, now))
+		begin := func(edgeagent.FirstOwnerUse) error { return nil }
+		_, err := s.ssh.FirstOwner(s.provisioning, true)(t.Context(), alice.account(), nil, begin)
+		if err == nil || !strings.Contains(err.Error(), "first owner claim outside the statement interval") {
+			t.Fatalf("recording with early=%v: %v", early, err)
+		}
+		if _, err = s.ssh.FirstOwner(s.provisioning, false)(t.Context(), alice.account(), nil, begin); err != nil {
+			t.Fatalf("ordinary claim with early=%v: %v", early, err)
+		}
+	}
 }

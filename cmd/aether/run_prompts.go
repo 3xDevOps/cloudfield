@@ -29,7 +29,7 @@ func ownPrompts(r protocol.Run) string {
 func promptsLine(r protocol.Run) string {
 	switch a := r.AutoAllow; {
 	case a != nil && a.Source == domain.AutoAllowSourceDefault:
-		return fmt.Sprintf(named("always allow by default since %s, following the launcher's setting even on shared accounts. Use cloudfield session set %s --permission-prompts ask to review future tool requests"), a.SetAt, r.ID)
+		return fmt.Sprintf(named("always allow by default since %s, following the launcher's setting. Use cloudfield session set %s --permission-prompts ask to review future tool requests"), a.SetAt, r.ID)
 	case a != nil && a.From == domain.AutoAllowMember:
 		return fmt.Sprintf(named("always allow, from %s's setting since %s; a person changes that setting in the dashboard under Settings > Launch, and cloudfield session set %s --permission-prompts ask turns it off for this session"), a.SetBy, a.SetAt, r.ID)
 	case a != nil && a.From == domain.AutoAllowParent:

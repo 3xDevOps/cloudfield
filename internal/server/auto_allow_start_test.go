@@ -68,7 +68,7 @@ func TestStartEndsAChoiceWhoseChooserMayNoLongerSteer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = raw.Exec(`UPDATE runs SET fallback_order = 'not json' WHERE id = ?`, bad.ID); err != nil {
+	if _, err = raw.Exec(`UPDATE runs SET start_pr = 'not json' WHERE id = ?`, bad.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err = raw.Close(); err != nil {

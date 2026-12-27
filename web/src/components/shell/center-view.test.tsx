@@ -280,7 +280,6 @@ describe('New session over the page it was opened from', () => {
   beforeEach(() => {
     routeRegistry.current.board = TypedPage
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', login_found: true })])
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice], shared_with: [] })
     vi.mocked(api.accountUsage).mockResolvedValue({ account_member_id: alice.id, providers: [] })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {} })
     localStorage.clear()

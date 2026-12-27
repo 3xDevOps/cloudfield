@@ -24,9 +24,11 @@ function backdrop(el: Element | null): string {
 
 /**
  * Paints ranges of `body` in `box`, a textarea, which cannot colour part of its text: a copy of the text laid exactly
- * over the box, invisible but for the ranges, each under its translucent `fill`, which leaves the box's caret and
- * selection in sight, and with its text drawn over the box's own in `color` when it has one. In a fill, `--backdrop` is the box's
- * own background. The ranges are in body order and do not overlap.
+ * over the box, invisible but for the ranges, each under its translucent `fill`, which leaves the box's own text, caret
+ * and selection in sight. A range with a `color` covers those with `--canvas`, which fills such a box in either theme,
+ * and draws its text itself: beside the box's letters, which the copy can miss by part of a pixel, it would look
+ * smeared. In a fill, `--backdrop` is the box's own background, and for `rangeClassName` `--fill` is the range's
+ * and `--cover` what hides the box's text. The ranges are in body order and do not overlap.
  */
 export function TextareaMirror({ box, body, ranges, slot, rangeSlot, rangeClassName }: {
   box: HTMLTextAreaElement
@@ -71,7 +73,19 @@ export function TextareaMirror({ box, body, ranges, slot, rangeSlot, rangeClassN
       {ranges.map(({ start, end, fill, color }, index) => (
         <Fragment key={start}>
           {body.slice(ranges[index - 1]?.end ?? 0, start)}
-          <span data-slot={rangeSlot} className={rangeClassName} style={{ backgroundColor: fill, color }}>{body.slice(start, end)}</span>
+          <span
+            data-slot={rangeSlot}
+            className={rangeClassName}
+            style={{
+              ['--fill' as string]: fill,
+              ['--cover' as string]: color ? 'var(--canvas)' : 'transparent',
+              color,
+              backgroundColor: color ? 'var(--cover)' : fill,
+              backgroundImage: color && 'linear-gradient(var(--fill), var(--fill))',
+            }}
+          >
+            {body.slice(start, end)}
+          </span>
         </Fragment>
       ))}
       {body.slice(ranges.at(-1)?.end ?? 0)}{'\u200b'}

@@ -1,16 +1,26 @@
-Cloudfield is a self-hosted development environment for AI coding agents. The agents run in containers on a server you own; this app is that server's dashboard, full screen on your phone.
+Cloudfield is a self-hosted development environment for AI coding agents. The agents run on a server you or your team operate. This app is that server's dashboard, full screen on your phone.
 
 From the phone you can:
 
-• See every session on the board, sorted by what needs attention.
+• See sessions you have access to, sorted by what needs attention.
 • Watch a session's terminal live, and take control to type into it.
 • Approve or refuse what an agent asks permission for.
 • Read the diff a session has produced; launch, pause, kill and relaunch sessions.
 • Edit the files in your member home.
 • Open a session straight from a session link.
 
-Two ways to connect. Tailscale: a Cloudfield server on your Tailscale network with its dashboard turned on, and this phone signed in to the same tailnet; Tailscale identifies the phone. Cloudfield Edge: no Tailscale needed; sign in with GitHub and pick your server. Either way the server decides what the phone may do.
+Cloudfield Edge: sign in with GitHub and choose your server. Your first sign-in creates an edge account. No Tailscale needed.
 
-What it does not do: in Tailscale mode the app talks only to the server you name, over HTTPS. In Cloudfield Edge mode it talks to the edge, which signs you in and relays the SSH connection to your server; the edge cannot read it. What you type, pick or tap in the dashboard goes to your server, the one you or your team run. The device key and sign-in tokens stay on the phone and are not backed up. No ads, no analytics, no tracking. Privacy policy: https://github.com/3xDevOps/cloudfield/blob/main/docs/privacy.md
+Tailscale mode is for existing members whose server still accepts their tailnet login and has its dashboard turned on. Joining the same tailnet is not enough. In either mode, your server controls access.
+
+Your server can retain messages, files and terminal recordings for teammates with access. Optional dictation streams microphone audio to your server for transcription. In Tailscale mode, text shared from another app reaches the server when the draft opens, before launch.
+
+In Edge mode the edge handles sign-in and connection details. SSH encrypts dashboard traffic between your phone and server. Remote MCP connector traffic is different: the edge can read requests, results and tokens. The connected client receives tool results.
+
+In both modes the app checks GitHub for updates. Optional notifications use a UnifiedPush distributor. Agents and integrations may send prompts, code and other content to their providers.
+
+Delete your public edge account at https://auth.cloudfield.ai/account. This does not delete work on your team's server. Contact its administrator about server data.
+
+Aether Cloud Inc. · team@cloudfield.ai · Privacy policy: https://cloudfield.ai/privacy
 
 Cloudfield is open source under the GPL-3.0. Source, documentation and the server: https://github.com/3xDevOps/cloudfield

@@ -1,39 +1,21 @@
-// A session the server ended on a phone, against a real server and gateway;
-// e2e/ended-session.ts plants it. The phone counts and lists what the
-// server's attention.list says, so the count clears when opening the
-// session makes the list read again, and a session of each ended status
+// A session the server ended stays out of Needs you on a phone and
 // keeps its message box. Then a real session closed from the phone header:
 // the end saving its work, then Resume in reach beside the closed session,
 // a failed start with Retry and Close session in reach, and Retry through
 // the start's step to an answer.
 
-import { endedReason, filledButtons, plantEnded } from './ended-session'
+import { filledButtons, plantEnded } from './ended-session'
 import { dockerReachable } from './harness/server'
 import { holdEnd } from './held-end'
 import { expect, test } from './mobile'
 import { answeredSession, failSetup, holdSetup } from './new-sandbox'
 
-test('a session the server ended is counted and listed on a phone until opened', async ({ page, aether }) => {
-  const { url, planted } = await plantEnded(page, aether, false)
+test('a session the server interrupted adds no badge or decision on a phone', async ({ page, aether }) => {
+  const { url } = await plantEnded(page, aether)
   await page.goto(url)
   const tabs = page.getByRole('navigation', { name: 'Main navigation' })
-  await expect(tabs.getByRole('button', { name: 'Needs you, 1' })).toBeVisible()
-
-  await tabs.getByRole('button', { name: 'Sessions' }).tap()
-  const row = page.getByRole('main').getByRole('button', { name: /^Interrupted · Add retry to the nightly export job · Ended by a server restart with unmerged work/ })
-  await expect(row).toBeVisible()
-
-  await tabs.getByRole('button', { name: /^Needs you/ }).tap()
-  const card = page.getByRole('list', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: endedReason })
-  await expect(card.getByRole('button', { name: 'Resume', exact: true })).toBeInViewport()
-  await expect(card.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
-  await card.getByRole('button', { name: 'Add retry to the nightly export job' }).tap()
-  await expect(page.getByRole('region', { name: 'Finish' })).toContainText('Interrupted')
-  await expect.poll(() => planted.readsAfterSeen).toBeGreaterThan(0)
-
-  await page.goBack()
-  await expect(tabs.getByRole('button', { name: 'Needs you', exact: true })).toBeVisible()
   await expect(page.getByText('Nothing needs you')).toBeVisible()
+  await expect(tabs.getByRole('button', { name: 'Needs you', exact: true })).toBeVisible()
 })
 
 for (const status of ['completed', 'merged', 'abandoned', 'failed', 'interrupted']) {

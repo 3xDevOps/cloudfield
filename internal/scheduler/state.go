@@ -484,12 +484,7 @@ type sidecar struct {
 	// mounts, empty when it mounts none.
 	LoginMember string `json:"login_member,omitempty"`
 	// LoginID is LoginMember's added login the container mounts.
-	LoginID domain.LoginID `json:"login_id,omitempty"`
-	// VerifiedLogins are the account owners whose own login the runtime
-	// confirmed in a container of this run.
-	VerifiedLogins []domain.Account `json:"verified_logins,omitempty"`
-	// Restricted are the accounts the run left on a restriction message.
-	Restricted      []domain.MemberID        `json:"restricted,omitempty"`
+	LoginID         domain.LoginID           `json:"login_id,omitempty"`
 	Reporter        harness.Reporter         `json:"reporter,omitempty"`
 	Egress          bool                     `json:"egress,omitempty"`
 	AgentState      agentstatus.State        `json:"agent_state,omitempty"`
@@ -517,17 +512,19 @@ type sidecar struct {
 	Stalled domain.Stall `json:"stalled,omitempty"`
 	// StalledReason is the public reason the stall shows: the marker
 	// stands for a row with that reason and no other.
-	StalledReason    string     `json:"stalled_reason,omitempty"`
-	StalledOver      string     `json:"stalled_over,omitempty"`
-	RelaunchedAt     *time.Time `json:"relaunched_at,omitempty"`
-	ExitObserved     bool       `json:"exit_observed"`
-	ExitCode         int        `json:"exit_code"`
-	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
-	BridgeDigest     string     `json:"bridge_digest,omitempty"`
-	WorkerLayout     string     `json:"worker_layout,omitempty"`
-	BridgePath       string     `json:"bridge_path,omitempty"`
-	CoordDir         string     `json:"coord_dir,omitempty"`
-	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
+	StalledReason    string         `json:"stalled_reason,omitempty"`
+	StalledOver      string         `json:"stalled_over,omitempty"`
+	RelaunchedAt     *time.Time     `json:"relaunched_at,omitempty"`
+	ExitObserved     bool           `json:"exit_observed"`
+	ExitCode         int            `json:"exit_code"`
+	EvidenceIdentity string         `json:"evidence_identity,omitempty"`
+	BridgeDigest     string         `json:"bridge_digest,omitempty"`
+	WorkerLayout     string         `json:"worker_layout,omitempty"`
+	BridgePath       string         `json:"bridge_path,omitempty"`
+	CoordDir         string         `json:"coord_dir,omitempty"`
+	GitAuthorEmail   string         `json:"git_author_email,omitempty"`
+	AdapterHarness   string         `json:"adapter_harness,omitempty"`
+	HarnessIntent    *harnessIntent `json:"harness_intent,omitempty"`
 	// AgentSessionID is the agent's own session, from the session host or
 	// the agent's status reports. AgentCost copies that session's charged
 	// cost from the session's row (store.RunAgentCost) for an older server
@@ -550,7 +547,11 @@ type sidecar struct {
 	ConversationChosen bool `json:"conversation_chosen,omitempty"`
 	// OwnConversation is AgentSessionID while it names a conversation the
 	// Enhanced host started and the agent's terminal never held.
-	OwnConversation  string                `json:"own_conversation,omitempty"`
+	OwnConversation string `json:"own_conversation,omitempty"`
+	// RefusedTurns and RefusedSince are supervised's refusedTurns and
+	// refusedSince.
+	RefusedTurns     int                   `json:"refused_turns,omitempty"`
+	RefusedSince     time.Time             `json:"refused_since,omitzero"`
 	AgentCost        float64               `json:"agent_cost,omitempty"`
 	AgentCostUnknown bool                  `json:"agent_cost_unknown,omitempty"`
 	AgentExec        *runtime.ExecIdentity `json:"agent_exec,omitempty"`
@@ -686,8 +687,6 @@ func (e *supervised) sidecar() sidecar {
 		Scoped:              e.scoped,
 		LoginMember:         string(e.loginMember),
 		LoginID:             e.loginID,
-		VerifiedLogins:      e.verifiedLogins,
-		Restricted:          e.restricted,
 		Reporter:            e.reporter,
 		Egress:              e.egress,
 		AgentState:          e.agentReport.State,
@@ -721,12 +720,16 @@ func (e *supervised) sidecar() sidecar {
 		BridgePath:          e.bridgePath,
 		CoordDir:            e.coordDir,
 		GitAuthorEmail:      e.gitAuthorEmail,
+		AdapterHarness:      e.adapterHarness,
+		HarnessIntent:       e.harnessIntent,
 		AgentSessionID:      e.agentSessionID,
 		SideBoundary:        e.sideBoundary,
 		ConversationError:   e.conversationErr,
 		Resumable:           e.resumable,
 		ConversationChosen:  e.conversationChosen,
 		OwnConversation:     e.ownConversation,
+		RefusedTurns:        e.refusedTurns,
+		RefusedSince:        e.refusedSince,
 		AgentCost:           e.agentCost,
 		AgentCostUnknown:    e.agentCostUnknown,
 		AgentExec:           e.agentExec,

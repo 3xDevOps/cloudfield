@@ -87,7 +87,7 @@ it('never accepts a key for a member agent even when its name and flags match', 
 
 it('checks a switch twice, requires confirmation and never shows an echoed error fragment', async () => {
   const { client } = show({ ...codex, login_found: true }, true, {
-    agentLoginApiKey: vi.fn(async () => { throw new ApiError(409, 'your account is shared: fabrica', -32003) }),
+    agentLoginApiKey: vi.fn(async () => { throw new ApiError(409, 'changed unexpectedly: fabrica', -32003) }),
   })
   await selectKey()
   expect(client.agentLoginCheck).toHaveBeenCalledExactlyOnceWith('codex')
@@ -96,7 +96,7 @@ it('checks a switch twice, requires confirmation and never shows an echoed error
   fireEvent.click(screen.getByRole('checkbox', { name: 'Replace my existing Codex login' }))
   fireEvent.click(save())
   expect(input.value).toBe('')
-  expect((await screen.findByRole('alert')).textContent).toContain('account is shared')
+  expect((await screen.findByRole('alert')).textContent).toContain('may have changed')
   expect(screen.getByText('API key save unconfirmed')).toBeDefined()
   expect(client.agentLoginCheck).toHaveBeenCalledTimes(2)
   expect(client.agentLoginApiKey).toHaveBeenCalledExactlyOnceWith('fabricated', true, undefined)
@@ -106,7 +106,7 @@ it('checks a switch twice, requires confirmation and never shows an echoed error
 })
 
 it.each([
-  'your Codex login path is in use by your sessions run-test000001 (they hold it until they end and their sandboxes are removed). This includes sessions using your home on another account.',
+  'your Codex login path is in use by your sessions run-test000001 (they hold it until they end and their sandboxes are removed).',
   'your default login is in use by your sessions run-test000001',
 ])('explains a busy Codex login at Save without repeating the response (%#)', async (reason) => {
   const { client } = show(codex, false, {
@@ -117,7 +117,6 @@ it.each([
   fireEvent.click(save())
   const warning = (await screen.findByRole('alert')).textContent
   expect(warning).toMatch(/end sessions using your codex login files/i)
-  expect(warning).toMatch(/your home.*another account/i)
   expect(document.body.textContent).not.toContain('run-test000001')
   expect(client.agentLoginApiKey).toHaveBeenCalledOnce()
 })
@@ -392,7 +391,7 @@ it('does not confirm a saved key when the fresh list reports a ChatGPT login', a
 
 describe('named Codex sign-in', () => {
   const info = { ...serverInfo, features: ['codex-logins'] }
-  const work = { id: 'lgn-work', name: 'work', kind: 'api_key', per_use: true, automatic: false, shared: false, position: 1 } as const
+  const work = { id: 'lgn-work', name: 'work', kind: 'api_key', per_use: true, automatic: false, position: 1 } as const
   function named(replace = false, over: Partial<Api> = {}) {
     useStore.setState({ info })
     const client = fakeApi({

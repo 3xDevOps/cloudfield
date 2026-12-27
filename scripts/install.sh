@@ -240,7 +240,7 @@ if [ -z "$ROLE" ]; then
 	fi
 	ask ""
 	ask "What is this machine?"
-	ask "  ${c_cmd}server${c_off}   agents run here, each in its own container"
+	ask "  ${c_cmd}server${c_off}   agents run here, each in its own virtual machine"
 	ask "  ${c_cmd}client${c_off}   you work here and connect to a server"
 	ask "  ${c_cmd}none${c_off}     only install the binaries"
 	while [ -z "$ROLE" ]; do
@@ -946,8 +946,12 @@ run_server_setup() {
 		fi
 	fi
 	if [ "$have_tty" = no ]; then
+		if [ -f "$UNIT_PATH" ]; then
+			die "installed ${replaced}, but did not restart the server, because there is no terminal. Restart it onto this binary:
+  ${setup_sudo:+sudo }${server_name} update --version ${VERSION}"
+		fi
 		die "installed ${replaced}, but did not set up the server: ${server_name} setup asks questions and there is no terminal. Set it up with flags instead:
-  ${setup_sudo:+sudo }${server_name} install --edge-url https://edge.cloudfield.ai"
+  ${setup_sudo:+sudo }${server_name} install --session-runtime vm"
 	fi
 	echo
 	say "running ${server_name} setup"
@@ -1129,7 +1133,7 @@ esac
 
 # --- what happened, what is next, and the guide ------------------------
 
-quickstart="https://github.com/${REPO}/blob/main/docs/quickstart.md"
+quickstart="https://github.com/${REPO}/blob/main/user-docs/quickstart.md"
 
 if [ "$setup_wrote" = yes ]; then
 	echo
@@ -1192,11 +1196,11 @@ client)
 		step 1. "sudo ${server_name} update --version ${VERSION}" "on the server: restart it onto this binary"
 		n=2
 	elif [ "$COMPONENTS" != "client" ]; then
-		step 1. "sudo ${server_name} setup" "on the server: set it up; it prints a claim code"
+		step 1. "sudo ${server_name} install --session-runtime vm" "on the server: set it up"
 		n=2
 	fi
 	step "$n." "cloudfield login" "on your computer: sign in with GitHub"
-	step "$((n + 1))." "cloudfield link --claim <code>" "your server, with the code its setup printed"
+	step "$((n + 1))." "cloudfield link --claim <code>" "your server, with its claim code"
 	step "" "cloudfield servers" "or join a server you were invited to"
 	;;
 esac

@@ -24,6 +24,8 @@ type DashAttachRequest struct {
 	Cols        uint   `json:"cols,omitempty"`
 	Rows        uint   `json:"rows,omitempty"`
 	Incarnation string `json:"incarnation,omitempty"`
+	// WatchForeground is AttachRequest.WatchForeground.
+	WatchForeground bool `json:"watch_foreground,omitempty"`
 	// Follow is AttachRequest.Follow: render at the session's geometry and
 	// impose none, so this client is left out of the minimum the PTY is
 	// sized to. The ack reports the size to draw at, and a geometry frame
@@ -133,6 +135,9 @@ const (
 	// DashAttachGeometry reports the shared PTY grid before the output drawn
 	// at that size. Every dashboard viewer, including writers, adopts it.
 	DashAttachGeometry = "geometry"
+	// DashAttachForeground reports a program in the login shell's foreground,
+	// not an agent start, input permission or a change of control.
+	DashAttachForeground = "foreground"
 )
 
 // DashAttachControl is one control frame on /ws/attach/{run}:
@@ -159,6 +164,7 @@ type DashAttachControl struct {
 	ControlSessionID  string         `json:"control_session_id,omitempty"`
 	// RevocationReason is takeover, permission, or revoked on unsolicited fences.
 	RevocationReason string `json:"revocation_reason,omitempty"`
+	Busy             bool   `json:"busy,omitempty"`
 	// Cursor and ResumeID are the legacy flat encoding of Position.
 	Cursor   uint64           `json:"cursor,omitempty"`
 	ResumeID string           `json:"resume_id,omitempty"`

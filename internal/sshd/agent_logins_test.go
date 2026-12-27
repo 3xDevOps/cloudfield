@@ -52,7 +52,7 @@ func (e *loginEnv) seed(t *testing.T, member domain.MemberID, id domain.LoginID,
 	if err := e.logins.Settle(member, "claude", id, memberhome.LoginIdentity{Kind: memberhome.LoginSubscription, Plan: "max", Email: email, OrganizationID: "org-" + name}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+	if _, err := e.db.AddAgentLogin(context.Background(), domain.AgentLogin{MemberID: member, Agent: "claude", ID: id, Name: name, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -92,7 +92,7 @@ func ids(logins []protocol.AgentLogin) string {
 func TestAgentLoginListWithoutAddedLoginsWritesNothing(t *testing.T) {
 	e := newLoginEnv(t)
 	out, _ := e.list(t, e.member.ID)
-	if len(out.Logins) != 1 || out.Logins[0].ID != "default" || !out.Logins[0].Automatic || !out.Logins[0].Shared {
+	if len(out.Logins) != 1 || out.Logins[0].ID != "default" || !out.Logins[0].Automatic {
 		t.Fatalf("logins = %+v; want the default login alone", out.Logins)
 	}
 	if rows, err := e.db.ListAgentLogins(context.Background(), e.member.ID, "claude"); err != nil || len(rows) != 0 {
@@ -143,9 +143,6 @@ func TestAgentLoginMethodsActOnTheCallersOwnLogins(t *testing.T) {
 	} {
 		if tc.method == protocol.MethodAccountUsage {
 			installUsageStub(e.testEnv, &loginUsageStub{})
-			if _, err := e.db.ShareAccount(ctx, e.member.ID, bo.ID); err != nil {
-				t.Fatal(err)
-			}
 		}
 		if _, perr := e.call(t, bo.ID, tc.method, tc.params); perr == nil || perr.Code != tc.code {
 			t.Errorf("Bo calling %s on Ada's login: %v; want code %d", tc.method, perr, tc.code)
@@ -232,7 +229,7 @@ func TestAgentLoginMethodsRejectOtherAgents(t *testing.T) {
 // A launch is admitted before anything of its workspace or of the
 // account's logins is read, so a member with no added login meets the
 // refusals in the order they met before logins existed: a workspace they
-// cannot reach before an account not shared with them, and no read of the
+// cannot reach before another member's account, and no read of the
 // workspace's variables for a launch that is refused.
 func TestALaunchIsAdmittedBeforeItReadsTheWorkspaceOrTheLogins(t *testing.T) {
 	e := newAccessEnv(t, nil)
@@ -326,8 +323,7 @@ func (f *fakeLoginSignIns) ReconcileLogins(_ context.Context, member domain.Memb
 }
 
 // A removal refused for a login in use names the owner's own sessions,
-// queued subsessions included, counts the teammates', and names the
-// command that moves those off it, which this server has.
+// queued subsessions included, but only counts teammates' sessions.
 func TestRemovingALoginInUseNamesTheOwnersSessionsAndCountsTheRest(t *testing.T) {
 	e := newLoginEnv(t)
 	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
@@ -339,8 +335,8 @@ func TestRemovingALoginInUseNamesTheOwnersSessionsAndCountsTheRest(t *testing.T)
 	own := []string{string(e.run.ID), "run-queuedchild"}
 	slices.Sort(own)
 	want := `login "work" is in use by your sessions ` + strings.Join(own, ", ") + ` (they hold it until they end and their sandboxes are removed) and 1 of your teammates' sessions`
-	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, want) || !strings.Contains(perr.Message, "cloudfield account revoke <member-id>") || strings.Contains(perr.Message, "use for shares") {
-		t.Fatalf("removal of a login in use: %v; want %q and the revoke command", perr, want)
+	if perr == nil || perr.Code != protocol.CodeConflict || !strings.Contains(perr.Message, want) {
+		t.Fatalf("removal of a login in use: %v; want %q", perr, want)
 	}
 }
 
@@ -381,7 +377,7 @@ func TestCheckingTheDefaultLoginNamesTheSessionsOnIt(t *testing.T) {
 	_, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginCheck, protocol.AgentLoginParams{Agent: "claude"})
 	own := []string{string(e.run.ID), "run-queuedchild"}
 	slices.Sort(own)
-	want := `your default login is in use by your sessions ` + strings.Join(own, ", ") + ` (they hold it until they end and their sandboxes are removed) and 1 of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it`
+	want := `your default login is in use by your sessions ` + strings.Join(own, ", ") + ` (they hold it until they end and their sandboxes are removed) and 1 of your teammates' sessions (ask their owners to end them), and signing it in again rewrites the files they sign in with; sign it in again once no session uses it`
 	if perr == nil || perr.Code != protocol.CodeConflict || perr.Message != want {
 		t.Fatalf("check with sessions on the default login: %v; want %q", perr, want)
 	}
@@ -428,18 +424,11 @@ func TestRemovingALoginRemovesItsVolume(t *testing.T) {
 	}
 }
 
-// Reopening a teammate's session on an added login is refused by the
-// relaunch itself once its owner turned the login automatic off or off for
-// shares: the session would mount it without its owner naming it. The
-// refusal says which switch and what to do instead.
-func TestRelaunchOnALoginTurnedAutomaticOffIsRefusedUpFront(t *testing.T) {
+func TestRelaunchRejectsAnotherMembersAddedLogin(t *testing.T) {
 	e := newLoginEnv(t)
 	ctx := context.Background()
 	_, grace := addMember(t, e.testEnv, "Grace", domain.RoleCollaborator, false)
 	e.seed(t, grace.ID, "lgn-work000000", "work", "grace@work.example.test")
-	if _, err := e.db.ShareAccount(ctx, grace.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
 	run := &domain.Run{WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: grace.ID, AccountLogin: "lgn-work000000",
 		Task: "t", Harness: "claude", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: "aether/run-login"}
 	if err := e.db.CreateRun(ctx, run); err != nil {
@@ -448,32 +437,12 @@ func TestRelaunchOnALoginTurnedAutomaticOffIsRefusedUpFront(t *testing.T) {
 	if _, err := e.db.UpdateRunStatus(ctx, run.ID, domain.RunMerged, "closed", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.SetAgentLoginAutomatic(ctx, grace.ID, "claude", "lgn-work000000", false); err != nil {
-		t.Fatal(err)
-	}
 	_, perr := e.call(t, e.member.ID, protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)})
-	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "login lgn-work000000 of this account is not available to you: its owner turned it automatic off") ||
-		!strings.Contains(perr.Message, "resume the session on another login: ") {
-		t.Fatalf("relaunch on a login turned automatic off: %v; want refused as provisioning refuses it", perr)
+	if perr == nil || perr.Code != protocol.CodeDenied {
+		t.Fatalf("relaunch on a foreign login = %v; want denied", perr)
 	}
 	if calls := e.runs.Calls(); len(calls) != 0 {
 		t.Fatalf("scheduler calls after the refused relaunch = %v; want none", calls)
-	}
-	if err := e.db.SetAgentLoginAutomatic(ctx, grace.ID, "claude", "lgn-work000000", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.db.SetAgentLoginShared(ctx, grace.ID, "claude", "lgn-work000000", false); err != nil {
-		t.Fatal(err)
-	}
-	_, perr = e.call(t, e.member.ID, protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)})
-	if perr == nil || perr.Code != protocol.CodeDenied || !strings.Contains(perr.Message, "its owner turned it off for shares; resume the session on another login: ") {
-		t.Fatalf("relaunch on a login turned off for shares: %v; want refused, saying so", perr)
-	}
-	if err := e.db.SetAgentLoginShared(ctx, grace.ID, "claude", "lgn-work000000", true); err != nil {
-		t.Fatal(err)
-	}
-	if _, perr := e.call(t, e.member.ID, protocol.MethodRunRelaunch, protocol.RunIDParams{RunID: string(run.ID)}); perr != nil {
-		t.Fatalf("relaunch once the login is automatic again: %v", perr)
 	}
 }
 
@@ -558,10 +527,7 @@ func (u usageByLogin) ReadLogin(_ context.Context, account domain.Account, _ boo
 	return []quota.Provider{{Provider: "claude", Status: "ok", Windows: []quota.Window{{ID: "five_hour", UsedPercent: u[account], ResetsAt: &resets}}}}, nil
 }
 
-// When the start chosen again under the mutex differs from the one whose
-// usage was read, it is measured itself: a spent start then falls back to
-// the next login with usage left rather than being kept unmeasured.
-func TestAStartChosenAgainIsMeasuredAgain(t *testing.T) {
+func TestExhaustedLoginIsNotRotatedToSpare(t *testing.T) {
 	e := newLoginEnv(t)
 	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
 	e.seed(t, e.member.ID, "lgn-spare00000", "spare", "ada@spare.example.test")
@@ -579,15 +545,12 @@ func TestAStartChosenAgainIsMeasuredAgain(t *testing.T) {
 	}
 	e.runs.mu.Lock()
 	defer e.runs.mu.Unlock()
-	if n := len(e.runs.launchOptions); n != 1 || e.runs.launchOptions[0].AccountLogin != "lgn-spare00000" {
-		t.Fatalf("launches = %+v; want one on spare, past the spent default chosen under the mutex", e.runs.launchOptions)
+	if n := len(e.runs.launchOptions); n != 1 || e.runs.launchOptions[0].AccountLogin != "" {
+		t.Fatalf("launches = %+v; want one on the spent default chosen under the mutex", e.runs.launchOptions)
 	}
 }
 
-// A launch that names no login and starts on one billed per use takes a
-// login with readable usage left first; one that names the per-use login
-// keeps it.
-func TestAnUnnamedStartBilledPerUseYieldsToReadableUsage(t *testing.T) {
+func TestPerUseLoginIsNotReplacedByOneWithUsageLeft(t *testing.T) {
 	e := newLoginEnv(t)
 	e.seed(t, e.member.ID, "lgn-console000", "console", "ada@console.example.test")
 	installUsageStub(e.testEnv, usageByLogin{domain.AccountOf(e.member.ID): 10})
@@ -602,41 +565,8 @@ func TestAnUnnamedStartBilledPerUseYieldsToReadableUsage(t *testing.T) {
 	}
 	e.runs.mu.Lock()
 	defer e.runs.mu.Unlock()
-	if n := len(e.runs.launchOptions); n != 2 || e.runs.launchOptions[0].AccountLogin != "" || e.runs.launchOptions[1].AccountLogin != "lgn-console000" {
-		t.Fatalf("launches = %+v; want the unnamed one on the default login and the named one on console", e.runs.launchOptions)
-	}
-}
-
-// A default login billed per use because something outside its file signs
-// the agent in, such as an apiKeyHelper in its owner's settings, does not
-// send a launch that names none to a teammate's account: that payer pays
-// there too, so the launcher's own unspent account serves.
-func TestAnUnnamedStartAPayerSignsInStaysOnItsAccount(t *testing.T) {
-	e := newLoginEnv(t)
-	ctx := context.Background()
-	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
-	_, grace := addMember(t, e.testEnv, "Grace", domain.RoleCollaborator, false)
-	if _, err := e.store.ShareAccount(ctx, grace.ID, e.member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.store.GrantWorkspace(ctx, e.ws.ID, grace.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	installUsageStub(e.testEnv, usageByLogin{domain.AccountOf(e.member.ID): 10, domain.AccountOf(grace.ID): 10})
-	e.runs.mu.Lock()
-	e.runs.perUse = map[domain.LoginID]bool{"": true}
-	e.runs.environmentPays = true
-	e.runs.mu.Unlock()
-	raw, perr := e.call(t, e.member.ID, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "t", Harness: "claude"})
-	if perr != nil {
-		t.Fatalf("run.launch: %v", perr)
-	}
-	var result protocol.RunLaunchResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		t.Fatal(err)
-	}
-	if launches := e.runs.LaunchOptions(); result.Run.AccountMemberID != string(e.member.ID) || len(launches) != 1 || launches[0].AccountLogin != "" {
-		t.Fatalf("session on %s, launches %+v; want one on Ada's own default login", result.Run.AccountMemberID, launches)
+	if n := len(e.runs.launchOptions); n != 2 || e.runs.launchOptions[0].AccountLogin != "lgn-console000" || e.runs.launchOptions[1].AccountLogin != "lgn-console000" {
+		t.Fatalf("launches = %+v; want both on console", e.runs.launchOptions)
 	}
 }
 
@@ -659,173 +589,38 @@ func TestANamedLoginAVariableWouldPayForIsRefused(t *testing.T) {
 	}
 }
 
-// A switch request whose boolean is missing, misspelled or null is
-// refused, never read as off: off for shares would move teammates'
-// sessions away.
 func TestALoginSwitchNeedsItsValue(t *testing.T) {
 	e := newLoginEnv(t)
 	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
 	for _, tc := range []struct{ method, params string }{
-		{protocol.MethodAgentLoginShare, `{"agent":"claude","login_id":"lgn-work000000"}`},
-		{protocol.MethodAgentLoginShare, `{"agent":"claude","login_id":"lgn-work000000","shared":null}`},
-		{protocol.MethodAgentLoginShare, `{"agent":"claude","login_id":"lgn-work000000","share":true}`},
 		{protocol.MethodAgentLoginAutomatic, `{"agent":"claude","login_id":"lgn-work000000"}`},
 		{protocol.MethodAgentLoginAutomatic, `{"agent":"claude","login_id":"lgn-work000000","automatic":null}`},
-		{protocol.MethodAgentLoginUsageCredits, `{"agent":"claude","login_id":"lgn-work000000"}`},
-		{protocol.MethodAgentLoginUsageCredits, `{"agent":"claude","login_id":"lgn-work000000","usage_credits":null}`},
 	} {
 		if _, perr := e.srv.dispatch(context.Background(), e.member.ID, tc.method, json.RawMessage(tc.params)); perr == nil || perr.Code != protocol.CodeInvalidParams {
 			t.Errorf("%s %s: %v; want invalid params", tc.method, tc.params, perr)
 		}
 	}
-	if out, _ := e.list(t, e.member.ID); !out.Logins[1].Shared || !out.Logins[1].Automatic {
-		t.Fatalf("after refused requests: %+v; want work still automatic and on for shares", out.Logins[1])
-	}
-	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginShare, protocol.AgentLoginShareParams{Agent: "claude", LoginID: "lgn-work000000", Shared: new(false)}); perr != nil {
-		t.Fatal(perr)
-	}
-	if out, _ := e.list(t, e.member.ID); out.Logins[1].Shared {
-		t.Fatalf("after turning it off: %+v", out.Logins[1])
+	if out, _ := e.list(t, e.member.ID); !out.Logins[1].Automatic {
+		t.Fatalf("after refused requests: %+v; want work still automatic", out.Logins[1])
 	}
 }
 
-// Only a login's owner sets its usage-credits switch, and only on a Claude
-// subscription login: one billed per use has no plan limit.
-func TestAgentLoginUsageCredits(t *testing.T) {
-	e := newLoginEnv(t)
-	ctx := t.Context()
-	set := func(member domain.MemberID, agent, id string, on bool) *protocol.Error {
-		t.Helper()
-		_, perr := e.call(t, member, protocol.MethodAgentLoginUsageCredits, protocol.AgentLoginUsageCreditsParams{Agent: agent, LoginID: id, UsageCredits: &on})
-		return perr
-	}
-	refused := func(what string, perr *protocol.Error, code int, message string) {
-		t.Helper()
-		if perr == nil || perr.Code != code || perr.Message != message {
-			t.Errorf("%s: %v; want code %d, %q", what, perr, code, message)
-		}
-	}
-	refused("the only login", set(e.member.ID, "claude", "default", true), protocol.CodeInvalidParams, "you have only the default login; add a login first")
-	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
-	_, bo := addMember(t, e.testEnv, "Bo", domain.RoleCollaborator, false)
-	if _, err := e.db.ShareAccount(ctx, e.member.ID, bo.ID); err != nil {
-		t.Fatal(err)
-	}
-	e.seed(t, bo.ID, "lgn-bos0000000", "bos", "bo@work.example.test")
-
-	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
-	fallback.NoteModelRunOut(work, "fable", nil, time.Now())
-	if perr := set(e.member.ID, "claude", "lgn-work000000", true); perr != nil {
-		t.Fatal(perr)
-	}
-	if len(fallback.ModelRefusals(work)) > 0 {
-		t.Fatal("turning credits on kept the old model refusal")
-	}
-	out, raw := e.list(t, e.member.ID)
-	if out.Logins[0].UsageCredits || !out.Logins[1].UsageCredits || strings.Count(raw, "usage_credits") != 1 {
-		t.Fatalf("after turning it on for work: %s", raw)
-	}
-	refused("Bo on Ada's login", set(bo.ID, "claude", "lgn-work000000", false), protocol.CodeNotFound, `you have no login "lgn-work000000"`)
-	refused("codex", set(e.member.ID, "codex", "default", true), protocol.CodeInvalidParams, `only claude logins spend usage credits, not "codex"`)
-	params, err := json.Marshal(protocol.AgentLoginUsageCreditsParams{Agent: "claude", LoginID: "lgn-work000000", UsageCredits: new(false)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.srv.AssistantLocal(e.member.ID).Call(ctx, protocol.MethodAgentLoginUsageCredits, params); err == nil {
-		t.Error("the Assistant changed the switch")
-	}
-	if out, _ := e.list(t, e.member.ID); !out.Logins[1].UsageCredits {
-		t.Fatalf("after refused requests: %+v; want work's switch still on", out.Logins[1])
-	}
-
-	refused("a default login not signed in", set(e.member.ID, "claude", "default", true), protocol.CodeInvalidState,
-		`login "default" has no Claude subscription sign-in Cloudfield can read, so it has no usage credits to spend; sign it in with a Claude subscription first`)
-	home, err := e.srv.cfg.Homes.Path(e.member.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, home, ".claude/settings.json", `{"apiKeyHelper":"/bin/helper"}`)
-	refused("a default login with only an apiKeyHelper", set(e.member.ID, "claude", "default", true), protocol.CodeInvalidState,
-		`login "default" has no Claude subscription sign-in Cloudfield can read, so it has no usage credits to spend; sign it in with a Claude subscription first`)
-	writeFixture(t, home, ".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"test-access","refreshToken":"test-refresh"}}`)
-	if perr := set(e.member.ID, "claude", "default", true); perr != nil {
-		t.Errorf("a default login signed in with a subscription: %v", perr)
-	}
-
-	for _, kind := range []string{memberhome.LoginConsole, memberhome.LoginAPIKey} {
-		if err := e.logins.Settle(e.member.ID, "claude", "lgn-work000000", memberhome.LoginIdentity{Kind: kind}); err != nil {
-			t.Fatal(err)
-		}
-		refused(kind, set(e.member.ID, "claude", "lgn-work000000", true), protocol.CodeInvalidState, `login "work" is billed per use, so it has no plan limit and spends no usage credits`)
-	}
-	if perr := set(e.member.ID, "claude", "lgn-work000000", false); perr != nil {
-		t.Fatalf("turning it off on a login now billed per use: %v", perr)
-	}
-	if out, _ := e.list(t, e.member.ID); out.Logins[1].UsageCredits {
-		t.Fatalf("after turning it off: %+v", out.Logins[1])
-	}
-}
-
-// The list says what sessions reported about a login's usage credits: a
-// refusal only while the switch is on, credits in use either way.
-func TestAgentLoginListReportsCredits(t *testing.T) {
+func TestAgentLoginListReportsModelRefusals(t *testing.T) {
 	e := newLoginEnv(t)
 	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
 	e.seed(t, e.member.ID, "lgn-spare00000", "spare", "ada@spare.example.test")
-	work, spare := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}, domain.Account{Member: e.member.ID, Login: "lgn-spare00000"}
+	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
 	usage := &vendorUsage{used: 100}
 	installUsageStub(e.testEnv, usage)
 	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
 	at := time.Now().Add(-time.Minute).Truncate(time.Second)
-	if _, raw := e.list(t, e.member.ID); strings.Contains(raw, "credits_") {
-		t.Fatalf("before any report: %s; want no credits state", raw)
-	}
-	fallback.NoteRunOut(work, "claude", at)
 	fallback.NoteModelRunOut(work, "fable", nil, at)
-	fallback.NoteCredits(spare, "claude", true, at)
 	out, raw := e.list(t, e.member.ID)
 	if held := out.Logins[1].ModelRefusals["fable"]; held.KnownReset || !held.Until.Equal(at.Add(30*time.Minute)) || len(out.Logins[2].ModelRefusals) != 0 {
 		t.Fatalf("want a temporary Fable refusal on work alone, got %s", raw)
 	}
-	if out.Logins[1].CreditsRefusedUntil != nil || out.Logins[2].UsingCreditsAt == nil || !out.Logins[2].UsingCreditsAt.Equal(at) || out.Logins[1].UsingCreditsAt != nil {
-		t.Fatalf("with the switch off: %s; want credits in use on spare alone", raw)
-	}
-	if err := e.db.SetAgentLoginUsageCredits(t.Context(), e.member.ID, "claude", work.Login, true); err != nil {
-		t.Fatal(err)
-	}
-	if out, raw = e.list(t, e.member.ID); out.Logins[1].CreditsRefusedUntil == nil || !out.Logins[1].CreditsRefusedUntil.Equal(at.Add(30*time.Minute)) {
-		t.Fatalf("with the switch on: %s; want work refused until 30 minutes after %s", raw, at)
-	}
 	if n := usage.reads; n != 0 {
 		t.Fatalf("the list read the vendor's usage %d times; want none", n)
-	}
-
-	usage.used = 10
-	if _, perr := dispatchUsage(t, e.testEnv, e.member.ID, json.RawMessage(`{"login":"lgn-spare00000"}`)); perr != nil {
-		t.Fatal(perr)
-	}
-	if out, raw = e.list(t, e.member.ID); out.Logins[2].UsingCreditsAt != nil {
-		t.Fatalf("after spare's usage read below its limit: %s; want no credits in use", raw)
-	}
-}
-
-// Signed in again without a subscription, a login spends no usage credits,
-// whatever its switch and earlier sessions say.
-func TestALoginWithoutASubscriptionReportsNoCredits(t *testing.T) {
-	e := newLoginEnv(t)
-	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
-	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
-	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
-	if err := e.db.SetAgentLoginUsageCredits(t.Context(), e.member.ID, "claude", work.Login, true); err != nil {
-		t.Fatal(err)
-	}
-	fallback.NoteRunOut(work, "claude", time.Now())
-	fallback.NoteCredits(work, "claude", true, time.Now())
-	if err := e.logins.Settle(e.member.ID, "claude", work.Login, memberhome.LoginIdentity{Kind: memberhome.LoginConsole}); err != nil {
-		t.Fatal(err)
-	}
-	if out, raw := e.list(t, e.member.ID); !out.Logins[1].UsageCredits || out.Logins[1].UsingCreditsAt != nil || out.Logins[1].CreditsRefusedUntil != nil {
-		t.Fatalf("a Console login with the switch on: %s; want the switch and no credits state", raw)
 	}
 }
 
@@ -845,27 +640,17 @@ func (u *vendorUsage) ReadLogin(context.Context, domain.Account, bool) ([]quota.
 	return []quota.Provider{{Provider: "claude", Status: "ok", CheckedAt: time.Now(), Windows: []quota.Window{{ID: "five_hour", UsedPercent: u.used}}}}, nil
 }
 
-type unreadableUsage struct{}
-
-func (unreadableUsage) Read(context.Context, domain.MemberID, bool) ([]quota.Provider, error) {
-	return nil, errors.New("usage cannot be read")
-}
-
-// Removing a login forgets that its owner's session ran out on one of
-// their logins whose usage cannot be read: the next launch on the default
-// login measures it as any launch with no added login does.
-func TestRemovingALoginForgetsItsRunOuts(t *testing.T) {
+func TestRemovingALoginForgetsItsModelRefusals(t *testing.T) {
 	e := newLoginEnv(t)
 	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
-	def := domain.AccountOf(e.member.ID)
-	fallback.NoteRunOut(def, "claude", time.Now())
+	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
+	fallback.NoteModelRunOut(work, "opus", nil, time.Now())
 	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
 	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginRemove, protocol.AgentLoginParams{Agent: "claude", LoginID: "lgn-work000000"}); perr != nil {
 		t.Fatal(perr)
 	}
-	measured, err := fallback.Measure(context.Background(), e.db, unreadableUsage{}, e.member.ID, def, "claude", domain.AccountFallback{})
-	if err != nil || measured != nil {
-		t.Fatalf("measured %v, %v; want the default login unread and not passed over", measured, err)
+	if held := fallback.ModelRefusals(work); len(held) != 0 {
+		t.Fatalf("removed login retains model refusals: %v", held)
 	}
 }
 
@@ -874,14 +659,11 @@ func TestNamedCodexProtocol(t *testing.T) {
 	ctx := t.Context()
 	member := e.member.ID
 	_, other := addMember(t, e.testEnv, "Other", domain.RoleCollaborator, false)
-	if _, err := e.db.ShareAccount(ctx, member, other.ID); err != nil {
-		t.Fatal(err)
-	}
 	sign := &signInSeam{}
 	e.srv.cfg.LoginSignIns = sign
 	add := protocol.AgentLoginAddParams{Agent: "codex", Name: "work"}
-	if _, perr := e.call(t, member, protocol.MethodAgentLoginAdd, add); perr != nil || len(sign.shared) != 1 || sign.shared[0] {
-		t.Fatalf("non-private sign-in: %v", perr)
+	if _, perr := e.call(t, member, protocol.MethodAgentLoginAdd, add); perr != nil || sign.running == nil || sign.running.Name != add.Name {
+		t.Fatalf("Codex sign-in: %v", perr)
 	}
 	const id = "lgn-work000000"
 	dir, err := e.logins.Add(member, "codex", id)
@@ -896,14 +678,14 @@ func TestNamedCodexProtocol(t *testing.T) {
 	if err = e.logins.Settle(member, "codex", id, identity); err != nil {
 		t.Fatal(err)
 	}
-	row, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "codex", Name: "work", ID: id, Shared: true, Automatic: true, CreatedAt: time.Now()}, "")
-	if err != nil || row.Shared || row.Automatic {
+	row, err := e.db.AddAgentLogin(ctx, domain.AgentLogin{MemberID: member, Agent: "codex", Name: "work", ID: id, Automatic: true, CreatedAt: time.Now()}, "")
+	if err != nil || row.Automatic {
 		t.Fatalf("explicit-only at creation: %v", err)
 	}
 	params := protocol.AgentLoginParams{Agent: "codex", LoginID: id}
 	raw, perr := e.call(t, member, protocol.MethodAgentLoginList, protocol.AgentLoginParams{Agent: "codex"})
 	var list protocol.AgentLoginListResult
-	if perr != nil || json.Unmarshal(raw, &list) != nil || len(list.Logins) != 2 || !list.Logins[1].PerUse || list.Logins[1].Kind != "api_key" || list.Logins[1].Shared || list.Logins[1].Automatic || list.Logins[1].Problem != "" || strings.Contains(string(raw), "invented") {
+	if perr != nil || json.Unmarshal(raw, &list) != nil || len(list.Logins) != 2 || !list.Logins[1].PerUse || list.Logins[1].Kind != "api_key" || list.Logins[1].Automatic || list.Logins[1].Problem != "" || strings.Contains(string(raw), "invented") {
 		t.Fatal("wrong Codex billing, state or disclosure")
 	}
 	request := protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Harness: "codex", Task: "test", Login: id}
@@ -915,12 +697,12 @@ func TestNamedCodexProtocol(t *testing.T) {
 	if _, callErr := e.srv.AssistantLocal(member).Call(ctx, protocol.MethodRunLaunch, body); callErr == nil {
 		t.Fatal("assistant selected a named Codex login")
 	}
-	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit} {
-		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "shared": true, "usage_credits": true, "usage_limit": 60, "login_ids": []string{"default", id}}); perr == nil {
+	for _, method := range []string{protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder} {
+		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "login_ids": []string{"default", id}}); perr == nil {
 			t.Fatal(method)
 		}
 	}
-	for _, bad := range []protocol.AgentLoginAddParams{{Agent: "codex", Name: "work", Shared: new(true)}, {Agent: "codex", Name: "work", Console: true}, {Agent: "codex", Replace: "default"}} {
+	for _, bad := range []protocol.AgentLoginAddParams{{Agent: "codex", Name: "work", Console: true}, {Agent: "codex", Replace: "default"}} {
 		if _, perr = e.call(t, member, protocol.MethodAgentLoginAdd, bad); perr == nil {
 			t.Fatal("invalid add accepted")
 		}
@@ -965,8 +747,8 @@ func TestNamedCodexProtocol(t *testing.T) {
 	e.runs.mu.Lock()
 	launches := slices.Clone(e.runs.launchOptions)
 	e.runs.mu.Unlock()
-	if len(launches) != 2 || launches[0].AccountLogin != id || !launches[0].Fallback.Disabled || launches[1].AccountLogin != "" {
-		t.Fatal("launch selection or fallback")
+	if len(launches) != 2 || launches[0].AccountLogin != id || launches[1].AccountLogin != "" {
+		t.Fatal("launch selection")
 	}
 	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{inUse: map[domain.RunID]domain.MemberID{e.run.ID: member}}
 	if _, perr = e.call(t, member, protocol.MethodAgentLoginRemove, params); perr == nil || perr.Code != protocol.CodeConflict {

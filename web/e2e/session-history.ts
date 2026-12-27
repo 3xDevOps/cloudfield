@@ -195,13 +195,13 @@ export async function serveHistory(target: Page, data: History, asked: ListParam
   })
   await target.route('**/api/v1/workspace.timeline', (route) => route.fulfill({ json: { events: [], next_seq: 1, more: false } }))
   // The phone's Needs you and Sessions lists follow the server's attention list.
-  const waits = data.runs.filter((run) => run.state === 'needs-you' || (run.status === 'completed' && run.review === 'ready'))
+  const waits = data.runs.filter((run) => run.state === 'needs-you')
   await target.route('**/api/v1/attention.list', (route) => route.fulfill({
     json: {
       items: waits.map((run) => ({
-        kind: run.review === 'ready' ? 'ready' : run.reason?.startsWith('blocked: ') ? 'blocked' : 'needs-input',
+        kind: run.reason?.startsWith('blocked: ') ? 'blocked' : 'needs-input',
         run_id: run.id, workspace_id: run.workspace_id, title: run.title, harness: run.harness, since: run.status_changed_at,
-        reason: run.review === 'ready' ? 'Finished: review the result' : (run.reason ?? '').replace(/^blocked: /, 'Blocked: ').replace(/^needs input: /, 'Agent asks: '),
+        reason: (run.reason ?? '').replace(/^blocked: /, 'Blocked: ').replace(/^needs input: /, 'Agent asks: '),
       })),
     },
   }))

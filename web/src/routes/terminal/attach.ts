@@ -89,6 +89,7 @@ interface AttachHeader {
   write?: boolean
   screen?: boolean
   interactive?: boolean
+  watch_foreground?: boolean
   follow?: boolean
   resume?: boolean
   /** The PTY process incarnation whose parsed cursor is being resumed. */
@@ -104,12 +105,12 @@ interface AttachHeader {
 }
 
 /**
- * A text frame from the server: the ack, or - once attached - the one
- * control frame the server sends, the session's new geometry and lease
- * metadata.
+ * A text frame from the server: the ack or an attached session's control,
+ * geometry, takeover or foreground update.
  */
 interface AttachFrame {
   type?: string
+  busy?: boolean
   ok: boolean
   request_id?: number
   code?: number
@@ -215,6 +216,8 @@ export interface AttachHandlers {
   onReplayStart?: (bytes: number, full: boolean) => void
   /** Cancel an in-flight replay without revealing its partial terminal. */
   onReplayAbort?: (full: boolean) => void
+  /** A program has taken or left the stopped agent's terminal foreground. */
+  onForeground?: (busy: boolean) => void
   /** Lease metadata returned with every successful attach ack. */
   onControl?: (metadata: ControlMetadata) => void
   /** A control request result, or an out-of-band lease revocation. */
@@ -979,6 +982,7 @@ export function connectAttach(
       if (development) header.incarnation = development.incarnation
       if (screen !== undefined) header.screen = screen
       if (interactive !== undefined) header.interactive = interactive
+      if (interactive && handlers.onForeground) header.watch_foreground = true
       if ((askedWrite || options.releaseControl) && controlGeneration > 0 && (hasControl || options.takeover)) {
         header.control_generation = controlGeneration
       }
@@ -1064,6 +1068,10 @@ export function connectAttach(
         return
       }
       const framePosition = positionFromFrame(ack)
+      if (ack.type === 'foreground') {
+        if (attached) handlers.onForeground?.(ack.busy === true)
+        return
+      }
       if (ack.type === 'control') {
         receiveControl(ack)
         return

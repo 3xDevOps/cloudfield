@@ -2,7 +2,6 @@ package ops
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,10 +10,8 @@ import (
 )
 
 var savedChoices = protocol.LaunchDefaultsResult{Revision: 4, Defaults: protocol.LaunchDefaults{
-	Agent:           "claude",
-	Agents:          map[string]protocol.AgentLaunchDefault{"claude": {Mode: "acp", Model: "opus"}, "codex": {Mode: "tui", Model: "gpt-5"}},
-	AccountMemberID: "mem-ada",
-	Fallback:        &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: []string{"mem-me"}},
+	Agent:  "claude",
+	Agents: map[string]protocol.AgentLaunchDefault{"claude": {Mode: "acp", Model: "opus"}, "codex": {Mode: "tui", Model: "gpt-5"}},
 }}
 
 func savedFake(t *testing.T, saved protocol.LaunchDefaultsResult) *fakeServer {
@@ -25,7 +22,7 @@ func savedFake(t *testing.T, saved protocol.LaunchDefaultsResult) *fakeServer {
 		{Name: "codex", Installed: true, Enhanced: "adapter"}}})
 	f.answers[protocol.MethodRunLaunch] = answerTo(func(p protocol.RunLaunchParams) any {
 		r := testRun
-		r.Harness, r.Mode, r.Model, r.AccountMemberID = p.Harness, p.Mode, p.Model, p.AccountMemberID
+		r.Harness, r.Mode, r.Model = p.Harness, p.Mode, p.Model
 		return protocol.RunLaunchResult{Run: r}
 	})
 	return f
@@ -41,18 +38,17 @@ func launchParams(t *testing.T, f *fakeServer) protocol.RunLaunchParams {
 }
 
 // A launch that names only its task takes the saved agent, its mode and
-// model, the saved account and fallback, and its receipt names each field
-// they filled.
+// model, and its receipt names each field they filled.
 func TestLaunchAppliesSavedDefaults(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	cs := connectorSession(t, f, ScopeWrite)
 	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart", "idempotency_key": "k1"})
 	p := launchParams(t, f)
-	if p.Harness != "claude" || p.Mode != "acp" || p.Model != "opus" || p.AccountMemberID != "mem-ada" || !slices.Equal(p.FallbackAccountMemberIDs, []string{"mem-me"}) {
+	if p.Harness != "claude" || p.Mode != "acp" || p.Model != "opus" {
 		t.Fatalf("run.launch params = %+v, want the saved choices", p)
 	}
 	applied := out["launch"].(map[string]any)["defaults_applied"]
-	if jsonOf(t, applied) != `["account_member_id","fallback","harness","mode","model"]` || strings.Contains(f.acted().params, "saved_defaults") {
+	if jsonOf(t, applied) != `["harness","mode","model"]` || strings.Contains(f.acted().params, "saved_defaults") {
 		t.Fatalf("defaults_applied = %v, run.launch params %s", applied, f.acted().params)
 	}
 
@@ -70,16 +66,15 @@ func TestLaunchAppliesSavedDefaults(t *testing.T) {
 func TestLaunchExplicitParamsBeatSavedDefaults(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	cs := connectorSession(t, f, ScopeWrite)
-	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "codex", "account_member_id": "mem-me",
-		"no_fallback": true, "idempotency_key": "k1"})
+	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "codex",
+		"idempotency_key": "k1"})
 	p := launchParams(t, f)
-	if p.Harness != "codex" || p.Mode != "tui" || p.Model != "gpt-5" || p.AccountMemberID != "mem-me" || !p.NoFallback || p.FallbackAccountMemberIDs != nil {
-		t.Fatalf("run.launch params = %+v, want codex with its saved mode and model on the account given, fallback off", p)
+	if p.Harness != "codex" || p.Mode != "tui" || p.Model != "gpt-5" {
+		t.Fatalf("run.launch params = %+v, want codex with its saved mode and model", p)
 	}
 	receipt := out["launch"].(map[string]any)
-	if jsonOf(t, receipt["defaults_applied"]) != `["mode","model"]` ||
-		jsonOf(t, receipt["defaults_unchecked"]) != `[{"field":"model","reason":"it was saved and checked for account mem-ada, and this launch runs on mem-me"}]` {
-		t.Fatalf("receipt = %v, want the saved model applied and reported unchecked on another account", receipt)
+	if jsonOf(t, receipt["defaults_applied"]) != `["mode","model"]` || receipt["defaults_unchecked"] != nil {
+		t.Fatalf("receipt = %v, want the saved mode and model applied", receipt)
 	}
 
 	f = savedFake(t, savedChoices)
@@ -97,25 +92,20 @@ func TestLaunchExplicitParamsBeatSavedDefaults(t *testing.T) {
 	}
 }
 
-// A saved mode the agent cannot start in on the launch's account or a saved
-// fallback member get reports unusable is skipped with its reason; a saved
+// A saved mode the agent cannot start in is skipped with its reason; a saved
 // model get could not check is used and reported unchecked.
 func TestLaunchSkipsUnusableSavedChoices(t *testing.T) {
 	saved := savedChoices
-	saved.Defaults.AccountMemberID = ""
-	saved.Defaults.Fallback = &protocol.LaunchFallbackDefault{Policy: protocol.FallbackOrdered, Order: []string{"mem-bo"}}
-	saved.Invalid = []protocol.LaunchDefaultIssue{
-		{Field: "fallback.order", Value: "mem-bo", Reason: "permission denied: member mem-bo has not shared their account with you"}}
 	saved.Unknown = []protocol.LaunchDefaultIssue{{Field: "agents.codex.model", Value: "gpt-5", Reason: "Aether has no current list of the models codex offers"}}
 	f := savedFake(t, saved)
 	cs := connectorSession(t, f, ScopeWrite)
 	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "harness": "codex", "mode": "", "idempotency_key": "k1"})
 	p := launchParams(t, f)
-	if p.Mode != "tui" || p.Model != "gpt-5" || !p.NoFallback {
-		t.Fatalf("run.launch params = %+v, want the saved mode and model, fallback off", p)
+	if p.Mode != "tui" || p.Model != "gpt-5" {
+		t.Fatalf("run.launch params = %+v, want the saved mode and model", p)
 	}
 	receipt := out["launch"].(map[string]any)
-	if skipped := jsonOf(t, receipt["defaults_skipped"]); strings.Contains(skipped, `"model"`) || !strings.Contains(skipped, `mem-bo: permission denied`) {
+	if skipped := jsonOf(t, receipt["defaults_skipped"]); strings.Contains(skipped, `"model"`) {
 		t.Fatalf("defaults_skipped = %s", skipped)
 	}
 	if unchecked := jsonOf(t, receipt["defaults_unchecked"]); unchecked != `[{"field":"model","reason":"Aether has no current list of the models codex offers"}]` {
@@ -136,36 +126,16 @@ func TestLaunchSkipsUnusableSavedChoices(t *testing.T) {
 	}
 }
 
-// A saved account the member may no longer use fails the launch with the
-// server's reason instead of starting it on their own account, and a saved
-// agent that cannot launch leaves the harness to the caller.
-func TestLaunchRefusesUnusableSavedAccount(t *testing.T) {
-	saved := savedChoices
-	saved.Invalid = []protocol.LaunchDefaultIssue{{Field: "account_member_id", Value: "mem-ada", Reason: "permission denied: member mem-ada has not shared their account with you"}}
-	f := savedFake(t, saved)
+func TestLaunchRefusesUnusableSavedAgent(t *testing.T) {
+	f := savedFake(t, savedChoices)
+	f.answers[protocol.MethodAgentList] = returns(protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude"}}})
 	cs := connectorSession(t, f, ScopeWrite)
 	text, _, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k1"})
-	if !failed || !strings.Contains(text, "saved account mem-ada: permission denied: member mem-ada has not shared their account with you; pass account_member_id or clear it") {
-		t.Fatalf("launch on a revoked saved account = %q", text)
-	}
-	if len(called(f, protocol.MethodRunLaunch)) != 0 {
-		t.Fatal("a refused saved account still launched")
-	}
-
-	// The saved agent is checked on the account the launch uses: not signed
-	// in on the saved one, it still launches on an account given here.
-	f = savedFake(t, savedChoices)
-	f.answers[protocol.MethodAgentList] = answerTo(func(p protocol.AgentListParams) any {
-		return protocol.AgentListResult{Agents: []protocol.AgentInfo{{Name: "claude", Installed: true, LoginMissing: p.AccountMemberID == "mem-ada"}}}
-	})
-	cs = connectorSession(t, f, ScopeWrite)
-	text, _, failed = try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k1"})
-	if !failed || !strings.Contains(text, "harness is required: your saved agent claude cannot launch: the account's owner is not signed in to it") {
+	if !failed || !strings.Contains(text, "harness is required: your saved agent claude cannot launch: not installed") {
 		t.Fatalf("launch with an unusable saved agent = %q", text)
 	}
-	run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "account_member_id": "mem-me", "idempotency_key": "k2"})
-	if p := launchParams(t, f); p.Harness != "claude" || p.AccountMemberID != "mem-me" {
-		t.Fatalf("run.launch params = %+v, want the saved agent on your own account", p)
+	if len(called(f, protocol.MethodRunLaunch)) != 0 {
+		t.Fatal("an unavailable agent still launched")
 	}
 }
 
@@ -198,25 +168,6 @@ func TestTemplateLaunchIgnoresSavedDefaults(t *testing.T) {
 	}
 }
 
-// A saved model checked on your own account is reported unchecked when
-// usage fallback starts the run on another.
-func TestFallbackMovedRunReportsSavedModelUnchecked(t *testing.T) {
-	saved := savedChoices
-	saved.Defaults.AccountMemberID, saved.Defaults.Fallback = "", nil
-	f := savedFake(t, saved)
-	f.answers[protocol.MethodRunLaunch] = answerTo(func(p protocol.RunLaunchParams) any {
-		r := testRun
-		r.Model, r.AccountMemberID, r.RequestedAccountMemberID = p.Model, "mem-bo", "mem-me"
-		return protocol.RunLaunchResult{Run: r}
-	})
-	cs := connectorSession(t, f, ScopeWrite)
-	_, out := run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k1"})
-	unchecked := jsonOf(t, out["launch"].(map[string]any)["defaults_unchecked"])
-	if unchecked != `[{"field":"model","reason":"it was saved and checked for account mem-me, and usage fallback started the session on mem-bo"}]` {
-		t.Fatalf("defaults_unchecked = %s", unchecked)
-	}
-}
-
 // A receipt for a launch that already happened, replayed by its key or
 // returned as a keyless duplicate, does not claim what saved defaults filled
 // this time.
@@ -232,8 +183,8 @@ func TestRepeatedLaunchReceiptOmitsSavedDefaults(t *testing.T) {
 
 	f = savedFake(t, savedChoices)
 	prior := testRun
-	prior.Harness, prior.Mode, prior.Model, prior.Task, prior.AccountMemberID = "claude", "acp", "opus", "fix the cart", "mem-ada"
-	prior.FallbackAccountMemberIDs, prior.CreatedAt = []string{"mem-me"}, time.Now().UTC().Format(time.RFC3339)
+	prior.Harness, prior.Mode, prior.Model, prior.Task, prior.AccountMemberID = "claude", "acp", "opus", "fix the cart", "mem-me"
+	prior.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	f.answers[protocol.MethodRunList] = returns(protocol.RunListResult{Runs: []protocol.Run{prior}})
 	cs = connectorSession(t, f, ScopeWrite)
 	_, out = run(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "fix the cart"})
@@ -245,7 +196,7 @@ func TestRepeatedLaunchReceiptOmitsSavedDefaults(t *testing.T) {
 // aether_launch_options lists the saved defaults with each unusable field.
 func TestLaunchOptionsListSavedDefaults(t *testing.T) {
 	saved := savedChoices
-	saved.Invalid = []protocol.LaunchDefaultIssue{{Field: "account_member_id", Value: "mem-ada", Reason: "permission denied"}}
+	saved.Invalid = []protocol.LaunchDefaultIssue{{Field: "agent", Value: "claude", Reason: "permission denied"}}
 	f := savedFake(t, saved)
 	_, out := run(t, connectorSession(t, f), "aether_launch_options", map[string]any{})
 	got := out["saved"].(map[string]any)
@@ -262,7 +213,7 @@ func TestLaunchOptionsListSavedDefaults(t *testing.T) {
 func TestAssistantSavesLaunchDefaults(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	newer := savedChoices
-	newer.Revision, newer.Defaults.AccountMemberID = 5, "mem-me"
+	newer.Revision, newer.Defaults.Permission = 5, "isolated"
 	data, _ := json.Marshal(newer)
 	sets := 0
 	f.answers[protocol.MethodLaunchDefaultsSet] = answerTo(func(p protocol.LaunchDefaultsSetParams) any {
@@ -282,12 +233,12 @@ func TestAssistantSavesLaunchDefaults(t *testing.T) {
 	}
 	d := second.Defaults
 	if len(calls) != 2 || second.Revision != 5 || d.Agent != "codex" || d.Agents["codex"] != (protocol.AgentLaunchDefault{Mode: "tui", Model: "gpt-5.1"}) ||
-		d.Agents["claude"].Model != "opus" || d.AccountMemberID != "mem-me" {
+		d.Agents["claude"].Model != "opus" || d.Permission != "isolated" {
 		t.Fatalf("launch.defaults.set calls = %+v, want the change applied to revision 5", calls)
 	}
 
 	delete(f.errs, protocol.MethodLaunchDefaultsSet)
-	if text, _ = run(t, cs, "aether_save_launch_defaults", map[string]any{"fallback": "off"}); text != "Saved your launch defaults (revision 5)." || sets != 1 {
+	if text, _ = run(t, cs, "aether_save_launch_defaults", map[string]any{"agent": "codex"}); text != "Saved your launch defaults (revision 5)." || sets != 1 {
 		t.Fatalf("save = %q after %d sets", text, sets)
 	}
 	f.answers[protocol.MethodLaunchDefaultsSet] = answerTo(func(p protocol.LaunchDefaultsSetParams) any {
@@ -300,18 +251,6 @@ func TestAssistantSavesLaunchDefaults(t *testing.T) {
 	}
 	if text, _, failed = try(t, cs, "aether_save_launch_defaults", map[string]any{"model": "opus"}); !failed || !strings.Contains(text, "pass agent too") {
 		t.Fatalf("a model with no agent = %q", text)
-	}
-}
-
-// A share revoked after get checked it fails at launch with the server's
-// error, and the launch is never retried on another account.
-func TestRevokedSavedAccountFailsAtLaunch(t *testing.T) {
-	f := savedFake(t, savedChoices)
-	f.errs[protocol.MethodRunLaunch] = &protocol.Error{Code: protocol.CodeDenied, Message: "run.launch: permission denied: member mem-ada has not shared their account with you"}
-	cs := connectorSession(t, f, ScopeWrite)
-	text, _, failed := try(t, cs, "aether_launch_session", map[string]any{"workspace_id": "ws-1", "task": "t", "idempotency_key": "k1"})
-	if !failed || !strings.HasPrefix(text, "run.launch: permission denied: member mem-ada has not shared their account with you") || len(called(f, protocol.MethodRunLaunch)) != 1 {
-		t.Fatalf("launch on a share revoked meanwhile = %q after %d launches", text, len(called(f, protocol.MethodRunLaunch)))
 	}
 }
 
@@ -332,21 +271,21 @@ func TestSavedAgentLaunchesWhenAgentsCannotBeListed(t *testing.T) {
 }
 
 // A save refused because another device cleared choices applies its change
-// to the newer choices alone, so the cleared account and agent stay
+// to the newer choices alone, so the cleared agent stays
 // cleared; a keyed launch retried after the saved choices were cleared
 // still says how to recover the first launch.
 func TestClearedSavedChoicesStayCleared(t *testing.T) {
 	f := savedFake(t, savedChoices)
 	cleared, _ := json.Marshal(protocol.LaunchDefaultsResult{Revision: 5, Defaults: protocol.LaunchDefaults{Agent: "codex", Agents: map[string]protocol.AgentLaunchDefault{"codex": {Mode: "tui"}}}})
 	f.errs[protocol.MethodLaunchDefaultsSet] = &protocol.Error{Code: protocol.CodeConflict, Message: "launch.defaults.set: revision 4 is not current", Data: cleared}
-	try(t, assistantSession(t, f.call), "aether_save_launch_defaults", map[string]any{"fallback": "off"})
+	try(t, assistantSession(t, f.call), "aether_save_launch_defaults", map[string]any{"agent": "codex"})
 	calls := called(f, protocol.MethodLaunchDefaultsSet)
 	var second protocol.LaunchDefaultsSetParams
 	if err := json.Unmarshal([]byte(calls[len(calls)-1].params), &second); err != nil {
 		t.Fatal(err)
 	}
-	if d := second.Defaults; second.Revision != 5 || d.AccountMemberID != "" || d.Agents["claude"] != (protocol.AgentLaunchDefault{}) {
-		t.Fatalf("retried save = %+v, want the cleared account and claude choice kept cleared", second)
+	if d := second.Defaults; second.Revision != 5 || d.Agents["claude"] != (protocol.AgentLaunchDefault{}) {
+		t.Fatalf("retried save = %+v, want the cleared claude choice kept cleared", second)
 	}
 
 	f = savedFake(t, protocol.LaunchDefaultsResult{})
