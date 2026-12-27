@@ -20,8 +20,8 @@ const WorkersNone = "workers:none"
 // launch. CreateRun stores it, from domain.Run.ChosenMachine, in the
 // transaction that makes the row.
 type RunMachineStore interface {
-	// MachineTakes reports whether neither workspace nor any of members,
-	// whose home or login a session would use, is kept off the machine.
+	// MachineTakes reports whether the workspace permits the machine and
+	// each member whose home or login the session uses has allowed it.
 	MachineTakes(ctx context.Context, machine domain.HostID, workspace domain.WorkspaceID, members ...domain.MemberID) (bool, error)
 	// PlacedMachine is the machine run was given to, and "" for a session
 	// of this server.
@@ -31,6 +31,8 @@ type RunMachineStore interface {
 	// machine, or one whose machine is neither: a machine that does not
 	// answer is not lost.
 	MoveRunMachine(ctx context.Context, run domain.RunID, from, to domain.HostID, now time.Time) error
+	// MachineReleased reports whether a session on workers is unplaced.
+	MachineReleased(ctx context.Context, run domain.RunID) (bool, error)
 	// HostSessions counts the sessions each joined machine has, or may
 	// have, a VM of: one released from it is not counted.
 	HostSessions(ctx context.Context) (map[domain.HostID]int, error)
@@ -61,14 +63,14 @@ func (d *DB) MachineTakes(ctx context.Context, machine domain.HostID, workspace 
 	for _, m := range members {
 		args = append(args, m)
 	}
-	var refused bool
+	var allowed bool
 	if err := d.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM host_workspaces WHERE host_id = ?1 AND refused = 1 AND workspace_id = ?2)
-		 OR EXISTS (SELECT 1 FROM host_members WHERE host_id = ?1 AND refused = 1 AND member_id IN (NULL`+strings.Repeat(", ?", len(members))+`))`,
-		args...).Scan(&refused); err != nil {
+		`SELECT NOT EXISTS (SELECT 1 FROM host_workspaces WHERE host_id = ?1 AND refused = 1 AND workspace_id = ?2)`+
+			strings.Repeat(` AND EXISTS (SELECT 1 FROM host_members WHERE host_id = ?1 AND member_id = ?)`, len(members)),
+		args...).Scan(&allowed); err != nil {
 		return false, fmt.Errorf("store: read whose sessions machine %s takes: %w", machine, err)
 	}
-	return !refused, nil
+	return allowed, nil
 }
 
 func (d *DB) PlacedMachine(ctx context.Context, run domain.RunID) (string, error) {
@@ -96,6 +98,14 @@ func (d *DB) MoveRunMachine(ctx context.Context, run domain.RunID, from, to doma
 		return fmt.Errorf("store: move session %s to machine %s: %w", run, to, mapConstraint(err, ErrNotFound))
 	}
 	return nil
+}
+
+func (d *DB) MachineReleased(ctx context.Context, run domain.RunID) (bool, error) {
+	var released bool
+	if err := d.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM worker_placements WHERE run_id = ? AND state = 'unplaced')`, run).Scan(&released); err != nil {
+		return false, fmt.Errorf("store: check the release of session %s: %w", run, err)
+	}
+	return released, nil
 }
 
 func (d *DB) HostSessions(ctx context.Context) (map[domain.HostID]int, error) {
