@@ -574,6 +574,8 @@ below it, edit it in place or choose **Remove quote** to undo the last quote.
 **Ask in /btw** opens a [side question](#side-questions) beside the selection.
 Type your question and choose **Ask**. The selected text goes with the
 question, not with your draft, which stays in the message box.
+If a permission request interrupts you or you open Assistant settings,
+finish the question above the message box when you return.
 
 To ask a teammate something in a message, type `@` and pick them. The list
 starts with up to three people, then the files; type letters of a name to find

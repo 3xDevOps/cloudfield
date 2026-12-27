@@ -787,7 +787,11 @@ describe('the Enhanced session view', () => {
     const session = useStore.getState().acpSessions.run_1!
     act(() => useStore.setState({ acpSessions: { run_1: { ...session, pending: [permission] } } }))
     expect(await screen.findByText('Answer the request above to continue.')).toBeDefined()
+    const other = render(<textarea aria-label="Another session" />).getByLabelText('Another session')
+    await userEvent.type(other, 'Keep typing')
     act(() => useStore.setState({ acpSessions: { run_1: session } }))
+    await userEvent.keyboard(' here')
+    expect(other).toHaveProperty('value', 'Keep typing here')
     expect(await screen.findByRole('textbox', { name: 'Side question' })).toHaveProperty('value', 'Which ones?')
     expect(screen.getByRole('blockquote').textContent).toBe('Tests passed')
     await userEvent.click(screen.getByRole('button', { name: 'Cancel side question' }))

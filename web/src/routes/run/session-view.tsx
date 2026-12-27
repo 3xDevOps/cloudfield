@@ -49,6 +49,7 @@ import { useUnwind } from '@/routes/run/unwind'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
+import { CoveredRoute } from '@/store/hooks'
 import { messageScopeKey, useMessageList } from '@/store/messages'
 import type { RunRecord } from '@/store/runs'
 import { liveActivity, type SessionRow, type Turn } from '@/store/session-rows'
@@ -377,6 +378,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
 }) {
   useRefuseStrayFileDrops()
   const tileFocused = useContext(FrameFocusContext)
+  const underLaunch = useContext(CoveredRoute) !== null
   const enhanced = run.acp === true
   const showMessages = useStore((s) => !s.hiddenAgentMessages[run.id])
   const { rows, all, session, missingRoomImages } = useRows(run, enhanced, showMessages)
@@ -783,7 +785,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           {!changesBeside && <ChangesNote run={run} go={nav.go} />}
           <FinishBox run={run} />
         </SessionNotices>
-        <Composer run={run} agent={agent} room={room} textarea={textarea} chat={active && !covered ? viewport : undefined} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} onUnwind={unwind.pick} />
+        <Composer run={run} agent={agent} room={room} textarea={textarea} chat={active && tileFocused && !covered && !underLaunch ? viewport : undefined} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} onUnwind={unwind.pick} />
       </div>
       {unwind.dialog}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>

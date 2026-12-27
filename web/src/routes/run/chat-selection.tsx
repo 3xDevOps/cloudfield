@@ -8,6 +8,7 @@ import { message } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { isPress } from '@/lib/keybindings'
 import { randomID } from '@/lib/random'
+import { cn, surface } from '@/lib/utils'
 import { composerDraft, saveComposerDraft, type ComposerDraft } from '@/routes/run/composer-state'
 import { AssistantQuestionReview, postSideQuestion } from '@/routes/run/side-questions'
 import type { RunRecord } from '@/store/runs'
@@ -94,19 +95,6 @@ export function ChatSelection({ run, viewport, draft, canAsk, assistant, canQuot
     setReview(false)
     if (draft) save(undefined)
   }
-  const log = highlight?.log
-  const anchor = highlight && {
-    // Floating UI follows scrollable ancestors of the context element, not the element itself.
-    contextElement: highlight.log.firstElementChild ?? highlight.log,
-    getBoundingClientRect: () => {
-      const rect = highlight.range.getBoundingClientRect()
-      // A selection taller than Chat can leave the popover no room on either side.
-      if (rect.height <= highlight.log.clientHeight / 2) return rect
-      const top = Math.max(rect.top, highlight.log.getBoundingClientRect().top)
-      return top >= rect.bottom ? rect : new DOMRect(rect.left, top, rect.width, 1)
-    },
-  }
-  const inset = log && log.clientWidth > 560 ? 28 : 14
   const busy = draft?.busy
   const disabled = !canAsk || !draft?.body.trim() || busy
   const question = draft ? `“${draft.text}”\n\n${draft.body.trim()}` : ''
@@ -127,10 +115,61 @@ export function ChatSelection({ run, viewport, draft, canAsk, assistant, canQuot
     if (assistant) setReview(true)
     else void send()
   }
+  const form = draft && (
+    <>
+      <div className="flex items-center gap-2 pl-1">
+        <span className="font-code text-ui-sm">/btw</span>
+        <blockquote className="min-w-0 flex-1 truncate border-l-2 border-seam pl-2 text-ui-sm text-muted">{draft.text}</blockquote>
+        <Button variant="ghost" size="icon-sm" label="Cancel side question" disabled={busy} onClick={close}><X /></Button>
+      </div>
+      <div className="flex items-end gap-1">
+        <Textarea
+          autoFocus={!!highlight}
+          variant="embedded"
+          aria-label="Side question"
+          rows={1}
+          placeholder="Ask a side question"
+          className="max-h-32 min-h-7 resize-none px-1 py-1 text-prose field-sizing-content"
+          value={draft.body}
+          readOnly={busy || review}
+          onChange={(event) => save({ text: draft.text, body: event.target.value })}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (!highlight && event.key === 'Escape' && !busy) {
+              event.preventDefault()
+              close()
+            } else if (!coarse && (isPress(event.nativeEvent, 'composer-send') || isPress(event.nativeEvent, 'composer-queue'))) {
+              event.preventDefault()
+              ask()
+            }
+          }}
+        />
+        <Button size="icon" label="Ask" disabled={disabled} busy={busy} onClick={ask}><ArrowUp /></Button>
+      </div>
+      {!canAsk && <p className="text-ui-sm text-muted">Side questions are unavailable right now.</p>}
+      {draft.error && !review && <Callout tone="failed" role="alert">{draft.error}</Callout>}
+      {assistant && review && <AssistantQuestionReview run={run} question={question} onClose={() => setReview(false)} onAsk={send} />}
+    </>
+  )
+  // The question can return after a permission request or Settings, without a selection or the keyboard.
+  if (!highlight) return <div role="group" aria-label="Ask in /btw" className={cn(surface, 'p-2')}>{form}</div>
+
+  const { log, range, text } = highlight
+  const anchor = {
+    // Floating UI follows scrollable ancestors of the context element, not the element itself.
+    contextElement: log.firstElementChild ?? log,
+    getBoundingClientRect: () => {
+      const rect = range.getBoundingClientRect()
+      // A selection taller than Chat can leave the popover no room on either side.
+      if (rect.height <= log.clientHeight / 2) return rect
+      const top = Math.max(rect.top, log.getBoundingClientRect().top)
+      return top >= rect.bottom ? rect : new DOMRect(rect.left, top, rect.width, 1)
+    },
+  }
+  const inset = log.clientWidth > 560 ? 28 : 14
   return (
     <Popover open onOpenChange={(open) => { if (!open && !review && !busy) close() }}>
-      {/* After a permission request or a trip to Settings, the original DOM range is gone. */}
-      {anchor ? <PopoverAnchor virtualRef={{ current: anchor }} /> : <PopoverAnchor className="absolute inset-x-0 top-0" />}
+      <PopoverAnchor virtualRef={{ current: anchor }} />
       <PopoverContent
         ref={actions}
         side="top"
@@ -146,52 +185,21 @@ export function ChatSelection({ run, viewport, draft, canAsk, assistant, canQuot
         onCloseAutoFocus={(event) => event.preventDefault()}
         onMouseDown={(event) => { if (!asking) event.preventDefault() }}
         onInteractOutside={(event) => {
-          if (!asking && log?.contains(event.target as Node)) event.preventDefault()
+          if (!asking && log.contains(event.target as Node)) event.preventDefault()
         }}
       >
-        {draft ? (
-          <>
-            <div className="flex items-center gap-2 pl-1">
-              <span className="font-code text-ui-sm">/btw</span>
-              <blockquote className="min-w-0 flex-1 truncate border-l-2 border-seam pl-2 text-ui-sm text-muted">{draft.text}</blockquote>
-              <Button variant="ghost" size="icon-sm" label="Cancel side question" disabled={busy} onClick={close}><X /></Button>
-            </div>
-            <div className="flex items-end gap-1">
-              <Textarea
-                autoFocus
-                variant="embedded"
-                aria-label="Side question"
-                rows={1}
-                placeholder="Ask a side question"
-                className="max-h-32 min-h-7 resize-none px-1 py-1 text-prose field-sizing-content"
-                value={draft.body}
-                readOnly={busy || review}
-                onChange={(event) => save({ text: draft.text, body: event.target.value })}
-                onKeyDown={(event) => {
-                  if (!coarse && !event.nativeEvent.isComposing && (isPress(event.nativeEvent, 'composer-send') || isPress(event.nativeEvent, 'composer-queue'))) {
-                    event.preventDefault()
-                    ask()
-                  }
-                }}
-              />
-              <Button size="icon" label="Ask" disabled={disabled} busy={busy} onClick={ask}><ArrowUp /></Button>
-            </div>
-            {!canAsk && <p className="text-ui-sm text-muted">Side questions are unavailable right now.</p>}
-            {draft.error && !review && <Callout tone="failed" role="alert">{draft.error}</Callout>}
-            {assistant && review && <AssistantQuestionReview run={run} question={question} onClose={() => setReview(false)} onAsk={send} />}
-          </>
-        ) : (
+        {form ?? (
           <>
             {canAsk && (
               <>
-                <Button variant="ghost" size="sm" className="text-text" onClick={() => save({ text: highlight!.text, body: '' })}>Ask in /btw</Button>
+                <Button variant="ghost" size="sm" className="text-text" onClick={() => save({ text, body: '' })}>Ask in /btw</Button>
                 <span className="h-4 w-px bg-seam" />
               </>
             )}
             <Button variant="ghost" size="sm" className="text-text" disabled={!canQuote} onClick={() => {
               close()
               window.getSelection()?.removeAllRanges()
-              onQuote(highlight!.text)
+              onQuote(text)
             }}>Quote</Button>
           </>
         )}
