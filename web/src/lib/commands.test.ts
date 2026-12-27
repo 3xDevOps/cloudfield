@@ -161,6 +161,15 @@ describe('Resume', () => {
     expect(find(commands({ ...ended, member_id: alice.id, protected: true, sandbox: { state: 'none' }, resume_waiting: true }), 'stop-waiting')).toBeUndefined()
   })
 
+  it('offers only Start again for a paused session or one without a sandbox on a removed machine', () => {
+    server(['sandbox'])
+    const machine = { id: 'host-1', name: 'build-box', state: 'lost' } as const
+    for (const paused of [true, false]) {
+      const list = commands({ member_id: bob.id, machine, sandbox: { state: paused ? 'awake' : 'none' } }, { paused })
+      expect(list.filter((command) => command.id === 'resume').map((command) => command.label)).toEqual(['Start again on the main machine'])
+    }
+  })
+
   it('resumes an open session with no sandbox, and none whose sandbox is starting', async () => {
     server(['sandbox'])
     const open = { member_id: bob.id, status: 'needs-attention' } as const

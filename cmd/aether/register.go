@@ -52,6 +52,7 @@ var flagSubcommands = []string{
 	"grant show", "grant set", "grant revoke", "grant ceiling",
 	"daemon run", "daemon install",
 	"server update", "gui build",
+	"machine add", "machine resume", "machine remove",
 }
 
 var helpFlags *flag.FlagSet

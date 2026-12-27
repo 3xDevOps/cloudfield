@@ -166,7 +166,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodAgentLoginList: keepPaths("sign_in.console sign_in.ends_at",
 		under("logins[].", "per_use automatic position")),
 	protocol.MethodHostList: keepPaths(under("hosts[].", `id sessions session_cap protocol round_trip_ms needs_update home_allowed
-		link_since refusal_at second_connection_at report_at joined_at
+		link_since session_link_down refusal_at second_connection_at report_at joined_at
 		report.mem_total_bytes report.mem_available_bytes report.mem_floor_bytes report.stall_avg60 report.stall_measured
 		report.disk_total_bytes report.disk_free_bytes report.disk_floor_bytes report.cpu_count report.load1
 		report.vms_awake report.vms_paused report.vms_frozen report.vms_saved report.kvm`)),
@@ -193,7 +193,7 @@ var kept = map[string]fieldSet{
 		under("containers[].", `title_redacted owner_kind owner_id member_id workspace_id status cpu_cores cpu_limit_cores
 			cpu_throttled_percent memory_bytes host_memory_bytes memory_limit_bytes pids pids_limit net_rx_bps net_tx_bps
 			disk_read_bps disk_write_bps`)),
-	protocol.MethodServerCapacity: keepPaths(`memory_total_bytes memory_available_bytes memory_floor_bytes start_memory_bytes
+	protocol.MethodServerCapacity: keepPaths(`cpu_count memory_total_bytes memory_available_bytes memory_floor_bytes start_memory_bytes
 		server_stall server_stall_limit host_stall host_stall_limit start_disk_bytes disk_unchecked awake_vm_seconds_day
 		awake_vm_seconds_fortnight last_launch_refusal.at last_wake_refusal.at`,
 		under("disks[].", "total_bytes free_bytes reserve_bytes save_band_bytes booked_bytes"),

@@ -732,7 +732,7 @@ was ever set this way, rotate it: it reached every member who could read the
 workspace, the agents that ran in it, and anything that read its timeline.
 
 A session on a joined machine uses the same Git `origin` as a session on
-the main server. If the address contains a query, a fragment or user
+the main machine. If the address contains a query, a fragment or user
 information other than the SSH user `git`, new sessions stay on the main
 server. Use a credential-free address to run them on joined machines.
 If you change the address later to one a joined machine cannot use,
@@ -756,7 +756,7 @@ not a branch fetched from the source. Two branches can have the same name.
 | Start from a Cloudfield backup instead of the source | Select the **Workspace** entry | `--from cloudfield/orders --from-workspace` |
 
 Sessions that continue a branch or start from a pull request run on the
-main server.
+main machine.
 
 Each session gets a separate checkout, even when two people continue the same
 branch. The starting commit stays fixed while a launch waits for room. A PR

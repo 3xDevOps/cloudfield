@@ -22,13 +22,17 @@ var ErrKeyHeld = errors.New("store: this key already signs in a member, a device
 
 // Why a host's name was refused.
 var (
-	ErrHostNameTaken = errors.New("another machine has that name")
-	ErrHostName      = errors.New("a machine's name is 1 to 64 characters, on one line")
+	ErrHostNameReserved = errors.New("that name is reserved for a machine selector")
+	ErrHostNameTaken    = errors.New("another machine has that name")
+	ErrHostName         = errors.New("a machine's name is 1 to 64 characters, on one line")
 )
 
 const maxHostName = 64
 
 func validHostName(name string) error {
+	if domain.ReservedMachineName(name) {
+		return ErrHostNameReserved
+	}
 	if name != strings.TrimSpace(name) || name == "" || utf8.RuneCountInString(name) > maxHostName || strings.ContainsFunc(name, unicode.IsControl) {
 		return ErrHostName
 	}
@@ -64,7 +68,7 @@ var (
 type HostStore interface {
 	// SetHostJoinCode makes hash the hash of the one join code, good until
 	// expiresAt and for attempts tries, replacing any earlier code.
-	SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int) error
+	SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int, by domain.MemberID) error
 	// JoinHost spends one attempt of the join code and, when hash is its
 	// hash, creates h from its Name, PublicKey and JoinedAddr in mode
 	// joined and deletes the code, in one transaction. The name may be
@@ -141,7 +145,7 @@ func refuseKeyHeld(ctx context.Context, tx *sql.Tx, own, key string) error {
 	return nil
 }
 
-func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int) error {
+func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Time, attempts int, by domain.MemberID) error {
 	if hash == "" || attempts < 1 {
 		return errors.New("store: set host join code: a hash and at least one attempt are required")
 	}
@@ -149,13 +153,21 @@ func (d *DB) SetHostJoinCode(ctx context.Context, hash string, expiresAt time.Ti
 	if err != nil {
 		return fmt.Errorf("store: set host join code: %w", err)
 	}
-	if _, err := d.db.ExecContext(ctx,
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: begin set host join code: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = requireSuperAdmin(ctx, tx, by); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO host_join_codes (id, hash, expires_at, attempts_left) VALUES (1, ?, ?, ?)
 		 ON CONFLICT (id) DO UPDATE SET hash = excluded.hash, expires_at = excluded.expires_at,
 		   attempts_left = excluded.attempts_left`, hash, expires, attempts); err != nil {
 		return fmt.Errorf("store: set host join code: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (d *DB) JoinHost(ctx context.Context, hash string, h *domain.Host, now time.Time) error {

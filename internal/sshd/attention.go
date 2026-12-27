@@ -39,7 +39,10 @@ type attentionRun struct {
 	// restore it, or a Standard session's agent is not running.
 	conversationErr string
 	// refused is the refusal of the run's checkout that stops its diff.
-	refused    *store.CheckoutRefusal
+	refused *store.CheckoutRefusal
+	// machine is the joined machine the open session is on, and nil on
+	// this server.
+	machine    *protocol.RunMachine
 	opened     map[domain.RunInputRequest]time.Time
 	controller domain.MemberID
 	// carry are the requests the carried session raised to a person.
@@ -300,6 +303,9 @@ func (s *Server) attentionRun(ctx context.Context, run *domain.Run) (*attentionR
 		if ok {
 			r.refused = &refused
 		}
+		if run.ChosenMachine != "" {
+			r.machine = s.runMachine(ctx, run)
+		}
 	}
 	if s.cfg.Control != nil {
 		if holder, ok := s.cfg.Control.Status(string(run.ID)); ok {
@@ -530,6 +536,17 @@ func (r *attentionRun) request(input *domain.RunInputRequest) *protocol.Attentio
 }
 
 var attentionRows = []attentionRow{
+	// First: nothing else the session asked for can be answered any more.
+	{
+		kind:       protocol.AttentionKindMachineGone,
+		background: true,
+		holds: func(r *attentionRun, _ attentionViewer) bool {
+			return r.machine != nil && r.machine.State == protocol.RunMachineLost
+		},
+		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
+			item.Reason, item.Since = r.machine.Name+" is gone. Start again to go on from the last save.", since(r.machine.Since)
+		},
+	},
 	{
 		kind:  protocol.AttentionKindConversation,
 		holds: func(r *attentionRun, _ attentionViewer) bool { return r.conversationErr != "" },
@@ -633,8 +650,11 @@ func (row attentionRow) item(r *attentionRun, viewer attentionViewer) protocol.A
 }
 
 func attentionItem(r *attentionRun, viewer attentionViewer) (protocol.AttentionItem, bool) {
-	if r.live() && !r.held && r.run.MemberID == viewer.id {
+	if r.live() && r.run.MemberID == viewer.id {
 		for _, row := range attentionRows {
+			if r.held && row.kind != protocol.AttentionKindMachineGone {
+				continue
+			}
 			if (row.background || r.run.Mode != domain.LaunchHeadless) && row.holds(r, viewer) {
 				item := row.item(r, viewer)
 				// A native request already explains a generic needs-you state.

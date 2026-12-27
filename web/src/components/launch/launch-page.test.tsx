@@ -13,7 +13,7 @@ import { stationFold } from '@/components/launch/station-fold'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import type { AgentLogin, Run, UsageProvider, UsageWindow } from '@/lib/types'
+import type { AgentLogin, Host, Run, UsageProvider, UsageWindow } from '@/lib/types'
 import { useStore } from '@/store'
 import { useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
@@ -108,6 +108,26 @@ const draft = (over: Partial<LaunchDraft> = {}): LaunchDraft => ({
 })
 
 describe('reopening', () => {
+  it('finds the first joined machine when New session opens after an empty list', async () => {
+    useStore.setState({
+      info: { ...serverInfo, features: ['machines'] },
+      connection: 'live',
+      capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
+    })
+    useStore.getState().setMachines({ hosts: [] })
+    const machine = { id: 'host-1', name: 'build-box', mode: 'on', link: 'connected', home_allowed: true } as Host
+    vi.mocked(api.hostList).mockResolvedValueOnce({ hosts: [machine], server_name: 'Main machine' })
+    onTestFinished(() => {
+      vi.mocked(api.hostList).mockReset()
+      useStore.getState().setMachines({ hosts: [] })
+    })
+    await open()
+    expect(api.hostList).toHaveBeenCalled()
+    expect(screen.getByRole('combobox', { name: 'Machine' })).toBeDefined()
+    act(() => useStore.getState().setMachines({ hosts: [{ ...machine, home_allowed: false }] }))
+    expect(document.querySelector('[data-slot=notes-title]')?.textContent ?? '').not.toContain('until you allow a machine')
+  })
+
   it('starts a fresh form when New session opens again after Close', async () => {
     render(<LaunchHost />)
     fireEvent.change(await screen.findByLabelText('Task'), { target: { value: 'first task' } })

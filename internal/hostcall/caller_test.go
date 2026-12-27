@@ -56,7 +56,7 @@ func setup(t *testing.T) (*store.DB, domain.HostID, *link) {
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := context.Background()
 	now := time.Now()
-	if err = db.SetHostJoinCode(ctx, "hash", now.Add(time.Hour), 1); err != nil {
+	if err = db.SetHostJoinCode(ctx, "hash", now.Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	h := &domain.Host{Name: "rack-2", PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAm9hT6p2y1yZ8L1J0lJ4b0aWq8d8iVt3fL6m1o3s9Qx"}

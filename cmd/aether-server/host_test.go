@@ -119,7 +119,7 @@ func TestHostJoinRefusals(t *testing.T) {
 		yes                    bool
 		want                   string
 	}{
-		{"no port", t.TempDir(), "server.example", code, true, "want the main server's host:port"},
+		{"no port", t.TempDir(), "server.example", code, true, "want the main machine's host:port"},
 		{"code as the address", t.TempDir(), code, code, true, "that is the join code"},
 		{"server data dir", server, "server.example:2222", code, true, "a Cloudfield server's data directory"},
 		{"stdin without --yes", t.TempDir(), "server.example:2222", code, false, "add --yes"},
@@ -143,7 +143,7 @@ func TestHostJoinBareVMs(t *testing.T) {
 		bare bool
 		want string
 	}{
-		{"asked", true, "this machine also runs bare VMs for the main server, for team tlocal"},
+		{"asked", true, "this machine also runs bare VMs for the main machine, for team tlocal"},
 		{"not asked", false, ""},
 	} {
 		p := testprimary.Start(t, "127.0.0.1:0")

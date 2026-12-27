@@ -333,6 +333,48 @@ func TestOlderServerSeparatesHistoryAndOptionalQuestions(t *testing.T) {
 	}
 }
 
+func TestNeedsYouOnLostAndUnreachableMachines(t *testing.T) {
+	lost := &protocol.RunMachine{Name: "rack", State: protocol.RunMachineLost}
+	outage := protocol.Run{ID: "r3", Status: "running", Activity: "disconnected", Machine: &protocol.RunMachine{Name: "box", State: protocol.RunMachineUnreachable}}
+	c := fakeControlMethods(t, map[string]*fakeReply{
+		protocol.MethodRunList: {result: protocol.RunListResult{Runs: []protocol.Run{
+			{ID: "r1", Status: "running", Activity: "idle", Machine: lost},
+			{ID: "r2", Status: "running", Activity: "idle", Machine: lost, Paused: true},
+			outage,
+			{ID: "r4", Status: "completed", Machine: lost},
+			{ID: "r5", Status: "needs-attention", Activity: "disconnected"},
+		}}},
+		protocol.MethodAttentionList: {result: protocol.AttentionListResult{Items: []protocol.AttentionItem{
+			{RunID: "r2", Kind: protocol.AttentionKindMachineGone, Reason: "rack is gone"},
+		}}},
+		protocol.MethodRunGet:            {result: protocol.RunResult{Run: outage}},
+		protocol.MethodWorkspaceList:     {result: protocol.WorkspaceListResult{}},
+		protocol.MethodWorkspaceTimeline: {result: protocol.WorkspaceTimelineResult{}},
+		protocol.MethodMemberList:        {result: protocol.MemberListResult{}},
+		protocol.MethodRunOverlaps:       {result: protocol.RunOverlapsResult{}},
+	})
+	var out, needs bytes.Buffer
+	if err := listRuns(c, &out, &needs, true, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out.String(), "\n") != 4 || !strings.Contains(needs.String(), "r1 waits on another member") ||
+		!strings.Contains(needs.String(), "r2 machine-gone: rack is gone") || !strings.Contains(needs.String(), "r5 waits on another member") {
+		t.Errorf("--needs-you: %s\n%s", out.String(), needs.String())
+	}
+	out.Reset()
+	if err := listRuns(c, &out, io.Discard, true, false, false, true); err != nil {
+		t.Fatal(err)
+	}
+	var rows []runView
+	if json.Unmarshal(out.Bytes(), &rows) != nil || len(rows) != 3 || rows[0].ID != "r1" || rows[1].ID != "r2" || rows[2].ID != "r5" {
+		t.Errorf("--needs-you --json: %s", out.String())
+	}
+	out.Reset()
+	if err := runShow(c, &out, outage.ID, false); err != nil || strings.Contains(out.String(), "waits on another member") {
+		t.Errorf("sessions %s: %s (%v)", outage.ID, out.String(), err)
+	}
+}
+
 func TestNeedsYouIncludesDecisionsApartFromActivity(t *testing.T) {
 	ask := askItem()
 	ask.Question.Default, ask.Question.Deadline, ask.Question.Answers = "", "", true

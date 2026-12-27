@@ -59,7 +59,7 @@ func serverWithJoinedSession(t *testing.T) (*Server, Config, *domain.Member, *do
 		t.Fatal(err)
 	}
 	host := &domain.Host{Name: "studio", PublicKey: string(ssh.MarshalAuthorizedKey(key))}
-	if err = errors.Join(s.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1), s.db.JoinHost(ctx, "hash", host, time.Now())); err != nil {
+	if err = errors.Join(s.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1, ""), s.db.JoinHost(ctx, "hash", host, time.Now())); err != nil {
 		t.Fatal(err)
 	}
 	session := func(machine domain.HostID, status domain.RunStatus) domain.RunID {
@@ -121,7 +121,7 @@ func TestASessionOfARemovedMachineStartsHereByItsCall(t *testing.T) {
 			t.Fatalf("the start was answered %v; want %q", perr, want)
 		}
 	}
-	refused(here, "is on the main server already")
+	refused(here, "is on the main machine already")
 	refused(there, "machine studio was not removed")
 	if row, readErr := s.db.GetRun(ctx, there); readErr != nil || row.ChosenMachine != host.ID || row.Status != domain.RunRunning {
 		t.Fatalf("the refusal left %+v, %v", row, readErr)

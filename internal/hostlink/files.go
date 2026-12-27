@@ -1,7 +1,7 @@
 // Package hostlink is the host side of the link between a host, a machine
 // that runs session VMs for a Cloudfield server, and that server, its
 // primary: the join, and the connections the host keeps to the primary.
-// docs/machines.md describes both.
+// engineering/joined-machines.md describes both.
 package hostlink
 
 import (
@@ -73,9 +73,9 @@ func sawEpoch(dataDir string, shown int64) error {
 	}
 	switch {
 	case shown < 1:
-		return errors.New("the main server showed no epoch, and this machine pinned its placement key: it takes a link only at an epoch")
+		return errors.New("the main machine showed no epoch, and this machine pinned its placement key: it takes a link only at an epoch")
 	case shown < seen:
-		return fmt.Errorf("the main server showed epoch %d and this machine has seen %d: it takes no link of a lower one", shown, seen)
+		return fmt.Errorf("the main machine showed epoch %d and this machine has seen %d: it takes no link of a lower one", shown, seen)
 	case shown == seen:
 		return nil
 	}

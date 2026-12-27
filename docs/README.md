@@ -75,7 +75,8 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   on a machine people share.
 - [Review isolation and permissions](security.md), [see what is stored and sent](privacy.md)
   and [check open source notices](notices.md).
-- [Register another machine](machines.md).
+- **Developer nightly builds for rapid iteration** - [Run sessions on more machines](machines.md).
+  This requires a newer build than v0.12.0.
 - [Stop an idle server and start it again on a connection](server-sleep.md).
 
 ## Extend Cloudfield

@@ -273,6 +273,8 @@ const transferTimeout = 15 * time.Minute
 
 func callBound(method string) time.Duration {
 	switch method {
+	case protocol.MethodHostRemove:
+		return protocol.HostRemoveSaveTimeout + callTimeout
 	case protocol.MethodRunSubscriptionSwitch, protocol.MethodRunHarnessSwitch:
 		return protocol.RunSubscriptionSwitchTimeout + callTimeout
 	case protocol.MethodAgentInstall:
@@ -614,8 +616,10 @@ var noReplay = map[string]bool{
 	protocol.MethodWorkspaceMirrorAdopt:     true,
 	protocol.MethodWorkspaceMirrorDisable:   true,
 
-	protocol.MethodMemberRemove:           true,
-	protocol.MethodHostRemove:             true,
+	protocol.MethodMemberRemove: true,
+	protocol.MethodHostRemove:   true,
+	// A replay would replace the code its first answer gave.
+	protocol.MethodHostJoinCode:           true,
 	protocol.MethodMemberDeviceRevoke:     true,
 	protocol.MethodMemberInvitationCreate: true,
 	protocol.MethodMemberInvitationRevoke: true,

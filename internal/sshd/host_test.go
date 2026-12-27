@@ -54,7 +54,7 @@ func (e *testEnv) newJoinCode(t *testing.T, expires time.Time) string {
 		t.Fatal(err)
 	}
 	normalized, _, _ := hostproto.ParseJoinCode(code)
-	if err := e.db.SetHostJoinCode(context.Background(), hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts); err != nil {
+	if err := e.db.SetHostJoinCode(context.Background(), hostproto.HashJoinCode(normalized), expires, hostproto.JoinCodeAttempts, ""); err != nil {
 		t.Fatal(err)
 	}
 	return user

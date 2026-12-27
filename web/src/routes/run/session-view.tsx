@@ -34,6 +34,7 @@ import { GoneLine } from '@/routes/run/note-thread'
 import type { RunRoom } from '@/routes/run/room'
 import { RefusedCallout } from '@/routes/run/refused-callout'
 import { SessionFailureCallout } from '@/routes/run/session-failure'
+import { MachineCallout, machineAway } from '@/routes/run/machine-callout'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { StallCallout } from '@/routes/run/stall-recovery'
 import { RequestDock } from '@/routes/run/request-dock'
@@ -774,10 +775,11 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
         <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
         <SessionNotices key={run.id}>
-          {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
+          {enhanced && !machineAway(run) && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
           {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
-          {enhanced && <RefusedCallout run={run} session={session} />}
-          {checkpoint === null && <SleepCallout run={run} opensUp />}
+          {enhanced && !machineAway(run) && <RefusedCallout run={run} session={session} />}
+          <MachineCallout run={run} opensUp />
+          {checkpoint === null && !machineAway(run) && <SleepCallout run={run} opensUp />}
           {!changesBeside && <ChangesNote run={run} go={nav.go} />}
           <FinishBox run={run} />
         </SessionNotices>

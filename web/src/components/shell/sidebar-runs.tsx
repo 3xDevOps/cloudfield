@@ -10,6 +10,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { Button, coarseTarget } from '@/components/ui/button'
 import { ArrowUpRight, AtSign, Check, ChevronRight, Columns2, Copy, MessageSquare, Network, Play } from '@/components/icons'
 import { OwnerHiddenLine } from '@/components/owner-filter'
+import { MachineLabel, usePlacement } from '@/components/machine-label'
 import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -501,6 +502,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const controller = run.controller_member_id
   const watching = people.filter((id) => id !== controller).map((id) => (id === self ? 'you' : name(id)))
   const theirs = run.member_id !== self
+  const placement = usePlacement(run)
   // The name carries the age and a wait's "checked" age, so it is read from the clock whole.
   const label = useClockText((now) => {
     const words = stateWords({ state, reason, cause, wait }, undefined, now)
@@ -511,6 +513,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       words.detail,
       run.warning,
       counts,
+      placement && `on ${placement.name}${placement.state === 'lost' ? ', gone' : placement.state === 'unreachable' ? ', unreachable' : ''}`,
       unopened && 'Not opened yet',
       timeAgo(since, now),
       run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
@@ -534,6 +537,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
       )}
     >
       {run.protected && <ProtectedMark />}
+      {!mobile && <MachineLabel run={run} mark />}
       {childCount !== undefined && (
         <span className="flex items-center gap-0.5" title={counts}>
           <Network aria-hidden className="size-3" />
@@ -593,7 +597,8 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
             </Button>
           </span>
         )}
-        trailing={meta}
+        // A phone's quick action takes the meta's place, never the machine's.
+        trailing={mobile ? <span className="flex items-center gap-1.75 text-muted"><MachineLabel run={run} className="max-w-44" />{meta}</span> : meta}
         hoverAction={actions && (
           <>
             {resumes && <ResumeAction run={run} />}

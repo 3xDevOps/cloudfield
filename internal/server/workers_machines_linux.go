@@ -39,7 +39,7 @@ const (
 	// saveLimit ends one save, and lastSaveLimit all that is done to save a
 	// machine's sessions before it is removed.
 	saveLimit     = 10 * time.Minute
-	lastSaveLimit = 2 * time.Minute
+	lastSaveLimit = protocol.HostRemoveSaveTimeout
 	// listLimit bounds one machine's list of its sandboxes, and settleEvery
 	// is how soon a session another operation holds is asked for again.
 	listLimit   = 30 * time.Second
@@ -210,7 +210,7 @@ func saveReason(err error) string {
 	case errors.Is(err, errLeftOut):
 		return "Some of the session's work is of a kind a save cannot hold, such as changes inside a submodule."
 	case errors.As(err, &short):
-		return "The main server is short of disk space."
+		return "The main machine is short of disk space."
 	case errors.Is(err, gitengine.ErrSnapshotStorageLimit):
 		return "The session's changes are over the size limit of a save."
 	case errors.Is(err, workeradmission.ErrNoLink):
@@ -218,7 +218,7 @@ func saveReason(err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "The save took too long."
 	}
-	return "The save failed. The main server's log says why."
+	return "The save failed. The main machine's log says why."
 }
 
 // lastSave is when the work of r on its machine was last kept here whole,

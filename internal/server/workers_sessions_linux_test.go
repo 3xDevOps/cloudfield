@@ -98,7 +98,7 @@ func (rows *sessionRows) joinMachine() *domain.Host {
 	t := rows.t
 	t.Helper()
 	ctx := t.Context()
-	if err := rows.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1); err != nil {
+	if err := rows.db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	public, _, err := ed25519.GenerateKey(rand.Reader)

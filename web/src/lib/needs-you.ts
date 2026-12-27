@@ -57,6 +57,7 @@ export type NeedsYouID =
   | 'room-question'
   | 'conversation'
   | 'disconnected'
+  | 'machine-gone'
   | 'blocked'
   | 'needs-input'
   | 'checkout-refused'
@@ -320,6 +321,20 @@ const requestOpened = (run: RunRecord) => run.needs_you_since
 
 // Checked in order; the specific requests precede the agent's own `needs-you`.
 export const needsYouConditions: NeedsYouCondition[] = [
+  // Mirrors the machine-gone row in internal/sshd/attention.go: nothing else the session asked for can be answered.
+  condition({
+    id: 'machine-gone',
+    // Not failed, which the status pill would count beside Needs you.
+    state: 'disconnected',
+    target: 'run',
+    background: true,
+    scope: 'all',
+    holds: (run) => run.machine?.state === 'lost' && isLive(run),
+    resolvers: (run) => [run.member_id],
+    reason: (run) => `${run.machine!.name} is gone. Start again to go on from the last save.`,
+    since: (run) => run.machine?.since,
+    action: () => openAction,
+  }),
   condition({
     id: 'sudo',
     target: 'request',
@@ -416,7 +431,8 @@ export const needsYouConditions: NeedsYouCondition[] = [
     state: 'disconnected',
     target: (run) => (run && isEnhanced(run) ? 'chat' : 'terminal'),
     background: true,
-    holds: (run) => run.state === 'disconnected',
+    // One on a machine out of reach goes on by itself, so it asks nothing.
+    holds: (run) => run.state === 'disconnected' && run.machine?.state !== 'unreachable',
     resolvers: (run) => [run.member_id],
     reason: (run) => (run.reason ? plainReason(run.reason) : 'Agent disconnected'),
     action: (run) => answerIn(run, 'Open chat'),
