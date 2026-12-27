@@ -628,22 +628,34 @@ func (s *Scheduler) wakeWaiting() {
 		holders[h.Run] = true
 	}
 	var turn []domain.StartAsk
+	yieldLocal := false
 	for _, ask := range orderStarts(g.eligibleLocked(now, settings.Wait(), brakes), members, g.people) {
 		// Reattaching to a still-running VM needs no additional place,
 		// even when an earlier cold start must wait for one.
+		w := g.waiting[ask.Run]
+		retry := w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap
 		if !holders[ask.Run] {
-			if free <= 0 || s.cfg.Machines != nil && g.waiting[ask.Run].blockedHere(now, localFull) {
+			if free <= 0 {
+				continue
+			}
+			if s.cfg.Machines != nil && w.blockedHere(now, localFull) {
+				// A waiting wake can ask an idle local session to yield
+				// without taking the place a joined machine can use.
+				yieldLocal = yieldLocal || (retry && localFull)
 				continue
 			}
 			free--
 		}
-		if w := g.waiting[ask.Run]; w.wake && !w.trying && now.Sub(w.tried) >= returnRetryGap {
+		if retry {
 			w.trying, w.tried = true, now
 			g.waiting[ask.Run] = w
 			turn = append(turn, ask)
 		}
 	}
 	g.mu.Unlock()
+	if yieldLocal {
+		s.yieldAwake(1, true)
+	}
 	for _, ask := range turn {
 		go s.wakeWaited(ask)
 	}
@@ -678,10 +690,10 @@ func (s *Scheduler) wakeWaited(ask domain.StartAsk) {
 	}
 }
 
-// A local start waiting for cores, or a wake backing off after a
+// A local start waiting for room, or a wake backing off after a
 // capacity refusal, keeps its place but cannot use a joined machine.
 func (w awakeWait) blockedHere(now time.Time, localFull bool) bool {
-	return !w.ask.OnMachine && (localFull || w.wake && !w.trying && now.Sub(w.tried) < returnRetryGap)
+	return !w.ask.OnMachine && (localFull || w.ask.LocalRefusal || w.wake && !w.trying && now.Sub(w.tried) < returnRetryGap)
 }
 
 // firstLocked is the start a free awake session goes to, of ask and the
@@ -860,6 +872,7 @@ func (s *Scheduler) yieldAwake(n int, localOnly bool) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		needed := n
 		for _, l := range idle {
 			if n == 0 {
 				break
@@ -868,7 +881,9 @@ func (s *Scheduler) yieldAwake(n int, localOnly bool) {
 				n--
 			}
 		}
-		s.noteAwake("asleep")
+		if n < needed {
+			s.noteAwake("asleep")
+		}
 	}()
 }
 
