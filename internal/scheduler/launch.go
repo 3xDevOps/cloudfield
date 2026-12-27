@@ -403,7 +403,13 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// provisioning is set once the launch's entry holds the place.
 	provisioning := false
 	if host := opts.HelperHost; host != "" {
+		// A place beside the parent keeps it awake. Let an idle parent
+		// sleep for a waiting start before taking that place.
+		if awake, err = s.admitLaunch(ctx, ask); err != nil {
+			return nil, err
+		}
 		if s.holdHelperPlace(host) {
+			defer awake.release()
 			defer func() {
 				if !provisioning {
 					s.mu.Lock()
@@ -412,6 +418,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 				}
 			}()
 		} else {
+			awake.release()
 			slog.Info("scheduler: subsession takes a VM of its own", "session", host, "reason", "the session takes no subsession beside it now, or its places are taken")
 			opts.HelperHost = ""
 		}
@@ -435,7 +442,7 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 			createID = session
 		}
 	}
-	if sp == nil {
+	if sp == nil && opts.HelperHost == "" {
 		ask.OnMachine = machine != ""
 		if awake, err = s.admitLaunch(ctx, ask); err != nil {
 			return nil, err
