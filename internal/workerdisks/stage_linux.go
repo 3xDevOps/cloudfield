@@ -106,7 +106,8 @@ func copySparse(dst *os.File, sum io.Writer, src io.Reader) (n int64, err error)
 // StageState keeps state as the state disk a create of exactly b finds,
 // before that create's disks are bound: it refuses a session that has
 // disks bound, at any generation, one staged for another create, and a
-// state disk that is there already.
+// state disk that is there already. A joined machine can finish the same
+// transfer after a restart if its staged state still matches.
 // dirs is the directories the controller says the image holds, which are
 // this machine's one configured name and no other. Nothing is kept of an
 // image whose bytes are not the ones it names.
@@ -128,6 +129,9 @@ func (p *Provider) StageState(_ context.Context, b hostvm.Binding, dirs []string
 	dir := statePath(root, b.Run, b.Generation)
 	disk := filepath.Join(dir, stateDisk)
 	if _, err = os.Lstat(disk); !errors.Is(err, fs.ErrNotExist) {
+		if err == nil && state.File != "" {
+			return p.StateStaged(b, state.Size, state.Digest)
+		}
 		return fmt.Errorf("worker disks: session %s generation %d has a state disk already: %w", b.Run, b.Generation, errors.Join(err, fs.ErrExist))
 	}
 	received, done, err := p.receive(dir, b, state)

@@ -303,6 +303,14 @@ func TestAMachineOutOfDiskIsNamedToTheReturningSession(t *testing.T) {
 	if err := send(bytes.NewReader(state)); err == nil || err.Error() != want {
 		t.Fatalf("a machine out of disk = %v, want %q", err, want)
 	}
+	b.mu.Lock()
+	b.noRoom, b.noRoomAtCommit = false, true
+	b.mu.Unlock()
+	state = []byte("the saved state")
+	sum = sha256.Sum256(state)
+	if err := send(bytes.NewReader(state)); err == nil || err.Error() != want {
+		t.Fatalf("a machine out of disk at commit = %v, want %q", err, want)
+	}
 }
 
 // A spooled pack is a private file of exactly what was written, named by

@@ -16,13 +16,17 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/vmimage"
+	"github.com/3xDevOps/cloudfield/internal/workerdisks"
 )
 
 // room stands in for the machine's disk ledger: it keeps what each stage
@@ -212,7 +216,7 @@ func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
 	booked("the same pack asked again", uint64(len(pack)), uint64(len(pack)))
 	e.b.Sessions().LocalReady(false)
 	again := e.open(t, linkwire.StageStream)
-	if err := linkwire.WriteHeader(again, e.freshHeader(t, "create-a", pack)); err != nil {
+	if err := linkwire.WriteHeader(again, freshHeader(t, "create-a", pack)); err != nil {
 		t.Fatal(err)
 	}
 	if got := answered(t, again); got != linkwire.Refused {
@@ -274,7 +278,7 @@ func TestAStageStreamIsRefusedWhereTheMachineBooksNoRoom(t *testing.T) {
 	}
 	e.b.Sessions().LocalReady(true)
 	ch := e.open(t, linkwire.StageStream)
-	if err := linkwire.WriteHeader(ch, e.freshHeader(t, "create-a", []byte("the pack\n"))); err != nil {
+	if err := linkwire.WriteHeader(ch, freshHeader(t, "create-a", []byte("the pack\n"))); err != nil {
 		t.Fatal(err)
 	}
 	if got := answered(t, ch); got != linkwire.Refused {
@@ -357,7 +361,7 @@ func TestACheckoutInBlocksBooksWhatItHolds(t *testing.T) {
 	e.b.Sessions().LocalReady(true)
 	e.b.Residents().BindStages(filepath.Join(e.b.Dir(), "staged"), func(context.Context, hostvm.Binding) error { return nil })
 	pack, state := []byte("the pack of the session's base commit\n"), []byte("the session's state disk\n")
-	h := e.freshHeader(t, "create-a", pack)
+	h := freshHeader(t, "create-a", pack)
 	h.Op, h.Dirs, h.Blocks = linkwire.OpStage, []string{"var/lib/state"}, artifact.BlockSize
 	h.State = linkwire.ImageOf(int64(len(state)), sha256.Sum256(state))
 	send := func(named artifact.Digest) (ssh.Channel, string) {
@@ -411,4 +415,106 @@ func TestACheckoutInBlocksBooksWhatItHolds(t *testing.T) {
 		t.Fatalf("the checkout was staged as %+v", c)
 	}
 	e.room.released(t)
+}
+
+type restoringDisks struct {
+	*workerdisks.Provider
+	store *vmimage.Store
+	path  string
+}
+
+func (d restoringDisks) StageCheckout(ctx context.Context, _ hostvm.Binding, image workerdisks.Image) error {
+	_, err := d.store.RestoreCheckoutDisk(ctx, image.File, artifact.BlocksName(image.Digest), d.path)
+	return err
+}
+
+func TestAStageSharesRoomWithTheCheckoutStore(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		name := "first commit"
+		if interrupted {
+			name = "retry after restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			pack, state := []byte("base pack"), []byte("saved state")
+			raw := bytes.Repeat([]byte{1}, artifact.BlockSize)
+			const total = 100 << 30
+			free := disk.LinesFor(total, 0, 0).Growth + 2*(256<<20) + uint64(len(pack))
+			ledger := disk.NewLedger(func() (disk.Usage, error) {
+				return disk.Usage{TotalBytes: total, FreeBytes: free}, nil
+			}, 0, 0)
+			store, err := vmimage.OpenConfigs(dir, ledger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			open := func() *workerdisks.Provider {
+				return workerdisks.New(dir, store, "var/lib/state", "/var/lib/state")
+			}
+			h := freshHeader(t, "create-a", pack)
+			h.Op, h.Dirs, h.Blocks = linkwire.OpStage, []string{"var/lib/state"}, artifact.BlockSize
+			h.State = linkwire.ImageOf(int64(len(state)), sha256.Sum256(state))
+			h.Park = linkwire.ImageOf(artifact.BlockSize, artifact.BlocksDigest(artifact.BlockSize, []artifact.Digest{sha256.Sum256(raw)}))
+			provider := open()
+			if interrupted {
+				b := hostvm.Binding{Team: fleetsession.ReleaseTeam, Run: h.Run, Generation: h.Generation, Create: h.Create, Checkout: &hostpb.CheckoutStage{}}
+				if err = proto.Unmarshal(h.Checkout, b.Checkout); err != nil {
+					t.Fatal(err)
+				}
+				image := workerdisks.Image{Data: bytes.NewReader(state), Size: h.State.Size, Digest: sha256.Sum256(state)}
+				if err = provider.StageState(t.Context(), b, h.Dirs, image); err != nil {
+					t.Fatal(err)
+				}
+				if err = provider.Close(); err != nil {
+					t.Fatal(err)
+				}
+				provider = open()
+				image.Data = bytes.NewReader(state)
+				image.File = filepath.Join(dir, "retry")
+				if err = os.WriteFile(image.File, state, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				other := b
+				other.Create = "create-b"
+				if err = provider.StageState(t.Context(), other, h.Dirs, image); err == nil {
+					t.Fatal("another create took the staged disk")
+				}
+				image.Digest = sha256.Sum256([]byte("other state"))
+				if err = provider.StageState(t.Context(), b, h.Dirs, image); err == nil {
+					t.Fatal("a retry with different state was accepted")
+				}
+			}
+			t.Cleanup(func() { _ = provider.Close() })
+			e := newTeamEndWith(t, nil, func(s *teamend.Stage) {
+				s.Blocks = true
+				s.Room = func(n uint64, what string) (func(), error) { return ledger.Book(disk.Growth, n, what) }
+				s.Disks = restoringDisks{provider, store, filepath.Join(dir, "disk.qcow2")}
+			})
+			if err = e.b.Limit(); err != nil {
+				t.Fatal(err)
+			}
+			e.b.Sessions().LocalReady(true)
+			e.b.Residents().BindStages(filepath.Join(e.b.Dir(), "staged"), func(context.Context, hostvm.Binding) error { return nil })
+			ch := e.open(t, linkwire.StageStream)
+			if err = linkwire.WriteHeader(ch, h); err != nil {
+				t.Fatal(err)
+			}
+			for _, data := range [][]byte{state, raw} {
+				if err = linkwire.SendBlocks(ch, bytes.NewReader(data), int64(len(data)), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err = ch.Write(pack); err != nil {
+				t.Fatal(err)
+			}
+			if got := answered(t, ch); got != linkwire.Taken {
+				t.Fatalf("receipt = %q", got)
+			}
+			if err = linkwire.WriteLine(ch, linkwire.Commit); err != nil {
+				t.Fatal(err)
+			}
+			if got := answered(t, ch); got != linkwire.Taken {
+				t.Fatalf("commit = %q", got)
+			}
+		})
+	}
 }

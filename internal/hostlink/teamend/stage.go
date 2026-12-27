@@ -107,7 +107,7 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 		answer(h.Op, err)
 		return
 	}
-	// Last, once nothing received is held under Scratch.
+	// Return any bookings still held if the transfer ends early.
 	defer booked.release()
 	held, err := s.receive(ctx, ch, h, b, booked)
 	defer func() {
@@ -138,7 +138,14 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 		}
 		asked = fleetsession.StateOnly(asked, h.State.Size, digest)
 	}
-	answer(h.Op, s.Turn(asked, link, b, h.Op, func() error { return s.keep(ctx, h, b, held) }))
+	answer(h.Op, s.Turn(asked, link, b, h.Op, func() error {
+		if h.Blocks != 0 && h.Park != nil {
+			// The received files are on disk. The checkout store books
+			// the copy on this same ledger when it restores the disk.
+			booked.release()
+		}
+		return s.keep(ctx, h, b, held)
+	}))
 }
 
 // errChecked ends the turn admit takes: the checks let the step go on,
@@ -191,6 +198,7 @@ func (r *room) release() {
 	for _, release := range r.releases {
 		release()
 	}
+	r.coming, r.releases = nil, nil
 }
 
 // admit is what a stream passes on its header alone, before a byte of an
