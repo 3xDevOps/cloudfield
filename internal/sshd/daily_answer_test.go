@@ -146,4 +146,10 @@ func TestDailySideAskRefusesUseAssistantFromAssistant(t *testing.T) {
 	if want := "run.side.ask: use_assistant is not accepted from the Assistant"; perr == nil || perr.Code != protocol.CodeDenied || perr.Message != want {
 		t.Fatalf("side question with use_assistant from the Assistant = %v; want %q", perr, want)
 	}
+	raw, _ = json.Marshal(protocol.RunSideAskParams{RunID: string(e.run.ID), Question: "what is left?", IdempotencyKey: "k2", Selection: "extra text outside the card"})
+	ctx = dailyCardCtx(t, e, "card-2", protocol.AssistantCardRunning, protocol.MethodRunSideAsk, raw)
+	_, perr = e.srv.AssistantLocal(e.member.ID).Call(ctx, protocol.MethodRunSideAsk, raw)
+	if perr == nil || perr.Code != protocol.CodeDenied || perr.Message != "run.side.ask: selection is not accepted from the Assistant" {
+		t.Fatalf("side question with selection from the Assistant = %v; want refusal", perr)
+	}
 }

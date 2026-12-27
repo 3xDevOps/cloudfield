@@ -1142,6 +1142,8 @@ empty:
 
 Other fields have no flag. For such an agent:
 
+- In side questions, a selection from Chat, the answer and any error each
+  read as the line. The words the person typed stay visible.
 - `conversation_error` holds the line, or the server's own words as written,
   such as `the agent exited with code 1`.
 - A Needs you item's fields hold the line where it applies. Its request's

@@ -103,7 +103,7 @@ export function ChatSelection({ run, viewport, draft, canAsk, assistant, canQuot
     const pending = { ...draft, key: draft.key ?? randomID('side-question'), busy: true, error: undefined }
     save(pending)
     try {
-      await postSideQuestion(run.id, question, pending.key, assistant ? 'acp' : undefined)
+      await postSideQuestion(run.id, { question: draft.body.trim(), selection: draft.text }, pending.key, assistant ? 'acp' : undefined)
       if (composerDraft(run.id).selectionQuestion === pending) close()
     } catch (err) {
       if (composerDraft(run.id).selectionQuestion === pending) save({ ...pending, busy: false, error: message(err) })

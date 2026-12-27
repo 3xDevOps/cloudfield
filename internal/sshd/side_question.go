@@ -48,7 +48,7 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 	switch {
 	case strings.TrimSpace(p.Question) == "":
 		return nil, invalidParams("question is required")
-	case len(p.Question) > protocol.SideQuestionMaxBytes:
+	case len(p.Question)+len(p.Selection) > protocol.SideQuestionMaxBytes:
 		return nil, invalidParams(fmt.Sprintf("question is longer than %d bytes", protocol.SideQuestionMaxBytes))
 	case p.IdempotencyKey == "":
 		return nil, invalidParams("idempotency_key is required")
@@ -56,6 +56,8 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 		return nil, invalidParams("idempotency_key is too long")
 	case p.UseAssistant && fromAssistant(ctx):
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunSideAsk + ": use_assistant is not accepted from the Assistant"}
+	case p.Selection != "" && fromAssistant(ctx):
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunSideAsk + ": selection is not accepted from the Assistant"}
 	}
 	sides, perr := s.sideQuestionStore()
 	if perr != nil {
@@ -88,7 +90,7 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: "side questions are turned off for this account"}
 		}
 	}
-	q := &store.SideQuestion{RunID: run.ID, AskerMemberID: member, Conversation: run.HarnessSessionID, Question: p.Question, IdempotencyKey: p.IdempotencyKey}
+	q := &store.SideQuestion{RunID: run.ID, AskerMemberID: member, Conversation: run.HarnessSessionID, Question: p.Question, Selection: p.Selection, IdempotencyKey: p.IdempotencyKey}
 	created, err := sides.CreateSideQuestion(ctx, q)
 	switch {
 	case errors.Is(err, store.ErrSideQuestionBusy):
@@ -105,11 +107,8 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 			go s.answerSideQuestion(sides, q, run, p)
 		}
 	}
-	out := sideQuestionWire(q)
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
-	out.Answer, _ = reads.Text(ctx, q.RunID, out.Answer)
-	out.Error, _ = reads.Text(ctx, q.RunID, out.Error)
-	return protocol.RunSideAskResult{SideQuestion: out}, nil
+	return protocol.RunSideAskResult{SideQuestion: sideQuestionWire(ctx, reads, q)}, nil
 }
 
 // answerSideQuestion asks the agent q and stores its answer, or the error
@@ -121,19 +120,22 @@ func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.Side
 	answered, err := sides.SideQuestions(ctx, q.RunID, store.SideQuestionAnswered, sideQuestionHistory)
 	var answer string
 	if err == nil {
+		var reads *carry.Reads
+		if p.UseAssistant {
+			reads = s.cfg.Carry.Reads(carry.Viewer{Member: q.AskerMemberID})
+		}
 		var history []scheduler.SideExchange
 		for _, a := range answered {
 			if a.Conversation == q.Conversation {
-				exchange := scheduler.SideExchange{Question: a.Question, Response: a.Answer}
+				exchange := scheduler.SideExchange{Question: sideQuestionText(ctx, reads, a), Response: a.Answer}
 				if run.Mode == domain.LaunchTUI {
 					exchange.AskedAt = a.CreatedAt
 				}
 				history = append(history, exchange)
 			}
 		}
-		req := scheduler.SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Conversation: q.Conversation, Question: q.Question, History: history}
+		req := scheduler.SideQuestionRequest{Mode: run.Mode, Harness: run.Harness, Conversation: q.Conversation, Question: sideQuestionText(ctx, reads, q), History: history, Reads: reads}
 		if p.UseAssistant {
-			req.Reads = s.cfg.Carry.Reads(carry.Viewer{Member: q.AskerMemberID})
 			req.IncludeActivity = p.IncludeActivity
 			req.Assistant = func(ctx context.Context, prompt []byte) (string, error) {
 				if checkErr := checkSteer(ctx, s.cfg.Store, q.AskerMemberID, q.RunID); checkErr != nil {
@@ -192,18 +194,26 @@ func (s *Server) runSideList(ctx context.Context, member domain.MemberID, raw js
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	out := make([]protocol.SideQuestion, len(list))
 	for i, q := range list {
-		out[i] = sideQuestionWire(q)
-		out[i].Answer, _ = reads.Text(ctx, q.RunID, out[i].Answer)
-		out[i].Error, _ = reads.Text(ctx, q.RunID, out[i].Error)
+		out[i] = sideQuestionWire(ctx, reads, q)
 	}
 	return protocol.RunSideListResult{SideQuestions: out}, nil
 }
 
-func sideQuestionWire(q *store.SideQuestion) protocol.SideQuestion {
-	out := protocol.SideQuestion{
-		ID: q.ID, RunID: string(q.RunID), AskerMemberID: string(q.AskerMemberID), Question: q.Question, Answer: q.Answer,
-		State: q.State, Error: q.Error, CreatedAt: q.CreatedAt.UTC().Format(time.RFC3339),
+func sideQuestionText(ctx context.Context, reads *carry.Reads, q *store.SideQuestion) string {
+	if q.Selection == "" {
+		return q.Question
 	}
+	selection, _ := reads.Text(ctx, q.RunID, q.Selection)
+	return "“" + selection + "”\n\n" + q.Question
+}
+
+func sideQuestionWire(ctx context.Context, reads *carry.Reads, q *store.SideQuestion) protocol.SideQuestion {
+	out := protocol.SideQuestion{
+		ID: q.ID, RunID: string(q.RunID), AskerMemberID: string(q.AskerMemberID), Question: sideQuestionText(ctx, reads, q),
+		State: q.State, CreatedAt: q.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	out.Answer, _ = reads.Text(ctx, q.RunID, q.Answer)
+	out.Error, _ = reads.Text(ctx, q.RunID, q.Error)
 	if q.AnsweredAt != nil {
 		out.AnsweredAt = q.AnsweredAt.UTC().Format(time.RFC3339)
 	}

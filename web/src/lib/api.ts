@@ -877,9 +877,10 @@ export const api = {
   runCaptureFeedback: (params: { run_id: string; evidence_packet_id: string; artifact_id: string; pins: { x: number; y: number; note: string }[]; note?: string; idempotency_key: string }) =>
     call<RoomPostResult>('run.capture.feedback', params),
   /** Answers at once with the question pending; a `run.side_question` event says when the answer lands. */
-  runSideAsk: (runID: string, question: string, idempotencyKey: string, assistantContext?: 'acp' | 'tui') =>
+  runSideAsk: (runID: string, question: string | { question: string; selection: string }, idempotencyKey: string, assistantContext?: 'acp' | 'tui') =>
     call<{ side_question: SideQuestion }>('run.side.ask', {
-      run_id: runID, question, idempotency_key: idempotencyKey,
+      run_id: runID, idempotency_key: idempotencyKey,
+      ...(typeof question === 'string' ? { question } : question),
       use_assistant: assistantContext ? true : undefined,
       include_activity: assistantContext === 'acp' ? true : undefined,
     }).then((r) => r.side_question),

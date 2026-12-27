@@ -54,7 +54,7 @@ export function assistantQuestionContext(standard: boolean) {
     : 'recent Chat messages, plans, subagent activity, the agent’s latest report, tool output, and code changes'
 }
 
-export async function postSideQuestion(runID: string, question: string, key: string, assistant?: 'tui' | 'acp') {
+export async function postSideQuestion(runID: string, question: Parameters<typeof api.runSideAsk>[1], key: string, assistant?: 'tui' | 'acp') {
   const result = assistant
     ? await api.runSideAsk(runID, question, key, assistant)
     : await api.runSideAsk(runID, question, key)

@@ -5194,6 +5194,8 @@ CREATE TABLE run_transfers (
 ) WITHOUT ROWID;
 ALTER TABLE parked_checkouts ADD COLUMN conversation TEXT;
 `,
+	// v225: a Chat selection in a side question follows the session's read rules.
+	`ALTER TABLE side_questions ADD COLUMN selection TEXT NOT NULL DEFAULT '';`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
