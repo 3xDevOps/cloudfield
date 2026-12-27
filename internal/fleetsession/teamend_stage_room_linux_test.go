@@ -364,24 +364,24 @@ func TestACheckoutInBlocksBooksWhatItHolds(t *testing.T) {
 		t.Helper()
 		h.Park = linkwire.ImageOf(size, named)
 		ch := e.open(t, linkwire.StageStream)
-		if err := linkwire.WriteHeader(ch, h); err != nil {
-			t.Fatal(err)
+		if writeErr := linkwire.WriteHeader(ch, h); writeErr != nil {
+			t.Fatal(writeErr)
 		}
 		// A machine out of room reads no further.
 		_ = linkwire.SendBlocks(ch, bytes.NewReader(state), int64(len(state)), nil)
 		_ = linkwire.SendBlocks(ch, io.NewSectionReader(f, 0, size), size, nil)
 		_, _ = ch.Write(pack)
-		line, err := linkwire.ReadLine(ch)
-		if err != nil {
-			t.Fatal(err)
+		line, readErr := linkwire.ReadLine(ch)
+		if readErr != nil {
+			t.Fatal(readErr)
 		}
 		return ch, line
 	}
 	nothing := func(what string) {
 		t.Helper()
 		e.room.released(t)
-		if left, err := os.ReadDir(e.scratch); err != nil || len(left) != 0 || e.disks.staged() != 0 {
-			t.Fatalf("%s left %d files and staged %d: %v", what, len(left), e.disks.staged(), err)
+		if left, readErr := os.ReadDir(e.scratch); readErr != nil || len(left) != 0 || e.disks.staged() != 0 {
+			t.Fatalf("%s left %d files and staged %d: %v", what, len(left), e.disks.staged(), readErr)
 		}
 	}
 

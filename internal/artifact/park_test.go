@@ -100,7 +100,7 @@ func TestARestoredCheckoutIsOfItsBlocks(t *testing.T) {
 	copy(data[BlockSize:], "checkout")
 	p, err := store.SavePark(t.Context(), Park{Point: Point{
 		Capture: Capture{Run: "session", Generation: 1, Wake: 2, At: time.Now()}, Disk: sha256.Sum256(data), Size: int64(len(data)),
-	}, Checkout: "tree"}, bytes.NewReader(data))
+	}, Checkout: "tree", Reason: "unreadable"}, bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
