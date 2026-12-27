@@ -262,12 +262,18 @@ func TestKVMIdleMemoryAtBootCeilings(t *testing.T) {
 		slices.Sort(samples[:])
 		return int64(samples[len(samples)/2])
 	}
-	small, large := idle(8), idle(16)
-	t.Logf("median host bytes at 8 GiB: %d, at 16 GiB: %d, difference: %d", small, large, large-small)
-	// The guest kernel's page records alone take 128 MiB for the 8 GiB more.
-	if large-small > 192<<20 {
-		t.Errorf("idle host memory grew by %d bytes, want at most 192 MiB", large-small)
+	// A healthy run measures up to 158 MiB now and then. Guest lookup tables
+	// that double again (guestKernelArgs) are over the limit every time.
+	var grew int64
+	for range 2 {
+		small, large := idle(8), idle(16)
+		grew = large - small
+		t.Logf("median host bytes at 8 GiB: %d, at 16 GiB: %d, difference: %d", small, large, grew)
+		if grew <= 150<<20 {
+			return
+		}
 	}
+	t.Errorf("idle host memory grew by %d bytes, want at most 150 MiB", grew)
 }
 
 func guestFields(t *testing.T, e *engine, key, script string, n int) []string {
