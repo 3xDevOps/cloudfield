@@ -82,7 +82,7 @@ func (s *Scheduler) returnsWaiting() []returnAsk {
 			// Nothing builds it until its Resume, so it takes no place.
 		default:
 			asks = append(asks, returnAsk{
-				ask:     domain.StartAsk{Run: e.runID, Member: e.memberID, Unattended: e.returnWaits.Unattended, AskedAt: e.returnWaits.Since},
+				ask:     domain.StartAsk{Run: e.runID, Member: e.memberID, OnMachine: e.onMachine, Unattended: e.returnWaits.Unattended, AskedAt: e.returnWaits.Since},
 				refused: e.returnRefused,
 			})
 		}

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -641,4 +642,251 @@ func TestALaunchReturnedToTheServerKeepsRoomUntilTheAgentStarts(t *testing.T) {
 	open(nil)
 	e.opened(t, run.ID)
 	waitFor(t, "the returned session to release its memory claim", func() bool { return room() == 0 })
+}
+
+func TestAFullMainServerOnlyQueuesStartsThatNeedIt(t *testing.T) {
+	cores := hostCores
+	hostCores = func() (int, bool) { return 4, true }
+	t.Cleanup(func() { hostCores = cores })
+	machines := &fakeMachines{}
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(c *Config) {
+		c.VMSleepAfter = time.Nanosecond
+		c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{machine: "workers:none"}
+	})
+	host := joinMachine(t, e, domain.HostOn)
+	ctx := t.Context()
+	local := e.runOf(t, e.launchVM(t, mr, "say pong", 1<<30))
+	e.sleepRun(t, local)
+	machines.answer = string(host.ID)
+	settings := domain.AwakeSettings{CPUFloor: 1.5, HostCPUReserve: 1}
+	e.setAwake(t, settings)
+	for range 2 {
+		if _, err := e.launchLimited(t, domain.LaunchOptions{Machine: protocol.RunMachineServer}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var refused *AwakeRefusal
+	if err := e.sched.WakeRun(ctx, local, e.member.ID); !errors.As(err, &refused) || !refused.Room {
+		t.Fatalf("local wake: %v, want a wait for cores", err)
+	}
+	for _, pin := range []string{string(host.ID), ""} {
+		got, err := e.launchLimited(t, domain.LaunchOptions{Machine: pin})
+		if err != nil || got.ChosenMachine != host.ID {
+			t.Fatalf("joined start with pin %q: %v, %v", pin, got, err)
+		}
+	}
+	settings.MaxAwakeSessions = 4
+	e.setAwake(t, settings)
+	if _, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(host.ID)}); !errors.As(err, &refused) || refused.Room || refused.Behind {
+		t.Fatalf("at team limit: %v", err)
+	}
+	settings.MaxAwakeSessions, settings.CPUFloor = 0, 1
+	e.setAwake(t, settings)
+	if _, err := e.launchLimited(t, domain.LaunchOptions{}); !errors.As(err, &refused) || !refused.Behind {
+		t.Fatalf("with local cores available: %v, want the older wake first", err)
+	}
+}
+
+func TestAJoinedSessionClosesWithTheMainServerFull(t *testing.T) {
+	t.Parallel()
+	machines := &fakeMachines{}
+	e, vr, _, _ := newVMEnv(t, func(c *Config) {
+		c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{machine: "workers:none"}
+		hostMemoryAvailable(100 << 20)(c)
+	})
+	machines.answer = string(joinMachine(t, e, domain.HostOn).ID)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, withLimits(domain.LaunchOptions{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, run.ID)
+	waitItems(t, e.sched, run.ID, "the turn", turnEnded("end_turn", 1))
+	e.sleepRun(t, run.ID)
+	if err := e.end(t, run.ID, "close"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the close to finish or wait", func() bool {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		entry := e.sched.runs[run.ID]
+		return entry == nil || entry.end != nil && entry.endDone == nil && !entry.end.RetryAt.IsZero()
+	})
+	if vr.boots.Load() != 1 || e.git.commitCount(run.ID) != 1 || e.git.publishedCount(run.ID) != 1 || e.rt.byName(string(run.ID)) != nil {
+		t.Fatalf("close on the joined machine: %+v, boots %d, commits %d, publishes %d", e.sched.Sandbox(run.ID), vr.boots.Load(), e.git.commitCount(run.ID), e.git.publishedCount(run.ID))
+	}
+}
+
+func TestAJoinedSessionReopensAfterItsWorkspaceOriginChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, pin, origin, want string
+	}{
+		{"joined", "", "https://example.org/repo.git?ref=main", gitengine.NoCheckoutOrigin},
+		{"main", protocol.RunMachineServer, "https://example.org/repo.git?ref=main", "https://example.org/repo.git?ref=main"},
+		{"allowed", "", "https://example.org/new.git", "https://example.org/new.git"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, _, _ := newMachineEnv(t, domain.HostOn)
+			ctx := t.Context()
+			if err := e.db.SetWorkspaceOrigin(ctx, e.ws.ID, "https://example.org/repo.git"); err != nil {
+				t.Fatal(err)
+			}
+			run, err := e.launchLimited(t, domain.LaunchOptions{Machine: tc.pin})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = e.sched.Release(ctx, run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			e.waitReleased(t, run.ID)
+			if err = e.db.SetWorkspaceOrigin(ctx, e.ws.ID, tc.origin); err != nil {
+				t.Fatal(err)
+			}
+			if err = e.sched.Resume(ctx, run.ID, e.member.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := waitBuilt(t, e.sched, run.ID); got.State != protocol.SandboxAwake {
+				t.Fatalf("sandbox after resume: %+v", got)
+			}
+			e.git.mu.Lock()
+			defer e.git.mu.Unlock()
+			if e.git.reopenOrigins[e.ws.ID] != tc.want {
+				t.Error("unexpected origin passed to the reopened checkout")
+			}
+		})
+	}
+}
+func TestClosingAJoinedSessionBoundsSlowSavesWhileTheMachineAnswers(t *testing.T) {
+	for _, failure := range []string{"commit", "publish", "link down"} {
+		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
+			clock, advance := movableClock()
+			machines := &fakeMachines{}
+			e, _, _, _ := newVMEnv(t, func(c *Config) {
+				c.Now = clock
+				c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{machine: "workers:none"}
+			})
+			machines.answer = string(joinMachine(t, e, domain.HostOn).ID)
+			run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, withLimits(domain.LaunchOptions{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.opened(t, run.ID)
+			waitItems(t, e.sched, run.ID, "the turn", turnEnded("end_turn", 1))
+			e.git.mu.Lock()
+			if failure == "publish" {
+				e.git.publishErr = status.Error(codes.DeadlineExceeded, "publish timed out")
+			} else {
+				e.git.commitFail = context.DeadlineExceeded
+			}
+			e.git.mu.Unlock()
+			if failure == "link down" {
+				e.rt.mu.Lock()
+				e.rt.waitErr = &runtime.MachineListError{Host: machines.answer, Err: errors.New("machine link lost")}
+				e.rt.mu.Unlock()
+			}
+			if err = e.end(t, run.ID, "close"); err != nil {
+				t.Fatal(err)
+			}
+			for attempt := 1; attempt <= captureTries+1; attempt++ {
+				waitFor(t, "the end to complete or back off", func() bool {
+					e.sched.mu.Lock()
+					defer e.sched.mu.Unlock()
+					entry := e.sched.runs[run.ID]
+					return entry == nil || entry.end != nil && entry.endDone == nil && entry.end.Failures >= attempt
+				})
+				if e.entryOf(run.ID) == nil {
+					if failure == "link down" || len(e.refusals(t, run.ID)) == 0 || e.rt.byName(string(run.ID)) != nil {
+						t.Fatal("ended without a recorded failure, left a VM, or ended while disconnected")
+					}
+					return
+				}
+				if attempt <= captureTries {
+					advance(cleanupRetryMax)
+					e.sched.drainOne(t.Context())
+				}
+			}
+			if failure != "link down" {
+				t.Fatalf("still waiting after repeated save timeouts with a healthy machine: %+v", e.sched.Sandbox(run.ID))
+			}
+			if e.rt.byName(string(run.ID)) == nil {
+				t.Fatal("removed the VM before the machine answered")
+			}
+			e.rt.mu.Lock()
+			e.rt.waitErr = nil
+			e.rt.mu.Unlock()
+			e.git.mu.Lock()
+			e.git.commitFail = nil
+			e.git.mu.Unlock()
+			advance(cleanupRetryMax)
+			e.sched.drainOne(t.Context())
+			e.waitEnded(t, run.ID)
+			if len(e.refusals(t, run.ID)) != 0 {
+				t.Fatal("save failure still recorded after reconnect")
+			}
+		})
+	}
+}
+
+func TestAJoinedWakeCanUseTheLastTeamPlaceWhenLocalCoresAreFull(t *testing.T) {
+	cores := hostCores
+	hostCores = func() (int, bool) { return 2, true }
+	t.Cleanup(func() { hostCores = cores })
+	machines := &fakeMachines{}
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(c *Config) {
+		c.VMSleepAfter = time.Nanosecond
+		c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{machine: "workers:none"}
+	})
+	machines.answer = string(joinMachine(t, e, domain.HostOn).ID)
+	ctx := t.Context()
+	joined := e.runOf(t, e.launchVM(t, mr, "say pong", 1<<30))
+	e.sleepRun(t, joined)
+	settings := domain.AwakeSettings{MaxAwakeSessions: 1, CPUFloor: 1, HostCPUReserve: 1}
+	e.setAwake(t, settings)
+	hold, err := e.sched.admitLaunch(ctx, domain.StartAsk{Member: e.member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.release()
+	if err = e.sched.StartWaits(ctx, "launch", domain.StartAsk{Run: "run-local", Member: e.member.ID, AskedAt: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.sched.WakeRun(ctx, joined, e.member.ID); !errors.Is(err, ErrAwakeLimit) {
+		t.Fatalf("joined wake at the team limit: %v", err)
+	}
+	settings.MaxAwakeSessions = 2
+	e.setAwake(t, settings)
+	e.sched.wakeWaiting()
+	e.sched.awake.mu.Lock()
+	w, waits := e.sched.awake.waiting[joined]
+	e.sched.awake.mu.Unlock()
+	if waits && w.tried.IsZero() {
+		t.Fatal("the waiting local start took the place only the joined wake could use")
+	}
+	waitFor(t, "the joined session to wake", func() bool { return !e.asleep(joined) })
+}
+
+func TestALocalWakeWaitingForMemoryLetsAJoinedLaunchStart(t *testing.T) {
+	t.Parallel()
+	machines := &fakeMachines{}
+	e, mr := newMemoryEnvWith(t, func(mr *memoryRuntime) runtime.Runtime { return mr }, func(c *Config) {
+		c.VMSleepAfter = time.Nanosecond
+		c.Machines, c.WorkerSessions = machines, &fakeWorkerSessions{machine: "workers:none"}
+	})
+	host := joinMachine(t, e, domain.HostOn)
+	local := e.runOf(t, e.launchVM(t, mr, "say pong", 1<<30))
+	e.sleepRun(t, local)
+	machines.answer = string(host.ID)
+	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 2})
+	mr.setAvailable(100 << 20)
+	if err := e.sched.WakeRun(t.Context(), local, e.member.ID); !errors.Is(err, ErrMemoryPressure) {
+		t.Fatalf("wake on the main server: %v, want no memory", err)
+	}
+	if run, err := e.launchLimited(t, domain.LaunchOptions{Machine: string(host.ID)}); err != nil || run.ChosenMachine != host.ID {
+		t.Fatalf("joined launch: %v, %v", run, err)
+	}
+	mr.setAvailable(24 << 30)
+	if err := e.sched.WakeRun(t.Context(), local, e.member.ID); err != nil {
+		t.Fatalf("local wake once memory is free: %v", err)
+	}
 }
