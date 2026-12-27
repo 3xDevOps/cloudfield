@@ -233,3 +233,49 @@ func TestOnlyASessionWithNoVMComesBackToTheServer(t *testing.T) {
 		t.Fatalf("a return of a session that had a VM: %v; want ErrConflict", err)
 	}
 }
+
+func TestConsoleRemovalAndPlacementExcludeOneAnother(t *testing.T) {
+	for _, first := range []string{"placement", "removal"} {
+		t.Run(first, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			path := templateDBPath(t)
+			server, console := openDurableDB(t, path), openDurableDB(t, path)
+			const host = "host-a"
+			if err := joinHostRow(server, host); err != nil {
+				t.Fatal(err)
+			}
+			run := machineRun(t, server, host)
+			if err := server.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+				t.Fatal(err)
+			}
+			if held, err := console.HostSessions(ctx); err != nil || held[host] != 0 {
+				t.Fatalf("initial count: %v, %v", held, err)
+			}
+			if first == "placement" {
+				if _, err := server.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := console.RemoveIdleHost(ctx, host, workerNow)
+			if first == "removal" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = server.ReserveWorkerGeneration(ctx, run, 0, workerNow); !errors.Is(err, ErrConflict) {
+					t.Fatalf("placement after removal: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrConflict) {
+				t.Errorf("removal during placement: %v", err)
+			}
+			if h, readErr := server.GetHost(ctx, host); readErr != nil || h.RemovedAt != nil {
+				t.Errorf("host removed during placement or unreadable: %v", readErr)
+			}
+			if err = server.PlaceRunOnWorker(ctx, run, 1, host, workerNow); err != nil {
+				t.Fatalf("finish placement: %v", err)
+			}
+		})
+	}
+}
