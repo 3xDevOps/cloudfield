@@ -61,5 +61,21 @@ for (const [harness, mode] of [['codex', 'acp'], ['antigravity', 'tui']] as cons
     await expect(box).toHaveValue('/btw private phone question')
     await expect(chat).not.toContainText('private phone question')
     expect(await session.chat()).not.toContain('private phone question')
+
+    if (mode === 'acp') {
+      await chat.getByText('demo', { exact: true }).selectText()
+      await page.getByRole('button', { name: 'Ask in /btw' }).tap()
+      const field = page.getByRole('textbox', { name: 'Side question', exact: true })
+      await field.fill('Which tests?')
+      await page.getByRole('dialog', { name: 'Ask in /btw' }).getByRole('button', { name: 'Ask', exact: true }).tap()
+      await consent.getByRole('button', { name: 'Open Assistant settings' }).tap()
+      await expect(chat).toBeHidden()
+      await page.goBack()
+      await expect(field).toHaveValue('Which tests?')
+      await expect(consent).toBeHidden()
+      await page.getByRole('button', { name: 'Cancel side question' }).tap()
+      await expect(box).toHaveValue('/btw private phone question')
+      expect(await session.questions()).toEqual([])
+    }
   })
 }

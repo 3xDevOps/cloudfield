@@ -1607,7 +1607,7 @@ call is refused with `-32602`, and with a lease another session holds with
 | `run.interrupt` | `{run_id}`; **Steer**, no lease | `{}`; a session with no turn running answers the same |
 | `run.option.set` | `{run_id, model, effort}`, at least one of `model` and `effort`; **Steer**, no lease | `{model, effort}` as the agent reports them afterwards; each is recorded as by `run.acp.set_option` |
 | `run.unwind` | `{run_id, seq, undo, restore_files, control_session_id, control_generation}`; `seq` is the item of the message to go back to before, or with `undo` (optional) of the newest `unwind` item; `restore_files` (optional) also puts the files back as they were at that message, for which its turn must hold a `files` item; **Steer**; the lease may be omitted while nobody holds the session's control | `{run: {...}}` once the agent has its conversation open; see [Unwind to an earlier message](enhanced-sessions.md#unwind-to-an-earlier-message). `-32002` with the reason when it cannot, `-32003` without the held lease |
-| `run.side.ask` | `{run_id, question, idempotency_key}`, `question` at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
+| `run.side.ask` | `{run_id, question, selection?, idempotency_key}`, `question` and `selection` together at most 8 KiB; **Steer**, no lease | `{side_question: {...}}` at once, `pending`; see [Side questions](#side-questions) |
 | `run.side.list` | `{run_id}` (View) | `{side_questions: [...]}`, the session's newest 100, oldest first |
 
 Use the option IDs and values from the session's `config_options` snapshot,
@@ -1878,6 +1878,12 @@ server includes earlier answers about that conversation from the newest 20
 answered questions. For a native answer a sleeping session wakes, and a
 second CLI runs in its sandbox. Standard uses the launch model and effort
 or the CLI defaults, not changes made later inside the terminal.
+
+Pass text selected in Chat as `selection`, separate from the words the person
+typed in `question`. The returned `question` quotes the selection first.
+An agent that cannot read the session's text sees the [carried session
+notice](security.md#carried-sessions) in place of the selection, including in
+earlier questions. The Assistant cannot supply `selection`.
 
 - Claude Code: `claude-agent-acp --cli -p --resume <session> --no-session-persistence --input-format stream-json --output-format stream-json --verbose --settings '{"disableAllHooks":true}' --strict-mcp-config`
   uses the [Enhanced CLI selection](harnesses.md#enhanced-adapters), including

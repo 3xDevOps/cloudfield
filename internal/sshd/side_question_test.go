@@ -294,6 +294,10 @@ func TestSideQuestionRefusals(t *testing.T) {
 	if list, perr := listSide(t, e, viewer.ID, run.ID); perr != nil || list == nil || len(list) != 0 {
 		t.Fatalf("list from a viewer = %v, %v; want an empty list", list, perr)
 	}
+	oversize := protocol.RunSideAskParams{RunID: string(run.ID), Question: "?", Selection: strings.Repeat("x", protocol.SideQuestionMaxBytes), IdempotencyKey: "large"}
+	if _, perr := callJSON(t, e, e.member.ID, protocol.MethodRunSideAsk, oversize); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("an oversized question with a selection: %v", perr)
+	}
 	for _, c := range []struct {
 		name, key, question string
 		code                int

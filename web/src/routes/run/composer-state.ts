@@ -16,6 +16,8 @@ export interface ComposerDraft {
   /** The people picked in `body`. */
   mentions: DraftMention[]
   images: ComposerImage[]
+  /** Separate from the message body: never previewed to watchers or sent to the agent. */
+  selectionQuestion?: { text: string; body: string; key?: string; busy?: boolean; error?: string }
   /** Sending the same prompt again reuses the key, so the server delivers it once. */
   idempotency?: { identity: string; key: string }
   /** The send or other request in flight, which the next composer to mount waits for too. */
@@ -48,7 +50,7 @@ export function useDraftTyped(runID: string): boolean {
 
 /** Whether any session's box holds text or files, or has an upload or a request in flight. */
 export function anyComposerDraft(): boolean {
-  return Object.values(useDrafts.getState()).some((draft) => draft.body.trim() || draft.images.length || draft.busy || draft.uploading)
+  return Object.values(useDrafts.getState()).some((draft) => draft.body.trim() || draft.images.length || draft.busy || draft.uploading || draft.selectionQuestion?.body.trim())
 }
 
 export function useDraftError(runID: string): string | undefined {
@@ -60,7 +62,7 @@ export function saveComposerDraft(runID: string, patch: Partial<ComposerDraft>, 
   const before = composerDraft(runID)
   const draft = { ...before, ...(patch.body !== undefined && { mentions: moveMentions(before.body, patch.body, before.mentions, caret) }), ...patch }
   const drafts = { ...useDrafts.getState(), [runID]: draft }
-  if (!draft.body && draft.images.length === 0 && !draft.busy && !draft.uploading && !draft.error && !draft.uploadError) delete drafts[runID]
+  if (!draft.body && draft.images.length === 0 && !draft.busy && !draft.uploading && !draft.error && !draft.uploadError && !draft.selectionQuestion) delete drafts[runID]
   useDrafts.setState(drafts, true)
 }
 

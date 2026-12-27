@@ -36,9 +36,11 @@ function mount(over: Partial<Run> = {}) {
   useStore.setState({ runs: { [record.id]: record } })
   const Box = () => {
     const textarea = useRef<HTMLTextAreaElement>(null)
+    const chat = useRef<HTMLDivElement>(null)
     return (
       <RunAgentContext value={{ agentEntry: agentInfo({ side_questions: true }) } as RunSessionValue}>
-        <Composer run={record} agent={{ localControl: true, steerable: true } as never} room={{} as never} textarea={textarea} onFocusChange={() => {}} onEscape={() => {}} />
+        <div ref={chat}><div role="log">Check with @Ann</div></div>
+        <Composer run={record} agent={{ localControl: true, steerable: true } as never} room={{} as never} textarea={textarea} chat={chat} onFocusChange={() => {}} onEscape={() => {}} />
       </RunAgentContext>
     )
   }
@@ -218,6 +220,26 @@ describe('sending a message with a mention', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(api.runInject).toHaveBeenCalledExactlyOnceWith('run_1', body, expect.any(String), expect.objectContaining({
       mentions: mentioned ? [{ member_id: bob.id, start: 4, length: 8 }] : [],
+    })))
+  })
+
+  it('completes a name before an appended quote but not a name in the quote', async () => {
+    vi.mocked(api.runInject).mockResolvedValue(answer())
+    await open()
+    await userEvent.type(box(), 'ask @bob')
+    const log = screen.getByRole('log')
+    await userEvent.click(log)
+    const selection = window.getSelection()!
+    selection.selectAllChildren(log)
+    const range = selection.getRangeAt(0)
+    // jsdom has no range geometry for the popover.
+    range.getBoundingClientRect = () => new DOMRect(100, 100, 100, 20)
+    vi.spyOn(range, 'cloneRange').mockReturnValue(range)
+    fireEvent(document, new Event('selectionchange'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Quote' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(api.runInject).toHaveBeenCalledExactlyOnceWith('run_1', 'ask Bob Tran\n“Check with @Ann”', expect.any(String), expect.objectContaining({
+      mentions: [{ member_id: bob.id, start: 4, length: 8 }],
     })))
   })
 

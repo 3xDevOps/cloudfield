@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
-import { Confirm } from '@/components/confirm'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { useDictationState } from '@/components/dictation/state'
+import { Reply, X } from '@/components/icons'
 import { MentionTint } from '@/components/mentions/mention-tint'
 import { useMentionMenu } from '@/components/mentions/use-mention-menu'
 import { useMentionable } from '@/components/mentions/use-mentionable'
@@ -20,6 +20,7 @@ import { notFinishedYet } from '@/lib/status'
 import type { Member } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { reopenGraceMs, useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
+import { ChatSelection } from '@/routes/run/chat-selection'
 import { AttachmentChips } from '@/routes/run/composer-attachments'
 import { Button } from '@/components/ui/button'
 import { useResumeAction } from '@/routes/run/resume-action'
@@ -32,12 +33,11 @@ import { usePromptHistory } from '@/routes/run/composer-history'
 import { commandSuggestions, currentChoice, namesFile, optionCategory, OptionPills, SuggestionList, triggerAt, useFileSuggestions, type Suggestion } from '@/routes/run/composer-menus'
 import { beginDraftRequest, composerBlock, composerDraft, draftSendKey, endedHint, enhancedBlock, noSandboxHint, pillFor, pillHint, saveComposerDraft, sentDraft, startingHint, useComposerDraft, type ComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { TemplateInsert } from '@/routes/run/composer-templates'
-import { assistantQuestionContext, btwCommand, sideQuestionOf, useSideQuestionMode } from '@/routes/run/side-questions'
+import { AssistantQuestionReview, btwCommand, postSideQuestion, sideQuestionOf, useSideQuestionMode } from '@/routes/run/side-questions'
 import type { RunRoom } from '@/routes/run/room'
 import { DraftNotice, TypingIndicator, typingWakes, useWakeOnTyping } from '@/routes/run/typing'
 import { unwindCommand } from '@/routes/run/unwind'
 import { useStore } from '@/store'
-import { assistantSwitchOn } from '@/store/assistant'
 import { useCapability, useSelf } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import { useParks } from '@/store/parks'
@@ -50,6 +50,7 @@ interface ComposerProps {
   agent: AgentTerminal
   room: RunRoom
   textarea: React.RefObject<HTMLTextAreaElement | null>
+  chat?: React.RefObject<HTMLDivElement | null>
   onFocusChange: (focused: boolean) => void
   /** The gate can keep the box unmounted, so focusing waits for it to mount. */
   autoFocus?: boolean
@@ -133,11 +134,7 @@ async function sendSideQuestion(runID: string, latest: ComposerDraft, question: 
   const idempotency = draftSendKey(latest, question, [])
   const request = beginDraftRequest(runID, 'busy', { idempotency, error: undefined, busyPrompt: true })
   try {
-    const result = assistant
-      ? await api.runSideAsk(runID, question, idempotency.key, assistant)
-      : await api.runSideAsk(runID, question, idempotency.key)
-    useStore.getState().upsertSideQuestion(result)
-    useStore.getState().openSideQuestions(runID)
+    await postSideQuestion(runID, question, idempotency.key, assistant)
     request.settle(sentDraft)
   } catch (err) {
     request.settle({ error: message(err) })
@@ -170,7 +167,6 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
   useEffect(() => {
     if (review && !reviewing) setReview(undefined)
   }, [review, reviewing])
-  const ready = useStore((s) => reviewing && (!s.assistantStatus?.agent || s.assistantStatus.agent === 'claude') && s.assistantStatus?.agents.some((agent) => agent.name === 'claude' && agent.ready))
   const ask = () => {
     const latest = composerDraft(run.id)
     if (!sideQuestions || side === null || latest.body !== draft.body || latest.busy || latest.uploading || review) return
@@ -186,33 +182,19 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
     }
   }
   const confirmation = reviewing && side ? (
-    <Confirm
-      title="Ask your Claude Code Assistant?"
-      description={(
-        <>
-          <span className="block">Claude Code receives your question and earlier side questions and answers. It also receives {assistantQuestionContext(run.mode === 'tui')}. No terminal captures. It can’t run tools.</span>
-          <span className="mt-2 block">Usage is charged to your own Claude Code sign-in. Everyone with access to this session can see the question and answer.</span>
-        </>
-      )}
-      action={ready ? 'Ask my Assistant' : 'Open Assistant settings'}
-      pending={ready ? 'Asking…' : 'Opening…'}
+    <AssistantQuestionReview
+      run={run}
+      question={side}
       onClose={() => setReview(undefined)}
-      onConfirm={async () => {
+      onAsk={async () => {
         const latest = composerDraft(run.id)
-        if (currentMode.current !== 'assistant' || !assistantSwitchOn(useStore.getState())) throw new Error('Side questions are unavailable right now.')
+        if (currentMode.current !== 'assistant') throw new Error('Side questions are unavailable right now.')
         if (latest.body !== draft.body || latest.images.length || latest.busy || latest.uploading) {
           throw new Error('The draft changed. Review it before asking again.')
         }
-        if (!ready) {
-          useStore.getState().navigate('settings', { section: 'assistant' })
-          return
-        }
         await sendSideQuestion(run.id, latest, side, run.mode === 'acp' ? 'acp' : 'tui')
       }}
-    >
-      <blockquote className="max-h-32 overflow-y-auto rounded-md bg-chrome p-3 text-ui-sm break-words whitespace-pre-wrap">{side}</blockquote>
-      {!ready && <p className="text-ui-sm text-muted">Set up Claude Code for your Assistant first. Your draft stays here.</p>}
-    </Confirm>
+    />
   ) : null
   const hint = askDisabled ? 'Side questions are unavailable right now. Your draft won’t be sent to the agent.'
     : side === '' ? 'Opens Side questions without asking a question.'
@@ -363,7 +345,7 @@ function useQueueHeld(active: boolean): boolean {
   return held
 }
 
-function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, shelf, tray, onEscape, onDropStatus, onUnwind }: ComposerProps) {
+function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, docked, onFocusChange, dock, shelf, tray, onEscape, onDropStatus, onUnwind }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -469,6 +451,31 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     })
     textarea.current?.setSelectionRange(at, at)
   }
+  const finishMention = (draft: ComposerDraft) => {
+    const last = peopleAt(draft.body, draft.body.length, mentionable, draft.mentions)
+    if (!last || last.start === closed) return
+    return completeAtEnd(draft.body, mentionable, draft.mentions, taken)
+  }
+  const [quote, setQuote] = useState<{ at: number; inserted: string }>()
+  const quoted = quote && body.startsWith(quote.inserted, quote.at)
+  if (quote && !quoted) setQuote(undefined)
+  const appendQuote = (text: string) => {
+    const latest = composerDraft(run.id)
+    if (latest.busy) return
+    const before = finishMention(latest) ?? latest
+    const at = before.body.length
+    const inserted = `${at && !before.body.endsWith('\n') ? '\n' : ''}“${text}”\n`
+    setQuote({ at, inserted })
+    write({ body: before.body + inserted, mentions: before.mentions, caret: at + inserted.length })
+    textarea.current?.focus()
+  }
+  const removeQuote = quote && quoted && !busy && !dictating ? () => {
+    const after = body.slice(quote.at + quote.inserted.length)
+    const before = body.slice(0, quote.at)
+    const next = before + (before && after && !before.endsWith('\n') ? '\n' : '') + after
+    write({ body: next, caret: next.length })
+    textarea.current?.focus()
+  } : undefined
   /** Whether the words name something else too: a file, or a member who cannot open the session. */
   const taken = (words: string) => {
     const s = useStore.getState()
@@ -540,8 +547,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     const attachments = images.getPaths()
     const lease = sessionLease(useStore, run.id)
     const typed = composerDraft(run.id)
-    const last = peopleAt(typed.body, typed.body.length, mentionable, typed.mentions)
-    const completed = typed.busy || last?.start === closed ? undefined : completeAtEnd(typed.body, mentionable, typed.mentions, taken)
+    const completed = typed.busy ? undefined : finishMention(typed)
     if (completed) saveComposerDraft(run.id, { body: completed.body, mentions: completed.mentions })
     const latest = composerDraft(run.id)
     const { body: text, mentions } = sentMessage(latest.body, latest.mentions)
@@ -646,6 +652,18 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   return (
     <ComposerFrame docked={docked}>
       {dock}
+      {chat && (
+        <ChatSelection
+          key={`${run.harness}:${run.mode}`}
+          run={run}
+          viewport={chat}
+          draft={draft.selectionQuestion}
+          canAsk={sideQuestions}
+          assistant={assistant}
+          canQuote={!busy && !dictating}
+          onQuote={appendQuote}
+        />
+      )}
       {confirmation}
       {images.uploadError && <ErrorLine onDismiss={images.clearError}>{images.uploadError}</ErrorLine>}
       <DraftFailure runID={run.id} failure={error} />
@@ -662,7 +680,18 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
         readOnly={busy}
         onIntent={control.claimIfFree}
         onPaste={images.onPaste}
-        images={<AttachmentChips images={images} disabled={busy} />}
+        images={(
+          <>
+            <AttachmentChips images={images} disabled={busy} />
+            {removeQuote && (
+              <div className="mb-2 flex items-center gap-1.5 rounded-control bg-soft pl-2 text-ui-sm text-muted">
+                <Reply aria-hidden className="size-3.5" />
+                <span className="min-w-0 flex-1 truncate">Quote from Chat</span>
+                <Button variant="ghost" size="sm" className="text-ui-sm" onClick={removeQuote}>Remove quote<X /></Button>
+              </div>
+            )}
+          </>
+        )}
         shelf={shelf}
         stop={stop && <StopButton shelf pill={stop} label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting) || images.uploading} onClick={() => act(stop)} />}
         tray={tray}
