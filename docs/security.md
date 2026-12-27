@@ -1546,8 +1546,11 @@ machine and forwards it only to the terminal the link appeared in.
 
 ## Hosts
 
-A [host](machines.md) is a machine that joined this server to run session VMs
-for it. In this release it runs none: it joins and keeps a link.
+When an admin joins a machine to the cluster and turns it on, it can run every
+member's sessions by default. As on the main machine, the machine's
+administrator can read the agent logins used there. To keep new sessions off a
+joined machine, turn off **Run my sessions on this machine** in
+**Settings > Machines**.
 
 - It joins only with a code printed by root on the server (`sudo
   cfd-server host join-code`): single use, 30 minutes, 5 attempts,
@@ -1724,15 +1727,13 @@ A **host** is a machine that runs session VMs for a Cloudfield server, the
 | Turn a host on (`named` or `on`) or `off`, rename it, set its session cap | a super admin | `host.set` |
 | Remove a host and close its connections | a super admin; on the primary, `sudo cfd-server host remove <host-id>` | `host.remove` |
 | Allow or withdraw one workspace on a host | a super admin | `host.workspace.set` |
-| Let a host serve your home, or withdraw that | each member, for their own home only | `host.member.set` |
+| Keep your sessions off a host, or allow them again | each member, for their own home only | `host.member.set` |
 
 - A host joins in mode `joined` and takes nothing until a super admin moves
   it to `named`, `on` or `off`; it never goes back to `joined`. Before you
   turn it on, compare the fingerprint `host.list` shows with the one the
   host printed when it joined.
-- A host that serves your home can read and write your agent logins there.
-  Nobody else, a super admin included, can turn that on for you:
-  `host.member.set` names no member.
+- Only you can change your own switch. `host.member.set` names no member.
 - The built-in assistant and every connector are refused all five host
   methods, `host.list` included.
 - Each change through these methods is kept in the
