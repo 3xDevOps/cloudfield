@@ -84,6 +84,8 @@ var ErrStartWaitOver = errors.New("scheduler: no awake session came free while t
 // StartAsk is a start that needs an awake session: a launch, a helper's
 // start, or the wake or new sandbox of a session that has none awake.
 type StartAsk struct {
+	// OnMachine says a launch has a place on a joined machine.
+	OnMachine bool `json:"-"`
 	// Run is the session, or the ID reserved for it; empty for a launch
 	// that has none yet, which keeps no place when it is refused.
 	Run    RunID
@@ -97,8 +99,10 @@ type StartAsk struct {
 
 // AwakeSession is a session that holds one of the server's awake sessions.
 type AwakeSession struct {
-	Run    RunID
-	Member MemberID
+	// OnMachine excludes a joined machine's session from the main server's CPU count.
+	OnMachine bool `json:"-"`
+	Run       RunID
+	Member    MemberID
 	// Since is when its start or wake was admitted.
 	Since time.Time
 	// Working says an agent turn, a request or an operation keeps it awake;

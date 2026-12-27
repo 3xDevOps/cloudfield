@@ -910,6 +910,16 @@ func ValidOrigin(url string) bool {
 	return scpLikeOrigin.MatchString(url)
 }
 
+// MachineOriginAllowed excludes addresses that may carry credentials from
+// a joined machine's checkout record. The conventional git SSH user is OK.
+func MachineOriginAllowed(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	address := strings.TrimPrefix(strings.TrimPrefix(origin, "ssh://"), "git@")
+	return ValidOrigin(origin) && OriginForNote(address) != ""
+}
+
 // NormalizeOrigin rewrites a github.com SSH origin to its https form, since a
 // run authenticates to github.com over https only. Other hosts are left
 // unchanged: only github.com's https form is known to be the same repository.

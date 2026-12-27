@@ -97,6 +97,34 @@ func TestAnEndStoresTheSandboxAtTheWakeItStoppedAt(t *testing.T) {
 	}
 }
 
+func TestAFailedStopKeepsTheLiveSessionsStreams(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f.records.placements[testRun], f.records.made = placed, 1
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State, f.placer.reservation.Boot.State = hostcall.StatusDone, hostcall.StatusDone
+	w := f.workers["worker-a"]
+	w.status, w.text = hostcall.StatusFailed, "cannot read the unit state"
+	vm := &hostpb.VMState{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true, Wake: 8}
+	w.vms = []*hostpb.VMState{vm}
+	if err := f.life.End(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("End with the sandbox running: %v", err)
+	}
+	f.want(t, placed)
+	if len(f.routes) != 0 || len(w.exports) != 0 {
+		t.Fatalf("live sandbox: routes %v, exports %+v", f.routes, w.exports)
+	}
+	// The worker can refuse a second stop because the sandbox has since exited.
+	w.status, w.text, vm.Exited = hostcall.StatusRefused, "already stopped", true
+	if err := f.life.End(t.Context(), testRun); err == nil {
+		t.Fatal("End succeeded without a stored disk")
+	}
+	if len(f.routes) != 1 || f.routes[0] != "end "+string(testRun)+" 1" || len(w.exports) != 1 || w.exports[0].Finish != vm.Wake {
+		t.Fatalf("stopped sandbox: routes %v, exports %+v", f.routes, w.exports)
+	}
+}
+
 // A generation that was reserved with no create prepared is given up. One
 // with a create that may have left stays as it is.
 func TestAnEndGivesUpAGenerationNoCreateWasPreparedFor(t *testing.T) {

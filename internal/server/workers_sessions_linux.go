@@ -218,8 +218,24 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	write := func(w io.Writer) error {
-		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
+	write := func(w io.Writer) (string, error) {
+		if packErr := h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w); packErr != nil || !h.s.joined {
+			return "", packErr
+		}
+		// The workspace can change after launch. A PR may also have a
+		// different destination from its workspace.
+		engine := h.s.git()
+		if engine == nil {
+			return "", errors.New("the git engine is not started")
+		}
+		checkout, ok, checkoutErr := engine.VMCheckout(r.ID, 0, 0)
+		if checkoutErr != nil {
+			return "", checkoutErr
+		}
+		if !ok || !domain.MachineOriginAllowed(checkout.Origin) {
+			return "", fmt.Errorf("server: session %s has no checkout that can run on a joined machine", r.ID)
+		}
+		return checkout.Origin, nil
 	}
 	if _, _, err = h.s.placer.Reservation(run, generation); errors.Is(err, workerplacement.ErrSuperseded) {
 		// A new pack would look like proof that no earlier create named it.
@@ -306,14 +322,15 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 // BackToServer is scheduler.MachineReturns: run, which a launch gave to a
 // joined machine that made nothing for it, is this server's own from here.
 func (s *workerSessions) BackToServer(ctx context.Context, run domain.RunID) error {
-	p, err := s.db.WorkerPlacement(ctx, run)
+	// Checkout can stage the next generation before the create reserves it.
+	_, generation, err := s.hosts().Machine(ctx, string(run))
 	if err != nil {
 		return err
 	}
 	if err = s.lifecycle.GiveBack(ctx, run); err != nil {
 		return err
 	}
-	return s.packs.forget(string(run), p.Generation)
+	return s.packs.forget(string(run), generation)
 }
 
 // Placed is the worker that holds run's sandbox now and that sandbox's
