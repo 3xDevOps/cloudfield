@@ -7,6 +7,7 @@ import type { SessionHistory } from '@/lib/session-types'
 import type { RoomPostResult, Run } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
+import { saveComposerDraft } from '@/routes/run/composer-state'
 import type { TakeoverState } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
@@ -776,6 +777,20 @@ describe('the Enhanced session view', () => {
     })
     expect(await within(log).findByText('Sent')).toBeDefined()
     expect(within(log).getAllByText('continue')).toHaveLength(1)
+  })
+
+  it('restores a half-written selection question after a permission request takes the composer', async () => {
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) })
+    act(() => saveComposerDraft('run_1', { selectionQuestion: { text: 'Tests passed', body: '' } }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Side question' }), 'Which ones?')
+    const session = useStore.getState().acpSessions.run_1!
+    act(() => useStore.setState({ acpSessions: { run_1: { ...session, pending: [permission] } } }))
+    expect(await screen.findByText('Answer the request above to continue.')).toBeDefined()
+    act(() => useStore.setState({ acpSessions: { run_1: session } }))
+    expect(await screen.findByRole('textbox', { name: 'Side question' })).toHaveProperty('value', 'Which ones?')
+    expect(screen.getByRole('blockquote').textContent).toBe('Tests passed')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel side question' }))
   })
 
   it('docks a permission on the composer and answers it with the lease, by click or by digit', async () => {

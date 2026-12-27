@@ -7,6 +7,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { message } from '@/lib/format'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { isPress } from '@/lib/keybindings'
+import { randomID } from '@/lib/random'
+import { composerDraft, saveComposerDraft, type ComposerDraft } from '@/routes/run/composer-state'
 import { AssistantQuestionReview, postSideQuestion } from '@/routes/run/side-questions'
 import type { RunRecord } from '@/store/runs'
 
@@ -34,7 +36,10 @@ function useHighlight(viewport: RefObject<HTMLDivElement | null>, asking: boolea
       const text = selection.toString()
       setHighlight(text.trim() ? { text, range: selection.getRangeAt(0).cloneRange(), log } : undefined)
     }
-    const start = (event: MouseEvent) => { dragging = event.button === 0 }
+    const start = (event: MouseEvent) => {
+      dragging = event.button === 0
+      if (dragging) setHighlight(undefined)
+    }
     const end = () => {
       if (!dragging) return
       dragging = false
@@ -52,21 +57,18 @@ function useHighlight(viewport: RefObject<HTMLDivElement | null>, asking: boolea
   return { highlight, clear: () => setHighlight(undefined) }
 }
 
-export function ChatSelection({ run, viewport, canAsk, assistant, canQuote, onQuote }: {
+export function ChatSelection({ run, viewport, draft, canAsk, assistant, canQuote, onQuote }: {
   run: RunRecord
   viewport: RefObject<HTMLDivElement | null>
+  draft: ComposerDraft['selectionQuestion']
   canAsk: boolean
   assistant: boolean
   canQuote: boolean
   onQuote: (text: string) => void
 }) {
-  const [body, setBody] = useState<string>()
-  const asking = body !== undefined
+  const asking = !!draft
   const { highlight, clear } = useHighlight(viewport, asking)
   const [review, setReview] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string>()
-  const last = useRef<{ question: string; key: string }>(undefined)
   const coarse = useMediaQuery(coarsePointer)
   const actions = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -75,8 +77,8 @@ export function ChatSelection({ run, viewport, canAsk, assistant, canQuote, onQu
       if (event.key !== 'Tab' || event.shiftKey || actions.current?.contains(event.target as Node)) return
       const first = actions.current?.querySelector<HTMLButtonElement>('button:enabled')
       if (!first) return
-      event.preventDefault()
       first.focus()
+      if (document.activeElement === first) event.preventDefault()
     }
     document.addEventListener('keydown', tab)
     return () => document.removeEventListener('keydown', tab)
@@ -85,41 +87,39 @@ export function ChatSelection({ run, viewport, canAsk, assistant, canQuote, onQu
     if (!assistant) setReview(false)
   }, [assistant])
 
-  if (!highlight) return null
+  if (!highlight && !draft) return null
+  const save = (selectionQuestion: ComposerDraft['selectionQuestion']) => saveComposerDraft(run.id, { selectionQuestion })
   const close = () => {
     clear()
-    setBody(undefined)
     setReview(false)
-    setError(undefined)
-    last.current = undefined
+    if (draft) save(undefined)
   }
-  const { text, range, log } = highlight
-  const anchor = { current: {
-    contextElement: log,
+  const log = highlight?.log
+  const anchor = highlight && {
+    // Floating UI follows scrollable ancestors of the context element, not the element itself.
+    contextElement: highlight.log.firstElementChild ?? highlight.log,
     getBoundingClientRect: () => {
-      const rect = range.getBoundingClientRect()
+      const rect = highlight.range.getBoundingClientRect()
       // A selection taller than Chat can leave the popover no room on either side.
-      if (rect.height <= log.clientHeight / 2) return rect
-      const top = Math.max(rect.top, log.getBoundingClientRect().top)
+      if (rect.height <= highlight.log.clientHeight / 2) return rect
+      const top = Math.max(rect.top, highlight.log.getBoundingClientRect().top)
       return top >= rect.bottom ? rect : new DOMRect(rect.left, top, rect.width, 1)
     },
-  } }
-  const inset = coarse ? 14 : 28
-  const disabled = !canAsk || !body?.trim() || busy
-  const question = asking ? `“${text}”\n\n${body.trim()}` : ''
+  }
+  const inset = log && log.clientWidth > 560 ? 28 : 14
+  const busy = draft?.busy
+  const disabled = !canAsk || !draft?.body.trim() || busy
+  const question = draft ? `“${draft.text}”\n\n${draft.body.trim()}` : ''
   const send = async () => {
-    if (disabled) return
-    if (last.current?.question !== question) last.current = { question, key: crypto.randomUUID() }
-    setBusy(true)
-    setError(undefined)
+    if (!draft || disabled || composerDraft(run.id).selectionQuestion !== draft) return
+    const pending = { ...draft, key: draft.key ?? randomID('side-question'), busy: true, error: undefined }
+    save(pending)
     try {
-      await postSideQuestion(run.id, question, last.current.key, assistant ? 'acp' : undefined)
-      close()
+      await postSideQuestion(run.id, question, pending.key, assistant ? 'acp' : undefined)
+      if (composerDraft(run.id).selectionQuestion === pending) close()
     } catch (err) {
-      setError(message(err))
+      if (composerDraft(run.id).selectionQuestion === pending) save({ ...pending, busy: false, error: message(err) })
       if (assistant) throw err
-    } finally {
-      setBusy(false)
     }
   }
   const ask = () => {
@@ -129,7 +129,8 @@ export function ChatSelection({ run, viewport, canAsk, assistant, canQuote, onQu
   }
   return (
     <Popover open onOpenChange={(open) => { if (!open && !review && !busy) close() }}>
-      <PopoverAnchor virtualRef={anchor} />
+      {/* After a permission request or a trip to Settings, the original DOM range is gone. */}
+      {anchor ? <PopoverAnchor virtualRef={{ current: anchor }} /> : <PopoverAnchor className="absolute inset-x-0 top-0" />}
       <PopoverContent
         ref={actions}
         side="top"
@@ -144,12 +145,15 @@ export function ChatSelection({ run, viewport, canAsk, assistant, canQuote, onQu
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
         onMouseDown={(event) => { if (!asking) event.preventDefault() }}
+        onInteractOutside={(event) => {
+          if (!asking && log?.contains(event.target as Node)) event.preventDefault()
+        }}
       >
-        {asking ? (
+        {draft ? (
           <>
             <div className="flex items-center gap-2 pl-1">
               <span className="font-code text-ui-sm">/btw</span>
-              <blockquote className="min-w-0 flex-1 truncate border-l-2 border-seam pl-2 text-ui-sm text-muted">{text}</blockquote>
+              <blockquote className="min-w-0 flex-1 truncate border-l-2 border-seam pl-2 text-ui-sm text-muted">{draft.text}</blockquote>
               <Button variant="ghost" size="icon-sm" label="Cancel side question" disabled={busy} onClick={close}><X /></Button>
             </div>
             <div className="flex items-end gap-1">
@@ -160,9 +164,9 @@ export function ChatSelection({ run, viewport, canAsk, assistant, canQuote, onQu
                 rows={1}
                 placeholder="Ask a side question"
                 className="max-h-32 min-h-7 resize-none px-1 py-1 text-prose field-sizing-content"
-                value={body}
+                value={draft.body}
                 readOnly={busy || review}
-                onChange={(event) => setBody(event.target.value)}
+                onChange={(event) => save({ text: draft.text, body: event.target.value })}
                 onKeyDown={(event) => {
                   if (!coarse && !event.nativeEvent.isComposing && (isPress(event.nativeEvent, 'composer-send') || isPress(event.nativeEvent, 'composer-queue'))) {
                     event.preventDefault()
@@ -173,21 +177,21 @@ export function ChatSelection({ run, viewport, canAsk, assistant, canQuote, onQu
               <Button size="icon" label="Ask" disabled={disabled} busy={busy} onClick={ask}><ArrowUp /></Button>
             </div>
             {!canAsk && <p className="text-ui-sm text-muted">Side questions are unavailable right now.</p>}
-            {error && !review && <Callout tone="failed" role="alert">{error}</Callout>}
+            {draft.error && !review && <Callout tone="failed" role="alert">{draft.error}</Callout>}
             {assistant && review && <AssistantQuestionReview run={run} question={question} onClose={() => setReview(false)} onAsk={send} />}
           </>
         ) : (
           <>
             {canAsk && (
               <>
-                <Button variant="ghost" size="sm" className="text-text" onClick={() => setBody('')}>Ask in /btw</Button>
+                <Button variant="ghost" size="sm" className="text-text" onClick={() => save({ text: highlight!.text, body: '' })}>Ask in /btw</Button>
                 <span className="h-4 w-px bg-seam" />
               </>
             )}
             <Button variant="ghost" size="sm" className="text-text" disabled={!canQuote} onClick={() => {
               close()
               window.getSelection()?.removeAllRanges()
-              onQuote(text)
+              onQuote(highlight!.text)
             }}>Quote</Button>
           </>
         )}

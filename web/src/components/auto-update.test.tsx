@@ -43,6 +43,7 @@ beforeEach(() => {
 const rows: { name: string; safe: boolean; start: () => unknown; finish?: () => unknown }[] = [
   { name: 'nothing left to do', safe: true, start: () => {} },
   { name: 'text typed in a session', safe: false, start: () => saveComposerDraft('run_1', { body: 'hi' }), finish: () => saveComposerDraft('run_1', { body: '' }) },
+  { name: 'a side question about selected text', safe: false, start: () => saveComposerDraft('run_1', { selectionQuestion: { text: 'tests', body: 'Which?' } }), finish: () => saveComposerDraft('run_1', { selectionQuestion: undefined }) },
   { name: 'a file on a session message', safe: false, start: () => saveComposerDraft('run_1', { images: [image] }), finish: () => saveComposerDraft('run_1', { images: [] }) },
   { name: 'a session send in flight', safe: false, start: () => saveComposerDraft('run_1', { busy: 1 }), finish: () => saveComposerDraft('run_1', { busy: undefined }) },
   { name: 'a session upload in flight', safe: false, start: () => saveComposerDraft('run_1', { uploading: 1 }), finish: () => saveComposerDraft('run_1', { uploading: undefined }) },

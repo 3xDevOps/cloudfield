@@ -647,7 +647,18 @@ function EnhancedComposer({ run, agent, textarea, chat, autoFocus, collapsed, do
   return (
     <ComposerFrame docked={docked}>
       {dock}
-      {chat && <ChatSelection run={run} viewport={chat} canAsk={sideQuestions} assistant={assistant} canQuote={!busy && !dictating} onQuote={appendQuote} />}
+      {chat && (
+        <ChatSelection
+          key={`${run.harness}:${run.mode}`}
+          run={run}
+          viewport={chat}
+          draft={draft.selectionQuestion}
+          canAsk={sideQuestions}
+          assistant={assistant}
+          canQuote={!busy && !dictating}
+          onQuote={appendQuote}
+        />
+      )}
       {confirmation}
       {images.uploadError && <ErrorLine onDismiss={images.clearError}>{images.uploadError}</ErrorLine>}
       <DraftFailure runID={run.id} failure={error} />
