@@ -88,10 +88,10 @@ func (d *DB) UnpublishedRunTransfers(ctx context.Context) (map[domain.RunID]stri
 	return stages, rows.Err()
 }
 
-// SetRunTransferStage moves run's transfer on from one stage to the next.
-func (d *DB) SetRunTransferStage(ctx context.Context, run domain.RunID, from, to string, now time.Time) error {
+// SetRunTransferStage records the saved work and the next stage together.
+func (d *DB) SetRunTransferStage(ctx context.Context, run domain.RunID, from, to string, work json.RawMessage, now time.Time) error {
 	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
-		return changed(tx.ExecContext(ctx, `UPDATE run_transfers SET stage = ?, changed_at = ? WHERE run_id = ? AND stage = ?`, to, at, run, from))
+		return changed(tx.ExecContext(ctx, `UPDATE run_transfers SET stage = ?, work = ?, changed_at = ? WHERE run_id = ? AND stage = ?`, to, string(work), at, run, from))
 	})
 }
 

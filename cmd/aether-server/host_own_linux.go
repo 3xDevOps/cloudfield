@@ -40,8 +40,7 @@ import (
 const ownRefusedRetry = 5 * time.Second
 
 // ownHardFreeze is how long after its server last answered a machine of one
-// team freezes that server's VMs whatever runs on them. The server counts on
-// it (internal/server fencedAfter).
+// team freezes that server's VMs whatever runs on them.
 const ownHardFreeze = 4 * time.Minute
 
 // hostOwnServe runs the sessions of the one server this machine joined. The

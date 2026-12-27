@@ -327,11 +327,11 @@ func (s *workerSessions) forgetRemoval(host string) {
 // machine and its sessions are then put back as they were. With force it
 // stays paused all the same, where the machine confirmed that. The machine's
 // assignment is withdrawn, durably, before its row says it is gone.
-func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by domain.MemberID, force bool) (err error) {
+func (s *workerSessions) machineGone(ctx context.Context, by domain.MemberID, p protocol.HostRemoveParams) (err error) {
 	if s.fleet == nil {
 		return errors.New("server: nothing here assigns joined machines")
 	}
-	id := string(host)
+	id, host := p.HostID, domain.HostID(p.HostID)
 	if !s.removing.begin(id) {
 		return fmt.Errorf("%w: machine %s is being removed", store.ErrConflict, id)
 	}
@@ -431,12 +431,33 @@ func (s *workerSessions) machineGone(ctx context.Context, host domain.HostID, by
 	if err = s.mayRemove(ctx, host, by); err != nil {
 		return err
 	}
-	if len(unsaved) > 0 && !force {
+	if len(unsaved) > 0 && !p.Force {
 		slices.Sort(unsaved)
 		return s.unsaved(ctx, unsaved)
 	}
-	if err = s.fleet.Withdraw(ctx, id, time.Now()); err != nil {
-		if _, kept, readErr := s.fleet.Withdrawn(id); readErr != nil || !kept {
+	// Hold also confirms a pause by observation if the original reply
+	// was lost. Only sessions without a hold need separate confirmation.
+	for _, run := range unsaved {
+		if held[run] != nil {
+			continue
+		}
+		stopped, readErr := s.confirmedStop(ctx, run, host, 0)
+		if readErr != nil {
+			return readErr
+		}
+		if !stopped {
+			if !p.PoweredOff || s.reached(ctx, host) {
+				data, marshalErr := json.Marshal(map[string]string{"reason": protocol.ErrorReasonMachineRunning})
+				if marshalErr != nil {
+					return marshalErr
+				}
+				return &protocol.Error{Code: protocol.CodeInvalidState, Data: data, Message: "Power off the machine and confirm it’s off before removing it. Pausing it isn’t enough."}
+			}
+			break
+		}
+	}
+	if err = s.fleet.Withdraw(ctx, id, time.Now(), true); err != nil {
+		if _, _, kept, readErr := s.fleet.Withdrawn(id); readErr != nil || !kept {
 			return fmt.Errorf("withdraw machine %s from this server's sessions: %w", host, errors.Join(err, readErr))
 		}
 	}
@@ -586,7 +607,7 @@ func (s *workerSessions) settleRemoval(ctx context.Context, host string, linked 
 	if err != nil {
 		return err
 	}
-	if _, withdrawn, readErr := s.fleet.Withdrawn(host); readErr != nil {
+	if _, _, withdrawn, readErr := s.fleet.Withdrawn(host); readErr != nil {
 		return readErr
 	} else if withdrawn {
 		if err = s.db.RemoveHost(ctx, domain.HostID(host), "", time.Now()); err != nil && !errors.Is(err, store.ErrNotFound) {

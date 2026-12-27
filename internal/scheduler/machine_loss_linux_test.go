@@ -66,13 +66,13 @@ func (s machineStore) RunTransfer(_ context.Context, run domain.RunID) (store.Ru
 	return *s.move, nil
 }
 
-func (s machineStore) SetRunTransferStage(_ context.Context, _ domain.RunID, from, to string, _ time.Time) error {
+func (s machineStore) SetRunTransferStage(_ context.Context, _ domain.RunID, from, to string, work json.RawMessage, _ time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.move.Stage != from {
 		return store.ErrConflict
 	}
-	s.move.Stage = to
+	s.move.Stage, s.move.Work = to, work
 	return nil
 }
 
@@ -259,36 +259,119 @@ func lostSession(t *testing.T) (s *Scheduler, st machineStore, run domain.RunID,
 	return s, st, run, did, fails
 }
 
+func recordedMachineEnd(t *testing.T, s *Scheduler, run domain.RunID) *supervised {
+	t.Helper()
+	r, err := s.cfg.Store.GetRun(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := s.readSidecar(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.Ending = &endIntent{Kind: endKindEnding, Outcome: domain.RunAbandoned, Reason: "killed", Step: "save"}
+	entry := s.entryFromSidecar(r, sc)
+	if err = s.writeSidecar(entry.sidecar()); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.runs[run] = entry
+	s.mu.Unlock()
+	return entry
+}
+
+func TestAParentStopsASubsessionOnARemovedMachine(t *testing.T) {
+	t.Parallel()
+	s, st, run, did, _ := lostSession(t)
+	ctx := t.Context()
+	detached := errors.New("no longer attached")
+	if err := s.StopForParent(ctx, run, "run-parent", func() error { return detached }); !errors.Is(err, detached) || len(*did) != 0 {
+		t.Fatalf("detached: %v, steps %v", err, *did)
+	}
+	if err := s.StopForParent(ctx, run, "run-parent", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.GetRun(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != domain.RunCompleted || row.Reason != "stopped by parent session run-parent" || !slices.Equal(*did, []string{"leave", "publish save-1"}) {
+		t.Fatalf("parent stop: %s, %q, steps %v", row.Status, row.Reason, *did)
+	}
+}
+
+func TestARecordedCloseSurvivesAStopOnARemovedMachine(t *testing.T) {
+	for _, by := range []string{"person", "parent"} {
+		t.Run(by, func(t *testing.T) {
+			t.Parallel()
+			s, st, run, _, _ := lostSession(t)
+			ctx := t.Context()
+			entry := recordedMachineEnd(t, s, run)
+			s.mu.Lock()
+			entry.end.Outcome, entry.end.Reason = domain.RunMerged, "merged"
+			sc := entry.sidecar()
+			s.mu.Unlock()
+			if err := s.writeSidecar(sc); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if by == "parent" {
+				err = s.StopForParent(ctx, run, "run-parent", func() error { return nil })
+			} else {
+				err = s.Kill(ctx, run, "")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row, readErr := st.GetRun(ctx, run); readErr != nil || row.Status != domain.RunMerged || row.Reason != "merged" {
+				t.Fatalf("after stop: %v, %v, want the recorded merge", row.Status, readErr)
+			}
+		})
+	}
+}
+
+func TestARecordedEndRetriesLeavingARemovedMachine(t *testing.T) {
+	t.Parallel()
+	s, st, run, did, _ := lostSession(t)
+	ctx := t.Context()
+	workers := s.cfg.WorkerSessions.(*leavingWorkers)
+	workers.down = errors.New("session home is still stopping")
+	entry := recordedMachineEnd(t, s, run)
+	s.runEnd(entry)
+	s.mu.Lock()
+	waiting := s.runs[run] == entry && entry.endDone == nil && entry.end != nil && entry.end.Failures == 1 && !entry.end.RetryAt.IsZero()
+	s.mu.Unlock()
+	if !waiting || st.stage() != store.TransferLeaving {
+		t.Fatalf("retry queued: %v, stage %q", waiting, st.stage())
+	}
+	workers.down = nil
+	s.updateEnd(entry, func(i *endIntent) { i.RetryAt = time.Time{} })
+	s.drainOne(ctx)
+	waitFor(t, "the recorded end to publish the save", func() bool { return st.stage() == store.TransferRestoring })
+	row, err := st.GetRun(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != domain.RunAbandoned || row.Reason != "killed" || !slices.Equal(*did, []string{"leave", "leave", "publish save-1"}) {
+		t.Fatalf("retried end: %s, %q, steps %v", row.Status, row.Reason, *did)
+	}
+}
+
 // Whatever a person does with a session of a removed machine, its last save
 // is on its branch once they are answered, and it ends as they said.
 func TestALostSessionsSaveIsOnItsBranchHoweverItEnds(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		end  func(ctx context.Context, s *Scheduler, run domain.RunID) error
+		end  func(t *testing.T, s *Scheduler, run domain.RunID) error
 		want domain.RunStatus
 	}{
-		"stopped": {func(ctx context.Context, s *Scheduler, run domain.RunID) error { return s.Kill(ctx, run, "") }, domain.RunAbandoned},
-		"closed as complete": {func(ctx context.Context, s *Scheduler, run domain.RunID) error {
-			return s.closeRun(ctx, run, humanClose(domain.RunCompleted, ""))
+		"stopped": {func(t *testing.T, s *Scheduler, run domain.RunID) error { return s.Kill(t.Context(), run, "") }, domain.RunAbandoned},
+		"closed as complete": {func(t *testing.T, s *Scheduler, run domain.RunID) error {
+			return s.closeRun(t.Context(), run, humanClose(domain.RunCompleted, ""))
 		}, domain.RunCompleted},
 		// It was ending as its machine was removed, and its end asks again.
-		"an end tried again": {func(_ context.Context, s *Scheduler, run domain.RunID) error {
-			r, err := s.cfg.Store.GetRun(context.Background(), run)
-			if err != nil {
-				return err
-			}
-			sc, err := s.readSidecar(run)
-			if err != nil {
-				return err
-			}
-			sc.Ending = &endIntent{Kind: endKindEnding, Outcome: domain.RunAbandoned, Reason: "killed", Step: "save"}
-			entry := s.entryFromSidecar(r, sc)
-			if err = s.writeSidecar(entry.sidecar()); err != nil {
-				return err
-			}
-			s.mu.Lock()
-			s.runs[run] = entry
-			s.mu.Unlock()
+		"an end tried again": {func(t *testing.T, s *Scheduler, run domain.RunID) error {
+			entry := recordedMachineEnd(t, s, run)
 			s.runEnd(entry)
 			return nil
 		}, domain.RunAbandoned},
@@ -296,7 +379,7 @@ func TestALostSessionsSaveIsOnItsBranchHoweverItEnds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, st, run, did, _ := lostSession(t)
-			if err := c.end(t.Context(), s, run); err != nil {
+			if err := c.end(t, s, run); err != nil {
 				t.Fatal(err)
 			}
 			row, err := st.GetRun(t.Context(), run)
@@ -394,7 +477,7 @@ func TestStartElsewhereRetriesAFailedBuild(t *testing.T) {
 	e, run := endedWithNoSandbox(t)
 	failedStart(t, e, run.ID)
 	e.sched.moves = machineStore{Unscoped: storetest.Unscoped{DB: e.db}, run: run.ID, mu: &sync.Mutex{},
-		move: &store.RunTransfer{Run: run.ID, Stage: store.TransferDone}}
+		move: &store.RunTransfer{Run: run.ID, Stage: store.TransferDone, Work: json.RawMessage("{}")}}
 	if _, err := e.sched.ResumeSession(t.Context(), run.ID, e.member.ID, ResumeOptions{Elsewhere: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -630,5 +713,98 @@ func TestTheRestartSaysWhatIsLost(t *testing.T) {
 		if got := movedHere(movedWork{Machine: "big-1", At: c.at, LeftOut: c.leftOut}, gitengine.PublishedSave{Commit: "0123456789abcdef", Beside: c.beside}); got != c.want {
 			t.Errorf("told %q; want %q", got, c.want)
 		}
+	}
+}
+
+func TestDeleteWarnsBeforeDiscardingASaveBesideTheBranch(t *testing.T) {
+	for _, when := range []string{"directly", "after kill", "after a failed start"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			git, err := gitengine.New(gitengine.Config{ReposDir: t.TempDir(), CheckoutsDir: t.TempDir(), CarryGitWork: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = git.Close() })
+			id, err := store.NewRunID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var did []string
+			st := machineStore{run: id, removed: &atomic.Bool{}, mu: &sync.Mutex{}, move: &store.RunTransfer{}}
+			st.removed.Store(true)
+			e := newTestEnv(t, func(c *Config) {
+				st.Unscoped = c.Store.(storetest.Unscoped)
+				st.configure(t, c, &leavingWorkers{did: &did}, nil)
+				c.Git = git
+			})
+			recovered(e.sched)
+			repo, err := git.InitWorkspaceRepo(ctx, e.ws.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree := runGit(t, repo, "mktree")
+			base := runGit(t, repo, "commit-tree", tree, "-m", "base")
+			runGit(t, repo, "update-ref", "refs/heads/main", base)
+			dir, branch, err := git.CreateRunCheckout(ctx, e.ws.ID, id, "main", "test", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := &domain.Run{ID: id, WorkspaceID: e.ws.ID, MemberID: e.member.ID, AccountMemberID: e.member.ID, Task: "test", Harness: "fake", Mode: domain.LaunchTUI, Status: domain.RunRunning, Branch: branch, BaseBranch: "main", BaseCommit: base, VMGeneration: 1}
+			if err = st.CreateRunWithID(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(dir, "work.txt"), []byte("saved"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			capture := artifact.Capture{Run: id, Generation: 1, Wake: 1, Live: true, At: time.Now()}
+			if _, err = git.SaveRunning(ctx, run, capture, gitengine.SavedState{Keep: func(...artifact.Digest) error { return nil }}); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := git.LastSaved(run)
+			if err != nil || saved.Digest == "" {
+				t.Fatalf("save: %v, %v", saved, err)
+			}
+			ref := "refs/heads/" + branch
+			tip := runGit(t, repo, "commit-tree", tree, "-p", base, "-m", "advanced separately")
+			runGit(t, repo, "update-ref", ref, tip)
+			if when == "after a failed start" {
+				if err = e.sched.moveHere(ctx, id, "", nil); err != nil {
+					t.Fatal(err)
+				}
+				row, readErr := st.GetRun(ctx, id)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				if err = e.sched.restoreMoved(ctx, row, func() error { return nil }); err != nil || st.stage() != store.TransferDone {
+					t.Fatalf("before creating the new sandbox: %v, stage %s", err, st.stage())
+				}
+				// The start fails before a checkout exists.
+			}
+			if when != "directly" {
+				if err = e.sched.Kill(ctx, id, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = e.sched.DeleteRun(ctx, id, ""); err == nil || !strings.Contains(err.Error(), "delete it again") {
+				t.Fatalf("first delete: %v, want warning", err)
+			}
+			if _, err = st.GetRun(ctx, id); err != nil {
+				t.Fatalf("first delete removed the session: %v", err)
+			}
+			archive := filepath.Join(repo, "saved", string(id)+".git")
+			if got := runGit(t, archive, "show", "refs/aether/capture/"+string(id)+"/"+saved.Digest+"/commit:work.txt"); got != "saved" {
+				t.Fatalf("private commit holds %q", got)
+			}
+			if now := runGit(t, repo, "rev-parse", ref); now != tip {
+				t.Fatalf("branch changed to %s", now)
+			}
+			if err = e.sched.DeleteRun(ctx, id, ""); err != nil {
+				t.Fatalf("confirmed delete: %v", err)
+			}
+			if _, err = st.GetRun(ctx, id); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("session after confirmed delete: %v", err)
+			}
+		})
 	}
 }

@@ -189,7 +189,7 @@ func (i *Issuer) commitLocked(change func(*state) error) ([]*source, error) {
 // stored, and the server's own controller refuses the machine and holds no
 // link to it, before Withdraw returns nil. at is when a person declared the
 // machine gone; the first time is the one kept.
-func (i *Issuer) Withdraw(ctx context.Context, machineID string, at time.Time) error {
+func (i *Issuer) Withdraw(ctx context.Context, machineID string, at time.Time, sessionsStopped bool) error {
 	if machineID == "" || at.IsZero() {
 		return errors.New("a withdrawal names a machine and a time")
 	}
@@ -204,6 +204,7 @@ func (i *Issuer) Withdraw(ctx context.Context, machineID string, at time.Time) e
 		}
 		gone := at.UTC()
 		m.WithdrawnAt = &gone
+		m.SessionsStopped = sessionsStopped
 		for id, r := range s.Reservations {
 			if r.Machine == machineID {
 				delete(s.Reservations, id)
@@ -233,14 +234,14 @@ func (i *Issuer) Withdraw(ctx context.Context, machineID string, at time.Time) e
 
 // Withdrawn is when machine was first declared gone, and whether it was,
 // as it is stored.
-func (i *Issuer) Withdrawn(machineID string) (at time.Time, ok bool, err error) {
+func (i *Issuer) Withdrawn(machineID string) (at time.Time, sessionsStopped, ok bool, err error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	m := i.st.Machines[machineID]
 	if m == nil || m.WithdrawnAt == nil {
-		return time.Time{}, false, nil
+		return time.Time{}, false, false, nil
 	}
-	return *m.WithdrawnAt, true, nil
+	return *m.WithdrawnAt, m.SessionsStopped, true, nil
 }
 
 // Settle withdraws every machine this issuer still assigns and the server's
@@ -277,7 +278,7 @@ func (i *Issuer) Settle(ctx context.Context) error {
 		}
 	}
 	for id, at := range gone {
-		failed = errors.Join(failed, i.Withdraw(ctx, id, at))
+		failed = errors.Join(failed, i.Withdraw(ctx, id, at, false))
 	}
 	if failed != nil {
 		return failed

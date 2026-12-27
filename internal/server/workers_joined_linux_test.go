@@ -272,7 +272,7 @@ func TestAMachineThatJoinsARunningServerTakesSessions(t *testing.T) {
 		t.Fatalf("no create may be staged on the machine: %v", err)
 	}
 
-	if err = s.issuer.Withdraw(ctx, enrolled.WorkerID, time.Now()); err != nil {
+	if err = s.issuer.Withdraw(ctx, enrolled.WorkerID, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	ended := make(chan struct{})

@@ -40,7 +40,7 @@ type transferStore interface {
 	BeginRunTransfer(ctx context.Context, t store.RunTransfer, keepPark bool, now time.Time) error
 	RunTransfer(ctx context.Context, run domain.RunID) (store.RunTransfer, error)
 	UnpublishedRunTransfers(ctx context.Context) (map[domain.RunID]string, error)
-	SetRunTransferStage(ctx context.Context, run domain.RunID, from, to string, now time.Time) error
+	SetRunTransferStage(ctx context.Context, run domain.RunID, from, to string, work json.RawMessage, now time.Time) error
 	ParkConversation(ctx context.Context, run domain.RunID, manifest artifact.Digest) (conversation string, known bool, err error)
 	KeepOnlyStatePoint(ctx context.Context, run domain.RunID, manifest artifact.Digest) error
 }
@@ -64,6 +64,7 @@ type machineLeaver interface {
 type movedWork struct {
 	Machine      string          `json:"machine"`
 	Save         string          `json:"save,omitempty"`
+	Beside       string          `json:"beside,omitempty"`
 	Park         bool            `json:"park,omitempty"`
 	At           time.Time       `json:"at,omitzero"`
 	LeftOut      []string        `json:"left_out,omitempty"`
@@ -113,7 +114,7 @@ func (s *Scheduler) comesHere(ctx context.Context, r *domain.Run, asked bool) (b
 // session of this server, and ends a move that was cut short. It changes
 // nothing for one that has left its machine. as is how a person who ends it
 // has it end, and nil where nobody does: it then ended with its machine.
-func (s *Scheduler) moveHere(ctx context.Context, id domain.RunID, actor domain.MemberID, as *endIntent) error {
+func (s *Scheduler) moveHere(ctx context.Context, id domain.RunID, actor domain.MemberID, as *endIntent) (err error) {
 	if !s.canMove() {
 		return moveOff(id)
 	}
@@ -121,7 +122,7 @@ func (s *Scheduler) moveHere(ctx context.Context, id domain.RunID, actor domain.
 	if err != nil || release == nil {
 		return err
 	}
-	defer release()
+	defer func() { release(err == nil) }()
 	ctx, letGo, err := s.holdRun(ctx, id)
 	if err != nil {
 		return err
@@ -218,10 +219,14 @@ func (s *Scheduler) leaveMachine(ctx context.Context, r *domain.Run, t store.Run
 	}
 	// The runtime has the session's VM as its machine's until it is told to
 	// destroy it, which asks nothing of a machine that was removed.
-	if sc, err := s.readSidecar(r.ID); err == nil && sc.ContainerID != "" {
-		if as == nil {
-			as = sc.Ending
-		}
+	sc, err := s.readSidecar(r.ID)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if sc.Ending != nil && sc.Ending.Kind == endKindEnding {
+		as = sc.Ending
+	}
+	if sc.ContainerID != "" {
 		if err = s.cfg.Runtime.Destroy(ctx, runtime.ID(sc.ContainerID)); err != nil && !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
@@ -229,7 +234,7 @@ func (s *Scheduler) leaveMachine(ctx context.Context, r *domain.Run, t store.Run
 	if err := s.endOnMachine(ctx, r.ID, "machine "+work.Machine+" was removed", as); err != nil {
 		return err
 	}
-	return s.moves.SetRunTransferStage(ctx, r.ID, store.TransferLeaving, store.TransferPublishing, time.Now())
+	return s.moves.SetRunTransferStage(ctx, r.ID, store.TransferLeaving, store.TransferPublishing, t.Work, time.Now())
 }
 
 // movedFrom is run's move and what it goes on from, and false where it made
@@ -239,7 +244,7 @@ func (s *Scheduler) movedFrom(ctx context.Context, run domain.RunID) (t store.Ru
 		return t, work, false, nil
 	}
 	t, err = s.moves.RunTransfer(ctx, run)
-	if errors.Is(err, store.ErrNotFound) || err == nil && t.Stage == store.TransferDone {
+	if errors.Is(err, store.ErrNotFound) {
 		return t, work, false, nil
 	}
 	if err == nil {
@@ -247,7 +252,7 @@ func (s *Scheduler) movedFrom(ctx context.Context, run domain.RunID) (t store.Ru
 			err = fmt.Errorf("scheduler: read the move of session %s: %w", run, err)
 		}
 	}
-	return t, work, err == nil, err
+	return t, work, err == nil && t.Stage != store.TransferDone, err
 }
 
 // publishMoved puts the saved files of run, which left a machine, on its
@@ -270,11 +275,18 @@ func (s *Scheduler) publishMoved(ctx context.Context, run *domain.Run) error {
 		final := finalResult{committed: published.Commit}
 		if published.Beside == "" {
 			final.published = published.Commit
+		} else {
+			// The branch moved. Keep the private ref with the transfer so
+			// a later delete still warns before removing its only copy.
+			work.Beside = published.Beside
+			if t.Work, err = json.Marshal(work); err != nil {
+				return err
+			}
 		}
 		s.recordFinal(ctx, run.ID, final)
 	}
 	s.publishTimeline(ctx, run.WorkspaceID, run.ID, t.Actor, events.TimelineNote, movedHere(work, published))
-	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferPublishing, store.TransferRestoring, time.Now())
+	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferPublishing, store.TransferRestoring, t.Work, time.Now())
 }
 
 // restoreMoved puts all the saved work of run, which left a machine, where
@@ -315,7 +327,7 @@ func (s *Scheduler) restoreMoved(ctx context.Context, run *domain.Run, settle fu
 			s.publishTimeline(ctx, run.WorkspaceID, run.ID, t.Actor, events.TimelineNote, "This session's conversation was not saved, so it starts a new one.")
 		}
 	}
-	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferRestoring, store.TransferDone, time.Now())
+	return s.moves.SetRunTransferStage(ctx, run.ID, store.TransferRestoring, store.TransferDone, t.Work, time.Now())
 }
 
 // movedHere says what a session has left once it is the main server's.
@@ -351,7 +363,7 @@ func movedHere(work movedWork, published gitengine.PublishedSave) string {
 // and end of it out until release. release is nil for a session that has
 // left: whatever owns that is not touched. Neither is the owner of one that
 // may not leave.
-func (s *Scheduler) takeFromMachine(ctx context.Context, id domain.RunID) (release func(), err error) {
+func (s *Scheduler) takeFromMachine(ctx context.Context, id domain.RunID) (release func(left bool), err error) {
 	for {
 		r, readErr := s.cfg.Store.GetRun(ctx, id)
 		if readErr != nil {
@@ -403,17 +415,28 @@ func (s *Scheduler) takeFromMachine(ctx context.Context, id domain.RunID) (relea
 			unlock()
 			continue
 		}
-		if entry != nil {
+		// A recorded end owns its retries. Keep it until the move succeeds
+		// so a failed step can still set its retry time and be drained.
+		ending := entry != nil && entry.end != nil
+		if !ending {
 			s.closeDone(entry)
 		}
 		s.runs[id] = mine
 		s.syncRunUserReservationsLocked()
 		s.mu.Unlock()
 		unlock()
-		return func() {
+		return func(left bool) {
 			s.mu.Lock()
 			if s.runs[id] == mine {
-				delete(s.runs, id)
+				if ending && !left {
+					s.runs[id] = entry
+					s.syncRunUserReservationsLocked()
+				} else {
+					delete(s.runs, id)
+					if ending {
+						s.closeDone(entry)
+					}
+				}
 			}
 			s.mu.Unlock()
 			s.closeDone(mine)
@@ -502,7 +525,7 @@ func (s *Scheduler) endOnRemovedMachine(ctx context.Context, id domain.RunID, ac
 			return false, err
 		}
 	}
-	_, err = s.saveFromRemovedMachine(ctx, id, actor, &endIntent{Kind: endKindEnding, Outcome: domain.RunAbandoned, Reason: killedReason(by), Actor: actor, Cause: memberCause(actor)})
+	_, err = s.saveFromRemovedMachine(ctx, id, actor, &endIntent{Kind: endKindEnding, Outcome: killedOutcome(by), Reason: killedReason(by), Actor: actor, Cause: memberCause(actor)})
 	return removed && !r.Status.Terminal(), err
 }
 
@@ -542,8 +565,18 @@ func (s *Scheduler) closeOnRemovedMachine(ctx context.Context, id domain.RunID, 
 // is refused once, with the reason, and then goes on.
 func (s *Scheduler) saveBeforeDelete(ctx context.Context, id domain.RunID, actor domain.MemberID) error {
 	unpublished, err := s.saveFromRemovedMachine(ctx, id, actor, nil)
-	if err != nil || unpublished == nil {
+	if err != nil {
 		return err
+	}
+	if unpublished == nil {
+		_, work, _, readErr := s.movedFrom(ctx, id)
+		if readErr != nil {
+			return readErr
+		}
+		if work.Beside == "" {
+			return nil
+		}
+		unpublished = fmt.Errorf("the branch moved and the saved files are in the session's private commit %s", work.Beside)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

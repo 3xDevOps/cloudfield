@@ -254,7 +254,7 @@ func (s *Server) hostRemove(ctx context.Context, member domain.MemberID, raw jso
 	}
 	var err error
 	if s.cfg.MachineGone != nil {
-		err = s.cfg.MachineGone(ctx, domain.HostID(p.HostID), member, p.Force)
+		err = s.cfg.MachineGone(ctx, member, p)
 	} else {
 		err = s.cfg.Store.RemoveHost(ctx, domain.HostID(p.HostID), member, time.Now())
 	}
