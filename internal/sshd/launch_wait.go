@@ -158,7 +158,12 @@ func (s *Server) waitForRoom(ctx context.Context, member domain.MemberID, key st
 		s.countLaunchWait(ctx, domain.CapacityEvent{Kind: domain.CapacityWait, Op: waitingLaunchOp, Run: in.ID, Text: in.Refusal})
 		// Its place in the order is taken now, not at the next pass: a
 		// start asked for after it must not go first meanwhile.
-		if err = s.cfg.Runs.StartWaits(ctx, launchQueue, domain.StartAsk{Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt, OnMachine: p.MachineID != "" && p.MachineID != protocol.RunMachineServer}); err != nil {
+		ask := domain.StartAsk{
+			Run: in.ID, Member: in.MemberID, AskedAt: in.CreatedAt,
+			OnMachine:    p.MachineID != "" && p.MachineID != protocol.RunMachineServer,
+			LocalRefusal: s.localCapacityOnly(refusal) && !errors.Is(refusal, scheduler.ErrAwakeLimit),
+		}
+		if err = s.cfg.Runs.StartWaits(ctx, launchQueue, ask); err != nil {
 			slog.Warn("launch: give a launch that waits its place in the order", "launch", in.ID, "error", err)
 		}
 	}
