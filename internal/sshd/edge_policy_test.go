@@ -253,7 +253,7 @@ func TestPrivilegedMethodsRefuseAnEdgeSignIn(t *testing.T) {
 	e.srv.SetEdgeOwner(&fakeEdgeOwner{})
 	signIn := context.WithValue(context.Background(), connIdentityKey{}, connIdentity{member: e.member.ID, connector: "con-x", connectorClient: "ChatGPT", edgeSignIn: true})
 	for _, method := range []string{protocol.MethodMemberIdentityLink, protocol.MethodServerEdgeClaimCode,
-		protocol.MethodMemberReviewerLink, protocol.MethodMemberMergeStart, protocol.MethodHostSet} {
+		protocol.MethodMemberReviewerLink, protocol.MethodMemberMergeStart, protocol.MethodHostSet, protocol.MethodHostJoinCode} {
 		if _, perr := e.srv.dispatch(signIn, e.member.ID, method, json.RawMessage(`{}`)); perr == nil || perr.Code != protocol.CodeDenied {
 			t.Errorf("%s from a connector authorized by signing in = %v, want CodeDenied", method, perr)
 		}

@@ -3,6 +3,7 @@ package sshd
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,6 +53,10 @@ func TestOperatorManagedSuperAdmin(t *testing.T) {
 	}
 	e := newTestEnv(t, func(c *Config) { c.Operator = policy })
 	asSuperAdmin(t, e)
+	var info protocol.ServerInfoResult
+	if err := controlClient(t, e).Call(protocol.MethodServerInfo, struct{}{}, &info); err != nil || slices.Contains(info.Features, protocol.FeatureMachineManagement) {
+		t.Fatalf("managed machine controls: %v, %v", info.Features, err)
+	}
 	memory := int64(4 << 30)
 	cap := 100
 	for method, params := range map[string]any{
@@ -63,6 +68,7 @@ func TestOperatorManagedSuperAdmin(t *testing.T) {
 		protocol.MethodServerAutoUpdateSet:     struct{}{},
 		protocol.MethodServerReleaseChannelSet: struct{}{},
 		protocol.MethodHostSet:                 struct{}{},
+		protocol.MethodHostJoinCode:            struct{}{},
 	} {
 		err := controlClient(t, e).Call(method, params, nil)
 		if err == nil || !strings.Contains(err.Error(), "set by your operator") {

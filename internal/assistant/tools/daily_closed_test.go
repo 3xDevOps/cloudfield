@@ -25,7 +25,7 @@ var personOnlyMethods = []string{
 	"member.device.revoke", "member.identity.link", "member.identity.remove", "member.reviewer.link", "member.merge.start",
 	"member.merge.preview", "member.merge.propose", "member.merge.accept", "member.merge.cancel",
 	"server.update", "server.auto_update_set", "server.release_channel_set", "server.sysbox.install", "server.edge.claimcode",
-	"server.owner.transfer", "host.set", "host.remove", "host.workspace.set", "host.member.set",
+	"server.owner.transfer", "host.set", "host.remove", "host.workspace.set", "host.member.set", "host.join_code",
 }
 
 // widening are the person-only methods that would let the Assistant do

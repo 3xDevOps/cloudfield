@@ -62,6 +62,18 @@ describe('token bootstrap', () => {
   })
 })
 
+it('sends the power-off confirmation only when given separately from force', async () => {
+  const fetchSpy = fakeFetch()
+  vi.stubGlobal('fetch', fetchSpy)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  await api.hostRemove('host-1', true)
+  await api.hostRemove('host-1', true, true)
+  expect(fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    { host_id: 'host-1', force: true },
+    { host_id: 'host-1', force: true, powered_off: true },
+  ])
+})
+
 describe('Assistant conversation reads', () => {
   afterEach(() => {
     vi.unstubAllGlobals()

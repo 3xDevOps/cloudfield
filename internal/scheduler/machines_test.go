@@ -49,7 +49,7 @@ func newMachineEnv(t *testing.T, mode domain.HostMode) (*testEnv, *fakeMachines,
 
 func joinMachine(t *testing.T, e *testEnv, mode domain.HostMode) *domain.Host {
 	t.Helper()
-	if err := e.db.SetHostJoinCode(t.Context(), "hash", time.Now().Add(time.Hour), 1); err != nil {
+	if err := e.db.SetHostJoinCode(t.Context(), "hash", time.Now().Add(time.Hour), 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	h := &domain.Host{Name: "rack", PublicKey: testPublicKey(t)}
@@ -111,6 +111,10 @@ func TestWhatAMachineCannotRunStaysHere(t *testing.T) {
 			o.Base = &domain.LaunchBase{WorkingBranch: "orders", Branch: "main"}
 			return nil
 		}, "it continues an existing branch"},
+		"saved environment without a copy": {domain.HostOn, func(e *testEnv, _ *domain.Host, _ *domain.LaunchOptions) error {
+			e.member.Image = "aether/member-one:1"
+			return nil
+		}, "saved environment"},
 		"limited network": {domain.HostOn, func(_ *testEnv, _ *domain.Host, o *domain.LaunchOptions) error {
 			o.Permission = domain.PermissionIsolated
 			return nil

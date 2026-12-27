@@ -190,7 +190,8 @@ const vmDatabasesDirName = "vm-databases"
 // stateDirsFile, beside a session's state disk, lists the directories the
 // disk holds: the directory at index i is the disk's directory named i. An
 // entry never moves or goes, so the disk keeps each agent directory's data
-// whatever a later profile lists.
+// whatever a later profile lists. One with machineStatePrefix is the
+// directory named i inside the disk's machineStateDir.
 const stateDirsFile = "dirs.json"
 
 func (s *Scheduler) vmDatabasesRoot() string {
@@ -300,13 +301,19 @@ func (s *Scheduler) vmStateMounts(run domain.RunID, carried bool, member domain.
 		if err := s.cfg.Homes.PrepareLoginMountpoint(member, state.Dir, true); err != nil {
 			return nil, fmt.Errorf("scheduler: %w", err)
 		}
-		i := slices.Index(numbered, state.Dir)
+		i, subpath := slices.Index(numbered, state.Dir), ""
+		if i < 0 {
+			// Its disk was made on a joined machine (bringState).
+			if i = slices.Index(numbered, machineStatePrefix+state.Dir); i >= 0 {
+				subpath = machineStateDir
+			}
+		}
 		if i < 0 {
 			i, numbered = len(numbered), append(numbered, state.Dir)
 		}
 		target := path.Join(home, state.Dir)
 		mounts = append(mounts, runtime.Mount{
-			HostPath: dir, Subpath: strconv.Itoa(i), ContainerPath: target, Kind: runtime.MountState,
+			HostPath: dir, Subpath: path.Join(subpath, strconv.Itoa(i)), ContainerPath: target, Kind: runtime.MountState,
 		})
 		for _, f := range state.Seed {
 			mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: path.Join(target, f), Kind: runtime.MountSeed})

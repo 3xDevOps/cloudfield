@@ -34,7 +34,7 @@ func TestHostRemoveKeepsAHostWithSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 5); err != nil {
+	if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 5, ""); err != nil {
 		t.Fatal(err)
 	}
 	h := &domain.Host{Name: "studio", PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}

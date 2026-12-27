@@ -38,9 +38,12 @@ const (
 	// new one.
 	AttentionKindConversation = "conversation"
 	AttentionKindDisconnected = "disconnected"
-	AttentionKindBlocked      = "blocked"
-	AttentionKindNeedsInput   = "needs-input"
-	AttentionKindFailed       = "failed"
+	// AttentionKindMachineGone is an open session whose machine a person
+	// removed: run.start_elsewhere starts it again on the main server.
+	AttentionKindMachineGone = "machine-gone"
+	AttentionKindBlocked     = "blocked"
+	AttentionKindNeedsInput  = "needs-input"
+	AttentionKindFailed      = "failed"
 	// AttentionKindCheckoutRefused is an open session whose diff stopped
 	// being current because the server refused an object of its checkout;
 	// the reason says what to do in the session.

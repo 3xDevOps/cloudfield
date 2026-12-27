@@ -49,6 +49,34 @@ func (p *fakeTaps) Restore(teamkey.Key) error {
 	return p.restore
 }
 
+func TestFenceHardDeadlineDuringAnOperation(t *testing.T) {
+	const team = teamkey.Key("taaaaaaaaaaaa")
+	const limit = 4 * time.Minute
+	for _, hard := range []time.Duration{0, limit} {
+		t.Run(hard.String(), func(t *testing.T) {
+			times := DefaultFenceTimes
+			times.HardAfter = hard
+			slice, taps := &fakeSlice{}, &fakeTaps{}
+			f, err := NewFence(times, slice, taps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.Watch(team, t0)
+			done, err := f.Begin(team)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer done()
+			if err = f.Tick(t.Context(), t0.Add(limit-time.Second)); err != nil || slice.frozen || taps.cuts != 1 {
+				t.Fatalf("before the deadline: frozen %t, cuts %d, %v", slice.frozen, taps.cuts, err)
+			}
+			if err = f.Tick(t.Context(), t0.Add(limit)); err != nil || slice.frozen != (hard > 0) {
+				t.Fatalf("at the deadline: frozen %t, %v", slice.frozen, err)
+			}
+		})
+	}
+}
+
 // A team whose taps do not take the block is still held once its grace is
 // over, and Tick still returns what the taps answered.
 func TestFenceHoldsATeamWhoseTapsDoNotBlock(t *testing.T) {

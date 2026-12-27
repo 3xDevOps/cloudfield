@@ -35,7 +35,7 @@ func TestASavedEnvironmentGoesWhereItsMembersSessionsMay(t *testing.T) {
 	}
 	s := &Server{db: db}
 	host := func(name string, mode domain.HostMode) domain.HostID {
-		if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1); err != nil {
+		if err = db.SetHostJoinCode(ctx, "hash", time.Now().Add(time.Hour), 1, ""); err != nil {
 			t.Fatal(err)
 		}
 		public, _, keyErr := ed25519.GenerateKey(rand.Reader)

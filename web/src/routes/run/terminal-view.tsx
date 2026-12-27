@@ -18,6 +18,7 @@ import { DraftFailure } from '@/routes/run/composer-box'
 import { useDraftError } from '@/routes/run/composer-state'
 import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
 import { ShellTerminal } from '@/routes/run/shell-terminal'
+import { MachineCallout, machineAway } from '@/routes/run/machine-callout'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { limitReason, StopShellDialog, terminalPanelID, TerminalTabs, type RunShells } from '@/routes/run/shells'
 import { useWakeOnTyping } from '@/routes/run/typing'
@@ -214,7 +215,8 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
       {/* A Standard session's main view, with no message box to hold a refused Resume or offer one. */}
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-2 empty:hidden">
         {!run.acp && <DraftFailure runID={run.id} failure={resumeError} compact />}
-        <SleepCallout run={run} noComposer={!run.acp} />
+        <MachineCallout run={run} noComposer={!run.acp} />
+        {!machineAway(run) && <SleepCallout run={run} noComposer={!run.acp} />}
       </div>
       <div className="relative min-h-0 flex-1">
       {shellShown && (

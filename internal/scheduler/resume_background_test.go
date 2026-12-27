@@ -13,9 +13,9 @@ import (
 
 // endedBackground launches a Background session of omp, which runs over ACP
 // and records its conversation, and waits for it to end with its task.
-func endedBackground(t *testing.T) (*switchEnv, *domain.Run) {
+func endedBackground(t *testing.T, configure ...func(*Config)) (*switchEnv, *domain.Run) {
 	t.Helper()
-	e := newSwitchEnv(t)
+	e := newSwitchEnv(t, configure...)
 	run := e.launch(t, "say pong", domain.LaunchHeadless)
 	ended := e.waitStoreStatus(t, run.ID, domain.RunCompleted)
 	waitFor(t, "the ended session's sandbox removed", func() bool {
@@ -74,19 +74,18 @@ func TestAnEndedBackgroundSessionResumesInATerminal(t *testing.T) {
 func TestARefusedResumeLeavesABackgroundSessionAsItWas(t *testing.T) {
 	t.Parallel()
 	refusal := errors.New("not allowed")
-	for name, refuse := range map[string]func(e *switchEnv, opts *ResumeOptions){
-		"the caller's checks": func(_ *switchEnv, opts *ResumeOptions) {
+	for name, refuse := range map[string]func(*Config, *ResumeOptions){
+		"the caller's checks": func(_ *Config, opts *ResumeOptions) {
 			opts.Allowed = func(*domain.Run) error { return refusal }
 		},
-		"the claim": func(e *switchEnv, _ *ResumeOptions) {
-			e.sched.cfg.Store = &claimHookStore{Store: e.db, claim: func(*domain.Run) error { return refusal }}
+		"the claim": func(cfg *Config, _ *ResumeOptions) {
+			cfg.Store = &claimHookStore{Store: cfg.Store, claim: func(*domain.Run) error { return refusal }}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, ended := endedBackground(t)
 			var opts ResumeOptions
-			refuse(e, &opts)
+			e, ended := endedBackground(t, func(cfg *Config) { refuse(cfg, &opts) })
 			if _, err := e.sched.ResumeSession(t.Context(), ended.ID, e.member.ID, opts); !errors.Is(err, refusal) {
 				t.Fatalf("ResumeSession = %v, want the refusal", err)
 			}

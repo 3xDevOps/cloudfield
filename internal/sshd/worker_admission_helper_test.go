@@ -41,7 +41,7 @@ func (a *AdmissionEnv) JoinCode(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = a.e.db.SetHostJoinCode(context.Background(), hostproto.HashJoinCode(normalized), time.Now().Add(time.Hour), hostproto.JoinCodeAttempts); err != nil {
+	if err = a.e.db.SetHostJoinCode(context.Background(), hostproto.HashJoinCode(normalized), time.Now().Add(time.Hour), hostproto.JoinCodeAttempts, ""); err != nil {
 		t.Fatal(err)
 	}
 	return code

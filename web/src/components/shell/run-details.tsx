@@ -1,5 +1,6 @@
 import { Tooltip as TooltipPrimitive } from 'radix-ui'
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement } from 'react'
+import { placementText, usePlacement } from '@/components/machine-label'
 import { Avatar } from '@/components/ui/avatar'
 import { PerUseBadge } from '@/components/per-use-badge'
 import { ReasonWarning } from '@/components/reason-warning'
@@ -104,6 +105,7 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
   const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name ?? run.workspace_id)
   const agent = useStore((s) => s.agentList?.agents.find((a) => a.name === run.harness)?.display_name) || run.harness
   const account = useRunAccountLine(run)
+  const placement = usePlacement(run)
   const payer = useRunPayer(run)
   const name = (id: string) => `${memberName({ members, mergedInto }, id)}${id === self ? ' (you)' : ''}`
   const person = (id: string) => (
@@ -160,6 +162,12 @@ function Details({ run, state, waiting, reason, next, cause, wait, since, counts
         <dd className="truncate">{agent} / {modeLabel[run.mode] ?? run.mode}</dd>
         <dt>Branch</dt>
         <dd className="truncate font-code">{branchLabel(run) || 'No branch assigned'}</dd>
+        {placement && (
+          <>
+            <dt>Machine</dt>
+            <dd className="truncate">{placementText(placement)}</dd>
+          </>
+        )}
         {counts && (
           <>
             <dt>Subsessions</dt>

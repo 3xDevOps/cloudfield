@@ -306,8 +306,21 @@ export function runCommands(ctx: RunCommandContext): Command[] {
       perform: (d) => d.api.runStopWaiting(id),
     })
   }
+  if (run.machine?.state === 'lost') {
+    // Nothing else can reopen it: its sandbox was on that machine.
+    if (maySteer && !ctx.predicting) {
+      list.push({
+        id: 'resume',
+        label: 'Start again on the main server',
+        Icon: Play,
+        value: 'resume relaunch reopen restart continue machine',
+        done: 'Started on the main server',
+        failed: 'Start again',
+        perform: async (d) => useStore.getState().upsertRun(await d.api.runStartElsewhere(id)),
+      })
+    }
   // A delete pending on the run may yet remove it.
-  if (maySteer && !run.resume_waiting && !ctx.predicting && canResumeEnded(run, cap)) {
+  } else if (maySteer && !run.resume_waiting && !ctx.predicting && canResumeEnded(run, cap)) {
     // The server refuses to reopen a subsession whose parent ended unless the person chose how.
     const held = serves(sandboxFeature) && outcomeHeld(run)
     // The store holds every open parent the viewer can reach, so a missing one has ended or was deleted.
@@ -360,7 +373,7 @@ export function runCommands(ctx: RunCommandContext): Command[] {
   }
 
   if (!finished && maySteer) {
-    if (!run.resume_waiting && (paused === true || canResumeOpen(run))) {
+    if (run.machine?.state !== 'lost' && !run.resume_waiting && (paused === true || canResumeOpen(run))) {
       list.push({
         id: 'resume',
         label: 'Resume session',

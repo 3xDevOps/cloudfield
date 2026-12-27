@@ -172,7 +172,8 @@ func TestAHeldSessionStandsStillUntilItIsLetGo(t *testing.T) {
 		t.Fatalf("a session paused before: %v after %q", err, ops())
 	}
 
-	// A pause its worker refused, and a copy that failed, hold nothing.
+	// A pause its worker refused holds nothing. A copy that failed leaves the
+	// session standing still until it is let go.
 	w.vms[0].Paused = false
 	w.onCall, w.status = nil, hostcall.StatusRefused
 	if _, err = f.life.Hold(t.Context(), testRun, pausing, copyAll); !errors.Is(err, ErrRefused) || f.life.Busy(testRun) {
@@ -180,7 +181,10 @@ func TestAHeldSessionStandsStillUntilItIsLetGo(t *testing.T) {
 	}
 	w.onCall, w.status = func(op string) { w.vms[0].Paused = op == "pause" }, hostcall.StatusDone
 	failed := errors.New("no copy")
-	if _, err = f.life.Hold(t.Context(), testRun, pausing, func(context.Context, artifact.Capture, artifact.Digest) error { return failed }); !errors.Is(err, failed) || w.vms[0].GetPaused() || f.life.Busy(testRun) {
-		t.Fatalf("Hold with no copy = %v, paused %v, busy %v", err, w.vms[0].GetPaused(), f.life.Busy(testRun))
+	if let, err = f.life.Hold(t.Context(), testRun, pausing, func(context.Context, artifact.Capture, artifact.Digest) error { return failed }); !errors.Is(err, failed) || let == nil || !w.vms[0].GetPaused() || !f.life.Busy(testRun) {
+		t.Fatalf("Hold with no copy = %v, paused %v, busy %v; want it still held", err, w.vms[0].GetPaused(), f.life.Busy(testRun))
+	}
+	if err = let(t.Context(), true); err != nil || w.vms[0].GetPaused() || f.life.Busy(testRun) {
+		t.Fatalf("let go after no copy: %v, paused %v, busy %v", err, w.vms[0].GetPaused(), f.life.Busy(testRun))
 	}
 }

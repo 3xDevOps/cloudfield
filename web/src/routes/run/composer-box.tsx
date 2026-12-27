@@ -55,8 +55,8 @@ export function ErrorLine({ children, onDismiss }: { children: React.ReactNode; 
   )
 }
 
-// useResumeRun's refusal: `Resume failed: <the server's words>`, or `Retry failed: ...` after a failed start.
-const resumeRefusal = /^(Resume|Retry) failed: ([\s\S]+)$/
+// useResumeRun's refusal: `Resume failed: <the server's words>`, or with Retry or Start again for the verb.
+const resumeRefusal = /^(Resume|Retry|Start again) failed: ([\s\S]+)$/
 
 /** The draft's refusal, kept until Dismiss or the next press; a refused resume gets the row a failed wake has. */
 /** `compact` keeps the reason at four lines on a phone too, as above a terminal. */

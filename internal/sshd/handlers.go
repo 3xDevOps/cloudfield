@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,9 @@ func (s *Server) serverInfo(ctx context.Context, member domain.MemberID, _ json.
 	dashboardURL, dashboardErr := s.tailnetDashboardURL, s.tailnetDashboardErr
 	s.mu.Unlock()
 	features := []string{protocol.FeatureMultiRepo, protocol.FeaturePermission, protocol.FeatureWorkspaceAccess, protocol.FeatureLaunchWait, protocol.FeatureAutoAllow, protocol.FeaturePermissionPromptDefaults, protocol.FeatureLaunchLimits, protocol.FeatureFileOps, protocol.FeatureFileSearch, protocol.FeatureSubscriptionSwitch, protocol.FeatureLinkMember, protocol.FeatureSandbox, protocol.FeatureDiscard, protocol.FeatureResumeBackground, protocol.FeatureRelease, protocol.FeatureBranchStart, protocol.FeatureAutomaticColor, protocol.FeatureMachines}
+	if !s.cfg.Operator.Current().Managed {
+		features = append(features, protocol.FeatureMachineManagement)
+	}
 	if !s.cfg.ScopedSessions {
 		features = append(features, protocol.FeatureHarnessSwitch)
 	}
@@ -616,7 +620,12 @@ func (s *Server) runMachine(ctx context.Context, run *domain.Run) *protocol.RunM
 	id := run.ChosenMachine
 	link := s.links().State(id)
 	out := &protocol.RunMachine{ID: string(id), State: protocol.RunMachineUnreachable, Since: timePtr(link.Since)}
-	if link.Link == protocol.HostLinkConnected {
+	switch {
+	case link.Link != protocol.HostLinkConnected:
+	case s.cfg.MachineReached != nil && !s.cfg.MachineReached(ctx, id):
+		// It is online, and the link its sessions are served on is not.
+		out.Since = nil
+	default:
 		out.State = protocol.RunMachineConnected
 	}
 	if h, err := s.cfg.Store.GetHost(ctx, id); err == nil {
@@ -669,6 +678,12 @@ func (s *Server) runSnapshot(ctx context.Context, member domain.MemberID, run *d
 	}
 	if run.ChosenMachine != "" {
 		out.Machine = s.runMachine(ctx, run)
+		// Nothing here knows what an agent does on a machine out of reach.
+		if out.Machine.State != protocol.RunMachineConnected && slices.Contains([]domain.RunActivity{
+			domain.ActivityWorking, domain.ActivityWaitingTools, domain.ActivityWaitingAgents, domain.ActivityWaitingCI,
+		}, domain.RunActivity(out.Activity)) {
+			out.Activity = string(domain.ActivityDisconnected)
+		}
 	}
 	out.ResumeWaiting = s.resumeWaitsFor(run.ID)
 	if s.cfg.Runs != nil {

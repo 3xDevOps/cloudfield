@@ -30,6 +30,12 @@ const (
 // server without it drops the field and runs the session itself.
 const FeatureMachines = "machines"
 
+// FeatureMachineManagement marks servers that allow changes to joined machines.
+const FeatureMachineManagement = "machine-management"
+
+// HostRemoveSaveTimeout bounds the final saves before removing a machine.
+const HostRemoveSaveTimeout = 2 * time.Minute
+
 // RunMachineServer is RunLaunchParams.MachineID for this server itself.
 const RunMachineServer = "server"
 
@@ -67,6 +73,8 @@ type HostJoinCodeResult struct {
 	Code      string    `json:"code"`
 	Address   string    `json:"address"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// MachinesOff is as in HostListResult: the code still joins a machine.
+	MachinesOff string `json:"machines_off,omitempty"`
 }
 
 // RunStartElsewhereParams are the params of run.start_elsewhere.
@@ -108,7 +116,9 @@ type Host struct {
 	// Link is connected while a heartbeat was answered within the grace
 	// period, unreachable since LinkSince otherwise, and never for a host
 	// that has not connected since the server started.
-	Link            string     `json:"link"`
+	Link string `json:"link"`
+	// SessionLinkDown is true when heartbeats arrive but the link serving sessions is down.
+	SessionLinkDown bool       `json:"session_link_down,omitempty"`
 	LinkSince       *time.Time `json:"link_since,omitempty"`
 	RoundTripMillis float64    `json:"round_trip_ms,omitempty"`
 	// NeedsUpdate says the host's protocol is accepted and its release is
@@ -157,6 +167,12 @@ type HostReport struct {
 // HostListResult is the result of host.list.
 type HostListResult struct {
 	Hosts []Host `json:"hosts"`
+	// ServerName is what a person calls this server beside its hosts. A
+	// server with no host leaves it out.
+	ServerName string `json:"server_name,omitempty"`
+	// MachinesOff is why no session runs on any host of this server, and
+	// what turns that on; absent when sessions can.
+	MachinesOff string `json:"machines_off,omitempty"`
 }
 
 // HostSetParams are the params of host.set; an absent field stays. Mode is
@@ -174,12 +190,17 @@ type HostRemoveParams struct {
 	// Force removes a host although the newest work of its sessions could
 	// not be saved.
 	Force bool `json:"force,omitempty"`
+	// PoweredOff confirms the machine is off and its old VMs will not resume.
+	PoweredOff bool `json:"powered_off,omitempty"`
 }
 
 // ErrorReasonUnsavedSessions is the data.reason of the -32002 host.remove
 // answers while the newest work of the host's sessions cannot be saved. Its
-// message names them. The same call with Force goes on.
+// message names them.
 const ErrorReasonUnsavedSessions = "unsaved_sessions"
+
+// ErrorReasonMachineRunning requires a separate confirmation of power-off.
+const ErrorReasonMachineRunning = "machine_running"
 
 // HostWorkspaceSetParams are the params of host.workspace.set.
 type HostWorkspaceSetParams struct {

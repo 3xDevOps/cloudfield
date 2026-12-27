@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { AgentsBar } from '@/routes/run/agents-bar'
 import { ChangesBar, ReviewButton } from '@/routes/run/changes-bar'
 import type { RunNavigation } from '@/routes/run/header'
+import { machineAway } from '@/routes/run/machine-callout'
 import { PlanBar } from '@/routes/run/plan-bar'
 import { trayItem } from '@/routes/run/session-bars'
 import { SessionMeters } from '@/routes/run/session-meters'
@@ -45,7 +46,7 @@ export function SessionTray({ run, go, changes, active, openDetails, repo, onBra
           {!detached && <CopyButton text={branch} label="Copy branch name" className="shrink-0" />}
         </div>
       )}
-      <SessionMeters run={run} active={active} onOpen={openDetails} />
+      {!machineAway(run) && <SessionMeters run={run} active={active} onOpen={openDetails} />}
       {changes && <ReviewButton run={run} go={go} />}
     </div>
   )

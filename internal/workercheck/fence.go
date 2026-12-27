@@ -22,6 +22,10 @@ type FenceTimes struct {
 	// at most once per PlannedEvery.
 	PlannedGap   time.Duration
 	PlannedEvery time.Duration
+	// HardAfter is how long a team may stay silent before its VMs are frozen
+	// also with an operation in flight, which goes on once they are thawed.
+	// With 0 a freeze waits for every operation to end.
+	HardAfter time.Duration
 }
 
 // DefaultFenceTimes are the times of the design.
@@ -184,7 +188,7 @@ func (f *Fence) FrozenRead(team teamkey.Key) (frozen, known bool) {
 }
 
 func NewFence(times FenceTimes, slices Slices, taps Taps) (*Fence, error) {
-	if times.BlockAfter <= 0 || times.LinkGrace < times.BlockAfter || times.PlannedGap < times.LinkGrace || times.PlannedEvery <= 0 {
+	if times.BlockAfter <= 0 || times.LinkGrace < times.BlockAfter || times.PlannedGap < times.LinkGrace || times.PlannedEvery <= 0 || times.HardAfter != 0 && times.HardAfter < times.PlannedGap {
 		return nil, fmt.Errorf("workercheck: fence times %+v are not in order", times)
 	}
 	return &Fence{times: times, slices: slices, taps: taps, teams: map[teamkey.Key]*teamFence{}}, nil
@@ -352,7 +356,7 @@ func (f *Fence) tick(team teamkey.Key, t *teamFence, now time.Time) (freeze bool
 	if t.state != FenceHeld || t.frozen || t.freezing {
 		return false, err
 	}
-	if t.ops > 0 {
+	if t.ops > 0 && (f.times.HardAfter == 0 || silent < f.times.HardAfter) {
 		return false, errors.Join(err, f.taps.Cut(team))
 	}
 	return true, err

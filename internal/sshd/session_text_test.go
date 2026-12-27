@@ -22,6 +22,7 @@ var readsSessionText = map[string]string{
 	protocol.MethodRunSeen:               "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunResume:             "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunRelaunch:           "runSnapshot: WireRun, Inputs",
+	protocol.MethodRunStartElsewhere:     "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunModeSwitch:         "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunHarnessSwitch:      "runSnapshot: WireRun, Inputs",
 	protocol.MethodRunUnwind:             "runSnapshot: WireRun, Inputs",
@@ -130,7 +131,7 @@ func init() {
 			protocol.MethodServerOwnerTransfer, protocol.MethodServerReleaseChannelSet, protocol.MethodServerAutoUpdateSet,
 			protocol.MethodServerUpdate, protocol.MethodServerUpdateStatus, protocol.MethodServerSysboxInstall,
 			protocol.MethodServerSysboxStatus, protocol.MethodHostList, protocol.MethodHostSet, protocol.MethodHostRemove,
-			protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodAuditList,
+			protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodHostJoinCode, protocol.MethodAuditList,
 		},
 		"answers with workspaces, their settings, icons, access, mirrors, environments, profiles, limits, budgets and costs; names no session's text": {
 			protocol.MethodWorkspaceAdd, protocol.MethodWorkspaceDelete, protocol.MethodWorkspaceGet, protocol.MethodWorkspaceList,

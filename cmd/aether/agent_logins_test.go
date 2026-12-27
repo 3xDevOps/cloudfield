@@ -690,7 +690,7 @@ func closedAddr(t *testing.T) string {
 
 func TestSessionRefusesAFlagItWouldNotUse(t *testing.T) {
 	unlinked(t)
-	const templateOnly = "--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --login, --cached-base, --repo, --children, --linear-issue, --branch, and --idempotency-key"
+	const templateOnly = "--template launches a saved definition: drop the task prompt, --agent, --model, --effort, --permission, --permission-prompts, --login, --cached-base, --repo, --children, --linear-issue, --branch, --machine, and --idempotency-key"
 	for _, tc := range []struct {
 		args []string
 		want string
