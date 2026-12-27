@@ -228,10 +228,14 @@ func TestSavedDisksAreStagedForAReturningSession(t *testing.T) {
 	joined := returning
 	joined.Blocks = true
 	disks, stateData, parkData = saved()
+	if err := joined.StageSaved(ctx, dirs, disks); err == nil {
+		t.Fatal("a checkout with no digest of its blocks went out in blocks")
+	}
+	disks.CheckoutBlocks = artifact.Digest{9}
 	if err := joined.StageSaved(ctx, dirs, disks); err != nil || stateData.Len() != 0 || parkData.Len() != 0 {
 		t.Fatalf("the stage in blocks = %v, with %d bytes of state and %d of the checkout unread", err, stateData.Len(), parkData.Len())
 	}
-	if s := b.steps(t, 2)[1]; !bytes.Equal(s.bytes, want) || !s.committed || s.header.Blocks != artifact.BlockSize {
+	if s := b.steps(t, 2)[1]; !bytes.Equal(s.bytes, want) || !s.committed || s.header.Blocks != artifact.BlockSize || s.header.Park.Digest != hex.EncodeToString(disks.CheckoutBlocks[:]) {
 		t.Fatalf("the saved disks brought %d bytes in blocks of %d, committed %v", len(s.bytes), s.header.Blocks, s.committed)
 	}
 
@@ -278,7 +282,7 @@ func TestAMachineOutOfDiskIsNamedToTheReturningSession(t *testing.T) {
 	sum := sha256.Sum256(state)
 	returning := sshd.FirstCheckout{
 		Links: b.links, Scope: b.scope, Order: b.row, Run: "run-1", Generation: 3, Create: "create-3",
-		Checkout: &hostpb.CheckoutStage{PackDigest: "sha256:" + hex.EncodeToString(sum[:]), Commit: strings.Repeat("c", 40)}, PackSize: 1,
+		Checkout: &hostpb.CheckoutStage{PackDigest: "sha256:" + hex.EncodeToString(sum[:]), Commit: strings.Repeat("c", 40), Branch: "cloudfield/run-1", BaseBranch: "main", Target: "/workspace/app"}, PackSize: 1,
 		Pack:   func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("p")), nil },
 		Check:  func(context.Context) error { return nil },
 		Blocks: true,
@@ -286,7 +290,7 @@ func TestAMachineOutOfDiskIsNamedToTheReturningSession(t *testing.T) {
 	send := func(data io.Reader) error {
 		point := artifact.Point{Size: int64(len(state)), Disk: sum}
 		return returning.StageSaved(ctx, nil, workerrecovery.Restore{
-			Point: point, State: data, Park: &artifact.Park{Point: point, Checkout: "run-1"}, Checkout: bytes.NewReader(state),
+			Point: point, State: data, Park: &artifact.Park{Point: point, Checkout: "run-1"}, Checkout: bytes.NewReader(state), CheckoutBlocks: sum,
 		})
 	}
 	if err := send(bytes.NewReader(state[:artifact.BlockSize])); err == nil || !errors.Is(err, io.EOF) {

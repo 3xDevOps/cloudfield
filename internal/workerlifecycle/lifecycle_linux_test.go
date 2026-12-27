@@ -211,6 +211,8 @@ type placer struct {
 	reservation workerplacement.Reservation
 	reserved    bool
 	selects     int
+	// other has the reservation be for another VM than is asked for.
+	other bool
 	// settled counts the creates stored as made on a worker's record.
 	settled int
 	// abandoned counts the creates closed before they left.
@@ -250,6 +252,9 @@ func (p *placer) Settle(string, int64) (workerplacement.Reservation, error) {
 func (p *placer) Select(context.Context, workerplacement.Want, *hostpb.HostSpec) (workerplacement.Reservation, error) {
 	if errors.Is(p.err, workerplacement.ErrExpired) {
 		return workerplacement.Reservation{}, p.err
+	}
+	if p.other {
+		return workerplacement.Reservation{}, fmt.Errorf("%w: with another spec", workerplacement.ErrReserved)
 	}
 	p.selects++
 	return p.reservation, nil
@@ -1161,6 +1166,49 @@ func TestHostsMakesAReleasedSessionFromItsRelease(t *testing.T) {
 	}
 	if len(f.saved) != 1 || f.saved[0] != src || len(again.saved) != 1 || again.saved[0] != src || len(f.placer.created) != 1 {
 		t.Fatalf("saved stages %+v then %+v, creates %d; want the recorded release each time and one create", f.saved, again.saved, len(f.placer.created))
+	}
+}
+
+// A generation whose start failed, and that is asked for again with another
+// spec, is given up once its worker discarded what was staged, and the next
+// one is made. It stays while the worker does not answer, and one whose
+// create may have left is not touched.
+func TestAGenerationReservedForAnotherVMIsGivenUp(t *testing.T) {
+	t.Parallel()
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 2}
+	f := newFixture(t)
+	f.records.placements[testRun], f.records.made = placing, 1
+	f.records.source = &store.WorkerReturn{Generation: 1, Worker: "worker-a", Operation: "release-1", Digest: [32]byte{7}, Wake: 3}
+	f.placer.reservation, f.placer.reserved, f.placer.other = selected(2), true, true
+	hosts := Hosts{Life: f.life, Class: "std", EndBy: func(now time.Time) time.Time { return now.Add(time.Hour) }}
+	create := func(generation int64) error {
+		_, err := hosts.Call(t.Context(), noWorker, &hostpb.CallRequest{OpId: "op", RunId: string(testRun), Generation: generation, Op: "create", Spec: &hostpb.HostSpec{}})
+		return err
+	}
+	f.unstageErr = errors.New("no link")
+	if err := create(2); !errors.Is(err, ErrUnsettled) || errors.Is(err, vm.ErrGivenUp) {
+		t.Fatalf("create while the worker does not answer: %v; want ErrUnsettled", err)
+	}
+	f.want(t, placing)
+	f.unstageErr = nil
+	if err := create(2); !errors.Is(err, vm.ErrGivenUp) || !f.unstaged[1].Closed {
+		t.Fatalf("create with another spec: %v, discards %+v; want ErrGivenUp and the closed create discarded", err, f.unstaged)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 2})
+	f.placer.reservation, f.placer.other = selected(3), false
+	if err := create(3); err != nil || len(f.saved) != 1 {
+		t.Fatalf("create of the next generation: %v, with %d stages", err, len(f.saved))
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 3})
+
+	f = newFixture(t)
+	f.records.placements[testRun], f.records.made = placing, 1
+	f.records.source = &store.WorkerReturn{Generation: 1}
+	f.placer.reservation, f.placer.reserved, f.placer.other = selected(2), true, true
+	f.placer.reservation.Create.State = hostcall.StatusInterrupted
+	hosts.Life = f.life
+	if err := create(2); errors.Is(err, vm.ErrGivenUp) || len(f.unstaged) != 0 {
+		t.Fatalf("a create that may have left: %v, with %d discards", err, len(f.unstaged))
 	}
 }
 

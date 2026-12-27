@@ -55,7 +55,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodRunRelaunch:   runResultKept,
 	protocol.MethodRunResume:     runResultKept,
 	protocol.MethodRunModeSwitch: runResultKept,
-	protocol.MethodRunLaunch: keepPaths(under("run.", runKept), "replayed skipped_fallback_accounts[].error",
+	protocol.MethodRunLaunch: keepPaths(under("run.", runKept), "replayed",
 		under("waiting.", "id workspace_id state created_at expires_at ended_at attempts passed"),
 		under("limits.", "cpus memory_bytes pids"), under("limits_asked.", "cpus memory_bytes pids")),
 	protocol.MethodTemplateLaunch:   keepPaths(under("run.", runKept), "replayed base_checked_at"),
@@ -96,7 +96,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodWatchCreate:      keepPaths(under("watch.", watchKept)),
 	protocol.MethodWatchUpdate:      keepPaths(under("watch.", watchKept)),
 	protocol.MethodWatchDelete:      keepPaths(),
-	protocol.MethodAttentionList:    keepPaths("read_at", under("items[].", attentionKept), under("defaulted[].", attentionKept)),
+	protocol.MethodAttentionList:    keepPaths("read_at", under("items[].", attentionKept), under("optional[].", attentionKept), under("defaulted[].", attentionKept)),
 	protocol.MethodAttentionRequest: keepPaths("run_id options"),
 	protocol.MethodRunCloseCheck: keepPaths(under("runs[].", `run_id merged_pull_request warnings[].count
 		warnings[].number warnings[].unconfirmed warnings[].other_sessions`)),
@@ -112,7 +112,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodPresenceRoster:         keepPaths(under("members[].", "member_id state watching[] last_seen")),
 	protocol.MethodQuestionAnswer:         keepPaths("state version delivery"),
 	protocol.MethodQuestionDismiss:        keepPaths("state version delivery"),
-	protocol.MethodAccountList:            keepPaths("accounts[].id accounts[].pending shared_with[].id shared_with[].pending"),
+	protocol.MethodAccountList:            keepPaths("accounts[].id accounts[].pending"),
 	protocol.MethodAgentLoginRename:       keepPaths(),
 	protocol.MethodMemberInvitationRevoke: keepPaths(),
 	protocol.MethodMemberColor:            keepPaths(under("member.", memberKept)),
@@ -120,9 +120,9 @@ var kept = map[string]fieldSet{
 	protocol.MethodMemberRename:           keepPaths(under("member.", memberKept)),
 	protocol.MethodMemberList:             keepPaths(under("members[].", memberKept), "merged_into"),
 	protocol.MethodMemberDeviceList:       keepPaths(under("devices[].", "id member_id status created_at last_seen_at")),
-	protocol.MethodAgentList: keepPaths(under("agents[].", `installed enhanced_installed switchable unwindable side_questions
+	protocol.MethodAgentList: keepPaths(under("agents[].", `installed enhanced_installed switchable requires_new_vm unwindable side_questions
 		standard_side_questions assistant_side_questions login_found login_blocks_launch enhanced_default api_key_login
-		sign_in_sandbox login_missing own_account_only`)),
+		sign_in_sandbox`)),
 	protocol.MethodGrantGet:    keepPaths(under("grant.", grantKept), under("ceiling.", ceilingKept), "pause.paused_at pause.via"),
 	protocol.MethodGrantRevoke: keepPaths(under("grant.", grantKept)),
 	protocol.MethodCeilingGet: keepPaths(under("ceiling.", ceilingKept), under("pause.", scopePauseKept),
@@ -163,8 +163,8 @@ var kept = map[string]fieldSet{
 	protocol.MethodFilesFind:                keepPaths("truncated"),
 	protocol.MethodConnectorList:            keepPaths("sign_in"),
 	protocol.MethodSlackStatus:              keepPaths("configured connected"),
-	protocol.MethodAgentLoginList: keepPaths("share_new sign_in.console sign_in.ends_at",
-		under("logins[].", "per_use automatic shared usage_credits usage_limit position credits_refused_until using_credits_at")),
+	protocol.MethodAgentLoginList: keepPaths("sign_in.console sign_in.ends_at",
+		under("logins[].", "per_use automatic position")),
 	protocol.MethodHostList: keepPaths(under("hosts[].", `id sessions session_cap protocol round_trip_ms needs_update home_allowed
 		link_since refusal_at second_connection_at report_at joined_at
 		report.mem_total_bytes report.mem_available_bytes report.mem_floor_bytes report.stall_avg60 report.stall_measured
@@ -290,10 +290,10 @@ var labels = map[string]fieldSet{
 	protocol.MethodMemberRename:      keepPaths("member.display_name"),
 	protocol.MethodMemberList:        keepPaths("members[].display_name"),
 	protocol.MethodServerInfo:        keepPaths("member.display_name"),
-	protocol.MethodAccountList:       keepPaths("accounts[].display_name shared_with[].display_name"),
+	protocol.MethodAccountList:       keepPaths("accounts[].display_name"),
 	protocol.MethodInsightsGet:       keepPaths("by_workspace[].name outcomes.members[].display_name"),
 	protocol.MethodAttentionList: keepPaths("items[].question.pictures_requested.by_name",
-		"defaulted[].question.pictures_requested.by_name"),
+		"optional[].question.pictures_requested.by_name", "defaulted[].question.pictures_requested.by_name"),
 	protocol.MethodAgentLoginList: keepPaths("logins[].name sign_in.name"),
 	protocol.MethodTemplateList:   keepPaths("templates[].name"),
 	protocol.MethodTemplateSave:   keepPaths("template.name"),
@@ -329,7 +329,7 @@ const runKept = `id workspace_id member_id account_member_id launched_by request
 	profile_snapshot_id status prompt_policy branch_source
 	created_at started_at finished_at status_changed_at archived_at review_changed_at last_commit_at
 	oldest_unacked_at base_checked_at asleep_since waking_since wake_error_since needs_you_since wait.verified_at
-	account_login_per_use task_bytes subsessions.finished subsessions.failed open_subsessions acp status_seq no_fallback paused resume_waiting
+	account_login_per_use task_bytes subsessions.finished subsessions.failed open_subsessions acp status_seq paused resume_waiting
 	asleep_saved asleep_in_memory waking conversation_resumable protected outcome_unseen finish_unopened
 	unanswered_questions unacked_messages detached repos[].primary
 	machine.id machine.state machine.since machine.saved_at
@@ -362,7 +362,7 @@ const notificationKept = "id watch_id created_at"
 
 // attentionKept are an attention item's kept fields: a room message by its
 // sender, and a session's question by its tree.
-const attentionKept = `kind run_id workspace_id since request.carry message.id message.body message.from message.via
+const attentionKept = `kind run_id workspace_id since status_seq status_changed_at request.carry message.id message.body message.from message.via
 	question.text question.source question.options[].label question.reason question.version question.current_dirty
 	question.options[].pictures[].verified question.options[].pictures[].width question.options[].pictures[].height
 	question.options[].pictures[].expired question.in_person question.ended question.to_parent question.answers

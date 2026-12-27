@@ -38,7 +38,7 @@ import { createMessagesSlice, messageListViewed, type MessagesSlice } from '@/st
 import { createViewContextSlice, type ViewContextSlice } from '@/store/view-context'
 import { createWatchesSlice, type WatchesSlice } from '@/store/watches'
 import { createWorkflowSignalsSlice, type WorkflowSignalsSlice } from '@/store/workflow-signals'
-import { createEndedItemsSlice, type EndedItemsSlice } from '@/store/ended-items'
+import { createAttentionItemsSlice, type AttentionItemsSlice } from '@/store/attention-items'
 import { useKeptAnswers } from '@/store/kept'
 import {
   createUiSlice,
@@ -105,7 +105,7 @@ export type RootState = ServerSlice &
   AssistantSlice &
   ViewContextSlice &
   WorkflowSignalsSlice &
-  EndedItemsSlice &
+  AttentionItemsSlice &
   UiSlice
 
 /** Only view preferences survive a reload; server data is re-hydrated. */
@@ -201,7 +201,7 @@ export function createRootStore() {
         ...createAssistantSlice(...a),
         ...createViewContextSlice(...a),
         ...createWorkflowSignalsSlice(...a),
-        ...createEndedItemsSlice(...a),
+        ...createAttentionItemsSlice(...a),
         ...createUiSlice(...a),
       }),
       {

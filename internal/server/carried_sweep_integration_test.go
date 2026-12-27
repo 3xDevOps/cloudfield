@@ -28,7 +28,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
-	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -219,6 +218,7 @@ var sweepParams = map[string]any{
 	protocol.MethodRunGitLog:               protocol.RunGitLogParams{},
 	protocol.MethodRunGitPush:              protocol.RunGitPushParams{},
 	protocol.MethodRunGitStatus:            protocol.RunGitStatusParams{},
+	protocol.MethodRunHarnessSwitch:        protocol.RunHarnessSwitchParams{Harness: "fake", CarryContext: true},
 	protocol.MethodRunHeld:                 sweepIDs{},
 	protocol.MethodRunInject:               protocol.RunInjectParams{Message: "zebu message"},
 	protocol.MethodRunCaptureFeedback:      protocol.RunCaptureFeedbackParams{EvidencePacketID: "evp-zebu", ArtifactID: "art-zebu", Note: "zebu note", IdempotencyKey: "zebu-notes"},
@@ -358,15 +358,15 @@ func init() {
 		},
 		"ends the caller's own access, and with it the rest of its sweep": {
 			protocol.MethodWorkspaceAccessRevoke, protocol.MethodGrantRevoke, protocol.MethodMemberDeviceRevoke,
-			protocol.MethodAccountRevoke, protocol.MethodConnectorRevoke, protocol.MethodMemberIdentityRemove,
+			protocol.MethodConnectorRevoke, protocol.MethodMemberIdentityRemove,
 		},
 		"changes the push routing the sweep's push row reads": {protocol.MethodNotifyPrefsSet},
-		"acts on the caller's own agents, their sign-ins and who may use the caller's account; it names no session " +
+		"acts on the caller's own agents, and their sign-ins; it names no session " +
 			"and answers with logins, models or an agent definition": {
 			protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginCancel,
 			protocol.MethodAgentLoginCheck, protocol.MethodAgentLoginList, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginRemove,
-			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginShare, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit, protocol.MethodAgentModels,
-			protocol.MethodAgentRegister, protocol.MethodAgentRemove, protocol.MethodAccountShare,
+			protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentModels,
+			protocol.MethodAgentRegister, protocol.MethodAgentRemove,
 		},
 		"exports or imports the caller's own sign-ins, preferences, memory and agent files as one file; it names no session": {
 			protocol.MethodMemberSignInsExport, protocol.MethodMemberSignInsImport, protocol.MethodMemberImport,
@@ -468,7 +468,6 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodWorkspaceAccessRevoke:         protocol.WorkspaceAccessResult{},
 	protocol.MethodGrantRevoke:                   protocol.GrantResult{},
 	protocol.MethodMemberDeviceRevoke:            protocol.MemberDeviceResult{},
-	protocol.MethodAccountRevoke:                 struct{}{},
 	protocol.MethodConnectorRevoke:               protocol.ConnectorRevokeResult{},
 	protocol.MethodMemberIdentityRemove:          protocol.MemberIdentityRemoveResult{},
 	protocol.MethodNotifyPrefsSet:                protocol.NotifyPrefs{},
@@ -482,13 +481,9 @@ var sweepSkipResults = map[string]any{
 	protocol.MethodAgentLoginRemove:              struct{}{},
 	protocol.MethodAgentLoginRename:              struct{}{},
 	protocol.MethodAgentLoginResult:              protocol.AgentLogin{},
-	protocol.MethodAgentLoginShare:               struct{}{},
-	protocol.MethodAgentLoginUsageCredits:        struct{}{},
-	protocol.MethodAgentLoginUsageLimit:          struct{}{},
 	protocol.MethodAgentModels:                   protocol.AgentModelsResult{},
 	protocol.MethodAgentRegister:                 protocol.AgentRegisterResult{},
 	protocol.MethodAgentRemove:                   protocol.AgentRemoveResult{},
-	protocol.MethodAccountShare:                  struct{}{},
 	protocol.MethodMemberSignInsExport:           protocol.MemberSignInsExportResult{},
 	protocol.MethodMemberSignInsImport:           protocol.MemberSignInsImportResult{},
 	protocol.MethodMemberImport:                  protocol.MemberImportResult{},
@@ -556,8 +551,9 @@ var sweepWrites = map[string]string{
 	protocol.MethodRunResume: "lifecycle", protocol.MethodRunWake: "lifecycle", protocol.MethodRunRelaunch: "lifecycle",
 	protocol.MethodRunStartElsewhere: "lifecycle",
 	protocol.MethodRunInterrupt:      "lifecycle", protocol.MethodRunACPCancel: "lifecycle", protocol.MethodRunWaitCancel: "lifecycle",
-	protocol.MethodRunModeSwitch: "lifecycle", protocol.MethodRunUnwind: "lifecycle", protocol.MethodRunSubscriptionSwitch: "lifecycle",
-	protocol.MethodRunOptionSet: "lifecycle", protocol.MethodRunACPSetOption: "lifecycle",
+	protocol.MethodRunModeSwitch: "lifecycle", protocol.MethodRunHarnessSwitch: "lifecycle", protocol.MethodRunUnwind: "lifecycle",
+	protocol.MethodRunSubscriptionSwitch: "lifecycle",
+	protocol.MethodRunOptionSet:          "lifecycle", protocol.MethodRunACPSetOption: "lifecycle",
 	protocol.MethodQuestionAnswer: "answers", protocol.MethodQuestionDismiss: "answers", protocol.MethodRunInputAnswer: "answers",
 	protocol.MethodRunInputRespond: "answers", protocol.MethodRunRoomDecide: "answers", protocol.MethodRunRoomResolve: "answers",
 	protocol.MethodRunRoomTakeBack: "answers", protocol.MethodAssistantConfirm: "answers",
@@ -786,16 +782,13 @@ func TestCarriedTextSweep(t *testing.T) {
 		return m
 	}
 	cy, di, eve := member("Cy", domain.RoleCollaborator), member("Di", domain.RoleCollaborator), member("Eve", domain.RoleCollaborator)
-	if _, err := srv.srv.db.ShareAccount(ctx, e.ada.id, eve.ID); err != nil {
-		t.Fatalf("Ada shares her account with Eve: %v", err)
-	}
 	if err := srv.srv.db.SetWorkspaceQuestions(ctx, e.ws.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	// The controller's pushes wait in their digest, due a day from now,
-	// where the sweep reads them.
+	// Quiet hours keep the blocking question in the controller's digest for inspection.
+	quiet := time.Now().UTC()
 	if err := srv.srv.db.PutNotifyPrefs(ctx, di.ID, store.NotifyPrefs{Push: true, Level: protocol.NotifyBlockers,
-		DigestAt: time.Now().UTC().Add(-time.Minute).Format("15:04"), DigestTZ: "UTC"}); err != nil {
+		QuietStart: quiet.Add(-time.Hour).Format("15:04"), QuietEnd: quiet.Add(time.Hour).Format("15:04"), QuietTZ: "UTC"}); err != nil {
 		t.Fatal(err)
 	}
 	ada, _ := srv.control(t, e.ada.key)
@@ -950,7 +943,7 @@ func TestCarriedTextSweep(t *testing.T) {
 			{Text: question, CoordQuestionChoice: protocol.CoordQuestionChoice{
 				Options: []protocol.CoordQuestionOption{{ID: "quokkawait", Label: "quokkawait"}, {ID: "quokkago", Label: "quokkago"}},
 				Pick:    "quokkago", Default: "quokkawait",
-				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyFYI,
+				DeadlineMinutes: protocol.CoordMaxQuestionDeadline, Urgency: protocol.QuestionUrgencyBlocking,
 			}},
 			// A question that took its default: its controller reads that
 			// it went ahead on its default, its owner the default's label.
@@ -979,9 +972,6 @@ func TestCarriedTextSweep(t *testing.T) {
 	rootRun, err := srv.srv.db.GetRun(ctx, domain.RunID(root.ID))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if err = fallback.ResolveRunLogin(ctx, srv.srv.db, eve.ID, rootRun, nil); err != nil {
-		t.Fatalf("Eve may not use the root's login: %v", err)
 	}
 	// A start its owner allowed failed, with an error that names what the
 	// session wrote; the next request to start shows it.
@@ -1127,7 +1117,7 @@ func TestCarriedTextSweep(t *testing.T) {
 	resolved := time.Now()
 	prWaits[0].Detail, prWaits[0].WaitState, prWaits[0].Outcome = transcript+"check failed", protocol.WaitResolved, "failed"
 	prWaits[0].ResolvedAt, prWaits[0].DeliveryNextAt = &resolved, &resolved
-	if _, err = srv.srv.db.CommitRunWait(ctx, prWaits[0], nil); err != nil {
+	if err = srv.srv.db.CommitRunWait(ctx, prWaits[0], nil); err != nil {
 		t.Fatalf("plant the checks of the root's pull request: %v", err)
 	}
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
@@ -1479,7 +1469,7 @@ func TestCarriedTextSweep(t *testing.T) {
 		{"a workspace admin's Assistant", srv.srv.ssh.AssistantLocal(e.bo.id), e.bo.id, false, true},
 		{"another member's connector", srv.srv.ssh.ConnectorLocal(sshd.ConnectorGrant{Member: cy.ID}, "con-sweep", "ChatGPT",
 			[]string{sshd.ConnectorScopeRead, sshd.ConnectorScopeWrite, sshd.ConnectorScopeControl}), cy.ID, false, false},
-		{"the Assistant of a member the owner shares her account with", srv.srv.ssh.AssistantLocal(eve.ID), eve.ID, false, true},
+		{"the Assistant of another collaborator", srv.srv.ssh.AssistantLocal(eve.ID), eve.ID, false, true},
 	}
 	var leaks []string
 	agentLeak := func(pass, who, where, text string) {

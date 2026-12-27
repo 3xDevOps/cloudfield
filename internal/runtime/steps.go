@@ -73,6 +73,24 @@ func StepAt(ctx context.Context, name string, at time.Time) {
 	s.last = at
 }
 
+type untimedKey struct{}
+
+// WithUntimed returns a context in which Untimed calls pause, which stops
+// the time limit of what ctx is of until the func it returned is called.
+func WithUntimed(ctx context.Context, pause func() (resume func())) context.Context {
+	return context.WithValue(ctx, untimedKey{}, pause)
+}
+
+// Untimed keeps what is done until resume from the time limit WithUntimed's
+// caller set. What takes as long as its size and a network make it calls
+// this, and has a limit of its own.
+func Untimed(ctx context.Context) (resume func()) {
+	if pause, _ := ctx.Value(untimedKey{}).(func() func()); pause != nil {
+		return pause()
+	}
+	return func() {}
+}
+
 // Within records name as d of a step already recorded, after the steps so
 // far. It ends no step: the next one still covers everything since the last.
 func Within(ctx context.Context, name string, d time.Duration) {

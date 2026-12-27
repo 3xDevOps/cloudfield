@@ -202,7 +202,13 @@ func TestRunActivityFollowsWhatTheRunWaitsOn(t *testing.T) {
 		}, domain.RunNeedsAttention, domain.ActivityWaiting, stalledReasonPrefix},
 		{"an Enhanced turn interrupted", func() {
 			report(agentstatus.Report{State: agentstatus.Idle, Reason: acpInterruptedReason})
-		}, domain.RunNeedsAttention, domain.ActivityNeedsYou, acpInterruptedReason},
+		}, domain.RunNeedsAttention, domain.ActivityWaiting, acpInterruptedReason},
+		{"a permission outranks an interruption", func() {
+			report(permissionInput("open"))
+		}, domain.RunNeedsAttention, domain.ActivityNeedsYou, turnEndedReason},
+		{"the permission closed", func() {
+			report(permissionInput("close"))
+		}, domain.RunNeedsAttention, domain.ActivityWaiting, acpInterruptedReason},
 		{"an Enhanced turn stopped at its token limit", func() {
 			report(working)
 			nextActivity(t, sub, run.ID, &seq)

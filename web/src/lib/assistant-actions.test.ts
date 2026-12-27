@@ -256,7 +256,7 @@ describe('assistantView', () => {
 
     it('shows a merge GitHub refused as failed, and one it queued as queued', () => {
       const merge = (status: WorkItem['status'], result: unknown): Partial<WorkItem> => ({ id: '1:t0', name: 'aether_pr_merge', status, input: { run_id: 'r1', number: 42 }, result })
-      const names = { run: () => undefined, workspace: () => undefined, agent: () => undefined, sharer: () => undefined }
+      const names = { run: () => undefined, workspace: () => undefined, agent: () => undefined, accountOwner: () => undefined }
       const { records, rows } = notices(1, record({ method: 'run.pr.merge', target: { run_id: 'r1' }, outcome: 'succeeded' }))
       const [refused] = assistantView([block(merge('failed', 'GitHub did not merge pull request #42: required checks failed')), ...rows], [], { records, calls: new Map() }).actions
       expect([refused!.state, refused!.error]).toEqual(['failed', 'GitHub did not merge pull request #42: required checks failed'])
@@ -299,7 +299,7 @@ describe('assistantView', () => {
 })
 
 describe('the lifecycle, pull request and memory tools', () => {
-  const names = { run: () => undefined, workspace: () => undefined, agent: () => undefined, sharer: () => undefined }
+  const names = { run: () => undefined, workspace: () => undefined, agent: () => undefined, accountOwner: () => undefined }
   const confirm = (method: string) => ({ id: method, method, summary: '', params: {}, created_at: at, expires_at: at })
 
   it.each([
@@ -394,7 +394,7 @@ describe('the reads behind assistant-access', () => {
 
 describe('launchLine', () => {
   it('names a launch\'s agent and model from the tool\'s own inputs', () => {
-    const names = { run: () => undefined, workspace: () => 'api', agent: () => 'Claude Code', sharer: () => undefined }
+    const names = { run: () => undefined, workspace: () => 'api', agent: () => 'Claude Code', accountOwner: () => undefined }
     const [launched] = assistantView([block({ id: '1:t0', name: 'aether_launch_session', input: { workspace_id: 'ws1', harness: 'claude', model: 'opus', task: 'x' }, result: { run_id: 'r1' } })], []).actions
     expect(launchLine(launched!, names)).toBe('session / api / Claude Code opus')
   })
@@ -435,7 +435,7 @@ it("keeps today's tool rows", () => {
     workspace: (id) => (id === 'ws1' ? 'Shop' : undefined),
     agent: (name) => (name === 'claude' ? 'Claude Code' : undefined),
     run: (id) => (id === 'r1' ? 'Fix login' : undefined),
-    sharer: () => undefined,
+    accountOwner: () => undefined,
   }
   for (const row of todaysToolRows) {
     const found = target(row.tool, row.input, row.result) ?? null

@@ -17,9 +17,9 @@ To install a tool for future sessions, use your
 [environment](environments.md#install-tools-in-your-environment) and choose
 **Save environment** for system packages.
 
-**Developer nightly.** These builds for rapid iteration also let you
-[turn off the Assistant](#turn-it-off), ask [side questions](#side-questions),
-manage [grants](#grants-and-pause) and choose a [model](#model).
+You can also [turn off the Assistant](#turn-it-off), ask
+[side questions](#side-questions), manage [grants](#grants-and-pause) and
+choose a [model](#model).
 
 ## Where it runs
 
@@ -324,8 +324,8 @@ The list names each rule, each grant by workspace and version, revoked,
 expired and observe-only grants as well, and auto-approval. A rule or
 grant in a workspace you no longer reach is listed without the workspace.
 An item says what stops it even after you resume: your
-[Pause](#grants-and-pause), a revoked grant in the rule's workspace, an
-account no longer shared with you, or a workspace you no longer reach.
+[Pause](#grants-and-pause), a revoked grant in the rule's workspace, or a
+workspace you no longer reach.
 Resuming is all or nothing and lifts only the hold; revoke what you do not
 want first. The resume is refused while the assistant is off. If anything
 the list shows changed since you printed it, or you turned the assistant
@@ -355,25 +355,10 @@ Codex. An agent is ready when you signed it in for the assistant; a sign-in in
 your environment does not count, because your sessions can change it. A row that
 is not ready says `Not signed in for the assistant` and has **Sign in**.
 
-**Developer nightly.** Open the Assistant and choose **Sign in** beside Claude
+Open the Assistant and choose **Sign in** beside Claude
 Code or Codex. Close the panel to continue without the Assistant.
-**On v0.10.0**, the first time you open the panel, while no agent has ever
-been signed in for the assistant, the panel starts the sign-in of the first agent the server
-lists, Claude Code before Codex. It never starts one on its own again: the
-server reports `sign_in_recorded` in the assistant status once any agent's
-sign-in has begun (`<data>/assistant/<member>/signin/started`, kept when a
-sign-in is abandoned or forgotten), and the dashboard starts at most one per
-page load.
-Otherwise select **Sign in** on a row.
 
-On **v0.10.0**, follow the steps for the agent you chose.
-
-- **Claude Code** - Select **Open Claude sign-in**. Sign in and paste the
-  code from the browser into **Paste the code**. Select **Send code**.
-- **Codex** - Select **Copy code**, then **Open Codex sign-in**.
-  Enter that code in the browser and complete sign-in.
-
-**Developer nightly.** Use **Open sign-in page** or **Copy link**. For Claude
+Use **Open sign-in page** or **Copy link**. For Claude
 Code, use **Paste code** in the panel. For Codex, copy the code from the
 sign-in terminal.
 
@@ -556,9 +541,7 @@ The check only reads the file. It never refreshes, writes, or locks it, and the
 refresh token stays where it is. The result is information only: it gates no
 start, and the assistant's own recorded account stays the one every start
 checks. Your sessions can rewrite the environment's login, so a match says only
-what the file holds now. A session on a
-[shared account](security.md#account-sharing) uses the owner's login instead of
-yours; the check reads yours.
+what the file holds now. The check reads your home login, not a named login.
 
 The first conversation uses the first ready agent, Claude Code before Codex. A
 conversation keeps its agent, because another agent cannot continue it. If that
@@ -603,7 +586,7 @@ when it is your own session and no one controls it. Otherwise it waits about 45
 seconds for the member in control to approve or deny it. The assistant holds
 no control lease: a message, room post or mode switch from it that sets
 `control_session_id` or `control_generation` to a non-empty value is refused
-before any card. So is a room post from it that
+before any card. So is a message or room post from it that
 [mentions a teammate](local-gateway.md#mention-a-teammate).
 
 A message the assistant sends into a session (`run.inject`), or posts to its
@@ -651,12 +634,9 @@ The assistant launches a clear request without asking "shall I?" first; the
 approval card, or the transcript under auto-approval, shows the task. It asks
 one short question only when the goal, the workspace or a must-not is unclear.
 What you say in the message beats launch picks, which beat saved defaults,
-which beat what you used before. It uses the account you chose or saved,
-without asking again, while launch options still show it as usable (on a server
-without launch options, only an account you named, else your own), and says
-which account the session used and any fallback it took. When a saved agent, model
-or account is no longer usable, it says why and asks instead of launching on
-another.
+which beat what you used before. It launches on your account. When a saved
+agent or model is no longer usable, it says why and asks instead of launching
+with another.
 
 ## What it sees
 
@@ -925,7 +905,7 @@ page, without credential files. The assistant reads the title, cut at 600
 characters, and each check name, check app and file path, cut at 200, as
 untrusted text. Name a session (`run_id`) for the latest pull
 request it recorded, which needs what `run.pr.feedback` on that session needs:
-you see the session, and its agent login is yours or shared with you. Or name
+you see the session, and its agent login is yours. Or name
 a `repository` and `number` in the GitHub origin of a workspace you can see;
 any other repository answers `not found: only a workspace's own repository`.
 Every read uses your own GitHub sign-in, read again on each call, so signing
@@ -1039,7 +1019,7 @@ Save your environment as a new image; new sessions and terminals start from it
 ```
 
 A launch card instead lists what starts: the kind, workspace, agent with model
-and mode, the effort when set, the permission tier, the account, the fallback when that account's usage runs out, the
+and mode, the effort when set, the permission tier, the account, the
 task, and how you hear back. Its title names the
 [permission tier](security.md#permission-tiers) when the launch sets one, from
 your request or your saved choices, as in `Launch claude (acp) in api,
@@ -1048,22 +1028,10 @@ parameters fill in. When the assistant gives a one-line reason for a launch,
 the card shows it as a **Reason** row above the rest. The assistant fills what you did not say from
 your [saved launch choices](teams.md#saved-launch-choices). The server reads
 those choices for the card and compares the launch with them: **Matches your
-saved defaults** names each of agent, mode, model, account, fallback and
+saved defaults** names each of agent, mode, model and
 permission tier the launch sets as you saved it, and **Saved mode not used**
 (or agent, model) names what the launch asks for instead of a saved one, or
-that it leaves it to Cloudfield's default. A saved account a
-teammate no longer shares with you fails the launch with the server's reason
-rather than starting it on your own. With nothing saved, the assistant
-launches on your own account with automatic [usage
-fallback](teams.md#usage-fallback): if your account is nearly out of quota, the
-session starts on an account shared with you. With [auto-approval](#auto-approval)
-on, such a launch still asks while any account is shared with you, even when
-you saved automatic fallback: it also covers accounts shared after you saved
-it. One that names its account or its fallback order or sets no fallback, in
-the request or in your saved choices, passes without a card. For automatic
-fallback on one launch while you saved an order or no fallback, ask for it:
-the assistant launches with `saved_defaults: "ignore"` and the other choices
-spelled out.
+that it leaves it to Cloudfield's default.
 
 When you ask it to keep a choice for next time ("from now on use codex"), the
 assistant saves it with `aether_save_launch_defaults`, behind a card that
@@ -1105,7 +1073,7 @@ the card itself approves.
   minutes; approving it in that time hands the result to the assistant.
   **Stop**, the turn ending or the tool call hanging up stops the wait but
   leaves the card open until it expires.
-- A card from a connector turn (ChatGPT, Claude) does not wait: the call
+- A card from a remote MCP connector turn does not wait: the call
   returns `Waiting for approval as card <id>; ...` at once and the card stays
   open for 24 hours. In a connector turn, a call the connector's scopes do not
   cover always shows a card, even with auto-approval on.
@@ -1157,9 +1125,9 @@ A card that could become a rule shows four buttons. The third is the
 server's wording of exactly what the rule covers:
 
 ```text
-Launch claude (acp) in api, no fallback: "Fix the flaky login test"
+Launch claude (acp) in api: "Fix the flaky login test"
   [Decline]  [Approve]
-  [Always approve launches of Claude Code (Enhanced) in api on your account, permission default, no fallback, for any task]
+  [Always approve launches of Claude Code (Enhanced) in api on your account, permission default, for any task]
   [Approve everything from now on]
 ```
 
@@ -1172,7 +1140,7 @@ key passes without asking and is recorded as `Auto-approved by rule <id>:
 
 | Card | The rule's key |
 | --- | --- |
-| `run.launch` | workspace, agent, account (yours or one named teammate's), mode, model, effort, permission tier, and whether fallback is off |
+| `run.launch` | workspace, agent, mode, model, effort and permission tier |
 | `run.inject`, `run.kill` | workspace, your own sessions only |
 | `env.save` | your environment |
 
@@ -1184,9 +1152,7 @@ launches that leave it to the agent's default.
 These cards never offer a rule, and a rule never passes them:
 
 - Messaging or stopping another member's session.
-- A launch with automatic [usage fallback](teams.md#usage-fallback) while
-  any account is shared with you, or with a fallback order, extra
-  repositories, a subsession setting or resource limits.
+- A launch with extra repositories, a subsession setting or resource limits.
 - A card whose text holds one of your saved [preferences](#preferences).
 - With `assistant-actions` on, a launch with a Linear issue and every other
   card in [What the Assistant does on a card](assistant-actions.md).
@@ -1217,8 +1183,8 @@ rule-7k2m9q4xbd  created 2026-11-03 14:02, 3 uses, last 2026-11-03 16:40
   from: Launch claude (acp) in api: "Fix the flaky login test"
 ```
 
-A rule whose workspace was removed, or whose teammate's account is no
-longer shared with you, stops passing cards and is listed as `Inactive: <reason>`. Merging two members
+A rule whose workspace was removed stops passing cards and is listed as
+`Inactive: <reason>`. Merging two members
 keeps the survivor's rules and does not move the absorbed member's.
 
 After you approve three cards of one kind in a row, the next card of that
@@ -1401,12 +1367,6 @@ not covered   the assistant's own shell and file tools, which never ask
 
 - Messaging or stopping another member's session always asks, with the owner named
   on the card.
-- A launch that names a teammate's shared account itself, to run on or in its
-  fallback order, or uses the shared account you saved as your default, passes
-  without a card; the transcript note names the account and its owner.
-- A launch with automatic [usage fallback](teams.md#usage-fallback) while any
-  account is shared with you always asks, since it may move to an account
-  nobody chose, even when automatic is the fallback you saved.
 - A change applies to the live session at once. The assistant cannot change the
   setting.
 - Every auto-approved action is still recorded in the transcript as
@@ -1493,11 +1453,12 @@ not ask for updates. You are told when the session:
 | --- | --- |
 | Finished | The session's agent reported done, the session completed, failed or was stopped, or a member closed it as merged or abandoned |
 | Needs input | The agent asks for a permission, or asks a question or a form in a session that is not Background |
-| Needs attention | The session [needs you](failure-handling.md#needs-you) with no question pending: it reports `needs-input` or `blocked`, hit a usage limit, had its turn interrupted, disconnected, or failed and you have not seen it. Waiting on agents, CI or a process never notifies. The reason is worded as in [push notifications](networking.md#notifications) |
+| Needs attention | The session [needs you](failure-handling.md#needs-you) with no question pending: it reports `needs-input` or `blocked`, hit a usage limit, disconnected, or failed and you have not seen it. Waiting on agents, CI or a process never notifies. The reason is worded as in [push notifications](networking.md#notifications) |
 
-A notice appears in the assistant's transcript with a link to its watch, as a
-toast with a badge on the **Assistant** button, as an OS notification in the
-desktop app, and as a phone push. Your own sessions already push you when they need
+The assistant records finishes in the conversation without a toast or push.
+Set an explicit [watch](watches.md) to be notified on completion.
+Requests and blockers also raise a toast, a badge and a device notification.
+Your own sessions already push you when they need
 you, so the watch does not push those again
 ([no double pushes](watches.md#no-double-pushes)). Each state is announced
 once; a need the session stood in when the assistant acted on it is not
@@ -1641,8 +1602,8 @@ section describes the option off.
   session files in the assistant's home, as it does for every
   conversation.
 - **Precedence:** your current message overrides a saved preference. A
-  preference never changes a setting and never chooses an account, a
-  fallback, a merge, a push or auto-approval. With auto-approval on, a launch
+  preference never changes a setting and never chooses a merge, a push
+  or auto-approval. With auto-approval on, a launch
   or message whose text contains a saved preference still shows its card.
 - **Scope:** a preference applies in all workspaces, or in one. A
   preference for one workspace takes the workspace of the page your message
@@ -1671,7 +1632,6 @@ What forgetting does not remove is listed in
 
 - One assistant per member, acting only for that member.
 - It uses the account you signed it in to.
-  [Account sharing](security.md#account-sharing) does not apply to it.
 - Sending a prompt needs the permission to launch sessions (collaborator or
   admin).
 - Nothing enforces that it treats text from sessions, files and web pages as data.

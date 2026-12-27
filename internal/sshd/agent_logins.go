@@ -31,9 +31,6 @@ func init() {
 	registerMethod(protocol.MethodAgentLoginRemove, (*Server).agentLoginRemove)
 	registerMethod(protocol.MethodAgentLoginOrder, (*Server).agentLoginOrder)
 	registerMethod(protocol.MethodAgentLoginAutomatic, (*Server).agentLoginAutomatic)
-	registerMethod(protocol.MethodAgentLoginShare, (*Server).agentLoginShare)
-	registerMethod(protocol.MethodAgentLoginUsageCredits, (*Server).agentLoginUsageCredits)
-	registerMethod(protocol.MethodAgentLoginUsageLimit, (*Server).agentLoginUsageLimit)
 }
 
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
@@ -42,7 +39,7 @@ type LoginSignIns interface {
 	SupportsCodexAPIKey() bool
 	SignInCodexKey(ctx context.Context, member domain.MemberID, name string, replace domain.LoginID, key string) (domain.AgentLogin, error)
 	StageCodexAPIKey(ctx context.Context, member domain.MemberID, key string) ([]byte, error)
-	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error)
+	BeginLoginSignIn(ctx context.Context, member domain.MemberID, agent, name string, console bool, added func(domain.AgentLogin)) (domain.LoginID, error)
 	BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error)
 	// LockLogins orders removing one of member's logins with a sign-in
 	// replacing it and with building a session's mounts of it.
@@ -69,9 +66,6 @@ type LoginSignIns interface {
 	// to start on it, each with the member who owns it; spares are not
 	// listed.
 	LoginInUse(ctx context.Context, account domain.Account, agent string) (map[domain.RunID]domain.MemberID, error)
-	// RevokeLogin moves teammates' running sessions off a login its owner
-	// turned off for shares.
-	RevokeLogin(login domain.Account)
 	// RemoveLoginVolume removes the volume the mounts of a login's
 	// directory come from.
 	RemoveLoginVolume(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID) error
@@ -152,35 +146,20 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 		out.PaidBy = &paidBy
 	}
 	if len(logins) == 0 {
-		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true, UsageLimit: domain.NoUsageLimit}}
+		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true}}
 	}
-	shareNew, err := s.cfg.Store.ShareNewLogins(ctx, member)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	out.ShareNew = p.Agent != "codex" && shareNew
 	if s.cfg.LoginSignIns != nil {
 		out.AddedRefused = s.cfg.LoginSignIns.AddedLoginsRefusal(ctx, member, p.Agent)
 	}
 	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {
 		wire := s.agentLoginWire(l)
-		if wire.Kind == memberhome.LoginSubscription {
-			account := loginAccount(member, l.ID)
-			credits := fallback.ReadCredits(s.cfg.Services.Usage, account, p.Agent, l.SpendsCredits())
-			if p.Agent == "claude" {
-				if refusals := fallback.ModelRefusals(account); len(refusals) > 0 {
-					wire.ModelRefusals = make(map[string]protocol.ModelRefusal, len(refusals))
-					for model, refusal := range refusals {
-						wire.ModelRefusals[model] = protocol.ModelRefusal(refusal)
-					}
+		if wire.Kind == memberhome.LoginSubscription && p.Agent == "claude" {
+			if refusals := fallback.ModelRefusals(loginAccount(member, l.ID)); len(refusals) > 0 {
+				wire.ModelRefusals = make(map[string]protocol.ModelRefusal, len(refusals))
+				for model, refusal := range refusals {
+					wire.ModelRefusals[model] = protocol.ModelRefusal(refusal)
 				}
-			}
-			if !credits.RefusedUntil.IsZero() {
-				wire.CreditsRefusedUntil = &credits.RefusedUntil
-			}
-			if !credits.UsingAt.IsZero() {
-				wire.UsingCreditsAt = &credits.UsingAt
 			}
 		}
 		out.Logins = append(out.Logins, wire)
@@ -208,15 +187,11 @@ func (s *Server) agentLoginWire(l domain.AgentLogin) protocol.AgentLogin {
 	if err != nil {
 		slog.Warn("sshd: read a login's identity", "member", l.MemberID, "login", l.ID, "error", err)
 	}
-	wire := protocol.AgentLogin{
+	return protocol.AgentLogin{
 		ID: string(l.ID), Name: l.Name, Kind: identity.Kind, Plan: identity.Plan, Email: identity.Email,
 		OrganizationID: identity.OrganizationID, OrganizationName: identity.OrganizationName,
-		PerUse: identity.PerUse(), Automatic: l.Automatic, Shared: l.Shared, UsageCredits: l.UsageCredits, Position: l.Position, Problem: problem,
+		PerUse: identity.PerUse(), Automatic: l.Automatic, Position: l.Position, Problem: problem,
 	}
-	if l.Agent == "claude" {
-		wire.UsageLimit = l.UsageLimit
-	}
-	return wire
 }
 
 // loginIdentity is what the agent recorded at the sign-in of the caller's
@@ -258,7 +233,7 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal}
 		}
 	}
-	if !def && !p.Console && s.cfg.Operator.Current().Settings.KeysOnly(p.Agent, true, false) {
+	if !def && !p.Console && s.cfg.Operator.Current().Settings.KeysOnly(p.Agent, true) {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "added logins set by your operator"}
 	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
@@ -272,13 +247,13 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr = s.mayLaunch(ctx, member, protocol.MethodAgentLoginAdd); perr != nil {
 		return nil, perr
 	}
-	if p.Agent == "codex" && (p.Console || p.Shared != nil || p.Replace != "" && p.Name != "") {
-		return nil, invalidParams("a private Codex login takes name or replace, without shared or console")
+	if p.Agent == "codex" && (p.Console || p.Replace != "" && p.Name != "") {
+		return nil, invalidParams("a private Codex login takes name or replace, without console")
 	}
 	var replaced domain.AgentLogin
 	switch {
-	case def && (p.Name != "" || p.Shared != nil):
-		return nil, invalidParams("a sign-in of the default login takes no name and no shared")
+	case def && p.Name != "":
+		return nil, invalidParams("a sign-in of the default login takes no name")
 	case def:
 	case domain.LoginID(p.Replace) == domain.DefaultLogin:
 		return nil, invalidParams("the default login is the one in your home; sign it in again with cloudfield agent login " + p.Agent)
@@ -310,19 +285,8 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, domain.DefaultLogin, p.Console, audit(MethodAgentLoginReplaced))
 	} else if replaced.ID != "" {
 		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, replaced.ID, p.Console, audit(MethodAgentLoginReplaced))
-	} else if p.Agent == "codex" {
-		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, false, false, audit(MethodAgentLoginAdded))
 	} else {
-		var shared bool
-		if p.Shared != nil {
-			shared, err = *p.Shared, s.cfg.Store.SetShareNewLogins(ctx, member, *p.Shared)
-		} else {
-			shared, err = s.cfg.Store.ShareNewLogins(ctx, member)
-		}
-		if err != nil {
-			return nil, rpcError(err)
-		}
-		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, shared, p.Console, audit(MethodAgentLoginAdded))
+		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, p.Console, audit(MethodAgentLoginAdded))
 	}
 	if err != nil {
 		return nil, rpcError(err)
@@ -388,16 +352,16 @@ func (s *Server) defaultLoginInUse(ctx context.Context, member domain.MemberID, 
 	}
 	if len(inUse) > 0 {
 		if agent == "codex" {
-			return &protocol.Error{Code: protocol.CodeConflict, Message: "your Codex login path is in use by " + inUseBy(member, inUse, agent) + ". This includes sessions using your home on another account."}
+			return &protocol.Error{Code: protocol.CodeConflict, Message: "your Codex login path is in use by " + inUseBy(member, inUse) + "."}
 		}
-		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("your default login is in use by %s, and signing it in again rewrites the files they sign in with; sign it in again once no session uses it", inUseBy(member, inUse, agent))}
+		return &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("your default login is in use by %s, and signing it in again rewrites the files they sign in with; sign it in again once no session uses it", inUseBy(member, inUse))}
 	}
 	return nil
 }
 
 // inUseBy names the sessions on one of member's logins as member may see
 // them: their own by id, a teammate's only counted.
-func inUseBy(member domain.MemberID, inUse map[domain.RunID]domain.MemberID, agent string) string {
+func inUseBy(member domain.MemberID, inUse map[domain.RunID]domain.MemberID) string {
 	var own []string
 	teammates := 0
 	for id, owner := range inUse {
@@ -412,10 +376,8 @@ func inUseBy(member domain.MemberID, inUse map[domain.RunID]domain.MemberID, age
 	if len(own) > 0 {
 		parts = append(parts, "your sessions "+strings.Join(own, ", ")+" (they hold it until they end and their sandboxes are removed)")
 	}
-	if teammates > 0 && agent == "codex" {
+	if teammates > 0 {
 		parts = append(parts, fmt.Sprintf("%d of your teammates' sessions (ask their owners to end them)", teammates))
-	} else if teammates > 0 {
-		parts = append(parts, fmt.Sprintf("%d of your teammates' sessions, which hold it until they end and their containers go (revoking the share you gave a teammate, with cloudfield account revoke <member-id>, moves their running sessions off it)", teammates))
 	}
 	return strings.Join(parts, " and ")
 }
@@ -502,7 +464,7 @@ func (s *Server) agentLoginRemove(ctx context.Context, member domain.MemberID, r
 			return nil, rpcError(err)
 		}
 		if len(inUse) > 0 {
-			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("login %q is in use by %s", login.Name, inUseBy(member, inUse, p.Agent))}
+			return nil, &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("login %q is in use by %s", login.Name, inUseBy(member, inUse))}
 		}
 	}
 	// The directory goes first, wherever a merge left it, so a removal that
@@ -596,88 +558,6 @@ func (s *Server) agentLoginAutomatic(ctx context.Context, member domain.MemberID
 	return struct{}{}, nil
 }
 
-// agentLoginUsageCredits turns the switch off on any of the caller's Claude
-// logins, one signed in again as billed per use included, and on only for one
-// signed in with a subscription, which alone has a plan limit.
-func (s *Server) agentLoginUsageCredits(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	if perr := paysInPerson(ctx, protocol.MethodAgentLoginUsageCredits); perr != nil {
-		return nil, perr
-	}
-	p, perr := decodeParams[protocol.AgentLoginUsageCreditsParams](raw)
-	if perr != nil {
-		return nil, perr
-	}
-	if p.UsageCredits == nil {
-		return nil, invalidParams("usage_credits is required: true or false")
-	}
-	if p.Agent != "claude" {
-		return nil, invalidParams(fmt.Sprintf("only claude logins spend usage credits, not %q", p.Agent))
-	}
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
-	login, perr := s.ownLogin(ctx, member, p.Agent, p.LoginID)
-	if perr != nil {
-		return nil, perr
-	}
-	if *p.UsageCredits {
-		if perr := s.needsSubscription(login, "it has no plan limit and spends no usage credits", "it has no usage credits to spend"); perr != nil {
-			return nil, perr
-		}
-	}
-	if err := s.cfg.Store.SetAgentLoginUsageCredits(ctx, member, p.Agent, login.ID, *p.UsageCredits); err != nil {
-		return nil, rpcError(err)
-	}
-	if *p.UsageCredits != login.UsageCredits {
-		fallback.ForgetLoginRunOuts(loginAccount(member, login.ID), p.Agent)
-	}
-	noteChange(ctx)
-	return struct{}{}, nil
-}
-
-// agentLoginUsageLimit sets the limit back to 100 on any of the caller's
-// Claude logins, and a lower one only on a login signed in with a
-// subscription, which alone has usage windows. It is set under the mutex
-// that a choice of login holds, so none in progress misses it.
-func (s *Server) agentLoginUsageLimit(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	if perr := paysInPerson(ctx, protocol.MethodAgentLoginUsageLimit); perr != nil {
-		return nil, perr
-	}
-	p, perr := decodeParams[protocol.AgentLoginUsageLimitParams](raw)
-	if perr != nil {
-		return nil, perr
-	}
-	accepted := fmt.Sprintf("a percent from %d to %d, in steps of %d", domain.MinUsageLimit, domain.NoUsageLimit, domain.UsageLimitStep)
-	if p.UsageLimit == nil {
-		return nil, invalidParams("usage_limit is required: " + accepted)
-	}
-	percent := *p.UsageLimit
-	if percent < domain.MinUsageLimit || percent > domain.NoUsageLimit || percent%domain.UsageLimitStep != 0 {
-		return nil, invalidParams("usage_limit is " + accepted)
-	}
-	if p.Agent != "claude" {
-		return nil, invalidParams(fmt.Sprintf("only claude logins have a usage limit, not %q", p.Agent))
-	}
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
-	login, perr := s.ownLogin(ctx, member, p.Agent, p.LoginID)
-	if perr != nil {
-		return nil, perr
-	}
-	if percent < domain.NoUsageLimit {
-		if perr := s.needsSubscription(login, "it has no plan usage to limit", "it has no plan usage to limit"); perr != nil {
-			return nil, perr
-		}
-	}
-	if err := s.cfg.Store.SetAgentLoginUsageLimit(ctx, member, p.Agent, login.ID, percent); err != nil {
-		return nil, rpcError(err)
-	}
-	if percent != login.UsageLimit {
-		fallback.ForgetLoginRunOuts(loginAccount(member, login.ID), p.Agent)
-	}
-	noteChange(ctx)
-	return struct{}{}, nil
-}
-
 func loginAccount(member domain.MemberID, id domain.LoginID) domain.Account {
 	if !id.Added() {
 		return domain.AccountOf(member)
@@ -685,57 +565,17 @@ func loginAccount(member domain.MemberID, id domain.LoginID) domain.Account {
 	return domain.Account{Member: member, Login: id}
 }
 
-// ownLogin finds the caller's login id of agent, the default one included,
-// once they have added a login: before that no row holds its settings.
-func (s *Server) ownLogin(ctx context.Context, member domain.MemberID, agent, id string) (domain.AgentLogin, *protocol.Error) {
-	logins, perr := s.agentLoginCaller(ctx, member, agent)
-	if perr != nil {
-		return domain.AgentLogin{}, perr
-	}
-	if len(logins) == 0 {
-		return domain.AgentLogin{}, invalidParams("you have only the default login; add a login first")
-	}
-	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == domain.LoginID(id) })
-	if i < 0 {
-		return domain.AgentLogin{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("you have no login %q", id)}
-	}
-	return logins[i], nil
-}
-
-// needsSubscription refuses a setting of login that only one signed in with
-// a Claude subscription has: perUse says what one billed per use lacks, and
-// unread one with no sign-in Cloudfield can read.
-func (s *Server) needsSubscription(login domain.AgentLogin, perUse, unread string) *protocol.Error {
-	identity, err := s.loginIdentity(login)
-	switch {
-	case identity.Kind == memberhome.LoginSubscription:
-		return nil
-	case err != nil:
-		return rpcError(fmt.Errorf("read how login %q is billed: %w", login.Name, err))
-	case identity.PerUse():
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("login %q is billed per use, so %s", login.Name, perUse)}
-	}
-	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("login %q has no Claude subscription sign-in Cloudfield can read, so %s; sign it in with a Claude subscription first", login.Name, unread)}
-}
-
-// launchLogin resolves the login a launch by member on account, admitted
-// already, starts from: the one its owner named, or the account's first login in its
-// owner's order that member may use without naming it. Only a login's owner
-// may name it. An account none of whose logins member may use is not shared
-// with them; on their own account the launch is refused, naming each login
-// and why it does not serve.
+// launchLogin resolves a named login or the member's preferred login.
 func (s *Server) launchLogin(ctx context.Context, workspace domain.WorkspaceID, member, account domain.MemberID, harness, named string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, *protocol.Error) {
-	if account == "" {
-		account = member
+	account, perr := s.launchAccount(ctx, member, string(account))
+	if perr != nil {
+		return "", perr
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, account, harness)
 	if err != nil {
 		return "", rpcError(err)
 	}
 	if named != "" {
-		if account != member {
-			return "", &protocol.Error{Code: protocol.CodeDenied, Message: protocol.MethodRunLaunch + ": only a login's owner names it; a launch on a teammate's account is served in their order"}
-		}
 		if domain.LoginID(named) == domain.DefaultLogin {
 			return "", nil
 		}
@@ -767,48 +607,6 @@ func (s *Server) launchLogin(ctx context.Context, workspace domain.WorkspaceID, 
 	return login, nil
 }
 
-// MeasureUnnamed reads the usage fallback.Select decides on for member's
-// launch on login, which the launch did not name but was chosen for it: a
-// login billed per use, or whose kind cannot be read, is taken only when no
-// subscription can serve. This includes a lone API-key default unless
-// something else signs the agent in (asked.Payer): that pays on every
-// account.
-func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, login domain.Account, harness string, policy domain.AccountFallback, asked *fallback.ModelLaunch) (fallback.Measured, error) {
-	rows, err := cfg.Store.ListAgentLogins(ctx, login.Member, harness)
-	if err != nil {
-		return nil, err
-	}
-	unknown := false
-	if len(rows) > 0 || harness == "claude" {
-		if unknown, err = cfg.Runs.LoginUsageUnknown(ctx, member, login, harness); err != nil {
-			return nil, err
-		}
-	}
-	if unknown {
-		paidBy, payerErr := asked.Payer()
-		if payerErr != nil {
-			return nil, payerErr
-		}
-		unknown = paidBy == ""
-	}
-	return asked.MeasureStart(ctx, cfg.Store, cfg.Services.Usage, member, login, harness, policy, unknown)
-}
-
-// Launchable is the fallback.Launchable of member's launch on requested: a
-// candidate the scheduler can launch on, never an added login where
-// something else signs the agent in (payer, a RunController.LoginPayer
-// answer), as that would pay instead.
-func Launchable(runs RunController, payer func() (string, error), member, requested domain.MemberID, harness string, mode domain.LaunchMode, permission domain.Permission) fallback.Launchable {
-	return func(ctx context.Context, account domain.Account) (bool, error) {
-		if account.Login.Added() {
-			if paidBy, err := payer(); err != nil || paidBy != "" {
-				return false, err
-			}
-		}
-		return runs.FallbackLaunchable(ctx, member, requested, account, harness, mode, permission)
-	}
-}
-
 // mayLaunch requires the permission a launch needs: a sign-in runs a
 // container, as a session does.
 func (s *Server) mayLaunch(ctx context.Context, member domain.MemberID, method string) *protocol.Error {
@@ -820,41 +618,4 @@ func (s *Server) mayLaunch(ctx context.Context, member domain.MemberID, method s
 		return &protocol.Error{Code: protocol.CodeDenied, Message: method + ": " + err.Error()}
 	}
 	return nil
-}
-
-func (s *Server) agentLoginShare(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	p, perr := decodeParams[protocol.AgentLoginShareParams](raw)
-	if perr != nil {
-		return nil, perr
-	}
-	if p.Shared == nil {
-		return nil, invalidParams("shared is required: true or false")
-	}
-	s.authorizationMu.Lock()
-	defer s.authorizationMu.Unlock()
-	if p.Agent == "codex" {
-		return nil, invalidParams("named Codex logins are private and explicit only")
-	}
-	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
-	if perr != nil {
-		return nil, perr
-	}
-	if len(logins) == 0 {
-		return nil, invalidParams("you have only the default login; add a login first")
-	}
-	if err := s.cfg.Store.SetAgentLoginShared(ctx, member, p.Agent, domain.LoginID(p.LoginID), *p.Shared); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("you have no login %q", p.LoginID)}
-		}
-		return nil, rpcError(err)
-	}
-	noteChange(ctx)
-	if !*p.Shared && s.cfg.LoginSignIns != nil {
-		login := domain.Account{Member: member}
-		if id := domain.LoginID(p.LoginID); id.Added() {
-			login.Login = id
-		}
-		s.cfg.LoginSignIns.RevokeLogin(login)
-	}
-	return struct{}{}, nil
 }

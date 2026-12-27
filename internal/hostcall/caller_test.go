@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // link is a HostClient that reaches a Runner in this process. drop loses
@@ -48,7 +49,7 @@ func (l *link) Call(ctx context.Context, req *hostpb.CallRequest, _ ...grpc.Call
 
 func setup(t *testing.T) (*store.DB, domain.HostID, *link) {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "aether.db"))
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

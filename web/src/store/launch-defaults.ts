@@ -105,7 +105,8 @@ export function saveLaunchDefaults(change: (current: SavedLaunchDefaults) => Sav
     changes++
     const save = (base: LaunchDefaultsResult) => {
       if (!same()) throw new Error('Launch choices not saved: the signed-in member changed.')
-      const next = change(base.defaults)
+      const { agent, agents, permission } = base.defaults
+      const next = change({ agent, agents, permission })
       if (same() && useLaunchDefaults.getState().result) useLaunchDefaults.setState({ result: { ...base, defaults: next ?? {} } })
       return client.launchDefaultsSet(next ? { defaults: next, revision: base.revision } : { clear: true, revision: base.revision })
     }

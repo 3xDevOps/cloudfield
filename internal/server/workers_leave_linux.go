@@ -13,10 +13,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// fencedAfter is how long after its withdrawal a machine has frozen every VM
-// of this server: it does so workercheck.DefaultFenceTimes.PlannedGap after its last heartbeat at the
-// latest, once an operation that was under way on one of them has ended,
-// which its closed link ends, and the freeze is confirmed.
+// fencedAfter is how long after it was last answered a machine has frozen
+// every VM of this server, whatever ran on them: it begins to a minute before
+// that at the latest (workercheck.FenceTimes.HardAfter).
 const fencedAfter = 5 * time.Minute
 
 // StoppedOnMachine is scheduler's machineLeaver. Only a person's removal
@@ -28,7 +27,7 @@ func (s *workerSessions) StoppedOnMachine(ctx context.Context, run domain.RunID,
 	if !s.joined {
 		return errors.New("server: its workers are not machines joined to this server")
 	}
-	at, withdrawn, err := s.fleet.Withdrawn(string(machine))
+	_, withdrawn, err := s.fleet.Withdrawn(string(machine))
 	if err != nil {
 		return err
 	}
@@ -49,7 +48,8 @@ func (s *workerSessions) StoppedOnMachine(ctx context.Context, run domain.RunID,
 	if p.State != store.WorkerPlacing && state == store.HostOpDone && (last.Op == "pause" || last.Op == "stop") {
 		return nil
 	}
-	if until := at.Add(fencedAfter); time.Now().Before(until) {
+	now := time.Now()
+	if until := s.heard.at(string(machine), now).Add(fencedAfter); now.Before(until) {
 		return fmt.Errorf("%w: the machine did not confirm that session %s stands still, so it may run there until %s; try again then",
 			scheduler.ErrInvalidTransition, run, until.UTC().Format("15:04:05 UTC"))
 	}

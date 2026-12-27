@@ -15,7 +15,7 @@ import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import type { AgentLogin, Run, UsageProvider, UsageWindow } from '@/lib/types'
 import { useStore } from '@/store'
-import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
+import { useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
 import { useLaunchDefaults } from '@/store/launch-defaults'
 import { stillAsked } from '@/routes/run/auto-allow'
@@ -23,7 +23,7 @@ import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
 import { item, resetItems, say, ScriptedSession } from '@/test/acp-stream'
 import { StubSocket } from '@/test/stub-socket'
-import { agentInfo, alice, bob, otherWorkspace, run, runRecords, serverInfo, vera, workspace } from '@/test/fixtures'
+import { agentInfo, alice, bob, otherWorkspace, run, runRecords, serverInfo, workspace } from '@/test/fixtures'
 import { chooseModel, pickModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
 
@@ -41,7 +41,6 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn()
   vi.mocked(api.runLaunch).mockResolvedValue(run())
   vi.mocked(api.agentList).mockResolvedValue([claude()])
-  vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice], shared_with: [] })
   vi.mocked(api.accountUsage).mockResolvedValue({ account_member_id: alice.id, providers: [] })
   vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {} })
   useLaunchDefaults.setState({ result: null, error: null })
@@ -72,7 +71,6 @@ beforeEach(() => {
 const signedOut = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
 const launchButton = (description?: string) => screen.getByRole('button', { name: 'Launch', description }) as HTMLButtonElement
 const agentSelect = () => screen.getByRole('combobox', { name: 'Agent' })
-const accountSelect = () => { showOptions(); return screen.getByRole('combobox', { name: 'Account' }) }
 const agentRail = () => screen.getByRole('radiogroup', { name: 'Agent' })
 const chosenAgent = () => within(agentRail()).getByRole('radio', { checked: true })
 const agentHint = () => hintOn(chosenAgent())
@@ -81,30 +79,21 @@ const modeSwitch = () => screen.getByRole('radiogroup', { name: 'Mode' })
 const chosenMode = () => within(modeSwitch()).getByRole('radio', { checked: true }).getAttribute('aria-label')
 const pickMode = (name: string) => userEvent.click(within(modeSwitch()).getByRole('radio', { name }))
 
-function showOptions() {
-  const trigger = screen.queryByRole('button', { name: /^Account:/ })
-  if (trigger?.getAttribute('aria-expanded') === 'false') fireEvent.click(trigger)
-
-}
-
 /** Opens the notes under the options, which show only the most urgent one's title while closed. */
 async function openNotes() {
   const toggle = await screen.findByRole('button', { name: /^Notes: / })
   if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
 }
-const allowDraftStorage = () => useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] })
+const allowDraftStorage = () => useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list'], ws: [] })
 const androidCaps = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.switch'] }
 
-async function open({ options = true } = {}) {
+async function open() {
   render(<LaunchPage />)
   await waitFor(() => expect(launchButton().disabled).toBe(false))
-  if (options) showOptions()
 }
 
 function renderDialog() {
-  const view = render(<LaunchPage />)
-  showOptions()
-  return view
+  return render(<LaunchPage />)
 }
 
 function setTask(task: string) {
@@ -112,8 +101,8 @@ function setTask(task: string) {
 }
 
 const draft = (over: Partial<LaunchDraft> = {}): LaunchDraft => ({
-  version: 1, id: 'saved-draft', workspace: workspace.id, extras: [], account: alice.id,
-  fallback: { off: false, order: null, excluded: [] }, permission: 'default', childRuns: '',
+  version: 1, id: 'saved-draft', workspace: workspace.id, extras: [],
+  permission: 'default', childRuns: '',
   limits: { cpus: '', memory: '', pids: '' }, harness: 'claude', mode: 'tui', model: '', effort: '', task: 'keep this prompt',
   ...over,
 })
@@ -165,7 +154,7 @@ describe('handing over to the launched session', () => {
   it('keeps the Login field it showed while it hands over', async () => {
     useStore.getState().setCapabilities({ gateway: 'remote', methods: ['*'], ws: [] })
     useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }] })
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ id: 'default', name: 'default', kind: 'subscription', automatic: true, position: 0 }] })
     render(<LaunchHost />)
     await screen.findByRole('combobox', { name: 'Login' })
     await waitFor(() => expect(launchButton().disabled).toBe(false))
@@ -187,7 +176,7 @@ describe('saved launch draft', () => {
   it('discards an untouched blank draft without saving an automatic mode fallback', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude({ enhanced_installed: false })])
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'acp' } } } })
-    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list', 'launch.defaults.get', 'launch.defaults.set'], ws: [] } })
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'launch.defaults.get', 'launch.defaults.set'], ws: [] } })
     render(<LaunchHost />)
     await waitFor(() => expect(chosenMode()).toBe('Standard'))
     expect(useLaunchDefaults.getState().result?.defaults.agents?.claude.mode).toBe('acp')
@@ -699,33 +688,15 @@ describe('saved launch draft', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: otherWorkspace.id, task: 'keep this prompt' })))
   })
 
-  it('replaces a saved account that is no longer accessible while keeping the prompt', async () => {
+  it('keeps the prompt but ignores legacy draft account choices', async () => {
     allowDraftStorage()
-    useStore.setState({ launchDraft: draft({ account: bob.id }) })
+    useStore.setState({ launchDraft: { ...draft(), account: bob.id, fallback: { off: false, order: [bob.id], excluded: [] } } as LaunchDraft })
     await open()
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('keep this prompt')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: workspace.id, task: 'keep this prompt' })))
     expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('account_member_id')
-  })
-
-  it('keeps the restored account and blocks launch when the account list read fails', async () => {
-    allowDraftStorage()
-    vi.mocked(api.accountList).mockRejectedValueOnce(new Error('account list unavailable'))
-    useStore.setState({ launchDraft: draft({ account: bob.id, task: 'keep account and task' }) })
-    renderDialog()
-    await openNotes()
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('account list unavailable')
-    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('keep account and task')
-    expect(launchButton().disabled).toBe(true)
-
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice], shared_with: [] })
-    await userEvent.click(within(alert).getByRole('button', { name: 'Retry account read' }))
-    await waitFor(() => expect(launchButton().disabled).toBe(false))
-    await userEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ task: 'keep account and task' })))
-    expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('account_member_id')
+    expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('fallback_account_member_ids')
   })
 })
 
@@ -733,7 +704,7 @@ describe('child runs option', () => {
   const childSwitch = () => screen.getByRole('checkbox', { name: 'Subsessions' })
   beforeEach(() => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
-    vi.mocked(api.childSettings).mockResolvedValue({ enabled: true, fallback: 'ask', shared_when_missing: false, configured: true, nudge: 'show' } as never)
+    vi.mocked(api.childSettings).mockResolvedValue({ enabled: true })
   })
 
   it('follows the member setting and sends nothing until flipped', async () => {
@@ -810,7 +781,7 @@ describe('child runs option', () => {
 
 describe('new run', () => {
   beforeEach(() => {
-    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list'], ws: [] } })
   })
 
   it('marks the task required for a Background session', async () => {
@@ -888,19 +859,6 @@ describe('new run', () => {
     expect(screen.getByRole('alert').textContent).toContain('This workspace no longer exists.')
     expect(launchButton().disabled).toBe(true)
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('keep me')
-  })
-
-  it('allows an own-account launch on servers without account.list', async () => {
-    useStore.setState({
-      capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list'], ws: [] },
-      launchDraft: draft({ account: bob.id, task: 'legacy server task' }),
-    })
-    await open()
-    expect(api.accountList).not.toHaveBeenCalled()
-    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('legacy server task')
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ task: 'legacy server task' })))
-    expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('account_member_id')
   })
 
   it('lists only installed agents with their login state, and sends Install more agents to Agents', async () => {
@@ -1104,7 +1062,7 @@ describe('new run', () => {
 
   it('opens a draft that continues a branch and names the start in its row', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, launchDraft: draft({ start: { name: 'orders', continue: true } }) })
-    await open({ options: false })
+    await open()
 
     expect(screen.getByRole('radio', { name: 'Continue' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByLabelText('New branch name')).toBeNull()
@@ -1594,29 +1552,26 @@ describe('new run', () => {
     atViewport(390, { pointer: 'coarse' })
     useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'acp', model: 'saved-model' } }, permission: 'isolated' } })
-    await open({ options: false })
+    await open()
 
     expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toContain('saved-model')
     expect(sandboxTier('Isolated').getAttribute('aria-checked')).toBe('true')
     expect(launchButton('Model saved-model Sandbox Isolated').disabled).toBe(false)
   })
 
-  it('shows the reported default on a shared account and follows edits in the panel', async () => {
+  it('shows the reported default and follows edits in the panel', async () => {
     atViewport(390, { pointer: 'coarse' })
     useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { account_member_id: bob.id } })
     vi.mocked(api.agentModels).mockResolvedValueOnce({ source: 'agent', models: [], default_label: 'Reported model' })
-    await open({ options: false })
-    expect(screen.getByRole('button', { name: 'Account: Bob' })).toBeDefined()
+    await open()
     await screen.findByRole('button', { name: 'Launch', description: 'Model Agent default / Reported model Sandbox Default' })
     await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'custom-id')
     fireEvent.click(sandboxTier('Root access'))
 
     expect(sandboxTier('Root access').getAttribute('aria-checked')).toBe('true')
-    expect(api.agentModels).toHaveBeenCalledExactlyOnceWith('claude', bob.id, false)
+    expect(api.agentModels).toHaveBeenCalledExactlyOnceWith('claude', false)
     fireEvent.click(launchButton('Model custom-id Sandbox Root access'))
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id, model: 'custom-id', permission: 'root' }))
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', model: 'custom-id', permission: 'root' }))
   })
 
   it('starts on the saved permission, saves a change at once, and launches with it', async () => {
@@ -1663,29 +1618,28 @@ describe('new run', () => {
     atViewport(375, { pointer: 'coarse', height: 667 })
     useStore.setState({ info: { ...serverInfo, features: ['permission', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { permission: 'isolated' }, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 1 } })
-    await open({ options: false })
+    await open()
     expect(launchButton('Model Agent default Sandbox Isolated Prompts Always allow').disabled).toBe(false)
     fireEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
     expect(launchButton('Model Agent default Sandbox Isolated Prompts Ask me').disabled).toBe(false)
   })
 
-  it('shows automatic approval by default on a shared account and omits the launch override', async () => {
+  it('shows automatic approval by default and omits the launch override', async () => {
     enablePromptDefaults()
     vi.mocked(api.agentModels).mockResolvedValueOnce({ source: 'agent', models: [{ id: 'first', name: 'First listed model' }] })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: { account_member_id: bob.id }, permission_prompts: { state: 'allow', sessions: 0 } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
     await open()
     const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
     expect(group.getByRole('radio', { name: 'Auto-allow' }).getAttribute('aria-checked')).toBe('true')
     expect(launchButton('Model Agent default Prompts Auto-allow').disabled).toBe(false)
-    expect(screen.getByText(/Allow once for each eligible tool request on your own and shared accounts.*follows your personal setting/)).toBeDefined()
+    expect(screen.getByText(/Allow once for each eligible tool request.*follows your personal setting/)).toBeDefined()
     await userEvent.click(group.getByRole('radio', { name: 'Always allow' }))
     expect(group.getByRole('radio', { name: 'Always allow' }).getAttribute('aria-checked')).toBe('true')
     expect(launchButton('Model Agent default Prompts Always allow').disabled).toBe(false)
     expect(screen.getByText(/even if you change your personal setting later/)).toBeDefined()
     await userEvent.click(group.getByRole('radio', { name: 'Auto-allow' }))
     fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id }))
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp' }))
   })
 
   it('tones sandbox access, permission prompts and their lines\' icons by how much the choice lets the agent do', async () => {
@@ -1719,7 +1673,7 @@ describe('new run', () => {
     fireEvent.keyDown(document.body, { key: 'Tab' })
     act(() => within(group).getByRole('radio', { name: 'Auto-allow' }).focus())
     expect((await screen.findByRole('tooltip')).textContent).toBe('Allows eligible tool requests once each.')
-    expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(/Allow once for each eligible tool request on your own and shared accounts/)
+    expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(/Allow once for each eligible tool request/)
   })
 
   it('lets the permission prompts take their line, so a switch folded on a narrow line unfolds as it widens', async () => {
@@ -2324,7 +2278,7 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['branch-start', 'permission', 'auto-allow', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.agentList).mockResolvedValue([claude(), agentInfo({ name: 'codex', display_name: 'Codex', login_found: true, enhanced: 'adapter', enhanced_installed: true })])
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
-    await open({ options: false })
+    await open()
     const prompts = (name: string) => within(screen.getByRole('radiogroup', { name: 'Permission prompts' })).getByRole('radio', { name })
     expect(chosenAgent().getAttribute('aria-label')).toBe('Claude Code')
 
@@ -2399,7 +2353,7 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['branch-start', 'permission', 'auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.agentList).mockResolvedValue([claude({ effort_levels: ['low', 'high'] }), agentInfo({ name: 'aider', source: 'member', enhanced: 'none' })])
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
-    await open({ options: false })
+    await open()
     const lines = () => ['Where', 'Agent', 'Guardrails'].map((name) => screen.getByRole('group', { name }).children.length - 1)
     expect(lines()).toEqual([3, 3, 3])
     expect(screen.getByRole('radiogroup', { name: 'Effort' })).toBeDefined()
@@ -2414,156 +2368,6 @@ describe('new run', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Continue' }))
     expect(screen.queryByLabelText('New branch name')).toBeNull()
     expect(lines()).toEqual([3, 3, 3])
-  })
-
-  describe('shared account', () => {
-    beforeEach(() => {
-      vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    })
-
-    it('hides Account and Fallback without a shared account', async () => {
-      vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice], shared_with: [] })
-      await open()
-      expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull()
-      expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
-    })
-
-    it('lists each account with its access and the chosen agent\'s usage or readiness there', async () => {
-      vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob, vera], shared_with: [] })
-      vi.mocked(api.agentList).mockImplementation(async (account?: string) => account === vera.id ? [claude({ login_missing: true })] : [claude()])
-      vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({
-        account_member_id: params.account_member_id ?? alice.id,
-        providers: params.account_member_id === bob.id
-          ? [{ provider: 'claude', status: 'ok', checked_at: '2026-11-06T00:00:00Z', windows: [{ id: '5h', label: '5 hours', used_percent: 12 }, { id: '7d', label: '7 days', used_percent: 96.4 }] }]
-          : [],
-      }))
-      await open()
-      await waitFor(() => expect(accountSelect().textContent).toBe('AliceYouReady'))
-      const accounts = await openSelect(accountSelect())
-      await waitFor(() => expect(within(accounts).getAllByRole('option').map((row) => row.textContent)).toEqual([
-        'AliceYouReady',
-        'BobShared96% used',
-        "VeraSharedNeeds Vera's login",
-      ]))
-      expect(api.accountUsage).toHaveBeenCalledWith({ account_member_id: bob.id })
-    })
-
-    it('launches on the shared account chosen under Account', async () => {
-      vi.mocked(api.agentList).mockImplementation(async (account?: string) =>
-        account === bob.id ? [agentInfo({ name: 'bob-agent', source: 'member', install_script: undefined })] : [claude()])
-      await open()
-      await pickOption(accountSelect(), 'Bob')
-      await waitFor(() => expect(chosenAgent().getAttribute('aria-label')).toBe('bob-agent'))
-      const help = screen.getByText("Uses Bob's bob-agent login and quota. Runs in your environment with your GitHub login.")
-      expect(accountSelect().getAttribute('aria-describedby')).toBe(help.id)
-      fireEvent.click(launchButton())
-
-      await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'bob-agent', mode: 'tui', account_member_id: bob.id }))
-      expect(api.agentList).toHaveBeenCalledWith(bob.id)
-    })
-
-    it('sends the ticked fallback accounts in the order shown once one is moved or unticked', async () => {
-      vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob, vera, { ...alice, id: 'mem_carol', display_name: 'Carol' }], shared_with: [] })
-      await open()
-      await userEvent.click(screen.getByRole('button', { name: /^Fallback/ }))
-      const fallbacks = screen.getByRole('list', { name: 'Fallback accounts' })
-      await waitFor(() => expect(within(fallbacks).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual(['BobSharedReady', 'VeraSharedReady', 'CarolSharedReady']))
-      expect(screen.getByRole('button', { name: /^Fallback/ }).textContent).toBe('FallbackAutomatic, ifAliceruns out')
-      expect(screen.getByText("At 95% of Alice's usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session, the session moves to the ticked account with the most usage left.")).toBeDefined()
-
-      await userEvent.click(screen.getByRole('button', { name: 'Move Carol up' }))
-      await userEvent.click(screen.getByRole('checkbox', { name: /^Bob/ }))
-      expect(screen.getByText(/the session moves to the first ticked account, top to bottom, with usage left\.$/)).toBeDefined()
-      fireEvent.click(launchButton())
-
-      await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', fallback_account_member_ids: ['mem_carol', vera.id] }))
-    })
-
-    it('keeps a fallback account ticked while it is the launch account and the list is edited', async () => {
-      vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob, vera], shared_with: [] })
-      vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { fallback: { policy: 'ordered', order: [bob.id, vera.id] } } })
-      useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
-      await open()
-      await userEvent.click(screen.getByRole('button', { name: /^Fallback/ }))
-      await pickOption(accountSelect(), 'Bob')
-      await userEvent.click(screen.getByRole('checkbox', { name: /^Vera/ }))
-      await pickOption(accountSelect(), 'Alice')
-      await waitFor(() => expect(launchButton().disabled).toBe(false))
-      fireEvent.click(launchButton())
-      await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ fallback_account_member_ids: [bob.id] })))
-      expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('account_member_id')
-    })
-
-    it('keeps the account a launch moved off ticked, last, in a list reordered from automatic', async () => {
-      vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob, vera], shared_with: [] })
-      await open()
-      await userEvent.click(screen.getByRole('button', { name: /^Fallback/ }))
-      await userEvent.click(screen.getByRole('button', { name: 'Move Vera up' }))
-      await pickOption(accountSelect(), 'Bob')
-      const fallbacks = screen.getByRole('list', { name: 'Fallback accounts' })
-      const rows = () => within(fallbacks).getAllByRole('checkbox').map((box) => [box.closest('li')?.querySelector('.truncate')?.textContent, box.getAttribute('aria-checked')])
-      await waitFor(() => expect(rows()).toEqual([['Vera', 'true'], ['Alice', 'true']]))
-      await waitFor(() => expect(launchButton().disabled).toBe(false))
-      fireEvent.click(launchButton())
-      await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ account_member_id: bob.id, fallback_account_member_ids: [vera.id, alice.id] })))
-    })
-
-    it('reads your own account again once a sign-in from the launch closes', async () => {
-      useStore.getState().setCapabilities({ gateway: 'local', methods: ['*'], ws: ['terminal'] })
-      useSignInDialog.setState({ target: null })
-      vi.mocked(api.agentList).mockResolvedValue([claude({ login_problem: signedOut, login_blocks_launch: true })])
-      await open()
-      await waitFor(() => expect(accountSelect().textContent).toBe('AliceYouSigned out'))
-      await openNotes()
-      const note = (await screen.findByText('Claude Code is signed out')).closest('[role="status"], [role="alert"]') as HTMLElement
-      fireEvent.click(within(note).getByRole('button', { name: 'Sign in to Claude Code again' }))
-      vi.mocked(api.agentList).mockResolvedValue([claude()])
-      act(() => closeSignIn())
-      await waitFor(() => expect(accountSelect().textContent).toBe('AliceYouReady'))
-    })
-
-    it("says the shared account's login is signed out and that its owner signs in again", async () => {
-      vi.mocked(api.agentList).mockImplementation(async (account?: string) => account === bob.id ? [claude({ login_problem: signedOut, login_blocks_launch: true })] : [claude()])
-      await open()
-      const accounts = await openSelect(accountSelect())
-      await waitFor(() => expect(within(accounts).getByRole('option', { name: 'Bob' }).textContent).toBe('BobSharedSigned out'))
-      within(accounts).getByRole('option', { name: 'Bob' }).focus()
-      fireEvent.keyDown(within(accounts).getByRole('option', { name: 'Bob' }), { key: 'Enter' })
-
-      await openNotes()
-      const note = (await screen.findByText("Bob's Claude Code login is signed out")).closest('[role="status"], [role="alert"]') as HTMLElement
-      expect(note.textContent).toContain(signedOut)
-      expect(note.textContent).toContain('Bob signs in again on their Agents page or with cloudfield agent login claude.')
-      expect(within(note).queryByRole('button')).toBeNull()
-      expect(await agentHint()).toBe(`Claude Code\n${signedOut}`)
-    })
-
-    it('gives the server\'s reasons an installed agent cannot launch there', async () => {
-      const refusal = 'scheduler: memberhome: login path .claude/.credentials.json in "mem_bob" has another hard link and cannot be shared'
-      vi.mocked(api.agentList).mockImplementation(async (account?: string) => account === bob.id
-        ? [
-            claude({ login_missing: true }),
-            agentInfo({ name: 'codex', unavailable: refusal }),
-            agentInfo({ name: 'myagent', source: 'member', own_account_only: true }),
-          ]
-        : [claude()])
-      await open()
-      await pickOption(accountSelect(), 'Bob')
-
-      await openNotes()
-      await screen.findByText(/^Bob is not signed in/)
-      expect(screen.getAllByRole('status').map((note) => note.textContent)).toEqual([
-        'Pick an agent to launch.',
-        'Bob is not signed in to Claude Code on this account.Bob signs in from their own Environment terminal; then open New session again.',
-        'Your own agent definitions run only on your own account: myagent.Pick your own account under Account.',
-        `codex cannot launch on this account: ${refusal}`,
-      ])
-      expect(launchButton().disabled).toBe(true)
-      const agents = await openSelect(agentSelect())
-      expect(within(agents).getByRole('option', { name: 'Claude Code' }).textContent).toBe("Claude CodeNeeds Bob's login")
-      expect(within(agents).getByRole('option', { name: 'codex' }).getAttribute('aria-disabled')).toBe('true')
-      expect(within(agents).getByRole('option', { name: 'myagent' }).textContent).toBe('myagentYour account only')
-    })
   })
 })
 
@@ -2620,7 +2424,7 @@ describe('extra repos', () => {
 
 describe('saved launch defaults', () => {
   beforeEach(() => {
-    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list'], ws: [] } })
   })
 
   const everyMethod = { gateway: 'remote' as const, methods: ['*'], ws: [] }
@@ -2631,7 +2435,7 @@ describe('saved launch defaults', () => {
   })
 
   it('preselects the server\'s saved agent, mode and model over this browser\'s, and saves the launch there', async () => {
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'tui', model: 'opus' } }, account_member_id: '' } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'tui', model: 'opus' } } } })
     await open()
     expect(chosenAgent().getAttribute('aria-label')).toBe('Claude Code')
     expect(chosenMode()).toBe('Standard')
@@ -2640,13 +2444,13 @@ describe('saved launch defaults', () => {
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'tui', model: 'opus' }))
     await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({
-      defaults: { agent: 'claude', agents: { claude: { mode: 'tui', model: 'opus' } }, account_member_id: '' },
+      defaults: { agent: 'claude', agents: { claude: { mode: 'tui', model: 'opus' } } },
       revision: 3,
     }))
   })
 
   it('uses this browser\'s choices when the server keeps none', async () => {
-    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list'], ws: [] } })
     renderDialog()
     await waitFor(() => expect(chosenAgent().getAttribute('aria-label')).toBe('Codex'))
     expect(chosenMode()).toBe('Background')
@@ -2654,7 +2458,6 @@ describe('saved launch defaults', () => {
   })
 
   it('says when the saved choices cannot be read, uses this browser\'s, and presets the saved ones once a retry reads them', async () => {
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
     renderDialog()
     await waitFor(() => expect(chosenAgent().getAttribute('aria-label')).toBe('Codex'))
@@ -2663,29 +2466,11 @@ describe('saved launch defaults', () => {
     expect(alert.textContent).toContain('connection refused')
     expect(alert.textContent).toContain('this browser\'s last launch')
 
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 2, defaults: { agent: 'claude', agents: { claude: { mode: 'tui' } }, account_member_id: bob.id } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 2, defaults: { agent: 'claude', agents: { claude: { mode: 'tui' } } } })
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(chosenAgent().getAttribute('aria-label')).toBe('Claude Code'))
     expect(chosenMode()).toBe('Standard')
-    await waitFor(() => expect(api.agentList).toHaveBeenCalledWith(bob.id))
     expect(screen.queryByText('Your saved launch choices could not be read.')).toBeNull()
-  })
-
-  it('goes back to your own account when a retry finds the cached saved account cleared', async () => {
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    useLaunchDefaults.setState({ result: { revision: 2, defaults: { agent: 'claude', account_member_id: bob.id, fallback: { policy: 'off' } } }, error: null })
-    vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('connection refused'))
-    renderDialog()
-    await openNotes()
-    const alert = (await screen.findByText('Your saved launch choices could not be read.')).closest<HTMLElement>('[role="alert"]')!
-    await waitFor(() => expect(api.agentList).toHaveBeenCalledWith(bob.id))
-
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: {} })
-    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(vi.mocked(api.agentList).mock.lastCall).toEqual([undefined]))
-    await waitFor(() => expect(launchButton().disabled).toBe(false))
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp' }))
   })
 
   it('reads the saved choices once per open', async () => {
@@ -2708,59 +2493,15 @@ describe('saved launch defaults', () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude' } })
     vi.mocked(api.launchDefaultsSet).mockRejectedValueOnce(Object.assign(new Error('launch.defaults.set: revision 3 is not current'), {
       code: -32003,
-      data: { revision: 4, defaults: { agent: 'codex', account_member_id: bob.id } },
+      data: { revision: 4, defaults: { agent: 'codex', permission: 'isolated', account_member_id: bob.id, fallback: { policy: 'ordered', order: [bob.id] } } },
     }))
     await open()
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledTimes(2))
     expect(vi.mocked(api.launchDefaultsSet).mock.calls[1][0]).toEqual({
-      defaults: { agent: 'claude', agents: { claude: { mode: 'acp' } }, account_member_id: bob.id },
+      defaults: { agent: 'claude', agents: { claude: { mode: 'acp' } }, permission: 'isolated' },
       revision: 4,
     })
-  })
-
-  it('preselects the saved account and fallback, and saves them only when asked', async () => {
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob, vera], shared_with: [] })
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 2, defaults: { agent: 'claude', account_member_id: bob.id, fallback: { policy: 'off' } } })
-    await open()
-    await waitFor(() => expect(api.agentList).toHaveBeenCalledWith(bob.id))
-    await waitFor(() => expect(launchButton().disabled).toBe(false))
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id, no_fallback: true }))
-    await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledTimes(1))
-    const saved = vi.mocked(api.launchDefaultsSet).mock.calls[0][0].defaults
-    expect(saved?.account_member_id).toBe(bob.id)
-    expect(saved?.fallback).toEqual({ policy: 'off' })
-  })
-
-  it('saves the account and fallback with Save as default', async () => {
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    await open()
-    await pickOption(accountSelect(), bob.display_name)
-    fireEvent.click(screen.getByRole('button', { name: /^Fallback/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Fall back to another account' }))
-    expect(screen.getByText('For every device.')).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
-    await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({ defaults: { account_member_id: bob.id, fallback: { policy: 'off' } }, revision: 0 }))
-    expect(await screen.findByText('Saved for every device.')).toBeDefined()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Fall back to another account' }))
-    expect(screen.queryByText('Saved for every device.')).toBeNull()
-  })
-
-  it('names a saved account that is no longer shared, with the reason, and launches on your own', async () => {
-    const reason = `permission denied: member ${bob.id} has not shared their account with you`
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, vera], shared_with: [] })
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({
-      revision: 2,
-      defaults: { agent: 'claude', account_member_id: bob.id },
-      invalid: [{ field: 'account_member_id', value: bob.id, reason }],
-    })
-    await open()
-    await openNotes()
-    expect(await screen.findByText('Saved defaults not used')).toBeDefined()
-    expect(screen.getByText((_, node) => node?.tagName === 'LI' && node.textContent === `Account ${bob.id}: ${reason}`)).toBeDefined()
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp' }))
   })
 })
 
@@ -2776,32 +2517,13 @@ describe('saved launch defaults across devices', () => {
     await open()
     expect(chosenAgent().getAttribute('aria-label')).toBe('Claude Code')
   })
-
-  it('switches to the saved account before picking the saved agent there', async () => {
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    vi.mocked(api.agentList).mockImplementation(async (account?: string) => account === bob.id
-      ? [claude(), agentInfo({ name: 'codex', display_name: 'Codex', login_found: true })]
-      : [claude()])
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { agent: 'codex', account_member_id: bob.id } })
-    renderDialog()
-    await waitFor(() => expect(chosenAgent().getAttribute('aria-label')).toBe('Codex'))
-  })
-
-  it('saves the Run tab\'s fallback without the account it runs on', async () => {
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob, vera], shared_with: [] })
-    await open()
-    fireEvent.click(screen.getByRole('button', { name: /^Fallback/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${vera.display_name}`) }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
-    await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({ defaults: { account_member_id: '', fallback: { policy: 'ordered', order: [bob.id] } }, revision: 0 }))
-  })
 })
 
 describe('login', () => {
   const logins = [
-    { id: 'default', name: 'default', kind: 'subscription' as const, automatic: false, shared: true, position: 0 },
-    { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, automatic: true, shared: true, position: 1 },
-    { id: 'lgn-console0001', name: 'console', kind: 'console' as const, organization_name: 'Alice API', per_use: true, automatic: true, shared: true, position: 2 },
+    { id: 'default', name: 'default', kind: 'subscription' as const, automatic: false, position: 0 },
+    { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, automatic: true, position: 1 },
+    { id: 'lgn-console0001', name: 'console', kind: 'console' as const, organization_name: 'Alice API', per_use: true, automatic: true, position: 2 },
   ]
   beforeEach(() => {
     useStore.getState().setCapabilities({ gateway: 'remote', methods: ['*'], ws: [] })
@@ -2844,24 +2566,6 @@ describe('login', () => {
     expect(screen.queryByText(/^Your only login has Automatic off/)).toBeNull()
   })
 
-  it('shows Fallback as before logins to a member with one login, on a server with them or without', async () => {
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    for (const features of [['logins'], []]) {
-      useStore.setState({ info: { ...serverInfo, features } })
-      const view = renderDialog()
-      await waitFor(() => expect(launchButton().disabled).toBe(false))
-      showOptions()
-      const fallback = screen.getByRole('button', { name: /^Fallback/ })
-      expect(fallback.textContent).toBe('FallbackAutomatic, ifAliceruns out')
-      fireEvent.click(fallback)
-      fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${bob.display_name}`) }))
-      expect(fallback.textContent).toBe('FallbackOff, ifAliceruns out')
-      expect(screen.getByRole('checkbox', { name: 'Fall back to another account' }).getAttribute('aria-checked')).toBe('true')
-      view.unmount()
-      useStore.setState({ launchDraft: null })
-    }
-  })
-
   it('says nothing of a failed login read to a member who has not added a login, and says it once several were read', async () => {
     vi.mocked(api.agentLoginState).mockRejectedValue(new Error('agent.login.list: server unreachable: dial tcp: connection refused'))
     await open()
@@ -2872,7 +2576,6 @@ describe('login', () => {
 
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     render(<LaunchHost />)
-    showOptions()
     await screen.findByRole('combobox', { name: 'Login' })
     setTask('several logins')
     await userEvent.keyboard('{Escape}')
@@ -2883,123 +2586,61 @@ describe('login', () => {
     expect((await screen.findByText('Your logins could not be read.')).closest('[role="alert"]')!.textContent).toContain('agent.login.list: server unreachable: dial tcp: connection refused')
   })
 
-  it('starts automatically, says in full which login billed per use it can reach, and sends a login only when one is picked', async () => {
+  it('names the payer only for the chosen login and sends its ID', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open()
     const picker = await screen.findByRole('combobox', { name: 'Login' })
     expect(picker.textContent).toContain('Automatic')
-    expect(screen.queryByText(/^Starts on/)).toBeNull()
-    await openNotes()
-    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
-    // The switch in the panel is the one control for moving; with no other account there is no Fallback to open.
-    expect(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeDefined()
-    expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
+    expect(screen.queryByText('Billed per use')).toBeNull()
     const menu = await openSelect(picker)
     // Wider than the pill, so the options' details fit.
     expect(menu.className).toContain('w-72')
-    expect(within(menu).getByRole('option', { name: 'Automatic' }).textContent).toBe('AutomaticTries work first')
+    expect(within(menu).getByRole('option', { name: 'Automatic' }).textContent).toBe('AutomaticUses work')
     expect(within(menu).getByRole('option', { name: 'console' }).textContent).toBe('consoleConsole / billed per use')
     expect(within(menu).getByRole('option', { name: 'default' }).textContent).toBe('defaultSubscription / Automatic off')
     fireEvent.keyDown(within(menu).getByRole('option', { name: 'Automatic' }), { key: 'Escape' })
     await pickOption(picker, 'console')
     expect(picker.textContent).toContain('console')
+    await openNotes()
     expect(screen.getByText(/is billed per use to/).textContent).toBe('console is billed per use to Alice API.')
-    expect(screen.getByText(/^No usage windows/).textContent).toBe("No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error.")
-    showOptions()
-    expect(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeDefined()
-    expect(screen.queryByText(/^Can move to/)).toBeNull()
     setTask('on console')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: 'lgn-console0001' })))
   })
 
-  it('says Billed per use in the panel while the launch can reach a login billed per use', async () => {
+  it('shows billing in the options panel only for a per-use login', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open()
     const picker = await screen.findByRole('combobox', { name: 'Login' })
     const summary = () => document.querySelector('[data-slot=launch-options]')?.textContent
-    await openNotes()
-    expect(summary()).toContain('Billed per use')
+    expect(summary()).not.toContain('Billed per use')
     await pickOption(picker, 'work')
-    expect(summary()).toContain('Billed per use')
-    showOptions()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' }))
     expect(summary()).not.toContain('Billed per use')
     await pickOption(picker, 'console')
     expect(summary()).toContain('Billed per use')
   })
 
-  it('keeps the Login pill in the options row and what it costs in sight in the panel, and the switch for moving inside it', async () => {
+  it('keeps the login pill and the selected login cost in sight on a phone', async () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    await open({ options: false })
-    const more = () => screen.getByRole('button', { name: /^Account:/ })
+    await open()
     const picker = await screen.findByRole('combobox', { name: 'Login' })
     expect(picker.closest('[data-slot="launch-options"]')).not.toBeNull()
-    expect(more().getAttribute('aria-expanded')).toBe('false')
+    await pickOption(picker, 'console')
     await openNotes()
-    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
-    expect(screen.queryByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeNull()
-    fireEvent.click(more())
-    const moves = screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })
-    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(follows(more(), moves)).toBe(true)
-    fireEvent.click(moves)
-    expect(screen.getByText('Starts on your first automatic login, even at its limit, and stays on it: it never moves to console.')).toBeDefined()
-    expect(screen.getAllByRole('combobox', { name: 'Login' })).toHaveLength(1)
-    expect(screen.getAllByRole('checkbox', { name: 'Move to another login when one runs out' })).toHaveLength(1)
-  })
-
-  it('puts the one switch for moving under its line, which marks billing only where billing applies', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    await open()
-    const moves = await screen.findByRole('checkbox', { name: 'Move to another login when one runs out' })
-    expect(moves.getAttribute('aria-checked')).toBe('true')
-    await openNotes()
-    expect(screen.getByText(/^Can move to/).closest('p')!.querySelector('svg')).not.toBeNull()
-    expect(screen.getByText('For every device. The login is not saved.')).toBeDefined()
-    fireEvent.click(moves)
-    // One sentence, with no coins icon, since nothing is billed.
-    expect(screen.getByText('Starts on your first automatic login, even at its limit, and stays on it: it never moves to console.').querySelector('svg')).toBeNull()
-    expect(screen.queryByText(/^Can move to/)).toBeNull()
-    fireEvent.click(moves)
-    expect(moves.getAttribute('aria-checked')).toBe('true')
-    await pickOption(screen.getByRole('combobox', { name: 'Login' }), 'work')
-    expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
-    showOptions()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' }))
-    setTask('stays on work')
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: 'lgn-work0000001', no_fallback: true })))
+    expect(screen.getByText('console is billed per use to Alice API.')).toBeDefined()
   })
 
   it('names your account as the payer of a login billed per use whose sign-in named no organisation', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [logins[0]!, logins[1]!, { ...logins[2]!, organization_name: undefined }] })
     await open()
+    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'console')
     await openNotes()
-    expect((await screen.findByText(/^Can move to/)).textContent).toBe('Can move to console, billed per use to your account.')
-  })
-
-  it("shows a login's limit in the menu when the dialog already read its usage", async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    const resets = new Date(Date.now() + 40 * 3_600_000).toISOString()
-    vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({
-      account_member_id: params.account_member_id ?? alice.id,
-      providers: params.account_member_id ? [] : [{ provider: 'claude', status: 'ok', checked_at: resets, windows: [{ id: 'seven_day', label: '7 days', used_percent: 100, resets_at: resets }] }],
-    }))
-    await open()
-    const picker = await screen.findByRole('combobox', { name: 'Login' })
-    await waitFor(() => expect(api.accountUsage).toHaveBeenCalledWith({}))
-    await act(async () => {})
-    const menu = await openSelect(picker)
-    expect(within(menu).getByRole('option', { name: 'default' }).textContent).toBe('defaultSubscription / Automatic off / At its limit (7 days), resets in 1d 16h')
-    expect(within(menu).getByRole('option', { name: 'work' }).textContent).toBe('workSubscription')
-    expect(api.accountUsage).not.toHaveBeenCalledWith(expect.objectContaining({ login: expect.anything() }))
+    expect(await screen.findByText('console is billed per use to your account.')).toBeDefined()
   })
 
   it("reads your logins' usage with only your own account, for the menu and the help", async () => {
-    const mine = [{ ...logins[0]!, automatic: true, usage_limit: 50 }, { ...logins[1]!, usage_credits: true }, logins[2]!]
+    const mine = [{ ...logins[0]!, automatic: true }, logins[1]!, logins[2]!]
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: mine })
     vi.mocked(api.accountUsage).mockClear().mockImplementation(async (params = {}) => ({
       account_member_id: alice.id, login: params.login,
@@ -3010,49 +2651,46 @@ describe('login', () => {
     await waitFor(() => expect(vi.mocked(api.accountUsage).mock.calls.map(([params]) => params)).toEqual([{}, { login: 'lgn-work0000001' }]))
     await act(async () => {})
     const menu = await openSelect(picker)
-    expect(within(menu).getByRole('option', { name: 'default' }).textContent).toContain('At its 50% limit (5 hours)')
+    expect(within(menu).getByRole('option', { name: 'default' }).textContent).not.toContain('At its limit')
     expect(within(menu).getByRole('option', { name: 'work' }).textContent).toContain('At its limit (5 hours)')
     fireEvent.keyDown(menu, { key: 'Escape' })
-    await pickOption(picker, 'default')
-    await openNotes()
-    expect(screen.getByText('At its 50% limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
     await pickOption(picker, 'work')
-    expect(screen.getByText('At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.')).toBeDefined()
+    await openNotes()
+    expect(screen.getByText('work: At its limit (5 hours)')).toBeDefined()
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: 'lgn-work0000001' })))
   })
 
-  it('reads no usage with only your own account and its default login', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ ...logins[0]!, usage_limit: 50 }] })
-    vi.mocked(api.accountUsage).mockClear()
+  it('shows quota even for a single default subscription', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ ...logins[0]!, automatic: true }] })
+    vi.mocked(api.accountUsage).mockResolvedValue({ account_member_id: alice.id, providers: [{ provider: 'claude', status: 'ok', checked_at: new Date().toISOString(), windows: [{ id: 'five_hour', label: '5 hours', used_percent: 99 }] }] })
     await open()
-    await screen.findByRole('combobox', { name: 'Login' })
-    await act(async () => {})
-    expect(api.accountUsage).not.toHaveBeenCalled()
+    await openNotes()
+    expect(await screen.findByText('default: At its limit (5 hours)')).toBeDefined()
   })
 
   it('says nothing of a limit for a per-model window or a stale read, which the server does not start a session on', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     const resets = new Date(Date.now() + 40 * 3_600_000).toISOString()
     let status: 'ok' | 'stale' = 'ok'
     let windows = [{ id: 'seven_day', label: '7 days', used_percent: 40, resets_at: resets }, { id: 'seven_day_opus', label: '7 days (Opus)', used_percent: 97, resets_at: resets }]
     vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({
-      account_member_id: params.account_member_id ?? alice.id,
-      providers: params.account_member_id ? [] : [{ provider: 'claude', status, checked_at: resets, windows }],
+      account_member_id: alice.id, login: params.login,
+      providers: [{ provider: 'claude', status, checked_at: resets, windows }],
     }))
     const shows = async () => {
       const view = renderDialog()
       await waitFor(() => expect(api.accountUsage).toHaveBeenCalledWith({}))
       await act(async () => {})
       await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'default')
-      await openNotes()
-      const help = screen.getByText(/^At its limit|^Moves to your first other/).textContent
+      const help = document.querySelector('[data-slot=notes-title]')?.textContent?.includes('At its limit') ?? false
       view.unmount()
       return help
     }
-    expect(await shows()).toBe('Moves to your first other automatic login with usage left when this one runs out.')
+    expect(await shows()).toBe(false)
     status = 'stale'
     windows = [{ id: 'seven_day', label: '7 days', used_percent: 96, resets_at: resets }]
-    expect(await shows()).toBe('Moves to your first other automatic login with usage left when this one runs out.')
+    expect(await shows()).toBe(false)
   })
 
   it('sends no login for Automatic with several logins', async () => {
@@ -3070,7 +2708,6 @@ describe('login', () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
     const view = render(<LaunchHost />)
-    showOptions()
     await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
     setTask('on work')
     view.unmount()
@@ -3079,7 +2716,6 @@ describe('login', () => {
     render(<LaunchHost />)
     act(() => useStore.getState().openLaunch())
     await waitFor(() => expect(launchButton().disabled).toBe(false))
-    showOptions()
     expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toContain('work')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ task: 'on work', login: 'lgn-work0000001' })))
@@ -3088,7 +2724,6 @@ describe('login', () => {
   it('refuses to launch a picked login while the list cannot be read again, or once it is gone', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     render(<LaunchHost />)
-    showOptions()
     await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
     setTask('on work')
     await userEvent.keyboard('{Escape}')
@@ -3131,57 +2766,6 @@ describe('login', () => {
     expect(await screen.findByText('Pick another login.')).toBeDefined()
   })
 
-  it('offers turning automatic changes off and saving it with only your own account', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    await open()
-    await screen.findByRole('combobox', { name: 'Login' })
-    expect(screen.getByRole('button', { name: 'Save as default' })).toBeDefined()
-    const moves = screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })
-    await openNotes()
-    expect(screen.getByText('Can move to console, billed per use to Alice API.')).toBeDefined()
-    fireEvent.click(moves)
-    expect(screen.getByText('Starts on your first automatic login, even at its limit, and stays on it: it never moves to console.')).toBeDefined()
-    expect(screen.queryByText(/^Can move to/)).toBeNull()
-    await pickOption(screen.getByRole('combobox', { name: 'Login' }), 'work')
-    expect(screen.getByText('Stays on this login: it never moves to console.')).toBeDefined()
-    setTask('stay on work')
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: 'lgn-work0000001', no_fallback: true })))
-  })
-
-  it('says a picked login at its limit may start the session on the next one', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    const resets = new Date(Date.now() + 40 * 3_600_000).toISOString()
-    vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({
-      account_member_id: params.account_member_id ?? alice.id,
-      providers: params.account_member_id ? [] : [{ provider: 'claude', status: 'ok', checked_at: resets, windows: [{ id: 'seven_day', label: '7 days', used_percent: 100, resets_at: resets }] }],
-    }))
-    await open()
-    await waitFor(() => expect(api.accountUsage).toHaveBeenCalledWith({}))
-    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'default')
-    await openNotes()
-    expect(await screen.findByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
-  })
-
-  it('says a picked login on usage credits starts the session at its limit, unless Claude refused it there', () => {
-    const help = (over: Partial<AgentLogin>) =>
-      loginNotes({ logins: [{ ...logins[0]!, automatic: true }, { ...logins[1]!, ...over }], value: 'lgn-work0000001', now: Date.parse('2026-12-21T14:00:00Z'), moves: true,
-        usage: { 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 100 }] } } }).map((item) => item.title)
-    expect(help({ usage_credits: true })).toEqual(['At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'])
-    expect(help({ usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' })).toEqual(['At its limit, so the session may start on your first other automatic login with usage left.'])
-  })
-
-  it("says a picked login at its own usage limit may start the session on the next one, usage credits or not", () => {
-    const help = (over: Partial<AgentLogin>) =>
-      loginNotes({ logins: [{ ...logins[0]!, automatic: true }, { ...logins[1]!, ...over }], value: 'lgn-work0000001', now: Date.parse('2026-12-21T14:00:00Z'), moves: true,
-        usage: { 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 60 }] } } }).map((item) => item.title)
-    for (const usage_credits of [false, true]) {
-      expect(help({ usage_credits, usage_limit: 60 })).toEqual(['At its 60% limit, so the session may start on your first other automatic login with usage left.'])
-    }
-    expect(help({ usage_limit: 65 })).toEqual(['Moves to your first other automatic login with usage left when this one runs out.'])
-  })
-
   describe('with a model that has a limit of its own', () => {
     const at = '2026-12-21T14:00:00Z'
     const read = (windows: UsageWindow[], status: UsageProvider['status'] = 'ok'): UsageProvider => ({ provider: 'claude', status, checked_at: at, windows })
@@ -3191,204 +2775,35 @@ describe('login', () => {
     const alone = [{ ...own[0]!, automatic: false }, own[1]!]
     const show = (props: Partial<Parameters<typeof loginNotes>[0]>) =>
       render(<NotesDrawer openOn="notes" notes={loginNotes({
-        logins: own, value: 'lgn-work0000001', now: Date.parse(at), moves: true, model: 'opus',
+        logins: own, value: 'lgn-work0000001', now: Date.parse(at), model: 'opus',
         usage: { default: read([general(5), opus(5)]), 'lgn-work0000001': read([general(10), opus(100)]) }, ...props,
       })} />)
 
-    it.each<[string, Partial<Parameters<typeof loginNotes>[0]>, string]>([
-      ['out of it', {}, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
-      ['at its own usage limit', { logins: [own[0]!, { ...own[1]!, usage_limit: 60 }], usage: { 'lgn-work0000001': read([general(10), opus(65)]) } }, 'At its 60% Opus limit, so the session may start on your first other automatic login with usage left.'],
-      ['on usage credits', { logins: [own[0]!, { ...own[1]!, usage_credits: true }] }, 'At its Opus limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'],
-      ['on usage credits Claude refused', { logins: [own[0]!, { ...own[1]!, usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' }] }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
-      ['with another account to go to', { logins: alone, otherAccounts: true }, 'At its Opus limit, and you have no other automatic login, so the session may start on another account with usage left.'],
-      ['with no other login', { logins: alone }, 'Launch may be refused: at its Opus limit, and you have no other automatic login.'],
-      ['at every limit, with no other login', { logins: alone, usage: { 'lgn-work0000001': read([general(100), opus(100)]) } }, 'Launch may be refused: at its limit, and you have no other automatic login.'],
-      ['at its own usage limit, with no other login', { logins: [alone[0]!, { ...own[1]!, usage_limit: 60 }], usage: { 'lgn-work0000001': read([general(10), opus(65)]) } }, 'At its 60% Opus limit, but you have no other automatic login, so the session starts here.'],
-      ['at every limit', { usage: { 'lgn-work0000001': read([general(100), opus(100)]) } }, 'At its limit, so the session may start on your first other automatic login with usage left.'],
-      ['with another model asked for', { model: 'sonnet' }, 'Moves to your first other automatic login with usage left when this one runs out.'],
-      ['with no model asked for', { model: '' }, 'Moves to your first other automatic login with usage left when this one runs out.'],
-    ])('says what a picked login %s does', (_, props, words) => {
-      show(props)
-      expect(screen.getByText(words).closest('[role=status]')!.getAttribute('data-tone')).toBe(words.startsWith('Launch may be refused') ? 'warning' : 'neutral')
-      expect(screen.queryByText(/no login has/)).toBeNull()
-    })
-
-    it('explains a refusal only on the skipped login, while it still applies to that model', () => {
+    it('explains a refusal only on the selected login, while it still applies to that model', () => {
       const until = '2026-12-21T14:30:00Z'
       const logins = [own[0]!, { ...own[1]!, model_refusals: { fable: { until } } }]
       const props = { logins, model: 'claude-fable-5-1[1m]' }
       const { unmount } = show(props)
-      expect(screen.getByText('At its Fable limit: Claude refused a launch here. Skipped for Fable for 30 minutes.')).toBeDefined()
+      expect(screen.getByText('work: At its Fable limit: Claude refused a launch here. Limit reported for 30 minutes.')).toBeDefined()
       unmount()
-      for (const change of [{ value: 'default' }, { model: 'opus' }, { now: Date.parse(until) }, { moves: false }]) {
+      for (const change of [{ value: 'default' }, { model: 'opus' }, { now: Date.parse(until) }]) {
         const result = show({ ...props, ...change })
         expect(screen.queryByText(/Claude refused a launch/)).toBeNull()
         result.unmount()
       }
       show({ value: '', logins: [{ ...own[0]!, model_refusals: { opus: { until, known_reset: true } } }, own[1]!] })
-      expect(screen.getByText(/^At its Opus limit: Claude refused a launch here. Skipped for Opus until /)).toBeDefined()
-    })
-
-    describe('and a login billed per use', () => {
-      const costs = 'Can only start on a login billed per use: no subscription login has Opus usage left.'
-      const three: AgentLogin[] = [...own, { ...logins[2]!, automatic: true, organization_name: 'Test Org' }]
-      const out = { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) }
-      const consoleID = three[2]!.id
-      const starts = (props: Partial<Parameters<typeof loginNotes>[0]>) => show({ logins: three, usage: out, ...props })
-
-      it.each([['lgn-work0000001'], ['default'], ['']])('says it starts there with login %j picked', (value) => {
-        starts({ value })
-        expect(screen.getByText(costs).closest('[role=status]')!.nextElementSibling!.textContent).toBe('Billed per useCan move to console, billed per use to Test Org.')
-        expect(screen.queryByText(/^(At its|Moves to|Can start)/)).toBeNull()
-      })
-
-      it('does not predict per-use billing from a remembered refusal alone', () => {
-        const until = '2026-12-21T14:30:00Z'
-        starts({ value: '', logins: [{ ...three[0]!, model_refusals: { opus: { until } } }, ...three.slice(1)],
-          usage: { ...out, default: read([general(25)]) } })
-        expect(screen.queryByText(costs)).toBeNull()
-      })
-
-      it('keeps naming every login it can bill', () => {
-        const personal: AgentLogin = { ...three[2]!, id: 'lgn-console0002', name: 'personal', organization_name: 'Home Org' }
-        const { unmount } = starts({ logins: [...three, personal] })
-        expect(screen.getByText(costs).closest('[role=status]')!.nextElementSibling!.textContent).toBe('Billed per useCan move to console or personal, billed per use to Test Org or Home Org.')
-        unmount()
-        starts({ logins: [three[2]!, personal, ...own], value: '' })
-        expect(screen.getByText(costs)).toBeDefined()
-        expect(screen.getByText('Can start on console, billed per use to Test Org.')).toBeDefined()
-        expect(screen.getByText('Can move to personal, billed per use to Home Org.')).toBeDefined()
-      })
-
-      const consoleDefault: AgentLogin = { ...own[0]!, kind: 'console', per_use: true }
-      it.each<[string, AgentLogin[], boolean]>([
-        ['a default Console login', [consoleDefault, own[1]!], true],
-        ['only an added Console login', three, false],
-      ])('goes by what an Isolated session can run on: %s', async (_, isolatedLogins, said) => {
-        useStore.setState({ info: { ...serverInfo, features: ['logins', 'permission'] } })
-        vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { permission: 'isolated' } })
-        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: isolatedLogins, ...(workspaceID === workspace.id && { paid_by: '' }) }))
-        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? out['lgn-work0000001'] : out.default] }))
-        await open()
-        await screen.findByRole('combobox', { name: 'Login' })
-        await waitFor(() => expect(sandboxTier('Isolated').getAttribute('aria-checked')).toBe('true'))
-        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
-        await openNotes()
-        if (said) expect(await screen.findByText(costs)).toBeDefined()
-        else {
-          await act(async () => {})
-          expect(screen.queryByText(costs)).toBeNull()
-        }
-      })
-
-      it.each<[string, Partial<Parameters<typeof loginNotes>[0]>]>([
-        ['a login is unread', { usage: { 'lgn-work0000001': out['lgn-work0000001'] } }],
-        ['a login on credits takes it', { logins: [{ ...three[0]!, usage_credits: true }, three[1]!, three[2]!] }],
-        ['a later login on credits takes it', { logins: [three[1]!, three[2]!, { ...three[0]!, usage_credits: true }] }],
-        ['a subscription has the model left', { usage: { ...out, default: read([general(5)]) } }],
-        ['only the general limits are reached', { usage: { default: read([general(97)]), 'lgn-work0000001': read([general(97), opus(5)]) } }],
-        ["a login is held only by its owner's limit", { logins: [{ ...three[0]!, usage_limit: 60 }, three[1]!, three[2]!], usage: { ...out, default: read([general(65)]) } }],
-        ['another account may serve', { otherAccounts: true }],
-        ['the session stays on its login', { moves: false }],
-        ['the login billed per use is not automatic', { logins: [three[0]!, three[1]!, { ...three[2]!, automatic: false }] }],
-        ['the login billed per use has a problem', { logins: [three[0]!, three[1]!, { ...three[2]!, problem: 'signed out' }] }],
-        ['the login billed per use is picked', { value: consoleID }],
-        ['no model is asked for', { model: '' }],
-      ])('does not say so when %s', (_, props) => {
-        starts(props)
-        expect(screen.queryByText(/no subscription login has/)).toBeNull()
-      })
-
-      it('names what is billed right under the warning, ahead of the other notes', async () => {
-        vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: {}, invalid: [{ field: 'permission', value: 'x', reason: 'not offered here' }] })
-        vi.mocked(api.agentLoginState).mockImplementation(async () => ({ agent: 'claude', logins: three, paid_by: '' }))
-        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? out['lgn-work0000001'] : out.default] }))
-        await open()
-        await screen.findByRole('combobox', { name: 'Login' })
-        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe('Saved defaults not used'))
-        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
-        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe(costs))
-        await openNotes()
-        const warning = screen.getByText(costs).closest('[role=status]')!
-        expect(warning.nextElementSibling!.textContent).toBe('Billed per useCan move to console, billed per use to Test Org.')
-        expect(warning.compareDocumentPosition(screen.getByText('Saved defaults not used')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      })
-
-      it.each([['', true], ['a workspace or server variable signs the agent in', false]])('asks the server what pays in the workspace: %j', async (paid_by, said) => {
-        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: three, ...(workspaceID === workspace.id && { paid_by }) }))
-        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? out['lgn-work0000001'] : out.default] }))
-        await open()
-        await screen.findByRole('combobox', { name: 'Login' })
-        expect(api.agentLoginState).not.toHaveBeenCalledWith('claude', workspace.id)
-        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
-        await waitFor(() => expect(api.agentLoginState).toHaveBeenCalledWith('claude', workspace.id))
-        await act(async () => {})
-        // On the closed line too, ahead of the quieter notes.
-        expect(document.querySelector('[data-slot=notes-title]')!.textContent === costs).toBe(said)
-        await openNotes()
-        expect(screen.queryByText(costs) !== null).toBe(said)
-      })
-    })
-
-    describe('and no login left to start on', () => {
-      const refused = 'Launch may be refused: no login has Opus usage left.'
-      const both = { default: read([general(10), opus(100)]), 'lgn-work0000001': read([general(10), opus(100)]) }
-      const console: AgentLogin = { ...logins[2]!, automatic: true }
-      const starts = (props: Partial<Parameters<typeof loginNotes>[0]>) => show({ value: 'default', usage: both, ...props })
-
-      it.each([['default'], ['']])('says the launch may be refused with login %j picked', (value) => {
-        starts({ value })
-        expect(screen.getByText(refused)).toBeDefined()
-        expect(screen.queryByText(/^At its/)).toBeNull()
-      })
-
-      it.each<[string, Partial<Parameters<typeof loginNotes>[0]>, string?]>([
-        ['work has Opus left', { usage: { ...both, 'lgn-work0000001': read([general(10), opus(5)]) } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
-        ['work is unread', { usage: { default: both.default } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
-        ['work is on usage credits', { logins: [own[0]!, { ...own[1]!, usage_credits: true }] }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
-        ['a login billed per use is eligible', { logins: [...own, console] }, 'Can only start on a login billed per use: no subscription login has Opus usage left.'],
-        ['another account is offered', { otherAccounts: true }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
-        ['another account is offered, with Automatic', { otherAccounts: true, value: '' }],
-        ['the start is only at its general limit', { usage: { ...both, default: read([general(97), opus(5)]) } }, 'At its limit, so the session may start on your first other automatic login with usage left.'],
-        ['it is the only automatic login', { logins: [own[0]!, { ...own[1]!, automatic: false }] }, 'Launch may be refused: at its Opus limit, and you have no other automatic login.'],
-        ['the session stays on its login', { moves: false }, 'Stays on this login.'],
-      ])('does not say so when %s', (_, props, words) => {
-        starts(props)
-        expect(screen.queryByText(refused)).toBeNull()
-        if (words) expect(screen.getByText(words)).toBeDefined()
-      })
-
-      it('asks the server what pays before it says so', async () => {
-        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: own, ...(workspaceID === workspace.id && { paid_by: '' }) }))
-        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [both.default] }))
-        await open()
-        await screen.findByRole('combobox', { name: 'Login' })
-        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
-        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe(refused))
-        await openNotes()
-        expect(screen.getByText(refused)).toBeDefined()
-        expect(launchButton('Model opus').disabled).toBe(false)
-      })
-
-      it.each<[string, AgentLogin[], string]>([
-        ['an added Console login first', [{ ...console, position: 0 }, own[0]!], refused],
-        ['a login with a problem first', [{ ...own[1]!, id: 'lgn-console0002', kind: 'console', per_use: true, problem: 'signed out' }, own[0]!], refused],
-      ])('starts from the first login that can run an Isolated session: %s', (_, isolatedLogins, words) => {
-        starts({ logins: isolatedLogins, value: '', isolated: true })
-        expect(screen.getByText(words)).toBeDefined()
-      })
+      expect(screen.getByText(/^default: At its Opus limit: Claude refused a launch here. Limit reported until /)).toBeDefined()
     })
 
     describe('and what pays in the workspace', () => {
       const variable = 'a workspace or server variable signs the agent in'
       const spent = read([general(10), opus(100)])
-      it.each<[string, string | undefined, Partial<AgentLogin>, string]>([
-        ['a variable pays, on credits', variable, { usage_credits: true }, 'work'],
-        ['a variable pays', variable, {}, 'work'],
-        ['a variable pays, with Automatic', variable, {}, 'Automatic'],
-        ['the server does not say', undefined, { usage_credits: true }, 'work'],
-      ])('says nothing of the model where %s', async (_, paid_by, over, pick) => {
-        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: [own[0]!, { ...own[1]!, ...over }], ...(workspaceID === workspace.id && { paid_by }) }))
+      it.each([
+        ['a variable pays', variable, 'work'],
+        ['a variable pays, with Automatic', variable, 'Automatic'],
+        ['the server does not say', undefined, 'work'],
+      ] as const)('says nothing of the model where %s', async (_, paid_by, pick) => {
+        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: own, ...(workspaceID === workspace.id && { paid_by }) }))
         vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [spent] }))
         await open()
         const picker = await screen.findByRole('combobox', { name: 'Login' })
@@ -3396,10 +2811,6 @@ describe('login', () => {
         await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
         await waitFor(() => expect(api.agentLoginState).toHaveBeenCalledWith('claude', workspace.id))
         await act(async () => {})
-        if (pick !== 'Automatic') {
-          await openNotes()
-          expect(screen.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeDefined()
-        }
         expect(screen.queryByText(/Opus/)).toBeNull()
         const menu = await openSelect(picker)
         expect(within(menu).getByRole('option', { name: 'work' }).textContent).toBe('workSubscription')
@@ -3424,7 +2835,7 @@ describe('login', () => {
         vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [spent] }))
         await open()
         await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
-        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe('Launch may be refused: at its Opus limit, and you have no other automatic login.'))
+        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe('work: At its limit (7 days (Opus))'))
         await openNotes()
         expect(screen.getByText(/^Separate checkout/)).toBeDefined()
       })
@@ -3435,175 +2846,11 @@ describe('login', () => {
       vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [read([general(10), opus(params.login ? 100 : 5)])] }))
       await open()
       await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
-      await openNotes()
-      expect(screen.queryByText(/^At its Opus limit/)).toBeNull()
+      expect(document.querySelector('[data-slot=notes-title]')?.textContent ?? '').not.toContain('At its limit')
       await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
-      expect(await screen.findByText(/^At its Opus limit/)).toBeDefined()
+      await openNotes()
+      expect(await screen.findByText(/^work: At its limit/)).toBeDefined()
     })
-  })
-
-  it.each([
-    ['its own limit', 60, 65, 'At its 60% limit'],
-    ['the plan limit', 100, 97, 'At its limit'],
-  ])('says a picked login at %s starts the session where no other automatic login can', async (_, usage_limit, used, at) => {
-    const only = [{ ...logins[0]!, automatic: false }, { ...logins[1]!, automatic: true, usage_limit }]
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: only })
-    vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({
-      account_member_id: alice.id, login: params.login,
-      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: params.login ? used : 10 }] }],
-    }))
-    await open()
-    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
-    await openNotes()
-    expect(await screen.findByText(`${at}, but you have no other automatic login, so the session starts here.`)).toBeDefined()
-  })
-
-  it('says a picked login at its limit may start the session on another account where only that can take it', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ ...logins[0]!, automatic: true, usage_limit: 60 }, { ...logins[1]!, automatic: false }] })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({
-      account_member_id: params.account_member_id ?? alice.id,
-      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 65 }] }],
-    }))
-    await open()
-    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'default')
-    await openNotes()
-    expect(await screen.findByText('At its 60% limit, and you have no other automatic login, so the session may start on another account with usage left.')).toBeDefined()
-    showOptions()
-    fireEvent.click(screen.getByRole('button', { name: /^Fallback/ }))
-    fireEvent.click(within(screen.getByRole('list', { name: 'Fallback accounts' })).getByRole('checkbox', { name: /^Bob/ }))
-    expect(screen.getByText('At its 60% limit, but you have no other automatic login, so the session starts here.')).toBeDefined()
-  })
-
-  it('keeps only the other accounts\' order under Fallback with several logins, and saves what the switch holds', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    await open()
-    await screen.findByRole('combobox', { name: 'Login' })
-    const moves = screen.getByRole('checkbox', { name: 'Move to another login or account when one runs out' })
-    expect(screen.getByText('For every device. The login is not saved.')).toBeDefined()
-    const fallback = screen.getByRole('button', { name: /^Fallback accounts/ })
-    expect(fallback.textContent).toBe('Fallback accounts Most usage left first, after your logins')
-    expect(within(fallback).getByText('after your logins').className).toContain('whitespace-nowrap')
-    fireEvent.click(fallback)
-    expect(within(screen.getByRole('list', { name: 'Fallback accounts' })).getAllByRole('listitem')).toHaveLength(1)
-    expect(screen.getAllByRole('checkbox', { name: /^Move to another/ })).toHaveLength(1)
-    expect(screen.getByText("Moves at 95% usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session.")).toBeDefined()
-    fireEvent.click(moves)
-    expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
-    setTask('stays put')
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ no_fallback: true })))
-  })
-
-  it('keeps moves between your own logins with every other account unticked, and saves and reads that back as your logins only', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    const view = renderDialog()
-    await waitFor(() => expect(launchButton().disabled).toBe(false))
-    await screen.findByRole('combobox', { name: 'Login' })
-    showOptions()
-    fireEvent.click(screen.getByRole('button', { name: /^Fallback accounts/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${bob.display_name}`) }))
-    expect(screen.getByRole('checkbox', { name: 'Move to another login or account when one runs out' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByRole('button', { name: /^Fallback accounts/ }).textContent).toBe('Fallback accounts None, your logins only')
-    fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
-    await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({ defaults: { account_member_id: '', fallback: { policy: 'ordered', order: [alice.id] } }, revision: 0 }))
-    setTask('my logins only')
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).toMatchObject({ fallback_account_member_ids: [alice.id] })
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('no_fallback')
-    view.unmount()
-
-    vi.mocked(api.runLaunch).mockClear()
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { fallback: { policy: 'ordered', order: [alice.id] } } })
-    await open()
-    await screen.findByRole('combobox', { name: 'Login' })
-    expect(screen.getByRole('checkbox', { name: 'Move to another login or account when one runs out' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByRole('button', { name: /^Fallback accounts/ }).textContent).toBe('Fallback accounts None, your logins only')
-    setTask('saved logins only')
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).toMatchObject({ fallback_account_member_ids: [alice.id] })
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('no_fallback')
-  })
-
-  it('shows a failed login read to a member who saved your logins only, and sends and saves that choice unchanged', async () => {
-    const unreachable = 'agent.login.list: server unreachable: dial tcp: connection refused'
-    vi.mocked(api.agentLoginState).mockRejectedValue(new Error(unreachable))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { fallback: { policy: 'ordered', order: [alice.id] } } })
-    await open()
-    await openNotes()
-    const failed = await screen.findByText('Your logins could not be read.')
-    expect(failed.closest('[role="alert"]')!.textContent).toContain(unreachable)
-    expect(screen.getByRole('button', { name: 'Retry login read' })).toBeDefined()
-    expect(screen.getByRole('button', { name: /^Fallback accounts/ }).textContent).toBe('Fallback accounts None, your logins only')
-    fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
-    await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({ defaults: { account_member_id: '', fallback: { policy: 'ordered', order: [alice.id] } }, revision: 1 }))
-    setTask('logins unread')
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).toMatchObject({ fallback_account_member_ids: [alice.id] })
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('no_fallback')
-  })
-
-  it('holds Launch, saying why, while the login read is pending for a member who saved your logins only', async () => {
-    let answer = (_: { agent: string; logins: typeof logins }) => {}
-    vi.mocked(api.agentLoginState).mockReturnValue(new Promise((resolve) => { answer = resolve }))
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { fallback: { policy: 'ordered', order: [alice.id] } } })
-    renderDialog()
-    await openNotes()
-    expect(await screen.findByText('Reading your logins…')).toBeDefined()
-    setTask('wait for the list')
-    await act(async () => {})
-    expect(launchButton().disabled).toBe(true)
-    await act(async () => answer({ agent: 'claude', logins }))
-    await waitFor(() => expect(launchButton().disabled).toBe(false))
-    expect(screen.queryByText('Reading your logins…')).toBeNull()
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).toMatchObject({ fallback_account_member_ids: [alice.id] })
-  })
-
-  it('keeps your logins only saved from a dialog that reads it as Off: another agent or one login', async () => {
-    vi.mocked(api.agentList).mockResolvedValue([claude(), agentInfo({ name: 'codex', display_name: 'Codex', login_found: true })])
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { fallback: { policy: 'ordered', order: [alice.id] } } })
-    const saved = { account_member_id: '', fallback: { policy: 'ordered', order: [alice.id] } }
-    let view = renderDialog()
-    await waitFor(() => expect(launchButton().disabled).toBe(false))
-    await pickOption(agentSelect(), 'Codex')
-    showOptions()
-    expect(screen.getByRole('button', { name: /^Fallback/ }).textContent).toBe('FallbackOff, ifAliceruns out')
-    fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
-    await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith(expect.objectContaining({ defaults: expect.objectContaining(saved) })))
-    view.unmount()
-
-    vi.mocked(api.launchDefaultsSet).mockClear()
-    useStore.setState({ launchDraft: null })
-    view = renderDialog()
-    await waitFor(() => expect(launchButton().disabled).toBe(false))
-    await waitFor(() => expect(api.agentLoginState).toHaveBeenCalled())
-    showOptions()
-    expect(screen.getByRole('button', { name: /^Fallback/ }).textContent).toBe('FallbackOff, ifAliceruns out')
-    fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
-    await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith(expect.objectContaining({ defaults: expect.objectContaining(saved) })))
-    setTask('one login')
-    fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
-    expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).toMatchObject({ no_fallback: true })
-  })
-
-  it('offers no login on a teammate account', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    await open()
-    expect(await screen.findByRole('combobox', { name: 'Login' })).toBeDefined()
-    await pickOption(accountSelect(), bob.display_name)
-    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull())
   })
 
   it('shows the agent Ready while a signed-in added login is picked, though the default login is missing', async () => {
@@ -3773,7 +3020,7 @@ describe('login', () => {
 
 describe('images', () => {
   const png = (name: string) => new File(['png'], name, { type: 'image/png' })
-  const offerImages = () => useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list', 'terminal.image', 'run.inject'], ws: [] })
+  const offerImages = () => useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'terminal.image', 'run.inject'], ws: [] })
 
   beforeEach(() => {
     URL.createObjectURL = vi.fn(() => 'blob:preview')
@@ -3888,7 +3135,7 @@ describe('images', () => {
 })
 
 describe('named Codex launch', () => {
-  const work = { id: 'lgn-work', name: 'work', kind: 'subscription', automatic: false, shared: false, position: 1 } as const
+  const work = { id: 'lgn-work', name: 'work', kind: 'subscription', automatic: false, position: 1 } as const
   const logins = [{ ...work, id: 'default', name: 'default', kind: undefined }, work]
   const info = { ...serverInfo, features: ['codex-logins', 'permission'] }
 
@@ -3908,27 +3155,24 @@ describe('named Codex launch', () => {
     await openNotes()
     expect(screen.getByText(/Private login \/ ChatGPT/)).toBeDefined()
     fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ harness: 'codex', login: work.id, no_fallback: true })))
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ harness: 'codex', login: work.id })))
   })
 
   const codexLogin = { id: work.id, name: work.name, kind: work.kind, owner: alice.id }
   const restore = (over: Partial<LaunchDraft> = {}) => useStore.setState({ launchDraft: draft({ harness: 'codex', codexLogin, ...over }) })
 
-  it.each(['tui', 'acp', 'headless'] as const)('preserves %s, permission and task but suppresses saved fallback for a key', async (mode) => {
+  it.each(['tui', 'acp', 'headless'] as const)('preserves %s, permission and task for a key', async (mode) => {
     const key = { ...work, kind: 'api_key' as const, per_use: true }
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'codex', logins: [key] })
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
-    restore({ mode, permission: 'root', fallback: { off: false, order: [bob.id], excluded: [] }, codexLogin: { ...codexLogin, kind: key.kind } })
+    restore({ mode, permission: 'root', codexLogin: { ...codexLogin, kind: key.kind } })
     await open()
     await openNotes()
     expect(screen.getByText(/Private login \/ API key \/ billed per use/)).toBeDefined()
-    expect(accountSelect().textContent).not.toContain('Signed out')
-    expect(screen.queryByText('Fallback')).toBeNull()
     expect(api.accountUsage).not.toHaveBeenCalledWith({ login: work.id })
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
     const params = vi.mocked(api.runLaunch).mock.calls[0]![0]
-    expect(params).toMatchObject({ harness: 'codex', login: work.id, mode, no_fallback: true, permission: 'root', task: 'keep this prompt' })
+    expect(params).toMatchObject({ harness: 'codex', login: work.id, mode, permission: 'root', task: 'keep this prompt' })
     expect(params).not.toHaveProperty('account_member_id')
     expect(params).not.toHaveProperty('fallback_account_member_ids')
   })
@@ -3985,13 +3229,11 @@ describe('named Codex launch', () => {
     expect(launchButton().disabled).toBe(true)
   })
 
-  it.each(['account', 'agent'])('requires clearing a private selection after switching %s', async (change) => {
+  it('requires clearing a private selection after switching agents', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude(), claude({ name: 'codex', display_name: 'Codex' })])
-    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     restore()
     await open()
-    if (change === 'account') await pickOption(accountSelect(), /^Bob/)
-    else await pickOption(agentSelect(), /^Claude Code/)
+    await pickOption(agentSelect(), /^Claude Code/)
     expect(launchButton().disabled).toBe(true)
     expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Clear private Codex login' }))
@@ -3999,8 +3241,7 @@ describe('named Codex launch', () => {
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
     const params = vi.mocked(api.runLaunch).mock.calls[0]![0]
-    expect(params.harness).toBe(change === 'account' ? 'codex' : 'claude')
-    expect(params.account_member_id).toBe(change === 'account' ? bob.id : undefined)
+    expect(params.harness).toBe('claude')
     expect(params).not.toHaveProperty('login')
   })
 
@@ -4015,12 +3256,11 @@ describe('named Codex launch', () => {
     await act(async () => useStore.setState({ linkStatus: link, staleSince: null }))
     await act(async () => useStore.setState({ route: { name: 'launch', params: {} } }))
     if (!saved) {
-      showOptions()
       await pickOption(await screen.findByRole('combobox', { name: 'Login' }), /^work/)
     }
     expect(launchButton().disabled).toBe(false)
     fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: work.id, no_fallback: true })))
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: work.id })))
   })
 
   it('waits for live hydration and the fresh login list even when opened over the snapshot', async () => {
@@ -4054,7 +3294,7 @@ describe('named Codex launch', () => {
     await pickOption(await screen.findByRole('combobox', { name: 'Login' }), /^work/)
     expect(launchButton().disabled).toBe(false)
     fireEvent.click(launchButton())
-    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: work.id, no_fallback: true })))
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: work.id })))
   })
 })
 describe('notes drawer', () => {
@@ -4063,7 +3303,7 @@ describe('notes drawer', () => {
   const shown = () => [...document.querySelectorAll('[data-slot=launch-notes] [data-tone]')].map((note) => note.getAttribute('data-tone'))
   beforeEach(() => {
     useStore.setState({
-      capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list', 'launch.defaults.get'], ws: [] },
+      capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'launch.defaults.get'], ws: [] },
       info: { ...serverInfo, features: ['branch-start'] },
       launchDraft: draft({ start: { name: 'orders', continue: true } }),
     })
@@ -4088,14 +3328,15 @@ describe('notes drawer', () => {
   })
 
   it('keeps the most urgent note\'s action on the closed line', async () => {
-    vi.mocked(api.accountList).mockRejectedValueOnce(new Error('account list unavailable'))
+    useStore.setState({ info: { ...serverInfo, features: ['logins'] }, launchDraft: draft({ login: { id: 'default', name: 'default' } }) })
+    vi.mocked(api.agentLoginState).mockRejectedValueOnce(new Error('login list unavailable')).mockResolvedValue({ agent: 'claude', logins: [{ id: 'default', name: 'default', automatic: true, position: 0 }] })
     renderDialog()
-    const retry = await screen.findByRole('button', { name: 'Retry account read' })
+    const retry = await screen.findByRole('button', { name: 'Retry login read' })
     expect(retry.textContent).toBe('Retry')
-    expect(title()).toBe('Accounts could not be read.')
+    expect(title()).toBe('Your logins could not be read.')
     fireEvent.click(retry)
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry account read' })).toBeNull())
-    expect(api.accountList).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry login read' })).toBeNull())
+    expect(api.agentLoginState).toHaveBeenCalledTimes(2)
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
   })
 

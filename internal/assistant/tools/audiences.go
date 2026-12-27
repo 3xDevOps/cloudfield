@@ -111,7 +111,7 @@ func (s *Server) questionRun(ctx context.Context, id string) string {
 	if s.call(ctx, protocol.MethodAttentionList, protocol.AttentionListParams{}, &res) != nil {
 		return ""
 	}
-	for _, it := range append(res.Items, res.Defaulted...) {
+	for it := range res.All() {
 		if q := it.Question; q != nil && q.ID == id {
 			return it.RunID
 		}

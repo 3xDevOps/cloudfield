@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -411,6 +412,29 @@ func TestBackgroundSignalCannotFollowAReplacement(t *testing.T) {
 	if err := send(t.Context()); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("signal after replacement = %v, want the original VM gone", err)
 	}
+}
+
+func TestACreateGoesOnAtTheGenerationAfterOneGivenUp(t *testing.T) {
+	h := newHarness(t)
+	hosts := givenUpHosts{newFakeHosts("run-a")}
+	r := &Runtime{vms: h.engine, remote: mustRemote(t, hosts)}
+	if _, err := r.Create(t.Context(), sessionSpec("run-a")); err != nil {
+		t.Fatal(err)
+	}
+	if v := hosts.vms["run-a"]; v == nil || v.GetGeneration() != 4 {
+		t.Fatalf("the machine made %+v; want generation 4", v)
+	}
+}
+
+// givenUpHosts gives up generation 3 at its create.
+type givenUpHosts struct{ *fakeHosts }
+
+func (g givenUpHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if req.GetOp() == "create" && req.GetGeneration() == 3 {
+		g.move("machine-1", 4)
+		return nil, fmt.Errorf("make: %w", ErrGivenUp)
+	}
+	return g.fakeHosts.Call(ctx, host, req)
 }
 
 func TestAHostRunRefusesTheCallsThatOnlyRunHere(t *testing.T) {

@@ -18,8 +18,8 @@ import (
 )
 
 // opening is a launch's first open, or a claimed spare's task on its way to
-// the agent, running after the launch returned, so the run takes prompts
-// meanwhile.
+// the agent, running after the launch returned, or a new conversation taking
+// the place of an open one, so the run takes prompts meanwhile.
 type opening struct {
 	// done is closed once that ended and everything held for it ran.
 	done chan struct{}
@@ -155,26 +155,66 @@ func (d *acpDriver) behindLaunch(entry *supervised, start func()) bool {
 		defer needed()
 		start()
 		unlock()
-		for {
-			d.mu.Lock()
-			if len(o.held) == 0 {
-				delete(d.opening, entry.runID)
-				// A viewer that found no session waits for one, which a
-				// failed open never gives it.
-				d.wakeLocked(entry.runID)
-				d.mu.Unlock()
-				close(o.done)
-				return
-			}
-			deliver := o.held[0]
-			o.held = o.held[1:]
-			d.s.startTransfer(entry.runID)
-			d.mu.Unlock()
-			deliver.run()
-			d.s.endTransfer(entry.runID)
-		}
+		d.deliverOpened(entry.runID, o)
 	}()
 	return true
+}
+
+// deliverOpened ends o and gives the session what was held for it, in order.
+func (d *acpDriver) deliverOpened(run domain.RunID, o *opening) {
+	for {
+		d.mu.Lock()
+		if len(o.held) == 0 {
+			delete(d.opening, run)
+			// A viewer that found no session waits for one, which a
+			// failed open never gives it.
+			d.wakeLocked(run)
+			d.mu.Unlock()
+			close(o.done)
+			return
+		}
+		deliver := o.held[0]
+		o.held = o.held[1:]
+		d.s.startTransfer(run)
+		d.mu.Unlock()
+		deliver.run()
+		d.s.endTransfer(run)
+	}
+}
+
+// replaceIdle has sess, run's open and idle one, take no more prompts, and
+// keeps those sent from then on for the session done lets them reach. ok is
+// false when a turn runs, a prompt waits or the server stops.
+func (d *acpDriver) replaceIdle(run domain.RunID, sess *acphost.Session) (done func(), ok bool) {
+	d.s.mu.Lock()
+	if d.s.superCtx.Err() != nil {
+		d.s.mu.Unlock()
+		return nil, false
+	}
+	d.s.wg.Add(1)
+	d.s.mu.Unlock()
+	o := &opening{done: make(chan struct{})}
+	d.mu.Lock()
+	free := d.opening[run] == nil
+	if free {
+		d.opening[run] = o
+	}
+	d.mu.Unlock()
+	if !free {
+		d.s.wg.Done()
+		return nil, false
+	}
+	done = func() {
+		go func() {
+			defer d.s.wg.Done()
+			d.deliverOpened(run, o)
+		}()
+	}
+	if !sess.CloseIdle() {
+		done()
+		return nil, false
+	}
+	return done, true
 }
 
 // afterOpening runs f once the launch's open of run's first session has

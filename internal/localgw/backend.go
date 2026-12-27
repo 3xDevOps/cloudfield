@@ -273,7 +273,7 @@ const transferTimeout = 15 * time.Minute
 
 func callBound(method string) time.Duration {
 	switch method {
-	case protocol.MethodRunSubscriptionSwitch:
+	case protocol.MethodRunSubscriptionSwitch, protocol.MethodRunHarnessSwitch:
 		return protocol.RunSubscriptionSwitchTimeout + callTimeout
 	case protocol.MethodAgentInstall:
 		return protocol.AgentInstallTimeout + callTimeout
@@ -543,6 +543,7 @@ var noReplay = map[string]bool{
 	protocol.MethodRunRestoreBranch:      true,
 	protocol.MethodRunRoomTakeBack:       true,
 	protocol.MethodRunHandoff:            true,
+	protocol.MethodRunHarnessSwitch:      true,
 	protocol.MethodRunSubscriptionSwitch: true,
 	protocol.MethodRunModeSwitch:         true,
 	protocol.MethodRunUnwind:             true,
@@ -597,16 +598,13 @@ var noReplay = map[string]bool{
 	protocol.MethodMemberSignInsImport: true,
 	protocol.MethodMemberSignInsExport: true,
 
-	protocol.MethodAgentLoginAPIKey:       true,
-	protocol.MethodAgentLoginAdd:          true,
-	protocol.MethodAgentLoginCancel:       true,
-	protocol.MethodAgentLoginRename:       true,
-	protocol.MethodAgentLoginRemove:       true,
-	protocol.MethodAgentLoginOrder:        true,
-	protocol.MethodAgentLoginAutomatic:    true,
-	protocol.MethodAgentLoginShare:        true,
-	protocol.MethodAgentLoginUsageCredits: true,
-	protocol.MethodAgentLoginUsageLimit:   true,
+	protocol.MethodAgentLoginAPIKey:    true,
+	protocol.MethodAgentLoginAdd:       true,
+	protocol.MethodAgentLoginCancel:    true,
+	protocol.MethodAgentLoginRename:    true,
+	protocol.MethodAgentLoginRemove:    true,
+	protocol.MethodAgentLoginOrder:     true,
+	protocol.MethodAgentLoginAutomatic: true,
 
 	protocol.MethodWorkspaceAdd:             true,
 	protocol.MethodWorkspaceDelete:          true,

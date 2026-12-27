@@ -182,8 +182,8 @@ func (d *Doors) wake(ctx context.Context, c DoorCall) (DoorDecision, error) {
 		if p.WorkspaceID == "" {
 			return refused("the call names no workspace of your own"), nil
 		}
-		if !ownAccounts(c.Member, p.AccountMemberID, p.FallbackAccountMemberIDs, p.NoFallback) {
-			return refused("the launch may move to an account that is not your own"), nil
+		if p.AccountMemberID != "" && p.AccountMemberID != string(c.Member) || len(p.FallbackAccountMemberIDs) != 0 {
+			return refused("the launch must use your account without a fallback order"), nil
 		}
 		workspaces = append(workspaces, domain.WorkspaceID(p.WorkspaceID))
 		for _, id := range p.ExtraWorkspaceIDs {
@@ -357,11 +357,7 @@ func (d *Doors) targets(ctx context.Context, c DoorCall, run *domain.Run) (*Door
 			return bad, nil
 		}
 		account := cmp.Or(p.AccountMemberID, string(run.AccountMember()))
-		var order []string
-		for _, m := range run.Fallback.Order {
-			order = append(order, string(m))
-		}
-		if !ownAccounts(c.Member, account, order, run.Fallback.Disabled) {
+		if account != string(c.Member) {
 			return no("the session may reopen on an account that is not your own")
 		}
 	case protocol.MethodRunPRCreate, protocol.MethodRunPRMerge:
@@ -453,17 +449,6 @@ func questionItem(q *store.Question, fits bool) *wakeItem {
 		item.options = append(item.options, o.ID)
 	}
 	return item
-}
-
-// ownAccounts reports whether a launch on account with fallback stays on
-// member's own account: it names no other account, and falls back to none
-// or only to member's.
-func ownAccounts(member domain.MemberID, account string, fallback []string, noFallback bool) bool {
-	own := func(id string) bool { return id == string(member) }
-	if account != "" && !own(account) || slices.ContainsFunc(fallback, func(id string) bool { return !own(id) }) {
-		return false
-	}
-	return noFallback || len(fallback) > 0
 }
 
 // pickedOption is the option c's answer names, "" for an answer in words.

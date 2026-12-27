@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,6 +36,8 @@ import (
 
 const edgeUsage = "usage: cloudfield-server edge <status|claim-code [--admin <member id>]|trust|move <address>|leave> [--config <file>]"
 
+const showServerPublicKeyFlag = "show-server-public-key"
+
 func serviceLogNext() string {
 	return "next\tsudo systemctl status " + serverunit.RestartName() + "; sudo journalctl -u aether-server -n 50 --no-pager"
 }
@@ -57,11 +61,13 @@ func (v *edgeURLValue) Set(s string) error {
 
 // loadOptions parses args as serve options over the config file, so the
 // edge and device commands act on the data directory and edge the service
-// uses. extra, when set, declares the command's own flags.
+// uses, whatever retired options the unit still passes. extra, when set,
+// declares the command's own flags.
 func loadOptions(name string, args []string, extra func(*flag.FlagSet)) (*serveOptions, string, []string, error) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	configPath := fs.String("config", serversetup.ConfigFile(), "options file to read")
 	o := serveFlags(fs)
+	serversetup.IgnoreRetired(fs)
 	if extra != nil {
 		extra(fs)
 	}
@@ -92,8 +98,14 @@ func edgeCmd(args []string) error {
 		target, args = args[0], args[1:]
 	}
 	var admin *string
+	var showKey *bool
 	var extra func(*flag.FlagSet)
-	if sub == "claim-code" {
+	switch sub {
+	case "status":
+		extra = func(fs *flag.FlagSet) {
+			showKey = fs.Bool(showServerPublicKeyFlag, false, "also print the server's Ed25519 public key, as unpadded base64url")
+		}
+	case "claim-code":
 		extra = func(fs *flag.FlagSet) {
 			admin = fs.String("admin", "", "the id of an existing admin member the claim binds the claiming account to, to restore an admin who can no longer reach the server")
 		}
@@ -118,7 +130,7 @@ func edgeCmd(args []string) error {
 	}
 	switch sub {
 	case "status":
-		err := edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, *o.provisioningFile != "", time.Now())
+		err := edgeStatus(os.Stdout, *o.dataDir, edgeURL, configPath, *o.provisioningFile != "", *showKey, time.Now())
 		_, statErr := os.Stat(reachability.DefaultTailscaledSocket)
 		return errors.Join(err, printWithoutSignIn(os.Stdout, *o.dataDir, *o.tailnetSignIn && statErr == nil))
 	case "claim-code":
@@ -159,12 +171,21 @@ func describeAccount(a edgeproto.Account) string {
 // still tell it from an error.
 var errNotConnected = errors.New("the server is not connected to the edge")
 
-func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, provisioned bool, now time.Time) error {
+func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, provisioned, showKey bool, now time.Time) error {
 	hostKey, err := sshd.LoadOrCreateHostKey(server.HostKeyPath(dataDir))
 	if err != nil {
 		return err
 	}
 	id := edgeproto.ServerID(hostKey.PublicKey())
+	var publicKey ed25519.PublicKey
+	if showKey {
+		if key, ok := hostKey.PublicKey().(ssh.CryptoPublicKey); ok {
+			publicKey, _ = key.CryptoPublicKey().(ed25519.PublicKey)
+		}
+		if publicKey == nil {
+			return fmt.Errorf("--show-server-public-key needs an Ed25519 host key; this server's host key is %s", hostKey.PublicKey().Type())
+		}
+	}
 	origin, err := edgeproto.Origin(edgeURL)
 	if err != nil {
 		return err
@@ -195,6 +216,9 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, provisioned bo
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintf(tw, "edge\t%s\n", edgeURL)
 	_, _ = fmt.Fprintf(tw, "server id\t%s\n", id)
+	if showKey {
+		_, _ = fmt.Fprintf(tw, "server public key\t%s\n", base64.RawURLEncoding.EncodeToString(publicKey))
+	}
 	if edgeagent.IsDSA(hostKey.PublicKey()) {
 		_, _ = fmt.Fprintf(tw, "signing\tthis server's host key is DSA, so its messages to the edge are not signed; signing them needs an Ed25519, ECDSA or RSA host key, and Cloudfield does not change %s\n",
 			server.HostKeyPath(dataDir))
@@ -230,7 +254,7 @@ func edgeStatus(w io.Writer, dataDir, edgeURL, configPath string, provisioned bo
 		}
 		_, _ = fmt.Fprintf(tw, "retiring\t%s\n", line)
 	}
-	_, _ = fmt.Fprintf(tw, "connector\t%s  (add it to ChatGPT or Claude; get a code: cloudfield mcp)\n", origin+edgeproto.MCPPath(id))
+	_, _ = fmt.Fprintf(tw, "connector\t%s  (add it to a supported MCP client; get a code: cloudfield mcp)\n", origin+edgeproto.MCPPath(id))
 	if status.Connected && stale == nil && status.Protocol >= edgeproto.VersionUniversalMCP {
 		_, _ = fmt.Fprintf(tw, "universal\t%s  (the connector URL for members with a GitHub account linked; cloudfield mcp prints each member's)\n",
 			origin+edgeproto.PathUniversalMCP)

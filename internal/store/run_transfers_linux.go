@@ -66,22 +66,26 @@ func (d *DB) RunTransfer(ctx context.Context, run domain.RunID) (RunTransfer, er
 	return t, nil
 }
 
-// RunTransfersLeaving is the sessions whose transfer is at TransferLeaving.
-func (d *DB) RunTransfersLeaving(ctx context.Context) (map[domain.RunID]bool, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT run_id FROM run_transfers WHERE stage = ?`, TransferLeaving)
+// UnpublishedRunTransfers is the stage of each transfer whose saved files are
+// not on their branch yet.
+func (d *DB) UnpublishedRunTransfers(ctx context.Context) (map[domain.RunID]string, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT run_id, stage FROM run_transfers WHERE stage IN (?, ?)`, TransferLeaving, TransferPublishing)
 	if err != nil {
 		return nil, fmt.Errorf("store: list the sessions leaving a machine: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only iteration
-	leaving := map[domain.RunID]bool{}
+	stages := map[domain.RunID]string{}
 	for rows.Next() {
-		var run domain.RunID
-		if err = rows.Scan(&run); err != nil {
+		var (
+			run   domain.RunID
+			stage string
+		)
+		if err = rows.Scan(&run, &stage); err != nil {
 			return nil, fmt.Errorf("store: list the sessions leaving a machine: %w", err)
 		}
-		leaving[run] = true
+		stages[run] = stage
 	}
-	return leaving, rows.Err()
+	return stages, rows.Err()
 }
 
 // SetRunTransferStage moves run's transfer on from one stage to the next.
@@ -89,6 +93,17 @@ func (d *DB) SetRunTransferStage(ctx context.Context, run domain.RunID, from, to
 	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
 		return changed(tx.ExecContext(ctx, `UPDATE run_transfers SET stage = ?, changed_at = ? WHERE run_id = ? AND stage = ?`, to, at, run, from))
 	})
+}
+
+// ParkConversation is the agent's conversation run had when the image of
+// manifest was parked, and false where that is not known.
+func (d *DB) ParkConversation(ctx context.Context, run domain.RunID, manifest artifact.Digest) (string, bool, error) {
+	var conversation sql.NullString
+	err := d.db.QueryRowContext(ctx, `SELECT conversation FROM parked_checkouts WHERE run_id = ? AND checkout = ? AND manifest = ?`, run, run, manifest[:]).Scan(&conversation)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, fmt.Errorf("store: read the conversation of a parked checkout of session %s: %w", run, err)
+	}
+	return conversation.String, conversation.Valid, nil
 }
 
 // KeepOnlyStatePoint drops run's recovery points but for the one of

@@ -11,42 +11,11 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
-// A run on a shared account works with its owner's login, so the sweep
-// moves it off that account once the owner loses the run's workspace, as
-// it does when the share itself is revoked.
-func TestSweepMovesARunWhoseAccountOwnerLostTheWorkspace(t *testing.T) {
-	t.Parallel()
-	e, rt, notes := newFallbackEnv(t, func(cfg *Config) {
-		enhancedClaude(cfg)
-		cfg.Store = cfg.Store.(storetest.Unscoped).DB
-	})
-	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, e.member.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.db.GrantWorkspace(t.Context(), e.ws.ID, e.owner.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	e.share(t)
-	run := e.launchOnGrace(t)
-
-	e.sched.leaveRevokedAccounts(t.Context(), nil)
-	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.AccountMemberID != e.owner.ID {
-		t.Fatalf("run while its account owner reaches the workspace = %+v, %v; want it kept on Grace's account", row, err)
-	}
-
-	if err := e.db.RevokeWorkspaceGrant(t.Context(), e.ws.ID, e.owner.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	e.sched.leaveRevokedAccounts(t.Context(), nil)
-
-	e.assertMovedToAda(t, rt, run.ID, notes, 0)
-}
-
 // A handoff keeps the launcher's home and account, so the sweep stops a run
 // on them once the launcher loses the workspace, whoever owns it now.
 func TestSweepStopsAHandedOffRunWhoseLauncherLostTheWorkspace(t *testing.T) {
 	t.Parallel()
-	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+	e, _, _ := newSubscriptionEnv(t, func(cfg *Config) {
 		enhancedClaude(cfg)
 		cfg.Store = cfg.Store.(storetest.Unscoped).DB
 	})
@@ -69,7 +38,7 @@ func TestSweepStopsAHandedOffRunWhoseLauncherLostTheWorkspace(t *testing.T) {
 	}
 	container := e.rt.byName(string(run.ID))
 
-	e.sched.leaveRevokedAccounts(t.Context(), nil)
+	e.sched.stopRevokedRuns(t.Context())
 	time.Sleep(100 * time.Millisecond)
 	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Status != domain.RunRunning || e.rt.byName(string(run.ID)) != container {
 		t.Fatalf("handed-off run while its launcher reaches the workspace = %+v, %v; want it kept", row, err)
@@ -78,7 +47,7 @@ func TestSweepStopsAHandedOffRunWhoseLauncherLostTheWorkspace(t *testing.T) {
 	if err := e.db.RevokeWorkspaceGrant(t.Context(), e.ws.ID, e.member.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	e.sched.leaveRevokedAccounts(t.Context(), nil)
+	e.sched.stopRevokedRuns(t.Context())
 
 	waitFor(t, "the run to leave Ada's home", func() bool {
 		row, err := e.db.GetRun(t.Context(), run.ID)
@@ -86,11 +55,11 @@ func TestSweepStopsAHandedOffRunWhoseLauncherLostTheWorkspace(t *testing.T) {
 	})
 }
 
-// unscopedFallbackEnv is a fallback env on the real store, with Ada granted
+// unscopedSubscriptionEnv is a subscription env on the real store, with Ada granted
 // the workspace.
-func unscopedFallbackEnv(t *testing.T) *shareEnv {
+func unscopedSubscriptionEnv(t *testing.T) *accountEnv {
 	t.Helper()
-	e, _, _ := newFallbackEnv(t, func(cfg *Config) {
+	e, _, _ := newSubscriptionEnv(t, func(cfg *Config) {
 		enhancedClaude(cfg)
 		cfg.Store = cfg.Store.(storetest.Unscoped).DB
 	})
@@ -100,14 +69,14 @@ func unscopedFallbackEnv(t *testing.T) *shareEnv {
 	return e
 }
 
-func (e *shareEnv) revokeWorkspace(t *testing.T) {
+func (e *accountEnv) revokeWorkspace(t *testing.T) {
 	t.Helper()
 	if err := e.db.RevokeWorkspaceGrant(t.Context(), e.ws.ID, e.member.ID, ""); err != nil {
 		t.Error(err)
 	}
 }
 
-func (e *shareEnv) waitStoppedByRevoke(t *testing.T, run domain.RunID) {
+func (e *accountEnv) waitStoppedByRevoke(t *testing.T, run domain.RunID) {
 	t.Helper()
 	waitFor(t, "the run to stop", func() bool {
 		row, err := e.db.GetRun(t.Context(), run)
@@ -119,7 +88,7 @@ func (e *shareEnv) waitStoppedByRevoke(t *testing.T, run domain.RunID) {
 // before its container exists, fails the launch: no container starts.
 func TestWorkspaceRevokeBeforeTheContainerFailsTheLaunch(t *testing.T) {
 	t.Parallel()
-	e := unscopedFallbackEnv(t)
+	e := unscopedSubscriptionEnv(t)
 	var created domain.RunID
 	e.git.createHook = func(id domain.RunID) {
 		created = id
@@ -142,7 +111,7 @@ func TestWorkspaceRevokeBeforeTheContainerFailsTheLaunch(t *testing.T) {
 // caught once the run is running: the run stops.
 func TestWorkspaceRevokeDuringTheContainerStopsTheRun(t *testing.T) {
 	t.Parallel()
-	e := unscopedFallbackEnv(t)
+	e := unscopedSubscriptionEnv(t)
 	e.sched.recoveryReadyOnce.Do(func() { close(e.sched.recoveryReady) })
 	var once sync.Once
 	e.rt.createHook = func() { once.Do(func() { e.revokeWorkspace(t) }) }
@@ -159,18 +128,18 @@ func TestWorkspaceRevokeDuringTheContainerStopsTheRun(t *testing.T) {
 // loses the run's workspace.
 func TestSweepStopsAnOwnAccountRunWhoseLauncherLostTheWorkspace(t *testing.T) {
 	t.Parallel()
-	e := unscopedFallbackEnv(t)
+	e := unscopedSubscriptionEnv(t)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "own", "claude", domain.LaunchACP)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.sched.leaveRevokedAccounts(t.Context(), nil)
+	e.sched.stopRevokedRuns(t.Context())
 	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Status.Terminal() {
 		t.Fatalf("run while Ada reaches the workspace = %+v, %v; want it kept", row, err)
 	}
 
 	e.revokeWorkspace(t)
-	e.sched.leaveRevokedAccounts(t.Context(), nil)
+	e.sched.stopRevokedRuns(t.Context())
 
 	e.waitStoppedByRevoke(t, run.ID)
 }

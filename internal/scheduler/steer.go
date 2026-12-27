@@ -53,7 +53,7 @@ func (e *supervised) lockLifecycle(ctx context.Context) error {
 
 func (s *Scheduler) kill(ctx context.Context, run domain.RunID, actor domain.MemberID, by domain.RunID, allowed func() error) error {
 	ctx = s.answering(ctx)
-	if left, err := s.endOnRemovedMachine(ctx, run, actor, allowed); left || err != nil {
+	if ended, err := s.endOnRemovedMachine(ctx, run, actor, by, allowed); ended || err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -536,6 +536,9 @@ func (s *Scheduler) TeardownRun(ctx context.Context, run domain.RunID, actor dom
 
 func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor domain.MemberID, deleteRows func(context.Context) error) (domain.WorkspaceID, error) {
 	ctx = s.answering(ctx)
+	if err := s.saveBeforeDelete(ctx, run, actor); err != nil {
+		return "", err
+	}
 	var workspace domain.WorkspaceID
 	for {
 		s.mu.Lock()
@@ -616,6 +619,10 @@ func (s *Scheduler) teardownRun(ctx context.Context, run domain.RunID, actor dom
 			continue
 		}
 		break
+	}
+	// A build that had it as the delete began has ended since.
+	if err := s.saveBeforeDelete(ctx, run, actor); err != nil {
+		return "", err
 	}
 	if err := s.endHelperOfEnded(ctx, run); err != nil {
 		return "", err
@@ -1308,6 +1315,19 @@ func (s *Scheduler) Inject(ctx context.Context, run domain.RunID, actor domain.M
 	return "", fmt.Errorf("%w: inject requires a running or needs-attention session", ptyhost.ErrNoSession)
 }
 
+// MessageWakes reports whether Inject would wait for run to wake: it
+// sleeps, falls asleep or wakes, and Inject does not hold the message or
+// refuse it instead. Inject runs within the run's control admission, which
+// a wake must not hold, so its caller wakes such a run first.
+func (s *Scheduler) MessageWakes(run domain.RunID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.runs[run]
+	return entry != nil && (entry.status == domain.RunRunning || entry.status == domain.RunNeedsAttention) &&
+		!entry.gone && !entry.shellLocked() && !entry.endingLocked() &&
+		(entry.sleeping || !entry.asleepSince.IsZero() || entry.waking != nil)
+}
+
 // movingError refuses a message to run, which a move holds.
 func (s *Scheduler) movingError(ctx context.Context, run domain.RunID) error {
 	var to domain.MemberID
@@ -1354,11 +1374,6 @@ func (s *Scheduler) injectLive(ctx context.Context, entry *supervised, workspace
 		s.park(parkedPrompt{ctx: context.WithoutCancel(ctx), run: r, member: m, prompt: prompt, steer: steer, delivered: delivered}, func() bool { return true })
 		s.unpark(run)
 		return acphost.OutcomeQueued, nil
-	}
-	// The run stops waiting before the prompt reaches it, so a condition it
-	// registers in answer stays.
-	if err = s.endRunWaits(ctx, run, "a person sent a new prompt"); err != nil {
-		return "", fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
 	// Before the hand-off: after it, the snapshot would hold the agent's
 	// first edits in answer too.
@@ -1471,6 +1486,9 @@ func (s *Scheduler) closeRefusalLocked(ctx context.Context, run domain.RunID, sp
 func (s *Scheduler) closeRun(ctx context.Context, run domain.RunID, spec closeSpec) error {
 	outcome, actor := spec.outcome, spec.actor
 	ctx = s.answering(ctx)
+	if err := s.closeOnRemovedMachine(ctx, run, &spec); err != nil {
+		return err
+	}
 
 	s.mu.Lock()
 	if pending := s.pending[run]; pending != nil {

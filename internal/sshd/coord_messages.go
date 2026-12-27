@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -137,11 +138,11 @@ func (s *Server) coordMessagesList(ctx context.Context, member domain.MemberID, 
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	if err := s.redactWaitWakes(ctx, member, page.Items); err != nil {
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	if err := s.redactWaitWakes(ctx, member, reads, page.Items); err != nil {
 		return nil, rpcError(err)
 	}
 	out := protocol.CoordMessagesPageFromStore(page)
-	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	for i := range out.Messages {
 		reads.WireMessage(ctx, &out.Messages[i])
 	}
@@ -157,23 +158,44 @@ func waitWake(m *store.ListedRunMessage) bool {
 // redactWaitWakes cuts a wait's wake, a session's message to itself, to
 // its first line for members who do not read that session's wait details:
 // the rest holds what the owner's GitHub login or another agent returned.
-func (s *Server) redactWaitWakes(ctx context.Context, member domain.MemberID, items []*store.ListedRunMessage) error {
-	sees := map[domain.RunID]bool{}
+// An admin who does read them gets it without the session's other
+// conditions, as the message was judged visible by its own alone, and so
+// does an agent that does not read the session's text, and an owner the
+// session was handed to since.
+func (s *Server) redactWaitWakes(ctx context.Context, member domain.MemberID, reads *carry.Reads, items []*store.ListedRunMessage) error {
+	type access struct{ full, owner, held bool }
+	sees := map[domain.RunID]access{}
+	actor, err := resolveActor(ctx, s.cfg.Store, member)
+	if err != nil {
+		return err
+	}
 	for _, m := range items {
 		if !waitWake(m) {
 			continue
 		}
-		full, ok := sees[m.ToRun]
+		may, ok := sees[m.ToRun]
 		if !ok {
-			run, err := s.cfg.Store.GetRun(ctx, m.ToRun)
-			if err != nil {
-				return err
+			run, runErr := s.cfg.Store.GetRun(ctx, m.ToRun)
+			if runErr != nil {
+				return runErr
 			}
-			full = s.seesWaitDetails(ctx, member, run)
-			sees[m.ToRun] = full
+			may = access{full: s.seesWaitDetails(ctx, member, run), owner: run.MemberID == member,
+				held: (run.MemberID == member || actor.Role == domain.RoleSuperAdmin) && reads.Line(ctx, m.ToRun) == ""}
+			sees[m.ToRun] = may
 		}
-		if !full {
+		if !may.full {
 			m.Body, _, _ = strings.Cut(m.Body, "\n")
+		}
+		held := may.held
+		if held && may.owner && actor.Role != domain.RoleSuperAdmin {
+			handed, handedErr := s.cfg.Store.RunHandedOffSince(ctx, m.ToRun, m.CreatedAt)
+			if handedErr != nil {
+				return handedErr
+			}
+			held = !handed
+		}
+		if !held {
+			m.Body, _, _ = strings.Cut(m.Body, "\n"+domain.WaitNoticeHeld)
 		}
 	}
 	return nil

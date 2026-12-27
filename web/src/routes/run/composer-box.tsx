@@ -113,14 +113,16 @@ export function StopButton({ pill, label, disabled, shelf, onClick }: { pill: 'i
   )
 }
 
-export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, required, askDisabled, uploading, images, tools, send, shelf, stop, tray }: {
+export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, collapsed, value, onIntent, onChange, onComposition, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, required, askDisabled, uploading, images, tools, send, shelf, stop, tray }: {
   textarea: React.RefObject<HTMLTextAreaElement | null>
   label?: string
   autoFocus?: boolean
   collapsed?: boolean
   value: string
   onIntent?: () => void
-  onChange: (value: string, caret: number) => void
+  onChange: (value: string, caret: number, composing: boolean) => void
+  /** An input method starts composing, or has made its text one edit; the changes between come as `composing`. */
+  onComposition?: (ended: HTMLTextAreaElement | undefined) => void
   onCaret?: (caret: number) => void
   onFocusChange: (focused: boolean) => void
   onSend: () => void
@@ -254,8 +256,10 @@ export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, 
             }}
             onChange={(event) => {
               if (!asked.current) intent()
-              onChange(event.target.value, event.target.selectionStart)
+              onChange(event.target.value, event.target.selectionStart, (event.nativeEvent as InputEvent).isComposing)
             }}
+            onCompositionStart={() => onComposition?.(undefined)}
+            onCompositionEnd={(event) => onComposition?.(event.currentTarget)}
             onKeyDown={(event) => {
               onKeyDown?.(event)
               if (event.defaultPrevented || event.nativeEvent.isComposing) return

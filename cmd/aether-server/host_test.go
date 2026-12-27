@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
 // host join-code writes a code the server accepts, and refuses to run
@@ -38,7 +39,7 @@ func TestHostJoinCodeCommand(t *testing.T) {
 		t.Fatalf("join-code without a database = %v", err)
 	}
 	path := server.StorePath(dir)
-	db, err := store.Open(path)
+	db, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

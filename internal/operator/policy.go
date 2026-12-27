@@ -59,7 +59,6 @@ type Settings struct {
 	SubscriptionLogins    SubscriptionLogins `json:"subscription_logins"`
 	BootVCPUs             int                `json:"boot_vcpus,omitempty"`
 	BootMemoryBytes       int64              `json:"boot_memory_bytes,omitempty"`
-	AccountSharing        string             `json:"account_sharing,omitempty"`
 	AddedLogins           string             `json:"added_logins,omitempty"`
 	UsageReads            string             `json:"usage_reads,omitempty"`
 }
@@ -82,6 +81,69 @@ type Policy struct {
 	reloadSigned func() error
 	current      atomic.Pointer[Snapshot]
 	path, cache  string
+	workerCPUs   int
+	unloadAfter  time.Duration
+}
+
+// UseWorkers holds the operator's file to what a controller-only server can
+// run with: cpus, the CPUs each worker is verified to have, in place of this
+// machine's, and a time above zero before a sleeping VM is unloaded, where
+// unloadAfter is the server's own. Call it before RestoreForWorkers and the
+// first Reload.
+func (p *Policy) UseWorkers(cpus int, unloadAfter time.Duration) error {
+	if cpus < 1 {
+		return fmt.Errorf("the verified CPU count of each worker must be positive, not %d", cpus)
+	}
+	if p != nil {
+		p.workerCPUs, p.unloadAfter = cpus, unloadAfter
+	}
+	return nil
+}
+
+// RestoreForWorkers refuses restored settings that UseWorkers rules out,
+// unless the operator's file now holds a newer version that Reload would
+// accept, which it then puts into force the same way.
+func (p *Policy) RestoreForWorkers(audit func(string, string) error) error {
+	if p == nil {
+		return nil
+	}
+	misfit := p.checkHost(p.Current())
+	if misfit == nil {
+		return nil
+	}
+	misfit = fmt.Errorf("operator settings: %w", misfit)
+	if p.path == "" {
+		return misfit
+	}
+	if err := p.reloadFile(audit); err != nil {
+		return fmt.Errorf("%w; the operator file does not replace them: %w", misfit, err)
+	}
+	// An operator file identical to the saved one reloads without an error.
+	if p.checkHost(p.Current()) != nil {
+		return misfit
+	}
+	return nil
+}
+
+func (p *Policy) checkHost(v Snapshot) error {
+	cpus, owner := runtime.NumCPU(), "machine"
+	if p.workerCPUs > 0 {
+		cpus, owner = p.workerCPUs, "worker"
+		unload := p.unloadAfter
+		if seconds := v.Settings.VMUnloadSeconds; seconds.Set {
+			unload = time.Duration(seconds.Value) * time.Second
+		}
+		if unload <= 0 {
+			return errors.New("a controller-only server needs vm-unload-after, or the vm_unload_seconds that overrides it, above 0")
+		}
+	}
+	if v.limits.VCPUs > cpus {
+		return fmt.Errorf("vcpus exceeds %s CPUs", owner)
+	}
+	if v.Settings.BootVCPUs > cpus {
+		return fmt.Errorf("boot_vcpus exceeds %s CPUs", owner)
+	}
+	return nil
 }
 
 func (p *Policy) Current() Snapshot {
@@ -235,6 +297,9 @@ func (o object) UnmarshalJSON(b []byte) error {
 
 func parse(data []byte) (Snapshot, error) {
 	var v Snapshot
+	// The recovery copy may predate private-only logins. Validate its
+	// obsolete restriction without retaining it as an operator setting.
+	var legacySharing string
 	l, s := &v.limits, &v.Settings
 	fields := object{
 		"seq":           &v.Seq,
@@ -254,7 +319,7 @@ func parse(data []byte) (Snapshot, error) {
 			"subscription_logins":     object{"claude": &s.SubscriptionLogins.Claude, "codex": &s.SubscriptionLogins.Codex},
 			"boot_vcpus":              &s.BootVCPUs,
 			"boot_memory_bytes":       &s.BootMemoryBytes,
-			"account_sharing":         &s.AccountSharing,
+			"account_sharing":         &legacySharing,
 			"added_logins":            &s.AddedLogins,
 			"usage_reads":             &s.UsageReads,
 		},
@@ -282,7 +347,7 @@ func parse(data []byte) (Snapshot, error) {
 	}
 	if s.SubscriptionLogins.Claude != "" && s.SubscriptionLogins.Claude != "off" ||
 		s.SubscriptionLogins.Codex != "" && s.SubscriptionLogins.Codex != "off" ||
-		s.AccountSharing != "" && s.AccountSharing != "keys_only" ||
+		legacySharing != "" && legacySharing != "keys_only" ||
 		s.AddedLogins != "" && s.AddedLogins != "keys_only" ||
 		s.UsageReads != "" && s.UsageReads != "off" {
 		return v, errors.New("invalid login setting")
@@ -365,11 +430,8 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 	if v.Seq <= old.Seq {
 		return fmt.Errorf("seq must exceed %d", old.Seq)
 	}
-	if v.limits.VCPUs > runtime.NumCPU() {
-		return errors.New("vcpus exceeds machine CPUs")
-	}
-	if v.Settings.BootVCPUs > runtime.NumCPU() {
-		return errors.New("boot_vcpus exceeds machine CPUs")
+	if err = p.checkHost(v); err != nil {
+		return err
 	}
 	for _, change := range []struct {
 		name          string
@@ -391,7 +453,6 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 		{"operator-owns", old.Managed, v.Managed},
 		{"boot_vcpus", old.Settings.BootVCPUs, v.Settings.BootVCPUs},
 		{"boot_memory_bytes", old.Settings.BootMemoryBytes, v.Settings.BootMemoryBytes},
-		{"account_sharing", old.Settings.AccountSharing, v.Settings.AccountSharing},
 		{"added_logins", old.Settings.AddedLogins, v.Settings.AddedLogins},
 		{"usage_reads", old.Settings.UsageReads, v.Settings.UsageReads},
 	} {
@@ -415,7 +476,7 @@ func (p *Policy) apply(data []byte, audit func(string, string) error) error {
 	return nil
 }
 
-func (s Settings) KeysOnly(agent string, added, shared bool) bool {
-	return shared && s.AccountSharing == "keys_only" || added && s.AddedLogins == "keys_only" ||
+func (s Settings) KeysOnly(agent string, added bool) bool {
+	return added && s.AddedLogins == "keys_only" ||
 		agent == "claude" && s.SubscriptionLogins.Claude == "off" || agent == "codex" && s.SubscriptionLogins.Codex == "off"
 }

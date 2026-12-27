@@ -2,7 +2,7 @@ import { createContext, useContext, useState } from 'react'
 import { toast } from 'sonner'
 import { DailyCardBody, DailyLeft, DailyOpen, DailySource, DailyWarning, DriveStop, dailyAction, driveStoppable, slashed } from '@/components/assistant/daily-card'
 import { originLabel } from '@/components/assistant/labels'
-import { isLaunch, launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
+import { launchTitle, useLaunchRows } from '@/components/assistant/launch-summary'
 import { AssistantSettingsLink } from '@/components/assistant/suggestion'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
@@ -225,9 +225,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           {error && <p role="alert" className="text-ui-sm text-state-failed">{error}</p>}
           {confirmation.other_member ? (
             <p className="text-ui-sm text-muted">
-              {isLaunch(confirmation.method)
-                ? `${confirmation.other_owner}'s account pays for this launch, so this asks even with auto-approval on.`
-                : `${confirmation.other_owner} owns this session, so this asks even with auto-approval on.`}
+              {`${confirmation.other_owner} owns this session, so this asks even with auto-approval on.`}
             </p>
           ) : !autoApprove && !rule && !daily && skippable.has(confirmation.method) && (
             <p className="text-ui-sm"><AssistantSettingsLink>Skip these cards…</AssistantSettingsLink></p>

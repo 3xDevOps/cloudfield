@@ -5,7 +5,7 @@ the **main server**. You can join more machines to it. Each new session then
 starts on the machine with the most room. The dashboard, your repositories
 and your team stay on the main server.
 
-**Developer nightly only.** This requires a newer build than v0.10.0.
+**Developer nightly only.** This requires a newer build than v0.12.0.
 
 A joined machine must run Linux with KVM; laptops, macOS and Windows come
 later. It connects out to the main server over SSH, so it needs no open port.

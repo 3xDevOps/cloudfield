@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 )
 
 // confineWith replaces the unit qemu-img runs in for one test.
@@ -153,6 +155,23 @@ func TestACheckoutDiskFlattensToOneImageAndRestoresFromIt(t *testing.T) {
 	if err != nil || again != digest {
 		t.Fatalf("the restored disk reads as %s, want %s, %v", again, digest, err)
 	}
+
+	f, err := os.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	blocks, err := artifact.FileBlocks(ctx, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored = filepath.Join(t.TempDir(), "disk.qcow2")
+	if parked, err = s.RestoreCheckoutDisk(ctx, dst, artifact.BlocksName(blocks), restored); err != nil {
+		t.Fatal(err)
+	}
+	if again, _, err = s.FlattenCheckoutDisk(ctx, restored, parked, filepath.Join(t.TempDir(), "again.raw")); err != nil || again != digest {
+		t.Fatalf("the disk restored by its blocks reads as %s, want %s, %v", again, digest, err)
+	}
 }
 
 // Every refusal leaves no image, the disk and its base as they were and no
@@ -267,6 +286,7 @@ func TestARestoreOfAnUnverifiedImageLeavesNothing(t *testing.T) {
 		{"another image's digest", other, "the image's SHA-256 is " + digest},
 		{"no digest", "", "is not a SHA-256"},
 		{"a short digest", digest[:40], "is not a SHA-256"},
+		{"other blocks", artifact.BlocksName(artifact.Digest{1}), "not of the blocks"},
 		{"an upper-case digest", strings.ToUpper(digest), "the image's SHA-256 is " + digest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

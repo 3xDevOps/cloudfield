@@ -54,15 +54,14 @@ func TestEdgeIdentityMigrationKeepsMembersAndCascadeChildren(t *testing.T) {
 	if err != nil || m2.ID != "m2" || !m2.Pending {
 		t.Fatalf("m2 after migration = %+v, %v", m2, err)
 	}
-	if ok, shareErr := db.AccountSharedWith(ctx, "m1", "m2"); shareErr != nil || !ok {
-		t.Fatalf("account share after migration = %v, %v; want kept", ok, shareErr)
-	}
 	defs, err := db.ListHarnessDefinitions(ctx, "m1")
 	if err != nil || len(defs) != 1 {
 		t.Fatalf("harness definitions after migration = %d, %v; want 1", len(defs), err)
 	}
 	// An existing database gains the row that keeps it on beta.
 	before["server_update_state"]++
+	// v221 removes grants after the identity migration.
+	delete(before, "account_shares")
 	after := rowCounts(t, db.db)
 	for table, n := range before {
 		if after[table] != n {

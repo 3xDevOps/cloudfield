@@ -65,12 +65,13 @@ type Config struct {
 	Store            store.Store
 	// RunLimits are the server's flags with the automatic values filled in,
 	// what a run gets when neither an admin nor the launch sets a limit.
-	RunLimits  domain.RunLimits
-	SessionVMs bool
-	Bus        events.Bus
-	Git        GitTransport
-	PTY        PTYAttacher
-	Runs       RunController
+	RunLimits      domain.RunLimits
+	SessionVMs     bool
+	ScopedSessions bool
+	Bus            events.Bus
+	Git            GitTransport
+	PTY            PTYAttacher
+	Runs           RunController
 	// Recovered closes once the scheduler recovered the sessions a restart
 	// left, so no waiting launch starts before that.
 	Recovered       <-chan struct{}
@@ -166,7 +167,7 @@ type Config struct {
 	// Config provides authenticated access to the caller's persistent
 	// harness configuration roots. It never accepts a member selector.
 	Config ConfigBackend
-	// AuthorizationMu is shared with child run admission so account and role
+	// AuthorizationMu is shared with child run admission so role
 	// revocation cannot race a run launch. New allocates one when omitted.
 	AuthorizationMu *ctxlock.Mutex
 	// Services carries the team-feature service seams; see services.go.
@@ -219,6 +220,9 @@ type Config struct {
 	// MachineReached is whether the link a joined machine's sessions are
 	// served on is open. Without it such a link is as the machine's own.
 	MachineReached func(ctx context.Context, host domain.HostID) bool
+	// RunLeaving is whether a session was leaving a removed machine as its
+	// move was cut short: it is resumed as run.start_elsewhere resumes it.
+	RunLeaving func(ctx context.Context, run domain.RunID) (bool, error)
 	// LastSave is when the work of a session on a joined machine was last
 	// kept on this server, nil before the first time, and why the newest
 	// save failed, if it did. Nil is a server that has no such session.
@@ -327,7 +331,7 @@ type Server struct {
 	// authorizationMu is the credential-bearing admission invariant: run
 	// launch/relaunch and terminal setup hold it from their fresh member or
 	// account checks through the durable scheduler admission boundary, while
-	// account revoke, run handoff/protection, workspace steer policy, role
+	// run handoff/protection, workspace steer policy, role
 	// changes, and member removal hold it across their store writes. This
 	// makes either admission or revocation the linearization point. Handlers
 	// that also need registerMu acquire registerMu first; authorizationMu

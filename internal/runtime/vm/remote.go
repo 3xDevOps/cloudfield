@@ -158,6 +158,9 @@ func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 	if moving, ok := hosts.(MovedHosts); ok {
 		moving.OnMoved(m.moved)
 	}
+	if signing, ok := hosts.(SignInHosts); ok {
+		signing.OnSignIns(m.reachSignIn, m.forget)
+	}
 	return m, nil
 }
 
@@ -215,6 +218,11 @@ func (r *Runtime) onHost(id runtime.ID) (*remoteVM, bool) {
 
 // errNotHere is a call that does not reach a VM on another machine yet.
 var errNotHere = errors.New("this server does not reach a VM on another machine for that yet")
+
+// ErrGivenUp is the create of a generation that Hosts gave up before it
+// left, since it was reserved for another VM than the one now asked for. The
+// session's record names the generation to make in its place.
+var ErrGivenUp = errors.New("the generation was reserved for another VM, and is given up")
 
 // errRefused is a host's definitive refusal of a call (a clean StatusRefused,
 // not the never-received variant). A create it refuses made no VM.
@@ -871,12 +879,8 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		if f.whole {
 			continue
 		}
-		// As planMounts has them: an overlaid share is served read-only,
-		// and only a writable file of its own is pinned.
-		overlay := mount.Overlay != ""
-		pinned := mount.Kind == runtime.MountPinned && mount.Subpath != "" && !mount.ReadOnly && !overlay
-		hs.Home = append(hs.Home, &hostpb.HomeShare{Target: mount.ContainerPath, ReadOnly: mount.ReadOnly, Overlay: overlay, Pinned: pinned})
-		files.Shares = append(files.Shares, home.Share{Source: mount.HostPath, Subpath: mount.Subpath, ReadOnly: mount.ReadOnly || overlay, NoSymlinks: mount.NoSymlinks, Hidden: mount.Hidden})
+		share, file := homeShare(mount)
+		hs.Home, files.Shares = append(hs.Home, share), append(files.Shares, file)
 	}
 	if !scratch || !settings {
 		return refuse("no scratch space at " + runtime.SessionScratch + " or no managed settings file")

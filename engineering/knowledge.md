@@ -335,7 +335,7 @@ off:
   cannot be cleared gets the timeline note
   `context pack not taken out of the session's files: <error>`; the
   removal, purge or switch-off still stands. Nothing is recorded, so a
-  new conversation a fallback starts before the next open has no pack.
+  new conversation started before the next open has no pack.
 - An open whose agent did not run while it was stopped (a resume after a
   pause, the wake of a VM kept in memory, a relaunch, a switch between
   Standard and Enhanced) removes it, as needed, before the agent runs
@@ -361,7 +361,7 @@ cannot read it answers with the error, and the hook prints
 delivery: the agent gets bytes a delivery already records.
 
 Every later open of an Enhanced session (a server restart, a wake, a
-resume after a pause, a switch from Standard, a move to another account)
+resume after a pause, a switch from Standard or a manual login switch)
 records its own pack, resolved for the owner the session has then, and
 notes it in the session's timeline (`context pack v<n> recorded at
 open`). Claude Code gets it in the system prompt of the conversation it
@@ -376,8 +376,8 @@ sign-in or a usage limit; otherwise its pack is recorded the same way. A
 resume after a pause and the wake of a VM kept in memory keep the
 conversation: instructions still owed to its first message carry the
 pack resolved then, unless a message that took them is still waiting for
-the agent, which then gives them or hands them back. A move to another
-account sends those instructions with its continuation prompt, as a
+the agent, which then gives them or hands them back. A switch to another
+of your logins sends those instructions with its continuation prompt, as a
 second text block opening with a blank line.
 With the switch off, an open gives what it gives without the pack, the
 team memory brief built from the knowledge store's pins, and records
@@ -386,8 +386,8 @@ nothing.
 Every later open of a Standard session records its own pack, resolved
 for the owner the session has then, on the route the agent's launch
 gave it. An open that starts the agent's command again gives the pack
-in that command, as a launch does: a switch from Enhanced, a move to
-another account, **Resume** or **Start a new conversation** in a terminal
+in that command, as a launch does: a switch from Enhanced, a manual
+login switch, **Resume** or **Start a new conversation** in a terminal
 whose agent is not running, and a VM started again from its disk with the
 command that reopens the conversation. That pack is given once the
 command started, and not given, with the error, when it failed first.
@@ -467,7 +467,7 @@ and nothing changes:
 `the session is still giving its first context; hand it off again in a moment`.
 
 Everything else only tries the hold. An open that still owes the
-session its first conversation (a relaunch, a restart, an account move)
+session its first conversation (a relaunch, a restart, a login switch)
 and finds it held opens the session once it is let go, with the owner
 the session has then. An Enhanced open of a conversation the agent
 already has opens at once without the pack, and records the pack for
@@ -517,8 +517,7 @@ also after a server restart (`the session paused before its first
 message`), a wake, also one that starts the VM from its disk (`the
 session slept before its first message`), a switch to Standard, recorded
 with the session's mode (`the session switched to Standard before its
-first message`), a move to another account (`the session moved to
-another account before its first message`), any other open of the
+first message`), a manual login switch, any other open of the
 session (`the session was opened again before its first message`), a
 newer pack, such as the new owner's after a handoff or an open's (`a
 newer pack replaced it before the first message`), a launch whose open
@@ -539,9 +538,8 @@ its task. An Enhanced launch whose agent refuses its first prompt fails
 with the same notice and `send the task to the agent: <error>`, also
 when the refusal comes after the prompt was taken as sent. An agent that
 exits during its first prompt refused nothing: the exit is handled as
-with the switch off. A usage limit
-or a refused sign-in fails nothing: the session moves to another account
-or its agent restarts, as with the switch off.
+with the switch off. A usage limit or a refused sign-in is handled as
+with the switch off. Neither changes the session's login.
 
 ### What removing a note reaches
 

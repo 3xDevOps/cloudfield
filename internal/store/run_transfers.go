@@ -11,7 +11,10 @@ const (
 	// TransferLeaving is a session that is this server's by its rows, while
 	// what this server kept for it on the machine is taken down.
 	TransferLeaving = "leaving"
-	// TransferRestoring is one whose saved work is to be put in place before
+	// TransferPublishing is one that has left, whose saved files are to be put
+	// on its branch.
+	TransferPublishing = "publishing"
+	// TransferRestoring is one whose state disk is to be put in place before
 	// its next sandbox is built.
 	TransferRestoring = "restoring"
 	TransferDone      = "done"

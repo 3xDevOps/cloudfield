@@ -39,12 +39,15 @@ type RunRoomMentionSeenParams struct {
 // AttentionMention is a message that mentions the caller and that they have
 // not seen.
 type AttentionMention struct {
-	MessageID   string          `json:"message_id"`
-	Kind        RoomMessageKind `json:"kind"`
-	RunID       string          `json:"run_id"`
-	WorkspaceID string          `json:"workspace_id"`
-	Title       string          `json:"title"`
-	Harness     string          `json:"harness"`
+	MessageID string `json:"message_id"`
+	// FirstMessageID is the message the mention was made in, when MessageID
+	// took it over from one that was not sent.
+	FirstMessageID string          `json:"first_message_id,omitempty"`
+	Kind           RoomMessageKind `json:"kind"`
+	RunID          string          `json:"run_id"`
+	WorkspaceID    string          `json:"workspace_id"`
+	Title          string          `json:"title"`
+	Harness        string          `json:"harness"`
 	// From is the member who wrote the message.
 	From string `json:"from"`
 	Body string `json:"body"`

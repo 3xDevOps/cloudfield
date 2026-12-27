@@ -27,12 +27,6 @@ func (s *Scheduler) restoreHomeRoot(_ context.Context, _ *supervised) (string, e
 	return "", nil
 }
 
-// applyLoginOwnership has nothing to do here: applyRunOwnership already
-// refused a non-root user.
-func (s *Scheduler) applyLoginOwnership(_ *supervised, _ domain.MemberID, _ []runtime.Mount, _ string) error {
-	return nil
-}
-
 // giveRootOwner has nothing to hand over: applyRunOwnership refused a
 // non-root user.
 func giveRootOwner(*os.Root, ...string) error {

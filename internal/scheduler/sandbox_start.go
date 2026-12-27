@@ -25,7 +25,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// buildTimeout excludes time running or waiting on a workspace setup script.
+// buildTimeout excludes time running or waiting on a workspace setup script,
+// and time a session's saved disks are on their way to another machine.
 // The build belongs to all its waiters, so only the scheduler or a
 // kill, close or delete can cancel it during setup.
 const buildTimeout = usageMoveTimeout
@@ -168,7 +169,7 @@ func (s *Scheduler) Sandbox(run domain.RunID) SandboxState {
 // sandbox of it is left running.
 func (s *Scheduler) startSandbox(ctx context.Context, entry *supervised, run *domain.Run, home *domain.Member, profile harness.Profile, argv []string, open *standardOpen, plan func() (*EnvironmentPlan, error)) (AgentDriver, error) {
 	s.launchAt(entry, protocol.SandboxStepStart)
-	unlock, err := s.lockRunCaches(ctx, home.ID, run.AccountMember())
+	unlock, err := s.lockRunCaches(ctx, home.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +223,7 @@ func (s *Scheduler) sandboxGoneLocked(entry *supervised, why error) {
 	entry.asleepSince, entry.asleepSaved, entry.asleepRunning, entry.asleepHeld, entry.asleepHalted = time.Time{}, false, false, false, false
 	entry.wakeErr, entry.wakeErrSince, entry.wakeTries, entry.wakeFailures, entry.wakeRetryAt, entry.loadErr = nil, time.Time{}, 0, 0, time.Time{}, ""
 	entry.agentExec, entry.agentKeeper = nil, nil
+	entry.adapterHarness = ""
 	entry.exitObserved, entry.exitCode = false, 0
 	entry.waitStarted = false
 	entry.sleepGen++
@@ -350,7 +352,7 @@ func (s *Scheduler) buildLocked(ctx context.Context, entry *supervised) error {
 	}
 	released := entry.endedBefore == nil && !entry.releasedAt.IsZero()
 	build := &sandboxBuild{run: entry.runID, began: time.Now()}
-	buildCtx = context.WithValue(buildCtx, buildKey{}, build)
+	buildCtx = runtime.WithUntimed(context.WithValue(buildCtx, buildKey{}, build), build.pause)
 	entry.startStop = stop
 	err := s.writeSidecar(entry.sidecar())
 	s.mu.Unlock()
@@ -478,8 +480,8 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err != nil {
 		return err
 	}
-	if err = legacyHome(run, run.AccountMember()); err != nil {
-		return fmt.Errorf("%w; launch a new session", err)
+	if !personalAccount(run) {
+		return fmt.Errorf("%w; launch a new session", errForeignAccount)
 	}
 	if err = s.cfg.Store.ClaimRunSandbox(ctx, run); err != nil {
 		return err
@@ -500,14 +502,13 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 	if err = s.decideStart(ctx, entry, run, ws, home); err != nil {
 		return err
 	}
-	conversation := run.HarnessSessionID
-	if err = s.restoreMoved(ctx, run); err != nil {
-		return fmt.Errorf("bring the session's saved work here: %w", err)
-	}
-	if run.HarnessSessionID != conversation {
+	if err = s.restoreMoved(ctx, run, func() error {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		entry.agentSessionID, entry.ownConversation, entry.conversationErr = run.HarnessSessionID, "", ""
-		s.mu.Unlock()
+		return s.writeSidecar(entry.sidecar())
+	}); err != nil {
+		return fmt.Errorf("bring the session's saved work here: %w", err)
 	}
 	origins, err := s.checkoutOrigins(ctx, run, ws)
 	if err != nil {
@@ -622,9 +623,6 @@ func (s *Scheduler) buildSandbox(ctx context.Context, entry *supervised) (err er
 		}
 		if reachErr := s.checkRunReach(ctx, run); reachErr != nil {
 			return nil, fmt.Errorf("check workspace access: %w", reachErr)
-		}
-		if shareErr := s.checkAccountShare(ctx, run); shareErr != nil {
-			return nil, shareErr
 		}
 		s.mu.Lock()
 		entry.egress = plan.OwnEgress
@@ -1024,7 +1022,7 @@ func (s *Scheduler) viewReason(ctx context.Context, run *domain.Run, profile har
 	if why, detail, err := s.writeCarriedSetting(run, profile); why != "" || err != nil {
 		return why, detail, err
 	}
-	home, err := s.carriedInstallHome(run, profile)
+	home, err := s.carriedInstallHome(run)
 	if err != nil {
 		return reason.InstallLink, "Detail: " + err.Error(), nil
 	}

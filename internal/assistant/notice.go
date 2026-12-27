@@ -34,7 +34,7 @@ var targetWords = map[string]string{
 }
 
 // Transcribe writes a notice of one of member's assistant watches into
-// their assistant conversation and announces it. It returns when ctx ends
+// their conversation and announces it unless quiet. It returns when ctx ends
 // even while the member's session is starting or stopping; the write then
 // still happens unless ctx ended before it began.
 func (s *Service) Transcribe(ctx context.Context, member domain.MemberID, n watch.AssistantNotice) error {
@@ -69,6 +69,9 @@ func (s *Service) Transcribe(ctx context.Context, member domain.MemberID, n watc
 		}
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	if n.Quiet {
+		return nil
 	}
 	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

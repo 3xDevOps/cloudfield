@@ -39,6 +39,11 @@ import (
 // refused it: the server that is starting refuses for seconds.
 const ownRefusedRetry = 5 * time.Second
 
+// ownHardFreeze is how long after its server last answered a machine of one
+// team freezes that server's VMs whatever runs on them. The server counts on
+// it (internal/server fencedAfter).
+const ownHardFreeze = 4 * time.Minute
+
 // hostOwnServe runs the sessions of the one server this machine joined. The
 // machine keeps its link to that server, is enrolled over it, and then
 // serves as any session worker does, with that server as its whole fleet.

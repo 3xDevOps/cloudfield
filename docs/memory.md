@@ -3,12 +3,11 @@
 Use team memory for short notes about a [workspace](README.md#concepts),
 such as “Run dashboard tests from `web/`.” Open **Memory** or run
 `cloudfield memory ls` to see who wrote each note and which session it came from.
-On v0.10.0 use `cloudfield` wherever this page says `cfd`.
 
 Everyone with workspace access, including viewers, can search your notes.
 Agents search as their owner. A note from a session that used several
-repositories requires access to all those workspaces. On v0.10.0 only
-super admins can read notes left by a deleted session.
+repositories requires access to all those workspaces. Only super
+admins can read notes left by a deleted session.
 
 Search runs on your server. Pinned titles and search results can reach an
 agent's model provider. A [connector](connectors.md) with read access can
@@ -16,7 +15,7 @@ retrieve notes you can read. Pinning with `--me` changes whose sessions
 get the title. The note stays searchable. For a personal setting use an
 [Assistant preference](assistant.md#preferences).
 
-**Developer nightly.** These builds also copy notes to the
+The server also copies notes to the
 [knowledge store](knowledge.md). See [Team memory and privacy](privacy.md#team-memory)
 for who can read a copy after a session is deleted.
 
@@ -125,7 +124,7 @@ cloudfield: rpc error -32001: memory.pin: permission denied: note-z7c6ep47d5 is 
   note with the first line of the summary as its title and the session's changed
   files. A later report from the same session rewrites the note and clears its
   pin. Isolated sessions and sessions owned by viewers write no notes.
-  On developer nightly, in a workspace with the knowledge switch
+  In a workspace with the knowledge switch
   on, a session that has no outcome note yet gets none: its outcome is
   kept in the knowledge store instead
   ([knowledge.md](knowledge.md#session-outcomes)).
@@ -159,8 +158,7 @@ reference is in [coordination.md](coordination.md#team-memory).
 
 Every command takes `--workspace <name-or-id>` and defaults to the only
 workspace. Reading needs only membership. Adding, pinning and removing need the
-collaborator or admin role ([teams.md](teams.md#roles)). Export, import
-and the Map and Next session views below are for developer nightly.
+collaborator or admin role ([teams.md](teams.md#roles)).
 
 | Command | What it does |
 | --- | --- |
@@ -256,7 +254,7 @@ To delete just one note, use `cloudfield memory rm <id>`. To delete
 everything the session wrote, including pins and its outcome note,
 use `cloudfield memory rm --run <session-id>`.
 
-**Developer nightly.** With the knowledge switch on, removing all of a
+With the knowledge switch on, removing all of a
 session's notes also removes its [outcome](knowledge.md#session-outcomes).
 `cfd memory rm <kn-id>` removes that outcome alone.
 

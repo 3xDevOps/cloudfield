@@ -155,7 +155,7 @@ var fields = map[string]secretscreen.Shape{
 	protocol.MethodSlackStatus:         {Fields: []string{"configured", "connected", "bot", "team", "error", "link"}},
 	protocol.MethodConnectorList: {Fields: []string{"connectors[].id", "connectors[].client_name", "connectors[].redirect_host", "connectors[].resource",
 		"connectors[].scopes", "connectors[].created_at", "connectors[].last_used_at", "connectors[].notice", "url", "sign_in"}},
-	protocol.MethodAgentLoginList: {Params: protocol.AgentLoginParams{}, Fields: []string{"agent", "logins", "sign_in", "share_new", "added_refused"}},
+	protocol.MethodAgentLoginList: {Params: protocol.AgentLoginParams{}, Fields: []string{"agent", "logins", "sign_in", "added_refused"}},
 	protocol.MethodMemberDeviceList: {Fields: []string{"devices[].id", "devices[].member_id", "devices[].provider", "devices[].account", "devices[].label",
 		"devices[].status", "devices[].created_at", "devices[].last_seen_at", "devices[].approved_by"}},
 	protocol.MethodMemoryBrief: {Params: protocol.MemoryBriefParams{}, Fields: []string{"text", "context"}},

@@ -317,6 +317,8 @@ func (c *Coord) start(req protocol.Request) (any, *protocol.Error) {
 	switch {
 	case p.Harness == "":
 		return invalid("harness is required")
+	case p.AccountMemberID != "" && p.AccountMemberID != memberID:
+		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "a subsession can use only its owner's account"}
 	case strings.TrimSpace(p.Purpose) == "":
 		return invalid("purpose is required: 3-8 words the dashboard shows")
 	case strings.TrimSpace(p.Task) == "":

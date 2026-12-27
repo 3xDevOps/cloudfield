@@ -39,7 +39,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 412, height: 839 
     aether.installClaudeACPMock(id)
 
     const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', {
-      workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo', login: 'default', no_fallback: true,
+      workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task: 'demo', login: 'default',
     })
     await page.goto(`${alice.url}&run=${run.id}`)
     const chat = page.getByRole('log', { name: 'Chat' })

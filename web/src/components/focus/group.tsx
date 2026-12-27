@@ -15,7 +15,7 @@ import { clockTime } from '@/lib/format'
 import type { AttentionItem, QuestionPicture } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { onWorkspaceLost } from '@/routes/needs-you/ask-card'
-import { useQueued } from '@/routes/needs-you/queue'
+import { IgnoreButton, useQueued } from '@/routes/needs-you/queue'
 import { useStore } from '@/store'
 
 /** An answer sent from Focus, with the question as it was answered and every question its batch of the group held. */
@@ -41,7 +41,7 @@ const joined = (batch: string[] | undefined, ids: string[]) =>
   ids.length === 0 ? batch ?? [] : batch && ids.some((id) => batch.includes(id)) ? [...new Set([...batch, ...ids])] : ids
 
 function useBatch(group: DecisionGroup) {
-  const ids = group.items.map((item) => item.question!.id).join('\n')
+  const ids = (group.batch ?? group.items).map((item) => item.question!.id).join('\n')
   useEffect(() => {
     if (ids) useBatches.setState((all) => ({ [group.key]: joined(all[group.key], ids.split('\n')) }))
   }, [group.key, ids])
@@ -120,12 +120,12 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
   const q = item.question!
   const thumbs = choices(q).flatMap((choice) => choice.pictures.desktop.slice(0, 1).concat(choice.pictures.desktop.length ? [] : choice.pictures.phone.slice(0, 1))).slice(0, 3)
   return (
-    <li>
+    <li className="flex min-w-0 items-center">
       <Button
         variant="ghost"
         aria-label={`Review ${q.text}`}
         onClick={() => onOpen(q.id)}
-        className="h-auto min-h-11 w-full items-center justify-start gap-3 rounded-panel px-3 py-3 text-left whitespace-normal text-text coarse:h-auto"
+        className="h-auto min-h-11 min-w-0 flex-1 items-center justify-start gap-3 rounded-panel px-3 py-3 text-left whitespace-normal text-text coarse:h-auto"
       >
         <IconTile aria-hidden>{thumbs.length ? <FileImage className="size-4" /> : <CircleHelp className="size-4" />}</IconTile>
         <span className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -143,6 +143,7 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
         </span>
         <ChevronRight aria-hidden className="size-4 shrink-0 text-muted" />
       </Button>
+      <IgnoreButton id={q.id} label={q.text} />
     </li>
   )
 }
@@ -180,7 +181,7 @@ export function DecisionGroupCard({ group, onOpen, onward, lineage }: {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
   const { sent, receipts, waiting, done, tally } = useGroupTally(group)
   const destinations = new Set(sent.map((receipt) => receipt.sent.to))
-  const queued = useQueued(group.key)
+  const queued = useQueued(group.key, true)
   const lead = waiting[0] && blocks(waiting[0].question!) ? waiting[0] : undefined
   const others = lead ? waiting.slice(1) : waiting
   return (
@@ -218,7 +219,10 @@ export function DecisionGroupCard({ group, onOpen, onward, lineage }: {
                   <Badge tone="needs-you"><CircleAlert aria-hidden />Blocks work</Badge>
                   <p className="text-title break-words text-text">{lead.question!.text}</p>
                   {lead.question!.in_person && <p className="flex items-center gap-1.5 text-ui-sm text-muted"><Lock aria-hidden className="size-4" />Only you can answer</p>}
-                  <Button onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden /></Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden /></Button>
+                    <IgnoreButton id={lead.question!.id} label={lead.question!.text} />
+                  </div>
                 </div>
               )}
               {others.length + receipts.length > 0 && (
